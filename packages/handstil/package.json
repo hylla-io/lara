@@ -2,9 +2,12 @@
   "name": "handstil",
   "version": "0.0.0",
   "private": true,
-  "description": "Handwriting drawn by code. Placeholder in this build.",
+  "description": "Handwriting drawn by code: a tunable ideal hand, seeded smooth jitter, fitting from samples, and math glyph metrics.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "linje": "workspace:*"
   }
 }

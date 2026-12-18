@@ -21,17 +21,21 @@ export {
 } from "./history.ts";
 export { createTapRecogniser, defaultTapRule, type TapAction, type TapInput, type TapRecogniser, type TapResult, type TapRule } from "./gestures.ts";
 export {
+  dismissRefused,
   emptyOutbox,
   enqueue,
   isUnreachable,
   type OutboxState,
+  type Refused,
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
   type SendOutcome,
+  type SendResult,
   settle,
   take,
 } from "./outbox.ts";
-export { afterPencilTap, choose, INK_COLOR, INK_TOOLS, type InkTool, styleFor, type ToolChoice } from "./tools.ts";
+export { afterPencilTap, choose, INK_COLOR, INK_TOOLS, type InkTool, palmRuleFor, styleFor, type ToolChoice } from "./tools.ts";
+export { REASON_MAX, refusalReason, refusedExport, refusedNotice } from "./refused.ts";
 export { describePencil, parsePencilDetail, PENCIL_EVENT, type PencilDetail, type PencilHover } from "./pencil.ts";
 export { distanceToStroke, type Point, strokesHit } from "./erase.ts";
 export { createRateMeter, type RateMeter } from "./meter.ts";
@@ -43,9 +47,11 @@ export {
   isPageId,
   MAX_IDS,
   parseIds,
-  parseQueue,
+  parseSavedOutbox,
   parseStrokeList,
   requestFor,
+  type SavedOutbox,
+  saveOutboxText,
   toWire,
   type WireOp,
 } from "./wire.ts";

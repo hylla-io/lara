@@ -46,6 +46,14 @@ export function countWords(text: string): number {
   return t === "" ? 0 : t.split(/\s+/).length;
 }
 
+/**
+ * The weight of one sentence in the timeline and in the word rule: its word count, at least 1,
+ * so an empty sentence still gets a window and the two never disagree.
+ */
+export function sentenceWords(text: string): number {
+  return Math.max(1, countWords(text));
+}
+
 export interface DurationOptions {
   /** Speech rate; 1 is normal. */
   readonly rate?: number;
@@ -53,7 +61,7 @@ export interface DurationOptions {
 
 export function sceneDuration(scene: Pick<Scene, "narration" | "duration">, options: DurationOptions = {}): number {
   const rate = options.rate !== undefined && options.rate > 0 ? options.rate : 1;
-  const words = (scene.narration ?? []).reduce((n, s) => n + countWords(s), 0);
+  const words = (scene.narration ?? []).reduce((n, s) => n + sentenceWords(s), 0);
   const rule: DurationRule = scene.duration ?? (words > 0 ? { kind: "words" } : { kind: "seconds", seconds: SILENT_SCENE_SECONDS });
   if (rule.kind === "seconds") return Math.max(0.1, rule.seconds);
   return Math.max(0.1, words / ((rule.wordsPerSecond ?? WORDS_PER_SECOND) * rate) + (rule.padSeconds ?? PAD_SECONDS));
@@ -73,7 +81,7 @@ export interface Timeline {
 }
 
 export function narrationTimeline(sentences: readonly string[]): Timeline {
-  const words = sentences.map((s) => Math.max(1, countWords(s)));
+  const words = sentences.map(sentenceWords);
   const total = words.reduce((a, b) => a + b, 0);
   const starts: number[] = [];
   let done = 0;

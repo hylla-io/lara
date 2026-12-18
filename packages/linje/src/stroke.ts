@@ -59,6 +59,17 @@ function fail(path: string, problem: string): never {
   throw new StrokeFormatError({ path, problem });
 }
 
+/** The valid range of each sample channel; the validator and the encoder's rounding both read it. */
+export const SAMPLE_RANGES = {
+  x: [-1e7, 1e7],
+  y: [-1e7, 1e7],
+  t: [0, 1e9],
+  pressure: [0, 1],
+  tilt: [-90, 90],
+  altitude: [0, Math.PI / 2],
+  azimuth: [0, 2 * Math.PI],
+} as const satisfies Record<string, readonly [number, number]>;
+
 function checkRange(path: string, value: number, min: number, max: number): void {
   if (!Number.isFinite(value)) fail(path, "must be a finite number");
   if (value < min || value > max) fail(path, `must be between ${min} and ${max}, got ${value}`);
@@ -104,25 +115,25 @@ export function validateStroke(stroke: Stroke): void {
   let lastT = 0;
   samples.forEach((s, i) => {
     const at = `samples[${i}]`;
-    checkRange(`${at}.x`, s.x, -1e7, 1e7);
-    checkRange(`${at}.y`, s.y, -1e7, 1e7);
-    checkRange(`${at}.t`, s.t, 0, 1e9);
+    checkRange(`${at}.x`, s.x, ...SAMPLE_RANGES.x);
+    checkRange(`${at}.y`, s.y, ...SAMPLE_RANGES.y);
+    checkRange(`${at}.t`, s.t, ...SAMPLE_RANGES.t);
     if (s.t < lastT) fail(`${at}.t`, "time must not go backwards");
     lastT = s.t;
-    checkRange(`${at}.pressure`, s.pressure, 0, 1);
+    checkRange(`${at}.pressure`, s.pressure, ...SAMPLE_RANGES.pressure);
     const tilt = s.tiltX !== undefined && s.tiltY !== undefined;
     const tiltPart = s.tiltX !== undefined || s.tiltY !== undefined;
     if (tiltPart !== has.tilt || (tiltPart && !tilt)) {
       fail(at, "tiltX and tiltY must be given together, on every sample or on none");
     }
-    if (s.tiltX !== undefined) checkRange(`${at}.tiltX`, s.tiltX, -90, 90);
-    if (s.tiltY !== undefined) checkRange(`${at}.tiltY`, s.tiltY, -90, 90);
+    if (s.tiltX !== undefined) checkRange(`${at}.tiltX`, s.tiltX, ...SAMPLE_RANGES.tilt);
+    if (s.tiltY !== undefined) checkRange(`${at}.tiltY`, s.tiltY, ...SAMPLE_RANGES.tilt);
     const angle = s.altitude !== undefined && s.azimuth !== undefined;
     const anglePart = s.altitude !== undefined || s.azimuth !== undefined;
     if (anglePart !== has.angle || (anglePart && !angle)) {
       fail(at, "altitude and azimuth must be given together, on every sample or on none");
     }
-    if (s.altitude !== undefined) checkRange(`${at}.altitude`, s.altitude, 0, Math.PI / 2);
-    if (s.azimuth !== undefined) checkRange(`${at}.azimuth`, s.azimuth, 0, 2 * Math.PI);
+    if (s.altitude !== undefined) checkRange(`${at}.altitude`, s.altitude, ...SAMPLE_RANGES.altitude);
+    if (s.azimuth !== undefined) checkRange(`${at}.azimuth`, s.azimuth, ...SAMPLE_RANGES.azimuth);
   });
 }

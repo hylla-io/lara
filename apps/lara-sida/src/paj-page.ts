@@ -1,5 +1,5 @@
 /** Browser entry of the paj demo page: paj's player with its demo scene. */
-import { demoScenes, manim, mountPlayer, paper } from "paj";
+import { demoScenes, manim, mountPlayer, paper } from "@hylla-io/paj";
 
 const host = document.querySelector<HTMLElement>("#player");
 if (!host) throw new Error("lara-sida: the page has no #player");

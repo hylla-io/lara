@@ -40,6 +40,7 @@ button {
   background: var(--panel);
   color: var(--ink);
 }
+button[aria-checked="true"],
 button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
 button:disabled { opacity: 0.45; }
 .visually-hidden {
@@ -86,6 +87,25 @@ body.ink { position: fixed; inset: 0; overflow: hidden; }
   border-radius: 10px;
   background: var(--panel);
 }
+/* The switch shows its state as a box, filled when on; the name and aria-checked speak it. */
+button[role="switch"]::before { content: ""; width: 16px; height: 16px; margin-right: 8px; border: 2px solid var(--muted); border-radius: 4px; }
+button[role="switch"][aria-checked="true"]::before { background: var(--accent); border-color: var(--accent); }
+#refused:not(.visually-hidden) {
+  position: fixed;
+  left: max(8px, env(safe-area-inset-left));
+  right: max(8px, env(safe-area-inset-right));
+  bottom: calc(max(8px, env(safe-area-inset-bottom)) + 56px);
+  max-width: 34rem;
+  padding: 10px 14px;
+  border: 2px solid var(--accent);
+  border-radius: 12px;
+  background: var(--panel);
+}
+#refused p { margin: 0 0 8px; }
+#refused .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#refused label { display: block; margin-top: 8px; }
+#refused label[hidden], #refused textarea[hidden] { display: none; }
+#refused textarea { width: 100%; font: 0.75rem/1.4 ui-monospace, monospace; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 #inspector {
   position: fixed;
   right: max(8px, env(safe-area-inset-right));

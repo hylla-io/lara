@@ -4,6 +4,7 @@
  */
 import { type Stroke, strokeFromJson, type StrokeJsonV1, strokeToJson } from "linje";
 import type { InkOp } from "./history.ts";
+import type { Refused } from "./outbox.ts";
 
 export const API_STROKES = "/api/strokes";
 export const API_HIDE = "/api/strokes/hide";
@@ -73,26 +74,61 @@ export function parseStrokeList(value: unknown): { strokes: Stroke[]; bad: numbe
   return { strokes, bad };
 }
 
-/** Reads the unsent queue kept in local storage; anything malformed is dropped. */
-export function parseQueue(text: string | null): WireOp[] {
-  if (text === null) return [];
+/** The outbox as kept in local storage between visits. */
+export interface SavedOutbox {
+  readonly pending: readonly WireOp[];
+  readonly refused: readonly Refused[];
+}
+
+/** The text kept in local storage for the outbox. */
+export function saveOutboxText(saved: SavedOutbox): string {
+  return JSON.stringify({ v: 1, pending: saved.pending, refused: saved.refused });
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function readOp(item: unknown): WireOp {
+  if (typeof item !== "object" || item === null) throw new Error("not an object");
+  const o = item as Record<string, unknown>;
+  if (o.kind === "add") return toWire({ kind: "add", stroke: strokeFromJson(o.stroke) });
+  if (o.kind === "hide" || o.kind === "show") return { kind: o.kind, ids: parseIds(JSON.stringify({ ids: o.ids })) };
+  throw new Error("not a known kind of change");
+}
+
+function readRefused(item: unknown): Refused {
+  if (typeof item === "object" && item !== null) {
+    const o = item as Record<string, unknown>;
+    if (typeof o.data === "string" && typeof o.reason === "string") return { data: o.data, reason: o.reason };
+  }
+  return { data: JSON.stringify(item) ?? String(item), reason: "kept from an earlier visit in a form this page cannot read" };
+}
+
+/**
+ * Reads the outbox kept in local storage: the saved object, or the plain array of earlier
+ * versions. An entry that cannot be read is not dropped: it moves to the refused list with
+ * the reason, so the person sees it and can copy it out.
+ */
+export function parseSavedOutbox(text: string | null): SavedOutbox {
+  if (text === null) return { pending: [], refused: [] };
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch {
-    return [];
+    return { pending: [], refused: [{ data: text, reason: "the saved changes are not readable JSON" }] };
   }
-  if (!Array.isArray(value)) return [];
-  const out: WireOp[] = [];
-  for (const item of value) {
-    if (typeof item !== "object" || item === null) continue;
-    const o = item as Record<string, unknown>;
+  const o = typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  const pendingIn: unknown[] = Array.isArray(value) ? value : Array.isArray(o?.pending) ? o.pending : [];
+  const refused: Refused[] = Array.isArray(o?.refused) ? o.refused.map(readRefused) : [];
+  if (!Array.isArray(value) && o === null) refused.push({ data: text, reason: "the saved changes are in an unknown form" });
+  const pending: WireOp[] = [];
+  for (const item of pendingIn) {
     try {
-      if (o.kind === "add") out.push(toWire({ kind: "add", stroke: strokeFromJson(o.stroke) }));
-      else if (o.kind === "hide" || o.kind === "show") out.push({ kind: o.kind, ids: parseIds(JSON.stringify({ ids: o.ids })) });
-    } catch {
-      // A malformed entry cannot be sent; drop it.
+      pending.push(readOp(item));
+    } catch (error) {
+      refused.push({ data: JSON.stringify(item) ?? String(item), reason: "could not be read back: " + message(error) });
     }
   }
-  return out;
+  return { pending, refused };
 }

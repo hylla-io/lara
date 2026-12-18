@@ -142,6 +142,30 @@ describe("narration sync", () => {
     expect(p.view()).toMatchObject({ sceneIndex: 0, progress: 1 });
   });
 
+  test("rule 3: a late voice gives up one sentence, then is tried again on the next", () => {
+    const f = fakeNarrator();
+    const p = createPlayer({ scenes, narrator: f.narrator, voiceTimeoutSeconds: 1 });
+    p.play();
+    f.last().onStart();
+    f.last().onEnd();
+    const late = f.last();
+    expect(late.text).toBe(say[1]);
+    run(p, 1.2);
+    expect(f.cancels()).toBe(1);
+    // The late start of the given-up sentence is ignored.
+    late.onStart();
+    expect(p.view().speaking).toBe(false);
+    // The clock reaches sentence 2 and the voice is asked again.
+    run(p, D * 0.5 - 1.2 + 0.05);
+    expect(f.last().text).toBe(say[2]);
+    f.last().onStart();
+    expect(p.view()).toMatchObject({ speaking: true, sentenceIndex: 2 });
+    run(p, D);
+    expect(p.view().progress).toBeCloseTo(0.75, 12);
+    f.last().onEnd();
+    expect(f.last().text).toBe(say[3]);
+  });
+
   test("a voice that stops between sentences does not hold the picture for ever", () => {
     const f = fakeNarrator();
     const p = createPlayer({ scenes, narrator: f.narrator, voiceTimeoutSeconds: 1 });
@@ -225,11 +249,32 @@ describe("reduced motion", () => {
     expect(p.view().sentenceIndex).toBeGreaterThan(0);
   });
 
-  test("it steps scene by scene", () => {
+  test("it stops at the end of each scene and the person steps on", () => {
     const p = createPlayer({ scenes, reducedMotion: true, holdSeconds: 0.2 });
     p.play();
-    run(p, D + 0.3);
-    expect(p.view()).toMatchObject({ sceneIndex: 1, frame: 1, playing: true });
+    run(p, D + 5);
+    expect(p.view()).toMatchObject({ sceneIndex: 0, progress: 1, frame: 1, playing: false });
+    p.next();
+    expect(p.view()).toMatchObject({ sceneIndex: 1, frame: 1, playing: false });
+    p.play();
+    run(p, D + 5);
+    expect(p.view()).toMatchObject({ sceneIndex: 1, progress: 1, playing: false });
+  });
+
+  test("it waits for the voice before stopping at the scene end", () => {
+    const f = fakeNarrator();
+    const p = createPlayer({ scenes, narrator: f.narrator, reducedMotion: true });
+    p.play();
+    for (let i = 0; i < 3; i += 1) {
+      f.last().onStart();
+      f.last().onEnd();
+    }
+    f.last().onStart();
+    run(p, D + 2);
+    expect(p.view()).toMatchObject({ sceneIndex: 0, playing: true, speaking: true });
+    f.last().onEnd();
+    run(p, 0.1);
+    expect(p.view()).toMatchObject({ sceneIndex: 0, progress: 1, playing: false });
   });
 
   test("a frame the user seeks to is shown, and changing scene pins the final frame again", () => {

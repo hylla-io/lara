@@ -1,0 +1,76 @@
+/**
+ * lara-delat: the part of the Lära applet that the page and the server both use. Pure code over
+ * Web Crypto, so it runs in a browser and in Bun alike.
+ */
+export { constantTimeEqual, fromBase64url, sha256Hex, toBase64url, toHex, utf8 } from "./bytes.ts";
+export {
+  APPLET_NAME,
+  CONTRACT_VERSION,
+  ContractError,
+  cursorAt,
+  cursorPosition,
+  type Entry,
+  exactKeys,
+  isDeviceId,
+  isKind,
+  isRecord,
+  isSha256Hex,
+  isUuid,
+  type Json,
+  MAX_BLOB_BYTES,
+  MAX_HASHES,
+  MAX_PAYLOAD_BYTES,
+  MAX_PULL_LIMIT,
+  MAX_PUSH_ENTRIES,
+  type MissingBody,
+  type MissingReply,
+  parseJson,
+  parsePullQuery,
+  payloadBytes,
+  type PullReply,
+  type PushBody,
+  type PushReply,
+  validateEntry,
+  validateMissingBody,
+  validatePullReply,
+  validatePushBody,
+  validatePushReply,
+} from "./entry.ts";
+export {
+  canonicalText,
+  freshTimestamp,
+  HEADER_DEVICE,
+  HEADER_NONCE,
+  HEADER_SIG,
+  HEADER_TS,
+  isNonce,
+  MAX_SKEW_SECONDS,
+  NONCE_MEMORY_SECONDS,
+  REPLY_METHOD,
+  sign,
+  type SignInput,
+  signedHeaders,
+  verify,
+} from "./sign.ts";
+export { buildPairLink, checkBase, newPairing, PAIR_PREFIX, type Pairing, parsePairLink } from "./pair.ts";
+export { APPLET_FILES_PREFIX, buildManifest, isAppletPath, type Manifest, type ManifestFile, MANIFEST_PATH, validateManifest } from "./manifest.ts";
+export {
+  type Change,
+  CHANGE_KINDS,
+  type ChangeKind,
+  type ChangeMeta,
+  changeOf,
+  isChangeKind,
+  isPageId,
+  KIND_NOTE_TEXT,
+  KIND_PAGE_CREATE,
+  KIND_PAGE_RENAME,
+  KIND_STROKE_ADD,
+  KIND_STROKE_HIDE,
+  KIND_STROKE_SHOW,
+  readChange,
+  type Region,
+  type StrokeJsonOutline,
+  targetsOf,
+} from "./kinds.ts";
+export { type Conflict, conflicts, entryTargets, hasSeen, type LoggedEntry, seenPosition } from "./conflicts.ts";

@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "linje": "workspace:*",
-    "lara-sida": "workspace:*"
+    "lara-sida": "workspace:*",
+    "lara-delat": "workspace:*"
   }
 }

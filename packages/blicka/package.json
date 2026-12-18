@@ -1,0 +1,13 @@
+{
+  "name": "blicka",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Reads handwriting: a page picture or pen strokes in, text and LaTeX with doubt marks out. The caller passes the model.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "linje": "workspace:*"
+  }
+}

@@ -25,9 +25,24 @@
       <button type="button" id="redo" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z" disabled>Redo</button>
       <button type="button" id="clear" disabled>Clear</button>
     </div>
+    <div class="group" role="group" aria-label="Input">
+      <button type="button" id="finger-draws" role="switch" aria-checked="false">Finger draws</button>
+    </div>
     <a href="/paj.html">Animation demo</a>
   </div>
   <p id="status" role="status" hidden></p>
+  <section id="refused" class="visually-hidden" aria-label="Changes not saved">
+    <p id="refused-text" role="alert"></p>
+    <div id="refused-actions" hidden>
+      <div class="actions">
+        <button type="button" id="refused-copy">Copy stroke data</button>
+        <button type="button" id="refused-dismiss">Dismiss</button>
+      </div>
+      <p id="refused-copy-status" role="status"></p>
+      <label id="refused-data-label" for="refused-data" hidden>Stroke data that was not saved</label>
+      <textarea id="refused-data" readonly rows="6" hidden></textarea>
+    </div>
+  </section>
   <details id="inspector">
     <summary>What the page receives</summary>
     <dl>

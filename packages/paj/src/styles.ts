@@ -7,7 +7,7 @@ export const MIN_TARGET_PX = 44;
 export function playerStyles(palette: Palette): string {
   const c = palette;
   return `
-.paj-player{color:${c.ink};background:${c.background};font:16px/1.5 system-ui,sans-serif;display:grid;gap:12px;padding:12px;border-radius:12px}
+.paj-player{position:relative;color:${c.ink};background:${c.background};font:16px/1.5 system-ui,sans-serif;display:grid;gap:12px;padding:12px;border-radius:12px}
 .paj-player *{box-sizing:border-box}
 .paj-stage{display:block;width:100%;height:auto;background:${c.background};border-radius:8px}
 .paj-player .paj-text,.paj-player .paj-label,.paj-player .paj-equation{font-family:'STIX Two Text',Georgia,serif;font-style:italic}
@@ -20,6 +20,7 @@ export function playerStyles(palette: Palette): string {
 .paj-captions h3{margin:0 0 4px;font-family:'STIX Two Text',Georgia,serif}
 .paj-captions p{margin:0;color:${c.muted}}
 .paj-captions .paj-on{color:${c.ink}}
+.paj-player .paj-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 @media (prefers-reduced-motion:reduce){.paj-player *{animation:none!important;transition:none!important}}
 `;
 }

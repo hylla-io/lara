@@ -1,0 +1,54 @@
+/**
+ * The applet's offline copy: the built page files (static files and bundles) by relative path,
+ * with their manifest, served at /applet/manifest.json and /applet/files/<path>.
+ */
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { APPLET_FILES_PREFIX, buildManifest, isAppletPath, type Manifest, sha256Hex } from "lara-delat";
+import { contentType } from "./rules.ts";
+
+export interface AppletFile {
+  readonly bytes: Uint8Array;
+  readonly type: string;
+}
+
+export interface Applet {
+  readonly manifest: Manifest;
+  readonly files: ReadonlyMap<string, AppletFile>;
+}
+
+/** Every plain file under a folder, by relative path; dot files and dot folders are left out. */
+export async function readTree(root: string, prefix = ""): Promise<Map<string, Uint8Array>> {
+  const out = new Map<string, Uint8Array>();
+  for (const d of await readdir(join(root, prefix), { withFileTypes: true })) {
+    if (d.name.startsWith(".")) continue;
+    const rel = prefix === "" ? d.name : prefix + "/" + d.name;
+    if (d.isDirectory()) for (const [k, v] of await readTree(root, rel)) out.set(k, v);
+    else if (d.isFile()) out.set(rel, new Uint8Array(await readFile(join(root, rel))));
+  }
+  return out;
+}
+
+/** Builds the applet from static files and bundles (bundle keys are URL paths like /assets/x.js). */
+export async function buildApplet(options: { statics: ReadonlyMap<string, Uint8Array>; bundles: ReadonlyMap<string, string> }): Promise<Applet> {
+  const files = new Map<string, AppletFile>();
+  for (const [path, bytes] of options.statics) if (isAppletPath(path)) files.set(path, { bytes, type: contentType(path) });
+  for (const [url, text] of options.bundles) {
+    const path = url.replace(/^\//, "");
+    if (isAppletPath(path)) files.set(path, { bytes: new TextEncoder().encode(text), type: contentType(path) });
+  }
+  const list = await Promise.all([...files].map(async ([path, f]) => ({ path, sha256: await sha256Hex(f.bytes), size: f.bytes.length, type: f.type })));
+  return { manifest: await buildManifest(list), files };
+}
+
+/** The file a /applet/files/ path names, or null. */
+export function appletFile(applet: Applet, urlPath: string): AppletFile | null {
+  if (!urlPath.startsWith(APPLET_FILES_PREFIX)) return null;
+  let rel: string;
+  try {
+    rel = decodeURIComponent(urlPath.slice(APPLET_FILES_PREFIX.length));
+  } catch {
+    return null;
+  }
+  return isAppletPath(rel) ? (applet.files.get(rel) ?? null) : null;
+}

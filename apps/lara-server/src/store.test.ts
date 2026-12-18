@@ -1,19 +1,8 @@
 import { expect, test } from "bun:test";
 import { encodeStroke, type Stroke } from "linje";
-import { createStrokeStore, foldRecords, StoreInputError, type StoreFiles } from "./store.ts";
-
-function memoryFiles(): StoreFiles & { data: Map<string, string> } {
-  const data = new Map<string, string>();
-  return {
-    data,
-    async append(path, text) {
-      data.set(path, (data.get(path) ?? "") + text);
-    },
-    async read(path) {
-      return data.get(path) ?? null;
-    },
-  };
-}
+import { openChangeLog } from "./changelog.ts";
+import { createStrokeStore, importLegacy, MAC_PAGE_DEVICE, StoreInputError } from "./store.ts";
+import { counterIds, encode, memoryLogFiles } from "./test-fakes.ts";
 
 function stroke(id: string): Stroke {
   return {
@@ -25,9 +14,17 @@ function stroke(id: string): Stroke {
   };
 }
 
-test("add, hide, show and list, with a repeated add stored once", async () => {
-  const files = memoryFiles();
-  const store = createStrokeStore({ dir: "/data", files });
+// One id source for the whole file, so a second store over the same files never repeats an id.
+const newId = counterIds();
+
+async function setup(files = memoryLogFiles()) {
+  const log = await openChangeLog({ dir: "/data", files });
+  const store = createStrokeStore({ log, now: () => 1000, newId });
+  return { files, log, store };
+}
+
+test("add, hide, show and list, with a repeated add stored once, all as change-log entries", async () => {
+  const { files, log, store } = await setup();
   expect(await store.add("p1", encodeStroke(stroke("a")))).toEqual({ stored: true, id: "a" });
   expect(await store.add("p1", encodeStroke(stroke("a")))).toEqual({ stored: false, id: "a" });
   await store.add("p1", encodeStroke(stroke("b")));
@@ -36,33 +33,50 @@ test("add, hide, show and list, with a repeated add stored once", async () => {
   await store.show("p1", '{"ids":["a"]}');
   expect((await store.list("p1")).strokes.map((s) => s.id)).toEqual(["a", "b"]);
   expect((await store.list("p2")).strokes).toEqual([]);
-  expect([...files.data.keys()]).toEqual(["/data/p1.jsonl"]);
-  expect(files.data.get("/data/p1.jsonl")!.trim().split("\n").length).toBe(4);
+  expect([...files.data.keys()]).toEqual(["/data/log/changes.jsonl"]);
+  const all = await log.all();
+  expect(all.map((e) => [e.at, e.entry.device, e.entry.seq, e.entry.kind])).toEqual([
+    [1, MAC_PAGE_DEVICE, 1, "stroke.add"],
+    [2, MAC_PAGE_DEVICE, 2, "stroke.add"],
+    [3, MAC_PAGE_DEVICE, 3, "stroke.hide"],
+    [4, MAC_PAGE_DEVICE, 4, "stroke.show"],
+  ]);
+  expect(all[2]!.entry.payload).toEqual({ v: 1, page: "p1", ids: ["a"], meta: { seen: "1.2" } });
+});
+
+test("a stroke that arrived by sync and one from the page are one history", async () => {
+  const { log, store } = await setup();
+  const synced = JSON.parse(encodeStroke(stroke("s"))) as never;
+  await log.append([{ id: "11111111-0000-4000-8000-000000000001", device: "ipad", seq: 1, time: 5, kind: "stroke.add", payload: { v: 1, page: "p1", stroke: synced } }]);
+  expect(await store.add("p1", encodeStroke(stroke("s")))).toEqual({ stored: false, id: "s" });
+  await store.add("p1", encodeStroke(stroke("m")));
+  expect((await store.list("p1")).strokes.map((s) => s.id)).toEqual(["s", "m"]);
 });
 
 test("a fresh store finds ids already in the file", async () => {
-  const files = memoryFiles();
-  await createStrokeStore({ dir: "/d", files }).add("p1", encodeStroke(stroke("a")));
-  const again = createStrokeStore({ dir: "/d", files });
-  expect(await again.add("p1", encodeStroke(stroke("a")))).toEqual({ stored: false, id: "a" });
+  const { files, store } = await setup();
+  await store.add("p1", encodeStroke(stroke("a")));
+  const again = await setup(files);
+  expect(await again.store.add("p1", encodeStroke(stroke("a")))).toEqual({ stored: false, id: "a" });
+  await again.store.add("p1", encodeStroke(stroke("b")));
+  expect((await again.log.all()).map((e) => e.entry.seq)).toEqual([1, 2]);
 });
 
 test("writes to one page keep their order", async () => {
-  const files = memoryFiles();
-  const store = createStrokeStore({ dir: "/d", files });
+  const { store } = await setup();
   await Promise.all([store.add("p1", encodeStroke(stroke("a"))), store.hide("p1", '{"ids":["a"]}'), store.add("p1", encodeStroke(stroke("b")))]);
   expect((await store.list("p1")).strokes.map((s) => s.id)).toEqual(["b"]);
 });
 
 test("bad input is refused before anything is written", async () => {
-  const files = memoryFiles();
-  const store = createStrokeStore({ dir: "/d", files });
+  const { files, store } = await setup();
   const cases: Array<[string, () => Promise<unknown>]> = [
     ["bad page", () => store.add("../x", encodeStroke(stroke("a")))],
     ["not json", () => store.add("p1", "{")],
     ["wrong version", () => store.add("p1", JSON.stringify({ ...JSON.parse(encodeStroke(stroke("a"))), v: 2 }))],
     ["unknown key", () => store.add("p1", JSON.stringify({ ...JSON.parse(encodeStroke(stroke("a"))), extra: 1 }))],
     ["bad ids", () => store.hide("p1", '{"ids":[1]}')],
+    ["bad page on list", () => store.list("P")],
   ];
   for (const [name, run] of cases) {
     let err: unknown = null;
@@ -76,9 +90,24 @@ test("bad input is refused before anything is written", async () => {
   expect(files.data.size).toBe(0);
 });
 
-test("a cut or unknown line is skipped, not fatal", () => {
-  const good = JSON.stringify({ op: "add", stroke: JSON.parse(encodeStroke(stroke("a"))) });
-  const got = foldRecords(good + "\n" + '{"op":"add","stroke":{"v":1' + "\n" + '{"op":"paint"}' + "\n");
+test("an entry linje cannot read is skipped, not fatal", async () => {
+  const { log, store } = await setup();
+  await store.add("p1", encodeStroke(stroke("a")));
+  await log.append([{ id: "11111111-0000-4000-8000-000000000002", device: "ipad", seq: 1, time: 5, kind: "stroke.add", payload: { v: 1, page: "p1", stroke: { v: 1, id: "bad" } } }]);
+  const got = await store.list("p1");
   expect(got.strokes.map((s) => s.id)).toEqual(["a"]);
-  expect(got.skipped).toBe(2);
+  expect(got.skipped).toBe(1);
+});
+
+test("the earlier per-page files are read in once, cut and unknown lines skipped", async () => {
+  const files = memoryLogFiles();
+  const add = (id: string): string => JSON.stringify({ op: "add", stroke: JSON.parse(encodeStroke(stroke(id))) });
+  const legacy = [add("a"), add("b"), JSON.stringify({ op: "hide", ids: ["a"] }), '{"op":"add","stroke":{"v":1', '{"op":"paint"}'].join("\n") + "\n";
+  await files.append("/data/p1.jsonl", encode(legacy));
+  await files.append("/data/Not-A-Page.jsonl", encode(add("z") + "\n"));
+  const { log, store } = await setup(files);
+  expect(await importLegacy({ dir: "/data", files, log, now: () => 1 })).toEqual({ added: 3, skipped: 2 });
+  expect(await importLegacy({ dir: "/data", files, log, now: () => 1 })).toEqual({ added: 0, skipped: 2 });
+  expect((await store.list("p1")).strokes.map((s) => s.id)).toEqual(["b"]);
+  expect((await log.all()).map((e) => e.entry.seq)).toEqual([1, 2, 3]);
 });

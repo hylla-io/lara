@@ -1,0 +1,10 @@
+{
+  "name": "lara-delat",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The part of the Lära applet that the page and the server both use: the sync contract, signing, pairing and the kinds of change.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

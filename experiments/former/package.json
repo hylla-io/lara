@@ -1,0 +1,10 @@
+{
+  "name": "lara-former",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Experiment: three ways for an agent to write and edit a view, scored on equal content.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

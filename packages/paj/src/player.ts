@@ -6,6 +6,11 @@
  * 1. When a sentence starts speaking, the clock jumps forward to its start if behind.
  * 2. While a sentence is being spoken, the clock may not pass the next sentence's start.
  * So the picture waits for a slow voice and catches up with a fast one.
+ * 3. A sentence whose voice has not started within the voice timeout is given up: it is
+ *    cancelled and runs on the clock alone. The voice is tried again from the next sentence,
+ *    once the clock reaches that sentence's start. One late start costs one sentence, not the
+ *    rest of the scene, and a voice that never starts costs at most one timeout per sentence.
+ * 4. Under reduced motion the player stops at the end of each scene; the person steps on.
  */
 import { silentNarrator, type Narrator, type SpeechHandle } from "./narrator.ts";
 import { sceneDuration, sceneTimeline, type Scene, type Timeline } from "./scene.ts";
@@ -81,6 +86,8 @@ interface Speech {
   sentence: number;
   /** The sentence most recently asked of the narrator. */
   requested: number;
+  /** After a late voice (rule 3): the sentence to try the voice on again, or -1. */
+  retryFrom: number;
   startedAt: number;
   handle: SpeechHandle | null;
 }
@@ -102,7 +109,7 @@ export function createPlayer(options: PlayerOptions): Player {
   let now = 0;
   let pinned = reduced;
   const listeners = new Set<(view: PlayerView) => void>();
-  const speech: Speech = { token: 0, active: false, heard: false, sentence: -1, requested: -1, startedAt: 0, handle: null };
+  const speech: Speech = { token: 0, active: false, heard: false, sentence: -1, requested: -1, retryFrom: -1, startedAt: 0, handle: null };
 
   const scene = (): Scene => scenes[index] as Scene;
   const timeline = (): Timeline => timelines[index] as Timeline;
@@ -142,6 +149,7 @@ export function createPlayer(options: PlayerOptions): Player {
     speech.active = false;
     speech.heard = false;
     speech.sentence = -1;
+    speech.retryFrom = -1;
     h?.cancel();
   };
 
@@ -228,13 +236,24 @@ export function createPlayer(options: PlayerOptions): Player {
       const step = clamp(Number.isFinite(dt) ? dt : 0, 0, maxStep);
       now += step;
       if (!playing) return;
-      if (speech.active && !speech.heard && now - speech.startedAt > voiceTimeout) stopSpeech();
+      if (speech.active && !speech.heard && now - speech.startedAt > voiceTimeout) {
+        const missed = speech.requested;
+        stopSpeech();
+        speech.retryFrom = missed + 1;
+      }
       const d = duration();
       clock += step;
+      if (!speech.active && speech.retryFrom >= 0 && speech.retryFrom < timeline().sentenceCount) {
+        if (clock >= timeline().at(speech.retryFrom) * d) speakFrom(speech.retryFrom);
+      }
       if (speech.active && speech.heard && speech.sentence >= 0) clock = Math.min(clock, timeline().at(speech.sentence + 1) * d);
       if (clock >= d) {
         clock = d;
-        if (!speech.active) {
+        if (!speech.active && reduced) {
+          // Rule 4: no scene change the person did not ask for.
+          playing = false;
+          stopSpeech();
+        } else if (!speech.active) {
           hold += step;
           if (hold > holdSeconds) {
             if (index < scenes.length - 1) enter(index + 1);

@@ -4,15 +4,16 @@
  * server sync and the "what the page receives" panel.
  */
 import { type Stroke, strokePath } from "linje";
-import { attachPen } from "linje/pen";
+import { attachPen, type PenAttachment } from "linje/pen";
 import { createTapRecogniser, type TapInput } from "./gestures.ts";
 import { addStroke, applyOp, clearAll, emptyInk, eraseStrokes, type InkState, type InkStep, redo, undo, visibleStrokes } from "./history.ts";
 import { createRateMeter } from "./meter.ts";
-import { emptyOutbox, enqueue, isUnreachable, type OutboxState, type SendOutcome, settle, take } from "./outbox.ts";
+import { dismissRefused, emptyOutbox, enqueue, isUnreachable, type OutboxState, type SendResult, settle, take } from "./outbox.ts";
+import { refusalReason, refusedExport, refusedNotice } from "./refused.ts";
 import { describePencil, parsePencilDetail, PENCIL_EVENT } from "./pencil.ts";
 import { strokesHit } from "./erase.ts";
-import { afterPencilTap, choose, type InkTool, styleFor, type ToolChoice } from "./tools.ts";
-import { API_STROKES, fromWire, isPageId, parseQueue, parseStrokeList, requestFor, toWire, type WireOp } from "./wire.ts";
+import { afterPencilTap, choose, type InkTool, palmRuleFor, styleFor, type ToolChoice } from "./tools.ts";
+import { API_STROKES, fromWire, isPageId, parseSavedOutbox, parseStrokeList, requestFor, saveOutboxText, toWire, type WireOp } from "./wire.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ERASER_RADIUS = 10;
@@ -38,10 +39,20 @@ const undoButton = must<HTMLButtonElement>("#undo");
 const redoButton = must<HTMLButtonElement>("#redo");
 const clearButton = must<HTMLButtonElement>("#clear");
 const toolButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tool]")];
+const fingerButton = must<HTMLButtonElement>("#finger-draws");
+const refusedBox = must<HTMLElement>("#refused");
+const refusedText = must<HTMLElement>("#refused-text");
+const refusedActions = must<HTMLElement>("#refused-actions");
+const refusedCopy = must<HTMLButtonElement>("#refused-copy");
+const refusedDismiss = must<HTMLButtonElement>("#refused-dismiss");
+const refusedData = must<HTMLTextAreaElement>("#refused-data");
+const refusedDataLabel = must<HTMLElement>("#refused-data-label");
+const refusedCopyStatus = must<HTMLElement>("#refused-copy-status");
 
 let ink: InkState = emptyInk();
 let tools: ToolChoice = { current: "pen", previous: "pencil" };
-let outbox: OutboxState<WireOp> = emptyOutbox(parseQueue(readQueue()));
+let outbox: OutboxState<WireOp> = emptyOutbox(parseSavedOutbox(readQueue()));
+let fingerDraws = false;
 let loaded = false;
 let serverDown = false;
 
@@ -135,12 +146,9 @@ function endErase(commit: boolean): void {
   erasing.clear();
 }
 
-attachPen(surface, {
-  style: () => styleFor(tools.current),
-  // Fingers do not draw: they are free for the undo and redo taps, and a palm leaves no mark.
-  palm: { touch: "ignore" },
+const penCallbacks = {
   makeId: randomId,
-  onStart(stroke) {
+  onStart(stroke: Stroke) {
     if (stroke.meta.tool === "eraser") {
       eraseAt(stroke.samples);
       return;
@@ -152,22 +160,30 @@ attachPen(surface, {
     live.set(stroke.meta.id, { el, d: "" });
     addLivePoints(stroke.meta.id, stroke.samples);
   },
-  onPoint(stroke, added) {
+  onPoint(stroke: Stroke, added: readonly { x: number; y: number }[]) {
     if (stroke.meta.tool === "eraser") eraseAt(added);
     else addLivePoints(stroke.meta.id, added);
   },
-  onEnd(stroke) {
+  onEnd(stroke: Stroke) {
     if (stroke.meta.tool === "eraser") return endErase(true);
     live.get(stroke.meta.id)?.el.remove();
     live.delete(stroke.meta.id);
     step(addStroke(ink, stroke));
   },
-  onCancel(stroke) {
+  onCancel(stroke: Stroke) {
     if (stroke.meta.tool === "eraser") return endErase(false);
     live.get(stroke.meta.id)?.el.remove();
     live.delete(stroke.meta.id);
   },
-});
+};
+
+// The palm rule is fixed when the pen is attached, so the finger switch attaches it again.
+let pen: PenAttachment | null = null;
+function attach(): void {
+  pen?.detach();
+  pen = attachPen(surface, { ...penCallbacks, style: () => styleFor(tools.current), palm: palmRuleFor({ fingerDraws }) });
+}
+attach();
 
 // ---- tools, buttons, keys, finger taps ------------------------------------------------------
 
@@ -179,6 +195,11 @@ function setTools(next: ToolChoice): void {
 for (const b of toolButtons) {
   b.addEventListener("click", () => setTools(choose(tools, b.dataset.tool as InkTool)));
 }
+fingerButton.addEventListener("click", () => {
+  fingerDraws = !fingerDraws;
+  fingerButton.setAttribute("aria-checked", String(fingerDraws));
+  attach();
+});
 undoButton.addEventListener("click", () => step(undo(ink)));
 redoButton.addEventListener("click", () => step(redo(ink)));
 clearButton.addEventListener("click", () => step(clearAll(ink)));
@@ -214,8 +235,8 @@ function readQueue(): string | null {
 
 function saveQueue(): void {
   try {
-    if (outbox.pending.length === 0) localStorage.removeItem(queueKey);
-    else localStorage.setItem(queueKey, JSON.stringify(outbox.pending));
+    if (outbox.pending.length === 0 && outbox.refused.length === 0) localStorage.removeItem(queueKey);
+    else localStorage.setItem(queueKey, saveOutboxText(outbox));
   } catch {
     // Private mode or a full store: the queue still lives in memory until the page closes.
   }
@@ -232,16 +253,62 @@ function showStatus(): void {
   }
 }
 
+/** Shows the refused changes: a visible notice that a screen reader announces, with a way out. */
+function showRefused(): void {
+  const text = refusedNotice(outbox.refused);
+  const any = text !== "";
+  // The alert stays in the page, only visually hidden when empty, so a new text is announced.
+  refusedBox.classList.toggle("visually-hidden", !any);
+  refusedActions.hidden = !any;
+  if (refusedText.textContent !== text) refusedText.textContent = text;
+  if (!any) {
+    refusedData.hidden = true;
+    refusedDataLabel.hidden = true;
+    refusedData.value = "";
+    refusedCopyStatus.textContent = "";
+  }
+}
+
+refusedCopy.addEventListener("click", () => {
+  const data = refusedExport(outbox.refused);
+  // The clipboard needs a secure context, which plain http over Tailscale is not: then the data
+  // is shown in a selected text box for the person to copy by hand.
+  refusedData.value = data;
+  const showBox = (): void => {
+    refusedData.hidden = false;
+    refusedDataLabel.hidden = false;
+    refusedData.focus();
+    refusedData.select();
+    refusedCopyStatus.textContent = "The stroke data is selected in the box below. Copy it from there.";
+  };
+  const clip = globalThis.isSecureContext ? navigator.clipboard : undefined;
+  if (clip === undefined) return showBox();
+  clip.writeText(data).then(
+    () => (refusedCopyStatus.textContent = "Copied the stroke data."),
+    () => showBox(),
+  );
+});
+
+refusedDismiss.addEventListener("click", () => {
+  outbox = dismissRefused(outbox);
+  saveQueue();
+  showRefused();
+  // The dismissed notice took the focus with it; give it to the tool bar.
+  (toolButtons.find((b) => b.getAttribute("aria-pressed") === "true") ?? undoButton).focus();
+});
+
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-async function send(op: WireOp): Promise<SendOutcome> {
+async function send(op: WireOp): Promise<SendResult> {
   const { path, body } = requestFor(op, page);
   try {
     const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body });
-    if (res.ok) return "stored";
-    return res.status >= 400 && res.status < 500 ? "refused" : "unreachable";
+    if (res.ok) return { outcome: "stored" };
+    if (res.status < 400 || res.status >= 500) return { outcome: "unreachable" };
+    const text = await res.text().catch(() => "");
+    return { outcome: "refused", reason: refusalReason({ status: res.status, body: text.slice(0, 4096) }) };
   } catch {
-    return "unreachable";
+    return { outcome: "unreachable" };
   }
 }
 
@@ -250,11 +317,11 @@ async function flush(): Promise<void> {
     const next = take(outbox, Date.now());
     if (!next) break;
     outbox = next.state;
-    const outcome = await send(next.item);
-    if (outcome === "refused") console.warn("lara-sida: the server refused a change; it is dropped", next.item);
-    outbox = settle(outbox, outcome, Date.now());
+    const result = await send(next.item);
+    outbox = settle(outbox, result, Date.now());
     saveQueue();
-    if (outcome === "unreachable") break;
+    if (result.outcome === "refused") showRefused();
+    if (result.outcome === "unreachable") break;
   }
   showStatus();
   if (retryTimer !== null) clearTimeout(retryTimer);
@@ -293,6 +360,7 @@ for (const op of outbox.pending) {
   }
 }
 render();
+showRefused();
 void load();
 
 // ---- the "what the page receives" panel -------------------------------------------------------

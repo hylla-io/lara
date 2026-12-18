@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { encodeStroke } from "linje";
 import { line } from "./test-strokes.ts";
-import { fromWire, isPageId, parseIds, parseQueue, parseStrokeList, requestFor, toWire } from "./wire.ts";
+import { fromWire, isPageId, parseIds, parseSavedOutbox, parseStrokeList, requestFor, saveOutboxText, toWire } from "./wire.ts";
 
 const a = line({ id: "a", from: [0, 0], to: [10, 0] });
 
@@ -49,10 +49,32 @@ test("stroke lists keep good strokes and count bad ones", () => {
   expect(parseStrokeList("nope")).toEqual({ strokes: [], bad: 0 });
 });
 
-test("the stored queue drops what it cannot read", () => {
+test("the saved outbox keeps what it cannot read as refused, with the reason", () => {
   const good = toWire({ kind: "add", stroke: a });
   const text = JSON.stringify([good, { kind: "hide", ids: ["a"] }, { kind: "add", stroke: { v: 9 } }, { kind: "boom" }, 7]);
-  expect(parseQueue(text)).toEqual([good, { kind: "hide", ids: ["a"] }]);
-  expect(parseQueue(null)).toEqual([]);
-  expect(parseQueue("{")).toEqual([]);
+  const saved = parseSavedOutbox(text);
+  expect(saved.pending).toEqual([good, { kind: "hide", ids: ["a"] }]);
+  expect(saved.refused.map((r) => r.data)).toEqual(['{"kind":"add","stroke":{"v":9}}', '{"kind":"boom"}', "7"]);
+  expect(saved.refused[0]?.reason).toStartWith("could not be read back: linje stroke:");
+  expect(saved.refused[1]?.reason).toBe("could not be read back: not a known kind of change");
+  expect(parseSavedOutbox(null)).toEqual({ pending: [], refused: [] });
+  expect(parseSavedOutbox("{")).toEqual({ pending: [], refused: [{ data: "{", reason: "the saved changes are not readable JSON" }] });
+});
+
+test("a stroke saved with an out-of-range angle by an older page is kept, not dropped", () => {
+  // Written by the encoder before it kept rounded angles in range: altitude 1.5708 > pi/2.
+  const old = { ...(toWire({ kind: "add", stroke: a }) as { stroke: object }).stroke, angle: [1.5708, 0, 1.5708, 0, 1.5708, 0] };
+  const text = JSON.stringify([{ kind: "add", stroke: old }]);
+  const saved = parseSavedOutbox(text);
+  expect(saved.pending).toEqual([]);
+  expect(saved.refused.length).toBe(1);
+  expect(JSON.parse(saved.refused[0]!.data)).toEqual({ kind: "add", stroke: old });
+  expect(saved.refused[0]!.reason).toContain("altitude");
+});
+
+test("pending and refused changes survive a save and a reload", () => {
+  const good = toWire({ kind: "add", stroke: a });
+  const refused = [{ data: '{"kind":"add"}', reason: "refused: samples[0].altitude: must be between 0 and 1.57" }];
+  const back = parseSavedOutbox(saveOutboxText({ pending: [good], refused }));
+  expect(back).toEqual({ pending: [good], refused });
 });

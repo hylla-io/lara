@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { decodeStroke, encodeStroke, strokeFromJson, strokeToJson } from "./codec.ts";
 import { StrokeFormatError } from "./stroke.ts";
+import { createRandom } from "./slump.ts";
+import { type Sample, type Stroke } from "./stroke.ts";
 import { line, stroke } from "./test-fixtures.ts";
 
 describe("stroke JSON form", () => {
@@ -63,5 +65,66 @@ describe("stroke JSON form", () => {
   test("encode refuses a stroke whose samples mix tilt and no tilt", () => {
     const s = stroke([{ x: 0, y: 0, t: 0, pressure: 0.5, tiltX: 1, tiltY: 1 }, { x: 1, y: 0, t: 1, pressure: 0.5 }]);
     expect(() => encodeStroke(s)).toThrow("on every sample or on none");
+  });
+
+  // Every channel at, and just inside, the ends of its valid range.
+  const HALF_PI = Math.PI / 2;
+  const TWO_PI = 2 * Math.PI;
+  const edges: { name: string; sample: Sample }[] = [
+    { name: "upright pencil, altitude exactly pi/2", sample: { x: 0, y: 0, t: 0, pressure: 1, altitude: HALF_PI, azimuth: 0 } },
+    { name: "altitude a hair below pi/2", sample: { x: 0, y: 0, t: 0, pressure: 1, altitude: HALF_PI - 1e-9, azimuth: 0 } },
+    { name: "azimuth exactly 2 pi", sample: { x: 0, y: 0, t: 0, pressure: 1, altitude: 0, azimuth: TWO_PI } },
+    { name: "azimuth a hair below 2 pi", sample: { x: 0, y: 0, t: 0, pressure: 1, altitude: 0, azimuth: TWO_PI - 1e-6 } },
+    { name: "pressure 1 and 0.99996", sample: { x: 0, y: 0, t: 0, pressure: 0.99996 } },
+    { name: "tilt at 90 and -90", sample: { x: 0, y: 0, t: 0, pressure: 0, tiltX: 90, tiltY: -90 } },
+    { name: "tilt a hair inside 90", sample: { x: 0, y: 0, t: 0, pressure: 0, tiltX: 89.96, tiltY: -89.96 } },
+    { name: "x and y at the range ends", sample: { x: 1e7, y: -1e7, t: 1e9, pressure: 0.5 } },
+    { name: "x and y a hair inside", sample: { x: 1e7 - 0.001, y: -1e7 + 0.001, t: 1e9 - 0.01, pressure: 0.5 } },
+  ];
+  for (const e of edges) {
+    test(`encode then decode keeps a stroke whose sample has ${e.name}`, () => {
+      const s = stroke([e.sample]);
+      const back = decodeStroke(encodeStroke(s));
+      expect(back.samples.length).toBe(1);
+      // Rounding moves a value by at most half a step of its channel.
+      const got = back.samples[0]!;
+      expect(Math.abs(got.x - e.sample.x)).toBeLessThanOrEqual(0.01);
+      expect(Math.abs(got.pressure - e.sample.pressure)).toBeLessThanOrEqual(0.001);
+      if (e.sample.altitude !== undefined) expect(Math.abs(got.altitude! - e.sample.altitude)).toBeLessThanOrEqual(1e-4);
+      if (e.sample.azimuth !== undefined) expect(Math.abs(got.azimuth! - e.sample.azimuth)).toBeLessThanOrEqual(1e-4);
+    });
+  }
+
+  function randomStroke(seed: number): Stroke {
+    const r = createRandom(seed);
+    // Half the values sit on a range end, so the edges are hit often.
+    const pick = (min: number, max: number): number => {
+      const k = r.int(4);
+      return k === 0 ? min : k === 1 ? max : r.range(min, max);
+    };
+    const n = 1 + r.int(40);
+    const withTilt = r.next() < 0.5;
+    const withAngle = r.next() < 0.5;
+    let t = 0;
+    const samples: Sample[] = [];
+    for (let i = 0; i < n; i++) {
+      t = Math.min(1e9, t + r.range(0, 20));
+      samples.push({
+        x: pick(-1e7, 1e7), y: pick(-1e7, 1e7), t, pressure: pick(0, 1),
+        ...(withTilt ? { tiltX: pick(-90, 90), tiltY: pick(-90, 90) } : {}),
+        ...(withAngle ? { altitude: pick(0, HALF_PI), azimuth: pick(0, TWO_PI) } : {}),
+      });
+    }
+    return stroke(samples, { seed: seed >>> 0 });
+  }
+
+  test("encode then decode keeps every one of 2000 seeded random strokes", () => {
+    for (let seed = 1; seed <= 2000; seed++) {
+      const s = randomStroke(seed);
+      const back = decodeStroke(encodeStroke(s));
+      expect(back.samples.length).toBe(s.samples.length);
+      // A second pass changes nothing: the rounded form is a fixed point.
+      expect(encodeStroke(back)).toBe(encodeStroke(s));
+    }
   });
 });

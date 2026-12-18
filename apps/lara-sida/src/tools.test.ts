@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { afterPencilTap, choose, styleFor, type ToolChoice } from "./tools.ts";
+import { createCaptureCore } from "linje/pen";
+import { afterPencilTap, choose, palmRuleFor, styleFor, type ToolChoice } from "./tools.ts";
 
 test("Pencil taps switch tools, case by case", () => {
   const cases: Array<[string, ToolChoice, string, ToolChoice]> = [
@@ -22,4 +23,13 @@ test("each tool has a linje style", () => {
   expect(styleFor("pen").tool).toBe("pen");
   expect(styleFor("pencil").tool).toBe("pencil");
   expect(styleFor("eraser").tool).toBe("eraser");
+});
+
+test("a finger draws only when finger draws is on; the Pencil always draws", () => {
+  const starts = (fingerDraws: boolean, pointerType: string): boolean => {
+    const core = createCaptureCore({ style: () => styleFor("pen"), seed: 1, palm: palmRuleFor({ fingerDraws }) });
+    const events = core.handle({ kind: "down", pointerId: 1, pointerType, button: 0, x: 5, y: 5, timeStamp: 10, pressure: 0.5 });
+    return events.some((e) => e.type === "start");
+  };
+  expect([starts(false, "touch"), starts(true, "touch"), starts(false, "pen"), starts(true, "pen")]).toEqual([false, true, true, true]);
 });

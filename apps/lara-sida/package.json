@@ -9,6 +9,6 @@
   },
   "dependencies": {
     "linje": "workspace:*",
-    "paj": "workspace:*"
+    "@hylla-io/paj": "workspace:*"
   }
 }

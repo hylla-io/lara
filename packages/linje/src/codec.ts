@@ -2,6 +2,7 @@ import {
   isDevice,
   isTool,
   MAX_SAMPLES,
+  SAMPLE_RANGES,
   type Sample,
   type Stroke,
   StrokeFormatError,
@@ -33,9 +34,17 @@ export interface StrokeJsonV1 {
 /** Decimal places kept per channel: well below what a pen or screen can resolve. */
 const DECIMALS = { xy: 2, t: 1, p: 3, tilt: 1, angle: 4 } as const;
 
-function round(value: number, decimals: number): number {
+/**
+ * Rounds to the channel's step, then keeps the result inside [min, max]. A range end that is not
+ * on the step grid (pi/2, 2*pi) would otherwise round past itself and fail the decoder's check,
+ * so a value that rounds out is moved to the last grid step still inside the range.
+ */
+function round(value: number, decimals: number, [min, max]: readonly [number, number]): number {
   const f = 10 ** decimals;
-  return Math.round(value * f) / f + 0;
+  let r = Math.round(value * f) / f;
+  if (r > max) r = Math.floor(max * f) / f;
+  if (r < min) r = Math.ceil(min * f) / f;
+  return r + 0;
 }
 
 const KEYS = new Set(["v", "id", "tool", "color", "baseWidth", "seed", "device", "xy", "t", "p", "tilt", "angle"]);
@@ -51,11 +60,14 @@ export function strokeToJson(stroke: Stroke): StrokeJsonV1 {
   const tilt: number[] | undefined = first.tiltX !== undefined ? [] : undefined;
   const angle: number[] | undefined = first.altitude !== undefined ? [] : undefined;
   for (const s of samples) {
-    xy.push(round(s.x, DECIMALS.xy), round(s.y, DECIMALS.xy));
-    t.push(round(s.t, DECIMALS.t));
-    p.push(round(s.pressure, DECIMALS.p));
-    tilt?.push(round(s.tiltX ?? 0, DECIMALS.tilt), round(s.tiltY ?? 0, DECIMALS.tilt));
-    angle?.push(round(s.altitude ?? 0, DECIMALS.angle), round(s.azimuth ?? 0, DECIMALS.angle));
+    xy.push(round(s.x, DECIMALS.xy, SAMPLE_RANGES.x), round(s.y, DECIMALS.xy, SAMPLE_RANGES.y));
+    t.push(round(s.t, DECIMALS.t, SAMPLE_RANGES.t));
+    p.push(round(s.pressure, DECIMALS.p, SAMPLE_RANGES.pressure));
+    tilt?.push(round(s.tiltX ?? 0, DECIMALS.tilt, SAMPLE_RANGES.tilt), round(s.tiltY ?? 0, DECIMALS.tilt, SAMPLE_RANGES.tilt));
+    angle?.push(
+      round(s.altitude ?? 0, DECIMALS.angle, SAMPLE_RANGES.altitude),
+      round(s.azimuth ?? 0, DECIMALS.angle, SAMPLE_RANGES.azimuth),
+    );
   }
   return {
     v: STROKE_FORMAT_VERSION,

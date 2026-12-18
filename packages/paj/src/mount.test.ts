@@ -10,6 +10,8 @@ test("keyAction as a table", () => {
   const cases: Array<[string, FocusKind, KeyAction | null]> = [
     [" ", "other", "toggle"],
     [" ", "button", null],
+    ["Home", "button", "first"],
+    ["End", "button", "last"],
     [" ", "range", null],
     ["ArrowRight", "other", "next"],
     ["ArrowRight", "button", "next"],
@@ -17,7 +19,6 @@ test("keyAction as a table", () => {
     ["ArrowLeft", "other", "prev"],
     ["Home", "other", "first"],
     ["End", "other", "last"],
-    ["End", "button", null],
     ["x", "other", null],
   ];
   for (const [key, focus, want] of cases) expect([key, focus, keyAction(key, focus)]).toEqual([key, focus, want]);
@@ -77,11 +78,15 @@ test("mounts named controls, chips and captions, and draws the poster frame", ()
   for (const l of ["Previous scene", "Play", "Next scene", "Position in scene", "Scenes"]) expect([l, byLabel(l) !== null]).toEqual([l, true]);
   const svg = root.find((e) => e.tagName === "SVG") as FakeElement;
   expect(svg.getAttribute("role")).toBe("img");
-  expect(svg.getAttribute("tabindex")).toBe("0");
+  // The picture is not a control, so it is not in the tab order.
+  expect(svg.getAttribute("tabindex")).toBe(null);
   expect(svg.find((e) => e.tagName === "CIRCLE")?.getAttribute("opacity")).toBe("1.000");
   expect(svg.find((e) => e.tagName === "TITLE")?.textContent).toBe("One <b>: Gamma delta.");
   const caption = root.find((e) => e.getAttribute("class") === "paj-captions") as FakeElement;
-  expect(caption.getAttribute("aria-live")).toBe("polite");
+  expect(caption.getAttribute("aria-live")).toBe(null);
+  const announcer = root.find((e) => e.getAttribute("class") === "paj-sr") as FakeElement;
+  expect(announcer.getAttribute("aria-live")).toBe("polite");
+  expect(announcer.textContent).toBe("");
   expect(caption.textContent).toContain("1. One <b>");
   const chip = root.find((e) => e.getAttribute("data-scene") === "0") as FakeElement;
   expect(chip.getAttribute("aria-current")).toBe("step");
@@ -104,13 +109,18 @@ test("play runs frames from the scheduler; pause stops them", () => {
 
 test("keyboard and chips change scene; the scrubber seeks", () => {
   const { root, byLabel, m } = mount();
-  const svg = root.find((e) => e.tagName === "SVG") as FakeElement;
-  const right = svg.dispatch("keydown", { key: "ArrowRight" });
+  const next = byLabel("Next scene");
+  const right = next.dispatch("keydown", { key: "ArrowRight" });
   expect(right.defaultPrevented).toBe(true);
   expect(m.player.view().sceneIndex).toBe(1);
-  svg.dispatch("keydown", { key: "Home" });
+  next.dispatch("keydown", { key: "Home" });
   expect(m.player.view().sceneIndex).toBe(0);
-  svg.dispatch("keydown", { key: " " });
+  next.dispatch("keydown", { key: "End" });
+  expect(m.player.view().sceneIndex).toBe(1);
+  next.dispatch("keydown", { key: "Home" });
+  // Space on a button is the button's own; the mount leaves it alone.
+  expect(byLabel("Play").dispatch("keydown", { key: " " }).defaultPrevented).toBe(false);
+  byLabel("Play").dispatch("click");
   expect(m.player.view().playing).toBe(true);
   const scrub = byLabel("Position in scene");
   scrub.value = "500";
@@ -133,7 +143,27 @@ test("the system's reduced-motion setting is followed, also when it changes", ()
 
 test("captions are not announced when a voice reads them", () => {
   const { root } = mount({ narrator: { gates: true, speak: () => ({ cancel() {} }) } });
-  expect(root.find((e) => e.getAttribute("class") === "paj-captions")?.getAttribute("aria-live")).toBe("off");
+  expect(root.find((e) => e.getAttribute("class") === "paj-sr")?.getAttribute("aria-live")).toBe("off");
+});
+
+test("the live region gets only the new sentence; the visible captions are updated in place", () => {
+  const { root, m } = mount();
+  const announcer = root.find((e) => e.getAttribute("class") === "paj-sr") as FakeElement;
+  const caption = root.find((e) => e.getAttribute("class") === "paj-captions") as FakeElement;
+  const text = caption.find((e) => e.tagName === "P") as FakeElement;
+  const spansBefore = [...text.children];
+  expect(spansBefore.map((s) => s.textContent)).toEqual(["Alpha beta. ", "Gamma delta. "]);
+  m.player.seek(0.1);
+  expect(announcer.textContent).toBe("Alpha beta.");
+  m.player.seek(0.9);
+  expect(announcer.textContent).toBe("Gamma delta.");
+  // Same span objects: nothing in the captions was rebuilt for a sentence change.
+  expect(text.children).toEqual(spansBefore);
+  expect(text.children[0]).toBe(spansBefore[0]!);
+  expect(spansBefore.map((s) => s.getAttribute("aria-current"))).toEqual([null, "true"]);
+  m.player.next();
+  expect(announcer.textContent).toBe("Epsilon.");
+  expect(text.children.map((s) => s.textContent)).toEqual(["Epsilon. "]);
 });
 
 test("destroy removes everything and stops listening", () => {

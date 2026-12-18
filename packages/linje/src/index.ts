@@ -5,6 +5,7 @@ export {
   isDevice,
   isTool,
   MAX_SAMPLES,
+  SAMPLE_RANGES,
   type Sample,
   type Stroke,
   StrokeFormatError,

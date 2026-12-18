@@ -35,6 +35,14 @@ test("duration rules", () => {
   for (const [name, scene, rate, want] of cases) expect([name, sceneDuration(scene, { rate }).toFixed(6)]).toEqual([name, want.toFixed(6)]);
 });
 
+test("an empty sentence weighs one word in both the timeline and the duration", () => {
+  const narration = ["", "a b"];
+  expect(narrationTimeline(narration).starts).toEqual([0, 1 / 3, 1]);
+  expect(sceneDuration({ narration }).toFixed(9)).toBe((3 / 2.55 + 1.2).toFixed(9));
+  // So a clock at the duration lands exactly at the timeline's end.
+  expect(sceneDuration({ narration: ["", ""] }).toFixed(9)).toBe((2 / 2.55 + 1.2).toFixed(9));
+});
+
 const fade: Scene = {
   title: "Fade <in>",
   narration: ["First half here.", "Second half here."],

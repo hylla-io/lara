@@ -1,8 +1,33 @@
 import { expect, test } from "bun:test";
-import { cacheControl, contentType, DEFAULT_PORT, hostAllowed, type NetIface, originAllowed, parseArgs, pickTailscaleAddress, staticTarget } from "./rules.ts";
+import {
+  cacheControl,
+  contentType,
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_PAGES,
+  DEFAULT_PORT,
+  hostAllowed,
+  type NetIface,
+  originAllowed,
+  parseArgs,
+  parseByteCount,
+  pickTailscaleAddress,
+  secureContextNote,
+  staticTarget,
+} from "./rules.ts";
 
 test("flags, case by case", () => {
-  const base = { port: DEFAULT_PORT, tailscale: false, allowHosts: [], dev: false, dataDir: null, help: false };
+  const base = {
+    port: DEFAULT_PORT,
+    tailscale: false,
+    allowHosts: [],
+    dev: false,
+    dataDir: null,
+    help: false,
+    tlsCert: null,
+    tlsKey: null,
+    maxPages: DEFAULT_MAX_PAGES,
+    maxBytes: DEFAULT_MAX_BYTES,
+  };
   const cases: Array<[string[], unknown]> = [
     [[], base],
     [["--port", "9000"], { ...base, port: 9000 }],
@@ -14,6 +39,12 @@ test("flags, case by case", () => {
     [["--port", "--dev"], "error"],
     [["--allow-host", "bad_name"], "error"],
     [["--lan"], "error"],
+    [["--tailscale", "--tls-cert", "m.crt", "--tls-key", "m.key"], { ...base, tailscale: true, tlsCert: "m.crt", tlsKey: "m.key" }],
+    [["--tailscale", "--tls-cert", "m.crt"], "error"],
+    [["--tls-cert", "m.crt", "--tls-key", "m.key"], "error"],
+    [["--max-pages", "50", "--max-bytes", "500m"], { ...base, maxPages: 50, maxBytes: 500 * 1024 * 1024 }],
+    [["--max-pages", "0"], "error"],
+    [["--max-bytes", "lots"], "error"],
   ];
   for (const [args, want] of cases) {
     let got: unknown;
@@ -71,6 +102,8 @@ test("Origin check", () => {
   expect(originAllowed({ origin: "http://127.0.0.1:8790", host: "127.0.0.1:8790" })).toBe(true);
   expect(originAllowed({ origin: "http://evil.example", host: "127.0.0.1:8790" })).toBe(false);
   expect(originAllowed({ origin: "https://127.0.0.1:8790", host: "127.0.0.1:8790" })).toBe(false);
+  expect(originAllowed({ origin: "https://mac.tail1.ts.net:8790", host: "mac.tail1.ts.net:8790", secure: true })).toBe(true);
+  expect(originAllowed({ origin: "http://mac.tail1.ts.net:8790", host: "mac.tail1.ts.net:8790", secure: true })).toBe(false);
 });
 
 test("static paths, case by case", () => {
@@ -99,4 +132,17 @@ test("types and caching", () => {
   expect(cacheControl({ contentType: "text/html; charset=utf-8", dev: false })).toBe("no-store");
   expect(cacheControl({ contentType: "text/css", dev: true })).toBe("no-store");
   expect(cacheControl({ contentType: "text/css", dev: false })).toBe("no-cache");
+});
+
+test("byte counts and the secure-context note", () => {
+  expect(parseByteCount("100")).toBe(100);
+  expect(parseByteCount("2k")).toBe(2048);
+  expect(parseByteCount("3G")).toBe(3 * 1024 ** 3);
+  expect(parseByteCount("0")).toBeNull();
+  expect(parseByteCount("1.5g")).toBeNull();
+  expect(secureContextNote({ tailscale: false, tlsCert: null, allowHosts: [] })).toBeNull();
+  expect(secureContextNote({ tailscale: true, tlsCert: "m.crt", allowHosts: [] })).toBeNull();
+  expect(secureContextNote({ tailscale: true, tlsCert: null, allowHosts: ["mac.tail1.ts.net"] })).toBe(
+    "lara-server: the Tailscale address is plain http, so the page there is not in a secure context; make a certificate with: tailscale cert mac.tail1.ts.net (then pass --tls-cert mac.tail1.ts.net.crt --tls-key mac.tail1.ts.net.key)",
+  );
 });

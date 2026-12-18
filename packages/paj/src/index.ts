@@ -38,6 +38,7 @@ export {
   renderStill,
   sceneDuration,
   sceneTimeline,
+  sentenceWords,
   SILENT_SCENE_SECONDS,
   WORDS_PER_SECOND,
 } from "./scene.ts";

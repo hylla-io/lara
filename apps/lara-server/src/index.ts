@@ -1,46 +1,68 @@
 #!/usr/bin/env bun
 /**
  * lara-server: serves the iPad page (bundled at start with Bun.build, and again on change with
- * --dev) and keeps the strokes the page sends, as JSON lines under data/.
+ * --dev), keeps every change in one change log under data/, and is the Mac side of the applet
+ * bridge: the signed /sync/ endpoints a paired host calls, and the page's offline copy under
+ * /applet/.
  *
  * Binds 127.0.0.1, and with --tailscale also the first address in 100.64.0.0/10, one listener
  * each; never 0.0.0.0. Every request's Host must name the listener (DNS rebinding); every write
- * must come from the page's own origin.
+ * to /api/ must come from the page's own origin; every /sync/ request must be signed.
  */
 import { type FSWatcher, watch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { API_HIDE, API_SHOW, API_STROKES, siteLayout } from "lara-sida";
+import { MANIFEST_PATH, toBase64url } from "lara-delat";
+import { type Applet, appletFile, buildApplet, readTree } from "./applet.ts";
+import { nodeBlobFiles, openBlobStore } from "./blobs.ts";
+import { type ChangeLog, nodeLogFiles, openChangeLog } from "./changelog.ts";
+import { deviceRegistryAt, parseCommand, runDeviceCommand } from "./cli.ts";
+import { createNonceMemory } from "./replay.ts";
 import {
   cacheControl,
   contentType,
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_PAGES,
   hostAllowed,
   type NetIface,
   originAllowed,
-  parseArgs,
   pickTailscaleAddress,
+  secureContextNote,
   staticTarget,
   USAGE,
 } from "./rules.ts";
-import { createStrokeStore, StoreInputError, type StrokeStore } from "./store.ts";
+import { createStrokeStore, importLegacy, StoreInputError, type StrokeStore } from "./store.ts";
+import { handleSync, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps } from "./sync.ts";
 
 export {
   cacheControl,
   contentType,
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_PAGES,
   DEFAULT_PORT,
   hostAllowed,
   isTailscaleIpv4,
   type NetIface,
   originAllowed,
   parseArgs,
+  parseByteCount,
   pickTailscaleAddress,
+  secureContextNote,
   type ServerArgs,
   staticTarget,
   type StaticTarget,
   USAGE,
 } from "./rules.ts";
-export { createStrokeStore, foldRecords, nodeFiles, type PageStrokes, StoreInputError, type StoreFiles, type StoreRecord, type StrokeStore } from "./store.ts";
+export { createStrokeStore, foldEntries, importLegacy, MAC_PAGE_DEVICE, type PageStrokes, StoreInputError, type StrokeStore } from "./store.ts";
+export { type AppendResult, CapError, type ChangeLog, type LogFiles, nodeLogFiles, openChangeLog, type SeqGap } from "./changelog.ts";
+export { type BlobFiles, BlobInputError, type BlobStore, nodeBlobFiles, openBlobStore } from "./blobs.ts";
+export { createDeviceRegistry, type Device, type DeviceFiles, type DeviceRegistry, nodeDeviceFiles } from "./devices.ts";
+export { createNonceMemory, type NonceMemory, type NonceVerdict } from "./replay.ts";
+export { checkEntry, handleSync, pathWithQuery, type SyncDeps } from "./sync.ts";
+export { type Applet, appletFile, buildApplet } from "./applet.ts";
+export { type Command, parseCommand, runDeviceCommand } from "./cli.ts";
 
 /** A stroke of 100,000 samples is about 3 MB as JSON. */
 const MAX_BODY = 8 * 1024 * 1024;
@@ -93,6 +115,13 @@ export interface StartOptions {
   readonly log: (line: string) => void;
   /** Defaults to os.networkInterfaces(); given in tests. */
   readonly interfaces?: () => Readonly<Record<string, readonly NetIface[] | undefined>>;
+  /** Paths from "tailscale cert"; the Tailscale listener then serves https. */
+  readonly tls?: { readonly cert: string; readonly key: string };
+  readonly maxPages?: number;
+  readonly maxBytes?: number;
+  /** Epoch milliseconds; defaults to Date.now. */
+  readonly now?: () => number;
+  readonly randomBytes?: (n: number) => Uint8Array;
 }
 
 export interface RunningServer {
@@ -104,8 +133,10 @@ export interface RunningServer {
 interface Context {
   readonly options: StartOptions;
   readonly store: StrokeStore;
+  readonly sync: SyncDeps;
   readonly staticRoot: string;
   readonly bundles: () => Bundles;
+  readonly applet: () => Applet;
   readonly port: () => number;
 }
 
@@ -130,16 +161,24 @@ async function serveStatic(ctx: Context, path: string, head: boolean): Promise<R
   return reply(200, body, type, cacheControl({ contentType: type, dev: ctx.options.dev }));
 }
 
-async function serveApi(ctx: Context, request: Request, path: string, host: string): Promise<Response> {
+function serveApplet(ctx: Context, path: string, head: boolean): Response {
+  const applet = ctx.applet();
+  if (path === MANIFEST_PATH) return reply(200, head ? "" : JSON.stringify(applet.manifest), "application/json");
+  const f = appletFile(applet, path);
+  if (f === null) return text(404, "not found");
+  return reply(200, head ? "" : new Uint8Array(f.bytes), f.type, cacheControl({ contentType: f.type, dev: ctx.options.dev }));
+}
+
+async function serveApi(ctx: Context, request: Request, path: string, host: string, secure: boolean): Promise<Response> {
   const page = new URL(request.url).searchParams.get("page") ?? "";
   try {
     if (request.method === "GET" && path === API_STROKES) {
       const { strokes, skipped } = await ctx.store.list(page);
-      if (skipped > 0) ctx.options.log("lara-server: page " + page + ": " + skipped + " unreadable lines skipped");
+      if (skipped > 0) ctx.options.log("lara-server: page " + page + ": " + skipped + " unreadable entries skipped");
       return json(200, { page, strokes });
     }
     if (request.method !== "POST") return text(405, "GET or POST only");
-    if (!originAllowed({ origin: request.headers.get("origin"), host })) return text(403, "this Origin may not write");
+    if (!originAllowed({ origin: request.headers.get("origin"), host, secure })) return text(403, "this Origin may not write");
     // A JSON content type makes a cross-site browser ask first, and this server never says yes.
     if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
       return text(415, "send application/json");
@@ -154,34 +193,73 @@ async function serveApi(ctx: Context, request: Request, path: string, host: stri
     return text(404, "not found");
   } catch (e) {
     if (e instanceof StoreInputError) return text(400, e.message);
+    if ((e as Error).name === "CapError") return text(507, (e as Error).message);
     throw e;
   }
 }
 
-async function handle(ctx: Context, request: Request, boundAddress: string): Promise<Response> {
+async function handle(ctx: Context, request: Request, boundAddress: string, secure: boolean): Promise<Response> {
   const host = request.headers.get("host");
   if (!hostAllowed({ host, port: ctx.port(), boundAddress, allowHosts: ctx.options.allowHosts }) || host === null) {
     return text(403, "this Host is not allowed");
   }
   const path = new URL(request.url).pathname;
-  if (path === API_STROKES || path.startsWith(API_STROKES + "/")) return serveApi(ctx, request, path, host);
+  if (path.startsWith(SYNC_PREFIX)) return handleSync(ctx.sync, request);
+  if (path === API_STROKES || path.startsWith(API_STROKES + "/")) return serveApi(ctx, request, path, host, secure);
   if (request.method !== "GET" && request.method !== "HEAD") return text(405, "GET and HEAD only");
+  if (path.startsWith("/applet/")) return serveApplet(ctx, path, request.method === "HEAD");
   return serveStatic(ctx, path, request.method === "HEAD");
 }
 
-/** Builds the page, then listens on 127.0.0.1 and, with tailscale, on the Tailscale address. */
+function defaultRandomBytes(n: number): Uint8Array {
+  return crypto.getRandomValues(new Uint8Array(n));
+}
+
+/** Opens the change log and blobs with the byte cap shared between them. */
+async function openStores(options: StartOptions, now: () => number): Promise<{ log: ChangeLog; sync: Omit<SyncDeps, "devices" | "nonces" | "newNonce" | "now">; store: StrokeStore }> {
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+  let logBytes = (): number => 0;
+  const blobs = await openBlobStore({ files: nodeBlobFiles(join(options.dataDir, "blobs")), caps: { maxBytes, otherBytes: () => logBytes() } });
+  const log = await openChangeLog({ dir: options.dataDir, caps: { maxBytes, maxPages: options.maxPages ?? DEFAULT_MAX_PAGES, otherBytes: blobs.bytes } });
+  logBytes = log.bytes;
+  if (log.skipped > 0) options.log("lara-server: the change log has " + log.skipped + " unreadable lines; they are skipped and kept in the file");
+  const imported = await importLegacy({ dir: options.dataDir, files: nodeLogFiles, log, now });
+  if (imported.added > 0) options.log("lara-server: read " + imported.added + " changes from the earlier per-page files into the change log");
+  const gaps = log.gaps();
+  for (const g of gaps) options.log("lara-server: device " + g.device + " is missing seq " + g.missing.map(([a, b]) => (a === b ? a : a + "-" + b)).join(", "));
+  const store = createStrokeStore({ log, now, newId: () => crypto.randomUUID() });
+  return { log, sync: { log, blobs }, store };
+}
+
+/** Builds the page, opens the stores, then listens on 127.0.0.1 and, with tailscale, on the Tailscale address. */
 export async function startServer(options: StartOptions): Promise<RunningServer> {
   const log = options.log;
+  const now = options.now ?? Date.now;
+  const randomBytes = options.randomBytes ?? defaultRandomBytes;
   let bundles = await bundle(options.dev);
   const staticRoot = await realpath(siteLayout.staticRoot);
+  const statics = await readTree(staticRoot);
+  let applet = await buildApplet({ statics, bundles });
+  const stores = await openStores(options, now);
   const listeners: ReturnType<typeof Bun.serve>[] = [];
   const watchers: FSWatcher[] = [];
   let port = options.port;
   const ctx: Context = {
     options,
-    store: createStrokeStore({ dir: options.dataDir }),
+    store: stores.store,
+    sync: {
+      ...stores.sync,
+      devices: deviceRegistryAt(options.dataDir),
+      nonces: createNonceMemory(),
+      now,
+      newNonce: () => toBase64url(randomBytes(16)),
+      onGaps: (gaps) => {
+        for (const g of gaps) log("lara-server: device " + g.device + " is missing seq " + g.missing.map(([a, b]) => (a === b ? a : a + "-" + b)).join(", ") + "; kept going");
+      },
+    },
     staticRoot,
     bundles: () => bundles,
+    applet: () => applet,
     port: () => port,
   };
 
@@ -196,14 +274,15 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     for (const l of listeners) l.stop(true);
   };
 
-  const listen = (hostname: string): void => {
+  const listen = (hostname: string, secure: boolean): void => {
     const server = Bun.serve({
       hostname,
       port,
       development: false,
-      maxRequestBodySize: MAX_BODY,
+      maxRequestBodySize: MAX_SYNC_BODY + 1024,
+      ...(secure && options.tls ? { tls: { cert: Bun.file(options.tls.cert), key: Bun.file(options.tls.key) } } : {}),
       async fetch(request) {
-        const response = await handle(ctx, request, hostname);
+        const response = await handle(ctx, request, hostname, secure);
         log(request.method + " " + new URL(request.url).pathname + " " + response.status);
         return response;
       },
@@ -217,8 +296,8 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   };
 
   try {
-    listen("127.0.0.1");
-    if (tailscaleAddress !== null) listen(tailscaleAddress);
+    listen("127.0.0.1", false);
+    if (tailscaleAddress !== null) listen(tailscaleAddress, options.tls !== undefined);
   } catch (e) {
     stop();
     throw e;
@@ -228,31 +307,49 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     let timer: ReturnType<typeof setTimeout> | null = null;
     const rebuild = (): void => {
       timer = null;
-      bundle(true).then(
-        (b) => {
+      bundle(true)
+        .then(async (b) => {
+          const a = await buildApplet({ statics: await readTree(staticRoot), bundles: b });
           bundles = b;
+          applet = a;
           log("lara-server: rebuilt the page");
-        },
-        (e: unknown) => log("lara-server: " + (e as Error).message + "\nlara-server: serving the last good build"),
-      );
+        })
+        .catch((e: unknown) => log("lara-server: " + (e as Error).message + "\nlara-server: serving the last good build"));
     };
     for (const dir of siteLayout.watch) {
       watchers.push(watch(dir, { recursive: true }, () => (timer ??= setTimeout(rebuild, REBUILD_SETTLE_MS))));
     }
   }
 
-  const urls = ["http://127.0.0.1:" + port + "/", ...(tailscaleAddress ? ["http://" + tailscaleAddress + ":" + port + "/"] : [])];
+  const tsScheme = options.tls ? "https://" : "http://";
+  const urls = ["http://127.0.0.1:" + port + "/", ...(tailscaleAddress ? [tsScheme + tailscaleAddress + ":" + port + "/"] : [])];
   return { port, urls, stop };
 }
 
 if (import.meta.main) {
-  let args;
+  let command;
   try {
-    args = parseArgs(process.argv.slice(2));
+    command = parseCommand(process.argv.slice(2));
   } catch (e) {
     console.error((e as Error).message);
     process.exit(2);
   }
+  const defaultData = join(import.meta.dir, "..", "data");
+  if (command.kind !== "serve") {
+    try {
+      const code = await runDeviceCommand(command, {
+        devices: deviceRegistryAt(command.dataDir ?? defaultData),
+        out: (line) => console.log(line),
+        randomBytes: defaultRandomBytes,
+        now: Date.now,
+      });
+      process.exit(code);
+    } catch (e) {
+      console.error("lara-server: " + (e as Error).message);
+      process.exit(1);
+    }
+  }
+  const args = command.args;
   if (args.help) {
     console.log(USAGE);
     process.exit(0);
@@ -264,15 +361,21 @@ if (import.meta.main) {
       tailscale: args.tailscale,
       allowHosts: args.allowHosts,
       dev: args.dev,
-      dataDir: args.dataDir ?? join(import.meta.dir, "..", "data"),
+      dataDir: args.dataDir ?? defaultData,
       log: console.log,
+      maxPages: args.maxPages,
+      maxBytes: args.maxBytes,
+      ...(args.tlsCert !== null && args.tlsKey !== null ? { tls: { cert: args.tlsCert, key: args.tlsKey } } : {}),
     });
   } catch (e) {
     console.error("lara-server: " + (e as Error).message);
     process.exit(1);
   }
   for (const url of running.urls) console.log("lara-server: " + url);
-  for (const h of args.allowHosts) console.log("lara-server: also as http://" + h + ":" + running.port + "/ (--allow-host)");
+  const scheme = args.tlsCert !== null ? "https://" : "http://";
+  for (const h of args.allowHosts) console.log("lara-server: also as " + scheme + h + ":" + running.port + "/ (--allow-host)");
+  const note = secureContextNote(args);
+  if (note !== null) console.log(note);
   for (const sig of ["SIGINT", "SIGTERM"] as const) {
     process.on(sig, () => {
       running.stop();

@@ -1,0 +1,77 @@
+/**
+ * The server program's subcommands: pair, devices and revoke. With none, it serves.
+ * The pairing link goes to the terminal once, through out(), and nowhere else.
+ */
+import { join } from "node:path";
+import { createDeviceRegistry, type DeviceRegistry, nodeDeviceFiles } from "./devices.ts";
+import { parseArgs, type ServerArgs, USAGE } from "./rules.ts";
+
+export type Command =
+  | { readonly kind: "serve"; readonly args: ServerArgs }
+  | { readonly kind: "pair"; readonly base: string; readonly label: string; readonly dataDir: string | null }
+  | { readonly kind: "devices"; readonly dataDir: string | null }
+  | { readonly kind: "revoke"; readonly id: string; readonly dataDir: string | null };
+
+export function parseCommand(argv: readonly string[]): Command {
+  const [first, ...rest] = argv;
+  if (first !== "pair" && first !== "devices" && first !== "revoke") return { kind: "serve", args: parseArgs(argv) };
+  let dataDir: string | null = null;
+  let base: string | null = null;
+  let label = "iPad";
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]!;
+    const value = (): string => {
+      const v = rest[++i];
+      if (v === undefined || v.startsWith("--")) throw new Error(arg + " needs a value\n" + USAGE);
+      return v;
+    };
+    if (arg === "--data") dataDir = value();
+    else if (arg === "--base" && first === "pair") base = value();
+    else if (arg === "--label" && first === "pair") label = value();
+    else if (!arg.startsWith("--")) positional.push(arg);
+    else throw new Error("unknown argument " + arg + "\n" + USAGE);
+  }
+  if (first === "pair") {
+    if (base === null) throw new Error("pair needs --base https://<mac>.<tailnet>.ts.net[:port]\n" + USAGE);
+    if (positional.length > 0) throw new Error("pair takes no other words\n" + USAGE);
+    return { kind: "pair", base, label, dataDir };
+  }
+  if (first === "devices") {
+    if (positional.length > 0) throw new Error("devices takes no other words\n" + USAGE);
+    return { kind: "devices", dataDir };
+  }
+  if (positional.length !== 1) throw new Error("revoke needs one device id\n" + USAGE);
+  return { kind: "revoke", id: positional[0]!, dataDir };
+}
+
+export function deviceRegistryAt(dataDir: string): DeviceRegistry {
+  return createDeviceRegistry({ files: nodeDeviceFiles(join(dataDir, "devices.json")) });
+}
+
+/** Runs pair, devices or revoke; returns the exit code. */
+export async function runDeviceCommand(
+  command: Exclude<Command, { kind: "serve" }>,
+  options: { devices: DeviceRegistry; out: (line: string) => void; randomBytes: (n: number) => Uint8Array; now: () => number },
+): Promise<number> {
+  const { devices, out } = options;
+  if (command.kind === "pair") {
+    const { device, link } = await devices.pair({ label: command.label, base: command.base, randomBytes: options.randomBytes, now: options.now });
+    out("Paired " + device.label + " as device " + device.id + ".");
+    out("Paste this link into Zephium's settings. It holds the device's secret and is shown only now:");
+    out(link);
+    return 0;
+  }
+  if (command.kind === "devices") {
+    const list = await devices.list();
+    if (list.length === 0) out("No devices are paired.");
+    for (const d of list) out(d.id + "  " + (d.revoked ? "revoked" : "active ") + "  " + new Date(d.pairedAt).toISOString() + "  " + d.label);
+    return 0;
+  }
+  if (await devices.revoke(command.id)) {
+    out("Revoked " + command.id + ". Its requests are refused from now on.");
+    return 0;
+  }
+  out("No device has the id " + command.id + ".");
+  return 1;
+}

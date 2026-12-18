@@ -5,7 +5,16 @@
 
 export const DEFAULT_PORT = 8790;
 
-export const USAGE = "usage: bun apps/lara-server/src/index.ts [--port 8790] [--tailscale] [--allow-host <name>]... [--dev] [--data <folder>]";
+export const DEFAULT_MAX_PAGES = 10_000;
+export const DEFAULT_MAX_BYTES = 4 * 1024 ** 3;
+
+export const USAGE = [
+  "usage: bun apps/lara-server/src/index.ts [--port 8790] [--tailscale [--tls-cert <file> --tls-key <file>]] [--allow-host <name>]...",
+  "         [--dev] [--data <folder>] [--max-pages <n>] [--max-bytes <n>[k|m|g]]",
+  "       bun apps/lara-server/src/index.ts pair --base https://<mac>.<tailnet>.ts.net[:port] [--label <name>] [--data <folder>]",
+  "       bun apps/lara-server/src/index.ts devices [--data <folder>]",
+  "       bun apps/lara-server/src/index.ts revoke <device id> [--data <folder>]",
+].join("\n");
 
 export interface ServerArgs {
   readonly port: number;
@@ -15,6 +24,19 @@ export interface ServerArgs {
   readonly dev: boolean;
   readonly dataDir: string | null;
   readonly help: boolean;
+  /** Certificate and key from "tailscale cert"; with them the Tailscale listener serves https. */
+  readonly tlsCert: string | null;
+  readonly tlsKey: string | null;
+  readonly maxPages: number;
+  readonly maxBytes: number;
+}
+
+/** A whole number of bytes, with an optional k, m or g (powers of 1024). */
+export function parseByteCount(text: string): number | null {
+  const m = /^([0-9]{1,15})([kmg]?)$/i.exec(text);
+  if (!m) return null;
+  const n = Number(m[1]) * 1024 ** "_kmg".indexOf((m[2] || "_").toLowerCase());
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
 const HOST_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
@@ -25,6 +47,10 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   let dev = false;
   let help = false;
   let dataDir: string | null = null;
+  let tlsCert: string | null = null;
+  let tlsKey: string | null = null;
+  let maxPages = DEFAULT_MAX_PAGES;
+  let maxBytes = DEFAULT_MAX_BYTES;
   const allowHosts: string[] = [];
   const value = (i: number, flag: string): string => {
     const v = args[i];
@@ -56,6 +82,25 @@ export function parseArgs(args: readonly string[]): ServerArgs {
       case "--data":
         dataDir = value(++i, "--data");
         break;
+      case "--tls-cert":
+        tlsCert = value(++i, "--tls-cert");
+        break;
+      case "--tls-key":
+        tlsKey = value(++i, "--tls-key");
+        break;
+      case "--max-pages": {
+        const v = value(++i, "--max-pages");
+        if (!/^[1-9][0-9]{0,8}$/.test(v)) throw new Error("--max-pages " + v + ": not a whole number from 1\n" + USAGE);
+        maxPages = Number(v);
+        break;
+      }
+      case "--max-bytes": {
+        const v = value(++i, "--max-bytes");
+        const n = parseByteCount(v);
+        if (n === null) throw new Error("--max-bytes " + v + ": not a byte count such as 500m or 4g\n" + USAGE);
+        maxBytes = n;
+        break;
+      }
       case "--help":
       case "-h":
         help = true;
@@ -64,7 +109,19 @@ export function parseArgs(args: readonly string[]): ServerArgs {
         throw new Error("unknown argument " + String(arg) + "\n" + USAGE);
     }
   }
-  return { port, tailscale, allowHosts, dev, dataDir, help };
+  if ((tlsCert === null) !== (tlsKey === null)) throw new Error("--tls-cert and --tls-key go together\n" + USAGE);
+  if (tlsCert !== null && !tailscale) throw new Error("--tls-cert and --tls-key serve the Tailscale address; give --tailscale too\n" + USAGE);
+  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes };
+}
+
+/**
+ * The one line to print when the Tailscale address is served over plain http: the iPad then
+ * treats the page as not in a secure context. Null when there is nothing to say.
+ */
+export function secureContextNote(args: Pick<ServerArgs, "tailscale" | "tlsCert" | "allowHosts">): string | null {
+  if (!args.tailscale || args.tlsCert !== null) return null;
+  const name = args.allowHosts.find((h) => h.endsWith(".ts.net")) ?? "<mac>.<tailnet>.ts.net";
+  return "lara-server: the Tailscale address is plain http, so the page there is not in a secure context; make a certificate with: tailscale cert " + name + " (then pass --tls-cert " + name + ".crt --tls-key " + name + ".key)";
 }
 
 /** One entry of os.networkInterfaces(). */
@@ -142,10 +199,10 @@ export function hostAllowed(options: {
   return LOOPBACK_NAMES.has(split.name) || split.name === options.boundAddress || options.allowHosts.includes(split.name);
 }
 
-/** A write must come from this server's own page: no Origin (not a browser) or http://<Host>. */
-export function originAllowed(options: { origin: string | null; host: string }): boolean {
+/** A write must come from this server's own page: no Origin (not a browser) or <scheme>://<Host>. */
+export function originAllowed(options: { origin: string | null; host: string; secure?: boolean }): boolean {
   if (options.origin === null) return true;
-  return options.origin.toLowerCase() === "http://" + options.host.trim().toLowerCase();
+  return options.origin.toLowerCase() === (options.secure ? "https://" : "http://") + options.host.trim().toLowerCase();
 }
 
 export type StaticTarget =

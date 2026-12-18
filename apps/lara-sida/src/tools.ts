@@ -2,6 +2,7 @@
  * The ink tools, their stroke style, and what an Apple Pencil tap asks for.
  */
 import type { Tool } from "linje";
+import type { PalmRule } from "linje/pen";
 
 export type InkTool = "pen" | "pencil" | "eraser";
 export const INK_TOOLS: readonly InkTool[] = ["pen", "pencil", "eraser"];
@@ -28,6 +29,14 @@ export function styleFor(tool: InkTool): { tool: Tool; color: string; baseWidth:
 
 export function choose(choice: ToolChoice, tool: InkTool): ToolChoice {
   return tool === choice.current ? choice : { current: tool, previous: choice.current };
+}
+
+/**
+ * Which inputs draw. The Pencil always does. A finger draws only when the person turns
+ * "finger draws" on; off, fingers are free for the undo and redo taps and a palm leaves no mark.
+ */
+export function palmRuleFor(options: { readonly fingerDraws: boolean }): Partial<PalmRule> {
+  return { touch: options.fingerDraws ? "draw" : "ignore" };
 }
 
 /** The tool after a Pencil tap whose preferred action is `preferred`; unknown actions change nothing. */

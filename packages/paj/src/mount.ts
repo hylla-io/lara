@@ -1,7 +1,9 @@
 /**
  * Mounts a player for a list of scenes into an element: stage, play/pause,
- * previous and next, a scrubber, scene chips and captions. Keyboard: space
- * plays or pauses, left and right arrows change scene, Home and End jump.
+ * previous and next, a scrubber, scene chips and captions. Keyboard, while any
+ * control has focus: left and right arrows change scene, Home and End jump to the
+ * first and last scene; a focused button acts on space and Enter as usual. The
+ * picture is an image, not a control, so it takes no focus.
  */
 import { silentNarrator, type Narrator } from "./narrator.ts";
 import { manim, type Palette } from "./palette.ts";
@@ -27,9 +29,9 @@ export function keyAction(key: string, focus: FocusKind): KeyAction | null {
     case "ArrowLeft":
       return "prev";
     case "Home":
-      return focus === "button" ? null : "first";
+      return "first";
     case "End":
-      return focus === "button" ? null : "last";
+      return "last";
     default:
       return null;
   }
@@ -96,7 +98,6 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
   svg.setAttribute("class", "paj-stage");
   svg.setAttribute("viewBox", "0 0 " + stage.width + " " + stage.height);
   svg.setAttribute("role", "img");
-  svg.setAttribute("tabindex", "0");
   svg.setAttribute("aria-labelledby", uid + "-title");
   svg.setAttribute("aria-describedby", uid + "-desc");
   const svgTitle = doc.createElementNS(SVG_NS, "title");
@@ -126,18 +127,24 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
   });
   nav.appendChild(list);
 
-  // Captions repeat a live voice, so they are announced only when there is no voice.
-  const captions = el("div", { class: "paj-captions", "aria-live": narrator.gates ? "off" : "polite" });
+  // The visible captions are not live: they hold the whole narration and are redrawn in place.
+  const captions = el("div", { class: "paj-captions" });
   const capTitle = el("h3");
   const capText = el("p");
   captions.append(capTitle, capText);
+  // A hidden live region gets only the sentence now playing, so a screen reader hears each
+  // sentence once. It stays quiet when a voice already reads the narration aloud.
+  const announcer = el("p", { class: "paj-sr", "aria-live": narrator.gates ? "off" : "polite" });
 
-  root.append(style, svg, controls, nav, captions);
+  root.append(style, svg, controls, nav, captions, announcer);
   host.appendChild(root);
 
   const shapes = createSvgDomRenderer({ container: layer, document: doc });
   let drawnKey = "";
   let captionKey = "";
+  let captionScene = -1;
+  let announced = false;
+  let spans: HTMLSpanElement[] = [];
   let chipIndex = -1;
   let playingShown: boolean | null = null;
 
@@ -166,13 +173,29 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
     const ck = v.sceneIndex + ":" + v.sentenceIndex;
     if (ck !== captionKey) {
       captionKey = ck;
-      capTitle.textContent = v.sceneIndex + 1 + ". " + v.scene.title;
-      capText.replaceChildren();
-      (v.scene.narration ?? []).forEach((sentence, i) => {
-        const span = el("span", i === v.sentenceIndex ? { class: "paj-on", "aria-current": "true" } : {}, sentence + " ");
-        capText.appendChild(span);
+      if (captionScene !== v.sceneIndex) {
+        captionScene = v.sceneIndex;
+        capTitle.textContent = v.sceneIndex + 1 + ". " + v.scene.title;
+        capText.replaceChildren();
+        spans = (v.scene.narration ?? []).map((sentence) => {
+          const span = el("span", {}, sentence + " ");
+          capText.appendChild(span);
+          return span;
+        });
+      }
+      spans.forEach((span, i) => {
+        if (i === v.sentenceIndex) {
+          span.setAttribute("class", "paj-on");
+          span.setAttribute("aria-current", "true");
+        } else {
+          span.removeAttribute("class");
+          span.removeAttribute("aria-current");
+        }
       });
       const current = v.scene.narration?.[v.sentenceIndex];
+      // The first draw is the poster; announcing it on page load would only be noise.
+      if (announced) announcer.textContent = current ?? "";
+      announced = true;
       svgTitle.textContent = v.scene.title + (current === undefined ? "" : ": " + current);
     }
   };

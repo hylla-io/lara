@@ -39,7 +39,7 @@ export const OPTIONS = {
   verdict: { type: "string" }, reason: { type: "string" }, by: { type: "string" }, clear: { type: "boolean" },
   "yes-spend-up-to": { type: "string" }, "savant-usd-in": { type: "string" }, "savant-usd-cached-in": { type: "string" },
   "savant-usd-out": { type: "string" }, "sonnet-usd-in": { type: "string" }, "sonnet-usd-out": { type: "string" },
-  "sonnet-model": { type: "string" }, "max-rounds": { type: "string" }, "max-questions": { type: "string" }, weeks: { type: "string" },
+  "sonnet-model": { type: "string" }, "max-rounds": { type: "string" }, "max-chapters": { type: "string" }, "sonnet-notional-cap": { type: "string" }, "max-questions": { type: "string" }, weeks: { type: "string" },
   "concepts-per-chapter": { type: "string" },
 } as const;
 

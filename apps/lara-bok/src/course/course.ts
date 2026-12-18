@@ -110,7 +110,10 @@ export function courseFiles(dir: string) {
     curriculum: join(dir, "curriculum.json"),
     games: join(dir, "games.json"),
     held: join(dir, "held.json"),
+    /** Savant's real spend. */
     ledger: join(dir, "course-ledger.jsonl"),
+    /** Sonnet's notional spend: it runs on a Claude Code subscription. */
+    sonnetLedger: join(dir, "course-sonnet-ledger.jsonl"),
   };
 }
 
@@ -125,6 +128,8 @@ export interface RunCourseOptions {
   maxQuestions?: number;
   days?: number;
   weeks?: number;
+  /** The most chapters a book's outline may list; more stops the run. */
+  maxChapters?: number;
   estimateSavantUsd?: (request: Request) => number;
   estimateSonnetUsd?: (request: Request) => number;
   retryLost?: boolean;
@@ -172,6 +177,7 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
     const r = await buildBookGraph({
       ...common, book, savant: o.savant, sonnet: o.sonnet, savantCalls: files.savantCalls(book.source.id), sonnetCalls: files.sonnetCalls(book.source.id),
       ...(o.maxRounds !== undefined ? { maxRounds: o.maxRounds } : {}), ...(o.maxQuestions !== undefined ? { maxQuestions: o.maxQuestions } : {}),
+      ...(o.maxChapters !== undefined ? { maxChapters: o.maxChapters } : {}),
       ...(o.estimateSavantUsd ? { estimateSavantUsd: o.estimateSavantUsd } : {}), ...(o.estimateSonnetUsd ? { estimateSonnetUsd: o.estimateSonnetUsd } : {}),
     });
     add(savantUsage, r.usage.savant);

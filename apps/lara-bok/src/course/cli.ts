@@ -2,14 +2,20 @@ import { join } from "node:path";
 import { type Model, type Request, withLimits } from "uttag";
 import { type CliDeps, type Flags, amount, need, printSpend, recordLost, UsageError, whole } from "../cli-common.ts";
 import { type CourseResult, courseFiles, loadCourse, runCourse } from "./course.ts";
-import { type CoursePrices, coursePlan, formatCoursePlan, planTotals } from "./plan.ts";
+import { DEFAULT_MAX_CHAPTERS, OutlineRefused } from "./outline.ts";
+import { type CoursePrices, coursePlan, DEFAULT_SONNET_NOTIONAL_CAP, formatCoursePlan, planTotals } from "./plan.ts";
 
 export const COURSE_USAGE = [
   "  lara-bok course plan --library <course folder> [--savant-usd-in <per million> --savant-usd-cached-in <per million> --savant-usd-out <per million>]",
   "      [--sonnet-usd-in <per million> --sonnet-usd-out <per million>] [--max-rounds <n>] [--max-questions <n>] [--weeks <n>] [--concepts-per-chapter <n>]",
   "      Lists every call the course run would make, per stage and model, with token and cost guesses and the caps. Sends nothing.",
-  "  lara-bok course run --library <course folder> --yes-spend-up-to <usd> [all five price flags] [--sonnet-model sonnet|opus|haiku] [--retry-lost]",
+  "      The chapter count is only estimated from headings; the run asks Savant for the book's outline and uses its chapters.",
+  "  lara-bok course run --library <course folder> --yes-spend-up-to <usd> [all five price flags] [--sonnet-notional-cap <usd>] [--max-chapters <n>]",
+  "      [--sonnet-model sonnet|opus|haiku] [--retry-lost]",
   "      Runs stages A to E. Savant's key is read from SUBQ_API_KEY at call time; Sonnet is the stripped Claude Code harness.",
+  "      Savant's dollars are real: --yes-spend-up-to caps them. Sonnet runs on a Claude Code subscription, so its dollars are notional:",
+  "      --sonnet-notional-cap caps them (default $" + DEFAULT_SONNET_NOTIONAL_CAP + "). A worst case over either cap sends nothing.",
+  "      A book whose outline lists more than --max-chapters chapters (default " + DEFAULT_MAX_CHAPTERS + ") stops the run.",
   "      The folder holds course.json (books and problem sets); answers are kept in its call logs, so a second run pays for nothing done.",
 ];
 
@@ -51,18 +57,29 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
   const course = await loadCourse(dir, { readText: deps.readText });
   const prices = pricesOf(f);
   const options = planOptions(f);
+  const maxChapters = f["max-chapters"] !== undefined ? whole(f["max-chapters"], "--max-chapters") : DEFAULT_MAX_CHAPTERS;
+  if (maxChapters < 1) throw new UsageError("--max-chapters must be at least 1");
+  const sonnetNotionalUsd = f["sonnet-notional-cap"] !== undefined ? amount(f["sonnet-notional-cap"], "--sonnet-notional-cap") : DEFAULT_SONNET_NOTIONAL_CAP;
   const plan = coursePlan(course, options);
   const totals = planTotals(plan, prices, course);
   if (sub === "plan") {
-    for (const line of formatCoursePlan(plan, prices, course)) deps.print(line);
+    for (const line of formatCoursePlan(plan, prices, course, { sonnetNotionalUsd, maxChapters })) deps.print(line);
     deps.print("Nothing was sent.");
     return 0;
   }
   const maxUsd = amount(need(f["yes-spend-up-to"], "--yes-spend-up-to"), "--yes-spend-up-to");
   if (prices.savant === undefined || prices.sonnet === undefined) throw new UsageError("course run needs all five price flags, so the cap can be checked before each call");
-  for (const line of formatCoursePlan(plan, prices, course, { maxUsd })) deps.print(line);
-  if (totals.usd !== undefined && totals.usd > maxUsd) {
-    deps.print("lara-bok: the expected cost, $" + totals.usd.toFixed(4) + ", is over the cap of $" + maxUsd.toFixed(2) + ". Nothing was sent.");
+  // The call caps hold the worst case with as many chapters a book as the bound allows; the dollar caps bind first.
+  const bound = planTotals(coursePlan(course, { ...options, atLeastChapters: maxChapters }), prices, course);
+  for (const line of formatCoursePlan(plan, prices, course, { maxUsd, sonnetNotionalUsd, maxChapters, savantCalls: bound.savant.worstCalls, sonnetCalls: bound.sonnet.worstCalls })) deps.print(line);
+  const savantWorst = totals.savant.worstUsd ?? 0;
+  const sonnetWorst = totals.sonnet.worstUsd ?? 0;
+  if (savantWorst > maxUsd) {
+    deps.print("lara-bok: Savant's worst case, $" + savantWorst.toFixed(4) + ", is over the cap of $" + maxUsd.toFixed(2) + " (--yes-spend-up-to). Nothing was sent.");
+    return 1;
+  }
+  if (sonnetWorst > sonnetNotionalUsd) {
+    deps.print("lara-bok: Sonnet's notional worst case, $" + sonnetWorst.toFixed(4) + ", is over the cap of $" + sonnetNotionalUsd.toFixed(2) + " (--sonnet-notional-cap). Nothing was sent.");
     return 1;
   }
   if (deps.makeCourseModels === undefined) throw new Error("this build makes no course models");
@@ -71,26 +88,36 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
   const made = deps.makeCourseModels({ sonnet: sonnetModel });
   const files = courseFiles(dir);
   const ledger = deps.ledger(files.ledger);
+  const sonnetLedger = deps.ledger(files.sonnetLedger);
   const savantPrices = prices.savant;
   const sonnetPrices = prices.sonnet;
-  const limit = (model: Model, input: number, output: number): Model => withLimits(model, {
-    ledger, now: deps.now, maxCalls: totals.worstCalls, maxCostUsd: maxUsd, estimateCostUsd: (r: Request) => costAt(r, input, output),
+  const limit = (model: Model, on: typeof ledger, cap: { calls: number; usd: number }, input: number, output: number): Model => withLimits(model, {
+    ledger: on, now: deps.now, maxCalls: cap.calls, maxCostUsd: cap.usd, estimateCostUsd: (r: Request) => costAt(r, input, output),
     onLedgerError: () => deps.print("lara-bok: could not write the ledger"),
   });
-  const result: CourseResult = await runCourse({
-    dir, course, store: deps.store,
-    savant: limit(made.savant, savantPrices.input, savantPrices.output),
-    sonnet: limit(made.sonnet, sonnetPrices.input, sonnetPrices.output),
-    estimateSavantUsd: (r) => costAt(r, savantPrices.input, savantPrices.output),
-    estimateSonnetUsd: (r) => costAt(r, sonnetPrices.input, sonnetPrices.output),
-    retryLost: f["retry-lost"] === true,
-    onLost: (lost) => recordLost(deps, ledger, lost, "lara-bok:course"),
-    onStage: (line) => deps.print(line),
-    ...options,
-  });
+  let result: CourseResult;
+  try {
+    result = await runCourse({
+      dir, course, store: deps.store, maxChapters,
+      savant: limit(made.savant, ledger, { calls: bound.savant.worstCalls, usd: maxUsd }, savantPrices.input, savantPrices.output),
+      sonnet: limit(made.sonnet, sonnetLedger, { calls: bound.sonnet.worstCalls, usd: sonnetNotionalUsd }, sonnetPrices.input, sonnetPrices.output),
+      estimateSavantUsd: (r) => costAt(r, savantPrices.input, savantPrices.output),
+      estimateSonnetUsd: (r) => costAt(r, sonnetPrices.input, sonnetPrices.output),
+      retryLost: f["retry-lost"] === true,
+      onLost: (lost) => recordLost(deps, ledger, lost, "lara-bok:course"),
+      onStage: (line) => deps.print(line),
+      ...options,
+    });
+  } catch (e) {
+    if (!(e instanceof OutlineRefused)) throw e;
+    await printSpend(deps, "Savant, this course so far", files.ledger);
+    deps.print(e.message);
+    return 1;
+  }
   const g = result.courseGraph;
   deps.print("Wrote " + g.concepts.length + " concepts, " + g.edges.length + " links, " + g.problems.length + " problems, " + g.lessons.length + " units and " + result.games.games.length + " games into " + dir + ".");
   if (result.held.length > 0) deps.print(result.held.length + " held for a person: see " + join(dir, "held.json") + ".");
-  await printSpend(deps, "This course run, all stages so far", files.ledger);
+  await printSpend(deps, "Savant, this course so far (real dollars)", files.ledger);
+  await printSpend(deps, "Sonnet, this course so far (notional dollars)", files.sonnetLedger);
   return 0;
 }

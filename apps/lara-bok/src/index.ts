@@ -1,5 +1,7 @@
 export type { Book, JobState, Justification, RefusedWindow, Window, WindowSpan } from "./types.ts";
-export { pageMarkers, type Segment, segments, splitBook, type SplitOptions } from "./split.ts";
+export { estimateChapters, pageMarkers, type Segment, segments, splitBook, type SplitOptions } from "./split.ts";
+export { CHAPTER_RULE, type ChapterFinding, findChapters, type FoundChapter, type FoundPart, type MatterSection } from "./chapters.ts";
+export { DEFAULT_MAX_CHAPTERS, headingNumber, type Outline, type OutlineChapter, OutlineRefused, parseOutline } from "./course/outline.ts";
 export { copiedRunFaults, DEFAULT_MAX_QUOTED_WORDS, longestCopiedRun } from "./quote.ts";
 export {
   type ConceptAnswer, LINK_KINDS, MAX_TITLE_CHARS, type LinkAnswer, type LinkKind, type ProblemAnswer, readWindowAnswer, WINDOW_SCHEMA, type WindowAnswer,

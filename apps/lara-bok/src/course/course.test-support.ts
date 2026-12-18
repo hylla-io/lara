@@ -68,7 +68,10 @@ const NOTES: Record<string, string> = {
 export function fakeSavant(): Model & { requests: Request[] } {
   return answering("fake-savant", (r) => {
     const q = last(r);
-    if (q.startsWith("Give the outline")) return "Two chapters, each with numbered sections and an exercise section.";
+    if (q.startsWith("Give the outline")) {
+      const titles = texts(r).includes('The book "Angles and Circles"') ? ["Angles", "Identities"] : ["Statements", "Induction"];
+      return "Two chapters, each with numbered sections and an exercise section.\n" + JSON.stringify({ chapters: titles.map((title, i) => ({ number: i + 1, title, start: null })) });
+    }
     if (q.startsWith("A question about")) return "The book prints no answer to exercise 2.1; it is in section Exercises 2.";
     const chapter = /the chapter "([^"]+)"/u.exec(q)?.[1] ?? "";
     return NOTES[chapter] ?? "";

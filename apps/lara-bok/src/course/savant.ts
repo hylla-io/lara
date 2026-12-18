@@ -5,6 +5,7 @@ import type { LostCall } from "../calls.ts";
 import type { StateStore } from "../state.ts";
 import type { Book, Window } from "../types.ts";
 import { wholeBookPlan } from "../whole-book.ts";
+import { headingNumber, type Outline, type OutlineChapter, parseOutline } from "./outline.ts";
 import { chapterQuestion, followUpQuestion, outlineQuestion, SAVANT_SYSTEM } from "./prompts.ts";
 
 /** The ledger tag of stage A's calls; each call adds its id. */
@@ -23,7 +24,7 @@ export const MAX_QUESTIONS_LIMIT = 9;
 export interface SavantPlan {
   /** The book as one text, sent first and unchanged in every call, so the provider can cache it. */
   prefix: string;
-  /** The chapters in book order; undefined is a book with no chapter headings. */
+  /** The chapters the local splitter found, in book order; undefined is text before any heading. Used only to place pieces, never to choose what is asked. */
   chapters: (string | undefined)[];
   /** The book's sections (one per heading), for places. */
   sections: Window[];
@@ -55,6 +56,10 @@ export interface BookReaderOptions {
   onLost?: (lost: readonly LostCall[]) => Promise<void>;
 }
 
+/** A prose answer: anything but empty. */
+const text = (r: Response): Checked<string> =>
+  r.text.trim() === "" ? { ok: false, faults: ["the answer is empty; answer the question in prose or loose JSON"] } : { ok: true, value: r.text };
+
 const OTHER_BOOK = "lara-bok: the course's Savant call log belongs to another book or other settings; give another course folder";
 
 /**
@@ -70,8 +75,11 @@ export class BookReader {
     this.plan = savantPlan(o.book);
   }
 
+  /** The chapters of Savant's outline, once outline() has read it; stage A asks about these. */
+  chapters: OutlineChapter[] = [];
+
   static async open(o: BookReaderOptions): Promise<BookReader> {
-    const key = `${shortHash(o.book.text)}-${shortHash(JSON.stringify([o.book.source, "course-savant-v1"]))}`;
+    const key = `${shortHash(o.book.text)}-${shortHash(JSON.stringify([o.book.source, "course-savant-v2"]))}`;
     const log = await CallLog.open({
       store: o.store, path: o.calls, key, model: o.model, tag: SAVANT_TAG, otherJob: OTHER_BOOK,
       ...(o.estimateUsd ? { estimateUsd: o.estimateUsd } : {}),
@@ -91,27 +99,50 @@ export class BookReader {
     };
   }
 
-  /** The outline, or null when it came back empty twice. */
-  outline(): Promise<string | null> {
-    return this.answer(SAVANT_SLOTS.outline, outlineQuestion());
+  /**
+   * Savant's outline, parsed and schema-checked, or null when no readable outline came twice.
+   * Its chapters are the ones stage A asks about; each is matched to the local heading of the
+   * same number, if any, only to place pieces in the book.
+   */
+  async outline(): Promise<Outline | null> {
+    const done = await this.answer(SAVANT_SLOTS.outline, outlineQuestion(), (r) => {
+      if (r.text.trim() === "") return { ok: false, faults: ["the answer is empty; give the outline as JSON"] };
+      const parsed = parseOutline(r.text);
+      return parsed.ok ? { ok: true, value: { text: r.text, chapters: parsed.value } } : parsed;
+    });
+    if (done === null) return null;
+    this.chapters = done.chapters;
+    return done;
   }
 
-  /** What the book says in one chapter, by its index in plan.chapters. */
+  /** The local heading of an outline chapter, by its number; undefined when the splitter found none. */
+  localChapter(c: number): string | undefined {
+    const n = this.chapters[c]?.number;
+    return n === undefined ? undefined : this.plan.chapters.find((l) => l !== undefined && headingNumber(l) === n);
+  }
+
+  /** The sections asked about for an outline chapter: the local headings when found, else the outline's. */
+  sections(c: number): string[] {
+    const local = this.localChapter(c);
+    const found = local !== undefined ? sectionsOf(this.plan, local) : [];
+    return found.length > 0 ? found : (this.chapters[c]?.sections ?? []);
+  }
+
+  /** What the book says in one chapter, by its index in the outline. */
   chapter(c: number): Promise<string | null> {
-    const chapter = this.plan.chapters[c];
-    return this.answer(SAVANT_SLOTS.chapter(c), chapterQuestion(chapter, sectionsOf(this.plan, chapter)));
+    const chapter = this.chapters[c];
+    if (chapter === undefined) throw new Error("BookReader: ask for the outline before a chapter");
+    return this.answer(SAVANT_SLOTS.chapter(c), chapterQuestion(chapter.label, this.sections(c)), text);
   }
 
   /** One follow-up question from stage B, put to the book. */
   followUp(c: number, round: number, q: number, question: string): Promise<string | null> {
-    return this.answer(SAVANT_SLOTS.followUp(c, round, q), followUpQuestion(this.plan.chapters[c], question));
+    return this.answer(SAVANT_SLOTS.followUp(c, round, q), followUpQuestion(this.chapters[c]?.label, question), text);
   }
 
-  private async answer(slot: number, question: string): Promise<string | null> {
+  private async answer<T>(slot: number, question: string, check: (r: Response) => Checked<T>): Promise<T | null> {
     if (this.log.blocked.has(slot) && this.o.retryLost !== true) throw new Error(lostMessage(slot));
     const { system, messages, ...rest } = this.request(question);
-    const check = (r: Response): Checked<string> =>
-      r.text.trim() === "" ? { ok: false, faults: ["the answer is empty; answer the question in prose or loose JSON"] } : { ok: true, value: r.text };
     const done = await askTwice(this.log, slot, { ...rest, ...(system !== undefined ? { system } : {}) }, messages[0]!, check, (u) => addUsage(this.usage, u));
     return done.ok ? done.value : null;
   }

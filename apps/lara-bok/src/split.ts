@@ -1,4 +1,5 @@
 import type { PageRange } from "karta";
+import { CHAPTER_RULE, findChapters } from "./chapters.ts";
 import type { Window, WindowSpan } from "./types.ts";
 
 export interface SplitOptions {
@@ -12,6 +13,8 @@ export interface SplitOptions {
 export interface Segment {
   chapter?: string;
   section?: string;
+  /** Front matter before the first chapter, or back matter (solutions, index) after the last, in plain text. */
+  matter?: "front" | "back";
   start: number;
   end: number;
 }
@@ -23,7 +26,6 @@ interface Marker {
 
 const PAGE_MARKER = /^[ \t]*(?:<!--\s*page\s+(\d+)\s*-->|\[\[?\s*page\s+(\d+)\s*\]?\]|-{2,}\s*page\s+(\d+)\s*-{2,})[ \t]*$/gimu;
 const MD_HEADING = /^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/u;
-const PLAIN_CHAPTER = /^(?:chapter|part)\s+[\w.]+\b.*$/iu;
 const PLAIN_SECTION = /^\d+(?:\.\d+)+\.?\s+\S.*$/u;
 
 /** Page markers the splitter reads: "<!-- page 12 -->", "[page 12]", "[[page 12]]" or "-- page 12 --" alone on a line. */
@@ -35,34 +37,48 @@ export function pageMarkers(text: string): Marker[] {
 
 /**
  * Cuts the text at headings. Markdown "#" starts a chapter and "##" a section; deeper headings
- * stay inside their section. In plain text, a line starting "Chapter" or "Part" starts a
- * chapter and a line starting "1.2" starts a section. A segment holding only its heading and
- * page markers is dropped.
+ * stay inside their section. In plain text, the strict chapter finder (chapters.ts) says which
+ * lines start a chapter: only a line that is "Chapter n" and a title, numbers rising by one;
+ * "Part" lines group chapters and cut nothing. Back matter after the last chapter (solutions,
+ * index) is a chapter of its own, flagged, and in a solutions part each chapter's answers are a
+ * section. A line starting "1.2" starts a section. A segment holding only its heading and page
+ * markers is dropped.
  */
 export function segments(text: string): Segment[] {
-  const cuts: { at: number; body: number; chapter?: string; section?: string }[] = [{ at: 0, body: 0 }];
+  type Cut = { at: number; body: number; chapter?: string; section?: string; matter?: "front" | "back" };
+  const found = findChapters(text);
+  const plain = new Map<number, { chapter?: string; section?: string; matter?: "back" }>();
+  for (const c of found.chapters) plain.set(c.line, { chapter: c.title === undefined || c.heading.endsWith(c.title) ? c.heading : c.heading + ". " + c.title });
+  for (const b of found.back) {
+    plain.set(b.line, { chapter: b.label, matter: "back" });
+    for (const a of b.answers ?? []) plain.set(a.line, { section: a.heading });
+  }
+  const cuts: Cut[] = [{ at: 0, body: 0, ...(found.chapters.length > 0 ? { matter: "front" as const } : {}) }];
   let chapter: string | undefined;
+  let matter: "front" | "back" | undefined = cuts[0]!.matter;
   let offset = 0;
-  for (const line of text.split("\n")) {
+  for (const [i, line] of text.split("\n").entries()) {
     const trimmed = line.trim();
     const md = MD_HEADING.exec(trimmed);
+    const p = plain.get(i);
     let level = 0;
     let title = "";
     if (md) {
       level = md[1]!.length;
       title = md[2]!;
-    } else if (PLAIN_CHAPTER.test(trimmed)) {
+    } else if (p?.chapter !== undefined) {
       level = 1;
-      title = trimmed;
-    } else if (PLAIN_SECTION.test(trimmed) && trimmed.length <= 80) {
+      title = p.chapter;
+    } else if (p?.section !== undefined || (PLAIN_SECTION.test(trimmed) && trimmed.length <= 80)) {
       level = 2;
-      title = trimmed;
+      title = p?.section ?? trimmed;
     }
     if (level === 1) {
       chapter = title;
-      cuts.push({ at: offset, body: offset + line.length, chapter });
+      matter = p?.matter;
+      cuts.push({ at: offset, body: offset + line.length, chapter, ...(matter ? { matter } : {}) });
     } else if (level === 2) {
-      cuts.push({ at: offset, body: offset + line.length, ...(chapter !== undefined ? { chapter } : {}), section: title });
+      cuts.push({ at: offset, body: offset + line.length, ...(chapter !== undefined ? { chapter } : {}), section: title, ...(matter ? { matter } : {}) });
     }
     offset += line.length + 1;
   }
@@ -73,11 +89,23 @@ export function segments(text: string): Segment[] {
     out.push({
       ...(c.chapter !== undefined ? { chapter: c.chapter } : {}),
       ...(c.section !== undefined ? { section: c.section } : {}),
+      ...(c.matter !== undefined ? { matter: c.matter } : {}),
       start: c.at,
       end,
     });
   });
   return out;
+}
+
+/**
+ * A guess at the number of chapters, for a plan that sends nothing: the distinct chapters the
+ * splitter finds, back matter aside. The rule is named so the plan can print it.
+ */
+export function estimateChapters(text: string): { count: number; rule: string } {
+  const chapters = new Set<string>();
+  for (const s of segments(text)) if (s.chapter !== undefined && s.matter !== "back") chapters.add(s.chapter);
+  const markdown = text.split("\n").some((l) => /^#[ \t]+\S/u.test(l.trim()));
+  return { count: chapters.size, rule: markdown ? 'top headings ("# ")' : CHAPTER_RULE };
 }
 
 /**

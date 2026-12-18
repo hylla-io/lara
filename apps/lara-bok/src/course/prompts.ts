@@ -27,7 +27,11 @@ export const SAVANT_SYSTEM = [
 ].join("\n");
 
 export function outlineQuestion(): string {
-  return "Give the outline of the book: every chapter and its sections, with headings exactly as printed and their pages when the book shows them.";
+  return [
+    "Give the outline of the book as JSON only, in this form:",
+    '{"chapters": [{"number": "1", "title": "the heading as printed", "start": "page 3, or null", "sections": ["1.1 a section heading as printed"]}]}',
+    "List each numbered chapter once, in book order. Parts, the preface, the contents, appendices, solutions and the index are not chapters.",
+  ].join("\n");
 }
 
 export function chapterQuestion(chapter: string | undefined, sections: readonly string[]): string {

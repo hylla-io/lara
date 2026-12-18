@@ -3,7 +3,9 @@ import { DEFAULT_TAG_BATCH } from "./problem-sets.ts";
 import { DEFAULT_MAX_QUESTIONS, DEFAULT_MAX_ROUNDS } from "./pieces.ts";
 import { GRAPH_BUILDER_SYSTEM, SAVANT_SYSTEM, chapterQuestion, outlineQuestion } from "./prompts.ts";
 import type { LoadedCourse } from "./course.ts";
-import { savantPlan, sectionsOf } from "./savant.ts";
+import { estimateChapters } from "../split.ts";
+import { DEFAULT_MAX_CHAPTERS } from "./outline.ts";
+import { savantPlan } from "./savant.ts";
 
 export type CourseStage = "A" | "B" | "C" | "sets" | "D" | "E";
 export type CourseModel = "savant" | "sonnet";
@@ -41,7 +43,15 @@ export interface CoursePlanOptions {
   conceptsPerChapter?: number;
   weeks?: number;
   charsPerToken?: number;
+  /** Count every book as having at least this many chapters: the run's call caps use the chapter bound. */
+  atLeastChapters?: number;
 }
+
+/** A chapter label of a typical length, for the token guess of a chapter question. */
+const TYPICAL_CHAPTER = "Chapter 10. A chapter title of typical length";
+
+/** The notional dollars Sonnet may run up by default: it runs on a Claude Code subscription, so the figure is not billed. */
+export const DEFAULT_SONNET_NOTIONAL_CAP = 50;
 
 /** Output tokens guessed per answer; stated in the plan, not facts. */
 export const OUTPUT_GUESS = { outline: 1500, chapter: 4000, followUp: 800, pieces: 3000, joinPair: 150, tag: 40, curriculum: 6000, wrongStep: 1500, hints: 400 } as const;
@@ -60,14 +70,15 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
   for (const book of course.books) {
     const plan = savantPlan(book);
     const prefix = tok(SAVANT_SYSTEM.length + plan.prefix.length);
-    const n = plan.chapters.length;
+    const estimate = estimateChapters(book.text);
+    const n = Math.max(1, estimate.count, o.atLeastChapters ?? 0);
     const id = book.source.id;
     out.push({ stage: "A", model: "savant", what: id + ": the outline", calls: 1, worstCalls: 2, inputTokens: tok(outlineQuestion().length), cachedInputTokens: prefix, outputTokens: OUTPUT_GUESS.outline });
-    for (const ch of plan.chapters)
-      out.push({
-        stage: "A", model: "savant", what: id + ": " + (ch ?? "the book"), calls: 1, worstCalls: 2,
-        inputTokens: tok(chapterQuestion(ch, sectionsOf(plan, ch)).length), cachedInputTokens: prefix, outputTokens: OUTPUT_GUESS.chapter,
-      });
+    out.push({
+      stage: "A", model: "savant", what: id + ": each chapter of the book's own outline (about " + n + " chapter" + (n === 1 ? "" : "s") + ", guessed from headings; the run uses the book's own outline)",
+      calls: n, worstCalls: 2 * n, inputTokens: tok(chapterQuestion(TYPICAL_CHAPTER, []).length) + 200, cachedInputTokens: prefix, outputTokens: OUTPUT_GUESS.chapter,
+      guess: "chapters counted from " + estimate.rule + (o.atLeastChapters !== undefined && o.atLeastChapters > estimate.count ? ", raised to " + o.atLeastChapters : "") + "; each question about 200 tokens of section names",
+    });
     if (rounds > 0)
       out.push({
         stage: "A", model: "savant", what: id + ": questions from stage B, up to " + qs + " a round, " + rounds + " rounds a chapter", calls: 0,
@@ -142,11 +153,21 @@ export function lineCost(c: PlannedCall, prices: CoursePrices): PlanCost {
   };
 }
 
+export interface ModelTotals {
+  calls: number;
+  worstCalls: number;
+  /** Undefined without this model's prices. Sonnet's dollars are notional: it runs on a Claude Code subscription. */
+  usd?: number;
+  worstUsd?: number;
+}
+
 export interface PlanTotals {
   calls: number;
   worstCalls: number;
   usd?: number;
   worstUsd?: number;
+  savant: ModelTotals;
+  sonnet: ModelTotals;
   /** The first call of each book reads its prefix fresh; lineCost counts it as cached, so this adds the difference. */
   prefixFreshUsd?: number;
 }
@@ -155,20 +176,33 @@ export interface PlanTotals {
 export function planTotals(plan: readonly PlannedCall[], prices: CoursePrices, course: LoadedCourse): PlanTotals {
   const calls = plan.reduce((n, c) => n + c.calls, 0);
   const worstCalls = plan.reduce((n, c) => n + c.worstCalls, 0);
-  const priced = plan.every((c) => (c.model === "savant" ? prices.savant : prices.sonnet) !== undefined);
-  if (!priced) return { calls, worstCalls };
   const s = prices.savant;
   const fresh = s === undefined ? 0 : course.books.reduce((n, b) => {
     const prefix = plan.find((c) => c.stage === "A" && c.what.startsWith(b.source.id + ":"))?.cachedInputTokens ?? 0;
     return n + prefix * (s.input - s.cachedInput) / 1_000_000;
   }, 0);
-  const usd = plan.reduce((n, c) => n + (lineCost(c, prices).usd ?? 0), 0) + fresh;
-  const worstUsd = plan.reduce((n, c) => n + (lineCost(c, prices).worstUsd ?? 0), 0);
-  return { calls, worstCalls, usd, worstUsd, prefixFreshUsd: fresh };
+  const of = (model: "savant" | "sonnet"): ModelTotals => {
+    const mine = plan.filter((c) => c.model === model);
+    const t: ModelTotals = { calls: mine.reduce((n, c) => n + c.calls, 0), worstCalls: mine.reduce((n, c) => n + c.worstCalls, 0) };
+    if (prices[model] === undefined) return t;
+    return {
+      ...t, usd: mine.reduce((n, c) => n + (lineCost(c, prices).usd ?? 0), 0) + (model === "savant" ? fresh : 0),
+      worstUsd: mine.reduce((n, c) => n + (lineCost(c, prices).worstUsd ?? 0), 0),
+    };
+  };
+  const savant = of("savant");
+  const sonnet = of("sonnet");
+  const priced = plan.every((c) => (c.model === "savant" ? prices.savant : prices.sonnet) !== undefined);
+  if (!priced) return { calls, worstCalls, savant, sonnet };
+  const usd = (savant.usd ?? 0) + (sonnet.usd ?? 0);
+  const worstUsd = (savant.worstUsd ?? 0) + (sonnet.worstUsd ?? 0);
+  return { calls, worstCalls, usd, worstUsd, prefixFreshUsd: fresh, savant, sonnet };
 }
 
 /** The plan in lines a person reads before saying yes. */
-export function formatCoursePlan(plan: readonly PlannedCall[], prices: CoursePrices, course: LoadedCourse, caps?: { maxUsd?: number }): string[] {
+export function formatCoursePlan(
+  plan: readonly PlannedCall[], prices: CoursePrices, course: LoadedCourse, caps?: { maxUsd?: number; sonnetNotionalUsd?: number; maxChapters?: number; savantCalls?: number; sonnetCalls?: number },
+): string[] {
   const money = (x: number | undefined): string => (x === undefined ? "unknown (no prices given)" : "$" + x.toFixed(4));
   const n = (x: number): string => x.toLocaleString("en-US");
   const lines = ["Every call the course run would make (tokens at 4 characters a token; outputs guessed: " + Object.entries(OUTPUT_GUESS).map(([k, v]) => k + " " + v).join(", ") + "):"];
@@ -181,13 +215,18 @@ export function formatCoursePlan(plan: readonly PlannedCall[], prices: CoursePri
     );
   }
   const t = planTotals(plan, prices, course);
-  for (const model of ["savant", "sonnet"] as const) {
-    const mine = plan.filter((c) => c.model === model);
-    lines.push("  " + model + ": " + mine.reduce((k, c) => k + c.calls, 0) + " calls, at most " + mine.reduce((k, c) => k + c.worstCalls, 0));
-  }
-  lines.push("Total: " + t.calls + " calls (at most " + t.worstCalls + "); about " + money(t.usd) + " if the cache holds, at most " + money(t.worstUsd) + " with no cache, every retry and every question.");
+  const notional = caps?.sonnetNotionalUsd ?? DEFAULT_SONNET_NOTIONAL_CAP;
+  lines.push("  savant: " + t.savant.calls + " calls, at most " + t.savant.worstCalls + "; about " + money(t.savant.usd) + ", at most " + money(t.savant.worstUsd) + " in real dollars, capped by --yes-spend-up-to");
+  lines.push("  sonnet: " + t.sonnet.calls + " calls, at most " + t.sonnet.worstCalls + "; about " + money(t.sonnet.usd) + ", at most " + money(t.sonnet.worstUsd)
+    + " notional (a Claude Code subscription), capped by --sonnet-notional-cap (default $" + DEFAULT_SONNET_NOTIONAL_CAP + ")");
+  lines.push("Total: " + t.calls + " calls (at most " + t.worstCalls + "). Savant's dollars are about " + money(t.savant.usd) + " if the cache holds, at most " + money(t.savant.worstUsd) + " with no cache, every retry and every question; Sonnet's are notional.");
   lines.push("Prices: as given by the flags; this code states none as fact.");
-  lines.push("Caps of a run: --yes-spend-up-to is the dollar cap over both models, through one ledger in the course folder; the call cap is " + t.worstCalls + ", the worst case above.");
-  if (caps?.maxUsd !== undefined) lines.push("This run's dollar cap: $" + caps.maxUsd.toFixed(2) + ".");
+  lines.push("Chapters: the plan only guesses them from headings; the run asks Savant for the book's outline and asks about each of its chapters. An outline of more than "
+    + (caps?.maxChapters ?? DEFAULT_MAX_CHAPTERS) + " chapters (--max-chapters) stops the run.");
+  lines.push("Caps of a run: --yes-spend-up-to caps Savant's real dollars (ledger course-ledger.jsonl); --sonnet-notional-cap caps Sonnet's notional dollars (ledger course-sonnet-ledger.jsonl). "
+    + "A run whose worst case above is over either cap sends nothing.");
+  if (caps?.maxUsd !== undefined)
+    lines.push("This run's caps: Savant $" + caps.maxUsd.toFixed(2) + " real, Sonnet $" + notional.toFixed(2) + " notional"
+      + (caps.savantCalls !== undefined && caps.sonnetCalls !== undefined ? "; at most " + caps.savantCalls + " Savant and " + caps.sonnetCalls + " Sonnet calls, the worst case with " + (caps.maxChapters ?? DEFAULT_MAX_CHAPTERS) + " chapters a book" : "") + ".");
   return lines;
 }

@@ -10,6 +10,7 @@ import type { StateStore } from "../state.ts";
 import type { Book, Justification, Window } from "../types.ts";
 import { placeWindow, type WholeBookPlan } from "../whole-book.ts";
 import { GRAPH_BUILDER_SYSTEM } from "./prompts.ts";
+import { DEFAULT_MAX_CHAPTERS, OutlineRefused } from "./outline.ts";
 import { BookReader, MAX_QUESTIONS_LIMIT, sectionsOf } from "./savant.ts";
 
 /** The ledger tag of stage B's calls; each call adds its id. */
@@ -224,6 +225,8 @@ export interface BookGraphOptions {
   retryLost?: boolean;
   onLost?: (lost: readonly LostCall[]) => Promise<void>;
   onChapter?: (done: number, total: number) => void;
+  /** The most chapters Savant's outline may list; more stops the run (OutlineRefused). Default 60. */
+  maxChapters?: number;
 }
 
 export interface BookGraphResult {
@@ -276,10 +279,19 @@ export async function buildBookGraph(o: BookGraphOptions): Promise<BookGraphResu
   const justifications: Justification[] = [];
   const held: Held[] = [];
   let questions = 0;
-  const outline = await reader.outline();
-  if (outline === null) held.push({ stage: "B", what: o.book.source.id + ": the outline", faults: ["Savant gave no outline twice"] });
-  for (const [c, chapter] of plan.chapters.entries()) {
-    const where = o.book.source.id + ": " + (chapter ?? "the book");
+  const read = await reader.outline();
+  if (read === null) {
+    held.push({ stage: "B", what: o.book.source.id + ": the outline", faults: ["Savant gave no outline that could be read, twice; no chapter was asked"] });
+    return { graph, justifications, held, questions, usage: { savant: reader.usage, sonnet: sonnetUsage } };
+  }
+  const maxChapters = o.maxChapters ?? DEFAULT_MAX_CHAPTERS;
+  if (read.chapters.length > maxChapters) throw new OutlineRefused(o.book.source.id, read.chapters.length, maxChapters);
+  for (const [c, outlined] of read.chapters.entries()) {
+    const chapter = outlined.label;
+    /** The local heading of this chapter, to place its pieces; none places them in the book as a whole. */
+    const local = reader.localChapter(c);
+    const sections = local !== undefined ? sectionsOf(plan, local) : [];
+    const where = o.book.source.id + ": " + chapter;
     const notes = await reader.chapter(c);
     if (notes === null) {
       held.push({ stage: "B", what: where, faults: ["Savant gave no answer twice"] });
@@ -289,12 +301,12 @@ export async function buildBookGraph(o: BookGraphOptions): Promise<BookGraphResu
     for (let round = 0; round <= maxRounds; round++) {
       const slot = piecesSlot(c, round);
       if (log.blocked.has(slot) && o.retryLost !== true) throw new Error(lostMessage(slot));
-      const allNotes = [outline ?? "", notes, ...followUps.map((f) => f.answer)].join("\n");
+      const allNotes = [read.text, notes, ...followUps.map((f) => f.answer)].join("\n");
       const ctx: PiecesContext = {
-        source: o.book.source, plan, chapter, notes: allNotes, placeNotes: [notes, ...followUps.map((f) => f.answer)].join("\n"), round, maxRounds, maxQuestions, maxQuotedWords, limits, index: c, ...(seen ? { seen } : {}),
+        source: o.book.source, plan, chapter: local, notes: allNotes, placeNotes: [notes, ...followUps.map((f) => f.answer)].join("\n"), round, maxRounds, maxQuestions, maxQuotedWords, limits, index: c, ...(seen ? { seen } : {}),
       };
       const message = piecesMessage({
-        source: o.book.source, chapter, sections: sectionsOf(plan, chapter), outline, chapterNotes: notes, followUps,
+        source: o.book.source, chapter, sections, outline: read.text, chapterNotes: notes, followUps,
         titlesSoFar: graph.concepts.map((x) => x.title), round, maxRounds, maxQuestions, maxQuotedWords, limits,
       });
       const before = graph;
@@ -316,7 +328,7 @@ export async function buildBookGraph(o: BookGraphOptions): Promise<BookGraphResu
         followUps.push({ question, answer: answer ?? "(The reader gave no answer.)" });
       }
     }
-    o.onChapter?.(c + 1, plan.chapters.length);
+    o.onChapter?.(c + 1, read.chapters.length);
   }
   return { graph, justifications, held, questions, usage: { savant: reader.usage, sonnet: sonnetUsage } };
 }

@@ -25,6 +25,7 @@ import { startServer } from "./server.ts";
 import { shellSteps } from "./shell.ts";
 import { penLine } from "./strokes.ts";
 import { voicesSteps } from "./voices.ts";
+import { explainerVoiceSteps } from "./explainer-voice.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -147,6 +148,8 @@ async function main(): Promise<number> {
     await courseSteps(suite, browser, shots);
     // 6. My hand and Explainers on the shell, iPad and phone: every control pressed.
     await handPagesSteps(suite, browser, server.base, shots);
+    // 7. The voice of Explainers on its own lara-server with fake speakers, iPad and phone: every voice control pressed.
+    await explainerVoiceSteps(suite, browser, shots);
   } finally {
     await browser.close();
     await server.stop();

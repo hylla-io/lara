@@ -554,7 +554,7 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .cmap-card h2:focus-visible{outline:2.5px solid var(--focus)}
 .cmap-card .eyebrow{margin-bottom:6px}
 .cmap-gist{color:var(--ink-2)}
-.imath{display:inline-block;vertical-align:middle;max-width:100%;overflow-x:auto}
+.imath{display:inline-block;vertical-align:middle;max-width:100%;overflow-x:auto;margin:0 -3px}
 .imath svg{display:block;fill:currentColor}
 .units .more>summary{font-weight:580}
 .later{margin-top:16px}
@@ -588,6 +588,19 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .tutor-page .about a{color:var(--ink);font-weight:600}
 .thread .card{margin:8px 0}
 .thread .check{margin:6px 0}
+/* a reply reads as one calm column: hints and the answer are quiet rows set off by a rule, pointers are one small line */
+.msg.tutor .body>*{margin:0 0 14px}
+.msg.tutor .body>:last-child{margin-bottom:0}
+.msg.tutor .hint,.msg.tutor .answer{margin:20px 0;padding:2px 0 2px 16px;border-left:2px solid var(--line-2)}
+.msg.tutor .answer{border-left-color:var(--a)}
+.msg.tutor .hint>p,.msg.tutor .answer>p{margin:0}
+.msg.tutor .hint .hint-n{margin:0 0 4px;font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.msg.tutor .ref{margin:18px 0 0;line-height:1.4}
+.msg.tutor .ref+.ref{margin-top:6px}
+.msg.tutor .ref a{position:relative;color:var(--ink);font-weight:560;text-underline-offset:3px}
+.msg.tutor .ref a::after{content:"";position:absolute;inset:-14px -4px}
+.msg.tutor .bmath{margin:4px 0 16px}
+.msg.tutor .btns{margin-top:22px}
 .thinking{display:flex;align-items:center;gap:10px;color:var(--ink-3)}
 .composer .goes{margin-top:6px}
 
@@ -698,6 +711,7 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 /* one scene a player: its scene chips and previous and next would lead nowhere */
 .explainer .paj-chips,.explainer .paj-controls button[aria-label="Previous scene"],.explainer .paj-controls button[aria-label="Next scene"]{display:none}
 .explainer .paj-captions{order:1;min-height:3.2em;text-align:center}
+.explainer .paj-captions p{text-wrap:balance}
 .explainer .paj-captions h3{display:none}
 .explainer .paj-captions p span:not(.paj-on){display:none}
 .explainer .paj-controls{order:2;flex-wrap:nowrap}
@@ -713,3 +727,33 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .p-explain .crumbs li[aria-current]{display:block;overflow:hidden;text-overflow:ellipsis}
 .explainer-h{margin:0 0 8px;font-size:17px;font-weight:600;color:var(--stage-ink);text-align:center}
 @container app (min-width:600px){.explainer-h{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}}
+
+/* explainers: the voice under the player, one quiet line, and the voice chooser it opens (explainer-voice-view.ts) */
+.ev{width:100%;max-width:640px;margin:4px auto 0;color:var(--stage-mute);font-size:14.5px}
+.ev-line{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 10px;margin:0;text-align:center}
+.ev-say:empty{display:none}
+.ev-say:focus{outline:none}
+.ev .btn.quiet{background:transparent;border-color:transparent;color:var(--stage-mute);text-decoration:underline;text-underline-offset:3px;padding:0 10px}
+.ev .more{margin:6px auto 0;max-width:34em;border-color:rgba(255,255,255,.08)}
+.ev .more>summary{justify-content:center;min-height:44px;font-weight:500;color:var(--stage-mute)}
+.ev .more>summary:after{margin-left:0;border-color:var(--stage-mute)}
+.ev .more>.body p{margin:0;text-align:center}
+.ev-pick{margin:12px 0 0;text-align:left;color:var(--stage-ink)}
+.ev-pick .nowplaying{min-height:66px;background:var(--stage-2);border:1px solid rgba(255,255,255,.1);margin:0 0 8px;border-radius:var(--r)}
+.ev-pick .nowplaying .t span{color:var(--stage-mute)}
+.ev-pick .rows{border-color:rgba(255,255,255,.1)}
+.ev-pick .rows>li{border-color:rgba(255,255,255,.08)}
+.ev-pick .voice{min-height:60px;padding:6px}
+.ev-pick .voice .t b,.ev-pick .voice .t span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ev-pick .voice .t span{font-size:13.5px;color:var(--stage-mute)}
+.ev-pick .voice .end{font-size:13.5px;color:var(--stage-mute)}
+.ev-pick .voice.on{background:rgba(255,255,255,.07);border-radius:var(--r-s)}
+.ev-pick .chips{margin:12px 0}
+.ev-pick .chip{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.16);color:var(--stage-ink)}
+.ev-pick .chip[aria-pressed=true]{background:var(--stage-ink);border-color:var(--stage-ink);color:var(--stage)}
+.ev-pick .chip .n{color:inherit;opacity:.7}
+.ev-pick-say:empty{display:none}
+.ev-ico{fill:currentColor;stroke:none}
+:root[data-stage=paper] .ev .more,:root[data-stage=paper] .ev-pick .rows,:root[data-stage=paper] .ev-pick .rows>li{border-color:rgba(0,0,0,.12)}
+:root[data-stage=paper] .ev-pick .chip,:root[data-stage=paper] .ev-pick .voice.on{background:rgba(0,0,0,.05);border-color:rgba(0,0,0,.18)}
+:root[data-stage=paper] .ev-pick .chip[aria-pressed=true]{background:var(--stage-ink);color:var(--stage)}

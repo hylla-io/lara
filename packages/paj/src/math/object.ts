@@ -27,6 +27,8 @@ export interface MathItem {
   readonly italic: boolean;
   /** Handwritten strokes in stage pixels, when a stroke source drew this glyph. */
   readonly strokes: readonly (readonly Vec2[])[] | null;
+  /** kvot's outline of a stretched delimiter or a wide accent, in stage pixels; null when the glyph is drawn as text. */
+  readonly outline?: readonly (readonly Vec2[])[] | null;
 }
 
 export interface MathObject {
@@ -134,6 +136,7 @@ export function math(tex: string, options: MathOptions): MathObject {
       size: itemSize,
       italic: italic.has(it.nodeId),
       strokes,
+      outline: it.path === undefined ? null : flattenPathData(it.path).map((line) => line.map((p): Vec2 => [x + p[0] * size, y + p[1] * size])),
     };
   });
   return {

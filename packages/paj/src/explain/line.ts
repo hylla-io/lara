@@ -80,7 +80,7 @@ export function makeNumberLine(data: NumberLineData, options: ExplainOptions = {
       for (const v of ticksOf(lo, hi, step)) {
         const o = c.beat(0, 0.3, 1);
         pen.line([v, -half], [v, half], { color: c.hue("line"), width: lw.stroke, opacity: o, key: c.key("t" + v) });
-        c.label(fmt(v), [v, 0], "tl" + v, { size: 17, offset: [0, 22], color: c.role("muted"), opacity: o });
+        c.label(fmt(v), [v, 0], "tl" + v, { size: 17, offset: [0, 22], color: c.role("muted"), opacity: o, fixed: true });
       }
       ivs.forEach((iv, i) => {
         const part = ORDER[i] ?? "first";

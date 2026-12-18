@@ -2,8 +2,11 @@
  * What every explainer maker shares: the options, the scene it returns, a frame context whose beats follow the
  * narration's sentences, labels set by kvot, colours by role, and small drawing helpers in math coordinates.
  */
+import type { GlyphSource } from "kvot";
+import { canvasGlyphs, type TextMeasurer } from "../math/glyphs.ts";
 import { itemShapes } from "../math/draw.ts";
 import { math, type MathObject } from "../math/object.ts";
+import { placeRect, type Rect } from "./place.ts";
 import type { Pen } from "../pen.ts";
 import { narrationOf, type Narration, type NarrationInput, type Scene } from "../scene.ts";
 import type { Shape } from "../shapes.ts";
@@ -157,7 +160,9 @@ export function explainScene<P extends string>(spec: MakeSpec<P>, options: Expla
     ...(options.duration === undefined ? {} : { duration: { kind: "seconds" as const, seconds: options.duration } }),
     view: spec.view,
     draw(pen, p) {
-      spec.draw(frame(pen, p, id, roles as Readonly<Record<P, ExplainRole>>));
+      const f = frame(pen, p, id, roles as Readonly<Record<P, ExplainRole>>);
+      spec.draw(f);
+      f.flush();
     },
   };
 }
@@ -170,6 +175,11 @@ export interface LabelOptions {
   readonly offset?: Vec2;
   readonly opacity?: number;
   readonly color?: string;
+  /**
+   * A label that keeps its place, such as a tick label; other labels move around it. By default a label that would
+   * cover another label or a marked point moves to the nearest free spot on the stage.
+   */
+  readonly fixed?: boolean;
 }
 
 /** One frame of an explainer: progress, beats by slot, colours by part, and drawing helpers. */
@@ -200,6 +210,31 @@ export interface Frame<P extends string> {
 const cache = new Map<string, MathObject>();
 const CACHE_MAX = 600;
 
+/** How labels measure their glyphs: undefined until first asked, then the page's own font or kvot's rough metrics. */
+let labelGlyphs: GlyphSource | null | undefined;
+
+/**
+ * Sets how labels measure glyphs, and drops every laid-out label. A page that draws labels in its own font passes a
+ * canvas source so the spacing of "sin" or "lim" matches the drawn letters; null goes back to kvot's rough metrics.
+ */
+export function setLabelGlyphs(source: GlyphSource | null): void {
+  labelGlyphs = source;
+  cache.clear();
+}
+
+/** In a browser, the page's font measured on a canvas; elsewhere, as in tests, nothing, and kvot's rough metrics. */
+function defaultLabelGlyphs(): GlyphSource | null {
+  const doc = (globalThis as { document?: { createElement?: (tag: string) => unknown } }).document;
+  if (typeof doc?.createElement !== "function") return null;
+  try {
+    const canvas = doc.createElement("canvas") as { getContext?: (kind: string) => unknown } | null;
+    const ctx = canvas?.getContext?.("2d") as TextMeasurer | null | undefined;
+    return ctx && typeof ctx.measureText === "function" ? canvasGlyphs({ context: ctx }) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A formula laid out at the stage origin; keyed by its text, size and alignment. */
 export function laidOut(tex: string, size: number, align: "start" | "middle" | "end"): MathObject {
   const k = size + "|" + align + "|" + tex;
@@ -207,7 +242,8 @@ export function laidOut(tex: string, size: number, align: "start" | "middle" | "
   if (hit !== undefined) return hit;
   // A bounded cache: readouts that change with time make many formulas, and none is needed for long.
   if (cache.size >= CACHE_MAX) cache.clear();
-  const obj = math(tex, { at: [0, 0], size, align, key: "label" });
+  if (labelGlyphs === undefined) labelGlyphs = defaultLabelGlyphs();
+  const obj = math(tex, { at: [0, 0], size, align, key: "label", ...(labelGlyphs === null ? {} : { glyphs: labelGlyphs }) });
   cache.set(k, obj);
   return obj;
 }
@@ -220,7 +256,48 @@ export function placeFormula(obj: MathObject, at: Vec2, key: string, color: stri
   return obj.items.flatMap((it) => itemShapes(it, { key: key + "." + it.index, color, opacity: Math.min(1, opacity), reveal: 1, dx: at[0], dy }));
 }
 
-function frame<P extends string>(pen: Pen, p: number, id: string, roles: Readonly<Record<P, ExplainRole>>): Frame<P> {
+/** The box a laid-out label covers with its middle at a stage pixel, a little padded. */
+export function labelRect(obj: MathObject, at: Vec2, pad = 2): Rect {
+  const h = obj.height + obj.depth;
+  const x0 = at[0] + obj.origin[0];
+  return { x0: x0 - pad, y0: at[1] - h / 2 - pad, x1: x0 + obj.width + pad, y1: at[1] + h / 2 + pad };
+}
+
+/** A label as drawn in one frame: its key, text and box in stage pixels. */
+export interface PlacedLabel {
+  readonly key: string;
+  readonly tex: string;
+  readonly rect: Rect;
+  readonly fixed: boolean;
+}
+
+/** The labels each pen's last explainer frame placed, for tests and checks. */
+const placedByPen = new WeakMap<Pen, readonly PlacedLabel[]>();
+
+/** The labels an explainer frame drew with this pen, in stage pixels; empty for a pen no explainer drew with. */
+export function placedLabels(pen: Pen): readonly PlacedLabel[] {
+  return placedByPen.get(pen) ?? [];
+}
+
+/** Adds labels drawn with another pen whose shapes this pen took over, as a sequence does with its parts. */
+export function addPlacedLabels(pen: Pen, labels: readonly PlacedLabel[]): void {
+  placedByPen.set(pen, [...placedLabels(pen), ...labels]);
+}
+
+/** The points a label must leave visible: every dot drawn so far, with a little room around it. */
+function markedPoints(pen: Pen): Rect[] {
+  const out: Rect[] = [];
+  for (const s of pen.shapes()) {
+    if (s.kind !== "dot" || !(s.opacity > 0.05)) continue;
+    const r = s.radius + 3;
+    out.push({ x0: s.at[0] - r, y0: s.at[1] - r, x1: s.at[0] + r, y1: s.at[1] + r });
+  }
+  return out;
+}
+
+const STAGE_BOUNDS: Rect = { x0: 4, y0: 4, x1: STAGE_W - 4, y1: STAGE_H - 4 };
+
+function frame<P extends string>(pen: Pen, p: number, id: string, roles: Readonly<Record<P, ExplainRole>>): Frame<P> & { flush(): void } {
   const reduced = pen.reducedMotion;
   const t = pen.timeline;
   const windowOf = (i: number, a: number, b: number): readonly [number, number] => {
@@ -236,10 +313,33 @@ function frame<P extends string>(pen: Pen, p: number, id: string, roles: Readonl
   const o0 = pen.map([0, 0]);
   const o1 = pen.map([1, 0]);
   const unit = Math.hypot(o1[0] - o0[0], o1[1] - o0[1]) || 1;
+  // Labels wait until the frame is drawn, so each can see every other label and every marked point, and are
+  // drawn last, above the picture: fixed ones first, then the others in the order they were asked for.
+  const pending: { obj: MathObject; at: Vec2; key: string; tex: string; color: string; opacity: number; fixed: boolean }[] = [];
   const screenLabel = (tex: string, at: Vec2, key: string, o: LabelOptions = {}): void => {
-    const obj = laidOut(tex, o.size ?? 22, o.align ?? "middle");
+    const opacity = o.opacity ?? 1;
     const off = o.offset ?? [0, 0];
-    pen.add(placeFormula(obj, [at[0] + off[0], at[1] + off[1]], id + "." + key, o.color ?? pen.hue("ink"), o.opacity ?? 1));
+    const where: Vec2 = [at[0] + off[0], at[1] + off[1]];
+    if (!(opacity > 0.001) || !Number.isFinite(where[0]) || !Number.isFinite(where[1])) return;
+    const obj = laidOut(tex, o.size ?? 22, o.align ?? "middle");
+    pending.push({ obj, at: where, key: id + "." + key, tex, color: o.color ?? pen.hue("ink"), opacity, fixed: o.fixed ?? false });
+  };
+  const flush = (): void => {
+    const taken: Rect[] = markedPoints(pen);
+    const placed: PlacedLabel[] = [];
+    for (const fixed of [true, false]) {
+      for (const l of pending) {
+        if (l.fixed !== fixed) continue;
+        const want = labelRect(l.obj, l.at);
+        const [dx, dy] = fixed ? [0, 0] : placeRect(want, taken, STAGE_BOUNDS);
+        const rect: Rect = { x0: want.x0 + dx, y0: want.y0 + dy, x1: want.x1 + dx, y1: want.y1 + dy };
+        taken.push(rect);
+        placed.push({ key: l.key, tex: l.tex, rect, fixed });
+        pen.add(placeFormula(l.obj, [l.at[0] + dx, l.at[1] + dy], l.key, l.color, l.opacity));
+      }
+    }
+    pending.length = 0;
+    placedByPen.set(pen, placed);
   };
   return {
     pen,
@@ -254,6 +354,7 @@ function frame<P extends string>(pen: Pen, p: number, id: string, roles: Readonl
     key: (name) => id + "." + name,
     screenLabel,
     label: (tex, at, key, o = {}) => screenLabel(tex, pen.map(at), key, o),
+    flush,
   };
 }
 
@@ -335,13 +436,13 @@ export function drawAxes<P extends string>(c: Frame<P>, spec: AxesSpec): void {
   for (const v of ticksOf(x0, x1, xs)) {
     const o = shown(v, x0, x1);
     pen.line([v, cy - half], [v, cy + half], { color, width: lw, opacity: o, key: c.key("axes.xt" + v) });
-    if (Math.abs(v - cx) > 1e-9) c.label(fmt(v), [v, cy], "axes.xl" + v, { size: 15, offset: [0, 16], color: c.role("muted"), opacity: o * lab });
+    if (Math.abs(v - cx) > 1e-9) c.label(fmt(v), [v, cy], "axes.xl" + v, { size: 15, offset: [0, 16], color: c.role("muted"), opacity: o * lab, fixed: true });
   }
   for (const t of ticksOf(spec.y[0], spec.y[1], ys)) {
     const v = t * sy;
     const o = shown(v, y0, y1);
     pen.line([cx - half, v], [cx + half, v], { color, width: lw, opacity: o, key: c.key("axes.yt" + t) });
-    if (Math.abs(v - cy) > 1e-9) c.label(fmt(t), [cx, v], "axes.yl" + t, { size: 15, offset: [-10, 0], align: "end", color: c.role("muted"), opacity: o * lab });
+    if (Math.abs(v - cy) > 1e-9) c.label(fmt(t), [cx, v], "axes.yl" + t, { size: 15, offset: [-10, 0], align: "end", color: c.role("muted"), opacity: o * lab, fixed: true });
   }
 }
 

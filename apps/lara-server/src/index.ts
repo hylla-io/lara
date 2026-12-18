@@ -18,7 +18,7 @@
 import { type FSWatcher, watch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { siteLayout } from "lara-sida";
 import { MANIFEST_PATH, toBase64url } from "lara-delat";
 import { type Applet, appletFile, buildApplet, readTree } from "./applet.ts";
@@ -50,6 +50,7 @@ import {
   doorOf,
   HSTS_VALUE,
   type NetIface,
+  originAllowed,
   pickTailscaleAddress,
   secureContextNote,
   type ServerArgs,
@@ -78,6 +79,8 @@ import { tutorModel } from "lara-larare";
 import { ENV_KEYS, type Model } from "uttag";
 import { TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
 import { handleSync, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps } from "./sync.ts";
+import { createNarrationRoute, isNarrationPath } from "./narration-route.ts";
+import { bunFetch, bunRunner, createVoiceEngine, type VoiceEngine } from "lara-rost";
 
 export {
   cacheControl,
@@ -363,6 +366,11 @@ export interface StartOptions {
    * (lara-larare's tutorModel, capped at TUTOR_MAX_CALLS_PER_DAY calls a day). null: off.
    */
   readonly tutorModel?: Model | null;
+  /**
+   * The voice engine behind narration (CONTRACT.md, "Narration"); given in tests with fake speakers. Left out, it is
+   * lara-rost's engine over <data>/rost, made at the first narration request, reading its key at each call.
+   */
+  readonly voiceEngine?: VoiceEngine;
 }
 
 export interface RunningServer {
@@ -379,6 +387,7 @@ interface Context {
   readonly bundles: () => Bundles;
   readonly applet: () => Applet;
   readonly port: () => number;
+  readonly narration: (request: Request) => Promise<Response>;
 }
 
 async function serveStatic(ctx: Context, request: Request, path: string, head: boolean): Promise<Response> {
@@ -432,6 +441,19 @@ async function route(ctx: Context, request: Request, door: Door): Promise<Respon
   const secure = door.scheme === "https";
   const path = new URL(request.url).pathname;
   if (path.startsWith(SYNC_PREFIX)) return handleSync(ctx.sync, request);
+  if (isNarrationPath(path)) {
+    if (request.method !== "GET" && request.method !== "HEAD" && !originAllowed({ origin: request.headers.get("origin"), host, secure })) {
+      return withSecurityHeaders(json(403, { error: "origin", message: "this Origin may not write" }));
+    }
+    let response: Response;
+    try {
+      response = await ctx.narration(request);
+    } catch (e) {
+      ctx.options.log("lara-server: " + (e as Error).name + " on " + path + ": " + (e as Error).message);
+      response = json(500, { error: "server", message: "server error" });
+    }
+    return withSecurityHeaders(response);
+  }
   if (isApiPath(path)) {
     let response: Response;
     try {
@@ -648,6 +670,23 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       },
     },
     staticRoot,
+    narration: createNarrationRoute({
+      dir: join(resolve(options.dataDir), "rost"),
+      env,
+      clock: () => new Date(now()),
+      log,
+      engine: async () =>
+        options.voiceEngine ??
+        createVoiceEngine({
+          run: bunRunner,
+          fetch: bunFetch,
+          env,
+          clock: () => new Date(now()),
+          dir: join(resolve(options.dataDir), "rost"),
+          runId: "lara-server-" + new Date(now()).toISOString() + "-" + crypto.randomUUID().slice(0, 8),
+          onLedgerFault: (e) => log("lara-server: the voice ledger could not be written: " + e.message),
+        }),
+    }),
     bundles: () => bundles,
     applet: () => applet,
     port: () => port,

@@ -22,6 +22,7 @@
     "handstil": "workspace:*",
     "lara-yta": "workspace:*",
     "lara-larare": "workspace:*",
-    "lara-bok": "workspace:*"
+    "lara-bok": "workspace:*",
+    "lara-rost": "workspace:*"
   }
 }

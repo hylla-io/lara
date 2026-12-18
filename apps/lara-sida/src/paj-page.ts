@@ -4,10 +4,14 @@
  * address's hash says which (#scene-<n>), so Back and the trail go up to the list in the page.
  * Sound comes from paj's narrator chain (prepared audio, else silent captions with a visible note;
  * never the browser's speech); the player starts it only inside its own Play button's click.
+ * Under the player, the scene's voice (explainer-voice-view.ts): its made narration in the chosen voice plays with
+ * the picture; without one, one button makes it at the price shown, and "Change voice" opens the chooser.
  */
-import { type MountedPlayer, mountPlayer } from "@hylla-io/paj";
+import { type MountedPlayer, mountPlayer, type Scene, sentencesOf } from "@hylla-io/paj";
 import { demoScenes } from "@hylla-io/paj/demo";
-import { el, must } from "./dom.ts";
+import { el, getJson, must, postJson } from "./dom.ts";
+import { narratedScene } from "./explainer-voice.ts";
+import { mountVoiceView } from "./explainer-voice-view.ts";
 import { explainerRows, explainerTrail, sceneOfHash } from "./explainer-list.ts";
 import { singleFrameScheduler } from "./frames.ts";
 import { pageNarrator, stageOptions } from "./paj-choice.ts";
@@ -22,6 +26,7 @@ const list = must<HTMLUListElement>("#explainer-list");
 const stageView = must<HTMLElement>("#stage-view");
 const host = must<HTMLElement>("#player");
 const stageHeading = must<HTMLElement>("#stage-h");
+const voiceRoot = must<HTMLElement>("#voice");
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const chevron = (): SVGSVGElement => {
@@ -47,9 +52,13 @@ const scheduler = singleFrameScheduler({
 });
 // One narrator for the page's life: iPadOS lets an audio element a tap once started play again,
 // and refuses a fresh one, so opening another scene must not make a new one.
-const narrator = pageNarrator({});
+// Its element sits in the page (never shown), so a test can see that the voice plays.
+const narrationAudio = (): HTMLAudioElement => document.body.appendChild(el("audio", { attrs: { "data-audio": "narration", preload: "auto" } }));
+const narrator = pageNarrator({ makeAudio: narrationAudio });
 let mounted: MountedPlayer | null = null;
 let muted = false;
+/** The scene open on the stage, as the list has it. */
+let current: Scene | null = null;
 
 function close(): void {
   if (mounted) muted = mounted.player.view().muted;
@@ -57,10 +66,40 @@ function close(): void {
   mounted = null;
 }
 
+function mountScene(scene: Scene, play: boolean): void {
+  const focused = host.contains(document.activeElement);
+  close();
+  // One scene a player: its chips and previous and next would lead nowhere, so the page hides them.
+  mounted = mountPlayer(host, { scenes: [scene], narrator, ...stageOptions(), reducedMotion: "system", label: scene.title, scheduler, muted });
+  mounted.player.subscribe((v) => {
+    if (v.playing) voice.pauseSample();
+  });
+  if (play) mounted.player.play();
+  if (focused || play) host.querySelector<HTMLButtonElement>(".paj-play")?.focus({ preventScroll: true });
+}
+
+const voice = mountVoiceView({
+  root: voiceRoot,
+  get: getJson,
+  post: postJson,
+  unlock: () => narrator.unlock?.(),
+  pausePlayer: () => mounted?.player.pause(),
+  sampleAudio: document.body.appendChild(el("audio", { attrs: { "data-audio": "sample", preload: "auto" } })),
+  useNarration: (narration, play) => {
+    if (current === null) return;
+    const scene = narration === null ? current : (narratedScene(current, narration) ?? current);
+    // A scene the person already started keeps playing as it is, unless the voice was just made for it.
+    if (!play && mounted?.player.view().playing) return;
+    mountScene(scene, play);
+  },
+});
+
 function show(moved: boolean): void {
   const index = sceneOfHash(location.hash, demoScenes.length);
   close();
   if (index === null) {
+    current = null;
+    voice.hide();
     app.classList.remove("stage-app");
     stageView.hidden = true;
     listView.hidden = false;
@@ -74,8 +113,9 @@ function show(moved: boolean): void {
   stageView.hidden = false;
   stageView.setAttribute("aria-label", "Explainer: " + scene.title);
   app.classList.add("stage-app");
-  // One scene a player: its chips and previous and next would lead nowhere, so the page hides them.
-  mounted = mountPlayer(host, { scenes: [scene], narrator, ...stageOptions(), reducedMotion: "system", label: scene.title, scheduler, muted });
+  current = scene;
+  mountScene(scene, false);
+  voice.show(sentencesOf(scene.narration));
   shell.trail(explainerTrail(scene.title));
   // A phone cuts a long name in the trail; the stage says it in full, and the cut crumb carries it too.
   stageHeading.textContent = scene.title;

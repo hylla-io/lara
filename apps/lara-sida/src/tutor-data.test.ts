@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { aboutHash, askBody, askFailure, asTutorReply, asTutorState, followUps, parseAbout, QUESTION_MAX, tutorWho } from "./tutor-data.ts";
+import { aboutHash, askBody, askFailure, asTutorReply, asTutorState, followUps, parseAbout, QUESTION_MAX, tutorWho, proseOfMath, tutorPieces } from "./tutor-data.ts";
 
 test("what a question is about comes from the hash, and goes back into it", () => {
   expect(parseAbout("#concept=c%2Flimit")).toEqual({ concept: "c/limit" });
@@ -59,4 +59,32 @@ test("a failed ask says what to do", () => {
   expect(askFailure(404, {})).toContain("not in your course");
   // No status number, no "server": words for a learner.
   for (const s of [null, 500, 400, 413]) expect(askFailure(s, {})).not.toMatch(/server|\d{3}/);
+});
+
+test("a sentence sent as mathematics reads as text, its symbols inline; a formula stays a formula", () => {
+  expect(proseOfMath("\\text{The integer } x \\text{ is even.}")).toBe("The integer $x$ is even.");
+  expect(proseOfMath("\\text{So } \\sqrt{2} \\notin \\mathbb{Z} \\text{, as we wanted to show.}")).toBe("So $\\sqrt{2} \\notin \\mathbb{Z}$, as we wanted to show.");
+  expect(proseOfMath("\\text{It has } 2 \\text{ roots in all.}")).toBe("It has 2 roots in all.");
+  expect(proseOfMath("x \\in A \\text{ and } y \\in B")).toBeNull();
+  expect(proseOfMath("f(x) = 0 \\quad \\text{if } x < 0")).toBeNull();
+  expect(proseOfMath("\\sqrt{2} \\in \\mathbb{Z}")).toBeNull();
+  expect(proseOfMath("\\text{broken")).toBeNull();
+});
+
+test("a book section and the idea it backs are one pointer line, in the reply's order", () => {
+  const names = { concept: (id: string) => (id === "c/even" ? "Even, odd, divides" : undefined), book: (id: string) => (id === "bop" ? "Book of Proof" : undefined) };
+  const pieces = tutorPieces(
+    [
+      { kind: "text", text: "Look at the definition." },
+      { kind: "concept", conceptId: "c/even" },
+      { kind: "section", source: "bop", chapter: "4", section: "4.2" },
+      { kind: "section", source: "other", chapter: "1" },
+    ] as never,
+    names,
+  );
+  expect(pieces.map((p) => (p.kind === "pointer" ? [p.conceptId, p.text, p.where] : p.block.kind))).toEqual([
+    "text",
+    ["c/even", "Even, odd, divides", "Book of Proof, 4, 4.2"],
+    [null, "other, 1", null],
+  ]);
 });

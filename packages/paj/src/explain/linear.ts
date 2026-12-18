@@ -98,7 +98,13 @@ export function makeMatrix(data: MatrixData, options: ExplainOptions = {}): Expl
       const corners = ([[0, 0], [1, 0], [1, 1], [0, 1]] as const).map((v) => apply(mt, v));
       pen.polygon(corners, { fill: c.hue("area"), fillOpacity: pen.theme.fills.strong, stroke: c.hue("area"), width: lw.stroke, opacity: sq, key: c.key("square") });
       const mid = apply(mt, [0.5, 0.5]);
-      c.label("\\det = " + fmt(det), mid, "det", { size: 20, offset: [0, 0], color: c.role("ink"), opacity: c.beat(areaSlot, 0.3, 0.8) });
+      // On screen: the way from the origin to a point, and a label just past a point, away from the square's middle.
+      const o = pen.map([0, 0]);
+      const unitTo = (p: Vec2, from: Vec2): Vec2 => {
+        const d: Vec2 = [p[0] - from[0], p[1] - from[1]];
+        const n = Math.hypot(d[0], d[1]);
+        return n > 1e-9 ? [d[0] / n, d[1] / n] : [1, 0];
+      };
       const basis = c.beat(1, 0, 0.6);
       const I = apply(mt, [1, 0]);
       const J = apply(mt, [0, 1]);
@@ -107,9 +113,16 @@ export function makeMatrix(data: MatrixData, options: ExplainOptions = {}): Expl
       const cols = c.beat(3, 0, 0.6);
       c.label("\\mathbf{i}", I, "iname", { size: 22, offset: [14, 16], color: c.hue("i"), opacity: basis * (1 - cols) });
       c.label("\\mathbf{j}", J, "jname", { size: 22, offset: [-16, -10], color: c.hue("j"), opacity: basis * (1 - cols) });
-      c.label(column(m[0][0], m[1][0]), I, "icol", { size: 18, align: "start", offset: [12, 0], color: c.hue("i"), opacity: cols });
-      c.label(column(m[0][1], m[1][1]), J, "jcol", { size: 18, align: "start", offset: [12, 0], color: c.hue("j"), opacity: cols });
+      // Each column sits past its arrow's tip, on the arrow's own line, clear of the square and the other arrow.
+      const past = (tip: Vec2, px: number): Vec2 => {
+        const u = unitTo(pen.map(tip), o);
+        return [u[0] * px, u[1] * px];
+      };
+      c.label(column(m[0][0], m[1][0]), I, "icol", { size: 18, offset: past(I, 30), color: c.hue("i"), opacity: cols });
+      c.label(column(m[0][1], m[1][1]), J, "jcol", { size: 18, offset: past(J, 30), color: c.hue("j"), opacity: cols });
       c.screenLabel("A = " + bmatrix(m), [30, 50], "matrix", { align: "start", size: 24, color: c.role("ink"), opacity: c.beat(2, 0, 0.3) });
+      // The determinant reads under the matrix, where no arrow crosses it; the shaded square shows what it measures.
+      c.screenLabel("\\det A = " + fmt(det), [30, 50], "det", { align: "start", size: 22, color: c.role("ink"), opacity: c.beat(areaSlot, 0.3, 0.8) });
       if (eigenSlot >= 0) {
         const e = c.beat(eigenSlot, 0, 0.3);
         eig.forEach((ev, n) => {
@@ -117,7 +130,12 @@ export function makeMatrix(data: MatrixData, options: ExplainOptions = {}): Expl
           pen.line(line?.[0] ?? [0, 0], line?.[1] ?? [0, 0], { color: c.hue("eigen"), width: lw.stroke, dashed: true, opacity: line === null ? 0 : e, key: c.key("span" + n) });
           const v = apply(mt, ev.vector);
           arrow(c, [0, 0], v, "eig" + n, { color: c.hue("eigen"), width: lw.highlight, opacity: e });
-          c.label("\\lambda = " + fmt(ev.value), v, "lambda" + n, { size: 20, align: "start", offset: [12, -14], color: c.hue("eigen"), opacity: c.beat(eigenSlot, 0.5, 0.9) });
+          // Beside the arrow's tip, across its line and away from the square, so the dashed line stays clear.
+          const along = unitTo(pen.map(v), o);
+          let across: Vec2 = [-along[1], along[0]];
+          const toMid = unitTo(pen.map(mid), pen.map(v));
+          if (across[0] * toMid[0] + across[1] * toMid[1] > 0) across = [-across[0], -across[1]];
+          c.label("\\lambda = " + fmt(ev.value), v, "lambda" + n, { size: 20, offset: [across[0] * 30 - along[0] * 10, across[1] * 30 - along[1] * 10], color: c.hue("eigen"), opacity: c.beat(eigenSlot, 0.5, 0.9) });
         });
       }
     },

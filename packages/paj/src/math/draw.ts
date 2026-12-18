@@ -50,8 +50,9 @@ const path = (key: string, points: readonly Vec2[], look: ItemLook, width: numbe
   dashed: false,
 });
 
-/** The outline of a stretched delimiter in its box, or null to draw it as text. */
-function delimiterLines(item: MathItem): Vec2[][] | null {
+/** The outline of a stretched delimiter in its box, or null to draw it as text: kvot's own when it gives one. */
+function delimiterLines(item: MathItem): (readonly (readonly Vec2[])[]) | null {
+  if (item.outline !== undefined && item.outline !== null && item.outline.length > 0) return item.outline;
   const { x, width: w } = item;
   const top = item.y - item.height;
   const bottom = item.y + item.depth;
@@ -93,7 +94,7 @@ const moved = (lines: readonly (readonly Vec2[])[], dx: number, dy: number): Vec
 
 /** True when the item is drawn as lines that a pen writes, rather than as text that fades in. */
 export function drawsAsStrokes(item: MathItem): boolean {
-  return item.kind === "rule" || item.kind === "radical" || item.strokes !== null || (item.kind === "delimiter" && delimiterLines(item) !== null);
+  return item.kind === "rule" || item.kind === "radical" || item.strokes !== null || (item.kind !== "glyph" && delimiterLines(item) !== null);
 }
 
 export function itemShapes(item: MathItem, look: ItemLook): Shape[] {
@@ -118,7 +119,7 @@ export function itemShapes(item: MathItem, look: ItemLook): Shape[] {
   }
   if (item.kind === "radical") return lines([radicalLine(item)], strokeWidth(item.size));
   if (item.strokes !== null) return lines(item.strokes, strokeWidth(item.size));
-  const stretched = item.kind === "delimiter" ? delimiterLines(item) : null;
+  const stretched = item.kind !== "glyph" ? delimiterLines(item) : null;
   if (stretched !== null) return lines(stretched, strokeWidth(item.size));
   return [{
     kind: "text",

@@ -40,7 +40,7 @@ export function createMeasuredGlyphs(measure: Measurer): GlyphSource {
       let m: GlyphMetrics;
       if (symbol.trim() === "") m = { width: SPACE * Array.from(symbol).length, height: 0, depth: 0 };
       else {
-        const t = measure(symbol, style.font, MEASURE_PX);
+        const t = measure(styledText(symbol, style.font), style.font, MEASURE_PX);
         const n = (v: number): number => (Number.isFinite(v) ? Math.max(0, v / MEASURE_PX) : 0);
         m = { width: n(t.width), height: n(t.actualBoundingBoxAscent), depth: n(t.actualBoundingBoxDescent) };
       }
@@ -48,6 +48,28 @@ export function createMeasuredGlyphs(measure: Measurer): GlyphSource {
       return m;
     },
   };
+}
+
+/** Unicode mathematical alphanumerics for the fonts a system serif cannot set by style alone. */
+const ALPHABETS: Partial<Record<GlyphFont, { upper: number; lower?: number; digit?: number; holes: Readonly<Record<string, number>> }>> = {
+  "double-struck": { upper: 0x1d538, lower: 0x1d552, digit: 0x1d7d8, holes: { C: 0x2102, H: 0x210d, N: 0x2115, P: 0x2119, Q: 0x211a, R: 0x211d, Z: 0x2124 } },
+  script: { upper: 0x1d49c, holes: { B: 0x212c, E: 0x2130, F: 0x2131, H: 0x210b, I: 0x2110, L: 0x2112, M: 0x2133, R: 0x211b } },
+};
+
+/** The text as the font draws it: ℤ for a double-struck Z, 𝒜 for a script A; other fonts unchanged. */
+export function styledText(text: string, font: GlyphFont): string {
+  const a = ALPHABETS[font];
+  if (!a) return text;
+  let out = "";
+  for (const ch of text) {
+    const hole = a.holes[ch];
+    if (hole !== undefined) out += String.fromCodePoint(hole);
+    else if (ch >= "A" && ch <= "Z") out += String.fromCodePoint(a.upper + ch.charCodeAt(0) - 65);
+    else if (ch >= "a" && ch <= "z" && a.lower !== undefined) out += String.fromCodePoint(a.lower + ch.charCodeAt(0) - 97);
+    else if (ch >= "0" && ch <= "9" && a.digit !== undefined) out += String.fromCodePoint(a.digit + ch.charCodeAt(0) - 48);
+    else out += ch;
+  }
+  return out;
 }
 
 const LOWER_GREEK = /^[α-ωϵϑϕϖϱς]$/u;
@@ -81,12 +103,14 @@ export interface SvgText {
   readonly size: number;
   readonly stretch: number;
   readonly cy: number;
+  readonly color?: string;
 }
 
 export type SvgItem =
   | SvgText
-  | { readonly kind: "rect"; readonly x: number; readonly y: number; readonly w: number; readonly h: number; readonly mark: boolean }
-  | { readonly kind: "path"; readonly d: string };
+  | { readonly kind: "rect"; readonly x: number; readonly y: number; readonly w: number; readonly h: number; readonly mark: boolean; readonly color?: string }
+  /** A stroked outline (a root sign, a stretched delimiter, a wide accent), never filled; w is its stroke width. */
+  | { readonly kind: "path"; readonly d: string; readonly w: number; readonly color?: string };
 
 export interface SvgPicture {
   readonly width: number;
@@ -115,27 +139,29 @@ export function mathSvgItems(options: {
   const X = (x: number): number => pad + x * em;
   const Y = (y: number): number => pad + (layout.height + y) * em;
   const items: SvgItem[] = [];
+  const colored = <T extends object>(o: T, color: string | undefined): T => (color === undefined ? o : { ...o, color });
   for (const it of layout.items) {
     if (it.kind === "rule") {
-      items.push({ kind: "rect", x: X(it.x), y: Y(it.y - it.height), w: it.width * em, h: (it.height + it.depth) * em, mark: false });
+      items.push(colored({ kind: "rect" as const, x: X(it.x), y: Y(it.y - it.height), w: it.width * em, h: (it.height + it.depth) * em, mark: false }, it.color));
     } else if (it.kind === "radical") {
-      const left = X(it.x);
-      const w = it.width * em;
-      const top = Y(it.y - it.height);
-      const bottom = Y(it.y + it.depth);
-      const mid = Y(it.y - it.height * 0.35);
-      items.push({ kind: "path", d: "M" + f(left) + " " + f(mid) + "L" + f(left + w * 0.3) + " " + f(bottom) + "L" + f(left + w) + " " + f(top) });
+      // The root's bar is the rule kvot places beside it; the sign ends on the bar's middle so the two join.
+      const bar = layout.items.find((r) => r.kind === "rule" && r.nodeId === it.nodeId && Math.abs(r.x - (it.x + it.width)) < 1e-6);
+      const t = bar ? bar.height + bar.depth : 0.04 * it.scale;
+      items.push(colored({ kind: "path" as const, d: radicalPath(X(it.x), it.width * em, Y(it.y), Y(it.y - it.height + t / 2), Y(it.y + it.depth), it.scale * em), w: Math.max(1, t * em * 1.3) }, it.color));
     } else if (it.symbol !== undefined) {
       let font = fonts.get(it.nodeId) ?? "upright";
       if (font === "upright" && LOWER_GREEK.test(it.symbol)) font = "italic";
       const size = it.scale * em;
-      if (it.kind === "delimiter") {
+      const outline = it.path !== undefined ? pathInPixels(it.path, (a, b) => [X(it.x + a), Y(it.y + b)]) : null;
+      if (outline !== null) {
+        items.push(colored({ kind: "path" as const, d: outline, w: Math.max(1, (it.stroke ?? 0.06 * it.scale) * em) }, it.color));
+      } else if (it.kind === "delimiter") {
         // Natural delimiters span one em centred on the axis; a taller one is stretched about its centre.
         const stretch = Math.max(1, (it.height + it.depth) / it.scale);
         const cy = Y(it.y + (it.depth - it.height) / 2);
-        items.push({ kind: "text", x: X(it.x), y: cy + AXIS * size, text: it.symbol, font, size, stretch, cy });
+        items.push(colored({ kind: "text" as const, x: X(it.x), y: cy + AXIS * size, text: styledText(it.symbol, font), font, size, stretch, cy }, it.color));
       } else {
-        items.push({ kind: "text", x: X(it.x), y: Y(it.y), text: it.symbol, font, size, stretch: 1, cy: Y(it.y) });
+        items.push(colored({ kind: "text" as const, x: X(it.x), y: Y(it.y), text: styledText(it.symbol, font), font, size, stretch: 1, cy: Y(it.y) }, it.color));
       }
     }
     if (options.marked?.has(it.nodeId) && it.kind === "glyph") {
@@ -143,6 +169,36 @@ export function mathSvgItems(options: {
     }
   }
   return { width: Math.ceil(layout.width * em + 2 * pad), height: Math.ceil((layout.height + layout.depth) * em + 2 * pad), items };
+}
+
+/**
+ * A root sign in pixels: a short rising hook at about the height of an x, a steep stroke down to the bottom, and a
+ * long stroke up to the bar at its right end. `size` is the font size of the root's style.
+ */
+export function radicalPath(left: number, width: number, baseline: number, barMid: number, bottom: number, size: number): string {
+  const knee = baseline - 0.4 * size;
+  return (
+    "M" + f(left) + " " + f(knee + 0.06 * size) +
+    "L" + f(left + width * 0.22) + " " + f(knee) +
+    "L" + f(left + width * 0.5) + " " + f(bottom) +
+    "L" + f(left + width) + " " + f(barMid)
+  );
+}
+
+/** kvot's outline (absolute M, L, Q and C commands in em) with every point mapped to pixels; null for anything else. */
+export function pathInPixels(d: string, to: (x: number, y: number) => readonly [number, number]): string | null {
+  if (!/^[MLQCZ\d\s.,-]+$/.test(d)) return null;
+  let out = "";
+  for (const part of d.match(/[MLQCZ][^MLQCZ]*/g) ?? []) {
+    const nums = (part.slice(1).match(/-?\d*\.?\d+(?:e-?\d+)?/g) ?? []).map(Number);
+    if (nums.length % 2 !== 0 || nums.some((n) => !Number.isFinite(n))) return null;
+    out += part[0];
+    for (let i = 0; i < nums.length; i += 2) {
+      const [x, y] = to(nums[i] ?? 0, nums[i + 1] ?? 0);
+      out += (i > 0 ? " " : "") + f(x) + " " + f(y);
+    }
+  }
+  return out === "" ? null : out;
 }
 
 /** Ids of the nodes kvot itself marked as doubtful while parsing. */

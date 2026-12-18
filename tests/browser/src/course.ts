@@ -256,7 +256,7 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         await page.route("**/api/tutor/ask", (r) => {
           asked += 1;
           const body = asked === 1
-            ? { on: true, hintLevel: 0, gaveAnswer: false, blocks: [{ kind: "text", text: "Near the point, not at it." }, { kind: "concept", conceptId: "c/function" }] }
+            ? { on: true, hintLevel: 0, gaveAnswer: false, blocks: [{ kind: "text", text: "Near the point, not at it." }, { kind: "math", latex: "\\sqrt{2} \\in \\mathbb{Z}" }, { kind: "math", latex: "\\text{The integer } x \\text{ is even.}" }, { kind: "concept", conceptId: "c/function" }] }
             : { on: true, hintLevel: asked - 1, gaveAnswer: false, blocks: [{ kind: "hint", level: Math.min(3, asked - 1), text: "Put x = 3 in." }] };
           return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
         });
@@ -273,6 +273,13 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         await page.keyboard.press("Enter");
         await page.locator(".msg.tutor", { hasText: "Near the point, not at it." }).waitFor();
         assert((await page.inputValue("#q")) === "", "the box was not cleared after an answer");
+        // A root sign is drawn as a stroke that meets its bar, never as a filled wedge; a sentence sent as
+        // mathematics reads as a sentence, with only its symbol set as mathematics.
+        const roots = await page.locator(".msg.tutor .bmath svg.math path").evaluateAll((ps) => ps.map((p) => p.getAttribute("fill") + "/" + p.getAttribute("stroke")));
+        assert(roots.length > 0 && roots.every((r) => r === "none/currentColor"), "a root sign is not a plain stroke: " + roots.join(", "));
+        assert((await page.locator(".msg.tutor .bmath svg.math text", { hasText: "ℤ" }).count()) === 1, "the integers are not drawn as a double-struck Z");
+        const sentence = page.locator(".msg.tutor p", { hasText: "The integer" });
+        assert((await sentence.count()) === 1 && (await sentence.locator(".imath").count()) === 1, "a sentence sent as mathematics is not read as text");
         await page.goto(base + "/tutor.html#problem=p%2Flimit-1");
         await page.fill("#q", "Help me start.");
         await page.click("#ask");
@@ -282,7 +289,9 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         await shot("tutor-on");
         await page.click("#about-drop");
         assert(await page.locator("#about").isHidden(), "the subject was not dropped");
-        await page.locator("a.chip", { hasText: "Function" }).click();
+        // The pointer is one quiet line, not a chip, and it opens the idea.
+        assert((await page.locator(".msg.tutor .chip").count()) === 0, "the tutor's pointer is a chip again");
+        await page.locator(".msg.tutor .ref a", { hasText: "Function" }).click();
         await page.waitForURL(/\/course\.html#\/concept\/c%2Ffunction$/);
         await page.unroute("**/api/tutor/ask");
         await page.unroute("**/api/tutor");

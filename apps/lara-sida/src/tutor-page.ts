@@ -12,7 +12,7 @@ import { API_COURSE_GRAPH, asCourse, asGraph, asProblem, courseHref, routePath, 
 import { announce, el, getJson, must, postJson } from "./dom.ts";
 import { mathSvg } from "./math-view.ts";
 import { mountShell } from "./shell.ts";
-import { type About, aboutHash, API_TUTOR, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, followUps, parseAbout, type Turn, tutorWho } from "./tutor-data.ts";
+import { type About, aboutHash, API_TUTOR, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, followUps, parseAbout, proseOfMath, type TutorPiece, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
 
 const shell = mountShell({ place: "tutor", trail: [{ label: "Tutor" }] });
 shell.sync(null);
@@ -37,30 +37,38 @@ const books = new Map<string, string>();
 let turns: Turn[] = [];
 let on = false;
 
-const conceptLink = (id: string, text?: string): HTMLElement =>
-  el("li", {}, [el("a", { class: "chip", text: text && text.trim() !== "" ? text : (titles.get(id) ?? "Open the idea"), attrs: { href: courseHref({ kind: "concept", id }) } })]);
+/** One small line that opens an idea in the course, with where the books say it when they do. */
+function pointerLine(conceptId: string | null, text: string, where: string | null): HTMLElement {
+  if (conceptId === null) return el("p", { class: "ref small muted", text: "In your books: " + text });
+  const link = el("a", { text, attrs: { href: courseHref({ kind: "concept", id: conceptId }) } });
+  return el("p", { class: "ref small" }, where === null ? [link] : [link, el("span", { class: "muted", text: " · " + where })]);
+}
 
-function blockNode(b: TutorBlockView): HTMLElement {
+function blockNode(b: TutorBlockView, hints: number): HTMLElement {
   switch (b.kind) {
     case "text":
       return el("p", {}, textNodes(b.text));
     case "math": {
+      // A sentence sent as mathematics reads as a sentence, its symbols set inline.
+      const prose = proseOfMath(b.latex);
+      if (prose !== null) return el("p", {}, textNodes(prose));
       const svg = mathSvg({ latex: b.latex, em: 19 });
       return el("div", { class: "bmath" }, [svg ?? el("code", { text: b.latex })]);
     }
     case "concept":
-      return el("ul", { class: "chips refs" }, [conceptLink(b.conceptId, b.text)]);
-    case "section": {
-      const where = [books.get(b.source) ?? b.source, b.chapter, b.section].filter((x) => x).join(", ");
-      return el("p", { class: "small muted", text: "In your books: " + where + (b.text ? ". " + b.text : "") });
+      return pointerLine(b.conceptId, b.text && b.text.trim() !== "" ? b.text : (titles.get(b.conceptId) ?? "Open the idea"), null);
+    case "section":
+      return pointerLine(null, [books.get(b.source) ?? b.source, b.chapter, b.section].filter((x) => x).join(", ") + (b.text ? ". " + b.text : ""), null);
+    case "hint": {
+      // The line above already says it is a hint; a number shows only when there are several.
+      const text = el("p", {}, textNodes(b.text));
+      return el("div", { class: "hint" }, hints > 1 ? [el("p", { class: "hint-n", text: "Hint " + b.level }), text] : [text]);
     }
-    case "hint":
-      return el("div", { class: "card sunk hint" }, [el("p", { class: "small muted", text: "Hint " + b.level }), el("p", {}, textNodes(b.text))]);
     case "answer":
-      return el("div", { class: "card answer" }, [el("p", { class: "small muted", text: "The answer" }), el("p", {}, textNodes(b.text))]);
+      return el("div", { class: "answer" }, [el("p", {}, textNodes(b.text))]);
     case "next": {
       const p = el("p", {}, ["Next: ", ...textNodes(b.text)]);
-      return b.conceptId ? el("div", {}, [p, el("ul", { class: "chips refs" }, [conceptLink(b.conceptId)])]) : p;
+      return b.conceptId ? el("div", {}, [p, pointerLine(b.conceptId, titles.get(b.conceptId) ?? "Open the idea", null)]) : p;
     }
     case "check": {
       const parts: Node[] = [el("p", {}, textNodes(b.question))];
@@ -74,9 +82,15 @@ function blockNode(b: TutorBlockView): HTMLElement {
   }
 }
 
+function pieceNode(p: TutorPiece, hints: number): HTMLElement {
+  return p.kind === "pointer" ? pointerLine(p.conceptId, p.text, p.where) : blockNode(p.block, hints);
+}
+
 function turnNode(t: Turn, last: boolean): HTMLLIElement {
   if (t.who === "you") return el("li", { class: "msg you" }, [el("div", { class: "who", text: "You" }), el("div", { class: "body", text: t.text })]);
-  const body = el("div", { class: "body" }, t.blocks.map(blockNode));
+  const hints = t.blocks.filter((b) => b.kind === "hint").length;
+  const pieces = tutorPieces(t.blocks, { concept: (id) => titles.get(id), book: (id) => books.get(id) });
+  const body = el("div", { class: "body" }, pieces.map((p) => pieceNode(p, hints)));
   if (last && on) {
     const asks = followUps(t, about).map((f, i) => {
       const b = el("button", { class: "btn", text: f.label, attrs: { type: "button" } });

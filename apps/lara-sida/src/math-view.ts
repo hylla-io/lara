@@ -40,6 +40,7 @@ export function mathSvg(options: { readonly latex: string; readonly em: number }
       t.setAttribute("x", it.x.toFixed(2));
       t.setAttribute("y", it.y.toFixed(2));
       t.setAttribute("style", "font: " + fontCss(it.font, Number(it.size.toFixed(2))));
+      if (it.color !== undefined) t.setAttribute("fill", it.color);
       if (it.stretch > 1) {
         t.setAttribute("transform", "translate(0 " + it.cy.toFixed(2) + ") scale(1 " + it.stretch.toFixed(3) + ") translate(0 " + (-it.cy).toFixed(2) + ")");
       }
@@ -52,11 +53,17 @@ export function mathSvg(options: { readonly latex: string; readonly em: number }
       r.setAttribute("width", Math.max(0.5, it.w).toFixed(2));
       r.setAttribute("height", Math.max(0.5, it.h).toFixed(2));
       if (it.mark) r.setAttribute("class", "mark");
+      else if (it.color !== undefined) r.setAttribute("fill", it.color);
       svg.append(r);
     } else {
       const p = document.createElementNS(SVG_NS, "path");
+      // A stroke, never a fill: a filled root sign reads as a heavy wedge.
       p.setAttribute("d", it.d);
-      p.setAttribute("class", "radical");
+      p.setAttribute("fill", "none");
+      p.setAttribute("stroke", it.color ?? "currentColor");
+      p.setAttribute("stroke-width", it.w.toFixed(2));
+      p.setAttribute("stroke-linejoin", "round");
+      p.setAttribute("stroke-linecap", "round");
       svg.append(p);
     }
   }

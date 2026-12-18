@@ -9,6 +9,7 @@ import type { Shape } from "../shapes.ts";
 import { clamp } from "../time.ts";
 import { mapper } from "../vec.ts";
 import { fail } from "./check.ts";
+import { addPlacedLabels, placedLabels } from "./kit.ts";
 
 export type Transition = "cut" | "fade";
 
@@ -109,6 +110,7 @@ export function sequence(parts: readonly Scene[], options: SequenceOptions = {})
         if (fadeIn) k = Math.min(k, clamp((p - a) / pad));
         if (lingering) k = Math.min(k, 1 - clamp((p - b) / pad));
         pen.add(sub.shapes().map((s) => fadeShape(s, k, "s" + i + ":")));
+        addPlacedLabels(pen, placedLabels(sub).map((l) => ({ ...l, key: "s" + i + ":" + l.key })));
       });
     },
   };

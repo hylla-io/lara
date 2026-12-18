@@ -783,3 +783,36 @@ whole and atomically; at most 8 MiB, else 507 `full`. The writes follow "Writes 
   course graph does not hold is 404 `not-found`. A model failure is 503 `tutor` with a plain
   message. One question is answered at a time. The conversation is kept in
   `data/tutor/session.json` and the tutor's notes in `data/tutor/me.notes.json`.
+
+## Narration
+
+Explainers' voice, in this server, over `<data>/rost/`: the same folder lara-rost's own pages use, so the chosen
+voice (`voice.json`), the clip cache (`cache/`), the made narrations (`narrations/<id>/`), the ledger and the day's
+cap are shared. The voice engine is lara-rost's, made at the first request that needs it. The key
+(`OPENROUTER_API_KEY`, or `OPENAI_API_KEY` for OpenAI's voices) is read from the environment at each call and never
+kept. Host and, for a write, Origin are checked as for `/api/`; a write must be JSON of at most 32,768 bytes. Until a
+voice is chosen it is `openrouter:hexgrad/kokoro-82m:af_heart`. Refusals here are `{ error, message }`.
+
+- `POST /api/explainer-voice` `{ sentences }` → 200, for the chosen voice and these sentences (a scene's captions, in
+  order): `{ setUp: true, voice: { id, name }, narration, estimateUsd, where }` or `{ setUp: false, voice, message }`.
+  `narration` is the newest made narration of exactly these sentences in this voice and speed whose scene file is
+  still kept (`{ id, audio: { src, marks, duration }, clips: [{ sentence, text, file, seconds }] }`, the file names
+  served under `/api/narration/clip/`), else `null`; a made one plays without the key. `estimateUsd` is what making
+  it costs now (0 when made or free); `where` says in plain words where the captions go ("The captions are sent to
+  OpenRouter, which passes them only to Together."). Without the key, `setUp` is false, `message` is "Voice is not
+  set up on this computer yet.", and nothing is run or sent.
+- `POST /api/explainer-voice/voices` `{ sentences }` → 200 `{ chosen, sampleText, rows: [{ voice, name, about, filter,
+  sceneUsd, sampleUsd }], chips: [{ key, label, count }] }`: the voices that can be used now (a paid one only with its
+  key), the chosen one first. `about` is one plain line with the price first; `filter` the chips a row answers to
+  besides `all`; `sampleUsd` the price of a sample of `sampleText`, to confirm with. `chips` are lara-rost's
+  (Recommended, at most five, then US English, UK English, Other, This Mac, All), counted over every row but the
+  chosen one, and only those with a voice.
+- `POST /api/explainer-voice/choose` `{ voice }` → 200 `{ voice: { id, name } }`, kept in `voice.json` (the speed
+  kept as it was); 400 not a voice id, 404 no such voice, 409 `not-set-up` when its key is not set.
+- lara-rost's narration API, as it is: `GET /api/voices`; `POST /api/narration/plan` `{ sentences, speed? }`;
+  `POST /api/narration/sample` `{ voice, text, confirm: { estimateUsd } }` → `{ audio, seconds, fromCache,
+  estimateUsd }`; `POST /api/narration/make` `{ voice, sentences, speed?, confirm: { estimateUsd } }` → 202 `{ id }`, or
+  a refusal: 400 `missing-key`, 402 over the day's cap, 409 the estimate changed or was not confirmed; `GET
+  /api/narration/<id>` → `{ state: "making" | "done" | "failed", total, progress, made? }`; `GET
+  /api/narration/clip/<file>` → the audio, one byte range honoured (206), as iOS needs. `POST /api/prices/refresh` is
+  off here (404). Its refusals are lara-rost's `{ error }`.

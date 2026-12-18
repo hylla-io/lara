@@ -59,6 +59,9 @@ export const MAX_LEAN_ERRORS = 20;
 export const MAX_LEAN_ERROR = 2000;
 export const MAX_LEAN_BY = 200;
 export const MAX_REGION_ERROR = 500;
+/** "Check my steps" on a region: at most this many verdict pairs are kept on its result. */
+export const MAX_STEPS = 200;
+const VERDICT = /^[a-z][a-z-]{0,31}$/;
 /** The longest side of a stored region picture, in pixels. */
 export const MAX_IMAGE_SIDE = 16_384;
 
@@ -95,6 +98,13 @@ export interface Doubt {
   readonly alternatives?: readonly string[];
 }
 
+/** One verdict of "check my steps": whether line `to` follows from line `from` (0-based lines of stepLines). */
+export interface StepVerdict {
+  readonly from: number;
+  readonly to: number;
+  readonly verdict: string;
+}
+
 export interface RegionResult {
   readonly kind: ResultKind;
   readonly text?: string;
@@ -103,6 +113,8 @@ export interface RegionResult {
   readonly graph?: GraphResult;
   readonly note?: string;
   readonly doubts?: readonly Doubt[];
+  /** The last "check my steps" of this result's LaTeX, kept so it shows after a reload. */
+  readonly steps?: readonly StepVerdict[];
 }
 
 /** A region's shape as the page sets it; its state is changed only by canvas.region.state. */
@@ -264,7 +276,7 @@ function readDoubts(v: unknown, where: string): Doubt[] {
  * lean for "lean", graph for "graph"; "image" needs none, its picture is the region's image).
  */
 export function readRegionResult(v: unknown, where: string): RegionResult {
-  const r = exactKeys(v, where, ["kind"], ["text", "latex", "lean", "graph", "note", "doubts"]);
+  const r = exactKeys(v, where, ["kind"], ["text", "latex", "lean", "graph", "note", "doubts", "steps"]);
   if (!oneOf(RESULT_KINDS, r.kind)) throw new ContractError(where + ".kind must be one of " + RESULT_KINDS.join(", "));
   const out: { -readonly [K in keyof RegionResult]: RegionResult[K] } = { kind: r.kind };
   if (r.text !== undefined) out.text = text(r.text, where + ".text", MAX_RESULT_TEXT);
@@ -273,7 +285,46 @@ export function readRegionResult(v: unknown, where: string): RegionResult {
   if (r.graph !== undefined) out.graph = readGraph(r.graph, where + ".graph");
   if (r.note !== undefined) out.note = text(r.note, where + ".note", MAX_NOTE);
   if (r.doubts !== undefined) out.doubts = readDoubts(r.doubts, where + ".doubts");
+  if (r.steps !== undefined) out.steps = readSteps(r.steps, where + ".steps");
   if (out.kind !== "image" && out[out.kind] === undefined) throw new ContractError(where + ' of kind "' + out.kind + '" must have ' + out.kind);
+  return out;
+}
+
+function readSteps(v: unknown, where: string): StepVerdict[] {
+  if (!Array.isArray(v) || v.length > MAX_STEPS) throw new ContractError(where + " must be at most " + MAX_STEPS + " verdicts");
+  return v.map((s) => {
+    const r = exactKeys(s, where + "[]", ["from", "to", "verdict"]);
+    const line = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= MAX_STEPS;
+    if (!line(r.from) || !line(r.to)) throw new ContractError(where + "[] from and to must be whole numbers from 0 to " + MAX_STEPS);
+    if (typeof r.verdict !== "string" || !VERDICT.test(r.verdict)) throw new ContractError(where + "[].verdict must be 1 to 32 of a-z and -");
+    return { from: r.from, to: r.to, verdict: r.verdict };
+  });
+}
+
+const RELATION = /^(=|<|>|\\(?:le|ge|leq|geq|lt|gt|ne|neq|approx|equiv|sim|iff|implies|Rightarrow|Leftrightarrow|to)\b)/;
+
+/**
+ * The lines of a region's LaTeX for "check my steps", the same on the page and the server: an
+ * aligned (or similar) environment is opened, its rows split at \\, and the & marks dropped. A
+ * row that starts with a relation ("&= b") is a step of the line above, so the left side of the
+ * last line that had one is written before it ("a = b"); the math service checks whole lines.
+ * Pure.
+ */
+export function stepLines(latex: string): string[] {
+  const body = latex.replace(/\\begin\{[A-Za-z*]+\}(\{[^{}]*\})?|\\end\{[A-Za-z*]+\}/g, " ");
+  const out: string[] = [];
+  let left: string | null = null;
+  for (const raw of body.split(/\\\\(?:\[[^\]]*\])?|\\newline\b/)) {
+    const row = raw.replace(/(^|[^\\])&/g, "$1").replace(/\s+/g, " ").trim();
+    if (row === "") continue;
+    if (RELATION.test(row)) {
+      out.push(left !== null ? left + " " + row : row);
+      continue;
+    }
+    const at = row.search(/=|<|>|\\(?:le|ge|leq|geq|ne|neq|approx|equiv)\b/);
+    left = at > 0 ? row.slice(0, at).trim() : null;
+    out.push(row);
+  }
   return out;
 }
 

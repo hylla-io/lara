@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { siteLayout } from "lara-sida";
 import { MANIFEST_PATH, toBase64url } from "lara-delat";
 import { type Applet, appletFile, buildApplet, readTree } from "./applet.ts";
+import { rangeResponse } from "./range.ts";
 import { nodeBlobFiles, openBlobStore } from "./blobs.ts";
 import { type ChangeLog, nodeLogFiles, openChangeLog } from "./changelog.ts";
 import { deviceRegistryAt, parseCommand, runDeviceCommand } from "./cli.ts";
@@ -95,7 +96,7 @@ export {
   type StaticTarget,
   USAGE,
 } from "./rules.ts";
-export { createStrokeStore, foldEntries, importLegacy, MAC_PAGE_DEVICE, type PageStrokes, StoreInputError, type StrokeStore } from "./store.ts";
+export { createStrokeStore, foldEntries, importLegacy, MAC_PAGE_DEVICE, MAX_OPS, type OpResult, type PageStrokes, StoreInputError, type StrokeChanges, type StrokeStore } from "./store.ts";
 export { type AppendResult, CapError, type ChangeLog, type LogFiles, nodeLogFiles, openChangeLog, type SeqGap } from "./changelog.ts";
 export { type BlobFiles, BlobInputError, type BlobStore, nodeBlobFiles, openBlobStore } from "./blobs.ts";
 export { createDeviceRegistry, type Device, type DeviceFiles, type DeviceRegistry, nodeDeviceFiles } from "./devices.ts";
@@ -123,7 +124,7 @@ export { checkMathUrl } from "./math-url.ts";
 export { API_CONFIG, API_MATH, API_PAGES, API_READ, API_READINGS, createNotebook, isNotebookPath, loadStyle, type Notebook, type NotebookDeps } from "./notebook.ts";
 export { type Applet, appletFile, buildApplet } from "./applet.ts";
 export { type Command, parseCommand, runDeviceCommand } from "./cli.ts";
-export { type ApiDeps, handleApi, isApiPath, MAX_BODY } from "./api.ts";
+export { API_OPS, type ApiDeps, handleApi, isApiPath, MAX_BODY, MAX_OPS_BODY } from "./api.ts";
 export { API_EXPORT, createExporter, EXPORT_VERSION, type ExportDeps, type Exporter, type PageExport } from "./export.ts";
 export {
   type ConceptLine,
@@ -178,7 +179,7 @@ export {
 export { checkTrace, type LeftOut, TRACE_IMAGE_TYPES, TRACE_LIMITS, TRACE_SCHEMA, type TracedChar, traceHand, type TraceResult, toSamples } from "./hand-trace.ts";
 export { fromBase64, imageSize, type ImageSize, type ImageType } from "./image-size.ts";
 export { type Advice, ADVISE_SCHEMA, adviseHand, checkAdvice, describeForAgent, type ProposedAdjustment, settingsForAgent } from "./hand-advise.ts";
-export { stepVerdicts } from "./notebook.ts";
+export { checkSteps, type StepsAnswer, stepVerdicts } from "./notebook.ts";
 export { createSectionStore, DEFAULT_SHOW, foldSections, type FoldedSections, IMPLICIT_ORDER, IMPLICIT_SECTION, type Section, SectionExistsError, SectionInputError, type SectionStore } from "./sections.ts";
 export { blocksText, foldWord, MAX_HITS, MAX_QUERY, MAX_QUERY_WORDS, pageDocs, queryWords, regionDocs, regionText, type Search, type SearchDoc, type SearchHit, textSearch, wordsOf } from "./search.ts";
 export { API_SEARCH, API_SECTIONS, createSectionsApi, isSectionsPath, sectionMethods, type SectionsApi, type SectionsApiDeps } from "./sections-api.ts";
@@ -269,6 +270,11 @@ export function withSecurityHeaders(response: Response): Response {
     response.headers.set(name, value);
   }
   return response;
+}
+
+/** A file's bytes as a GET or HEAD answer, one byte range honoured: iOS plays no audio from a server that ignores Range. */
+export function staticFileResponse(request: Request, bytes: Uint8Array<ArrayBuffer>, type: string, cache: string): Response {
+  return rangeResponse(request, bytes, { "Content-Type": type, "Cache-Control": cache, ...SECURITY_HEADERS });
 }
 
 function reply(status: number, body: string | Uint8Array<ArrayBuffer>, type: string, cache = "no-store"): Response {
@@ -365,7 +371,7 @@ interface Context {
   readonly port: () => number;
 }
 
-async function serveStatic(ctx: Context, path: string, head: boolean): Promise<Response> {
+async function serveStatic(ctx: Context, request: Request, path: string, head: boolean): Promise<Response> {
   const built = ctx.bundles().get(path);
   if (built !== undefined) {
     const type = contentType(path);
@@ -382,8 +388,7 @@ async function serveStatic(ctx: Context, path: string, head: boolean): Promise<R
     return text(404, "not found");
   }
   const type = contentType(full);
-  const body = head ? "" : new Uint8Array(await readFile(full));
-  return reply(200, body, type, cacheControl({ contentType: type, dev: ctx.options.dev }));
+  return staticFileResponse(request, new Uint8Array(await readFile(full)), type, cacheControl({ contentType: type, dev: ctx.options.dev }));
 }
 
 function serveApplet(ctx: Context, path: string, head: boolean): Response {
@@ -430,7 +435,7 @@ async function route(ctx: Context, request: Request, door: Door): Promise<Respon
   }
   if (request.method !== "GET" && request.method !== "HEAD") return text(405, "GET and HEAD only");
   if (path.startsWith("/applet/")) return serveApplet(ctx, path, request.method === "HEAD");
-  return serveStatic(ctx, path, request.method === "HEAD");
+  return serveStatic(ctx, request, path, request.method === "HEAD");
 }
 
 function defaultRandomBytes(n: number): Uint8Array {
@@ -579,7 +584,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         log,
       }),
       sections: sectionsApi,
-      canvas: createCanvasApi({ canvas, converter, blobs: stores.sync.blobs, readerReady: () => reader.ready, onTextChanged: () => search.changed(), log }),
+      canvas: createCanvasApi({ canvas, converter, blobs: stores.sync.blobs, readerReady: () => reader.ready, onTextChanged: () => search.changed(), math, correct: notebook.correctRegion, log }),
       textChanged: () => search.changed(),
       exporter: options.exportEnabled === false ? null : createExporter({ pages, strokes: stores.store, readings, sections, canvas, log }),
       log,

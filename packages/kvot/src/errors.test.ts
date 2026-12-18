@@ -29,7 +29,7 @@ const BROKEN: readonly string[] = [
   "x^", "{", "\\frac{a}", "\\sqrt[", "\\sqrt[3", "(a", "|a", "\\left( a", "\\left( x \\right", "\\left", "\\foo + 1",
   "a } b", "x^a^b", "x^2'", "a & b", "a \\\\ b", "{(a} + b", "\\text{ab", "\\begin{foo} a \\end{foo}",
   "\\begin{matrix} a", "\\begin{matrix} a \\end{pmatrix}", "\\begin{array}{q} a \\end{array}", "y = \\frac{a+",
-  "\\end{x}", "a ? b", "\\", "\\right)", "\\operatorname{", "x_{a", "{".repeat(20000),
+  "\\end{x}", "a @ b", "\\", "\\right)", "\\operatorname{", "x_{a", "{".repeat(20000),
 ];
 
 describe("error nodes survive a round trip", () => {

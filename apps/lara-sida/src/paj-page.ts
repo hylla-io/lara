@@ -1,7 +1,7 @@
 /**
  * Browser entry of the animation page: paj's player with every demo scene, its narrator, and a
- * small theme picker. Sound comes from paj's narrator chain (prepared audio, else the browser's
- * speech, else captions); the player starts it only inside its own Play button's click, and its
+ * small theme picker. Sound comes from paj's narrator chain (prepared audio, else silent captions
+ * with a visible note; never the browser's speech); the player starts it only inside its own Play button's click, and its
  * Sound button turns it off and on. The picker follows the colour scheme until a theme is chosen.
  */
 import { type MountedPlayer, mountPlayer } from "@hylla-io/paj";

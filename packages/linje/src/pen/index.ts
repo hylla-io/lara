@@ -1,9 +1,10 @@
 /** linje/pen: browser pen capture. Kept out of the main entry so non-browser users never load DOM code. */
-export { attachPen, type AttachPenOptions, type PenAttachment } from "./dom.ts";
+export { attachPen, type AttachPenOptions, type EndInfo, type PenAttachment } from "./dom.ts";
 export {
   type CancelReason,
   type CaptureCore,
   type CaptureCoreOptions,
+  type CaptureCounters,
   type CaptureEvent,
   createCaptureCore,
   defaultPalmRule,

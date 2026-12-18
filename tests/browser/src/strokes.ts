@@ -75,6 +75,8 @@ export interface PlayArgs {
   readonly points: readonly PenPoint[];
   readonly pointerType: "pen" | "touch";
   readonly pointerId: number;
+  /** How the stroke ends: a lift (the default), or the browser cancelling the pointer mid-stroke. */
+  readonly end?: "pointerup" | "pointercancel";
 }
 
 /** Runs in the page: down, moves, up, in element coordinates. Kept free of outside names. */
@@ -107,5 +109,34 @@ export function playStroke(args: PlayArgs): void {
   if (!first) return;
   fire("pointerdown", first, 1);
   for (const p of rest) fire("pointermove", p, 1);
-  fire("pointerup", rest[rest.length - 1] ?? first, 0);
+  fire(args.end ?? "pointerup", rest[rest.length - 1] ?? first, 0);
+}
+
+export interface ManyArgs {
+  readonly selector: string;
+  readonly strokes: readonly (readonly PenPoint[])[];
+  readonly firstPointerId: number;
+}
+
+/** Runs in the page: many pen strokes one after another with no pause, each its own pointer. Kept free of outside names. */
+export function playMany(args: ManyArgs): void {
+  const target = document.querySelector(args.selector);
+  if (!target) throw new Error("no " + args.selector);
+  const origin = target.getBoundingClientRect();
+  args.strokes.forEach((points, k) => {
+    const fire = (type: string, p: PenPoint, buttons: number): void => {
+      target.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true, cancelable: true, composed: true, pointerId: args.firstPointerId + k, pointerType: "pen", isPrimary: true,
+          button: type === "pointermove" ? -1 : 0, buttons, pressure: buttons === 0 ? 0 : p.pressure, width: 1, height: 1,
+          clientX: origin.left + p.x, clientY: origin.top + p.y,
+        }),
+      );
+    };
+    const [first, ...rest] = points;
+    if (!first) return;
+    fire("pointerdown", first, 1);
+    for (const p of rest) fire("pointermove", p, 1);
+    fire("pointerup", rest[rest.length - 1] ?? first, 0);
+  });
 }

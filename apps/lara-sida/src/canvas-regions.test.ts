@@ -4,7 +4,7 @@ import { rasterise, type Surface2D } from "lara-yta";
 import type { Region, RegionResult } from "./canvas-api.ts";
 import {
   bytesToBase64, CONVERT_CHOICES, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanWords, makePortal, parseAt, parsePendingPortal, parseShowModes, placeQuery,
-  pngFits, pollDelay, rasterScale, regionName, resultPlace, sectionOf, stateChanges, stateWords, strokesInShape, portalEndAt,
+  pngFits, pollDelay, rasterScale, regionName, resultPlace, sectionOf, showChoices, showName, stateChanges, stateWords, strokesInShape, portalEndAt,
   stillConverting,
 } from "./canvas-regions.ts";
 
@@ -55,6 +55,16 @@ test("a converted region shows its result in place, beside, or not at all, as th
   expect(defaultShow(false)).toBe("result");
   expect(parseShowModes('{"r1":"result","r2":"x"}')).toEqual({ r1: "result" });
   expect(parseShowModes("nope")).toEqual({});
+});
+
+test("text can also be shown in the person's hand, in place of the ink; a typed block offers no ink", () => {
+  const text = region({ state: "converted", strokeIds: ["s1"], result: { kind: "text", text: "hi" } });
+  expect(resultPlace(text, "hand")).toBe("over");
+  expect(inkHidden(text, "hand")).toBe(true);
+  expect(parseShowModes('{"r1":"hand"}')).toEqual({ r1: "hand" });
+  expect(showChoices(text).map((m) => showName(m, "text"))).toEqual(["My ink", "Typed", "In my hand", "Both"]);
+  expect(showChoices(region({ state: "converted", strokeIds: ["s1"], result: { kind: "latex", latex: "x" } })).map((m) => showName(m, "latex"))).toEqual(["My ink", "Result", "Both"]);
+  expect(showChoices(region({ strokeIds: [], result: { kind: "text", text: "typed" } }))).toEqual(["result", "hand"]);
 });
 
 test("the menu offers the six conversions, and each state has its words", () => {

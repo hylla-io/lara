@@ -35,7 +35,7 @@ const CASES: readonly [string, string][] = [
   ["\\text{if } x", "<mtext>if </mtext><mi>x</mi>"],
   ["\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}", "<mrow><mo fence=\"true\" form=\"prefix\" stretchy=\"true\">(</mo><mtable><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr><mtr><mtd><mi>c</mi></mtd><mtd><mi>d</mi></mtd></mtr></mtable><mo fence=\"true\" form=\"postfix\" stretchy=\"true\">)</mo></mrow>"],
   ["\\begin{cases}1&x\\\\0&y\\end{cases}", "<mrow><mo fence=\"true\" form=\"prefix\" stretchy=\"true\">{</mo><mtable columnalign=\"left left\"><mtr><mtd><mn>1</mn></mtd><mtd><mi>x</mi></mtd></mtr><mtr><mtd><mn>0</mn></mtd><mtd><mi>y</mi></mtd></mtr></mtable></mrow>"],
-  ["\\begin{array}{c|l}1&2\\end{array}", "<mrow><mtable columnalign=\"center left\"><mtr><mtd><mn>1</mn></mtd><mtd><mn>2</mn></mtd></mtr></mtable></mrow>"],
+  ["\\begin{array}{c|l}1&2\\end{array}", "<mrow><mtable columnalign=\"center left\" columnlines=\"solid\"><mtr><mtd><mn>1</mn></mtd><mtd><mn>2</mn></mtd></mtr></mtable></mrow>"],
   ["\\begin{aligned}x&=1\\end{aligned}", "<mtable columnalign=\"right left\" displaystyle=\"true\"><mtr><mtd><mi>x</mi></mtd><mtd><mo>=</mo><mn>1</mn></mtd></mtr></mtable>"],
   ["a<b", "<mi>a</mi><mo>&lt;</mo><mi>b</mi>"],
   ["\\foo", "<merror><mtext>\\foo</mtext></merror>"],

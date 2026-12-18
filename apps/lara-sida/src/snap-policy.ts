@@ -29,8 +29,10 @@ export const NOTEBOOK_SNAP = { enabled: true, minSize: SNAP_MIN_SIZE } as const;
  * letter written at any zoom is the same size under the hand and never snaps, while a line drawn
  * across the screen does.
  */
-export function canvasSnap(zoom: () => number): { readonly enabled: true; readonly minSize: number; readonly zoom: () => number } {
-  return { ...NOTEBOOK_SNAP, zoom };
+export function canvasSnap(zoom: () => number): { readonly enabled: true; readonly minSize: number; readonly zoom: () => number; readonly progressFrom: "rest" } {
+  // The ring shows from the start of every rest that would snap, so no snap comes unseen and
+  // lifting or moving the pen stops it.
+  return { ...NOTEBOOK_SNAP, zoom, progressFrom: "rest" };
 }
 
 /** The stored switch: on unless the person turned it off. */

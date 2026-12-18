@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SILENT_WAV_BYTES } from "@hylla-io/paj";
 import { createChooser, hostHeaderFor, MAX_BODY_BYTES } from "./chooser.ts";
 import { createVoiceEngine } from "./engine.ts";
 import { SAMPLE_TEXT } from "./page.ts";
@@ -70,6 +71,19 @@ test("a sample is made once, cached, and served from the cache folder only", asy
   for (const bad of ["/audio/", "/audio/..%2Fvoice.json", "/audio/" + "a".repeat(64) + ".json", "/audio/" + "b".repeat(64) + ".m4a", "/cache/"]) {
     expect((await handle(get(bad))).status).toBe(404);
   }
+});
+
+test("a sample's audio answers a byte range with 206, and /silence.wav is served for unlocking sound", async () => {
+  const { handle } = await setup();
+  const body = (await (await handle(post("/api/sample", { voice: "mac:Samantha", text: "Hello.", speed: 1 }))).json()) as { audio: string };
+  const ranged = (path: string, range: string) => handle(new Request(`http://${HOST}${path}`, { headers: { host: HOST, range } }));
+  const part = await ranged(body.audio, "bytes=0-1");
+  expect([part.status, part.headers.get("accept-ranges"), part.headers.get("content-length"), part.headers.get("content-type")]).toEqual([206, "bytes", "2", "audio/mp4"]);
+  expect(part.headers.get("content-range")).toMatch(/^bytes 0-1\/\d+$/);
+  const silence = await handle(get("/silence.wav"));
+  expect([silence.status, silence.headers.get("content-type"), silence.headers.get("accept-ranges")]).toEqual([200, "audio/wav", "bytes"]);
+  expect((await silence.arrayBuffer()).byteLength).toBe(SILENT_WAV_BYTES.length);
+  expect((await ranged("/silence.wav", "bytes=0-3")).status).toBe(206);
 });
 
 test("posts are small JSON from this origin, with a known voice, speed and capped text", async () => {

@@ -49,6 +49,12 @@ export interface Narrator {
    * False for a narrator that never speaks: the player runs on its clock and never calls speak.
    */
   readonly gates: boolean;
+  /**
+   * False when this narrator cannot read a sentence aloud without a scene's prepared audio: a scene that has no
+   * audio then plays as silent captions, and the player says that no narration has been made for it. Unset means
+   * it can (a narrator written by hand that speaks).
+   */
+  readonly speaksText?: boolean;
   speak(request: SpeakRequest): SpeechHandle;
   /** Plays prepared audio. A narrator without it speaks sentence by sentence instead. */
   track?(request: TrackRequest): TrackHandle;
@@ -65,6 +71,7 @@ const noHandle: SpeechHandle = { cancel() {} };
 /** Clock only: no voice, captions follow the clock. */
 export const silentNarrator: Narrator = {
   gates: false,
+  speaksText: false,
   speak: () => noHandle,
 };
 
@@ -106,6 +113,7 @@ export function createSpeechNarrator(options: SpeechNarratorOptions = {}): Speec
   let speaking = 0;
   return {
     gates: true,
+    speaksText: true,
     voices: () => synth.getVoices(),
     unlock() {
       if (unlocked) return;
@@ -217,7 +225,10 @@ export interface AudioNarratorOptions {
    * without a tap, and refuses a fresh one.
    */
   readonly makeAudio?: () => AudioElementLike;
-  /** Speaks sentences when a scene has no audio or its audio fails; none makes every sentence fail at once. */
+  /**
+   * Speaks sentences when a scene has no audio or its audio fails; none (the default) makes every sentence fail at
+   * once, so a scene without prepared audio plays as silent captions.
+   */
   readonly speech?: Narrator;
   /** The silent clip unlock() plays; defaults to SILENT_WAV. */
   readonly unlockSrc?: string;
@@ -236,6 +247,7 @@ export function hasAudioElement(): boolean {
 /** A speech part that fails each sentence at once, so the player runs on its clock with captions. */
 const noSpeech: Narrator = {
   gates: true,
+  speaksText: false,
   speak(request) {
     request.onError();
     return noHandle;
@@ -256,6 +268,7 @@ export function createAudioNarrator(options: AudioNarratorOptions = {}): AudioNa
   let unlocked = false;
   return {
     gates: true,
+    speaksText: speech.speaksText !== false,
     speak: (request) => speech.speak(request),
     unlock() {
       speech.unlock?.();
@@ -343,6 +356,12 @@ export function createAudioNarrator(options: AudioNarratorOptions = {}): AudioNa
 }
 
 export interface AutoNarratorOptions extends SpeechNarratorOptions {
+  /**
+   * Opt in to the browser's own speech (speechSynthesis) for a scene that has no prepared audio. Off by default:
+   * narration comes from a voice model through an API, made before the scene plays, and the browser's speech gave
+   * no sound at all in a WKWebView-based browser. synth and makeUtterance are used only when this is true.
+   */
+  readonly browserSpeech?: boolean;
   /** Makes the audio element; defaults to new Audio() where the page has it. */
   readonly makeAudio?: () => AudioElementLike;
   /** The silent clip the audio narrator's unlock() plays; defaults to SILENT_WAV. */
@@ -350,11 +369,12 @@ export interface AutoNarratorOptions extends SpeechNarratorOptions {
 }
 
 /**
- * The best voice this page has: a scene's prepared audio, else the browser's speech, else silent captions.
- * The player falls from audio to speech to captions when one fails.
+ * The narrator a page mounts by default: a scene's prepared audio (made by a voice model through an API), else
+ * silent captions, which say that no narration has been made for the scene yet. The browser's own speech is used
+ * only when browserSpeech is true; then the player falls from audio to speech to captions when one fails.
  */
 export function createAutoNarrator(options: AutoNarratorOptions = {}): Narrator {
-  const canSpeak = options.synth !== undefined || hasSpeechSynthesis();
+  const canSpeak = options.browserSpeech === true && (options.synth !== undefined || hasSpeechSynthesis());
   const canPlay = options.makeAudio !== undefined || hasAudioElement();
   if (!canSpeak && !canPlay) return silentNarrator;
   const speech = canSpeak ? createSpeechNarrator(options) : noSpeech;

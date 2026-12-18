@@ -3,6 +3,7 @@ import type { Shape } from "../shape/types.ts";
 import type { Sample, Stroke } from "../stroke.ts";
 import {
   type CancelReason,
+  type CaptureCounters,
   createCaptureCore,
   type HoverPoint,
   type PalmRule,
@@ -28,8 +29,9 @@ export interface AttachPenOptions {
    */
   readonly context?: WritingContext;
   /**
-   * A long hold in a run of writing is going on: `fraction` (0..1) for a small progress ring; 0
-   * hides it. Lifting the pen before it fills cancels the snap. Show it, do not announce each step.
+   * A hold is going on: `fraction` (0..1) for a small progress ring; 0 hides it. With snap
+   * `progressFrom: "rest"` it starts as the pen comes to rest; otherwise only for a long hold in a
+   * run of writing. Lifting or moving before it fills cancels the snap. Show it, do not announce each step.
    */
   readonly onHoldProgress?: (fraction: number) => void;
   readonly onStart?: (stroke: Stroke) => void;
@@ -39,7 +41,7 @@ export interface AttachPenOptions {
    * After a snap, `stroke` is the clean stroke, under its own id, carrying the writing (see
    * restoreOriginal); `original` is that writing as a stroke, for undo.
    */
-  readonly onEnd?: (stroke: Stroke, original?: Stroke, shape?: Shape) => void;
+  readonly onEnd?: (stroke: Stroke, original?: Stroke, shape?: Shape, info?: EndInfo) => void;
   readonly onCancel?: (stroke: Stroke, reason: CancelReason) => void;
   /** The hold snapped the stroke to a clean shape; draw `stroke` in place of the live ink. */
   readonly onSnap?: (shape: Shape, stroke: Stroke, original: Stroke) => void;
@@ -53,9 +55,17 @@ export interface AttachPenOptions {
   readonly onHoverEnd?: () => void;
 }
 
+/** How a stroke ended: lifted, or cancelled and kept as written (see StrokeStyle.cancel). */
+export interface EndInfo {
+  readonly ended: "lift" | "cancel";
+  readonly reason?: CancelReason;
+}
+
 export interface PenAttachment {
   /** Removes the listeners, cancels strokes in progress and restores touch-action. */
   detach(): void;
+  /** The capture core's counts so far, for a panel the person reads; nothing is sent. */
+  counters(): CaptureCounters;
 }
 
 /** Sensor fields some browsers have and older DOM typings lack. */
@@ -70,6 +80,8 @@ function point(e: SensorEvent, origin: DOMRect): PointerPoint {
   return {
     x: e.clientX - origin.left,
     y: e.clientY - origin.top,
+    screenX: e.clientX,
+    screenY: e.clientY,
     timeStamp: e.timeStamp,
     pressure: e.pressure,
     ...(pen ? { tiltX: e.tiltX, tiltY: e.tiltY, twist: e.twist } : {}),
@@ -119,7 +131,7 @@ export function attachPen(element: HTMLElement, options: AttachPenOptions): PenA
           options.onPoint?.(ev.stroke, ev.added, ev.predicted);
           break;
         case "end":
-          options.onEnd?.(ev.stroke, ev.original, ev.shape);
+          options.onEnd?.(ev.stroke, ev.original, ev.shape, ev.reason ? { ended: ev.ended, reason: ev.reason } : { ended: ev.ended });
           break;
         case "cancel":
           options.onCancel?.(ev.stroke, ev.reason);
@@ -188,6 +200,7 @@ export function attachPen(element: HTMLElement, options: AttachPenOptions): PenA
   element.addEventListener("pointerleave", onLeave);
   let attached = true;
   return {
+    counters: () => core.counters(),
     detach() {
       if (!attached) return;
       attached = false;

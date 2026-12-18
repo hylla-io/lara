@@ -91,7 +91,7 @@ async function chooseTool(page: Page, tool: string): Promise<void> {
 function visibleChrome(): string[] {
   const out: string[] = [];
   for (const e of document.body.querySelectorAll<HTMLElement>("body > *")) {
-    if (e.id === "ink" || e.id === "overlay" || e.tagName === "SCRIPT") continue;
+    if (e.id === "ink" || e.id === "overlay" || e.tagName === "SCRIPT" || e.classList.contains("layer")) continue;
     const r = e.getBoundingClientRect();
     const s = getComputedStyle(e);
     if (r.width <= 1 || r.height <= 1 || s.display === "none" || s.visibility === "hidden" || e.classList.contains("visually-hidden")) continue;

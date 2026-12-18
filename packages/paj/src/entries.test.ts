@@ -41,5 +41,13 @@ test("the subpaths resolve by package name", async () => {
   const m = await import("@hylla-io/paj/math");
   for (const n of ["math", "writeOn", "morph", "highlight", "carryIds", "canvasGlyphs", "completingSquareScene"]) expect([n, n in m]).toEqual([n, true]);
   const d = await import("@hylla-io/paj/demo");
-  expect(d.demoScenes.map((s) => s.title)).toEqual(["The unit circle draws a sine wave", "Completing the square"]);
+  expect(d.demoScenes.map((s) => s.title)).toEqual([
+    "The unit circle draws a sine wave",
+    "Completing the square",
+    "The derivative is a slope",
+    "A matrix moves the plane",
+    "Sine from the unit circle",
+  ]);
+  const e = await import("@hylla-io/paj/math");
+  for (const n of ["makeDerivative", "makeMatrix", "makeUnitCircle", "sequence", "validateSpec", "buildSpec", "editSpec"]) expect([n, n in e]).toEqual([n, true]);
 });

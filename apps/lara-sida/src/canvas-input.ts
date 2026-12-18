@@ -3,12 +3,12 @@
  * turned into canvas units, the stroke style of each tool at the current zoom, the keys, and the
  * shape a section drag makes. The page wires these to Pointer Events; tests read them directly.
  */
-import type { PointerPoint, PointerRecord, StrokeStyle } from "linje/pen";
+import type { PalmRule, PointerPoint, PointerRecord, StrokeStyle } from "linje/pen";
 import { fitRect, panBy, type Rect, toCanvas, type View, zoomAbout } from "lara-yta";
 import { snapFor } from "./snap-policy.ts";
 import { styleFor } from "./tools.ts";
 
-export const CANVAS_TOOLS = ["pen", "pencil", "eraser", "select", "section", "portal"] as const;
+export const CANVAS_TOOLS = ["pen", "pencil", "eraser", "select", "section", "portal", "text"] as const;
 export type CanvasTool = (typeof CANVAS_TOOLS)[number];
 
 export function isCanvasTool(v: unknown): v is CanvasTool {
@@ -45,6 +45,14 @@ export function routePointer(o: RouteInput): "draw" | "pan" | "constrain" | "ign
   return "ignore";
 }
 
+/**
+ * The capture core's own palm rule on this page: none. The page routes a finger to the core only
+ * to draw (no pen seen, or "finger draws" chosen) or to shape a snapped line, after its own palm
+ * guard (canvas-palm.ts) has judged it; a second grace in the core would drop, unseen, a finger
+ * the person chose to draw with for a second and a half after every pen reading.
+ */
+export const CANVAS_PALM: Partial<PalmRule> = { touch: "draw", mouse: "draw", penGraceMs: 0 };
+
 /** A screen reading, in the canvas element's own pixels, moved into canvas units. */
 export function canvasPoint(view: View, p: PointerPoint): PointerPoint {
   const c = toCanvas(view, p);
@@ -78,7 +86,8 @@ export function canvasStyle(tool: CanvasTool, scale: number, snapOn: boolean): S
     const s = styleFor(tool);
     return { ...s, baseWidth: width(s.baseWidth), snap: snapFor({ place: "notebook", tool, on: snapOn }) };
   }
-  return { tool: "pen", color: "currentColor", baseWidth: width(MARK_WIDTH), snap: false };
+  // A lasso, section or portal drag the browser cancels is dropped, not taken as a finished mark.
+  return { tool: "pen", color: "currentColor", baseWidth: width(MARK_WIDTH), snap: false, cancel: "discard" };
 }
 
 // ---- keys ----------------------------------------------------------------------------------
@@ -152,8 +161,11 @@ export function viewAfterKey(view: View, action: KeyAction, size: { readonly wid
   }
 }
 
-/** What a pointer on the glass is doing, once routed. */
-export type PointerRoute = "core" | "finger" | "mouse-pan" | "palm";
+/**
+ * What a pointer on the glass is doing, once routed. "held": one finger while the pen is in use,
+ * which waits and moves nothing until a second finger joins it.
+ */
+export type PointerRoute = "core" | "finger" | "mouse-pan" | "palm" | "held";
 
 /**
  * When the Pencil goes down, fingers already on the glass stop moving the canvas: they are the
@@ -163,7 +175,7 @@ export type PointerRoute = "core" | "finger" | "mouse-pan" | "palm";
  */
 export function routesOnPenDown(routes: ReadonlyMap<number, PointerRoute>): Map<number, PointerRoute> {
   const out = new Map(routes);
-  for (const [id, r] of out) if (r === "finger") out.set(id, "palm");
+  for (const [id, r] of out) if (r === "finger" || r === "held") out.set(id, "palm");
   return out;
 }
 

@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { type Browser, type BrowserContextOptions, webkit } from "playwright";
 import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
 import { handSteps } from "./hand.ts";
+import { canvasMoreSteps } from "./canvas-more.ts";
+import { inkSteps } from "./ink.ts";
 import { checkKeyboard } from "./keyboard.ts";
 import { mapSteps } from "./map.ts";
 import { draw, notebookSteps } from "./notebook.ts";
@@ -46,6 +48,8 @@ async function main(): Promise<number> {
       const page = await ctx.newPage();
       const watch = watchPage(page);
       await notebookSteps(suite, page, server.base, watch);
+      await inkSteps(suite, page, server.base, watch);
+      await canvasMoreSteps(suite, page, server.base, watch);
       await suite.step("notebook: keyboard reach and names (iPad)", async () => {
         await page.goto(server.base + "/?page=p1");
         await page.locator("#overlay .handle").first().waitFor();

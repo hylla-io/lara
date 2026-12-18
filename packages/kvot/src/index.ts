@@ -1,6 +1,6 @@
 /** kvot: math text. LaTeX in, one typed tree, and from it LaTeX, JSON, layout, SymPy, speech and MathML out. */
 export type {
-  AlignEnv, AlignNode, BarRole, BigOpNode, DoubtMark, ErrorNode, FencedNode, FontStyle, FracNode, FracStyle, FuncNode,
+  AccentNode, AlignEnv, AlignNode, BarRole, BinomNode, BinomStyle, ColorNode, StackNode, TagNode, BigOpNode, DoubtMark, ErrorNode, FencedNode, FontStyle, FracNode, FracStyle, FuncNode,
   GroupNode, IdentNode, MathKind, MathNode, MatrixEnv, MatrixNode, NumberNode, OpClass, OpNode, RowNode,
   ScriptsNode, SpaceNode, SqrtNode, StyledNode, SymbolNode, TextNode,
 } from "./tree.ts";

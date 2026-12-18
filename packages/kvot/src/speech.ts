@@ -1,9 +1,13 @@
 /** The tree as plain spoken words, for screen readers: "x squared plus two x plus one". */
+import { parseTolerant } from "./parse.ts";
 import {
-  BAR_WORDS, BIGOP_WORDS, FENCE_WORDS, FUNC_WORDS, OP_WORDS, PREFIX_WORDS, SET_WORDS, numberWords, ordinalWord,
-  symbolWords,
+  ACCENT_WORDS, BAR_WORDS, BIGOP_WORDS, CUSTOM_FUNC_WORDS, FENCE_WORDS, FONT_WORDS, FUNC_WORDS, OP_WORDS, PREFIX_WORDS,
+  SET_WORDS, STACK_WORDS, numberWords, ordinalWord, symbolWords,
 } from "./speech-words.ts";
-import type { BigOpNode, FencedNode, MathNode, MatrixNode, RowNode, ScriptsNode } from "./tree.ts";
+import { funcText } from "./symbols.ts";
+import type {
+  AccentNode, BigOpNode, FencedNode, MathNode, MatrixNode, RowNode, ScriptsNode, StackNode,
+} from "./tree.ts";
 
 /** Only English is spoken for now; a new locale is a new word table. */
 export type SpeechLocale = "en";
@@ -22,11 +26,15 @@ export function toSpeech(tree: MathNode, options: SpeechOptions = { locale: "en"
 interface Ctx {
   readonly inSet?: boolean;
   readonly underLimit?: boolean;
+  /** Under a big operator or \max, or after a quantifier: \in reads "in", as in "the sum over i in S". */
+  readonly bound?: boolean;
+  /** The row goes on from a line above, so a leading + is "plus", not "positive". Only the row's own items see it. */
+  readonly continues?: boolean;
 }
 
-/** Spaces collapsed, and no space before a comma, semicolon or colon. */
+/** Spaces collapsed, no space before a comma, semicolon or colon, and no doubled commas. */
 function tidy(text: string): string {
-  return text.replace(/\s+/g, " ").replace(/ ([,;:])/g, "$1").trim();
+  return text.replace(/\s+/g, " ").replace(/ ([,;:])/g, "$1").replace(/,(,)+/g, ",").replace(/[\s,]+$/, "").trim();
 }
 
 const join = (...parts: string[]): string => parts.filter((p) => p !== "").join(" ");
@@ -34,19 +42,31 @@ const join = (...parts: string[]): string => parts.filter((p) => p !== "").join(
 const isOperand = (n: MathNode | undefined): boolean =>
   n !== undefined && n.kind !== "space" && !(n.kind === "op" && n.cls !== "postfix");
 
+/** The items of a row or group without spaces, or the node alone. */
+function solid(node: MathNode): MathNode[] {
+  const items = node.kind === "row" ? node.items : node.kind === "group" ? node.body.items : [node];
+  return items.filter((n) => n.kind !== "space");
+}
+
 /** One plain item: a short reading needs no end marker. */
 function isSimple(node: MathNode): boolean {
   if (node.kind === "row" || node.kind === "group") {
-    const items = (node.kind === "row" ? node.items : node.body.items).filter((n) => n.kind !== "space");
+    const items = solid(node);
     return items.length === 1 && items[0] !== undefined && isSimple(items[0]);
   }
+  if (node.kind === "styled") return isSimple(node.body);
   return node.kind === "number" || node.kind === "ident" || node.kind === "symbol" || node.kind === "text";
 }
 
 /** A relation ends a big operator's body; a separating bar does not. */
 const isRelation = (n: MathNode | undefined): boolean => n?.kind === "op" && n.cls === "rel" && n.op !== "\\mid";
 
-const isFunc = (n: MathNode): boolean => n.kind === "func" || (n.kind === "scripts" && n.base.kind === "func");
+/** A name that takes what follows as its argument: \sin, \max_{x}, \underset{x}{\max}. */
+const isFunc = (n: MathNode): boolean =>
+  n.kind === "func" || (n.kind === "scripts" && n.base.kind === "func") || (n.kind === "stack" && n.base.kind === "func");
+
+const isBigop = (n: MathNode): boolean =>
+  n.kind === "bigop" || (n.kind === "scripts" && n.base.kind === "bigop") || (n.kind === "stack" && n.base.kind === "bigop");
 
 function speak(node: MathNode, c: Ctx): string {
   switch (node.kind) {
@@ -57,41 +77,89 @@ function speak(node: MathNode, c: Ctx): string {
     case "symbol": return symbolWords(node.name);
     case "op": return opWord(node.op, node.role, c, false);
     case "scripts": return scripts(node, c);
-    case "frac": return isSimple(node.num) && isSimple(node.den)
+    case "frac": return derivative(node.num, node.den, c) ?? (isSimple(node.num) && isSimple(node.den)
       ? join("the fraction", speak(node.num, c), "over", speak(node.den, c))
-      : join("the fraction with numerator", speak(node.num, c), "and denominator", speak(node.den, c) + ", end fraction");
+      : join("the fraction with numerator", speak(node.num, c), "and denominator", speak(node.den, c) + ", end fraction"));
+    case "binom": return isSimple(node.top) && isSimple(node.bottom)
+      ? join(speak(node.top, c), "choose", speak(node.bottom, c))
+      : join("the binomial coefficient with top", speak(node.top, c) + ", and bottom", speak(node.bottom, c) + ", end binomial");
     case "sqrt": return root(node.body, node.index, c);
     case "bigop": return bigop(node, c);
-    case "func": return node.custom ? node.name : FUNC_WORDS[node.name] ?? node.name;
+    case "func": return node.custom ? customFunc(node.name) : FUNC_WORDS[node.name] ?? node.name;
     case "fenced": return fenced(node, c);
-    case "text": return node.text.trim();
-    case "matrix": return matrix(node, c);
-    case "align": return node.rows.map((r, i) => "line " + numberWords(String(i + 1)) + ": " + r.map((cell) => speak(cell, c)).join(" ")).join("; ");
+    case "text": return textWords(node.text);
+    case "matrix": return matrix(node, c, undefined);
+    case "align": return lines(node.rows, c);
     case "space": return "";
     case "styled": return styled(node.font, node.body, c);
+    case "accent": return accent(node, c);
+    case "stack": return stack(node, c);
+    case "color": {
+      const name = node.color.startsWith("#") ? "colour" : node.color.split("!")[0] ?? "colour";
+      return join("in " + name + ":", speak(node.body, c) + ", end " + name);
+    }
+    case "tag": return node.starred ? "labelled " + textWords(node.text) : "equation " + textWords(node.text);
     case "error": return "error, " + node.message;
   }
+}
+
+/** Text as words; math written inside it between dollar signs is spoken as math. */
+function textWords(text: string): string {
+  const parts = text.split("$");
+  return parts.map((p, i) => (i % 2 === 1 ? speak(parseTolerant(p).tree, {}) : p.replace(/\\([%$&#_{}])/g, "$1").replace(/\\[A-Za-z]+/g, " ").replace(/[{}]/g, ""))).join(" ").trim();
+}
+
+function customFunc(name: string): string {
+  const text = funcText(name);
+  return CUSTOM_FUNC_WORDS[text] ?? text;
 }
 
 function opWord(op: string, role: string | undefined, c: Ctx, prefix: boolean): string {
   if (op === "\\mid") return BAR_WORDS[role ?? "divides"] ?? "divides";
   if (op === ":" && c.inSet) return "such that";
-  if (op === "\\in" && c.inSet) return "in";
+  if (op === "\\in" && (c.inSet || c.bound)) return "in";
   if (op === "\\to" && c.underLimit) return "approaches";
   if (prefix) return PREFIX_WORDS[op] ?? OP_WORDS[op] ?? op;
-  return OP_WORDS[op] ?? op;
+  const word = OP_WORDS[op];
+  if (word !== undefined) return word;
+  if (op.startsWith("\\not")) return "not " + (OP_WORDS[op.slice(4)] ?? op.slice(5)).replace(/^is /, "");
+  return op.replace(/^\\/, "");
 }
 
 /** A row in reading order. A big operator takes the rest of the row, up to a relation, as its body. */
-function items(list: readonly MathNode[], c: Ctx): string {
+function items(list: readonly MathNode[], outer: Ctx): string {
   const out: string[] = [];
+  const continues = outer.continues === true;
+  let c: Ctx = { ...outer, continues: false };
   for (let i = 0; i < list.length; i++) {
     const item = list[i];
     if (item === undefined) continue;
     const before = list[i - 1];
+    const next = list[i + 1];
+    if (item.kind === "symbol" && (item.name === "forall" || item.name === "exists" || item.name === "nexists")) c = { ...c, bound: true };
+    if (item.kind === "op" && (item.op === ":" || (item.cls === "rel" && item.op !== "\\in"))) c = { ...c, bound: outer.bound === true };
+    if (item.kind === "symbol" && item.name === "nabla" && next !== undefined) {
+      if (next.kind === "op" && (next.op === "\\cdot" || next.op === "\\times")) {
+        out.push(next.op === "\\cdot" ? "the divergence of" : "the curl of");
+        i++;
+        continue;
+      }
+      if (isOperand(next)) {
+        out.push("the gradient of");
+        continue;
+      }
+    }
+    if (item.kind === "scripts" && item.base.kind === "symbol" && item.base.name === "nabla" && !item.sub && item.sup && isOperand(next)) {
+      const p = solid(item.sup);
+      if (p.length === 1 && p[0]?.kind === "number" && p[0].value === "2") {
+        out.push("the Laplacian of");
+        continue;
+      }
+    }
     if (item.kind === "op") {
-      out.push(opWord(item.op, item.role, c, item.cls === "bin" && !isOperand(before)));
-    } else if (item.kind === "bigop" || (item.kind === "scripts" && item.base.kind === "bigop")) {
+      const prefix = item.cls === "bin" && (i === 0 ? !continues : !isOperand(before));
+      out.push(opWord(item.op, item.role, c, prefix));
+    } else if (isBigop(item)) {
       let end = i + 1;
       while (end < list.length && !isRelation(list[end])) end++;
       const body = items(list.slice(i + 1, end), c);
@@ -109,26 +177,121 @@ function items(list: readonly MathNode[], c: Ctx): string {
   return out.filter((p) => p !== "").join(" ");
 }
 
-function power(sup: MathNode, c: Ctx): string {
-  const only = sup.kind === "row" && sup.items.length === 1 ? sup.items[0] : sup;
+const SUPERSCRIPT_OPS: Readonly<Record<string, string>> = { "*": "star", "+": "plus", "-": "minus", "\\times": "times", "\\perp": "perp", "\\dagger": "dagger" };
+
+/** What a superscript says after its base. */
+function power(sup: MathNode, base: MathNode, c: Ctx): string {
+  const parts = solid(sup);
+  const only = parts.length === 1 ? parts[0] : undefined;
   if (only?.kind === "number" && only.value === "2") return "squared";
   if (only?.kind === "number" && only.value === "3") return "cubed";
+  if (only?.kind === "op" && only.op === "\\circ") return "degrees";
+  if (only?.kind === "symbol" && (only.name === "top" || only.name === "intercal")) return "transpose";
+  if (only?.kind === "styled" && only.font === "mathsf" && only.body.kind === "ident" && only.body.name === "T") return "transpose";
+  if (only?.kind === "symbol" && only.name === "prime") return "prime";
+  if (only?.kind === "symbol" && only.name === "complement") return "complement";
+  if (only?.kind === "op") {
+    if (c.underLimit && only.op === "+") return "from the right";
+    if (c.underLimit && only.op === "-") return "from the left";
+    return "superscript " + (SUPERSCRIPT_OPS[only.op] ?? opWord(only.op, undefined, c, false));
+  }
+  const minusOne = parts.length === 2 && parts[0]?.kind === "op" && parts[0].op === "-" && parts[1]?.kind === "number" && parts[1].value === "1";
+  if (minusOne && base.kind !== "number") return "inverse";
+  if (only?.kind === "fenced" && only.left === "(" && only.right === ")") return join("derivative of order", speak(only.body, c) + (isSimple(only.body) ? "" : ", end order"));
   return isSimple(sup) ? "to the power of " + speak(sup, c) : "to the power of " + speak(sup, c) + ", end power";
 }
 
 const PRIMES = ["", "prime", "double prime", "triple prime"];
 
+/** The bounds of an evaluation: "from a to b", or "at x equals one". */
+function bounds(sub: MathNode | undefined, sup: MathNode | undefined, c: Ctx): string {
+  if (sub && sup) return join("evaluated from", speak(sub, c), "to", speak(sup, c));
+  if (sub) return join("evaluated at", speak(sub, c));
+  return sup ? join("evaluated at", speak(sup, c)) : "evaluated";
+}
+
 function scripts(node: ScriptsNode, c: Ctx): string {
   const primes = node.primes ?? 0;
-  if (node.base.kind === "func" && node.base.name === "log" && node.sub && !node.sup && primes === 0) {
+  const base = node.base;
+  if (base.kind === "func" && base.name === "log" && node.sub && !node.sup && primes === 0) {
     return join("the log base", speak(node.sub, c) + (isSimple(node.sub) ? "" : ", end base"));
   }
+  if (base.kind === "op" && base.role === "at") return ", " + bounds(node.sub, node.sup, c);
+  if (base.kind === "fenced" && (node.sub || node.sup) && primes === 0) {
+    const evaluated = (base.left === "." && base.right === "|") || (base.left === "[" && base.right === "]" && node.sub !== undefined && node.sup !== undefined);
+    if (evaluated) return join(speak(base.body, c) + ",", bounds(node.sub, node.sup, c));
+  }
+  if (base.kind === "accent" && (base.name.endsWith("brace") || base.name.endsWith("paren"))) {
+    const label = base.name.startsWith("under") ? node.sub : node.sup;
+    const where = base.name.startsWith("under") ? "under" : "over";
+    return join(speak(base.body, c) + ",", "with a brace " + where + " it", label ? "labelled " + speak(label, c) + "," : "");
+  }
+  if ((base.kind === "func" && (base.limits || base.name === "max" || base.name === "min" || base.name === "sup" || base.name === "inf")) && node.sub && !node.sup && primes === 0) {
+    return join(speak(base, c), "over", speak(node.sub, { ...c, bound: true }) + (isSimple(node.sub) ? "" : ","));
+  }
   return join(
-    speak(node.base, c),
+    speak(base, c),
     primes === 0 ? "" : PRIMES[primes] ?? numberWords(String(primes)) + " primes",
     node.sub ? (isSimple(node.sub) ? "sub " + speak(node.sub, c) : "sub " + speak(node.sub, c) + ", end sub") : "",
-    node.sup ? power(node.sup, c) : "",
+    node.sup ? power(node.sup, base, c) : "",
   );
+}
+
+/** d, \\mathrm{d} or \\partial, or one of them to a whole power: the top of a derivative. */
+function differential(n: MathNode | undefined): { partial: boolean; order: number } | undefined {
+  if (!n) return undefined;
+  if (n.kind === "ident" && n.name === "d") return { partial: false, order: 1 };
+  if (n.kind === "styled" && n.font === "mathrm" && n.body.kind === "ident" && n.body.name === "d") return { partial: false, order: 1 };
+  if (n.kind === "symbol" && n.name === "partial") return { partial: true, order: 1 };
+  if (n.kind === "scripts" && n.sup && !n.sub && !n.primes) {
+    const base = differential(n.base);
+    const p = solid(n.sup);
+    const only = p.length === 1 ? p[0] : undefined;
+    if (base && base.order === 1 && only?.kind === "number" && /^[1-9]$/.test(only.value)) return { partial: base.partial, order: Number(only.value) };
+  }
+  return undefined;
+}
+
+const ORDER_WORDS = ["", "", "second ", "third "];
+
+/**
+ * A fraction that is a derivative, in words: \\frac{dy}{dx} is "the derivative of y with respect to x", \\frac{d}{dx}
+ * "the derivative with respect to x of", and \\partial with powers "the second partial derivative of". Undefined
+ * when the fraction is not one.
+ */
+function derivative(num: MathNode, den: MathNode, c: Ctx): string | undefined {
+  const top = solid(num);
+  const d = differential(top[0]);
+  if (!d) return undefined;
+  const below = solid(den);
+  if (below.length === 0 || below.length % 2 !== 0) return undefined;
+  const vars: string[] = [];
+  let total = 0;
+  for (let k = 0; k < below.length; k += 2) {
+    const dk = differential(below[k]);
+    const v = below[k + 1];
+    if (!dk || dk.order !== 1 || dk.partial !== d.partial || !v) return undefined;
+    let name = v;
+    let order = 1;
+    if (v.kind === "scripts" && v.sup && !v.sub && !v.primes) {
+      const p = solid(v.sup);
+      if (p.length !== 1 || p[0]?.kind !== "number" || !/^[1-9]$/.test(p[0].value)) return undefined;
+      order = Number(p[0].value);
+      name = v.base;
+    }
+    if (!(name.kind === "ident" || name.kind === "symbol" || name.kind === "styled" || (name.kind === "scripts" && !name.sup))) return undefined;
+    const word = speak(name, c);
+    if (!vars.includes(word)) vars.push(word);
+    total += order;
+  }
+  if (total !== d.order) return undefined;
+  const ord = ORDER_WORDS[d.order] ?? (ordinalWord(String(d.order)) ?? numberWords(String(d.order)) + "th") + " ";
+  const what = "the " + ord + (d.partial ? "partial " : "") + "derivative";
+  const wrt = "with respect to " + vars.join(" and ");
+  const rest = top.slice(1);
+  if (rest.length === 0) return join(what, wrt, "of");
+  const target = items(rest, c);
+  return join(what, "of", target + (rest.length === 1 && isSimple(rest[0] as MathNode) ? "" : ","), wrt);
 }
 
 function root(body: MathNode, index: MathNode | undefined, c: Ctx): string {
@@ -143,7 +306,7 @@ function root(body: MathNode, index: MathNode | undefined, c: Ctx): string {
 function bigop(node: BigOpNode, c: Ctx): string {
   const name = BIGOP_WORDS[node.name] ?? node.name;
   const limit = node.name === "lim" || node.name === "limsup" || node.name === "liminf";
-  const lower = node.lower ? speak(node.lower, { ...c, underLimit: limit }) : "";
+  const lower = node.lower ? speak(node.lower, { ...c, underLimit: limit, bound: true }) : "";
   const upper = node.upper ? speak(node.upper, c) : "";
   if (limit) return join(name, lower === "" ? "" : "as " + lower);
   if (lower !== "" && upper !== "") return join(name, "from", lower, "to", upper);
@@ -159,36 +322,114 @@ const NAMED_ENDS: Readonly<Record<string, string>> = {
 };
 
 function fenced(node: FencedNode, c: Ctx): string {
+  const inner = solid(node.body);
+  const only = inner.length === 1 ? inner[0] : undefined;
+  if (only?.kind === "matrix" && (only.env === "array" || only.env === "matrix")) return matrix(only, c, node);
   const named = NAMED_FENCES[node.left];
   const closed = node.right !== "" && node.right !== ".";
   if (named !== undefined && closed) {
     return join(named, speak(node.body, c) + (isSimple(node.body) ? "" : ", " + (NAMED_ENDS[node.left] ?? "end")));
   }
   if (node.left === "\\{" && node.right === "\\}") return setBraces(node.body, c);
+  const first = inner[0];
+  if (node.left === "(" && first?.kind === "op" && first.op === "\\mod") return join("modulo", items(inner.slice(1), c));
   return join(FENCE_WORDS[node.left] ?? "", speak(node.body, c), closed ? FENCE_WORDS[node.right] ?? "" : "");
 }
 
-/** \\{ x \\mid x > 0 \\} is "the set of all x such that x is greater than zero"; \\{1, 2\\} "the set one, two". */
+/** \{ x \mid x > 0 \} is "the set of all x such that x is greater than zero"; \{1, 2\} "the set one, two". */
 function setBraces(body: RowNode, c: Ctx): string {
   const inner = { ...c, inSet: true };
   const builder = body.items.some((n) => n.kind === "op" && ((n.op === "\\mid" && n.role === "set") || n.op === ":"));
   return join(builder ? "the set of all" : "the set", speak(body, inner) + ", end set");
 }
 
-function matrix(node: MatrixNode, c: Ctx): string {
-  const rows = node.rows.map((r) => r.map((cell) => speak(cell, c)).join(", "));
-  if (node.env === "cases") return "cases: " + rows.map((r, i) => "case " + numberWords(String(i + 1)) + ", " + r).join("; ") + "; end cases";
-  const size = numberWords(String(node.rows.length)) + " by " + numberWords(String(Math.max(0, ...node.rows.map((r) => r.length))));
-  const head = (node.env === "vmatrix" ? "the determinant of the " : "the ") + size + " matrix";
-  return head + ": " + rows.map((r, i) => "row " + numberWords(String(i + 1)) + ": " + r).join("; ") + "; end matrix";
+/** A cell that is one relation joins its neighbours without a comma: "x plus y equals six". */
+const loneRelation = (cell: RowNode): boolean => {
+  const items = solid(cell);
+  return items.length === 1 && items[0]?.kind === "op" && items[0].cls === "rel";
+};
+
+function rowWords(r: readonly RowNode[], c: Ctx): string {
+  let out = "";
+  r.forEach((cell, j) => {
+    const words = speak(cell, c) || "blank";
+    const glue = j === 0 ? "" : loneRelation(cell) || loneRelation(r[j - 1] as RowNode) ? " " : ", ";
+    out += glue + words;
+  });
+  return out;
+}
+
+const count = (n: number): string => numberWords(String(n));
+
+/** Where the vertical rules of an array stand: "after column two". */
+function ruleWords(columns: string | undefined, hlines: readonly number[] | undefined, rows: number): string {
+  const out: string[] = [];
+  let col = 0;
+  for (const ch of Array.from(columns ?? "")) {
+    if (ch === "|") out.push(col === 0 ? "a vertical line before column one" : "a vertical line after column " + count(col));
+    else if (ch === "l" || ch === "c" || ch === "r") col++;
+  }
+  for (const k of hlines ?? []) out.push(k === 0 ? "a horizontal line above row one" : k >= rows ? "a horizontal line below the last row" : "a horizontal line after row " + count(k));
+  return out.length === 0 ? "" : "with " + out.join(" and ");
+}
+
+/** A grid in words. A fence around a plain matrix or array names it: brackets a matrix, bars a determinant. */
+function matrix(node: MatrixNode, c: Ctx, fence: FencedNode | undefined): string {
+  const rows = node.rows.map((r) => rowWords(r, c));
+  if (node.env === "subarray") return rows.join(" and ");
+  if (node.env === "cases" || node.env === "dcases" || (fence?.left === "\\{" && (fence.right === "." || fence.right === ""))) {
+    return "cases: " + rows.map((r, i) => "case " + count(i + 1) + ", " + r).join("; ") + "; end cases";
+  }
+  if (node.env === "rcases") return "cases joined by a brace on the right: " + rows.map((r, i) => "case " + count(i + 1) + ", " + r).join("; ") + "; end cases";
+  const size = count(node.rows.length) + " by " + count(Math.max(0, ...node.rows.map((r) => r.length)));
+  const bar = node.env === "vmatrix" || (fence?.left === "|" && fence.right === "|");
+  const ruled = (node.columns ?? "").includes("|");
+  const what = node.env === "array" && fence === undefined ? "array" : ruled ? "augmented matrix" : "matrix";
+  const head = (bar ? "the determinant of the " : node.env === "Vmatrix" ? "the norm of the " : "the ") + size + " " + what;
+  const rules = ruleWords(node.columns, node.hlines, node.rows.length);
+  return join(head, rules) + ": " + rows.map((r, i) => "row " + count(i + 1) + ": " + r).join("; ") + "; end " + what;
+}
+
+/** Lines of a derivation: each named, a tag said at its end. One line alone is said as it is. */
+function lines(rows: readonly (readonly RowNode[])[], c: Ctx): string {
+  const said = rows.map((r, i) => {
+    const tag = r.flatMap((cell) => cell.items.filter((n) => n.kind === "tag"));
+    const first = r.findIndex((cell) => cell.items.some((n) => n.kind !== "space" && n.kind !== "tag"));
+    const body = r.map((cell, j) => items(cell.items.filter((n) => n.kind !== "tag"), { ...c, continues: j > first || (j === first && i > 0) })).filter((w) => w !== "").join(" ");
+    return join(body, tag.map((t) => ", " + speak(t, c)).join(" "));
+  });
+  if (said.length === 1) return said[0] ?? "";
+  return said.map((r, i) => "line " + count(i + 1) + ": " + r).join("; ");
 }
 
 function styled(font: string, body: MathNode, c: Ctx): string {
   const letter = body.kind === "ident" ? body.name : undefined;
+  const letters = solid(body);
+  if (font === "mathrm" && letters.length > 1 && letters.every((n) => n.kind === "ident")) return letters.map((n) => (n.kind === "ident" ? n.name : "")).join("");
   if (font === "mathbb" && letter !== undefined && SET_WORDS[letter] !== undefined) return SET_WORDS[letter] ?? "";
   const words = speak(body, c);
-  if (font === "mathbb") return "double-struck " + words;
-  if (font === "mathbf") return "bold " + words;
-  if (font === "mathcal") return "script " + words;
-  return words;
+  const prefix = FONT_WORDS[font];
+  return prefix ? prefix + " " + words : words;
+}
+
+function accent(node: AccentNode, c: Ctx): string {
+  const words = speak(node.body, c);
+  if (node.name === "phantom" || node.name === "hphantom" || node.name === "vphantom") return "";
+  const w = ACCENT_WORDS[node.name] ?? { after: node.name };
+  const simple = isSimple(node.body);
+  if (w.before !== undefined) return join(w.before, words + (simple ? "" : ", end " + (w.end ?? w.before)));
+  return simple ? join(words, w.after ?? "") : join(w.after ?? "", "over", words + ", end " + (w.end ?? w.after ?? ""));
+}
+
+function stack(node: StackNode, c: Ctx): string {
+  const over = node.over ? speak(node.over, c) : "";
+  const under = node.under ? speak(node.under, { ...c, bound: node.base.kind === "func" || node.base.kind === "bigop" }) : "";
+  const arrow = STACK_WORDS[node.command];
+  if (arrow !== undefined) return join(arrow, over === "" ? "" : "labelled " + over, under === "" ? "" : (over === "" ? "labelled " : "and ") + under + " below");
+  const base = speak(node.base, c);
+  const plainOver = node.over ? solid(node.over) : [];
+  const def = plainOver.length === 1 && plainOver[0]?.kind === "text" && /^def/.test(plainOver[0].text.trim());
+  if (def && node.base.kind === "op" && node.base.op === "=") return "is defined as";
+  if ((node.base.kind === "func" || node.base.kind === "bigop") && under !== "" && over === "") return join(base, "over", under + ",");
+  return join(base + ",", over === "" ? "" : "with " + over + " above", under === "" ? "" : (over === "" ? "with " : "and ") + under + " below");
 }

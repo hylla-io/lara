@@ -15,3 +15,6 @@ export { flattenPathData, partialLines } from "./strokes.ts";
 export type { StrokeGlyph, StrokeGlyphs } from "./strokes.ts";
 export { mixColor } from "./color.ts";
 export { completingSquareScene } from "../demo/completing-square.ts";
+// The explainer kit is reached through this entry until the package's exports map names "./explain"; that needs a
+// package.json change, which is not this kit's to make.
+export * from "../explain/index.ts";

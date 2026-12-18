@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { strokePath } from "./render.ts";
 import { line, stroke } from "./test-fixtures.ts";
 import { defaultDevicePressure, defaultProfiles, devicePressure, linearDevicePressure, sampleAltitude, strokeWidths, tiltShade, type WidthProfile } from "./width.ts";
 
@@ -106,6 +107,31 @@ describe("width model", () => {
     expect(devicePressure(0.25, { floor: 0, full: 1, gamma: 0.5 })).toBe(0.5);
     expect(devicePressure(0.3, linearDevicePressure)).toBe(0.3);
     expect(devicePressure(0.65, defaultDevicePressure)).toBe(1);
+  });
+
+  // The visible minimum. At the ink page's 2.6 point pen, ink is never under 0.52 in half-width
+  // (1.04 points across), however light or fast; a 3 point pencil never under 0.6 (1.2 across).
+  // Light pressure alone never leaves a pencil under 0.5 opacity; only lying it flat shades lower.
+  test("pen: the lightest, fastest stroke keeps a visible width", () => {
+    const fast = line(5, { pressure: 0 }).map((s) => ({ ...s, t: s.t / 100 }));
+    const halfs = strokeWidths(stroke(fast, { baseWidth: 2.6 })).halfWidths;
+    halfs.forEach((h) => expect(h).toBeCloseTo(0.52, 9));
+    const pencil = strokeWidths(stroke(fast, { tool: "pencil", baseWidth: 3 }), { profile: plainPencil }).halfWidths;
+    pencil.forEach((h) => expect(h).toBeGreaterThanOrEqual(0.6 - 1e-9));
+  });
+
+  test("pencil: light pressure leaves at least half opacity, upright", () => {
+    const at = (pressure: number) => strokeWidths(stroke(line(3, { pressure, altitude: 1.4, azimuth: 0 }), { tool: "pencil" }), { profile: plainPencil }).alphas[1]!;
+    expect(at(0)).toBeCloseTo(0.5, 9);
+    expect(at(0.05)).toBeCloseTo(0.5, 9);
+    expect(at(0.5)).toBeGreaterThan(0.8);
+  });
+
+  test("a single sample is a filled dot of at least the minimum radius", () => {
+    const one = strokePath(stroke([{ x: 3, y: 3, t: 0, pressure: 0.02 }], { baseWidth: 2.6 }));
+    expect(one.d.startsWith("M")).toBe(true);
+    expect(one.d.endsWith("Z")).toBe(true);
+    expect(one.bounds!.maxX - one.bounds!.minX).toBeCloseTo(1.04, 9);
   });
 
   test("a stroke can be drawn with another device's curve", () => {

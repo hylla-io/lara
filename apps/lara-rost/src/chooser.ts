@@ -4,6 +4,7 @@
  * front, such as tailscale serve), serves audio only from the
  * cache folder, lists no folder, and takes small JSON posts only.
  */
+import { SILENT_WAV_BYTES } from "@hylla-io/paj";
 import { join } from "node:path";
 import { hostOk, originOk, type Access } from "./access.ts";
 import { CapError } from "./budget.ts";
@@ -11,8 +12,10 @@ import { CACHE_FILE } from "./cache.ts";
 import { findVoice } from "./catalog.ts";
 import type { Clock } from "./edges.ts";
 import { UnknownVoiceError, type VoiceEngine } from "./engine.ts";
+import { HOUSE_CSS } from "./house.ts";
 import { MissingKeyError } from "./openai.ts";
 import { choiceText, MAX_SAMPLE_CHARS, PAGE_CSS, PAGE_JS, renderPage, SPEEDS } from "./page.ts";
+import { rangeResponse } from "./range.ts";
 import { readChoice, writeChoice } from "./settings.ts";
 import { MEDIA_TYPES, type AudioFormat } from "./types.ts";
 
@@ -100,13 +103,17 @@ export function createChooser(options: ChooserOptions): (request: Request) => Pr
       }
       if (path === "/app.js") return reply(PAGE_JS, "text/javascript; charset=utf-8");
       if (path === "/app.css") return reply(PAGE_CSS, "text/css; charset=utf-8");
+      if (path === "/house.css") return reply(HOUSE_CSS, "text/css; charset=utf-8");
+      // A tenth of a second of silence, played inside a tap so later sound is allowed (iOS's autoplay rule).
+      if (path === "/silence.wav") return rangeResponse(request, new Uint8Array(SILENT_WAV_BYTES), { ...BASE_HEADERS, "Content-Type": "audio/wav" });
       if (path.startsWith("/audio/")) {
         const name = path.slice("/audio/".length);
         if (!CACHE_FILE.test(name)) return fail(404, "not found");
         const audio = await readAudio(join(options.engine.cache.dir, name));
         if (audio === null) return fail(404, "not found");
         const ext = name.slice(name.lastIndexOf(".") + 1) as AudioFormat;
-        return reply(audio, MEDIA_TYPES[ext]);
+        // iOS plays audio only from a server that honours byte ranges.
+        return rangeResponse(request, audio, { ...BASE_HEADERS, "Content-Type": MEDIA_TYPES[ext] });
       }
       return fail(404, "not found");
     }

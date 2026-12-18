@@ -6,7 +6,8 @@ import { FakeDocument, FakeMediaQuery, type FakeElement } from "./testing/fake-d
 import { MIN_TARGET_PX, playerStyles } from "./styles.ts";
 import { manim } from "./palette.ts";
 import { chalkTheme, paperTheme, stageTheme } from "./theme.ts";
-import type { TrackRequest } from "./narrator.ts";
+import { createAutoNarrator, type TrackRequest } from "./narrator.ts";
+import { NO_NARRATION_NOTE } from "./mount.ts";
 
 test("keyAction as a table", () => {
   const cases: Array<[string, FocusKind, KeyAction | null]> = [
@@ -280,6 +281,7 @@ test("with no voice on the page, the status says sound is off and captions are a
   // The default narrator here is silent: this test process has no Audio and no speechSynthesis.
   const { byClass } = mountWith({});
   expect(byClass("paj-status").textContent).toContain("Sound is off");
+  expect(byClass("paj-status").textContent).toContain(NO_NARRATION_NOTE);
   expect(byClass("paj-status").getAttribute("data-sound")).toBe("off");
   expect(byClass("paj-sr").getAttribute("aria-live")).toBe("polite");
 });
@@ -322,4 +324,31 @@ test("the player can start muted", () => {
   const { m, byClass } = mountWith({ muted: true, narrator: { gates: true, speak: () => ({ cancel() {} }) } });
   expect(m.player.view().muted).toBe(true);
   expect(byClass("paj-sound").getAttribute("aria-pressed")).toBe("false");
+});
+
+test("by default a scene without prepared audio plays as captions with a plain note; one with audio is heard", () => {
+  // Stands in for an HTMLAudioElement; this test never plays it.
+  const audio = { src: "", currentTime: 0, playbackRate: 1, play: () => undefined, pause() {}, addEventListener() {}, removeEventListener() {} };
+  const narrator = createAutoNarrator({ makeAudio: () => audio });
+  const two: Scene[] = [
+    { title: "Made", narration: { sentences: ["Hello there."], audio: { src: "v.mp3", marks: [{ sentence: 0, start: 0, end: 1 }] } }, draw() {} },
+    { title: "Not made", narration: ["Nobody has voiced this yet."], draw() {} },
+  ];
+  const { byClass, m } = mountWith({ narrator, scenes: two });
+  const status = byClass("paj-status");
+  expect([status.textContent, status.getAttribute("data-narration")]).toEqual(["Sound is on: press Play to hear it.", "made"]);
+  m.player.goTo(1);
+  expect(status.textContent).toBe(NO_NARRATION_NOTE + " Sound is off; captions follow the picture.");
+  expect([status.getAttribute("data-sound"), status.getAttribute("data-narration")]).toEqual(["off", "none"]);
+  // The captions are announced, since no voice reads them.
+  expect(byClass("paj-sr").getAttribute("aria-live")).toBe("polite");
+});
+
+test("with the browser's speech opted in, a scene without audio has no note", () => {
+  const synth = { speak() {}, cancel() {}, getVoices: () => [] };
+  const makeUtterance = (text: string) => ({ text }) as unknown as SpeechSynthesisUtterance;
+  const narrator = createAutoNarrator({ browserSpeech: true, synth, makeUtterance });
+  const { byClass } = mountWith({ narrator });
+  expect(byClass("paj-status").textContent).toBe("Sound is on: press Play to hear it.");
+  expect(byClass("paj-status").getAttribute("data-narration")).toBe("made");
 });

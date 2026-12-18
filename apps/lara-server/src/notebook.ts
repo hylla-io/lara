@@ -12,7 +12,7 @@ import type { TextFile } from "./files.ts";
 import { isMathOp, MAX_MATH_BODY, type MathDoor } from "./math.ts";
 import { PageInputError, type PageStore } from "./pages.ts";
 import type { Reader } from "./reader.ts";
-import { parseBlocks, parseBox, parseReason, parseStrokeIds, ReadingInputError, type ReadingStore } from "./readings.ts";
+import { type CorrectionReason, parseBlocks, parseBox, parseReason, parseStrokeIds, ReadingInputError, type ReadingStore } from "./readings.ts";
 
 export const API_PAGES = "/api/pages";
 export const API_CONFIG = "/api/config";
@@ -73,6 +73,25 @@ export function stepVerdicts(body: string): { from: number; to: number; verdict:
   return out;
 }
 
+export type StepsAnswer =
+  | { readonly ok: true; readonly pairs: { from: number; to: number; verdict: string }[] }
+  | { readonly ok: false; readonly status: number; readonly error: string; readonly message: string };
+
+/**
+ * check-steps through the math door, verdicts only. Any body the service sends here can quote the
+ * right line, so none is passed on: a 200 gives only the verdicts, and every other status a fixed
+ * answer. The notebook's route and the canvas's "check my steps" both ask through this.
+ */
+export async function checkSteps(math: MathDoor, body: string): Promise<StepsAnswer> {
+  if (body.length > MAX_MATH_BODY) return { ok: false, status: 413, error: "too-large", message: "a math request is at most 256 kB" };
+  const answer = await math.call({ op: "check-steps", body });
+  if (answer.kind === "no-math") return { ok: false, status: 503, error: "no-math", message: answer.message };
+  if (answer.status === 400 || answer.status === 413 || answer.status === 422) return { ok: false, status: 422, error: "bad-steps", message: "the math service could not read these steps" };
+  if (answer.status !== 200) return { ok: false, status: 503, error: "no-math", message: "the math service could not check these steps" };
+  const pairs = stepVerdicts(answer.body);
+  return pairs === null ? { ok: false, status: 503, error: "no-math", message: "the math service's answer did not read" } : { ok: true, pairs };
+}
+
 /** Whether a path is one this module answers. */
 export function isNotebookPath(path: string): boolean {
   return path === API_PAGES || path.startsWith(API_PAGES + "/") || path === API_CONFIG || path === API_READ || path === API_READINGS || path.startsWith(API_READINGS + "/") || path.startsWith(API_MATH);
@@ -83,6 +102,11 @@ export interface Notebook {
   get(path: string, query: URLSearchParams): Promise<Response | null>;
   /** A POST with its body text; null when the path is not one of these. */
   post(path: string, raw: string): Promise<Response | null>;
+  /**
+   * A canvas region's result corrected by the person: kept as a reading.correct entry aimed at
+   * the region, and a "misread" teaches the style sheet, as a reading's correction does.
+   */
+  correctRegion(options: { page: string; region: string; before: readonly Block[]; after: readonly Block[]; reason: CorrectionReason }): Promise<void>;
 }
 
 export function createNotebook(deps: NotebookDeps): Notebook {
@@ -151,35 +175,40 @@ export function createNotebook(deps: NotebookDeps): Notebook {
     return run;
   };
 
+  /** Only a "misread" teaches; a style file that cannot be written leaves the correction kept. */
+  const teach = async (reason: CorrectionReason, before: readonly Block[], after: readonly Block[]): Promise<void> => {
+    if (reason !== "misread") return;
+    try {
+      await learn(before, after);
+    } catch {
+      deps.log("lara-server: style.json could not be written");
+    }
+  };
+
   const correct = async (id: string, body: unknown): Promise<Response> => {
     if (!isRecord(body)) return problem(400, "bad-request", "send a JSON object");
     const blocks = parseBlocks(body.blocks);
     const reason = parseReason(body.reason);
     const done = await deps.readings.correct({ id, blocks, reason });
     if (done === null) return problem(404, "not-found", "no reading has this id");
-    if (reason === "misread") {
-      try {
-        await learn(done.before.corrected?.blocks ?? done.before.reading.blocks, blocks);
-      } catch {
-        deps.log("lara-server: style.json could not be written");
-      }
-    }
+    await teach(reason, done.before.corrected?.blocks ?? done.before.reading.blocks, blocks);
     return json(200, { reading: done.after });
+  };
+
+  const correctRegion: Notebook["correctRegion"] = async ({ page, region, before, after, reason }) => {
+    await deps.readings.correctRegion({ page, region, blocks: after, reason });
+    await teach(reason, before, after);
   };
 
   const math = async (op: string, raw: string): Promise<Response> => {
     if (!isMathOp(op)) return problem(404, "not-found", "no such math operation");
     if (raw.length > MAX_MATH_BODY) return problem(413, "too-large", "a math request is at most 256 kB");
+    if (op === "check-steps") {
+      const steps = await checkSteps(deps.math, raw);
+      return steps.ok ? json(200, { pairs: steps.pairs }) : problem(steps.status, steps.error, steps.message);
+    }
     const answer = await deps.math.call({ op, body: raw });
     if (answer.kind === "no-math") return problem(503, "no-math", answer.message);
-    if (op === "check-steps") {
-      // Any body the service sends here can quote the right line, so none is passed on: a 200
-      // gives only the verdicts, and every other status a fixed body.
-      if (answer.status === 400 || answer.status === 413 || answer.status === 422) return problem(422, "bad-steps", "the math service could not read these steps");
-      if (answer.status !== 200) return problem(503, "no-math", "the math service could not check these steps");
-      const pairs = stepVerdicts(answer.body);
-      return pairs === null ? problem(503, "no-math", "the math service's answer did not read") : json(200, { pairs });
-    }
     return new Response(answer.body, { status: answer.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
   };
 
@@ -225,5 +254,5 @@ export function createNotebook(deps: NotebookDeps): Notebook {
     }
   };
 
-  return { get, post };
+  return { get, post, correctRegion };
 }

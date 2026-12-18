@@ -1,10 +1,11 @@
 /** LaTeX math subset to the kvot tree. One parser serves strict and tolerant use: it always recovers, and strict use fails on the first recorded error. */
 import {
-  ALIGN_ENVS, BAR_DELIMS, BIG_OPS, CLOSE_DELIMS, FONTS, FRACS, FUNCS, IGNORED, MATRIX_ENVS, OPEN_DELIMS,
-  OPS, SPACES, TEXT_COMMANDS, canonicalDelim, canonicalOp, symbolName,
+  ACCENTS, ALIGN_ENVS, BAR_DELIMS, BIG_OPS, BINOMS, CLOSE_DELIMS, DIMENSION, DIMENSION_SPACES, ENV_ARGUMENT, FONTS,
+  FONT_ALIASES, FRACS, FUNCS, IGNORED, MATRIX_ENVS, OPEN_DELIMS, SILENT_ARG, SPACES, STACKS, TEXT_COMMANDS,
+  canonicalDelim, canonicalOp, negatedOp, opInfo, sizedDelim, symbolName,
 } from "./symbols.ts";
 import type {
-  AlignEnv, BarRole, ErrorNode, FontStyle, FracStyle, MathNode, MatrixEnv, RowNode, TextNode,
+  AlignEnv, BarRole, BinomStyle, ErrorNode, FontStyle, FracStyle, MathNode, MatrixEnv, RowNode, TextNode,
 } from "./tree.ts";
 import { serialise } from "./serialise.ts";
 import { ERROR_COMMAND, unescapeArg } from "./error-form.ts";
@@ -92,7 +93,7 @@ interface Closer {
   readonly given?: boolean;
 }
 
-const OP_CHARS = new Set(["+", "-", "*", "/", "=", "<", ">", ":", ",", ";", "!"]);
+const OP_CHARS = new Set(["+", "-", "*", "/", "=", "<", ">", ":", ",", ";", "!", ".", "?"]);
 const isDigit = (c: string | undefined): boolean => c !== undefined && c >= "0" && c <= "9";
 const isLetter = (c: string | undefined): boolean => c !== undefined && /^[A-Za-z]$/.test(c);
 
@@ -101,6 +102,16 @@ function isOperand(node: MathNode | undefined): boolean {
   if (node.kind === "op") return node.cls === "postfix";
   return node.kind !== "space";
 }
+
+/** The last item that is not a space: a bar after "x \\," still follows x. */
+function lastSolid(items: readonly MathNode[]): MathNode | undefined {
+  for (let k = items.length - 1; k >= 0; k--) if (items[k]?.kind !== "space") return items[k];
+  return undefined;
+}
+
+/** A colour as xcolor names it: a name, a name mixed with a percentage ("blue!50", "red!30!black"), or a hex form. */
+const COLOR_NAME = /^[A-Za-z]+(?:![0-9]{1,3}(?:![A-Za-z]+)?)?$/;
+const HEX_COLOR = /^#?[0-9A-Fa-f]{6}$/;
 
 /** A name a bracket after it can belong to: P(A|B), E[X|Y], f(x|\theta), \Pr(A|B). */
 function isName(node: MathNode | undefined): boolean {
@@ -211,7 +222,7 @@ class Parser {
     if (delim !== undefined && BAR_DELIMS.has(delim) && this.closers.at(-1)?.kind === "bar") {
       if (CLOSES_BAR.has(t.value)) return true;
       if (OPENS_BAR.has(t.value) || this.options.forceOpen?.has(t.start)) return false;
-      return isOperand(items.at(-1));
+      return isOperand(lastSolid(items));
     }
     if (this.isStoredError(t)) {
       const message = this.storedMissing();
@@ -460,10 +471,33 @@ class Parser {
       this.take();
       return null;
     }
+    if (SILENT_ARG.has(v)) {
+      this.take();
+      const raw = this.rawBraced(v);
+      return typeof raw === "string" ? null : raw;
+    }
     if (v in SPACES) {
       this.take();
       return { kind: "space", command: v, id: this.id() };
     }
+    if (DIMENSION_SPACES.has(v)) return this.dimensionSpace(v);
+    if (v === "\\middle") return this.middle();
+    if (v === "\\not") return this.negated();
+    if (v === "\\pmod" || v === "\\pod") return this.pmod(v);
+    if (v === "\\tag") return this.tag();
+    if (v === "\\substack") return this.substack();
+    if (v === "\\color" || v === "\\textcolor") return this.color(v);
+    if (BINOMS.has(name)) {
+      this.take();
+      const top = this.parseArg();
+      const bottom = this.parseArg();
+      return { kind: "binom", style: name as BinomStyle, top, bottom, id: this.id() };
+    }
+    if (name in ACCENTS) {
+      this.take();
+      return { kind: "accent", name, body: this.parseArg(), id: this.id() };
+    }
+    if (name in STACKS) return this.stack(name);
     if (FRACS.has(name)) {
       this.take();
       const num = this.parseArg();
@@ -474,16 +508,19 @@ class Parser {
     if (v === "\\left") return this.sizedFence(items);
     if (this.isStoredError(t)) return this.storedError();
     if (v === "\\begin") return this.environment();
-    if (TEXT_COMMANDS.has(name)) return this.text();
-    if (FONTS.has(name as FontStyle)) {
+    if (TEXT_COMMANDS.has(name)) return this.text(name);
+    const font = FONTS.has(name as FontStyle) ? (name as FontStyle) : FONT_ALIASES[name];
+    if (font !== undefined) {
       this.take();
-      return { kind: "styled", font: name as FontStyle, body: this.parseArg(), id: this.id() };
+      return { kind: "styled", font, body: this.parseArg(), id: this.id() };
     }
     if (v === "\\operatorname") {
       this.take();
-      const raw = this.rawBraced("\\operatorname");
+      const star = this.is(this.peek(), "char", "*");
+      if (star) this.take();
+      const raw = this.rawBraced(star ? "\\operatorname*" : "\\operatorname");
       if (typeof raw !== "string") return raw;
-      return { kind: "func", name: raw.trim(), custom: true, id: this.id() };
+      return { kind: "func", name: raw.trim(), custom: true, ...(star ? { limits: true as const } : {}), id: this.id() };
     }
     if (FUNCS.has(name)) {
       this.take();
@@ -521,7 +558,151 @@ class Parser {
 
   private op(written: string): MathNode {
     const op = canonicalOp(written) ?? written;
-    return { kind: "op", op, cls: OPS[op]?.cls ?? "rel", ...(op === "\\mid" ? { role: this.barRole() } : {}), id: this.id() };
+    return { kind: "op", op, cls: opInfo(op)?.cls ?? "rel", ...(op === "\\mid" ? { role: this.barRole() } : {}), id: this.id() };
+  }
+
+  /** \\hspace{1em}, \\hspace*{1em}, or a bare dimension after \\kern, \\mkern, \\hskip, \\mskip. */
+  private dimensionSpace(command: string): MathNode {
+    const start = this.take().start;
+    if (command === "\\hspace") {
+      const star = this.src[this.pos] === "*";
+      if (star) this.pos++;
+      const raw = this.rawBraced(command);
+      if (typeof raw !== "string") return raw;
+      if (!DIMENSION.test(raw)) return this.error("expected a dimension such as 1em", start, this.pos);
+      return { kind: "space", command: command + (star ? "*" : "") + "{" + raw.trim() + "}", id: this.id() };
+    }
+    const m = DIMENSION.exec(this.src.slice(this.pos));
+    if (!m) return this.error("expected a dimension after " + command, start, this.pos);
+    this.pos += m[0].length;
+    return { kind: "space", command: command + (m[1] ?? "") + (m[2] ?? ""), id: this.id() };
+  }
+
+  /** \\middle| inside \\left ... \\right separates as a bar does there; \\middle\\| is parallel, \\middle/ a slash. */
+  private middle(): MathNode {
+    const start = this.take().start;
+    const d = this.delimAfter("\\middle", start);
+    if (typeof d !== "string") return d;
+    if (d === "|") return { kind: "op", op: "\\mid", cls: "rel", role: this.barRole(), id: this.id() };
+    if (d === "\\|") return { kind: "op", op: "\\parallel", cls: "rel", id: this.id() };
+    if (d === "/") return { kind: "op", op: "/", cls: "bin", id: this.id() };
+    return this.error("\\middle takes |, \\| or /", start, this.pos);
+  }
+
+  /** \\not before a relation: its crossed sign. Before anything else it is an error, and what follows is kept. */
+  private negated(): MathNode {
+    const start = this.take().start;
+    const t = this.peek();
+    if (this.is(t, "cmd", "\\exists")) {
+      this.take();
+      return { kind: "symbol", name: "nexists", id: this.id() };
+    }
+    const op = t.kind === "eof" ? undefined : negatedOp(t.value);
+    if (op === undefined || opInfo(op)?.cls !== "rel") return this.error("\\not must come before a relation", start, this.pos);
+    this.take();
+    return { kind: "op", op, cls: "rel", id: this.id() };
+  }
+
+  /** \\pmod{n} is a quad and (mod n); \\pod{n} a quad and (n). */
+  private pmod(command: string): MathNode {
+    this.take();
+    const arg = this.parseArg();
+    const inner: MathNode[] = command === "\\pmod" ? [{ kind: "op", op: "\\mod", cls: "bin", id: this.id() }] : [];
+    inner.push(...(arg.kind === "row" ? arg.items : [arg]));
+    // A missing } belongs to the argument as written, not to the parentheses this command adds: it goes after them.
+    const last = inner.at(-1);
+    const open = last?.kind === "error" && last.message === "missing }" && last.source === "" ? inner.pop() : undefined;
+    const fence: MathNode = { kind: "fenced", left: "(", right: ")", sized: false, body: this.row(inner), id: this.id() };
+    const group: MathNode = { kind: "group", body: this.row([{ kind: "space", command: "\\quad", id: this.id() }, fence]), id: this.id() };
+    return open ? this.row([group, open]) : group;
+  }
+
+  private tag(): MathNode {
+    this.take();
+    const starred = this.src[this.pos] === "*";
+    if (starred) this.pos++;
+    const raw = this.rawBraced(starred ? "\\tag*" : "\\tag");
+    if (typeof raw !== "string") return raw;
+    return { kind: "tag", text: raw.trim(), ...(starred ? { starred: true as const } : {}), id: this.id() };
+  }
+
+  /** \\substack{a \\\\ b}: centred rows, read as a subarray with one centred column. */
+  private substack(): MathNode {
+    const start = this.take().start;
+    if (!this.is(this.peek(), "char", "{")) return this.error("expected { after \\substack", start, this.pos);
+    this.take();
+    const rows: RowNode[][] = [];
+    this.closers.push({ kind: "brace", missing: "missing }" });
+    this.closers.push({ kind: "cell" });
+    try {
+      for (;;) {
+        rows.push([this.row(this.parseItems())]);
+        const t = this.peek();
+        if (this.is(t, "cmd", "\\\\")) {
+          this.take();
+          continue;
+        }
+        if (this.is(t, "char", "}")) {
+          this.take();
+          break;
+        }
+        if (t.kind === "eof") return this.error("missing }", start, this.pos);
+        const stray = this.stray(this.is(t, "char", "&") ? "& in \\substack" : "unexpected input");
+        rows.push([this.row([stray])]);
+      }
+    } finally {
+      this.closers.pop();
+      this.closers.pop();
+    }
+    return { kind: "matrix", env: "subarray", columns: "c", rows, id: this.id() };
+  }
+
+  /** \\color{c} colours the rest of its group; \\textcolor{c}{x} its argument. A colour model may only be HTML. */
+  private color(command: string): MathNode {
+    const start = this.take().start;
+    let model: string | undefined;
+    if (this.is(this.peek(), "char", "[")) {
+      const close = this.src.indexOf("]", this.pos);
+      if (close < 0) return this.error("missing ] after the colour model", start, this.src.length);
+      model = this.src.slice(this.skip(this.pos) + 1, close).trim();
+      this.pos = close + 1;
+    }
+    const raw = this.rawBraced(command);
+    if (typeof raw !== "string") return raw;
+    const name = raw.trim();
+    const ok = model === undefined ? COLOR_NAME.test(name) || /^#[0-9A-Fa-f]{6}$/.test(name) : model === "HTML" && HEX_COLOR.test(name);
+    if (!ok) return this.error("unknown colour " + (model !== undefined ? "[" + model + "]" : "") + name, start, this.pos);
+    const color = model === "HTML" ? "#" + name.replace(/^#/, "").toLowerCase() : name;
+    if (command === "\\textcolor") {
+      const arg = this.parseArg();
+      const body = arg.kind === "row" ? arg : this.row([arg]);
+      return { kind: "color", command: "textcolor", color, body, id: this.id() };
+    }
+    return { kind: "color", command: "color", color, body: this.row(this.parseItems()), id: this.id() };
+  }
+
+  /** \\overset{a}{b}, \\underset{a}{b}, \\stackrel{a}{b}; an x-arrow takes [under] and {over}. */
+  private stack(name: string): MathNode {
+    this.take();
+    const arrow = STACKS[name]?.arrow;
+    if (arrow !== undefined) {
+      let under: MathNode | undefined;
+      if (this.is(this.peek(), "char", "[")) {
+        this.take();
+        const items = this.within({ kind: "optarg", missing: "missing ] after the arrow's lower label" });
+        const close = this.peek();
+        if (this.is(close, "char", "]")) this.take();
+        else this.missing(items, "missing ] after the arrow's lower label", close.start);
+        under = this.collapse(items);
+      }
+      const over = this.parseArg();
+      const base: MathNode = { kind: "op", op: arrow, cls: "rel", id: this.id() };
+      return { kind: "stack", command: name, base, over, ...(under ? { under } : {}), id: this.id() };
+    }
+    const first = this.parseArg();
+    const base = this.parseArg();
+    const place = name === "underset" ? { under: first } : { over: first };
+    return { kind: "stack", command: name, base, ...place, id: this.id() };
   }
 
   private sqrt(): MathNode {
@@ -565,11 +746,13 @@ class Parser {
     if (CLOSES_BAR.has(t.value)) return this.stray("unmatched " + t.value);
     const delim = canonicalDelim(t.value);
     const positional = delim === "|" && !OPENS_BAR.has(t.value) && !this.options.forceOpen?.has(t.start);
-    if (positional && isOperand(items.at(-1))) {
+    if (positional && isOperand(lastSolid(items))) {
       const role = this.barRole();
       if (role !== "divides" || this.laterBars(t.start) % 2 === 0) {
         this.take();
-        return { kind: "op", op: "\\mid", cls: "rel", role, id: this.id() };
+        const next = this.peek();
+        const at = role === "divides" && next.kind === "char" && (next.value === "_" || next.value === "^");
+        return { kind: "op", op: "\\mid", cls: "rel", role: at ? "at" : role, id: this.id() };
       }
     }
     return this.barFence();
@@ -579,7 +762,7 @@ class Parser {
   private barRole(): BarRole {
     const c = this.closers.at(-1);
     if (c && (c.kind === "plain" || c.kind === "right")) {
-      if (c.left === "\\{") return "set";
+      if (c.left === "\\{" || c.left === "\\langle") return "set";
       if (c.given) return "given";
     }
     return "divides";
@@ -716,7 +899,7 @@ class Parser {
 
   private delimAfter(command: string, start: number): string | ErrorNode {
     const t = this.peek();
-    const d = t.kind === "eof" ? undefined : canonicalDelim(t.value);
+    const d = t.kind === "eof" ? undefined : sizedDelim(t.value);
     if (d === undefined) return this.error("expected a delimiter after " + command, start, this.pos);
     this.take();
     return d;
@@ -766,11 +949,12 @@ class Parser {
     return this.error("missing } after " + command, t.start, s.length);
   }
 
-  private text(): MathNode {
+  private text(name: string): MathNode {
     const start = this.take().start;
     const raw = this.rawBraced(this.src.slice(start, this.pos));
     if (typeof raw !== "string") return raw;
-    const node: TextNode = { kind: "text", text: raw, id: this.id() };
+    const command = name === "text" ? undefined : name;
+    const node: TextNode = { kind: "text", text: raw, ...(command !== undefined ? { command } : {}), id: this.id() };
     return node;
   }
 
@@ -787,17 +971,25 @@ class Parser {
     const env = raw.trim();
     let columns: string | undefined;
     let specError: string | undefined;
-    if (env === "array") {
-      const spec = this.rawBraced("\\begin{array}");
+    if (ENV_ARGUMENT.has(env)) {
+      const spec = this.rawBraced("\\begin{" + env + "}");
       if (typeof spec !== "string") return spec;
       columns = spec.trim();
-      if (!/^[lcr|\s]*$/.test(columns)) specError = "array columns may use only l, c, r and |";
+      const array = env === "array" || env === "subarray";
+      if (array && !/^[lcr|\s]*$/.test(columns)) specError = "array columns may use only l, c, r and |";
+      if (!array && !/^[0-9]+$/.test(columns)) specError = env + " takes a number of column pairs";
     }
     const rows: RowNode[][] = [[]];
+    const hlines: number[] = [];
+    const ruled = MATRIX_ENVS.has(env as MatrixEnv);
     let ended = false;
     this.closers.push({ kind: "cell" });
     try {
       for (;;) {
+        while (ruled && rows.at(-1)?.length === 0 && (this.is(this.peek(), "cmd", "\\hline") || this.is(this.peek(), "cmd", "\\hdashline"))) {
+          this.take();
+          if (hlines.at(-1) !== rows.length - 1) hlines.push(rows.length - 1);
+        }
         const cell = this.row(this.parseItems());
         rows.at(-1)?.push(cell);
         const t = this.peek();
@@ -826,9 +1018,14 @@ class Parser {
     if (!ended) return whole("missing \\end{" + env + "}");
     if (specError !== undefined) return whole(specError);
     if (MATRIX_ENVS.has(env as MatrixEnv)) {
-      return { kind: "matrix", env: env as MatrixEnv, ...(columns !== undefined ? { columns } : {}), rows, id: this.id() };
+      return {
+        kind: "matrix", env: env as MatrixEnv, ...(columns !== undefined ? { columns } : {}),
+        ...(hlines.length > 0 ? { hlines } : {}), rows, id: this.id(),
+      };
     }
-    if (ALIGN_ENVS.has(env as AlignEnv)) return { kind: "align", env: env as AlignEnv, rows, id: this.id() };
+    if (ALIGN_ENVS.has(env as AlignEnv)) {
+      return { kind: "align", env: env as AlignEnv, ...(columns !== undefined ? { columns } : {}), rows, id: this.id() };
+    }
     return whole("unknown environment " + env);
   }
 }

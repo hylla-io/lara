@@ -21,7 +21,7 @@ class FakeAudio implements AudioElementLike {
 
 const quiet = { onStart() {}, onEnd() {}, onError() {} };
 
-test("the narrator is paj's chain: prepared audio first, else the browser's speech, else silent captions", () => {
+test("the narrator is paj's chain: prepared audio first, else silent captions; the browser's speech is never used", () => {
   // This test process has neither Audio nor speechSynthesis, so each case gives only what it fakes.
   const audio = new FakeAudio();
   const spoken: string[] = [];
@@ -32,12 +32,15 @@ test("the narrator is paj's chain: prepared audio first, else the browser's spee
   expect(both.gates).toBe(true);
   both.track!({ src: "/a.m4a", from: 0, rate: 1, ...quiet });
   expect(audio.played).toBe(1);
+  // A scene without prepared audio is captions only: the browser's voice is not a narrator here.
   both.speak({ text: "A scene without audio.", rate: 1, ...quiet });
-  expect(spoken).toEqual(["A scene without audio."]);
+  expect(spoken).toEqual([]);
 
+  // Speech alone is no narrator: the page is as silent as one with no sound at all.
   const speechOnly = pageNarrator({ synth, makeUtterance });
-  expect(speechOnly.gates).toBe(true);
-  expect(speechOnly.track).toBeUndefined();
+  expect(speechOnly.gates).toBe(false);
+  speechOnly.speak({ text: "Still silent.", rate: 1, ...quiet });
+  expect(spoken).toEqual([]);
 
   const none = pageNarrator({});
   expect(none.gates).toBe(false);

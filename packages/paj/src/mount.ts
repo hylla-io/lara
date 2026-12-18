@@ -5,8 +5,9 @@
  * first and last scene; a focused button acts on space and Enter as usual. The
  * picture is an image, not a control, so it takes no focus.
  *
- * Sound: the narrator defaults to the best voice the page has (prepared audio, then the browser's speech,
- * then silent captions). Sound starts only inside the Play button's own click handler (or the keyboard's
+ * Sound: the narrator defaults to a scene's prepared audio, made by a voice model through an API, else silent
+ * captions; a scene without audio says plainly "No narration has been made for this scene yet". The browser's own
+ * speech is an opt-in (createAutoNarrator({ browserSpeech: true })), never the default. Sound starts only inside the Play button's own click handler (or the keyboard's
  * toggle, also a user's act), synchronously, because iPadOS plays nothing that starts outside a user's act.
  * Right after, still inside the tap, the narrator's unlock() makes sure its audio element and speech have made sound
  * once during a person's act, so later sentences and scenes, which start from the frame loop, may sound too. A
@@ -16,7 +17,7 @@
  */
 import { createAutoNarrator, type Narrator } from "./narrator.ts";
 import { createPlayer, type Player, type PlayerView } from "./player.ts";
-import { DEFAULT_STAGE, render, sentencesOf, type Scene, type Stage } from "./scene.ts";
+import { DEFAULT_STAGE, render, sentencesOf, usableAudio, type Scene, type Stage } from "./scene.ts";
 import { createSvgDomRenderer, SVG_NS } from "./svg-dom.ts";
 import { playerStyles } from "./styles.ts";
 import { DEFAULT_THEMES, type Theme, type ThemePair } from "./theme.ts";
@@ -55,7 +56,7 @@ export type ColorSchemeChoice = "system" | "light" | "dark";
 
 export interface MountOptions {
   readonly scenes: readonly Scene[];
-  /** Defaults to createAutoNarrator(): prepared audio, else the browser's speech, else silent captions. */
+  /** Defaults to createAutoNarrator(): prepared audio, else silent captions with a note that none was made. */
   readonly narrator?: Narrator;
   /** One theme, or a light and a dark one to follow the colour scheme. Defaults to paper and stage. */
   readonly theme?: Theme | ThemePair;
@@ -81,6 +82,9 @@ export interface MountedPlayer {
   /** Stops the frame loop and speech and removes everything mounted. */
   destroy(): void;
 }
+
+/** The plain note a scene without prepared narration shows in the player's status line. */
+export const NO_NARRATION_NOTE = "No narration has been made for this scene yet.";
 
 let mountCount = 0;
 
@@ -200,22 +204,27 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
     }
     const voiceOn = narrator.gates && !v.muted;
     const blocked = voiceOn && v.soundBlocked;
-    const sk = voiceOn + ":" + v.muted + ":" + v.voiceError + ":" + blocked;
+    // A scene with words but no prepared audio, and a narrator that reads only prepared audio: nothing to hear.
+    const unmade = narrator.speaksText === false && sentencesOf(v.scene.narration).length > 0 && usableAudio(v.scene.narration) === null;
+    const sk = voiceOn + ":" + v.muted + ":" + v.voiceError + ":" + blocked + ":" + unmade;
     if (sk !== soundKey) {
       soundKey = sk;
       soundB.setAttribute("aria-pressed", v.muted || blocked ? "false" : "true");
       soundB.textContent = v.muted ? "Sound off" : blocked ? "Tap to turn sound on" : "Sound on";
       status.textContent = v.muted
         ? "Sound is off."
-        : !narrator.gates
+        : unmade
+          ? NO_NARRATION_NOTE + " Sound is off; captions follow the picture."
+          : !narrator.gates
           ? "Sound is off: this device has no voice. Captions follow the picture."
           : blocked
             ? "Sound is off: the browser wants a tap first. Tap to turn sound on. Captions follow the picture."
             : v.voiceError
               ? "Sound is off: the voice did not play. Captions follow the picture."
               : "Sound is on: press Play to hear it.";
-      const heard = voiceOn && !v.voiceError && !blocked;
+      const heard = voiceOn && !v.voiceError && !blocked && !unmade;
       status.setAttribute("data-sound", heard ? "on" : "off");
+      status.setAttribute("data-narration", unmade ? "none" : "made");
       announcer.setAttribute("aria-live", heard ? "off" : "polite");
     }
     if (playingShown !== v.playing) {

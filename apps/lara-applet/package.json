@@ -1,0 +1,14 @@
+{
+  "name": "lara-applet",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Packs the page into an offline bundle with a manifest, for a host that runs applets.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "lara-sida": "workspace:*",
+    "lara-delat": "workspace:*"
+  }
+}

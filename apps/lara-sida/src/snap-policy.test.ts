@@ -44,6 +44,20 @@ test("with the notebook's setting a long straight line held still snaps, and a l
   expect(SNAP_MIN_SIZE).toBeGreaterThan(LINE_PITCH * 2);
 });
 
+test("on the canvas a snap is shown coming by a ring from the rest, and lifting before it ends keeps the ink as written", () => {
+  const line = Array.from({ length: 21 }, (_, i) => [40 + i * 10, 100] as [number, number]);
+  const run = (holdMs: number) => {
+    const core = createCaptureCore({ style: () => ({ tool: "pen", color: "currentColor", baseWidth: 2.6, snap: true }), seed: 1, snap: canvasSnap(() => 1) });
+    return penRecords(line, 8, holdMs).flatMap((r) => core.handleAll(r));
+  };
+  const short = run(400);
+  const ring = short.filter((e) => e.type === "hold-progress");
+  expect(ring.some((e) => e.type === "hold-progress" && e.fraction > 0)).toBe(true);
+  expect(short.some((e) => e.type === "snap")).toBe(false);
+  expect(ring[ring.length - 1]).toEqual({ type: "hold-progress", pointerId: 1, fraction: 0 });
+  expect(run(900).some((e) => e.type === "snap")).toBe(true);
+});
+
 test("the switch is on until the person turns it off, and the words name the shape and the way back", () => {
   expect(parseSnapSetting(null)).toBe(true);
   expect(parseSnapSetting("on")).toBe(true);

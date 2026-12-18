@@ -9,8 +9,11 @@
 <script type="module" src="/assets/ink-page.js"></script>
 </head>
 <body class="canvas zen">
+<canvas id="ink-paper" class="layer" aria-hidden="true"></canvas>
+<canvas id="ink-live" class="layer" aria-hidden="true"></canvas>
+<canvas id="ink-marks" class="layer" aria-hidden="true"></canvas>
 <canvas id="ink" tabindex="0" role="application" aria-roledescription="endless canvas" aria-label="Canvas, 0 strokes" aria-describedby="canvas-help"></canvas>
-<p id="canvas-help" class="visually-hidden">The Pencil writes. One finger moves the canvas, two fingers zoom. Arrow keys move, plus and minus zoom, 0 shows everything. With the section tool, Enter marks a section at the centre of the view; with the portal tool, Enter places a portal end there.</p>
+<p id="canvas-help" class="visually-hidden">The Pencil writes. One finger moves the canvas, two fingers zoom; while you write, two fingers move it. Arrow keys move, plus and minus zoom, 0 shows everything. With the section tool, Enter marks a section at the centre of the view; with the portal tool, Enter places a portal end there.</p>
 <div id="overlay"></div>
 
 <button type="button" id="menu" class="menu" aria-label="Menu" aria-expanded="false" aria-controls="panel" title="Menu: tap to open, drag to another corner">
@@ -26,6 +29,7 @@
       <button type="button" data-tool="select" aria-pressed="false">Select</button>
       <button type="button" data-tool="section" aria-pressed="false" aria-describedby="section-help">Section</button>
       <button type="button" data-tool="portal" aria-pressed="false" aria-describedby="portal-help">Portal</button>
+      <button type="button" data-tool="text" aria-pressed="false" aria-describedby="text-help">Text</button>
     </div>
     <div class="row" role="group" aria-label="Edit">
       <button type="button" id="undo" aria-keyshortcuts="Meta+Z Control+Z" disabled>Undo</button>
@@ -35,8 +39,10 @@
   <div class="more">
     <p id="section-help" class="note">Section: drag a box or draw a loop round some writing, then use its handle to convert it. By keyboard: Enter on the canvas, arrows to size it, Enter again.</p>
     <p id="portal-help" class="note">Portal: tap where it starts, go where it leads, tap there. By keyboard: Enter on the canvas places an end at the centre of the view.</p>
+    <p id="text-help" class="note">Text: tap where it goes and type. Select words and press Highlight; math goes between dollar signs. By keyboard: Enter on the canvas.</p>
     <button type="button" id="convert-view">Convert everything in view</button>
     <p id="canvas-note" class="note" hidden></p>
+    <p class="note sync">Ink: <span id="sync-status"></span></p>
     <h2 id="pages-heading">Pages</h2>
     <ul id="page-list" aria-labelledby="pages-heading"></ul>
     <div class="row">
@@ -77,8 +83,33 @@
           <option value="drop-after-convert">Drop it once converted</option>
           <option value="never-store">Never store it</option>
         </select>
-        <button type="button" id="snap-shapes" role="switch" aria-checked="true" aria-describedby="snap-hint">Hold to straighten</button>
+        <label for="paper">Paper</label>
+        <select id="paper">
+          <option value="plain">Plain</option>
+          <option value="dots">Dots</option>
+          <option value="lines">Lines</option>
+          <option value="grid">Grid</option>
+        </select>
+        <button type="button" id="finger-draws" role="switch" aria-checked="false">Finger draws</button>
+        <button type="button" id="one-finger-pan" role="switch" aria-checked="false" aria-describedby="one-finger-hint">One finger moves the page while writing</button>
+        <p id="one-finger-hint" class="note">Off: while the pen is in use, one finger does not move the page, so a resting hand cannot push it; two fingers move and zoom. A large touch, the side of a hand, never moves it. Once the pen has rested for the time below, one finger moves the page again.</p>
+        <label for="pen-in-use">The pen is in use for</label>
+        <select id="pen-in-use">
+          <option value="4">4 seconds after it was last near the glass</option>
+          <option value="8">8 seconds after it was last near the glass</option>
+          <option value="15">15 seconds after it was last near the glass</option>
+          <option value="30">30 seconds after it was last near the glass</option>
+        </select>
+        <button type="button" id="snap-shapes" role="switch" aria-checked="true" aria-describedby="snap-hint">Hold to clean up</button>
         <p id="snap-hint" class="note">Hold the pen still at the end of a line or shape to make it clean. Writing is never changed.</p>
+        <button type="button" id="clear-page" aria-expanded="false" aria-controls="clear-ask">Clear this page</button>
+        <div id="clear-ask" role="group" aria-labelledby="clear-question" hidden>
+          <p id="clear-question" class="note"></p>
+          <div class="row">
+            <button type="button" id="clear-yes">Clear</button>
+            <button type="button" id="clear-keep">Keep the ink</button>
+          </div>
+        </div>
         <label for="corner">Menu button corner</label>
         <select id="corner">
           <option value="tr">Top right</option>
@@ -87,6 +118,12 @@
           <option value="bl">Bottom left</option>
         </select>
         <button type="button" id="mode" role="switch" aria-checked="false">Keep a toolbar</button>
+        <button type="button" id="measures-switch" role="switch" aria-checked="false" aria-describedby="measures-hint">Show measures</button>
+        <p id="measures-hint" class="note">How the pen and the saving are doing, as numbers. They stay on this page and are sent nowhere.</p>
+        <section id="measures" aria-labelledby="measures-heading" hidden>
+          <h2 id="measures-heading">Measures</h2>
+          <dl id="measures-list"></dl>
+        </section>
       </div>
     </details>
     <nav aria-label="Other pages" class="row">
@@ -96,13 +133,14 @@
     </nav>
     <h2 id="portals-heading">Portals from this page</h2>
     <ul id="portal-list" aria-labelledby="portals-heading"></ul>
-    <p id="sync-status" class="note"></p>
   </div>
 </div>
 
 <div id="select-bar" role="toolbar" aria-label="Selection" hidden>
   <span id="select-count"></span>
   <button type="button" id="select-section">Make a section</button>
+  <button type="button" id="select-smooth" hidden>Smooth this stroke</button>
+  <button type="button" id="select-back" hidden>Back to my ink</button>
   <button type="button" id="select-delete">Delete</button>
   <button type="button" id="select-done">Done</button>
 </div>
@@ -126,5 +164,7 @@
   </div>
 </section>
 <p id="announce" class="visually-hidden" role="status"></p>
+<p id="steps-hint" class="visually-hidden">Marks each line as following from the line above, or not, or could not tell. It never says what the line should be.</p>
+<p id="highlight-hint" class="visually-hidden">Select words in the text first.</p>
 </body>
 </html>

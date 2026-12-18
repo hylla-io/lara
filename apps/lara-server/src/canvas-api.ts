@@ -5,10 +5,15 @@
  * before a write reaches here. Errors are JSON { error, message }; a message never quotes model
  * output.
  */
-import { ContractError, isConvertWant, isPageId, isRecord, isSha256Hex, readCanvasId, readPortalShape, readRegionResult, readRegionShape, readSettingsPatch, readView, sha256Hex } from "lara-delat";
+import type { Block } from "blicka";
+import { ContractError, isConvertWant, isPageId, isRecord, isSha256Hex, readCanvasId, readPortalShape, readRegionResult, readRegionShape, readSettingsPatch, readView, type RegionResult, sha256Hex, stepLines } from "lara-delat";
+import { checkStepsBody, mathLines } from "lara-sida";
 import type { BlobStore } from "./blobs.ts";
 import { CanvasInputError, CanvasRemovedError, type CanvasStore } from "./canvas.ts";
 import type { Converter } from "./convert.ts";
+import type { MathDoor } from "./math.ts";
+import { checkSteps } from "./notebook.ts";
+import { type CorrectionReason, parseReason } from "./readings.ts";
 import { checkPngBase64, checkPngBytes, MAX_PNG_BASE64 } from "./png.ts";
 
 export const API_CANVAS = "/api/canvas";
@@ -28,7 +33,7 @@ export const isCanvasPath = (path: string): boolean =>
   path === API_CANVAS || path.startsWith(API_CANVAS + "/") || path.startsWith(API_BLOB) || path === API_SETTINGS;
 
 const REGION_ID = /^\/api\/canvas\/region\/([^/]+)$/;
-const REGION_ACTION = /^\/api\/canvas\/region\/([^/]+)\/(convert|result)$/;
+const REGION_ACTION = /^\/api\/canvas\/region\/([^/]+)\/(convert|result|check-steps)$/;
 const PORTAL_ID = /^\/api\/canvas\/portal\/([^/]+)$/;
 
 export const isConvertPath = (path: string): boolean => REGION_ACTION.exec(path)?.[2] === "convert";
@@ -61,6 +66,10 @@ export interface CanvasApiDeps {
   readonly readerReady: () => boolean;
   /** Told when a result the person set changes the searchable text. */
   readonly onTextChanged?: () => void;
+  /** The math door, for "check my steps"; without it the route answers 503 no-math. */
+  readonly math?: MathDoor;
+  /** Keeps a person's correction of a text or LaTeX result and lets a "misread" teach the reader (the notebook's correctRegion). */
+  readonly correct?: (options: { page: string; region: string; before: readonly Block[]; after: readonly Block[]; reason: CorrectionReason }) => Promise<void>;
   readonly log: (line: string) => void;
 }
 
@@ -79,6 +88,13 @@ function idFrom(encoded: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** A result as the reader's blocks, for a correction: its LaTeX as one math block, else its text. */
+function resultBlocks(result: RegionResult | undefined): Block[] {
+  if (result?.latex !== undefined) return [{ kind: "math", latex: result.latex, doubt: 0, doubts: [] }];
+  if (result?.text !== undefined) return [{ kind: "text", text: result.text, doubt: 0, doubts: [] }];
+  return [];
 }
 
 const BLOB_HEADERS = {
@@ -139,15 +155,62 @@ export function createCanvasApi(deps: CanvasApiDeps): CanvasApi {
   const setResult = async (id: string, raw: string): Promise<Response> => {
     const got = pageBody(raw);
     if (got instanceof Response) return got;
-    const result = readRegionResult(got.body.result, "result");
+    let result = readRegionResult(got.body.result, "result");
+    let reason: CorrectionReason | null = null;
+    if (got.body.reason !== undefined) {
+      try {
+        reason = parseReason(got.body.reason);
+      } catch (e) {
+        return problem(400, "bad-request", (e as Error).message);
+      }
+    }
     const region = await canvas.region(got.page, id);
     if (region === null) return problem(404, "not-found", "the page has no region " + id);
     if (result.kind === "image" && region.image === undefined) return problem(400, "bad-request", "the region has no picture to keep; convert it with want image");
+    const before = region.result;
+    // Steps checked the LaTeX they were checked on; changed LaTeX has none until checked again.
+    if (result.steps !== undefined && result.latex !== before?.latex) {
+      const { steps: _dropped, ...rest } = result;
+      result = rest;
+    }
     const settings = await canvas.settings();
     const now = await canvas.setState(got.page, id, { state: "converted", result, by: "person" }, { hideStrokes: settings.ink.keep === "drop-after-convert" });
     if (now === null) return problem(404, "not-found", "the page has no region " + id);
+    const changed = before !== undefined && (before.text !== result.text || before.latex !== result.latex) && (result.text !== undefined || result.latex !== undefined);
+    if (reason !== null && changed && deps.correct !== undefined) {
+      await deps.correct({ page: got.page, region: id, before: resultBlocks(before), after: resultBlocks(result), reason });
+    }
     deps.onTextChanged?.();
     return json(200, { region: now });
+  };
+
+  const checkRegionSteps = async (id: string, raw: string): Promise<Response> => {
+    const got = pageBody(raw);
+    if (got instanceof Response) return got;
+    const { page } = got;
+    const region = await canvas.region(page, id);
+    if (region === null) return problem(404, "not-found", "the page has no region " + id);
+    const result = region.result;
+    if (region.state !== "converted" || result?.latex === undefined || result.latex.trim() === "") {
+      return problem(409, "no-latex", region.state === "converting" ? "this region is converting now; check its steps when it is done" : "the region has no LaTeX to check; convert it to LaTeX first");
+    }
+    // The notebook's rule: two or more lines of mathematics.
+    const lines = mathLines(stepLines(result.latex).map((latex): Block => ({ kind: "math", latex, doubt: 0, doubts: [] })));
+    if (lines === null) return problem(409, "no-latex", "the region's LaTeX has fewer than two lines to check");
+    if (deps.math === undefined) return problem(503, "no-math", "this server has no math service");
+    // The region is held as a conversion holds it, so its result cannot change under the check.
+    if (!deps.converter.claim(page, id)) return problem(409, "busy", "this region is converting now; wait for it to finish");
+    try {
+      const answer = await checkSteps(deps.math, checkStepsBody(lines));
+      if (!answer.ok) return problem(answer.status, answer.error, answer.message);
+      const now = await canvas.region(page, id);
+      if (now === null) return problem(404, "not-found", "the page has no region " + id);
+      if (now.state !== "converted" || now.result?.latex !== result.latex) return problem(409, "busy", "the region changed while its steps were checked; check again");
+      const kept = await canvas.setState(page, id, { state: "converted", result: { ...now.result, steps: answer.pairs } });
+      return json(200, { pairs: answer.pairs, lines, region: kept ?? now });
+    } finally {
+      deps.converter.release(page, id);
+    }
   };
 
   const blob = async (path: string): Promise<Response> => {
@@ -199,7 +262,7 @@ export function createCanvasApi(deps: CanvasApiDeps): CanvasApi {
       if (m === null) return null;
       const id = idFrom(m[1]!);
       if (id === null) return problem(404, "not-found", "no region has this id");
-      return guarded(() => (m[2] === "convert" ? convert(id, raw) : setResult(id, raw)));
+      return guarded(() => (m[2] === "convert" ? convert(id, raw) : m[2] === "result" ? setResult(id, raw) : checkRegionSteps(id, raw)));
     },
     async delete(path, query) {
       const r = REGION_ID.exec(path);

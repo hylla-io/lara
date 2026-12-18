@@ -187,13 +187,31 @@ test("the audio narrator speaks sentences through its speech part, or fails them
   expect(events).toEqual(["error"]);
 });
 
-test("the auto narrator takes the best voice the page has", () => {
+test("the auto narrator plays prepared audio, else silent captions; the browser's speech only when asked for", () => {
   // This test process has neither Audio nor speechSynthesis.
   expect(createAutoNarrator()).toBe(silentNarrator);
   const withAudio = createAutoNarrator({ makeAudio: () => new FakeAudio() });
   expect(withAudio.gates).toBe(true);
   expect(typeof withAudio.track).toBe("function");
-  const synth: SpeechSynthesisLike = { speak() {}, cancel() {}, getVoices: () => [] };
-  const speechOnly = createAutoNarrator({ synth, makeUtterance: (t) => new FakeUtterance(t) as unknown as SpeechSynthesisUtterance });
-  expect([speechOnly.gates, speechOnly.track]).toEqual([true, undefined]);
+  // A scene without prepared audio is not read by the browser: its sentences fail at once and captions run.
+  expect(withAudio.speaksText).toBe(false);
+  const failed: string[] = [];
+  withAudio.speak({ text: "Hi.", rate: 1, onStart: () => failed.push("start"), onEnd() {}, onError: () => failed.push("error") });
+  expect(failed).toEqual(["error"]);
+
+  const spoken: string[] = [];
+  const synth: SpeechSynthesisLike = { speak: (u) => void spoken.push(u.text), cancel() {}, getVoices: () => [] };
+  const makeUtterance = (t: string) => new FakeUtterance(t) as unknown as SpeechSynthesisUtterance;
+  // A page that has speech synthesis still gets silent captions by default, with or without audio.
+  expect(createAutoNarrator({ synth, makeUtterance })).toBe(silentNarrator);
+  const audioNoOptIn = createAutoNarrator({ synth, makeUtterance, makeAudio: () => new FakeAudio() });
+  audioNoOptIn.speak({ text: "Not read.", rate: 1, onStart() {}, onEnd() {}, onError() {} });
+  expect([audioNoOptIn.speaksText, spoken]).toEqual([false, []]);
+
+  // The opt-in: speech for scenes without audio, as before.
+  const speechOnly = createAutoNarrator({ browserSpeech: true, synth, makeUtterance });
+  expect([speechOnly.gates, speechOnly.track, speechOnly.speaksText]).toEqual([true, undefined, true]);
+  const both = createAutoNarrator({ browserSpeech: true, synth, makeUtterance, makeAudio: () => new FakeAudio() });
+  both.speak({ text: "Read aloud.", rate: 1, onStart() {}, onEnd() {}, onError() {} });
+  expect([typeof both.track, both.speaksText, spoken]).toEqual(["function", true, ["Read aloud."]]);
 });

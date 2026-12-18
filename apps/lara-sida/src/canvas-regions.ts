@@ -59,10 +59,25 @@ export function bytesToBase64(bytes: Uint8Array, encode: (binary: string) => str
 
 // ---- showing a region -------------------------------------------------------------------------
 
-/** The person's choice for a converted region: only their ink, only the result in its place, or both side by side. */
-export const SHOW_MODES = ["ink", "result", "both"] as const;
+/**
+ * The person's choice for a converted region: only their ink, only the result in its place, both
+ * side by side, or (for text) the text written back in their own hand in its place.
+ */
+export const SHOW_MODES = ["ink", "result", "both", "hand"] as const;
 export type ShowMode = (typeof SHOW_MODES)[number];
-export const SHOW_NAMES: Readonly<Record<ShowMode, string>> = { ink: "My ink", result: "Result", both: "Both" };
+export const SHOW_NAMES: Readonly<Record<ShowMode, string>> = { ink: "My ink", result: "Result", both: "Both", hand: "In my hand" };
+
+/** The choices a region's menu offers: text adds "In my hand", and a typed block, having no ink, offers no ink. */
+export function showChoices(region: Pick<Region, "strokeIds" | "result">): ShowMode[] {
+  const text = region.result?.kind === "text";
+  if (region.strokeIds.length === 0) return text ? ["result", "hand"] : ["result"];
+  return text ? ["ink", "result", "hand", "both"] : ["ink", "result", "both"];
+}
+
+/** A choice's name: for text the result is "Typed", beside "My ink" and "In my hand". */
+export function showName(mode: ShowMode, kind: ResultKind | undefined): string {
+  return mode === "result" && kind === "text" ? "Typed" : SHOW_NAMES[mode];
+}
 export const SHOW_KEY = "lara-canvas-show";
 
 /** What shows when the person has not chosen: both, or the result alone when the ink is gone (dropped after converting). */
@@ -87,7 +102,7 @@ export function parseShowModes(text: string | null): Record<string, ShowMode> {
 export function resultPlace(region: Region, mode: ShowMode): "over" | "beside" | null {
   if (region.state !== "converted" || !region.result) return null;
   if (mode === "ink") return null;
-  return mode === "result" ? "over" : "beside";
+  return mode === "both" ? "beside" : "over";
 }
 
 /** Whether the region's own strokes are hidden, as when its result stands in their place. */

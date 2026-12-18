@@ -1,7 +1,8 @@
 /** What layout needs to know about a glyph, and a rough source that needs no font. */
 
 export type MathStyle = "display" | "text" | "script" | "scriptscript";
-export type GlyphFont = "italic" | "upright" | "bold" | "double-struck" | "script" | "sans";
+export type GlyphFont =
+  | "italic" | "upright" | "bold" | "double-struck" | "script" | "sans" | "fraktur" | "bold-italic" | "monospace";
 
 export interface GlyphStyle {
   readonly font: GlyphFont;
@@ -67,7 +68,7 @@ export const roughGlyphs: GlyphSource = {
       depth = Math.max(depth, m.depth);
       italic = m.italic ?? 0;
     }
-    const bold = style.font === "bold" ? 1.1 : 1;
+    const bold = style.font === "bold" || style.font === "bold-italic" ? 1.1 : 1;
     return { width: width * bold, height, depth, ...(italic ? { italic } : {}) };
   },
 };

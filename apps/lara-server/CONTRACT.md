@@ -59,7 +59,8 @@ body, and as a method a cross-site browser must ask about first, it needs none);
 body at most 8 MiB, except `PUT /api/hand` and `POST /api/hand/advise`, whose body may be 12 MiB
 and 64 KiB (12,648,448 bytes): a 4 MiB hand with an 8 MiB progress, and
 `POST /api/canvas/region/<id>/convert`, whose body may be 8 MiB and 64 KiB (8,454,144 bytes): the
-base64 of a 6 MiB PNG and the JSON around it. Every endpoint, the stroke
+base64 of a 6 MiB PNG and the JSON around it, and `POST /api/ops`, whose body may be 4 MiB
+(4,194,304 bytes). Every endpoint, the stroke
 endpoints too, answers a refusal as a JSON error.
 
 | When | Status | error |
@@ -67,13 +68,15 @@ endpoints too, answers a refusal as a JSON error.
 | Not GET or POST (export and search: not GET; graph and hand: not GET or PUT; a section by id: not POST or DELETE; the canvas routes: see "The canvas") | 405 | `method` |
 | Another Origin | 403 | `origin` |
 | Not `application/json` | 415 | `content-type` |
-| Body over its limit (8 MiB; the hand routes above, 12 MiB and 64 KiB; convert, 8 MiB and 64 KiB) | 413 | `too-large`, message `the request is larger than <n> bytes` |
+| Body over its limit (8 MiB; the hand routes above, 12 MiB and 64 KiB; convert, 8 MiB and 64 KiB; ops, 4 MiB) | 413 | `too-large`, message `the request is larger than <n> bytes` |
 | Storage full (the page or byte cap) | 507 | `full` |
 | Unknown path | 404 | `not-found` |
 
 ## Strokes
 
-- `GET /api/strokes?page=<id>` → 200 `{ page, strokes: StrokeJson[] }` (visible strokes, oldest first); 400 `bad-request` bad page.
+- `GET /api/strokes?page=<id>[&since=<cursor>]` → 200 `{ page, strokes: StrokeJson[], hidden: string[], cursor }`
+  (visible strokes, oldest first; see "Syncing strokes: ops" for `since`, `hidden` and `cursor`);
+  400 `bad-request` bad page, or a `since` this server did not give.
 - `POST /api/strokes?page=<id>`, body a linje stroke → 200 `{ stored: boolean, id }`; 400 `bad-request` bad page or stroke; 507 `full`;
   409 `ink-not-stored` when the settings say `ink.keep: "never-store"` (see "The canvas").
 
@@ -86,6 +89,54 @@ sync carry both versions too (see lara-delat).
 
 Every refusal is a JSON error with a `message` a person can read, also 403, 405, 413 and 415 from
 the table above.
+
+## Syncing strokes: ops
+
+The page keeps all ink on the device first and tells the server in the background. The contract
+the page builder and this server hold to, word for word as it was given:
+
+THE SYNC CONTRACT (the server builder implements it and writes it into apps/lara-server/CONTRACT.md word for word; the page builder codes against it and falls back to the old one-stroke routes when it answers 404): POST /api/ops { page, ops: Op[] (at most 200, body at most 4 MiB) } where Op = { op: "add", stroke: linje stroke JSON v1 or v2 } | { op: "hide", id } | { op: "show", id }; answers 200 { results: [{ id, ok: true, already?: true } | { id, ok: false, error, message }] } in the same order; every op is idempotent by stroke id (an add of an id already stored with the same content is ok with already: true; with different content it is refused "conflict" and the stored one stays); one bad op never fails the batch; the whole batch is written to the change log in one append. GET /api/strokes?page=<id>&since=<cursor> -> { strokes, hidden: [ids], cursor } so a page can ask only for what is new; without since it answers everything as today plus cursor.
+
+What follows adds to it; nothing above is taken back.
+
+**The batch.** `POST /api/ops` takes POST only (405 `method` else), the page's Origin and JSON
+as every write. Refused as a whole, and only then: 400 `bad-request` for a body that is not
+JSON, not an object, a `page` that is not a page id, or `ops` not a list; 413 `too-large` for
+more than 200 ops or a body over 4 MiB; 507 `full` when the write would pass the page or byte
+cap (nothing of the batch is written). Else 200 with one result for each op, in order.
+
+**One op's refusal** (`ok: false`; the others are still written): `bad-request` for an op that
+is not an object, an `op` that is not one of the three, a stroke linje does not read (any
+version but 1 or 2 too), or an id that is not 1 to 128 characters; `too-large` for a stroke whose
+change-log entry would pass 256 KB (the log reads back none larger; the page splits it);
+`ink-not-stored` for an add while the settings say `ink.keep: "never-store"` (hides and shows
+still pass); `conflict` for an add whose id the page already holds with other content, or that
+the same batch adds twice with other content (the first stays). The `id` of a result is the op's
+stroke id, or `""` when the op has none that reads.
+
+**Idempotent.** "The same content" is the stroke as linje writes it again, so the same stroke in
+the other version or another key order is the same. Only an earlier add counts as holding a
+stroke: a hide that came first (by sync) does not. A hide or show is always `ok: true` (a hide of
+an id the page does not hold is kept, so an add that comes later by sync stays hidden).
+
+**The change log.** The batch is one append (one write and one disk flush): each add a
+`stroke.add` entry, and hides or shows that follow one another a single `stroke.hide` or
+`stroke.show` entry with their ids, in the batch's order, all from device `mac-page`. An add the
+page already holds writes nothing. A batch whose ops all wrote nothing appends nothing.
+
+**Fast by design.** The batch is checked, appended once and answered; nothing else is read,
+except the stored copy of an add the page already holds (to tell `already` from `conflict`),
+and the settings, only when a settings entry came since they were last read. No model, no math
+service, no search work. While the person writes the page calls nothing else.
+
+**Since.** `cursor` is the change log's position (`"1.<n>"`) when the answer was made; the page
+keeps the last one and sends it as `since`. With `since`: `strokes` are the visible strokes
+whose add or last show came after it, oldest add first; `hidden` the ids whose last hide came
+after it and that are hidden still. Without it: every visible stroke as before, and every hidden
+id. A stroke may come again in a later answer (a hide and a show both after the cursor); the page
+keeps one per id. A `since` that is not a cursor, or is past the log's end (a log that was
+replaced), is 400 `bad-request`: the page asks again without it. Only the stroke entries the
+answer holds are read from the file.
 
 ## Pages
 
@@ -355,7 +406,7 @@ none; a write whose `Origin` is not this server's own (`<scheme>://<Host>`) is r
 
 **Paths and methods.** `/api/canvas`: GET. `/api/canvas/region`, `/api/canvas/portal`,
 `/api/canvas/view`: PUT. `/api/canvas/region/<id>` and `/api/canvas/portal/<id>`: DELETE.
-`/api/canvas/region/<id>/convert` and `.../result`: POST. `/api/blob/<key>`: GET.
+`/api/canvas/region/<id>/convert`, `.../result` and `.../check-steps`: POST. `/api/blob/<key>`: GET.
 `/api/settings`: GET and PUT. Any other method is 405 `method`; another path under
 `/api/canvas/` is 404 `not-found`. A DELETE has no body and, as everywhere on this server, needs
 the page's Origin but no JSON type.
@@ -370,7 +421,8 @@ and `-`, starting with a letter or digit (it is in URLs). Coordinates are finite
 400 edges, every edge joining two of its nodes, labels at most 200; `note` at most 2,000;
 `doubts` at most 20, each text and alternative at most 500, at most 5 alternatives. The field
 the result's kind names must be there (`text` for text, `latex` for latex, `lean` for lean,
-`graph` for graph); `image` needs none, its picture is the region's `image`. No other key is
+`graph` for graph); `image` needs none, its picture is the region's `image`. Besides the fields of the
+contract's Region, a result may carry `steps` (see "Check my steps"). No other key is
 taken. A write whose change-log entry would pass 256 KB (lara-delat's cap for one entry; the log
 reads back none larger) is 400 `bad-request`; a conversion answer that large fails with `the
 reader's answer is too large to keep; mark a smaller region`. A refusal is 400 `bad-request`
@@ -442,6 +494,29 @@ paired device fetches it by `/sync/blob/<sha256>`.
 **Result by hand.** `POST /api/canvas/region/<id>/result` sets `converted` with the result,
 `by: "person"` in the entry; 400 `bad-request` for a result that does not read, or kind `image`
 on a region with no picture; 404 `not-found`.
+
+The body may also carry `reason: "misread" | "my-change"` ("the reader erred" | "the work
+changed"); any other value is 400 `bad-request`. When the region had a result and the new one
+changes its `text` or `latex`, the server keeps a `reading.correct` entry (`{ v: 1, page,
+reading: <region id>, blocks, reason, meta? }`, target `reading:<page>/<region id>`) whose
+blocks are the new result as one block (its `latex` as a `math` block, else its `text` as a
+`text` block), as `POST /api/readings/<id>/correct` does; a `misread` also teaches the style
+sheet (blicka's learnFrom, the old result as the reading). These entries have no `reading.add`,
+so `GET /api/readings` does not list them. Without `reason` (a page built before) nothing is
+kept or taught. A result whose `latex` differs from the stored one loses its `steps`.
+
+**Check my steps.** `POST /api/canvas/region/<id>/check-steps` `{ page }` → 200 `{ pairs: [{
+from, to, verdict }], lines: string[], region }`. The region's LaTeX result is split into lines
+by lara-delat's `stepLines` (an aligned environment opened, rows split at `\\`, `&` dropped, a
+row that starts with a relation given the left side of the line above), kept to the notebook's
+rule (two or more lines), and sent to the math service as `/api/math/check-steps` sends it, with
+the same answers: only each pair's verdict, never a reason or a counterexample; 422 `bad-steps`,
+503 `no-math` as there. The pairs are kept on the region as `result.steps` (at most 200, each
+`{ from, to, verdict }`, `verdict` 1 to 32 of a-z and -), so they show after a reload. 404
+`not-found` for no region; 409 `no-latex` when the region is not `converted`, has no LaTeX, or
+it has fewer than two lines; 409 `busy` while a conversion runs for the region, or when its
+result changed during the check (nothing is kept then). The check holds the region's job slot,
+so a conversion asked for meanwhile is 409 `busy`.
 
 **Settings.** `PUT /api/settings` with `{ patch: { ink?: { keep?, level? }, chrome?: { mode?,
 corner? } } }`, at least one setting; each given replaces that one. 400 `bad-request` otherwise.

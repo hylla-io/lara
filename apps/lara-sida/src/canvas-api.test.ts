@@ -35,6 +35,12 @@ test("results keep only what their reader knows; a graph edge to an unknown node
   expect(parseResult({ kind: "lean", lean: { statement: "x", checked: "maybe" } })?.lean).toBeUndefined();
 });
 
+test("a check kept on a result is read back; a pair that does not read is left out", () => {
+  const r = parseResult({ kind: "latex", latex: "a \\\\ b", steps: [{ from: 0, to: 1, verdict: "equal" }, { from: -1, to: 1, verdict: "equal" }, { from: 0, to: 1, verdict: "NOT OK" }] });
+  expect(r?.steps).toEqual([{ from: 0, to: 1, verdict: "equal" }]);
+  expect(parseResult({ kind: "latex", latex: "a", steps: "x" })?.steps).toBeUndefined();
+});
+
 test("the canvas answer keeps every good item and drops the bad ones", () => {
   const portal = { id: "q1", page: "p1", from: { x: 1, y: 2, region: "r1" }, to: { page: "p2", x: 3, y: 4 }, label: "see", by: "agent", created: 5 };
   const c = parseCanvas({ page: "p1", regions: [region, { id: "bad" }], portals: [portal, { id: "x" }], view: { x: 1, y: 2, zoom: 1.5 } }, "p1");

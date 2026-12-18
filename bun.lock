@@ -9,6 +9,14 @@
         "typescript": "7.0.2",
       },
     },
+    "apps/lara-applet": {
+      "name": "lara-applet",
+      "version": "0.0.0",
+      "dependencies": {
+        "lara-delat": "workspace:*",
+        "lara-sida": "workspace:*",
+      },
+    },
     "apps/lara-bok": {
       "name": "lara-bok",
       "version": "0.0.0",
@@ -20,6 +28,15 @@
     "apps/lara-delat": {
       "name": "lara-delat",
       "version": "0.0.0",
+    },
+    "apps/lara-larare": {
+      "name": "lara-larare",
+      "version": "0.0.0",
+      "dependencies": {
+        "karta": "workspace:*",
+        "kvot": "workspace:*",
+        "uttag": "workspace:*",
+      },
     },
     "apps/lara-rost": {
       "name": "lara-rost",
@@ -181,6 +198,8 @@
 
     "kvot": ["kvot@workspace:packages/kvot"],
 
+    "lara-applet": ["lara-applet@workspace:apps/lara-applet"],
+
     "lara-bok": ["lara-bok@workspace:apps/lara-bok"],
 
     "lara-browser-tests": ["lara-browser-tests@workspace:tests/browser"],
@@ -188,6 +207,8 @@
     "lara-delat": ["lara-delat@workspace:apps/lara-delat"],
 
     "lara-former": ["lara-former@workspace:experiments/former"],
+
+    "lara-larare": ["lara-larare@workspace:apps/lara-larare"],
 
     "lara-lastest": ["lara-lastest@workspace:experiments/lastest"],
 

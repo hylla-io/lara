@@ -135,7 +135,7 @@ describe("hold to clean up", () => {
   });
 
   test("cancel after a snap reports the stroke as written", () => {
-    const c = core();
+    const c = core({ style: () => ({ ...style(), cancel: "discard" }) });
     drawLine.forEach((r) => c.handle(r));
     c.tick(680);
     const events = c.handle(pen("cancel", 700, 100));
@@ -232,5 +232,45 @@ describe("pencil signals", () => {
     c.handle(pen("move", 8, 1, 0, { twist: 0 }));
     const [end] = c.handle(pen("up", 9, 1));
     expect(end!.stroke.samples.every((s) => !("twist" in s))).toBe(true);
+  });
+});
+
+describe("the rest check costs nothing for writing", () => {
+  test("a stroke past the sample bound is never read as a shape, however long the pen rests", () => {
+    const c = core({ snap: { ...ON, maxSamples: 8 } });
+    drawLine.forEach((r) => c.handle(r));
+    expect(c.tick(680)).toEqual([]);
+    expect(c.tick(5000)).toEqual([]);
+    expect(c.counters().shapeChecks).toBe(0);
+    expect(c.counters().snapped).toBe(0);
+  });
+
+  test("a stroke past the path bound, in screen points, is never read either", () => {
+    // The line is 100 long; at zoom 2 that is 200 screen points.
+    const c = core({ snap: { ...ON, maxPath: 150, zoom: () => 2 } });
+    drawLine.forEach((r) => c.handle(r));
+    expect(c.tick(5000)).toEqual([]);
+    expect(c.counters().shapeChecks).toBe(0);
+  });
+
+  test("the same line under the bounds snaps, by the defaults too", () => {
+    const c = core();
+    drawLine.forEach((r) => c.handle(r));
+    expect(types(c.tick(680))).toEqual(["snap"]);
+    expect(c.counters().shapeChecks).toBe(1);
+  });
+
+  test("one rest is read once, however many ticks and still readings come", () => {
+    for (const progressFrom of ["rest", "long-hold"] as const) {
+      // A scribble that reads as no shape: each check finds nothing.
+      const zig: PointerRecord[] = [pen("down", 0, 0), ...Array.from({ length: 30 }, (_, i) => pen("move", 8 * (i + 1), (i % 3) * 30, (i % 2) * 40))];
+      const c = core({ snap: { ...ON, progressFrom } });
+      zig.forEach((r) => c.handle(r));
+      for (let t = 300; t <= 3000; t += 50) {
+        c.tick(t);
+        c.handle(pen("move", t + 1, (29 % 3) * 30, (29 % 2) * 40));
+      }
+      expect(c.counters().shapeChecks).toBeLessThanOrEqual(1);
+    }
   });
 });

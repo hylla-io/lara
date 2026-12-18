@@ -35,6 +35,16 @@ export interface WidthProfile {
    */
   readonly tiltFrom?: number;
   readonly tiltFull?: number;
+  /**
+   * The smallest half-width drawn, as a share of the stroke's baseWidth, so a light touch, a dot
+   * or a fast flick never draws thinner than the eye can find. Left out: no floor but 0.05.
+   */
+  readonly minRadius?: number;
+  /**
+   * 0..1: the least opacity light pressure can leave, so a light stroke stays readable. Tilt
+   * shading still lightens below it, as graphite on its side is meant to be pale. Left out: no floor.
+   */
+  readonly minPressureAlpha?: number;
 }
 
 /**
@@ -82,8 +92,9 @@ const base: WidthProfile = {
 
 /** The profile each tool starts with. Spread one and change fields to tune it. */
 export const defaultProfiles: Readonly<Record<Tool, WidthProfile>> = {
-  // A fine pen: a light touch draws a hairline about a fifth of a firm one's width.
-  pen: { ...base, minScale: 0.3, maxScale: 1.7, speedThinning: 0.15 },
+  // A fine pen: a light touch draws a fine line, but never under 0.4 of the base width across,
+  // so at the ink page's 2.6 point pen the thinnest line is about 1.04 points wide.
+  pen: { ...base, minScale: 0.3, maxScale: 1.7, speedThinning: 0.15, minRadius: 0.2 },
   // A soft pencil: upright and light it is thin and grey; firm it is darker and a little wider;
   // held low it shades a band several times wider and paler, as graphite on its side does.
   pencil: {
@@ -99,8 +110,11 @@ export const defaultProfiles: Readonly<Record<Tool, WidthProfile>> = {
     defaultAltitude: 1.1,
     tiltFrom: 1.05,
     tiltFull: 0.3,
+    minRadius: 0.2,
+    // Light pressure alone never leaves the pencil paler than half: a light word stays legible.
+    minPressureAlpha: 0.5,
   },
-  marker: { ...base, minScale: 0.9, maxScale: 1.1 },
+  marker: { ...base, minScale: 0.9, maxScale: 1.1, minRadius: 0.4 },
   eraser: { ...base },
 };
 
@@ -127,16 +141,22 @@ export function sampleAltitude(sample: Sample, fallback: number): number {
   return fallback;
 }
 
+/**
+ * One step of the eased speed: sample `i` between its neighbours `a` and `b`, from the eased
+ * speed before it. Shared with the live outline so both give the same widths, bit for bit.
+ */
+export function easedSpeed(eased: number, i: number, a: Sample, b: Sample): number {
+  const dt = b.t - a.t;
+  const raw = dt > 0 ? Math.hypot(b.x - a.x, b.y - a.y) / dt : eased;
+  return i === 0 ? raw : eased + (raw - eased) * 0.35;
+}
+
 /** Speed at each sample from its neighbours, eased so one late event does not jerk the width. */
 function speeds(samples: readonly Sample[]): number[] {
   const out: number[] = [];
   let eased = 0;
   for (let i = 0; i < samples.length; i++) {
-    const a = samples[Math.max(0, i - 1)]!;
-    const b = samples[Math.min(samples.length - 1, i + 1)]!;
-    const dt = b.t - a.t;
-    const raw = dt > 0 ? Math.hypot(b.x - a.x, b.y - a.y) / dt : eased;
-    eased = i === 0 ? raw : eased + (raw - eased) * 0.35;
+    eased = easedSpeed(eased, i, samples[Math.max(0, i - 1)]!, samples[Math.min(samples.length - 1, i + 1)]!);
     out.push(eased);
   }
   return out;
@@ -159,31 +179,46 @@ export interface StrokeWidthsOptions {
   readonly pressure?: DevicePressure;
 }
 
-/** The half-width and opacity of the ink at each sample of the stroke. */
-export function strokeWidths(stroke: Stroke, options: StrokeWidthsOptions = {}): StrokeWidths {
-  const { meta, samples } = stroke;
+/** The width of one sample at a given eased speed: the per-sample half of strokeWidths. */
+export type SampleWidth = (s: Sample, speed: number) => { readonly half: number; readonly alpha: number };
+
+/** The width model for one stroke, sample by sample; strokeWidths and the live outline both use it. */
+export function sampleWidthFor(meta: Stroke["meta"], options: StrokeWidthsOptions = {}): SampleWidth {
   const profile = options.profile ?? defaultProfiles[meta.tool];
   const curve = options.pressure ?? defaultDevicePressure;
   const noise = profile.grain > 0 ? createNoise({ seed: hashSeed(meta.seed, "grain") }) : undefined;
-  const v = speeds(samples);
-  const halfWidths: number[] = [];
-  const alphas: number[] = [];
-  samples.forEach((s, i) => {
+  const floor = Math.max(0.05, meta.baseWidth * (profile.minRadius ?? 0));
+  const alphaFloor = clamp(profile.minPressureAlpha ?? 0, 0, 1);
+  return (s, speed) => {
     // The fixed pressure stands in for a reading, so it goes through the device curve too.
     const raw = clamp(meta.device === "pencil" ? s.pressure : profile.fixedPressure, 0, 1);
     const pressure = devicePressure(raw, curve);
     const curved = pressure ** profile.pressureCurve;
     let scale = profile.minScale + (profile.maxScale - profile.minScale) * curved;
-    scale *= 1 - profile.speedThinning * clamp(v[i]! / profile.speedReference, 0, 1);
+    scale *= 1 - profile.speedThinning * clamp(speed / profile.speedReference, 0, 1);
     const flat = tiltShade(sampleAltitude(s, profile.defaultAltitude), profile);
     scale *= 1 + profile.tiltWidening * flat;
     if (noise) {
       const f = profile.grainFrequency;
       scale *= 1 + profile.grain * noise.noise2(s.x * f + 0.5, s.y * f + 0.5);
     }
-    halfWidths.push(Math.max(0.05, (meta.baseWidth / 2) * scale));
-    const alpha = (1 - profile.tiltLightening * flat) * (1 - profile.pressureLightening * (1 - curved));
-    alphas.push(clamp(alpha, 0.05, 1));
+    const half = Math.max(floor, (meta.baseWidth / 2) * scale);
+    const byPressure = Math.max(alphaFloor, 1 - profile.pressureLightening * (1 - curved));
+    const alpha = clamp((1 - profile.tiltLightening * flat) * byPressure, 0.05, 1);
+    return { half, alpha };
+  };
+}
+
+/** The half-width and opacity of the ink at each sample of the stroke. */
+export function strokeWidths(stroke: Stroke, options: StrokeWidthsOptions = {}): StrokeWidths {
+  const width = sampleWidthFor(stroke.meta, options);
+  const v = speeds(stroke.samples);
+  const halfWidths: number[] = [];
+  const alphas: number[] = [];
+  stroke.samples.forEach((s, i) => {
+    const w = width(s, v[i]!);
+    halfWidths.push(w.half);
+    alphas.push(w.alpha);
   });
   return { halfWidths, alphas };
 }

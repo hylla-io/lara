@@ -21,6 +21,17 @@ export function thinForStore(stroke: Stroke, level: ThinLevel): Stroke {
   return { meta: stroke.meta, samples, ...(stroke.shape ? { shape: stroke.shape } : {}), ...(written ? { written } : {}) };
 }
 
+/**
+ * The stroke as it is first kept, at pen-up: as drawn, with only ink past linje's cap for the
+ * writing under a clean shape cut to fit (a pick of samples, no thinning), so it can be stored at
+ * once. Thinning comes later, in idle time, as a replace (thinForStore).
+ */
+export function capForStore(stroke: Stroke): Stroke {
+  const w = stroke.written;
+  if (!w || w.samples.length <= MAX_WRITTEN_SAMPLES) return stroke;
+  return { ...stroke, written: { id: w.id, samples: capWritten(w.samples) } };
+}
+
 /** Every few samples, first and last kept, so the writing fits linje's cap. */
 function capWritten<T>(samples: readonly T[]): readonly T[] {
   if (samples.length <= MAX_WRITTEN_SAMPLES) return samples;
@@ -44,9 +55,27 @@ export function moveShape(shape: Shape, dx: number, dy: number): Shape {
   }
 }
 
+/** The ids already held, asked one at a time: a Set, or a Map's has, never copied. */
+export interface KnownIds {
+  has(id: string): boolean;
+}
+
 /** The wire operations of one applied Board operation, and the ids the server holds after them. */
 export function wireOpsFor(op: Op, known: ReadonlySet<string>): { ops: WireOp[]; known: Set<string> } {
+  const ops = wireOpsOf(op, known);
   const next = new Set(known);
+  for (const w of ops) if (w.kind === "add") next.add(w.stroke.id);
+  return { ops, known: next };
+}
+
+/**
+ * The wire operations of one Board operation, in time that grows with the operation alone:
+ * `known` is asked about each stroke the operation names and never walked. A stroke added
+ * twice within the one operation goes once, then as a show.
+ */
+export function wireOpsOf(op: Op, known: KnownIds): WireOp[] {
+  const added = new Set<string>();
+  const next = { has: (id: string): boolean => added.has(id) || known.has(id), add: (id: string): void => void added.add(id) };
   const ops: WireOp[] = [];
   const push = (w: WireOp): void => {
     const last = ops[ops.length - 1];
@@ -81,7 +110,7 @@ export function wireOpsFor(op: Op, known: ReadonlySet<string>): { ops: WireOp[];
     }
   };
   walk(op);
-  return { ops, known: next };
+  return ops;
 }
 
 /** The strokes with these ids and their places in the drawing order, so undo can put them back beneath what lay over them. */

@@ -92,7 +92,7 @@ describe("parse: errors carry a position and a plain message", () => {
     ["unknown environment", "\\begin{foo} a \\end{foo}", "unknown environment foo", 0, 23],
     ["mismatched end", "\\begin{matrix} a \\end{pmatrix}", "\\begin{matrix} ended by a different \\end", 0, 30],
     ["missing end", "\\begin{matrix} a", "missing \\end{matrix}", 0, 16],
-    ["unexpected character", "a ? b", "unexpected character ?", 2, 3],
+    ["unexpected character", "a @ b", "unexpected character @", 2, 3],
   ];
   for (const [name, source, message, start, end] of cases) {
     test(name, () => {

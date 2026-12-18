@@ -120,8 +120,20 @@ function joinPieces(pieces: readonly string[], o: O): string {
   return out.toString();
 }
 
-function cells(rows: readonly (readonly RowNode[])[], o: O): string {
-  return rows.map((r) => r.map((c, j) => rowText(c.items, o, j > 0)).join(" & ").trim()).join(" \\\\ ");
+/** Rows joined by \\\\, with \\hline written before each row index listed in hlines (rows.length: after the last). */
+function cells(rows: readonly (readonly RowNode[])[], o: O, hlines: readonly number[] = []): string {
+  const rule = (i: number): string => (hlines.includes(i) ? "\\hline " : "");
+  const body = rows.map((r, i) => rule(i) + r.map((c, j) => rowText(c.items, o, j > 0)).join(" & ").trim()).join(" \\\\ ");
+  return body + (hlines.includes(rows.length) ? " \\\\ \\hline" : "");
+}
+
+/** An optional argument's inside, as a root index or an arrow's lower label. */
+function inner(node: MathNode, o: O): string {
+  return node.kind === "row" ? rowText(node.items, o) : write(node, o);
+}
+
+function colorSpec(color: string): string {
+  return color.startsWith("#") ? "[HTML]{" + color.slice(1).toUpperCase() + "}" : "{" + color + "}";
 }
 
 /**
@@ -169,7 +181,7 @@ function write(node: MathNode, o: O): string {
     case "number": return node.value;
     case "ident": return node.name;
     case "symbol": return "\\" + node.name;
-    case "op": return node.op;
+    case "op": return node.role === "at" ? "|" : node.op;
     case "group": return "{" + rowText(node.body.items, o) + (endsMissing(node.body, "missing }") ? "" : "}");
     case "scripts": {
       const base = node.base.kind === "row" ? "{" + rowText(node.base.items, o) + "}" : write(node.base, o);
@@ -183,17 +195,36 @@ function write(node: MathNode, o: O): string {
       return "\\sqrt" + (index ? "[" + (index.kind === "row" ? rowText(index.items, o) : write(index, o)) + close : "") + arg(node.body, o);
     }
     case "bigop": return "\\" + node.name + (node.lower ? "_" + arg(node.lower, o) : "") + (node.upper ? "^" + arg(node.upper, o) : "");
-    case "func": return node.custom ? "\\operatorname{" + node.name + "}" : "\\" + node.name;
+    case "func": return node.custom ? "\\operatorname" + (node.limits ? "*" : "") + "{" + node.name + "}" : "\\" + node.name;
     case "fenced":
       return node.sized
         ? joinPieces(["\\left" + node.left, rowText(node.body.items, o), node.right === "" ? "" : "\\right" + node.right], o)
         : barText(node, o);
-    case "text": return "\\text{" + node.text + "}";
+    case "text": return "\\" + (node.command ?? "text") + "{" + node.text + "}";
     case "matrix": case "align": {
-      const spec = node.kind === "matrix" && node.columns !== undefined ? "{" + node.columns + "}" : "";
-      return "\\begin{" + node.env + "}" + spec + " " + cells(node.rows, o) + " \\end{" + node.env + "}";
+      const spec = node.columns !== undefined ? "{" + node.columns + "}" : "";
+      if (node.kind === "matrix" && node.env === "subarray" && node.columns === "c" && !node.hlines) {
+        return "\\substack{" + cells(node.rows, o) + "}";
+      }
+      const hlines = node.kind === "matrix" ? node.hlines ?? [] : [];
+      return "\\begin{" + node.env + "}" + spec + " " + cells(node.rows, o, hlines) + " \\end{" + node.env + "}";
     }
-    case "space": return node.command;
+    case "space": return /^\\[mh]?(kern|skip)/.test(node.command) ? node.command + " " : node.command;
+    case "accent": return "\\" + node.name + arg(node.body, o);
+    case "stack": {
+      if (node.command.startsWith("x")) {
+        const close = node.under && endsMissing(node.under, "missing ] after the arrow's lower label") ? "" : "]";
+        return "\\" + node.command + (node.under ? "[" + inner(node.under, o) + close : "") + arg(node.over ?? { kind: "row", items: [] }, o);
+      }
+      const first = node.command === "underset" ? node.under : node.over;
+      return "\\" + node.command + arg(first ?? { kind: "row", items: [] }, o) + arg(node.base, o);
+    }
+    case "binom": return "\\" + node.style + arg(node.top, o) + arg(node.bottom, o);
+    case "color":
+      return node.command === "textcolor"
+        ? "\\textcolor" + colorSpec(node.color) + arg(node.body, o)
+        : "{\\color" + colorSpec(node.color) + " " + rowText(node.body.items, o) + "}";
+    case "tag": return "\\tag" + (node.starred ? "*" : "") + "{" + node.text + "}";
     case "styled": return "\\" + node.font + arg(node.body, o);
     case "error": return errorLatex(node.message, node.source);
   }

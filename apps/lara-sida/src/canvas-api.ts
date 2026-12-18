@@ -55,6 +55,14 @@ export interface RegionResult {
   readonly graph?: GraphResult;
   readonly note?: string;
   readonly doubts?: readonly Doubt[];
+  /** "Check my steps", kept on the region: whether line `to` follows from line `from` of its LaTeX. */
+  readonly steps?: readonly StepPair[];
+}
+
+export interface StepPair {
+  readonly from: number;
+  readonly to: number;
+  readonly verdict: string;
 }
 
 export interface RegionImage {
@@ -209,6 +217,21 @@ function parseGraph(v: unknown): GraphResult | undefined {
   return { nodes, edges };
 }
 
+/** The kept pairs of a check; a pair that does not read is left out. */
+export function parseSteps(v: unknown): StepPair[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: StepPair[] = [];
+  for (const p of v.slice(0, 200)) {
+    const o = rec(p);
+    const from = num(o?.from);
+    const to = num(o?.to);
+    const verdict = str(o?.verdict, 32);
+    if (from === undefined || to === undefined || verdict === undefined || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0 || !/^[a-z-]+$/.test(verdict)) continue;
+    out.push({ from, to, verdict });
+  }
+  return out;
+}
+
 export function parseResult(v: unknown): RegionResult | undefined {
   const o = rec(v);
   const kind = oneOf(o?.kind, RESULT_KINDS);
@@ -219,6 +242,7 @@ export function parseResult(v: unknown): RegionResult | undefined {
   const graph = o.graph === undefined ? undefined : parseGraph(o.graph);
   const note = str(o.note, 4000);
   const doubts = parseDoubts(o.doubts);
+  const steps = parseSteps(o.steps);
   return {
     kind,
     ...(text !== undefined ? { text } : {}),
@@ -227,6 +251,7 @@ export function parseResult(v: unknown): RegionResult | undefined {
     ...(graph ? { graph } : {}),
     ...(note !== undefined ? { note } : {}),
     ...(doubts && doubts.length > 0 ? { doubts } : {}),
+    ...(steps && steps.length > 0 ? { steps } : {}),
   };
 }
 

@@ -15,12 +15,24 @@ interface Base {
 }
 
 export type OpClass = "bin" | "rel" | "punct" | "postfix";
-export type FracStyle = "frac" | "tfrac" | "dfrac";
-export type MatrixEnv = "matrix" | "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix" | "cases" | "array";
-/** What a separating bar (\\mid, or | after an operand) means: set builder, conditional, or divides. */
-export type BarRole = "set" | "given" | "divides";
-export type AlignEnv = "align" | "align*" | "aligned";
-export type FontStyle = "mathrm" | "mathbf" | "mathit" | "mathbb" | "mathcal" | "mathsf";
+/** cfrac is a continued fraction's part: display size at every level. */
+export type FracStyle = "frac" | "tfrac" | "dfrac" | "cfrac";
+export type BinomStyle = "binom" | "dbinom" | "tbinom";
+/** subarray is what \\substack writes: small rows set under a big operator. */
+export type MatrixEnv =
+  | "matrix" | "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix" | "cases" | "dcases" | "rcases" | "array"
+  | "smallmatrix" | "subarray";
+/**
+ * What a separating bar (\\mid, or | after an operand) means: set builder, conditional, divides, or "at": the bar of
+ * an evaluation, as in F(x) \\Big|_a^b, read so when scripts follow the bar.
+ */
+export type BarRole = "set" | "given" | "divides" | "at";
+/** The multi-line environments: aligned columns (align, split, alignat), centred lines (gather, equation), multline. */
+export type AlignEnv =
+  | "align" | "align*" | "aligned" | "split" | "gather" | "gather*" | "gathered" | "equation" | "equation*"
+  | "multline" | "multline*" | "alignat" | "alignat*" | "alignedat" | "flalign" | "flalign*";
+export type FontStyle =
+  | "mathrm" | "mathbf" | "mathit" | "mathbb" | "mathcal" | "mathsf" | "mathfrak" | "mathscr" | "boldsymbol" | "mathtt";
 
 export interface RowNode extends Base { readonly kind: "row"; readonly items: readonly MathNode[] }
 export interface NumberNode extends Base { readonly kind: "number"; readonly value: string }
@@ -43,8 +55,8 @@ export interface FracNode extends Base { readonly kind: "frac"; readonly style: 
 export interface SqrtNode extends Base { readonly kind: "sqrt"; readonly body: MathNode; readonly index?: MathNode }
 /** \sum, \int, \lim and kin; name has no backslash. Its body is what follows it in the row. */
 export interface BigOpNode extends Base { readonly kind: "bigop"; readonly name: string; readonly lower?: MathNode; readonly upper?: MathNode }
-/** A named function such as \sin; custom is set for \operatorname. */
-export interface FuncNode extends Base { readonly kind: "func"; readonly name: string; readonly custom?: true }
+/** A named function such as \sin; custom is set for \operatorname, limits for \operatorname*, whose scripts go under and over. */
+export interface FuncNode extends Base { readonly kind: "func"; readonly name: string; readonly custom?: true; readonly limits?: true }
 /** Delimiters around a row. sized is true for \left ... \right. "" means the closing one is missing, "." an empty \left. or \right. */
 export interface FencedNode extends Base {
   readonly kind: "fenced";
@@ -59,15 +71,53 @@ export interface FencedNode extends Base {
    */
   readonly explicit?: "left" | "right" | "both";
 }
-export interface TextNode extends Base { readonly kind: "text"; readonly text: string }
-/** A grid. cases is drawn with a left brace and left-aligned cells; array has columns, its spec such as "cl" or "c|c". */
+/** Text in math. command is the writing command when it is not \text, such as "textbf". */
+export interface TextNode extends Base { readonly kind: "text"; readonly text: string; readonly command?: string }
+/**
+ * A grid. cases is drawn with a left brace and left-aligned cells; array has columns, its spec such as "cl" or "c|c",
+ * where | draws a vertical rule. hlines are the row boundaries with a \hline: 0 above the first row, rows.length
+ * below the last.
+ */
 export interface MatrixNode extends Base {
   readonly kind: "matrix";
   readonly env: MatrixEnv;
   readonly columns?: string;
+  readonly hlines?: readonly number[];
   readonly rows: readonly (readonly RowNode[])[];
 }
-export interface AlignNode extends Base { readonly kind: "align"; readonly env: AlignEnv; readonly rows: readonly (readonly RowNode[])[] }
+/** Lines of a derivation or a display. columns is the pair count alignat and alignedat take. */
+export interface AlignNode extends Base {
+  readonly kind: "align";
+  readonly env: AlignEnv;
+  readonly columns?: string;
+  readonly rows: readonly (readonly RowNode[])[];
+}
+/**
+ * An accent or decoration on its body, by command name without the backslash: hat, vec, overline, underbrace, boxed,
+ * cancel, phantom and kin (see ACCENTS). A brace's label is a script: \underbrace{x}_{n} is scripts on this node.
+ */
+export interface AccentNode extends Base { readonly kind: "accent"; readonly name: string; readonly body: MathNode }
+/** \overset, \underset, \stackrel and the x-arrows: base with over and under set above and below it. */
+export interface StackNode extends Base {
+  readonly kind: "stack";
+  readonly command: string;
+  readonly base: MathNode;
+  readonly over?: MathNode;
+  readonly under?: MathNode;
+}
+export interface BinomNode extends Base { readonly kind: "binom"; readonly style: BinomStyle; readonly top: MathNode; readonly bottom: MathNode }
+/**
+ * Coloured math. command "color" is the switch \color{c}, whose body is the rest of its group; "textcolor" takes
+ * its body as an argument. color is a name such as "red" or "blue!50", or "#" and six hex digits.
+ */
+export interface ColorNode extends Base {
+  readonly kind: "color";
+  readonly command: "color" | "textcolor";
+  readonly color: string;
+  readonly body: RowNode;
+}
+/** An equation's label, \tag{1}: drawn in parentheses at the line's end, or as written when starred. */
+export interface TagNode extends Base { readonly kind: "tag"; readonly text: string; readonly starred?: true }
 /** A spacing command, such as "\\," or "\\quad". */
 export interface SpaceNode extends Base { readonly kind: "space"; readonly command: string }
 export interface StyledNode extends Base { readonly kind: "styled"; readonly font: FontStyle; readonly body: MathNode }
@@ -87,7 +137,7 @@ export interface ErrorNode extends Base {
 export type MathNode =
   | RowNode | NumberNode | IdentNode | SymbolNode | OpNode | GroupNode | ScriptsNode | FracNode
   | SqrtNode | BigOpNode | FuncNode | FencedNode | TextNode | MatrixNode | AlignNode | SpaceNode
-  | StyledNode | ErrorNode;
+  | StyledNode | AccentNode | StackNode | BinomNode | ColorNode | TagNode | ErrorNode;
 
 export type MathKind = MathNode["kind"];
 
@@ -102,7 +152,9 @@ export function childrenOf(node: MathNode): MathNode[] {
     case "bigop": return [...(node.lower ? [node.lower] : []), ...(node.upper ? [node.upper] : [])];
     case "fenced": return [node.body];
     case "matrix": case "align": return node.rows.flat();
-    case "styled": return [node.body];
+    case "styled": case "accent": case "color": return [node.body];
+    case "stack": return [node.base, ...(node.over ? [node.over] : []), ...(node.under ? [node.under] : [])];
+    case "binom": return [node.top, node.bottom];
     default: return [];
   }
 }

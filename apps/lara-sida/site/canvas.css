@@ -43,6 +43,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 body.canvas { position: fixed; inset: 0; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 #ink { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; touch-action: none; outline: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 #ink:focus-visible { box-shadow: inset 0 0 0 3px var(--accent); }
+/* The drawn layers under the input surface: the committed paper, the live stroke, the marks. They
+   take no pointers; the paper moves by transform while the view moves and is redrawn at rest. */
+.layer { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; pointer-events: none; }
+#ink-paper { transform-origin: 0 0; will-change: transform; }
+#ink-live { will-change: opacity; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 a { color: var(--accent); }
 
@@ -88,6 +93,10 @@ a:hover { text-decoration: underline; }
 #search-hits button { flex-direction: column; align-items: flex-start; padding: 6px 12px; }
 .fields { display: flex; flex-direction: column; gap: 6px; padding: 6px 4px; }
 .fields label { color: var(--muted); font-size: 0.9rem; }
+#measures h2 { margin: 6px 0 4px; font: 600 0.85rem/1.2 var(--sans); color: var(--muted); }
+#measures dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin: 0; font-size: 0.9rem; }
+#measures dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.sync { font-variant-numeric: tabular-nums; }
 button[role="switch"] { justify-content: flex-start; }
 button[role="switch"]::before { content: ""; width: 18px; height: 18px; margin-right: 10px; border: 2px solid var(--muted); border-radius: 6px; flex: none; }
 button[role="switch"][aria-checked="true"]::before { background: var(--accent); border-color: var(--accent); }
@@ -148,6 +157,25 @@ button.doubt { display: inline; position: relative; min-width: 0; min-height: 0;
 button.doubt::after { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
 .fix { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .fix textarea, .fix input { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+/* Check my steps: a quiet mark between two lines, a symbol and short words, never colour alone. */
+.result ol.steps { list-style: none; margin: 0; padding: 0; }
+.result ol.steps li { margin: 0; }
+.result .between { margin: 2px 0 2px 4px; font-size: 0.8em; color: var(--muted); }
+.result .between.does-not-follow { color: var(--danger); font-weight: 600; }
+/* The optional reason beside a correction. */
+.fix .why { display: flex; flex-direction: column; gap: 2px; }
+/* In my hand: the picture, then the two sliders with their words. */
+.result.in-hand .hand-picture svg { display: block; max-width: 100%; height: auto; color: var(--ink); }
+.hand-sliders { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: center; margin-top: 6px; font-size: 0.85em; }
+.hand-sliders input[type="range"] { min-height: 44px; width: 100%; padding: 0; border: 0; background: transparent; }
+.hand-sliders output { grid-column: 2; color: var(--muted); }
+/* A typed block: highlights marked, math in the line. */
+.result .text.typed mark { background: color-mix(in srgb, #f5d04c 55%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+@media (prefers-color-scheme: dark) { .result .text.typed mark { background: color-mix(in srgb, #b08a00 45%, transparent); } }
+.result svg.math.inline { display: inline-block; vertical-align: middle; max-width: 100%; }
+.new-text { z-index: 20; width: min(360px, calc(100vw - 16px)); padding: 10px; margin: 0; border-radius: 14px; background: var(--panel); box-shadow: var(--shadow); }
+#clear-ask { display: flex; flex-direction: column; gap: 4px; }
+#clear-yes { color: var(--danger); }
 .chip {
   min-width: 44px; min-height: 44px; border-radius: 22px; padding: 0 12px; background: var(--panel); color: var(--accent);
   box-shadow: var(--shadow); font-weight: 600;

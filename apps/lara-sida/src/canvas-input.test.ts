@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import type { PointerRecord } from "linje/pen";
+import { createCaptureCore, type PointerRecord } from "linje/pen";
 import {
-  canvasRecord, canvasStyle, escapeTarget, keyAction, keyRectShape, keyRectStart, keyRectStep, menuClickActivates, PAN_STEP, routePointer, routesOnPenDown, sectionShape, TAP_CLICK_MS, viewAfterKey, viewCentre,
+  CANVAS_PALM, canvasRecord, canvasStyle, escapeTarget, keyAction, keyRectShape, keyRectStart, keyRectStep, menuClickActivates, PAN_STEP, routePointer, routesOnPenDown, sectionShape, TAP_CLICK_MS, viewAfterKey, viewCentre,
 } from "./canvas-input.ts";
 
 const route = (pointerType: string, o: Partial<{ penSeen: boolean; panKey: boolean; drawing: boolean; fingers: number }> = {}) =>
@@ -39,6 +39,9 @@ test("a stroke's width is screen pixels at the zoom it is drawn at; only the pen
   expect(canvasStyle("pen", 1, false).snap).toBe(false);
   expect(canvasStyle("eraser", 1, true).snap).toBe(false);
   for (const t of ["select", "section", "portal"] as const) expect(canvasStyle(t, 1, true).snap).toBe(false);
+  // A cancelled ink stroke keeps its ink (linje's default); a cancelled mark is dropped.
+  expect(canvasStyle("pen", 1, true).cancel).toBeUndefined();
+  for (const t of ["select", "section", "portal"] as const) expect(canvasStyle(t, 1, true).cancel).toBe("discard");
   expect(canvasStyle("pen", 1e-9, true).baseWidth).toBeLessThanOrEqual(1000);
 });
 
@@ -111,6 +114,8 @@ test("a keyboard click on the menu button always acts; a pointer's own click rig
 test("when the Pencil goes down, fingers already resting stop panning until they lift", () => {
   const next = routesOnPenDown(new Map([[1, "finger"], [2, "core"], [3, "mouse-pan"], [4, "palm"]] as const));
   expect([...next]).toEqual([[1, "palm"], [2, "core"], [3, "mouse-pan"], [4, "palm"]]);
+  // A finger waiting while the pen is in use is the resting hand too.
+  expect([...routesOnPenDown(new Map([[5, "held"]] as const))]).toEqual([[5, "palm"]]);
 });
 
 test("a section can be marked by keyboard: a box at the centre of the view, sized by arrows, never below 12 pixels", () => {
@@ -126,4 +131,13 @@ test("a section can be marked by keyboard: a box at the centre of the view, size
   expect(small.w).toBe(6);
   expect(keyRectStep(r, "Enter", false, 2)).toBeNull();
   expect(keyRectShape(r)).toEqual({ rect: { x: 240, y: 160, w: 120, h: 80 } });
+});
+
+test("a finger the page routes to draw is drawn at once after the pen: the page's palm guard is the only palm rule", () => {
+  const core = createCaptureCore({ style: () => canvasStyle("pen", 1, false), seed: 1, palm: CANVAS_PALM });
+  const rec = (kind: PointerRecord["kind"], pointerType: string, pointerId: number, timeStamp: number): PointerRecord => ({ kind, pointerType, pointerId, timeStamp, x: timeStamp, y: 0, pressure: 0.5 });
+  core.handle(rec("down", "pen", 1, 0));
+  core.handle(rec("up", "pen", 1, 10));
+  // 600 ms after the pen: past the page's half second, inside the core's own default grace.
+  expect(core.handle(rec("down", "touch", 7, 610)).map((e) => e.type)).toEqual(["start"]);
 });

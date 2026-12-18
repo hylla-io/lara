@@ -1,11 +1,16 @@
 /**
  * Browser entry of the notebook: the endless canvas. A thin layer over tested parts: lara-yta's
  * view, Board (undo and redo), chrome, jumps and rasterise; linje's capture core (pressure, tilt,
- * hover, predicted tail, hold to straighten); and this app's canvas modules (input rules, the
- * stroke sync, the sections and portals, the contract). This file wires pointer, key and server
- * events to them and paints. Model output reaches the page only through textContent or kvot.
+ * hover, predicted tail, hold to straighten) and live outline; and this app's canvas modules (input
+ * rules, palms, the layers, the device store, the outbox sender, the sections and portals). This
+ * file wires pointer, key and server events to them and paints. Model output reaches the page
+ * only through textContent or kvot.
+ *
+ * Writing is like paper: a pointer handler only does arithmetic and hands the work to the next
+ * frame, which draws only the new piece of ink; a finished stroke is stamped once onto the
+ * committed bitmap; the device keeps every stroke first and tells the server in the background.
  */
-import { type Stroke, strokePath } from "linje";
+import { createLiveOutline, type LivePiece, type Sample, type Stroke, type StrokePath, strokePath } from "linje";
 import { createCaptureCore, type PenEvent, type PointerPoint, type PointerRecord } from "linje/pen";
 import {
   Board, buttonPosition, centreOn, type ChromeEvent, type ChromeState, chromeStep, clampView, EMPTY_TRAIL, type Finger, fingerDown, fingerMove, fingerUp, fitRect, goBack, HOME,
@@ -14,42 +19,65 @@ import {
 } from "lara-yta";
 import { API_PAGES, pageLabel, type PageInfo, parsePageList, parsePageReply, renameBody, renamePath } from "./api.ts";
 import {
-  API_CANVAS_PORTAL, API_CANVAS_REGION, API_CANVAS_VIEW, API_SETTINGS, blobPath, type CanvasSupport, canvasPath, convertBody, convertFailure, convertPath, errorCode,
+  API_CANVAS_PORTAL, API_CANVAS_REGION, API_SETTINGS, blobPath, type CanvasSupport, canvasPath, convertBody, convertFailure, convertPath, errorCode,
   parseCanvas, parsePortalReply, parseRegionReply, parseSearch, parseSettings, type Portal, portalBody, portalDeletePath, type Region, regionBody, regionDeletePath, type RegionResult,
-  resultBody, resultPath, searchPath, type Settings, settingsBody, type SettingsPatch, supportFor, viewBody, type Want,
+  resultPath, searchPath, type Settings, settingsBody, type SettingsPatch, supportFor, type Want,
 } from "./canvas-api.ts";
+import { DeviceInk, syncMark } from "./canvas-device.ts";
+import { InkKeeper } from "./canvas-keeper.ts";
+import { DirtyTiles } from "./canvas-tiles.ts";
+import { openIdbStore } from "./canvas-idb.ts";
 import {
-  type CanvasTool, canvasRecord, canvasStyle, escapeTarget, isCanvasTool, keyAction, type KeyRect, keyRectShape, keyRectStart, keyRectStep, menuClickActivates, type PointerRoute, routePointer, routesOnPenDown,
+  CANVAS_PALM, type CanvasTool, canvasRecord, canvasStyle, escapeTarget, isCanvasTool, keyAction, type KeyRect, keyRectShape, keyRectStart, keyRectStep, menuClickActivates, type PointerRoute, routePointer, routesOnPenDown,
   sectionShape, viewAfterKey, viewCentre,
 } from "./canvas-input.ts";
+import { layerTransform, pieceEmpty, transformCss, transformFarOff } from "./canvas-layers.ts";
 import { cornerCode, houseVars, inkColour, ytaCorner } from "./canvas-look.ts";
+import { Measures } from "./canvas-measures.ts";
+import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
   bytesToBase64, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, inkHidden, leanWords, makePortal, parseAt, parsePendingPortal, parseShowModes,
-  PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, regionName, resultPlace, sectionOf, SHOW_KEY, SHOW_MODES, SHOW_NAMES, type ShowMode,
+  PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, regionName, resultPlace, sectionOf, SHOW_KEY, showChoices, showName, type ShowMode,
   stateChanges, stateWords, stillConverting, strokesInShape, portalEndAt,
 } from "./canvas-regions.ts";
-import { moveOp, placedStrokes, thinForStore, wireOpsFor } from "./canvas-sync.ts";
+import type { SenderClock } from "./canvas-sender.ts";
+import { type DeviceStore, MemoryDeviceStore } from "./canvas-store.ts";
+import { moveOp, placedStrokes } from "./canvas-sync.ts";
+import { type FetchLike, httpTransport } from "./canvas-transport.ts";
 import { announce, el, getJson, must, ok, postJson, reducedMotion, sendJson } from "./dom.ts";
 import { createTapRecogniser } from "./gestures.ts";
 import { layoutMap } from "./graph-layout.ts";
 import { lassoSelect, strokesBox } from "./lasso.ts";
 import { mathSvg } from "./math-view.ts";
-import { dismissRefused, emptyOutbox, enqueue, type OutboxState, type SendResult, settle, syncStatus, take } from "./outbox.ts";
+import type { Refused } from "./outbox.ts";
 import { parsePencilDetail, PENCIL_EVENT } from "./pencil.ts";
-import { refusedExport, refusedNotice, sendResultFor } from "./refused.ts";
+import { refusedExport, refusedNotice } from "./refused.ts";
 import { canvasSnap, parseSnapSetting, SNAP_KEY, snapSettingText, snapWords } from "./snap-policy.ts";
-import { API_STROKES, isPageId, parseSavedOutbox, parseStrokeList, requestFor, saveOutboxText, type WireOp } from "./wire.ts";
+import { asksWhy, type CorrectionReason, correctionBody } from "./canvas-correct.ts";
+import { handBox, reasonAsk, stepsList, textBlockContent } from "./canvas-extra-views.ts";
+import { AS_READ_KEY, DEFAULT_HAND_CHOICE, forgetAsRead, HAND_CHOICE_KEY, parseAsRead, parseHandChoices, rememberAsRead } from "./canvas-hand.ts";
+import {
+  clearQuestion, FINGER_KEY, fingerDraws, ONE_FINGER_PAN_KEY, PAPER_KEY, paperMarks, paperStep, parseFinger, parseOneFingerPan, parsePaper, parsePenInUse, PEN_IN_USE_KEY, touchPenSeen,
+} from "./canvas-prefs.ts";
+import { canCheckSteps, type CanvasSteps, canvasStepsFailure, checkStepsBody, checkStepsPath, keptSteps, readCheckReply } from "./canvas-steps.ts";
+import { backToInk, replaceOp, smoothed } from "./canvas-stroke-tools.ts";
+import { isTextBlock, textBlockRect, textBlockResult, toggleHighlight } from "./canvas-text.ts";
+import { stepsAnnouncement } from "./steps-check.ts";
+import { myHand } from "./stored-hand.ts";
+import { isPageId, parseSavedOutbox, parseStrokeList, saveOutboxText } from "./wire.ts";
 
 const params = new URLSearchParams(location.search);
 const asked = params.get("page") ?? "p1";
 const page = isPageId(asked) ? asked : "p1";
+/** Where an older version of this page kept unsent changes; read once, then moved to the device store. */
 const queueKey = "lara-unsent:" + page;
 const SETTINGS_KEY = "lara-canvas-settings";
 const PEN_SEEN_KEY = "lara-pen-seen";
 const BACK_KEY = "lara-portal-back";
+const MEASURES_KEY = "lara-measures";
 
+/** The input surface: it takes every pointer and key and names the canvas; the layers below it are drawn. */
 const canvasEl = must<HTMLCanvasElement>("#ink");
-const ctx = canvasEl.getContext("2d")!;
 const overlay = must<HTMLElement>("#overlay");
 const menuButton = must<HTMLButtonElement>("#menu");
 const panel = must<HTMLElement>("#panel");
@@ -116,8 +144,22 @@ function say(text: string): void {
   }, 6000);
 }
 
+/**
+ * The input surface's place and size, read only when the window resizes or scrolls, never in a
+ * pointer handler: a layout read there would stall the frame the pen is waiting for.
+ */
+let origin = { left: 0, top: 0 };
+let canvasSize = { width: innerWidth, height: innerHeight };
+function measureCanvas(): void {
+  const r = canvasEl.getBoundingClientRect();
+  origin = { left: r.left, top: r.top };
+  canvasSize = { width: r.width || innerWidth, height: r.height || innerHeight };
+  sizeDirty = true;
+  requestFrame();
+}
+
 function size(): { width: number; height: number } {
-  return { width: canvasEl.clientWidth || innerWidth, height: canvasEl.clientHeight || innerHeight };
+  return canvasSize;
 }
 
 // ---- the house colours ------------------------------------------------------------------------
@@ -149,6 +191,18 @@ let snapOn = parseSnapSetting(localGet(SNAP_KEY));
 let selected: ReadonlySet<string> = new Set();
 let trail = EMPTY_TRAIL;
 let pending: PendingPortal | null = parsePendingPortal(sessionGet(PENDING_PORTAL_KEY));
+/** The rarer choices, kept on this device: the paper, whether a finger draws, each text's hand sliders and first reading. */
+let paperKind = parsePaper(localGet(PAPER_KEY));
+let fingerSetting = parseFinger(localGet(FINGER_KEY));
+/** Whether one finger moves the page while the pen is in use; off unless chosen. */
+let oneFingerPans = parseOneFingerPan(localGet(ONE_FINGER_PAN_KEY));
+/** Seconds the pen counts as in use after it was last seen. */
+let penInUseS = parsePenInUse(localGet(PEN_IN_USE_KEY));
+let handChoices = parseHandChoices(localGet(HAND_CHOICE_KEY));
+let asRead = parseAsRead(localGet(AS_READ_KEY));
+/** Checks of steps that came back this session, for a region whose kept pairs have not come round yet. */
+const checkedSteps = new Map<string, { readonly latex: string; readonly steps: CanvasSteps }>();
+const checking = new Set<string>();
 /** A section being marked by keyboard (section tool, Enter on the canvas). */
 let keyRect: KeyRect | null = null;
 
@@ -174,36 +228,94 @@ function hiddenInk(): Set<string> {
   return out;
 }
 
-// ---- painting ---------------------------------------------------------------------------------
+// ---- painting: three layers --------------------------------------------------------------------
+//
+// The paper holds the committed ink as one bitmap, drawn at one view, never redrawn while the pen
+// writes: a finished stroke is stamped on it once. The live layer above it takes only the new
+// piece of each stroke in progress; the marks layer, cleared each frame, holds the predicted tail,
+// the hold ring and the marks of the tools. Pan and zoom move the paper by a CSS transform at once,
+// and it is drawn sharp again from the tile index when the hand rests.
 
-const paths = new WeakMap<Stroke, { path: Path2D; opacity: number }>();
-let frame = 0;
+const paper = must<HTMLCanvasElement>("#ink-paper");
+const liveEl = must<HTMLCanvasElement>("#ink-live");
+const marksEl = must<HTMLCanvasElement>("#ink-marks");
+const paperCtx = paper.getContext("2d")!;
+const liveCtx = liveEl.getContext("2d")!;
+const marksCtx = marksEl.getContext("2d")!;
+
+/** Each stroke's outline, made once: from the live outline at the lift, or from strokePath when first painted. */
+const paths = new WeakMap<Stroke, { d: string; opacity: number; path?: Path2D }>();
 
 function pathOf(s: Stroke): { path: Path2D; opacity: number } {
   let p = paths.get(s);
   if (!p) {
     const sp = strokePath(s);
-    p = { path: new Path2D(sp.d), opacity: sp.opacity };
+    p = { d: sp.d, opacity: sp.opacity };
     paths.set(s, p);
   }
-  return p;
+  p.path ??= new Path2D(p.d);
+  return { path: p.path, opacity: p.opacity };
 }
 
-type LiveKind = "ink" | "erase" | "lasso" | "move" | "section" | "portal";
+type LiveKind = "ink" | "erase" | "lasso" | "move" | "section" | "portal" | "text";
 interface Live {
   readonly kind: LiveKind;
   readonly stroke: Stroke;
-  predicted: readonly Stroke["samples"][number][];
+  predicted: readonly Sample[];
   clean: Stroke | null;
   /** For a move of the selection: where it began. */
   readonly from?: { x: number; y: number };
+  /** Ink only: the live outline, the samples it has taken, and its pieces drawn and still to draw. */
+  readonly outline: ReturnType<typeof createLiveOutline> | null;
+  fed: number;
+  readonly drawn: LivePiece[];
+  readonly waiting: LivePiece[];
+  opacity: number;
 }
 const live = new Map<number, Live>();
 let dragOffset: { dx: number; dy: number } | null = null;
 let hoverAt: { x: number; y: number } | null = null;
+/** The ring of a hold about to clean a stroke up; lifting or moving the pen takes it away. */
+let hold: { pointerId: number; fraction: number } | null = null;
 
+let frameId = 0;
+let sizeDirty = true;
+/** The paper is drawn again whole at the next frame. */
+let paperDirty = true;
+/** The view the paper was drawn at; while the view moves, a transform makes up the difference. */
+let paperView: View = HOME;
+/** Finished strokes to stamp onto the paper at the next frame. */
+const stamps: Stroke[] = [];
+/** Tiles of the paper to draw again at the next frame: only where strokes were rubbed out, put back or moved. */
+const dirtyTiles = new DirtyTiles();
+/** The ink hidden by sections, read once when an eraser drag starts and used for all of it. */
+let eraseHidden: Set<string> | null = null;
+let liveDirty = false;
+let marksDirty = true;
+let overlayDirty = false;
+let labelDirty = true;
+let restTimer: ReturnType<typeof setTimeout> | null = null;
+/** After the view stops moving this long, the paper is drawn sharp again. */
+const REST_MS = 140;
+/** Times of pointer events waiting for the frame that shows them, for the measures. */
+const paintStamps: number[] = [];
+const measures = new Measures(500);
+
+function requestFrame(): void {
+  if (!frameId) frameId = requestAnimationFrame(frame);
+}
+
+/** Everything drawn again: for a change of colours, sections or selection, never while writing. */
 function redraw(): void {
-  if (!frame) frame = requestAnimationFrame(paint);
+  paperDirty = true;
+  marksDirty = true;
+  liveDirty = true;
+  requestFrame();
+}
+
+function redrawMarks(): void {
+  marksDirty = true;
+  requestFrame();
 }
 
 function regionPath(r: Region): Path2D {
@@ -217,92 +329,343 @@ function regionPath(r: Region): Path2D {
   return p;
 }
 
-function paint(): void {
-  frame = 0;
+/** Sets a context to draw canvas units at a view. */
+function toView(c: CanvasRenderingContext2D, v: View): void {
+  const k = (devicePixelRatio || 1) * v.scale;
+  c.setTransform(k, 0, 0, k, -v.x * k, -v.y * k);
+}
+
+function clear(c: CanvasRenderingContext2D, el2: HTMLCanvasElement): void {
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, el2.width, el2.height);
+}
+
+function resizeLayers(): void {
   const dpr = devicePixelRatio || 1;
   const { width, height } = size();
-  if (canvasEl.width !== Math.round(width * dpr) || canvasEl.height !== Math.round(height * dpr)) {
-    canvasEl.width = Math.round(width * dpr);
-    canvasEl.height = Math.round(height * dpr);
-  }
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
-  const k = dpr * view.scale;
-  ctx.setTransform(k, 0, 0, k, -view.x * k, -view.y * k);
-  const px = 1 / view.scale;
-  // Sections: a quiet dashed outline, there without being chrome.
-  ctx.lineWidth = 1.25 * px;
-  ctx.setLineDash([5 * px, 5 * px]);
-  for (const r of regions.values()) {
-    ctx.globalAlpha = r.state === "converting" ? 0.9 : 0.55;
-    ctx.strokeStyle = r.state === "converting" ? colours.accent : colours.muted;
-    ctx.stroke(regionPath(r));
-  }
-  ctx.setLineDash([]);
-  const hidden = hiddenInk();
-  for (const s of board.strokes.inRect(visibleRect(view, { width, height }))) {
-    if (hidden.has(s.meta.id)) continue;
-    const p = pathOf(s);
-    const moving = dragOffset !== null && selected.has(s.meta.id);
-    if (moving) {
-      ctx.save();
-      ctx.translate(dragOffset!.dx, dragOffset!.dy);
+  for (const c of [paper, liveEl, marksEl]) {
+    const w = Math.round(width * dpr);
+    const h = Math.round(height * dpr);
+    if (c.width !== w || c.height !== h) {
+      c.width = w;
+      c.height = h;
     }
-    ctx.globalAlpha = p.opacity;
-    ctx.fillStyle = inkColour(s.meta.color, colours.ink);
-    ctx.fill(p.path);
-    if (moving) ctx.restore();
   }
-  ctx.globalAlpha = 1;
+}
+
+/** The whole paper, from the strokes the tile index finds in view. */
+function drawPaper(): void {
+  paperDirty = false;
+  stamps.length = 0;
+  dirtyTiles.take();
+  paperView = view;
+  paper.style.transform = "";
+  clear(paperCtx, paper);
+  toView(paperCtx, view);
+  const px = 1 / view.scale;
+  paintRuling(paperCtx, px);
+  // Sections: a quiet dashed outline, there without being chrome.
+  paperCtx.lineWidth = 1.25 * px;
+  paperCtx.setLineDash([5 * px, 5 * px]);
+  for (const r of regions.values()) {
+    paperCtx.globalAlpha = r.state === "converting" ? 0.9 : 0.55;
+    paperCtx.strokeStyle = r.state === "converting" ? colours.accent : colours.muted;
+    paperCtx.stroke(regionPath(r));
+  }
+  paperCtx.setLineDash([]);
+  const hidden = hiddenInk();
+  paintInk(visibleRect(view, size()), hidden);
+}
+
+/** The ink in a rect onto the paper; a selection being dragged is on the marks layer instead. */
+function paintInk(r: Rect, hidden: ReadonlySet<string>): void {
+  for (const s of board.strokes.inRect(r)) {
+    if (hidden.has(s.meta.id)) continue;
+    if (dragOffset !== null && selected.has(s.meta.id)) continue;
+    const p = pathOf(s);
+    paperCtx.globalAlpha = p.opacity;
+    paperCtx.fillStyle = inkColour(s.meta.color, colours.ink);
+    paperCtx.fill(p.path);
+  }
+  paperCtx.globalAlpha = 1;
+}
+
+/**
+ * Only the dirty tiles of the paper, at the view it was drawn at: an eraser or a dragged selection
+ * costs the ink near it, not all the ink on screen.
+ */
+function drawTiles(): void {
+  const tiles = dirtyTiles.take();
+  if (tiles === "all") return drawPaper();
+  const seen = visibleRect(paperView, size());
+  const px = 1 / paperView.scale;
+  const step = paperKind === "plain" ? undefined : paperStep(paperKind, seen, paperView.scale);
+  const hidden = eraseHidden ?? hiddenInk();
+  for (const t of tiles) {
+    const r: Rect = { minX: Math.max(t.minX, seen.minX), minY: Math.max(t.minY, seen.minY), maxX: Math.min(t.maxX, seen.maxX), maxY: Math.min(t.maxY, seen.maxY) };
+    if (r.minX >= r.maxX || r.minY >= r.maxY) continue;
+    paperCtx.save();
+    toView(paperCtx, paperView);
+    paperCtx.beginPath();
+    paperCtx.rect(r.minX, r.minY, r.maxX - r.minX, r.maxY - r.minY);
+    paperCtx.clip();
+    paperCtx.clearRect(r.minX, r.minY, r.maxX - r.minX, r.maxY - r.minY);
+    paintRuling(paperCtx, px, r, step);
+    paperCtx.lineWidth = 1.25 * px;
+    paperCtx.setLineDash([5 * px, 5 * px]);
+    for (const g of regions.values()) {
+      const b = rectOfRegion(g);
+      if (b.maxX < r.minX || b.minX > r.maxX || b.maxY < r.minY || b.minY > r.maxY) continue;
+      paperCtx.globalAlpha = g.state === "converting" ? 0.9 : 0.55;
+      paperCtx.strokeStyle = g.state === "converting" ? colours.accent : colours.muted;
+      paperCtx.stroke(regionPath(g));
+    }
+    paperCtx.setLineDash([]);
+    paintInk(r, hidden);
+    paperCtx.restore();
+  }
+}
+
+/** Marks the tiles a stroke covers, its width and some room for the outline's swell included. */
+function markStroke(s: Stroke): void {
+  const b = strokesBox([s], s.meta.baseWidth + 2);
+  if (b) dirtyTiles.add({ minX: b.x, minY: b.y, maxX: b.x + b.w, maxY: b.y + b.h });
+}
+
+/** The tiles a Board operation changed; one the tiles cannot say (a section, a portal) draws all. */
+function markChanged(op: Op): void {
+  switch (op.kind) {
+    case "add":
+    case "remove":
+      for (const p of op.strokes) markStroke(p.stroke);
+      return;
+    case "batch":
+      for (const o of op.ops) markChanged(o);
+      return;
+    default:
+      dirtyTiles.all();
+  }
+}
+
+/** The tiles under the selection, so the paper is drawn again without it, or with it, as a drag starts or ends. */
+function markSelection(): void {
+  for (const id of selected) {
+    const s = board.strokes.get(id);
+    if (s) markStroke(s);
+  }
+  requestFrame();
+}
+
+/** The paper's ruling under everything, in canvas units, so it moves and scales with the ink. */
+function paintRuling(c: CanvasRenderingContext2D, px: number, r: Rect = visibleRect(view, size()), step?: number): void {
+  if (paperKind === "plain") return;
+  const marks = paperMarks(paperKind, r, view.scale, step);
+  c.save();
+  c.globalAlpha = 0.22;
+  c.strokeStyle = c.fillStyle = colours.muted;
+  c.lineWidth = px;
+  c.beginPath();
+  for (const [x1, y1, x2, y2] of marks.lines) {
+    c.moveTo(x1, y1);
+    c.lineTo(x2, y2);
+  }
+  c.stroke();
+  c.beginPath();
+  for (const [x, y] of marks.dots) {
+    c.moveTo(x + 1.4 * px, y);
+    c.arc(x, y, 1.4 * px, 0, 2 * Math.PI);
+  }
+  c.fill();
+  c.restore();
+}
+
+/** One finished stroke onto the paper, at the view the paper was drawn at: the same outline the live layer showed. */
+function stamp(s: Stroke): void {
+  if (!board.strokes.has(s.meta.id)) return;
+  toView(paperCtx, paperView);
+  const p = pathOf(s);
+  paperCtx.globalAlpha = p.opacity;
+  paperCtx.fillStyle = inkColour(s.meta.color, colours.ink);
+  paperCtx.fill(p.path);
+  paperCtx.globalAlpha = 1;
+}
+
+/** A live piece as a path: a disc at each point and a band between each pair, filled nonzero. */
+function piecePath(piece: LivePiece): Path2D {
+  const p = new Path2D();
+  for (const d of piece.discs) {
+    p.moveTo(d.x + d.r, d.y);
+    p.arc(d.x, d.y, d.r, 0, 2 * Math.PI);
+  }
+  for (const q of piece.quads) {
+    p.moveTo(q[0].x, q[0].y);
+    p.lineTo(q[1].x, q[1].y);
+    p.lineTo(q[2].x, q[2].y);
+    p.lineTo(q[3].x, q[3].y);
+    p.closePath();
+  }
+  return p;
+}
+
+const liveColour = (l: Live): string => inkColour(l.stroke.meta.color, colours.ink);
+
+/** The live layer: only the pieces that came since the last frame, unless it must be drawn again whole. */
+function drawLive(): void {
+  if (liveDirty) {
+    liveDirty = false;
+    clear(liveCtx, liveEl);
+    for (const l of live.values()) {
+      if (l.kind !== "ink") continue;
+      l.drawn.push(...l.waiting.splice(0));
+      toView(liveCtx, view);
+      liveCtx.fillStyle = liveColour(l);
+      if (l.clean) {
+        const sp = strokePath(l.clean);
+        l.opacity = sp.opacity;
+        liveCtx.fill(new Path2D(sp.d));
+      } else for (const piece of l.drawn) liveCtx.fill(piecePath(piece));
+    }
+  } else {
+    for (const l of live.values()) {
+      if (l.kind !== "ink" || l.waiting.length === 0) continue;
+      toView(liveCtx, view);
+      liveCtx.fillStyle = liveColour(l);
+      for (const piece of l.waiting) liveCtx.fill(piecePath(piece));
+      l.drawn.push(...l.waiting.splice(0));
+    }
+  }
+  // The layer as a whole takes the ink's opacity, so pieces that overlap do not darken.
+  let opacity = 1;
+  for (const l of live.values()) if (l.kind === "ink") opacity = l.opacity;
+  const css = opacity >= 1 ? "" : opacity.toFixed(3);
+  if (liveEl.style.opacity !== css) liveEl.style.opacity = css;
+}
+
+/** The marks layer, cleared and drawn each frame it is asked for. */
+function drawMarks(): void {
+  marksDirty = false;
+  clear(marksCtx, marksEl);
+  toView(marksCtx, view);
+  const px = 1 / view.scale;
+  const c = marksCtx;
+  for (const l of live.values()) {
+    if (l.kind === "ink" && l.outline && !l.clean) {
+      // The end that is not final yet, then where the browser expects the pen next.
+      const tail = l.outline.tail(l.predicted);
+      if (pieceEmpty(tail)) continue;
+      c.globalAlpha = tail.opacity;
+      c.fillStyle = liveColour(l);
+      c.fill(piecePath(tail));
+      c.globalAlpha = 1;
+    } else if (l.kind === "lasso" || l.kind === "section") {
+      c.strokeStyle = colours.accent;
+      c.lineWidth = 1.5 * px;
+      c.setLineDash([6 * px, 5 * px]);
+      c.beginPath();
+      l.stroke.samples.forEach((p, i) => (i === 0 ? c.moveTo(p.x, p.y) : c.lineTo(p.x, p.y)));
+      c.stroke();
+      c.setLineDash([]);
+    }
+  }
+  if (dragOffset) {
+    // The selection being dragged rides on this layer, so the paper under it is drawn once, not every move.
+    c.save();
+    c.translate(dragOffset.dx, dragOffset.dy);
+    for (const id of selected) {
+      const s = board.strokes.get(id);
+      if (!s) continue;
+      const p = pathOf(s);
+      c.globalAlpha = p.opacity;
+      c.fillStyle = inkColour(s.meta.color, colours.ink);
+      c.fill(p.path);
+    }
+    c.restore();
+    c.globalAlpha = 1;
+  }
   const box = selectionBox();
   if (box) {
-    ctx.strokeStyle = colours.accent;
-    ctx.lineWidth = 1.5 * px;
-    ctx.setLineDash([5 * px, 4 * px]);
-    ctx.strokeRect(box.x + (dragOffset?.dx ?? 0), box.y + (dragOffset?.dy ?? 0), box.w, box.h);
-    ctx.setLineDash([]);
-  }
-  for (const l of live.values()) {
-    if (l.kind === "ink") {
-      const s = l.clean ?? { meta: l.stroke.meta, samples: [...l.stroke.samples, ...l.predicted] };
-      if (s.samples.length === 0) continue;
-      const sp = strokePath(s);
-      ctx.globalAlpha = sp.opacity;
-      ctx.fillStyle = inkColour(s.meta.color, colours.ink);
-      ctx.fill(new Path2D(sp.d));
-      ctx.globalAlpha = 1;
-    } else if (l.kind === "lasso" || l.kind === "section") {
-      ctx.strokeStyle = colours.accent;
-      ctx.lineWidth = 1.5 * px;
-      ctx.setLineDash([6 * px, 5 * px]);
-      ctx.beginPath();
-      l.stroke.samples.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
+    c.strokeStyle = colours.accent;
+    c.lineWidth = 1.5 * px;
+    c.setLineDash([5 * px, 4 * px]);
+    c.strokeRect(box.x + (dragOffset?.dx ?? 0), box.y + (dragOffset?.dy ?? 0), box.w, box.h);
+    c.setLineDash([]);
   }
   if (hoverAt) {
-    ctx.fillStyle = colours.muted;
-    ctx.globalAlpha = 0.5;
-    ctx.beginPath();
-    ctx.arc(hoverAt.x, hoverAt.y, 2.5 * px, 0, 2 * Math.PI);
-    ctx.fill();
-    ctx.globalAlpha = 1;
+    c.fillStyle = colours.muted;
+    c.globalAlpha = 0.5;
+    c.beginPath();
+    c.arc(hoverAt.x, hoverAt.y, 2.5 * px, 0, 2 * Math.PI);
+    c.fill();
+    c.globalAlpha = 1;
+  }
+  if (hold) {
+    const l = live.get(hold.pointerId);
+    const at = l?.stroke.samples[l.stroke.samples.length - 1];
+    if (at) {
+      // A small ring that fills while the pen rests; it is the person's warning that a clean-up comes.
+      const r = 16 * px;
+      c.lineWidth = 3 * px;
+      c.strokeStyle = colours.muted;
+      c.globalAlpha = 0.35;
+      c.beginPath();
+      c.arc(at.x, at.y, r, 0, 2 * Math.PI);
+      c.stroke();
+      c.globalAlpha = 1;
+      c.strokeStyle = colours.accent;
+      c.beginPath();
+      c.arc(at.x, at.y, r, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * hold.fraction);
+      c.stroke();
+    }
   }
   if (keyRect) {
     const s = keyRectShape(keyRect).rect;
-    ctx.strokeStyle = colours.accent;
-    ctx.lineWidth = 2 * px;
-    ctx.setLineDash([6 * px, 5 * px]);
-    ctx.strokeRect(s.x, s.y, s.w, s.h);
-    ctx.setLineDash([]);
+    c.strokeStyle = colours.accent;
+    c.lineWidth = 2 * px;
+    c.setLineDash([6 * px, 5 * px]);
+    c.strokeRect(s.x, s.y, s.w, s.h);
+    c.setLineDash([]);
   }
   if (pending && pending.page === page) {
-    ctx.strokeStyle = colours.accent;
-    ctx.lineWidth = 2 * px;
-    ctx.beginPath();
-    ctx.arc(pending.from.x, pending.from.y, 10 * px, 0, 2 * Math.PI);
-    ctx.stroke();
+    c.strokeStyle = colours.accent;
+    c.lineWidth = 2 * px;
+    c.beginPath();
+    c.arc(pending.from.x, pending.from.y, 10 * px, 0, 2 * Math.PI);
+    c.stroke();
+  }
+}
+
+function frame(now: number): void {
+  frameId = 0;
+  for (const t of paintStamps) measures.painted(t, now);
+  paintStamps.length = 0;
+  if (sizeDirty) {
+    sizeDirty = false;
+    resizeLayers();
+    paperDirty = liveDirty = marksDirty = true;
+  }
+  if (paperDirty) drawPaper();
+  else {
+    if (!dirtyTiles.empty) drawTiles();
+    for (const s of stamps.splice(0)) stamp(s);
+    const t = layerTransform(paperView, view);
+    // A glide far from where the paper was drawn would show too much blank: draw it now instead.
+    if (transformFarOff(t, size())) drawPaper();
+    else {
+      const css = transformCss(t);
+      if (paper.style.transform !== css) paper.style.transform = css;
+    }
+  }
+  drawLive();
+  let inkLive = false;
+  for (const l of live.values()) if (l.kind === "ink") inkLive = true;
+  if (marksDirty || inkLive || live.size > 0) drawMarks();
+  if (overlayDirty) {
+    overlayDirty = false;
+    placeOverlay();
+  }
+  if (labelDirty) {
+    labelDirty = false;
+    updateLabel();
   }
 }
 
@@ -325,15 +688,28 @@ function setView(next: View): void {
   view = clampView(next);
   // The view in plain numbers, for the browser checks to read; nothing else uses it.
   canvasEl.dataset.view = view.x.toFixed(2) + "," + view.y.toFixed(2) + "," + view.scale.toFixed(4);
-  redraw();
-  placeOverlay();
-  if (support !== "canvas") return;
-  // The view is remembered per page, once the hand has stopped.
+  // The paper follows by a transform at the next frame, and is drawn sharp once the view rests.
+  overlayDirty = true;
+  marksDirty = true;
+  if (live.size > 0) liveDirty = true;
+  if (restTimer !== null) clearTimeout(restTimer);
+  restTimer = setTimeout(() => {
+    restTimer = null;
+    paperDirty = true;
+    requestFrame();
+  }, REST_MS);
+  requestFrame();
+  // The view is remembered per page on this device, once the hand has stopped; the server hears it
+  // only with the next real change, or as the page goes away: a pan is not a change to send.
   if (viewTimer !== null) clearTimeout(viewTimer);
   viewTimer = setTimeout(() => {
     viewTimer = null;
-    void sendJson("PUT", API_CANVAS_VIEW, viewBody(page, { x: view.x, y: view.y, zoom: view.scale }));
+    keepView();
   }, 1200);
+}
+
+function keepView(): void {
+  void device?.keepView({ x: view.x, y: view.y, zoom: view.scale }, support !== "strokes-only");
 }
 
 function animate(now: number): void {
@@ -448,7 +824,7 @@ function renderOverlay(): void {
     h.setAttribute("aria-label", nameOf(r) + ", " + stateWords(r) + ": options");
     const mode = showOf(r);
     const place = resultPlace(r, mode);
-    const sig = place === null ? "" : JSON.stringify([r.changed, r.result, r.image, mode]);
+    const sig = place === null ? "" : JSON.stringify([r.changed, r.result, r.image, mode, checkedSteps.get(r.id)?.latex ?? null]);
     const had = cards.get(r.id);
     if (editing === r.id) continue;
     if (place === null) {
@@ -514,6 +890,11 @@ function placeOverlay(): void {
     const at = toScreen(view, p.from);
     c.style.transform = "translate(" + (at.x - 22).toFixed(1) + "px," + (at.y - 22).toFixed(1) + "px)";
   }
+  if (newText) {
+    const at = toScreen(view, newText.at);
+    const w = newText.el.offsetWidth || 320;
+    newText.el.style.transform = "translate(" + clampN(at.x, 8, Math.max(8, width - w - 8)).toFixed(1) + "px," + clampN(at.y, 8, Math.max(8, height - 200)).toFixed(1) + "px)";
+  }
   if (menuEl && menuFor) {
     const h = handles.get(menuFor);
     const r = regions.get(menuFor);
@@ -570,7 +951,7 @@ function fillRegionMenu(id: string): void {
   const name = nameOf(r);
   menuEl.setAttribute("aria-label", name);
   const parts: HTMLElement[] = [el("h3", { text: name }), el("p", { class: "state", text: stateWords(r) })];
-  if (support === "canvas") {
+  if (support === "canvas" && r.strokeIds.length > 0) {
     const convertRow = el("div", { class: "row", attrs: { role: "group", "aria-label": "Convert to" } });
     for (const c of CONVERT_CHOICES) {
       const b = menuButtonOf(c.label, "convert-" + c.want, () => void convert(r.id, c.want), { "aria-label": c.want === "auto" ? "Convert: you choose" : "Convert to " + c.label.replace("Keep as image", "an image, kept as it is") });
@@ -581,20 +962,27 @@ function fillRegionMenu(id: string): void {
   }
   if (r.state === "converted") {
     const show = el("div", { class: "row", attrs: { role: "group", "aria-label": "Show" } });
-    for (const m of SHOW_MODES) {
+    const choices = showChoices(r);
+    for (const m of choices.length > 1 ? choices : []) {
       show.append(
-        menuButtonOf(SHOW_NAMES[m], "show-" + m, () => {
+        menuButtonOf(showName(m, r.result?.kind), "show-" + m, () => {
           showModes = { ...showModes, [r.id]: m };
           localSet(SHOW_KEY, JSON.stringify(showModes));
           renderOverlay();
-          announce(name + ": " + (m === "ink" ? "your ink." : m === "result" ? "the result in place of your ink." : "your ink and the result side by side."));
+          announce(name + ": " + (m === "ink" ? "your ink." : m === "result" ? "the result in place of your ink." : m === "hand" ? "written in your hand." : "your ink and the result side by side."));
         }, { "aria-pressed": String(showOf(r) === m) }),
       );
     }
-    parts.push(el("p", { class: "state", text: "Show" }), show);
+    if (choices.length > 1) parts.push(el("p", { class: "state", text: "Show" }), show);
+    if (support === "canvas" && canCheckSteps(r)) {
+      const busy = checking.has(r.id);
+      parts.push(menuButtonOf(busy ? "Checking…" : "Check my steps", "check-steps", () => void checkSteps(r.id), { "aria-disabled": String(busy), "aria-describedby": "steps-hint" }));
+    }
   }
   parts.push(
-    menuButtonOf("Remove section", "remove", () => void removeRegion(r.id), { "aria-label": "Remove " + name + ", keeping its ink" }),
+    r.strokeIds.length === 0
+      ? menuButtonOf("Remove", "remove", () => void removeRegion(r.id), { "aria-label": "Remove " + name })
+      : menuButtonOf("Remove section", "remove", () => void removeRegion(r.id), { "aria-label": "Remove " + name + ", keeping its ink" }),
     menuButtonOf("Close", "close", () => closeRegionMenu(true)),
   );
   menuEl.replaceChildren(...parts);
@@ -608,13 +996,32 @@ function resultCard(r: Region): HTMLElement {
   const card = el("div", { class: "result", attrs: { role: "group", "aria-label": name + ", result" } });
   const res = r.result;
   if (!res) return card;
+  if (res.kind === "text" && showOf(r) === "hand") {
+    card.classList.add("in-hand");
+    card.append(
+      handBox({
+        id: r.id,
+        name,
+        text: res.text ?? "",
+        asRead: r.strokeIds.length > 0 ? asRead[r.id] : undefined,
+        choice: handChoices[r.id] ?? DEFAULT_HAND_CHOICE,
+        hand: myHand(),
+        onChange: (choice) => {
+          handChoices = { ...handChoices, [r.id]: choice };
+          localSet(HAND_CHOICE_KEY, JSON.stringify(handChoices));
+        },
+      }),
+    );
+    return card;
+  }
   switch (res.kind) {
     case "text":
-      card.append(textWithDoubts(r, res.text ?? ""));
+      card.append(isTextBlock(r) ? textBlockContent(res.text ?? "", 16) : textWithDoubts(r, res.text ?? ""));
       break;
     case "latex": {
-      const svg = res.latex !== undefined ? mathSvg({ latex: res.latex, em: 18 }) : null;
-      card.append(svg ?? el("pre", { text: res.latex ?? "" }));
+      const steps = stepsOf(r);
+      const svg = steps ? null : res.latex !== undefined ? mathSvg({ latex: res.latex, em: 18 }) : null;
+      card.append(steps ? stepsList(steps, 18) : (svg ?? el("pre", { text: res.latex ?? "" })));
       break;
     }
     case "lean": {
@@ -689,6 +1096,14 @@ function openEditor(r: Region, card: HTMLElement, value: string, doubt: number |
     }
     form.append(row);
   }
+  const typed = isTextBlock(r);
+  if (typed && input instanceof HTMLTextAreaElement) form.append(el("div", { class: "row" }, [highlightButton(input)]), el("p", { class: "note", text: "Math goes between dollar signs, as $x^2$." }));
+  // Asked once, beside the editor: it never stops the save, and no answer sends no reason.
+  const why = typed || r.strokeIds.length === 0 || !(r.result?.kind === "text" || r.result?.kind === "latex") ? null : reasonAsk(id);
+  if (why) {
+    form.append(why.element);
+    input.addEventListener("input", () => why.show(input.value !== value));
+  }
   const save = el("button", { text: "Save", attrs: { type: "submit" } });
   const cancel = el("button", { text: "Cancel", attrs: { type: "button" } });
   form.append(el("div", { class: "row" }, [save, cancel]));
@@ -713,19 +1128,145 @@ function openEditor(r: Region, card: HTMLElement, value: string, doubt: number |
     const now = regions.get(r.id);
     if (!now?.result) return done();
     const next: RegionResult = doubt === null ? editResult(now.result, input.value) : fixDoubt(now.result, doubt, input.value);
-    void saveResult(r.id, next).then(done);
+    if (typed && input.value.trim() === "") return void removeRegion(r.id).then(done);
+    void saveResult(r.id, next, why && asksWhy(now, now.result, next) ? why.reason() : null).then(done);
   });
   card.append(form);
   input.focus();
 }
 
-async function saveResult(id: string, result: RegionResult): Promise<void> {
-  const answer = await postJson(resultPath(id), resultBody(page, result));
+/** "Check my steps": the server splits the LaTeX into lines and asks the math service; the marks come back on the region. */
+async function checkSteps(id: string): Promise<void> {
+  const r = regions.get(id);
+  if (!r || checking.has(id)) return;
+  checking.add(id);
+  renderOverlay();
+  announce("Checking the steps of " + nameOf(r) + ".");
+  const answer = await postJson(checkStepsPath(id), checkStepsBody(page));
+  checking.delete(id);
+  const got = ok(answer) ? readCheckReply(answer.body) : null;
+  if (!got) {
+    renderOverlay();
+    return say(ok(answer) ? "The check's answer could not be read." : canvasStepsFailure(answer.status, errorCode(answer.body)));
+  }
+  const region = parseRegionReply(answer.body) ?? regions.get(id);
+  if (region) {
+    regions.set(id, region);
+    if (region.result?.latex !== undefined) checkedSteps.set(id, { latex: region.result.latex, steps: got.steps });
+  }
+  // The result shows the marks; a section showing only ink is turned to its result to show them.
+  if (region && showOf(region) === "ink") showModes = { ...showModes, [id]: "both" };
+  renderOverlay();
+  announce(stepsAnnouncement(got.steps.check));
+}
+
+/** The marks to show on a LaTeX result: kept on the region, or from this session's check of the same LaTeX. */
+function stepsOf(r: Region): CanvasSteps | null {
+  const kept = keptSteps(r.result);
+  if (kept) return kept;
+  const mine = checkedSteps.get(r.id);
+  return mine && mine.latex === r.result?.latex ? mine.steps : null;
+}
+
+async function saveResult(id: string, result: RegionResult, reason: CorrectionReason | null = null): Promise<void> {
+  const before = regions.get(id);
+  const d = device;
+  if (d && before) {
+    // Kept here at once and sent through the outbox, in order behind the section it belongs to.
+    if (before.strokeIds.length > 0 && before.result?.kind === "text" && before.result.text !== undefined && before.result.text !== result.text) {
+      asRead = rememberAsRead(asRead, id, before.result.text);
+      localSet(AS_READ_KEY, JSON.stringify(asRead));
+    }
+    regions.set(id, { ...before, result });
+    renderOverlay();
+    await d.queueCanvas({ method: "POST", path: resultPath(id), body: correctionBody(page, result, reason), key: "result:" + id + ":" + randomId() });
+    const away = d.sender.failure !== null ? " It goes to the server when it can be reached." : "";
+    announce((reason === null ? "Saved." : "Saved, with your reason.") + away);
+    return;
+  }
+  const answer = await postJson(resultPath(id), correctionBody(page, result, reason));
   const got = ok(answer) ? parseRegionReply(answer.body) : undefined;
   if (got) {
+    // The reader's first text stays on this device, so the hand can write it as it was written.
+    if (before && before.strokeIds.length > 0 && before.result?.kind === "text" && before.result.text !== undefined && before.result.text !== result.text) {
+      asRead = rememberAsRead(asRead, id, before.result.text);
+      localSet(AS_READ_KEY, JSON.stringify(asRead));
+    }
     regions.set(id, got);
-    announce("Saved.");
+    renderOverlay();
+    announce(reason === null ? "Saved." : "Saved, with your reason.");
   } else say("The correction was not saved. Try again.");
+}
+
+/** "Highlight": the words selected in the editor are marked, or unmarked when they already are. */
+function highlightButton(input: HTMLTextAreaElement): HTMLButtonElement {
+  const b = el("button", { text: "Highlight", attrs: { type: "button", "aria-describedby": "highlight-hint" } });
+  // The press must not take the selection away from the text.
+  b.addEventListener("pointerdown", (e) => e.preventDefault());
+  b.addEventListener("click", () => {
+    const { selectionStart: s, selectionEnd: e } = input;
+    if (s === e) {
+      input.focus();
+      return announce("Select some words first, then press Highlight.");
+    }
+    const before = input.value;
+    const next = toggleHighlight(before, s, e);
+    input.value = next.text;
+    input.focus();
+    input.setSelectionRange(next.start, next.end);
+    input.dispatchEvent(new Event("input"));
+    announce(next.text.length > before.length ? "Highlighted." : "Highlight taken off.");
+  });
+  return b;
+}
+
+/** The editor of a new text block, where the text tool tapped; nothing is made until it is saved with words in it. */
+let newText: { readonly at: { x: number; y: number }; readonly el: HTMLElement } | null = null;
+
+function closeNewText(focusCanvas: boolean): void {
+  newText?.el.remove();
+  newText = null;
+  if (focusCanvas) canvasEl.focus();
+}
+
+function openTextAt(at: { x: number; y: number }): void {
+  if (!canKeepSections()) return say("This server keeps strokes only, so text blocks wait for a newer server.");
+  closeNewText(false);
+  closeRegionMenu(false);
+  const input = el("textarea", { attrs: { id: "new-text", rows: "3", maxlength: "20000", autocomplete: "off" } });
+  const save = el("button", { text: "Save", attrs: { type: "submit" } });
+  const cancel = el("button", { text: "Cancel", attrs: { type: "button" } });
+  const form = el("form", { class: "fix new-text", attrs: { "aria-label": "New text" } }, [
+    el("label", { text: "Text", attrs: { for: "new-text" } }),
+    input,
+    el("div", { class: "row" }, [highlightButton(input), save, cancel]),
+    el("p", { class: "note", text: "Math goes between dollar signs, as $x^2$." }),
+  ]);
+  cancel.addEventListener("click", () => closeNewText(true));
+  form.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeNewText(true);
+    }
+  });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = input.value;
+    closeNewText(false);
+    if (text.trim() === "") return canvasEl.focus();
+    void (async () => {
+      const r = await makeRegion({ rect: textBlockRect(at, view.scale) }, [], false);
+      if (!r) return;
+      await saveResult(r.id, textBlockResult(text));
+      handles.get(r.id)?.focus();
+      announce("Text added as " + nameOf(regions.get(r.id) ?? r) + ".");
+    })();
+  });
+  overlay.append(form);
+  newText = { at, el: form };
+  placeOverlay();
+  input.focus();
 }
 
 /** A graph result as nodes and edges, laid out in layers; labels go in as text only. */
@@ -763,23 +1304,45 @@ function graphSvg(g: NonNullable<RegionResult["graph"]>): SVGSVGElement {
 
 // ---- sections: make, join, remove, convert ---------------------------------------------------
 
+/** Sections and text blocks can be made: the server has the canvas, or is out of reach and the outbox holds them. */
+function canKeepSections(): boolean {
+  return support === "canvas" || (support === "unreachable" && device !== null);
+}
+
+/** The server's copy of a region, but the person's newest stroke list stays if more ink joined meanwhile. */
+function takeRegionReply(got: Region): void {
+  if (!regions.has(got.id)) return;
+  const now = regions.get(got.id);
+  regions.set(got.id, now && now.strokeIds.length > got.strokeIds.length ? { ...got, strokeIds: now.strokeIds } : got);
+  renderOverlay();
+}
+
+/**
+ * A region's shape and strokes to the server, through the outbox: it waits there while the server
+ * is out of reach, behind the ink before it, and only the newest of one region goes.
+ */
 async function putRegion(r: Region): Promise<boolean> {
+  const body = regionBody(page, { id: r.id, rect: r.rect, ...(r.lasso ? { lasso: r.lasso } : {}), ...(r.title !== undefined ? { title: r.title } : {}), strokeIds: r.strokeIds });
+  const d = device;
+  if (d) {
+    unsaved.add(r.id);
+    await d.queueCanvas({ method: "PUT", path: API_CANVAS_REGION, body, key: "region:" + r.id });
+    return true;
+  }
   unsaved.add(r.id);
-  const answer = await sendJson("PUT", API_CANVAS_REGION, regionBody(page, { id: r.id, rect: r.rect, ...(r.lasso ? { lasso: r.lasso } : {}), ...(r.title !== undefined ? { title: r.title } : {}), strokeIds: r.strokeIds }));
+  const answer = await sendJson("PUT", API_CANVAS_REGION, body);
   unsaved.delete(r.id);
   const got = ok(answer) ? parseRegionReply(answer.body) : undefined;
   if (got) {
-    // The server's copy, but the person's newest stroke list stays if more ink joined meanwhile.
-    const now = regions.get(r.id);
-    regions.set(r.id, now && now.strokeIds.length > got.strokeIds.length ? { ...got, strokeIds: now.strokeIds } : got);
-    renderOverlay();
+    takeRegionReply(got);
     return true;
   }
   return false;
 }
 
 async function makeRegion(shape: { rect: Region["rect"]; lasso?: Region["lasso"] }, strokeIds: readonly string[], words: boolean): Promise<Region | null> {
-  if (support !== "canvas") {
+  // Out of reach is not "strokes only": the section is kept here and waits in the outbox.
+  if (!canKeepSections()) {
     say("This server keeps strokes only, so sections wait for a newer server.");
     return null;
   }
@@ -797,12 +1360,25 @@ async function makeRegion(shape: { rect: Region["rect"]; lasso?: Region["lasso"]
   return regions.get(r.id) ?? r;
 }
 
-/** New ink written inside a section that is still ink joins it, so a section can be marked first and written in after. */
-function joinRegions(stroke: Stroke): void {
+/**
+ * New ink written inside a section that is still ink joins it, so a section can be marked first and
+ * written in after. The strokes kept since the last idle time are joined together: each section
+ * they joined is sent once, through the outbox, not once for every stroke.
+ */
+function joinRegions(strokes: readonly Stroke[]): void {
   for (const r of regions.values()) {
-    if (r.state !== "ink" || r.strokeIds.includes(stroke.meta.id)) continue;
-    if (strokesInShape(r, [stroke]).length === 0) continue;
-    const next = { ...r, strokeIds: [...r.strokeIds, stroke.meta.id] };
+    if (r.state !== "ink") continue;
+    const box = rectOfRegion(r);
+    const have = new Set(r.strokeIds);
+    const near = strokes.filter((s) => {
+      if (have.has(s.meta.id)) return false;
+      const b = strokesBox([s]);
+      return b !== undefined && b.x <= box.maxX && b.x + b.w >= box.minX && b.y <= box.maxY && b.y + b.h >= box.minY;
+    });
+    if (near.length === 0) continue;
+    const joined = strokesInShape(r, near);
+    if (joined.length === 0) continue;
+    const next = { ...r, strokeIds: [...r.strokeIds, ...joined] };
     regions.set(r.id, next);
     void putRegion(next);
   }
@@ -813,8 +1389,15 @@ async function removeRegion(id: string): Promise<void> {
   if (!r) return;
   const name = nameOf(r);
   closeRegionMenu(false);
-  const answer = await sendJson("DELETE", regionDeletePath(id, page));
-  if (!ok(answer)) return say("The section was not removed. Try again.");
+  const d = device;
+  if (d) {
+    // Through the outbox, so it is removed offline too; it takes the place of a change to it not sent yet.
+    await d.queueCanvas({ method: "DELETE", path: regionDeletePath(id, page), key: "region:" + id });
+  } else {
+    const answer = await sendJson("DELETE", regionDeletePath(id, page));
+    if (!ok(answer)) return say("The section was not removed. Try again.");
+  }
+  unsaved.delete(id);
   regions.delete(id);
   renderOverlay();
   canvasEl.focus();
@@ -914,6 +1497,9 @@ async function refreshCanvas(): Promise<void> {
   if (!c) return;
   const before = new Map(regions);
   const changed = stateChanges(before, c.regions);
+  // A new reading by the reader is the new "as written".
+  for (const r of changed) if (r.state === "converted" && r.id in asRead) asRead = forgetAsRead(asRead, r.id);
+  if (changed.length > 0) localSet(AS_READ_KEY, Object.keys(asRead).length > 0 ? JSON.stringify(asRead) : null);
   for (const id of [...regions.keys()]) if (!unsaved.has(id)) regions.delete(id);
   for (const r of c.regions) if (!unsaved.has(r.id)) regions.set(r.id, r);
   portals.clear();
@@ -1005,6 +1591,8 @@ function renderPortalList(): void {
 
 const selectBar = must<HTMLElement>("#select-bar");
 const selectCount = must<HTMLElement>("#select-count");
+const selectSmooth = must<HTMLButtonElement>("#select-smooth");
+const selectBack = must<HTMLButtonElement>("#select-back");
 
 function selectionBox(): { x: number; y: number; w: number; h: number } | undefined {
   if (selected.size === 0) return undefined;
@@ -1017,8 +1605,13 @@ function setSelection(ids: readonly string[]): void {
   const n = selected.size;
   selectBar.hidden = n === 0;
   selectCount.textContent = n + (n === 1 ? " stroke selected" : " strokes selected");
+  // One stroke: it can be smoothed, and one that was cleaned up or smoothed can go back to the ink as written.
+  const one = n === 1 ? board.strokes.get([...selected][0]!) : undefined;
+  selectSmooth.hidden = one === undefined;
+  selectBack.hidden = one?.written === undefined;
   if (n !== had) announce(n === 0 ? "Selection cleared." : selectCount.textContent + ". Drag inside the box, or use the arrow keys, to move.");
-  redraw();
+  // The selection is drawn on the marks layer only; the paper does not change.
+  redrawMarks();
 }
 
 function moveSelection(dx: number, dy: number): void {
@@ -1034,6 +1627,24 @@ must<HTMLButtonElement>("#select-delete").addEventListener("click", () => {
   setSelection([]);
   canvasEl.focus();
   announce(n + (n === 1 ? " stroke deleted." : " strokes deleted.") + " Undo brings it back.");
+});
+/** One selected stroke for another, in one undoable step, the new one left selected. */
+function swapSelected(make: (s: Stroke) => Stroke | null, done: string, cannot: string): void {
+  const id = [...selected][0];
+  const one = selected.size === 1 && id !== undefined ? board.strokes.get(id) : undefined;
+  const next = one ? make(one) : null;
+  if (!one || !next) return announce(cannot);
+  board.do(replaceOp(placedStrokes(board, [id!]), next));
+  setSelection([next.meta.id]);
+  announce(done);
+}
+selectSmooth.addEventListener("click", () => {
+  swapSelected((s) => smoothed(s, randomId()), "Smoothed. Undo, or Back to my ink, brings back the stroke as written.", "This stroke cannot be smoothed: it is too short or too long.");
+  if (!selectBack.hidden) selectBack.focus();
+});
+selectBack.addEventListener("click", () => {
+  swapSelected(backToInk, "Back to your ink as written.", "This stroke is already as you wrote it.");
+  selectSmooth.focus();
 });
 must<HTMLButtonElement>("#select-done").addEventListener("click", () => {
   setSelection([]);
@@ -1051,28 +1662,33 @@ must<HTMLButtonElement>("#select-section").addEventListener("click", () => {
 
 let eraseOps: Op[] = [];
 let loading = false;
-let known = new Set<string>();
 let inkMemoryOnly = false;
+/** Set while a finished stroke goes on the Board: it is stamped, so the paper is not drawn again. */
+let stamping = false;
+/** New strokes waiting to join the sections they were written in; done in idle time, it may call the server. */
+const joinQueue: Stroke[] = [];
 
+/** The stroke as written goes on the Board whole: what is on screen this session is never thinned. */
 function commitInk(stroke: Stroke, original: Stroke | undefined): void {
-  const level = settings.ink.level;
-  if (original) {
-    // Two steps, so Undo first gives back the ink as written, then takes it away.
-    const written = thinForStore(original, level);
-    const clean = thinForStore(stroke, level);
-    board.do({ kind: "add", strokes: [{ stroke: written }] });
-    board.do({ kind: "batch", ops: [{ kind: "remove", strokes: placedStrokes(board, [written.meta.id]) }, { kind: "add", strokes: [{ stroke: clean }] }] });
-    joinRegions(clean);
-    return;
+  stamping = true;
+  try {
+    if (original) {
+      // Two steps, so Undo first gives back the ink as written, then takes it away.
+      board.do({ kind: "add", strokes: [{ stroke: original }] });
+      board.do({ kind: "batch", ops: [{ kind: "remove", strokes: placedStrokes(board, [original.meta.id]) }, { kind: "add", strokes: [{ stroke }] }] });
+    } else board.do({ kind: "add", strokes: [{ stroke }] });
+  } finally {
+    stamping = false;
   }
-  const kept = thinForStore(stroke, level);
-  board.do({ kind: "add", strokes: [{ stroke: kept }] });
-  joinRegions(kept);
+  stamps.push(stroke);
+  joinQueue.push(stroke);
+  scheduleIdle();
 }
 
 function eraseAt(points: readonly { x: number; y: number }[]): void {
   const radius = 10 / view.scale;
-  const hidden = hiddenInk();
+  // Read once per drag: walking every section's strokes on every move grew with the page.
+  const hidden = (eraseHidden ??= hiddenInk());
   for (const p of points) {
     const hits = board.strokes.hit(p, radius).filter((id) => !hidden.has(id));
     if (hits.length === 0) continue;
@@ -1100,7 +1716,18 @@ function kindFor(t: CanvasTool, first: { x: number; y: number }): LiveKind {
       return "section";
     case "portal":
       return "portal";
+    case "text":
+      return "text";
   }
+}
+
+/** Gives the live outline the stroke's samples it has not had yet, and queues the new piece for the frame. */
+function feed(l: Live, samples: readonly Sample[]): void {
+  if (!l.outline || l.clean || samples.length <= l.fed) return;
+  const piece = l.outline.push(samples.slice(l.fed));
+  l.fed = samples.length;
+  l.opacity = piece.opacity;
+  if (!pieceEmpty(piece)) l.waiting.push(piece);
 }
 
 function onPen(events: readonly PenEvent[]): void {
@@ -1110,9 +1737,14 @@ function onPen(events: readonly PenEvent[]): void {
         hoverAt = null;
         const first = ev.stroke.samples[0] ?? { x: 0, y: 0 };
         const kind = kindFor(tool, first);
-        live.set(ev.pointerId, { kind, stroke: ev.stroke, predicted: [], clean: null, ...(kind === "move" ? { from: { x: first.x, y: first.y } } : {}) });
+        const m = ev.stroke.meta;
+        const outline = kind === "ink" ? createLiveOutline(m.tool, { baseWidth: m.baseWidth, seed: m.seed, device: m.device }) : null;
+        const l: Live = { kind, stroke: ev.stroke, predicted: [], clean: null, outline, fed: 0, drawn: [], waiting: [], opacity: 1, ...(kind === "move" ? { from: { x: first.x, y: first.y } } : {}) };
+        live.set(ev.pointerId, l);
+        feed(l, ev.stroke.samples);
         if (kind === "erase") {
           eraseOps = [];
+          eraseHidden = null;
           eraseAt(ev.stroke.samples);
         }
         break;
@@ -1121,61 +1753,96 @@ function onPen(events: readonly PenEvent[]): void {
         const l = live.get(ev.pointerId);
         if (!l) break;
         l.predicted = ev.predicted;
-        if (l.kind === "erase") eraseAt(ev.added);
+        if (l.kind === "ink") feed(l, ev.stroke.samples);
+        else if (l.kind === "erase") eraseAt(ev.added);
         else if (l.kind === "move" && l.from) {
           const last = ev.added[ev.added.length - 1];
-          if (last) dragOffset = { dx: last.x - l.from.x, dy: last.y - l.from.y };
+          if (last) {
+            // The first move takes the selection off the paper, once; after that only the marks layer moves.
+            if (dragOffset === null) markSelection();
+            dragOffset = { dx: last.x - l.from.x, dy: last.y - l.from.y };
+          }
+          marksDirty = true;
         }
         break;
       }
       case "snap":
       case "adjust": {
         const l = live.get(ev.pointerId);
-        if (l) l.clean = ev.stroke;
+        if (l) {
+          l.clean = ev.stroke;
+          liveDirty = true;
+        }
         if (ev.type === "snap") announce(snapWords(ev.shape.kind));
         break;
       }
       case "end": {
+        // A lift, or a cancel that keeps its ink as written: either way the ink stays.
         const l = live.get(ev.pointerId);
         live.delete(ev.pointerId);
+        if (hold?.pointerId === ev.pointerId) hold = null;
+        liveDirty = true;
         if (l) finish(l, ev.stroke, ev.original);
+        if (ev.reason === "orphaned" || ev.reason === "stale") releasePointer(ev.pointerId);
         break;
       }
       case "cancel": {
         const l = live.get(ev.pointerId);
         live.delete(ev.pointerId);
+        if (hold?.pointerId === ev.pointerId) hold = null;
+        liveDirty = true;
         if (l?.kind === "erase" && eraseOps.length > 0) {
           // A cancelled eraser drag gives back what it took.
           board.apply({ kind: "batch", ops: [...eraseOps].reverse().map((op) => (op.kind === "remove" ? { kind: "add", strokes: op.strokes } : op)) });
           eraseOps = [];
         }
-        if (l?.kind === "move") dragOffset = null;
+        if (l?.kind === "erase") eraseHidden = null;
+        if (l?.kind === "move" && dragOffset !== null) {
+          dragOffset = null;
+          markSelection();
+        }
+        if (ev.reason === "orphaned" || ev.reason === "stale") releasePointer(ev.pointerId);
         break;
       }
+      case "hold-progress":
+        hold = ev.fraction > 0 ? { pointerId: ev.pointerId, fraction: ev.fraction } : null;
+        break;
       case "hover":
         hoverAt = { x: ev.hover.x, y: ev.hover.y };
         break;
       case "hover-end":
         hoverAt = null;
         break;
+      case "snap-end":
+        break;
     }
   }
   schedule();
-  redraw();
+  redrawMarks();
 }
 
 function finish(l: Live, stroke: Stroke, original: Stroke | undefined): void {
   const pts = stroke.samples;
   switch (l.kind) {
-    case "ink":
-      if (pts.length > 0) commitInk(stroke, original);
+    case "ink": {
+      if (pts.length === 0) return;
+      if (l.outline && !l.clean && !original) {
+        // The outline the live layer drew, finished: equal to strokePath of the stroke, so the stamp
+        // is the very ink that was on screen.
+        feed(l, pts);
+        const sp: StrokePath = l.outline.finish();
+        paths.set(stroke, { d: sp.d, opacity: sp.opacity });
+      }
+      commitInk(stroke, original);
       return;
+    }
     case "erase":
       if (eraseOps.length > 0) {
         board.record({ kind: "batch", ops: eraseOps });
         announce("Erased. Undo brings it back.");
       }
       eraseOps = [];
+      eraseHidden = null;
       return;
     case "lasso": {
       const box = strokesBox([stroke]);
@@ -1185,7 +1852,9 @@ function finish(l: Live, stroke: Stroke, original: Stroke | undefined): void {
     }
     case "move": {
       const off = dragOffset;
+      if (off) markSelection();
       dragOffset = null;
+      // The move's own operation marks the tiles of the strokes it took away and put down.
       if (off) moveSelection(off.dx, off.dy);
       return;
     }
@@ -1209,6 +1878,13 @@ function finish(l: Live, stroke: Stroke, original: Stroke | undefined): void {
       if (first && box && Math.max(box.w, box.h) * view.scale < 16) void portalTap(first);
       return;
     }
+    case "text": {
+      // A tap places a text block; a drag does nothing, so a slip does not open an editor.
+      const first = pts[0];
+      const box = strokesBox([stroke]);
+      if (first && box && Math.max(box.w, box.h) * view.scale < 16) openTextAt({ x: first.x, y: first.y });
+      return;
+    }
   }
 }
 
@@ -1217,7 +1893,7 @@ const core = createCaptureCore({
   seed: Math.floor(performance.timeOrigin + performance.now()) >>> 0,
   // Fingers reach the core only when this page routes them there: to draw on a device with no
   // pen, or to shape a snapped line while the Pencil holds it.
-  palm: { touch: "draw", mouse: "draw" },
+  palm: CANVAS_PALM,
   snap: canvasSnap(() => view.scale),
   makeId: randomId,
 });
@@ -1231,17 +1907,20 @@ function schedule(): void {
   if (at === undefined) return;
   holdTimer = setTimeout(() => {
     holdTimer = undefined;
-    onPen(core.tick(performance.now()));
+    onPen(core.tickAll(performance.now()));
   }, Math.max(0, at - performance.now()));
 }
 
 type SensorEvent = PointerEvent & { readonly altitudeAngle?: number; readonly azimuthAngle?: number; readonly getPredictedEvents?: () => PointerEvent[] };
 
-function pointOf(e: SensorEvent, origin: DOMRect): PointerPoint {
+/** One reading, in the surface's pixels by the cached origin, with its place on the glass for the hold check. */
+function pointOf(e: SensorEvent): PointerPoint {
   const pen = e.pointerType === "pen";
   return {
     x: e.clientX - origin.left,
     y: e.clientY - origin.top,
+    screenX: e.clientX,
+    screenY: e.clientY,
     timeStamp: e.timeStamp,
     pressure: e.pressure,
     ...(pen ? { tiltX: e.tiltX, tiltY: e.tiltY, twist: e.twist } : {}),
@@ -1252,22 +1931,24 @@ function pointOf(e: SensorEvent, origin: DOMRect): PointerPoint {
 
 /** The event as linje's record, in canvas units. getCoalescedEvents is missing over plain http; then the move's own reading serves. */
 function recordOf(e: SensorEvent, kind: PointerRecord["kind"]): PointerRecord {
-  const origin = canvasEl.getBoundingClientRect();
   const coalesced = kind === "move" && typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [];
   const predicted = kind === "move" && typeof e.getPredictedEvents === "function" ? e.getPredictedEvents() : [];
   return canvasRecord(view, {
-    ...pointOf(e, origin),
+    ...pointOf(e),
     kind,
     pointerId: e.pointerId,
     pointerType: e.pointerType,
     button: e.button,
     buttons: e.buttons,
-    ...(coalesced.length > 0 ? { coalesced: coalesced.map((c) => pointOf(c, origin)) } : {}),
-    ...(predicted.length > 0 ? { predicted: predicted.map((c) => pointOf(c, origin)) } : {}),
+    ...(coalesced.length > 0 ? { coalesced: coalesced.map(pointOf) } : {}),
+    ...(predicted.length > 0 ? { predicted: predicted.map(pointOf) } : {}),
   });
 }
 
 // ---- pointers: route each one, then follow it --------------------------------------------------
+//
+// A pointer handler does arithmetic and hands the work on: no layout read, no JSON, no storage and
+// no fetch here. Drawing waits for the next frame; keeping waits for idle time.
 
 let routes = new Map<number, PointerRoute>();
 const fingers = new Map<number, Finger>();
@@ -1275,22 +1956,24 @@ let gesture = NO_GESTURE;
 let panTrail: PanSample[] = [];
 let mousePan: { x: number; y: number } | null = null;
 let spaceHeld = false;
-let lastPenAt = -Infinity;
+/** Set when the pen is first seen on this device; written in idle time, not in the handler. */
+let penSeenDirty = false;
+const palm = new PalmGuard();
 const taps = createTapRecogniser();
 /** The touches on the glass, and where each was last, so a finger stroke can turn into a pinch without a jump. */
 const touchIds = new Set<number>();
 const lastTouch = new Map<number, { x: number; y: number }>();
 
-function local(e: PointerEvent): { x: number; y: number } {
-  const r = canvasEl.getBoundingClientRect();
-  return { x: e.clientX - r.left, y: e.clientY - r.top };
+function local(e: MouseEvent): { x: number; y: number } {
+  return { x: e.clientX - origin.left, y: e.clientY - origin.top };
 }
 
-function markPen(): void {
-  lastPenAt = performance.now();
+function markPen(time: number): void {
+  palm.penSeen(time);
   if (penSeen) return;
   penSeen = true;
-  localSet(PEN_SEEN_KEY, "1");
+  penSeenDirty = true;
+  scheduleIdle();
 }
 
 function startFinger(id: number, at: { x: number; y: number }, time: number): void {
@@ -1300,7 +1983,9 @@ function startFinger(id: number, at: { x: number; y: number }, time: number): vo
   panTrail = [{ t: time, ...at }];
 }
 
+/** Two- and three-finger taps undo and redo only where no pen has been seen this session. */
 function touchTap(e: PointerEvent, kind: "down" | "move" | "up" | "cancel"): void {
+  if (!palm.tapsUndo) return;
   const result = taps.handle({ kind, pointerId: e.pointerId, pointerType: e.pointerType, x: e.clientX, y: e.clientY, time: e.timeStamp });
   if (result) (result.action === "undo" ? undo : redo)();
 }
@@ -1309,20 +1994,36 @@ canvasEl.addEventListener("pointerdown", (e) => {
   if (chrome.open && chrome.mode === "zen") applyChrome({ type: "escape" });
   closeRegionMenu(false);
   stopMotion();
-  if (e.pointerType === "pen") markPen();
-  // The tap recogniser hears the Pencil too, so a palm near the writing never undoes.
-  if (e.pointerType === "touch" || e.pointerType === "pen") touchTap(e, "down");
-  if (e.pointerType === "touch") {
-    // A palm landing just after the Pencil lifted is not a pan.
-    if (penSeen && performance.now() - lastPenAt < 300 && core.activeCount === 0) return;
-  }
   const at = local(e);
-  const touches = [...routes.keys()].filter((id) => touchIds.has(id)).length;
+  if (e.pointerType === "pen") {
+    markPen(e.timeStamp);
+    // The hand resting to write: every finger on the glass is a palm from now until it lifts.
+    for (const id of palm.penDown(e.pointerId)) if (routes.has(id) && routes.get(id) !== "core") routes.set(id, "palm");
+    if ([...routes.values()].includes("finger")) routes = routesOnPenDown(routes);
+    fingers.clear();
+    gesture = NO_GESTURE;
+    panTrail = [];
+  }
   if (e.pointerType === "touch") {
     touchIds.add(e.pointerId);
     lastTouch.set(e.pointerId, at);
+    if (palm.touchDown(e.pointerId, e.timeStamp)) {
+      // A finger shaping a snapped line is the one touch that may join the Pencil on the glass.
+      const shaping = palm.penDownNow && [...live.values()].some((l) => l.clean !== null);
+      if (!shaping) {
+        routes.set(e.pointerId, "palm");
+        return;
+      }
+    } else if (palmSized(e.width, e.height)) {
+      // The side of a hand, by its size: a palm until it lifts, whatever the pen did.
+      routes.set(e.pointerId, "palm");
+      return;
+    } else touchTap(e, "down");
   }
-  const route = routePointer({ pointerType: e.pointerType, penSeen, panKey: spaceHeld || e.button === 1, drawing: core.activeCount > 0, fingers: touches });
+  const touches = [...routes.entries()].filter(([id, r]) => touchIds.has(id) && r !== "palm").length;
+  const drawing = core.activeCount > 0;
+  const seen = e.pointerType === "touch" ? touchPenSeen({ penSeen, fingerDraws: fingerDraws(fingerSetting, penSeen), drawing }) : penSeen;
+  const route = routePointer({ pointerType: e.pointerType, penSeen: seen, panKey: spaceHeld || e.button === 1, drawing, fingers: touches });
   if (route === "ignore") return;
   try {
     canvasEl.setPointerCapture(e.pointerId);
@@ -1330,14 +2031,8 @@ canvasEl.addEventListener("pointerdown", (e) => {
     // The pointer may be gone already; up or cancel still ends it.
   }
   if (route === "draw" || route === "constrain") {
-    if (e.pointerType === "pen" && [...routes.values()].includes("finger")) {
-      // The hand resting to write: its fingers stop panning, so the canvas holds still under the Pencil.
-      routes = routesOnPenDown(routes);
-      fingers.clear();
-      gesture = NO_GESTURE;
-      panTrail = [];
-    }
     routes.set(e.pointerId, "core");
+    paintStamps.push(e.timeStamp);
     onPen(core.handleAll(recordOf(e, "down")));
     e.preventDefault();
     return;
@@ -1346,6 +2041,21 @@ canvasEl.addEventListener("pointerdown", (e) => {
     routes.set(e.pointerId, "mouse-pan");
     mousePan = at;
     return;
+  }
+  if (e.pointerType === "touch") {
+    // While the pen is in use one finger alone waits: a hand resting long after a lift must not
+    // throw the page. A second finger joins it, and the two pan and pinch.
+    const others = [...routes.entries()].filter(([id, r]) => id !== e.pointerId && touchIds.has(id) && (r === "finger" || r === "held")).length;
+    if (touchRole({ penInUse: palm.penInUse(e.timeStamp, penInUseS * 1000), oneFingerPans, palmSized: false, fingers: others }) === "held") {
+      routes.set(e.pointerId, "held");
+      return;
+    }
+    for (const [id, r] of [...routes]) {
+      if (r !== "held") continue;
+      const first = lastTouch.get(id);
+      if (first) startFinger(id, first, e.timeStamp);
+      else routes.delete(id);
+    }
   }
   // A second finger on a device with no pen: the finger stroke stops and both fingers pan and pinch.
   for (const [id, r] of [...routes]) {
@@ -1359,14 +2069,16 @@ canvasEl.addEventListener("pointerdown", (e) => {
 });
 
 canvasEl.addEventListener("pointermove", (e) => {
+  const route = routes.get(e.pointerId);
+  if (route === "palm") return;
   const at = local(e);
   if (e.pointerType === "touch") {
     lastTouch.set(e.pointerId, at);
     touchTap(e, "move");
   }
-  const route = routes.get(e.pointerId);
   if (route === "core" || (route === undefined && e.pointerType === "pen")) {
-    if (e.pointerType === "pen") markPen();
+    if (e.pointerType === "pen") markPen(e.timeStamp);
+    if (route === "core" && paintStamps.length < 1000) paintStamps.push(e.timeStamp);
     onPen(core.handleAll(recordOf(e, "move")));
     return;
   }
@@ -1386,13 +2098,15 @@ canvasEl.addEventListener("pointermove", (e) => {
 });
 
 function endPointer(e: PointerEvent, cancelled: boolean): void {
+  const route = routes.get(e.pointerId);
+  routes.delete(e.pointerId);
   if (e.pointerType === "touch") {
     lastTouch.delete(e.pointerId);
     touchIds.delete(e.pointerId);
-    touchTap(e, cancelled ? "cancel" : "up");
+    if (route !== "palm") touchTap(e, cancelled ? "cancel" : "up");
+    palm.touchUp(e.pointerId);
   }
-  const route = routes.get(e.pointerId);
-  routes.delete(e.pointerId);
+  if (e.pointerType === "pen") palm.penUp(e.pointerId, e.timeStamp);
   if (route === "core") {
     onPen(core.handleAll(recordOf(e, cancelled ? "cancel" : "up")));
     return;
@@ -1411,7 +2125,21 @@ function endPointer(e: PointerEvent, cancelled: boolean): void {
   }
 }
 
+/** A pointer whose stroke the core ended for it (a missed lift): it routes nothing more and holds no pen down. */
+function releasePointer(id: number): void {
+  if (routes.get(id) !== "core") return;
+  routes.delete(id);
+  palm.penUp(id, performance.now());
+}
+
 canvasEl.addEventListener("pointerup", (e) => endPointer(e, false));
+// The capture lost with the stroke still open is a lift the page will never hear: the stroke ends
+// there, its ink kept. After a normal lift the route is gone already and this does nothing.
+canvasEl.addEventListener("lostpointercapture", (e) => {
+  if (routes.get(e.pointerId) !== "core") return;
+  onPen(core.orphan(e.pointerId));
+  releasePointer(e.pointerId);
+});
 canvasEl.addEventListener("pointercancel", (e) => endPointer(e, true));
 canvasEl.addEventListener("pointerleave", (e) => {
   if (e.pointerType === "pen" && !routes.has(e.pointerId)) onPen(core.handleAll(recordOf(e, "leave")));
@@ -1429,8 +2157,7 @@ canvasEl.addEventListener(
   (e) => {
     e.preventDefault();
     stopMotion();
-    const r = canvasEl.getBoundingClientRect();
-    const at = { x: e.clientX - r.left, y: e.clientY - r.top };
+    const at = local(e);
     // A trackpad pinch arrives as a wheel with Control held.
     if (e.ctrlKey || e.metaKey) setView(zoomAbout(view, at, Math.exp(-e.deltaY * 0.01)));
     else setView(panBy(view, -e.deltaX, -e.deltaY));
@@ -1505,10 +2232,11 @@ document.addEventListener("keydown", (e) => {
       return;
     }
   }
-  if (e.key === "Enter" && onCanvas(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey && (tool === "section" || tool === "portal")) {
+  if (e.key === "Enter" && onCanvas(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey && (tool === "section" || tool === "portal" || tool === "text")) {
     e.preventDefault();
     if (tool === "portal") return void portalTap(viewCentre(view, size()));
-    if (support !== "canvas") return say("This server keeps strokes only, so sections wait for a newer server.");
+    if (tool === "text") return openTextAt(viewCentre(view, size()));
+    if (!canKeepSections()) return say("This server keeps strokes only, so sections wait for a newer server.");
     keyRect = keyRectStart(view, size());
     redraw();
     announce("Marking a section at the centre of the view. Arrow keys change its size, Enter makes it, Escape cancels.");
@@ -1558,7 +2286,7 @@ for (const b of toolButtons) {
   b.addEventListener("click", () => {
     const t = b.dataset.tool;
     if (!isCanvasTool(t)) return;
-    if (b.getAttribute("aria-disabled") === "true") return say("This server keeps strokes only, so sections and portals wait for a newer server.");
+    if (b.getAttribute("aria-disabled") === "true") return say("This server keeps strokes only, so sections, portals and text blocks wait for a newer server.");
     setTool(t);
   });
 }
@@ -1656,10 +2384,16 @@ must<HTMLSelectElement>("#corner").addEventListener("change", (e) => {
   applyChrome(null);
 });
 addEventListener("resize", () => {
+  measureCanvas();
   applyChrome(null);
-  placeOverlay();
-  redraw();
+  overlayDirty = true;
+  paperDirty = true;
+  requestFrame();
 });
+// The surface's place is read again only when something can have moved it.
+addEventListener("scroll", measureCanvas, { capture: true, passive: true });
+globalThis.visualViewport?.addEventListener("resize", measureCanvas);
+globalThis.visualViewport?.addEventListener("scroll", measureCanvas);
 
 // ---- settings ----------------------------------------------------------------------------------------
 
@@ -1668,6 +2402,7 @@ const keepSelect = must<HTMLSelectElement>("#ink-keep");
 const snapButton = must<HTMLButtonElement>("#snap-shapes");
 
 function paintSettings(): void {
+  paintMoreSettings();
   levelSelect.value = settings.ink.level;
   keepSelect.value = settings.ink.keep;
   snapButton.setAttribute("aria-checked", String(snapOn));
@@ -1695,6 +2430,131 @@ snapButton.addEventListener("click", () => {
   snapOn = !snapOn;
   localSet(SNAP_KEY, snapSettingText(snapOn));
   paintSettings();
+});
+
+const fingerButton = must<HTMLButtonElement>("#finger-draws");
+const paperSelect = must<HTMLSelectElement>("#paper");
+const clearButton = must<HTMLButtonElement>("#clear-page");
+const clearAsk = must<HTMLElement>("#clear-ask");
+
+const oneFingerButton = must<HTMLButtonElement>("#one-finger-pan");
+const penInUseSelect = must<HTMLSelectElement>("#pen-in-use");
+
+function paintMoreSettings(): void {
+  fingerButton.setAttribute("aria-checked", String(fingerDraws(fingerSetting, penSeen)));
+  oneFingerButton.setAttribute("aria-checked", String(oneFingerPans));
+  penInUseSelect.value = String(penInUseS);
+  paperSelect.value = paperKind;
+}
+
+fingerButton.addEventListener("click", () => {
+  fingerSetting = fingerDraws(fingerSetting, penSeen) ? "off" : "on";
+  localSet(FINGER_KEY, fingerSetting);
+  paintMoreSettings();
+  announce(fingerSetting === "on" ? "One finger draws; two fingers move the canvas." : "Fingers move the canvas; the pen draws.");
+});
+oneFingerButton.addEventListener("click", () => {
+  oneFingerPans = !oneFingerPans;
+  localSet(ONE_FINGER_PAN_KEY, oneFingerPans ? "on" : null);
+  paintMoreSettings();
+  announce(oneFingerPans ? "One finger moves the page, even while writing." : "While writing, two fingers move the page.");
+});
+penInUseSelect.addEventListener("change", () => {
+  penInUseS = parsePenInUse(penInUseSelect.value);
+  localSet(PEN_IN_USE_KEY, penInUseS === 8 ? null : String(penInUseS));
+});
+paperSelect.addEventListener("change", () => {
+  paperKind = parsePaper(paperSelect.value);
+  localSet(PAPER_KEY, paperKind === "plain" ? null : paperKind);
+  redraw();
+});
+clearButton.addEventListener("click", () => {
+  const n = board.strokes.size;
+  if (n === 0) return announce("This page has no ink to clear.");
+  must<HTMLElement>("#clear-question").textContent = clearQuestion(n);
+  clearAsk.hidden = false;
+  clearButton.setAttribute("aria-expanded", "true");
+  must<HTMLButtonElement>("#clear-keep").focus();
+});
+const endClear = (): void => {
+  clearAsk.hidden = true;
+  clearButton.setAttribute("aria-expanded", "false");
+  clearButton.focus();
+};
+must<HTMLButtonElement>("#clear-keep").addEventListener("click", endClear);
+must<HTMLButtonElement>("#clear-yes").addEventListener("click", () => {
+  const ids = board.strokes.all().map((s) => s.meta.id);
+  setSelection([]);
+  // One operation, so one Undo brings the whole page back.
+  if (ids.length > 0) board.do(board.removal(ids));
+  endClear();
+  announce("Page cleared: " + ids.length + (ids.length === 1 ? " stroke" : " strokes") + ". Undo brings them back.");
+});
+
+
+// ---- measures: numbers for the person on the page, sent nowhere ---------------------------------
+
+const measuresButton = must<HTMLButtonElement>("#measures-switch");
+const measuresBox = must<HTMLElement>("#measures");
+const measuresList = must<HTMLElement>("#measures-list");
+let measuresOn = localGet(MEASURES_KEY) === "on";
+let measuresTimer: ReturnType<typeof setInterval> | null = null;
+let measuresFrame = 0;
+
+/** While the panel shows, every frame is timed, so long frames can be counted. */
+function timeFrames(now: number): void {
+  measures.frame(now);
+  measuresFrame = measuresOn ? requestAnimationFrame(timeFrames) : 0;
+}
+
+function paintMeasures(): void {
+  const c = core.counters();
+  const now = performance.now();
+  measures.coalesced(now, c.coalescedSamples);
+  const l = measures.latency();
+  const ms = (v: number): string => (Number.isNaN(v) ? "none yet" : v.toFixed(1) + " ms");
+  const rows: [string, string][] = [
+    ["Strokes begun", String(c.begun)],
+    ["Kept", String(c.ended + c.cancelledKept)],
+    ["Cancelled, ink kept", String(c.cancelledKept)],
+    ["Cleaned up into shapes", String(c.snapped)],
+    ["Saved on this device", String(device?.counts.savedOnDevice ?? 0)],
+    ["Could not keep", String(keeper.failed)],
+    ["Lost lifts, ink kept", String(c.orphaned + c.stale)],
+    ["Shape checks at a rest", String(c.shapeChecks)],
+    ["Held by the server", String(device?.counts.acked ?? 0)],
+    ["Waiting to send", String(device?.depth ?? 0)],
+    ["Pen to screen, middle", ms(l.p50)],
+    ["Pen to screen, slowest 1 in 100", ms(l.p99)],
+    ["Frames over 16 ms, last 10 s", String(measures.longFrames(now))],
+    ["Extra pen readings a second", measures.coalescedPerSecond(now).toFixed(0)],
+    ["Last cancel", c.lastCancelReason === "" ? "none" : c.lastCancelReason],
+  ];
+  measuresList.replaceChildren(...rows.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]));
+}
+
+function applyMeasures(): void {
+  measuresButton.setAttribute("aria-checked", String(measuresOn));
+  measuresBox.hidden = !measuresOn;
+  if (measuresOn) {
+    paintMeasures();
+    measuresTimer ??= setInterval(paintMeasures, 1000);
+    if (!measuresFrame) {
+      measures.pause();
+      measuresFrame = requestAnimationFrame(timeFrames);
+    }
+  } else {
+    if (measuresTimer !== null) clearInterval(measuresTimer);
+    measuresTimer = null;
+    if (measuresFrame) cancelAnimationFrame(measuresFrame);
+    measuresFrame = 0;
+  }
+}
+
+measuresButton.addEventListener("click", () => {
+  measuresOn = !measuresOn;
+  localSet(MEASURES_KEY, measuresOn ? "on" : null);
+  applyMeasures();
 });
 
 // ---- pages and search ---------------------------------------------------------------------------------
@@ -1814,32 +2674,107 @@ must<HTMLFormElement>("#search-form").addEventListener("submit", async (e) => {
 
 must<HTMLButtonElement>("#convert-view").addEventListener("click", () => void convertView());
 
-// ---- the server: strokes through the outbox ------------------------------------------------------------
+// ---- the device keeps the ink; the server hears in the background -------------------------------
 
-let outbox: OutboxState<WireOp> = emptyOutbox(parseSavedOutbox(localGet(queueKey)));
-let serverDown = false;
-let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let device: DeviceInk | null = null;
+let deviceStore: DeviceStore | null = null;
+/** The last ask for new strokes got no answer; the next sign of the server asks again. */
+let pullFailed = false;
+let conflictSaid = false;
+/** Work for idle time: the thinning of strokes kept as drawn. */
+const idleJobs: (() => void)[] = [];
+/**
+ * The keeping of ink: each operation goes to the device's store at once, its thinning in idle
+ * time; one that fails is counted and shown, and never stops the rest.
+ */
+const keeper = new InkKeeper({
+  level: () => settings.ink.level,
+  idle: (fn) => {
+    idleJobs.push(fn);
+    scheduleIdle();
+  },
+  changed: () => showSync(),
+});
+const deviceWord = /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? "this iPad" : "this device";
 
 board.listen((op) => {
-  redraw();
-  updateLabel();
+  // A stroke stamped at its lift is on the paper already; any other change draws its tiles again.
+  if (!stamping) markChanged(op);
+  labelDirty = true;
+  requestFrame();
   if (loading) return;
   if (inkMemoryOnly || settings.ink.keep === "never-store") return;
-  const w = wireOpsFor(op, known);
-  known = w.known;
-  if (w.ops.length === 0) return;
-  outbox = enqueue(outbox, w.ops);
-  saveQueue();
-  void flush();
+  // Handed to the device's store now, in this task: before any timer, idle callback or reload.
+  keeper.hand(op);
 });
 
-function saveQueue(): void {
-  localSet(queueKey, outbox.pending.length === 0 && outbox.refused.length === 0 ? null : saveOutboxText(outbox));
+let idleQueued = false;
+/** Since when the keeping has waited for a pen to lift; it waits at most a second. */
+let idleWaitingSince: number | null = null;
+
+function scheduleIdle(): void {
+  if (idleQueued) return;
+  idleQueued = true;
+  const ric = (globalThis as { requestIdleCallback?: (fn: () => void, o: { timeout: number }) => number }).requestIdleCallback;
+  if (typeof ric === "function") ric(runIdle, { timeout: 400 });
+  else setTimeout(runIdle, 30);
 }
 
-function showStatus(): void {
-  const text = inkMemoryOnly ? "Ink is not stored on this server; it stays on this screen until you leave." : syncStatus(outbox, serverDown);
-  must<HTMLElement>("#sync-status").textContent = text;
+/** The work kept out of pointer handlers: thinning, the device store, the outbox, sections and the pen flag. */
+function runIdle(): void {
+  idleQueued = false;
+  const now = performance.now();
+  if (core.activeCount > 0) {
+    // A stroke in progress has the main thread; the keeping waits for the lift, but not long.
+    idleWaitingSince ??= now;
+    if (now - idleWaitingSince < 1000) {
+      idleQueued = true;
+      setTimeout(runIdle, 120);
+      return;
+    }
+  }
+  idleWaitingSince = null;
+  keepNow();
+}
+
+function keepNow(): void {
+  if (penSeenDirty) {
+    penSeenDirty = false;
+    localSet(PEN_SEEN_KEY, "1");
+    paintMoreSettings();
+  }
+  const joined = joinQueue.splice(0).filter((s) => board.strokes.has(s.meta.id));
+  if (joined.length > 0) joinRegions(joined);
+  for (const fn of idleJobs.splice(0)) {
+    try {
+      fn();
+    } catch {
+      // One job that throws leaves the others to run; the keeper counts its own failures.
+    }
+  }
+}
+
+/** The page goes away, or out of sight: what idle time has not done is started now, and the unsent leave once more. */
+function leavePage(): void {
+  if (penSeenDirty) {
+    penSeenDirty = false;
+    localSet(PEN_SEEN_KEY, "1");
+  }
+  const joined = joinQueue.splice(0).filter((s) => board.strokes.has(s.meta.id));
+  if (joined.length > 0) joinRegions(joined);
+  if (viewTimer !== null) {
+    clearTimeout(viewTimer);
+    viewTimer = null;
+    keepView();
+  }
+  keeper.leave();
+}
+
+function showSync(): void {
+  const d = device;
+  const text = d ? syncMark({ depth: d.depth + keeper.unhanded, failure: d.sender.failure, lasting: (deviceStore?.lasting ?? false) && !d.storeFailed, device: deviceWord, memoryOnly: inkMemoryOnly, notKept: keeper.failed }) : "";
+  const line = must<HTMLElement>("#sync-status");
+  if (line.textContent !== text) line.textContent = text;
 }
 
 const refusedBox = must<HTMLElement>("#refused");
@@ -1849,9 +2784,18 @@ const refusedData = must<HTMLTextAreaElement>("#refused-data");
 const refusedDataLabel = must<HTMLElement>("#refused-data-label");
 const refusedCopyStatus = must<HTMLElement>("#refused-copy-status");
 
+/** The changes the server refused, as the notice reads them. */
+function refusedList(): Refused[] {
+  return (device?.sender.refused ?? []).map((e) => ({
+    data: JSON.stringify(e.op.op === "add" ? { kind: "add", stroke: e.op.stroke } : e.op.op === "canvas" ? { kind: "canvas", method: e.op.method, path: e.op.path, ...(e.op.body !== undefined ? { body: e.op.body } : {}) } : { kind: e.op.op, ids: [e.op.id] }),
+    reason: e.refused ?? "",
+  }));
+}
+
 /** The refused changes: a visible notice, read once, with a way to copy them out; it is never dropped unseen. */
 function showRefused(): void {
-  const text = refusedNotice(outbox.refused);
+  const list = refusedList();
+  const text = refusedNotice(list);
   const any = text !== "";
   refusedBox.classList.toggle("visually-hidden", !any);
   refusedActions.hidden = !any;
@@ -1865,7 +2809,7 @@ function showRefused(): void {
 }
 
 must<HTMLButtonElement>("#refused-copy").addEventListener("click", () => {
-  const data = refusedExport(outbox.refused);
+  const data = refusedExport(refusedList());
   refusedData.value = data;
   const showBox = (): void => {
     refusedData.hidden = false;
@@ -1880,57 +2824,36 @@ must<HTMLButtonElement>("#refused-copy").addEventListener("click", () => {
   clip.writeText(data).then(() => (refusedCopyStatus.textContent = "Copied the stroke data."), showBox);
 });
 must<HTMLButtonElement>("#refused-dismiss").addEventListener("click", () => {
-  outbox = dismissRefused(outbox);
-  saveQueue();
-  showRefused();
+  void device?.sender.dismissRefused().then(showRefused);
   canvasEl.focus();
 });
 
-async function send(op: WireOp): Promise<SendResult> {
-  const { path, body } = requestFor(op, page);
-  try {
-    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body });
-    const text = res.ok ? "" : await res.text().catch(() => "");
-    if (res.status === 409 && errorCode(safeJson(text)) === "ink-not-stored") {
-      // The server keeps no ink: from now on it lives only on this screen. Said once.
-      if (!inkMemoryOnly) announce("This server does not store ink. Your strokes stay on this screen until you leave the page.");
-      inkMemoryOnly = true;
-      return { outcome: "stored" };
-    }
-    return sendResultFor({ status: res.status, body: text });
-  } catch {
-    return { outcome: "unreachable" };
-  }
-}
+/** Timers for the sender, by its own numbers, so it never depends on what setTimeout returns. */
+const timers = new Map<number, ReturnType<typeof setTimeout>>();
+let timerId = 0;
+const clock: SenderClock = {
+  now: () => Date.now(),
+  later(fn, ms) {
+    const id = ++timerId;
+    timers.set(
+      id,
+      setTimeout(() => {
+        timers.delete(id);
+        fn();
+      }, ms),
+    );
+    return id;
+  },
+  cancel(id) {
+    const t = timers.get(id);
+    if (t !== undefined) clearTimeout(t);
+    timers.delete(id);
+  },
+};
 
-async function flush(): Promise<void> {
-  for (;;) {
-    if (inkMemoryOnly) {
-      outbox = { ...outbox, pending: [], inFlight: false };
-      saveQueue();
-      break;
-    }
-    const next = take(outbox, Date.now());
-    if (!next) break;
-    outbox = next.state;
-    const result = await send(next.item);
-    outbox = settle(outbox, result, Date.now());
-    saveQueue();
-    if (result.outcome === "refused") showRefused();
-    if (result.outcome === "unreachable") break;
-  }
-  showStatus();
-  if (retryTimer !== null) clearTimeout(retryTimer);
-  retryTimer = null;
-  if (outbox.retryAt !== null && outbox.pending.length > 0) {
-    retryTimer = setTimeout(() => {
-      retryTimer = null;
-      void flush();
-    }, Math.max(0, outbox.retryAt - Date.now()));
-  }
-}
+const fetchForSync: FetchLike = (path, init) => fetch(path, init);
 
-/** Puts strokes on the board without sending them back: they are the server's already, or queued. */
+/** Puts strokes on the board without keeping them again: they are the device's or the server's already. */
 function quietly(run: () => void): void {
   loading = true;
   try {
@@ -1940,52 +2863,113 @@ function quietly(run: () => void): void {
   }
 }
 
-async function loadStrokes(): Promise<void> {
-  try {
-    const res = await fetch(API_STROKES + "?page=" + encodeURIComponent(page), { cache: "no-store" });
-    if (!res.ok) throw new Error("status " + res.status);
-    const { strokes } = parseStrokeList(await res.json());
-    quietly(() => board.apply({ kind: "add", strokes: strokes.filter((s) => !board.strokes.has(s.meta.id)).map((stroke) => ({ stroke })) }));
-    for (const s of strokes) known.add(s.meta.id);
-    // Hides still waiting in the queue apply over what the server sent.
-    for (const op of outbox.pending) if (op.kind === "hide") quietly(() => board.apply(board.removal(op.ids)));
-    serverDown = false;
-  } catch {
-    serverDown = true;
-    setTimeout(() => void loadStrokes(), 5000);
-  }
-  redraw();
-  await flush();
+function addQuietly(strokes: readonly Stroke[]): void {
+  const fresh = strokes.filter((s) => !board.strokes.has(s.meta.id));
+  if (fresh.length > 0) quietly(() => board.apply({ kind: "add", strokes: fresh.map((stroke) => ({ stroke })) }));
 }
+
+/** Opens the device's store and paints what it holds, with no network at all. */
+async function openDevice(): Promise<void> {
+  deviceStore = (await openIdbStore()) ?? new MemoryDeviceStore();
+  const d = new DeviceInk({
+    page,
+    store: deviceStore,
+    transport: httpTransport(fetchForSync),
+    clock,
+    random: Math.random,
+    events: {
+      change: showSync,
+      acked: () => {
+        if (pullFailed) void pullInk();
+      },
+      conflict: (_page, ids) => {
+        if (conflictSaid) return;
+        conflictSaid = true;
+        say(ids.length + (ids.length === 1 ? " stroke differs" : " strokes differ") + " from the server's copy. Yours stay on " + deviceWord + ".");
+      },
+      notStored: (_page, ids) => {
+        // The server keeps no ink: from now on it lives only on this screen. Said once.
+        if (!inkMemoryOnly) announce("This server does not store ink. Your strokes stay on this screen until you leave the page.");
+        inkMemoryOnly = true;
+        void device?.forget(ids);
+        showSync();
+      },
+      refused: (entries) => {
+        for (const e of entries) if (e.op.op === "canvas" && e.op.key.startsWith("region:")) unsaved.delete(e.op.key.slice("region:".length));
+        showRefused();
+      },
+      canvasDone: (entry, body) => {
+        if (entry.page !== page || entry.op.op !== "canvas") return;
+        const key = entry.op.key;
+        if (key.startsWith("region:") && entry.op.method === "PUT") unsaved.delete(key.slice("region:".length));
+        if (entry.op.method === "DELETE") return;
+        const got = parseRegionReply(safeJson(body));
+        if (got) takeRegionReply(got);
+      },
+    },
+  });
+  const opened = await d.open();
+  device = d;
+  addQuietly(opened.visible);
+  // Strokes written while the store opened are handed over now.
+  keeper.attach(d);
+  // An older page kept unsent changes in localStorage: they move to the device store, once.
+  const legacy = localGet(queueKey);
+  if (legacy !== null) {
+    const saved = parseSavedOutbox(legacy);
+    const adds = saved.pending.flatMap((op) => (op.kind === "add" ? parseStrokeList({ strokes: [op.stroke] }).strokes : []));
+    addQuietly(adds.filter((s) => !d.has(s.meta.id)));
+    await d.adopt(saved.pending);
+    localSet(queueKey, saved.refused.length > 0 ? saveOutboxText({ pending: [], refused: saved.refused }) : null);
+  }
+  showSync();
+  showRefused();
+  scheduleIdle();
+}
+
+/** Asks the server only for what is new, and merges it by id. */
+async function pullInk(): Promise<void> {
+  const d = device;
+  if (!d) return;
+  const r = await d.pull();
+  pullFailed = r === null;
+  if (!r) return showSync();
+  addQuietly([...r.add, ...r.show]);
+  const gone = r.hide.filter((id) => board.strokes.has(id));
+  if (gone.length > 0) quietly(() => board.apply(board.removal(gone)));
+  showSync();
+}
+
+addEventListener("online", () => {
+  device?.sender.wake();
+  void pullInk();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") return leavePage();
+  device?.sender.wake();
+  void pullInk();
+});
+// Leaving the page starts at once what idle time had not done, and sends the unsent with keepalive.
+addEventListener("pagehide", leavePage);
 
 // ---- start ---------------------------------------------------------------------------------------------
 
-function initialView(state: { view?: { x: number; y: number; zoom: number } } | undefined): void {
+/** The view to open at: the place in the link, else the one this device kept, else the server's. */
+function initialView(state: { view?: { x: number; y: number; zoom: number } } | undefined, kept: { x: number; y: number; zoom: number } | null): void {
   const at = parseAt(params.get("at"));
   const regionId = params.get("region");
   const r = regionId ? regions.get(regionId) : undefined;
   if (r) setView(regionView(r));
   else if (at) setView(centreOn(at, at.zoom ?? 1, size()));
+  else if (kept) setView({ x: kept.x, y: kept.y, scale: kept.zoom });
   else if (state?.view) setView({ x: state.view.x, y: state.view.y, scale: state.view.zoom });
   if (r) handles.get(r.id)?.focus();
 }
 
 async function start(): Promise<void> {
-  // Unsent strokes from an earlier visit show at once; the server's strokes join them.
-  quietly(() => {
-    for (const op of outbox.pending) {
-      if (op.kind !== "add") continue;
-      try {
-        const stroke = parseStrokeList({ strokes: [op.stroke] }).strokes[0];
-        if (stroke && !board.strokes.has(stroke.meta.id)) board.apply({ kind: "add", strokes: [{ stroke }] });
-        if (stroke) known.add(stroke.meta.id);
-      } catch {
-        // parseSavedOutbox moved anything unreadable to the refused list already.
-      }
-    }
-  });
-  showRefused();
-  const [settingsAnswer, canvasAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(canvasPath(page)), loadStrokes(), loadPages()]);
+  // The device's ink paints first, with no network; the server is asked only after.
+  await openDevice();
+  const [settingsAnswer, canvasAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(canvasPath(page)), pullInk(), loadPages()]);
   if (ok(settingsAnswer)) {
     settingsOnServer = true;
     settings = parseSettings(settingsAnswer.body);
@@ -2000,15 +2984,18 @@ async function start(): Promise<void> {
   for (const p of state?.portals ?? []) portals.set(p.id, p);
   const note = must<HTMLElement>("#canvas-note");
   note.hidden = support === "canvas";
-  note.textContent = support === "strokes-only" ? "This server keeps strokes only: sections, portals and converting wait for a newer server." : support === "unreachable" ? "Sections and portals cannot be reached right now." : "";
-  for (const b of toolButtons) if (b.dataset.tool === "section" || b.dataset.tool === "portal") b.setAttribute("aria-disabled", String(support !== "canvas"));
+  note.textContent = support === "strokes-only" ? "This server keeps strokes only: sections, portals and converting wait for a newer server." : support === "unreachable" ? "The server cannot be reached: sections made now wait on this device; portals and converting wait for the server." : "";
+  for (const b of toolButtons) if (b.dataset.tool === "section" || b.dataset.tool === "text") b.setAttribute("aria-disabled", String(!canKeepSections()));
+  for (const b of toolButtons) if (b.dataset.tool === "portal") b.setAttribute("aria-disabled", String(support !== "canvas"));
   must<HTMLButtonElement>("#convert-view").setAttribute("aria-disabled", String(support !== "canvas"));
   renderOverlay();
-  initialView(state);
+  initialView(state, (await device?.loadView()) ?? null);
   if ([...regions.values()].some((r) => r.state === "converting")) startPolling();
 }
 
 canvasEl.dataset.view = "0.00,0.00,1.0000";
+measureCanvas();
+applyMeasures();
 applyHouse();
 dark.addEventListener("change", applyHouse);
 paintSettings();

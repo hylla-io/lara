@@ -47,6 +47,19 @@ test("API answers get the security headers; a stored picture keeps its own stric
   expect(picture.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
 });
 
+test("a static file answers one byte range with 206 and keeps the security headers, as iOS's player needs for audio", async () => {
+  const bytes = new Uint8Array(844);
+  const ask = (range?: string, method = "GET") => entry.staticFileResponse(new Request("http://x/silence.wav", { method, headers: range === undefined ? {} : { range } }), bytes, "audio/wav", "no-store");
+  const part = ask("bytes=0-1");
+  expect([part.status, part.headers.get("content-range"), part.headers.get("content-length"), part.headers.get("accept-ranges")]).toEqual([206, "bytes 0-1/844", "2", "bytes"]);
+  expect([part.headers.get("content-type"), part.headers.get("x-content-type-options"), part.headers.get("cache-control")]).toEqual(["audio/wav", "nosniff", "no-store"]);
+  expect((part.headers.get("content-security-policy") ?? "").length).toBeGreaterThan(0);
+  expect((await part.arrayBuffer()).byteLength).toBe(2);
+  expect(ask("bytes=900-").status).toBe(416);
+  const head = ask(undefined, "HEAD");
+  expect([head.status, head.headers.get("content-length"), (await head.arrayBuffer()).byteLength]).toEqual([200, "844", 0]);
+});
+
 test("--embed and its cap flags reach the server's options", () => {
   const command = entry.parseCommand(["--embed", "openai:text-embedding-3-small", "--embed-max-usd-per-day", "0.5"]);
   if (command.kind !== "serve") throw new Error("not the plain server");

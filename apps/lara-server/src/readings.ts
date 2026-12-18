@@ -135,6 +135,12 @@ export interface ReadingStore {
   add(options: { page: string; strokeIds: readonly string[]; box: PageBox; reading: Reading }): Promise<ReadingRecord>;
   /** Stores a correction; resolves the reading before it and after it, or null when no reading has the id. */
   correct(options: { id: string; blocks: readonly Block[]; reason: CorrectionReason }): Promise<{ before: ReadingRecord; after: ReadingRecord } | null>;
+  /**
+   * Stores a correction of a canvas region's result, aimed at the region's id: the region is the
+   * reading there (its result came from the reader), so no reading.add comes first, and the
+   * readings of the page (foldReadings) do not show it.
+   */
+  correctRegion(options: { page: string; region: string; blocks: readonly Block[]; reason: CorrectionReason }): Promise<void>;
 }
 
 export function createReadingStore(options: { log: ChangeLog; now: () => number; newId: () => string }): ReadingStore {
@@ -173,6 +179,11 @@ export function createReadingStore(options: { log: ChangeLog; now: () => number;
       const after = await get(id);
       if (!after) throw new Error("the reading just corrected is not in the log");
       return { before, after };
+    },
+    async correctRegion({ page, region, blocks, reason }) {
+      if (!isPageId(page)) throw new ReadingInputError("page must be 1 to 64 of a-z, 0-9 and -, starting with a letter or digit");
+      if (!isShortId(region)) throw new ReadingInputError("region must be an id of 1 to 128 characters");
+      await write({ kind: "correction", page, id: region, blocks: [...blocks], reason });
     },
   };
 }

@@ -93,7 +93,7 @@ export { NarrationMismatchError, withNarration } from "./voiced.ts";
 export type { NarratedClipInput, NarrationResult, WithNarrationOptions } from "./voiced.ts";
 export { createPlayer, quantizeSeconds } from "./player.ts";
 export type { Player, PlayerOptions, PlayerView, SeekOptions, VoiceKind } from "./player.ts";
-export { keyAction, mountPlayer } from "./mount.ts";
+export { keyAction, mountPlayer, NO_NARRATION_NOTE } from "./mount.ts";
 export type { ColorSchemeChoice, FocusKind, FrameScheduler, KeyAction, MountedPlayer, MountOptions } from "./mount.ts";
 export { MIN_TARGET_PX, playerStyles } from "./styles.ts";
 export { cameraMapper, frame, lerpCamera, screenZoom, zoomPoint, zoomShape } from "./camera.ts";

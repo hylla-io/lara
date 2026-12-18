@@ -1,5 +1,5 @@
 /** The tree's JSON form: versioned, validated on the way in. */
-import { ALIGN_ENVS, FONTS, MATRIX_ENVS } from "./symbols.ts";
+import { ACCENTS, ALIGN_ENVS, BINOMS, FONTS, FRACS, MATRIX_ENVS, STACKS } from "./symbols.ts";
 import type { DoubtMark, MathNode, RowNode } from "./tree.ts";
 
 export const KVOT_FORMAT = "kvot-math" as const;
@@ -57,6 +57,10 @@ function str(o: Obj, key: string, path: string): string {
   return v;
 }
 
+function isTrue(o: Obj, key: string, path: string): void {
+  if (o[key] !== true) throw new Invalid("expected true", path + "." + key);
+}
+
 function optNode(o: Obj, key: string, path: string): void {
   if (key in o) checkNode(o[key], path + "." + key);
 }
@@ -101,11 +105,16 @@ function checkNode(v: unknown, path: string): asserts v is MathNode {
       return;
     }
     case "number": str(v, "value", path); return;
-    case "ident": case "symbol": case "func": str(v, "name", path); return;
+    case "ident": case "symbol": str(v, "name", path); return;
+    case "func":
+      str(v, "name", path);
+      if ("custom" in v) isTrue(v, "custom", path);
+      if ("limits" in v) isTrue(v, "limits", path);
+      return;
     case "op":
       str(v, "op", path);
       oneOf(v, "cls", new Set(["bin", "rel", "punct", "postfix"]), path);
-      if ("role" in v) oneOf(v, "role", new Set(["set", "given", "divides"]), path);
+      if ("role" in v) oneOf(v, "role", new Set(["set", "given", "divides", "at"]), path);
       return;
     case "group": checkRow(v["body"], path + ".body"); return;
     case "scripts":
@@ -117,7 +126,7 @@ function checkNode(v: unknown, path: string): asserts v is MathNode {
       }
       return;
     case "frac":
-      oneOf(v, "style", new Set(["frac", "tfrac", "dfrac"]), path);
+      oneOf(v, "style", FRACS, path);
       checkNode(v["num"], path + ".num");
       checkNode(v["den"], path + ".den");
       return;
@@ -130,13 +139,43 @@ function checkNode(v: unknown, path: string): asserts v is MathNode {
       if ("explicit" in v) oneOf(v, "explicit", new Set(["left", "right", "both"]), path);
       checkRow(v["body"], path + ".body");
       return;
-    case "text": str(v, "text", path); return;
-    case "matrix":
+    case "text": str(v, "text", path); if ("command" in v) str(v, "command", path); return;
+    case "matrix": {
       oneOf(v, "env", MATRIX_ENVS, path);
       if ("columns" in v) str(v, "columns", path);
       checkGrid(v["rows"], path + ".rows");
+      const h = v["hlines"];
+      if (h !== undefined && !(Array.isArray(h) && h.every((k) => Number.isInteger(k) && k >= 0))) {
+        throw new Invalid("hlines must be row indices", path + ".hlines");
+      }
       return;
-    case "align": oneOf(v, "env", ALIGN_ENVS, path); checkGrid(v["rows"], path + ".rows"); return;
+    }
+    case "align":
+      oneOf(v, "env", ALIGN_ENVS, path);
+      if ("columns" in v) str(v, "columns", path);
+      checkGrid(v["rows"], path + ".rows");
+      return;
+    case "accent":
+      if (!(str(v, "name", path) in ACCENTS)) throw new Invalid("unknown accent", path + ".name");
+      checkNode(v["body"], path + ".body");
+      return;
+    case "stack":
+      if (!(str(v, "command", path) in STACKS)) throw new Invalid("unknown stack command", path + ".command");
+      checkNode(v["base"], path + ".base");
+      optNode(v, "over", path);
+      optNode(v, "under", path);
+      return;
+    case "binom":
+      oneOf(v, "style", BINOMS, path);
+      checkNode(v["top"], path + ".top");
+      checkNode(v["bottom"], path + ".bottom");
+      return;
+    case "color":
+      oneOf(v, "command", new Set(["color", "textcolor"]), path);
+      str(v, "color", path);
+      checkRow(v["body"], path + ".body");
+      return;
+    case "tag": str(v, "text", path); if ("starred" in v) isTrue(v, "starred", path); return;
     case "space": str(v, "command", path); return;
     case "styled": oneOf(v, "font", FONTS, path); checkNode(v["body"], path + ".body"); return;
     case "error":

@@ -288,19 +288,28 @@ export function createCanvasStore(options: { log: ChangeLog; now: () => number; 
       throw new CanvasInputError("this is larger than one change may be (256 KB); keep less in it");
     }
   };
-  const fold = async (page: string): Promise<FoldedCanvas> => foldCanvas(await log.entriesOfPage(page), page);
+  // Only the page's canvas entries are read: a page of many strokes costs no more to fold.
+  const fold = async (page: string): Promise<FoldedCanvas> => foldCanvas(await log.select((row) => row.page === page && CANVAS_KINDS.has(row.kind)), page);
 
-  // The settings and the blob keys are read from the whole log; kept until the log grows.
+  // The settings are read again only when a settings entry came: every stroke moves the head,
+  // and a stroke write asks for them. The blob keys are kept until the log grows.
   let settingsAt = -1;
   let settingsCache: Settings = DEFAULT_SETTINGS;
   let blobsAt = -1;
   let blobsCache = new Set<string>();
 
   const settings = async (): Promise<Settings> => {
-    const head = log.head();
-    if (head !== settingsAt) {
+    const rows = log.rows();
+    let last = 0;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (rows[i]!.kind === KIND_SETTINGS_SET) {
+        last = rows[i]!.at;
+        break;
+      }
+    }
+    if (last !== settingsAt) {
       settingsCache = foldSettings(await log.select((row) => row.kind === KIND_SETTINGS_SET));
-      settingsAt = head;
+      settingsAt = last;
     }
     return settingsCache;
   };

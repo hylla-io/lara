@@ -153,6 +153,7 @@ export {
   MAX_LASSO_POINTS,
   MAX_REGION_ERROR,
   MAX_RESULT_TEXT,
+  MAX_STEPS,
   MAX_ZOOM,
   MIN_ZOOM,
   PORTAL_BY,
@@ -180,4 +181,6 @@ export {
   SETTINGS_TARGET,
   type Settings,
   type SettingsPatch,
+  stepLines,
+  type StepVerdict,
 } from "./canvas.ts";

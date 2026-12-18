@@ -7,8 +7,8 @@ function rec(kind: PointerRecord["kind"], pointerType: string, pointerId: number
   return { kind, pointerType, pointerId, timeStamp, x, y: 0, pressure: 0.5, ...extra };
 }
 
-function run(records: readonly PointerRecord[], palm = {}): CaptureEvent[] {
-  const core = createCaptureCore({ style, seed: 1, palm });
+function run(records: readonly PointerRecord[], palm = {}, cancel?: "keep" | "discard"): CaptureEvent[] {
+  const core = createCaptureCore({ style: () => ({ ...style(), ...(cancel ? { cancel } : {}) }), seed: 1, palm });
   return records.flatMap((r) => core.handle(r));
 }
 
@@ -49,7 +49,7 @@ describe("capture core", () => {
     if (point.type === "point") expect(point.added.map((s) => [s.x, s.t, s.pressure])).toEqual([[1, 4, 0.4], [2, 8, 0.6], [3, 12, 0.7]]);
   });
 
-  const palmCases: { name: string; records: PointerRecord[]; palm?: object; want: string[] }[] = [
+  const palmCases: { name: string; records: PointerRecord[]; palm?: object; cancel?: "discard"; want: string[] }[] = [
     { name: "a finger draws when no pen was seen", records: [rec("down", "touch", 5, 0), rec("up", "touch", 5, 10)], want: ["start:5", "end:5"] },
     { name: "a finger is ignored soon after a pen hover", records: [rec("move", "pen", 1, 0), rec("down", "touch", 5, 500), rec("up", "touch", 5, 600)], want: [] },
     { name: "a finger draws again after the grace time", records: [rec("move", "pen", 1, 0), rec("down", "touch", 5, 2000)], want: ["start:5"] },
@@ -59,11 +59,11 @@ describe("capture core", () => {
     { name: "touch can be switched off", records: [rec("down", "touch", 5, 0)], palm: { touch: "ignore" }, want: [] },
     { name: "only the main mouse button draws", records: [rec("down", "mouse", 2, 0, 0, { button: 2 }), rec("down", "mouse", 3, 1, 0, { button: 0 })], want: ["start:3"] },
     { name: "an unknown pointer type is ignored", records: [rec("down", "gaze", 9, 0)], want: [] },
-    { name: "pointercancel cancels", records: [rec("down", "pen", 1, 0), rec("cancel", "pen", 1, 5)], want: ["start:1", "cancel:1:pointer-cancel"] },
+    { name: "pointercancel cancels", records: [rec("down", "pen", 1, 0), rec("cancel", "pen", 1, 5)], cancel: "discard", want: ["start:1", "cancel:1:pointer-cancel"] },
   ];
   for (const c of palmCases) {
     test(c.name, () => {
-      expect(summary(run(c.records, c.palm))).toEqual(c.want);
+      expect(summary(run(c.records, c.palm, c.cancel))).toEqual(c.want);
     });
   }
 
@@ -93,5 +93,81 @@ describe("capture core", () => {
     expect(core.activeCount).toBe(1);
     expect(summary(core.cancelAll("detached"))).toEqual(["cancel:1:detached"]);
     expect(core.activeCount).toBe(0);
+  });
+});
+
+describe("one open pen stroke: a missed lift never leaves ink open", () => {
+  const keptSummary = (events: readonly CaptureEvent[]) =>
+    events.map((e) => `${e.type}:${e.pointerId}${e.type === "end" ? ":" + e.ended + (e.reason ? ":" + e.reason : "") : e.type === "cancel" ? ":" + e.reason : ""}`);
+
+  test("a pen down with another pointer id ends the open pen stroke, its ink kept as written", () => {
+    const core = createCaptureCore({ style, seed: 1 });
+    const events = [rec("down", "pen", 1, 0), rec("move", "pen", 1, 8, 5), rec("down", "pen", 2, 40, 50)].flatMap((r) => core.handle(r));
+    expect(keptSummary(events)).toEqual(["start:1", "point:1", "end:1:cancel:orphaned", "start:2"]);
+    const end = events[2]!;
+    expect(end.stroke.samples.map((s) => s.x)).toEqual([0, 5]);
+    expect(core.activeCount).toBe(1);
+    const c = core.counters();
+    expect([c.orphaned, c.cancelledKept, c.lastCancelReason]).toEqual([1, 1, "orphaned"]);
+  });
+
+  test("a pen hovering again with its stroke open ends that stroke and keeps it", () => {
+    const core = createCaptureCore({ style, seed: 1 });
+    const events = [rec("down", "pen", 1, 0, 0, { buttons: 1 }), rec("move", "pen", 1, 8, 5, { buttons: 1 }), rec("move", "pen", 1, 30, 9, { buttons: 0, pressure: 0 })].flatMap((r) => core.handle(r));
+    expect(keptSummary(events)).toEqual(["start:1", "point:1", "end:1:cancel:orphaned"]);
+    expect(events[2]!.stroke.samples.map((s) => s.x)).toEqual([0, 5]);
+    expect(core.activeCount).toBe(0);
+  });
+
+  test("orphan(): a lost pointer capture ends the stroke through the end path, ink kept", () => {
+    const core = createCaptureCore({ style, seed: 1 });
+    core.handle(rec("down", "pen", 1, 0));
+    core.handle(rec("move", "pen", 1, 8, 5));
+    expect(keptSummary(core.orphan(1))).toEqual(["end:1:cancel:orphaned"]);
+    expect(core.orphan(1)).toEqual([]);
+    expect(core.counters().orphaned).toBe(1);
+  });
+
+  test("a lasso orphaned is still dropped, as its style says", () => {
+    const core = createCaptureCore({ style: () => ({ ...style(), cancel: "discard" as const }), seed: 1 });
+    const events = [rec("down", "pen", 1, 0), rec("down", "pen", 2, 10)].flatMap((r) => core.handle(r));
+    expect(keptSummary(events)).toEqual(["start:1", "cancel:1:orphaned", "start:2"]);
+  });
+
+  const staleCases: { name: string; records: PointerRecord[]; staleMs?: number; want: string[] }[] = [
+    {
+      name: "an open stroke silent for the bound is ended and kept when another event comes",
+      records: [rec("down", "mouse", 3, 0), rec("move", "mouse", 3, 10, 4), rec("move", "pen", 1, 3010, 0, { buttons: 0 })],
+      want: ["start:3", "point:3", "end:3:cancel:stale"],
+    },
+    {
+      name: "just under the bound it stays open",
+      records: [rec("down", "mouse", 3, 0), rec("move", "mouse", 3, 10, 4), rec("move", "pen", 1, 3009, 0, { buttons: 0 })],
+      want: ["start:3", "point:3"],
+    },
+    {
+      name: "the bound is the caller's",
+      records: [rec("down", "mouse", 3, 0), rec("move", "touch", 7, 500)],
+      staleMs: 400,
+      want: ["start:3", "end:3:cancel:stale"],
+    },
+    {
+      name: "a stroke's own late event is no reason to end it",
+      records: [rec("down", "mouse", 3, 0), rec("move", "mouse", 3, 5000, 4)],
+      want: ["start:3", "point:3"],
+    },
+  ];
+  for (const c of staleCases) {
+    test(c.name, () => {
+      const core = createCaptureCore({ style, seed: 1, ...(c.staleMs !== undefined ? { staleMs: c.staleMs } : {}) });
+      expect(keptSummary(c.records.flatMap((r) => core.handle(r)))).toEqual(c.want);
+    });
+  }
+
+  test("the stale count is kept", () => {
+    const core = createCaptureCore({ style, seed: 1 });
+    [rec("down", "mouse", 3, 0), rec("move", "mouse", 3, 10, 4), rec("move", "pen", 1, 4000, 0, { buttons: 0 })].forEach((r) => core.handle(r));
+    const c = core.counters();
+    expect([c.stale, c.cancelledKept, c.lastCancelReason]).toEqual([1, 1, "stale"]);
   });
 });

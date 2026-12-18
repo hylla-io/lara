@@ -50,6 +50,8 @@ export {
   devicePressure,
   linearDevicePressure,
   sampleAltitude,
+  type SampleWidth,
+  sampleWidthFor,
   strokeWidths,
   type StrokeWidths,
   type StrokeWidthsOptions,
@@ -58,4 +60,5 @@ export {
 } from "./width.ts";
 export { centerlinePath, type OutlineInput, outlinePath, outlinePolygon, polygonToPath } from "./outline.ts";
 export { strokePath, type StrokePath, type StrokePathOptions } from "./render.ts";
+export { createLiveOutline, type LiveDisc, type LiveOutline, type LiveOutlineStyle, type LivePiece, livePiecePath } from "./live.ts";
 export * from "./shape/index.ts";

@@ -11,11 +11,15 @@ import { API_HAND, API_HAND_ADVISE, type HandApi, isHandPath, MAX_HAND_BODY } fr
 import { isNotebookPath, type Notebook } from "./notebook.ts";
 import { isSectionsPath, sectionMethods, type SectionsApi } from "./sections-api.ts";
 import { originAllowed } from "./rules.ts";
-import { StoreInputError, type StrokeStore } from "./store.ts";
+import { MAX_OPS, StoreInputError, type StrokeStore } from "./store.ts";
 import { API_GRAPH, isStudyPath, type StudyApi } from "./study-api.ts";
 
 /** A stroke of 100,000 samples is about 3 MB as JSON; a picture to read is at most about 6 MB. */
 export const MAX_BODY = 8 * 1024 * 1024;
+/** The page's batch of stroke ops, sent in the background while the person writes on. */
+export const API_OPS = "/api/ops";
+/** A batch of ops is at most 200 ops and 4 MiB: small enough to answer at once. */
+export const MAX_OPS_BODY = 4 * 1024 * 1024;
 
 export interface ApiDeps {
   readonly store: StrokeStore;
@@ -35,7 +39,7 @@ export interface ApiDeps {
 const isStrokePath = (path: string): boolean => path === API_STROKES || path.startsWith(API_STROKES + "/");
 
 export function isApiPath(path: string): boolean {
-  return isStrokePath(path) || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || isSectionsPath(path) || isCanvasPath(path) || path === API_EXPORT;
+  return isStrokePath(path) || path === API_OPS || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || isSectionsPath(path) || isCanvasPath(path) || path === API_EXPORT;
 }
 
 const json = (status: number, value: unknown): Response =>
@@ -45,6 +49,7 @@ const refuse = (status: number, error: string, message: string): Response => jso
 /** The largest body a write to this path may have: a hand with its progress is larger than the rest. */
 export function bodyLimit(path: string): number {
   if (isConvertPath(path)) return MAX_CONVERT_BODY;
+  if (path === API_OPS) return MAX_OPS_BODY;
   return path === API_HAND || path === API_HAND_ADVISE ? MAX_HAND_BODY : MAX_BODY;
 }
 
@@ -56,6 +61,7 @@ const tooLarge = (limit: number): Response => refuse(413, "too-large", "the requ
 /** The methods a path takes. */
 function methodsOf(path: string): readonly string[] {
   if (path === API_EXPORT) return ["GET"];
+  if (path === API_OPS) return ["POST"];
   if (isSectionsPath(path)) return sectionMethods(path);
   if (isCanvasPath(path)) return canvasMethods(path);
   if (path === API_GRAPH || path === API_HAND) return ["GET", "PUT"];
@@ -71,9 +77,11 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
     if (!methods.includes(request.method)) return refuse(405, "method", methods.join(" or ") + " only");
     if (request.method === "GET") {
       if (path === API_STROKES) {
-        const { strokes, skipped } = await deps.store.list(page);
+        // Read from the index, and only the stroke entries the answer holds: a page that comes
+        // back asks with since and gets only what is new.
+        const { strokes, hidden, cursor, skipped } = await deps.store.changes(page, query.get("since"));
         if (skipped > 0) deps.log("lara-server: page " + page + ": " + skipped + " unreadable entries skipped");
-        return json(200, { page, strokes });
+        return json(200, { page, strokes, hidden, cursor });
       }
       if (path === API_EXPORT) {
         if (deps.exporter === null) return refuse(403, "export-off", "the export is turned off on this server (--no-export)");
@@ -97,6 +105,24 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
     throw e;
   }
 
+  /** POST /api/ops: check, append once, answer; nothing else is read or called. */
+  async function ops(raw: string): Promise<Response> {
+    let body: unknown;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return refuse(400, "bad-request", "the body is not JSON");
+    }
+    if (typeof body !== "object" || body === null || Array.isArray(body)) return refuse(400, "bad-request", "send { page, ops }");
+    const { page: opsPage, ops: list } = body as Record<string, unknown>;
+    if (typeof opsPage !== "string") return refuse(400, "bad-request", "page must be a page id");
+    if (!Array.isArray(list)) return refuse(400, "bad-request", "ops must be a list");
+    if (list.length > MAX_OPS) return refuse(413, "too-large", "a batch is at most " + MAX_OPS + " ops; send the rest in the next");
+    const adds = list.some((op) => typeof op === "object" && op !== null && (op as { op?: unknown }).op === "add");
+    const inkStored = !adds || deps.canvas === undefined || (await deps.canvas.inkStored());
+    return json(200, { results: await deps.store.applyOps(opsPage, list, { inkStored }) });
+  }
+
   async function answerWrite(): Promise<Response> {
     if (!originAllowed({ origin: request.headers.get("origin"), host, secure })) return refuse(403, "origin", "this Origin may not write");
     // A DELETE has no body; as a method a cross-site browser must ask about first, it needs no JSON type.
@@ -116,6 +142,7 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
       if (deps.canvas !== undefined && !(await deps.canvas.inkStored())) return refuse(409, "ink-not-stored", "the settings say ink is never stored on the server");
       return json(200, await deps.store.add(page, body));
     }
+    if (path === API_OPS) return await ops(body);
     if (path === API_HIDE) return json(200, { hidden: await deps.store.hide(page, body) });
     if (path === API_SHOW) return json(200, { shown: await deps.store.show(page, body) });
     return (

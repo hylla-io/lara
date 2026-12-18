@@ -10,8 +10,8 @@
 import { join } from "node:path";
 import { decodeStroke, strokeFromJson, type StrokeJson, strokeToJson } from "linje";
 import { isPageId, parseIds } from "lara-sida";
-import { changeOf, cursorAt, type Entry, type Json, type LoggedEntry, sha256Hex } from "lara-delat";
-import type { ChangeLog, LogFiles } from "./changelog.ts";
+import { changeOf, cursorAt, cursorPosition, type Entry, isRecord, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, payloadBytes, sha256Hex } from "lara-delat";
+import type { ChangeLog, IndexRow, LogFiles } from "./changelog.ts";
 
 /** The device id of the Mac's own page in the change log. */
 export const MAC_PAGE_DEVICE = "mac-page";
@@ -28,12 +28,87 @@ export interface PageStrokes {
   readonly skipped: number;
 }
 
+/** The most ops one POST /api/ops may carry. */
+export const MAX_OPS = 200;
+
+/** One op's answer, in the order the ops came. */
+export type OpResult = { readonly id: string; readonly ok: true; readonly already?: true } | { readonly id: string; readonly ok: false; readonly error: string; readonly message: string };
+
+/** What a page asks for to catch up: the strokes and hides since its cursor, and the cursor to ask from next. */
+export interface StrokeChanges {
+  /** Visible strokes added or shown after the cursor (all visible strokes without one), oldest first. */
+  readonly strokes: readonly StrokeJson[];
+  /** Ids hidden after the cursor and hidden still (all hidden ids without one). */
+  readonly hidden: readonly string[];
+  readonly cursor: string;
+  readonly skipped: number;
+}
+
 export interface StrokeStore {
   /** Stores a stroke given as linje's JSON text. A stroke id already on the page is not stored again. */
   add(page: string, body: string): Promise<{ stored: boolean; id: string }>;
   hide(page: string, body: string): Promise<number>;
   show(page: string, body: string): Promise<number>;
   list(page: string): Promise<PageStrokes>;
+  /**
+   * Applies a batch of ops in one append: each add, hide or show is answered on its own, and one
+   * bad op never fails the rest. inkStored false refuses the adds ("never-store").
+   */
+  applyOps(page: string, ops: readonly unknown[], options: { inkStored: boolean }): Promise<OpResult[]>;
+  /** The page's strokes since a cursor this store gave (null: from the start). */
+  changes(page: string, since: string | null): Promise<StrokeChanges>;
+}
+
+const STROKE_KINDS: ReadonlySet<string> = new Set(["stroke.add", "stroke.hide", "stroke.show"]);
+const isShortId = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= 128;
+const refused = (id: string, error: string, message: string): OpResult => ({ id, ok: false, error, message });
+/** One form for comparing two strokes, whatever version or key order they came in. */
+const strokeText = (stroke: StrokeJson): string => JSON.stringify(stroke);
+
+/** A stroke op checked, or the answer that refuses it. */
+type Planned = { readonly at: number; readonly kind: "stroke.add"; readonly stroke: StrokeJson; readonly text: string } | { readonly at: number; readonly kind: "stroke.hide" | "stroke.show"; readonly id: string };
+
+function plan(op: unknown, at: number, page: string, inkStored: boolean): Planned | OpResult {
+  if (!isRecord(op)) return refused("", "bad-request", "an op must be an object");
+  if (op.op === "add") {
+    const outline = isRecord(op.stroke) && isShortId(op.stroke.id) ? op.stroke.id : "";
+    if (!inkStored) return refused(outline, "ink-not-stored", "the settings say ink is never stored on the server");
+    let stroke: StrokeJson;
+    try {
+      stroke = strokeToJson(strokeFromJson(op.stroke));
+    } catch (e) {
+      return refused(outline, "bad-request", (e as Error).message);
+    }
+    // The log reads back no entry larger than one change may be.
+    if (payloadBytes({ v: 1, page, stroke: stroke as unknown as Json, meta: { seen: cursorAt(Number.MAX_SAFE_INTEGER) } }) > MAX_PAYLOAD_BYTES) {
+      return refused(stroke.id, "too-large", "this stroke is larger than one change may be (256 KB); split it");
+    }
+    return { at, kind: "stroke.add", stroke, text: strokeText(stroke) };
+  }
+  if (op.op === "hide" || op.op === "show") {
+    if (!isShortId(op.id)) return refused("", "bad-request", "id must be 1 to 128 characters");
+    return { at, kind: op.op === "hide" ? "stroke.hide" : "stroke.show", id: op.id };
+  }
+  return refused(isShortId(op.id) ? op.id : "", "bad-request", 'op must be "add", "hide" or "show"');
+}
+
+/** Each stroke's first add and last hide or show, from the index alone. */
+function strokeRows(rows: readonly IndexRow[], page: string): { firstAdd: Map<string, IndexRow>; lastToggle: Map<string, IndexRow> } {
+  const firstAdd = new Map<string, IndexRow>();
+  const lastToggle = new Map<string, IndexRow>();
+  const prefix = "stroke:" + page + "/";
+  for (const row of rows) {
+    if (row.page !== page || !STROKE_KINDS.has(row.kind)) continue;
+    // Only rows with stroke kinds reach here, so their targets name strokes.
+    for (const t of row.targets) {
+      if (!t.startsWith(prefix)) continue;
+      const id = t.slice(prefix.length);
+      if (row.kind === "stroke.add") {
+        if (!firstAdd.has(id)) firstAdd.set(id, row);
+      } else lastToggle.set(id, row);
+    }
+  }
+  return { firstAdd, lastToggle };
 }
 
 /** Folds a page's entries into its visible strokes. A repeated add keeps the first. */
@@ -109,6 +184,116 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
     async list(page) {
       checkPage(page);
       return foldEntries(await log.entriesOfPage(page), page);
+    },
+    async applyOps(page, ops, { inkStored }) {
+      checkPage(page);
+      const results: (OpResult | null)[] = ops.map(() => null);
+      const planned: Planned[] = [];
+      ops.forEach((op, i) => {
+        const p = plan(op, i, page, inkStored);
+        if ("ok" in p) results[i] = p;
+        else planned.push(p);
+      });
+      /** Adds of an id the page already holds: answered from the stored stroke once the write is done. */
+      const stored: { at: number; id: string; text: string }[] = [];
+      await log.appendLocal((turn) => {
+        const out: Entry[] = [];
+        const seen = cursorAt(turn.head);
+        const inBatch = new Map<string, string>();
+        let added: ReadonlySet<string> | null = null;
+        let toggle: { kind: string; ids: string[] } | null = null;
+        const flush = (): void => {
+          if (toggle !== null) out.push(entry(MAC_PAGE_DEVICE, turn.nextSeq(MAC_PAGE_DEVICE), toggle.kind, { v: 1, page, ids: toggle.ids, meta: { seen } }));
+          toggle = null;
+        };
+        for (const p of planned) {
+          if (p.kind !== "stroke.add") {
+            // Hides and shows in a row are one entry, in their order; the fold reads it the same.
+            if (toggle === null || toggle.kind !== p.kind) {
+              flush();
+              toggle = { kind: p.kind, ids: [] };
+            }
+            toggle.ids.push(p.id);
+            results[p.at] = { id: p.id, ok: true };
+            continue;
+          }
+          const id = p.stroke.id;
+          const twin = inBatch.get(id);
+          if (twin !== undefined) {
+            results[p.at] = twin === p.text ? { id, ok: true, already: true } : refused(id, "conflict", "this batch adds the stroke " + id + " twice with different content; the first stays");
+            continue;
+          }
+          const target = "stroke:" + page + "/" + id;
+          // A hide can come before its add (by sync), so only an add counts as holding the stroke.
+          if (turn.has(target) && (added ??= new Set(strokeRows(log.rows(), page).firstAdd.keys())).has(id)) {
+            stored.push({ at: p.at, id, text: p.text });
+            continue;
+          }
+          flush();
+          inBatch.set(id, p.text);
+          out.push(entry(MAC_PAGE_DEVICE, turn.nextSeq(MAC_PAGE_DEVICE), "stroke.add", { v: 1, page, stroke: p.stroke as unknown as Json, meta: { seen } }));
+          results[p.at] = { id, ok: true };
+        }
+        flush();
+        return out;
+      });
+      if (stored.length > 0) {
+        const wanted = new Set(stored.map((s) => "stroke:" + page + "/" + s.id));
+        const first = new Map<string, string>();
+        for (const { entry: e } of await log.select((row) => row.kind === "stroke.add" && row.page === page && row.targets.some((t) => wanted.has(t)))) {
+          try {
+            const change = changeOf(e);
+            if (change?.kind !== "stroke.add") continue;
+            const s = strokeToJson(strokeFromJson(change.stroke));
+            if (!first.has(s.id)) first.set(s.id, strokeText(s));
+          } catch {
+            // The fold skips an add that does not read, so the next one is the stored stroke.
+          }
+        }
+        for (const s of stored) {
+          const have = first.get(s.id);
+          results[s.at] =
+            have === undefined || have === s.text ? { id: s.id, ok: true, already: true } : refused(s.id, "conflict", "a different stroke " + s.id + " is already stored; the stored one stays");
+        }
+      }
+      return results as OpResult[];
+    },
+    async changes(page, since) {
+      checkPage(page);
+      let pos = 0;
+      if (since !== null) {
+        const p = cursorPosition(since);
+        if (p === null || p > log.head()) throw new StoreInputError("since must be a cursor this server gave; ask again without since");
+        pos = p;
+      }
+      // The index as it is now; the cursor answered is its end, so nothing after it is missed.
+      const rows = log.rows().slice();
+      const cursor = cursorAt(rows.at(-1)?.at ?? 0);
+      const { firstAdd, lastToggle } = strokeRows(rows, page);
+      const hidden: string[] = [];
+      for (const [id, row] of lastToggle) if (row.kind === "stroke.hide" && row.at > pos) hidden.push(id);
+      const send = new Set<string>();
+      for (const [id, add] of firstAdd) {
+        const t = lastToggle.get(id);
+        if (t?.kind === "stroke.hide") continue;
+        if (add.at > pos || (t !== undefined && t.at > pos)) send.add(id);
+      }
+      const prefix = "stroke:" + page + "/";
+      const entries = send.size === 0 ? [] : await log.select((row) => row.kind === "stroke.add" && row.page === page && row.targets.some((t) => t.startsWith(prefix) && send.has(t.slice(prefix.length))));
+      const byId = new Map<string, { at: number; stroke: StrokeJson }>();
+      let skipped = 0;
+      for (const { at, entry: e } of entries) {
+        try {
+          const change = changeOf(e);
+          if (change?.kind !== "stroke.add") continue;
+          const s = strokeToJson(strokeFromJson(change.stroke));
+          if (!byId.has(s.id)) byId.set(s.id, { at, stroke: s });
+        } catch {
+          skipped += 1;
+        }
+      }
+      const strokes = [...byId.values()].sort((a, b) => a.at - b.at).map((s) => s.stroke);
+      return { strokes, hidden, cursor, skipped };
     },
   };
 }

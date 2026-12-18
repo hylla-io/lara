@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bump, clamp, easeInOutCubic, eases, linear, seg } from "./time.ts";
+import { bump, clamp, cubicBezier, easeInOutCubic, eases, houseEase, linear, seg, steps } from "./time.ts";
 
 describe("clamp", () => {
   const cases: Array<[string, number, number, number, number]> = [
@@ -47,4 +47,26 @@ describe("seg", () => {
 test("bump rises, holds, falls", () => {
   const b = (p: number): number => bump(p, [0.2, 0.4], [0.6, 0.8], linear);
   expect([b(0.1), b(0.3), b(0.5), b(0.7), b(0.9)].map((v) => Math.round(v * 100) / 100)).toEqual([0, 0.5, 1, 0.5, 0]);
+});
+
+test("cubicBezier matches CSS: linear, the ends, and the house curve's quick start", () => {
+  const lin = cubicBezier(0, 0, 1, 1);
+  for (const x of [0.1, 0.37, 0.8]) expect(lin(x)).toBeCloseTo(x, 6);
+  // CSS "ease" is cubic-bezier(.25, .1, .25, 1); at x = .5 it is about .8024.
+  expect(cubicBezier(0.25, 0.1, 0.25, 1)(0.5)).toBeCloseTo(0.8024, 3);
+  expect([houseEase(0), houseEase(1)]).toEqual([0, 1]);
+  // No flat start: a tenth of the way in, it has already moved a third of the distance.
+  expect(houseEase(0.1)).toBeGreaterThan(0.3);
+  for (let i = 1; i <= 100; i += 1) expect(houseEase(i / 100)).toBeGreaterThanOrEqual(houseEase((i - 1) / 100));
+});
+
+test("steps overlap by the given share and fill the span", () => {
+  const w = steps(0, 1, 3, 0.25);
+  expect(w.length).toBe(3);
+  expect(w[0]?.[0]).toBe(0);
+  expect(w[2]?.[1]).toBe(1);
+  const len = (w[0]?.[1] ?? 0) - (w[0]?.[0] ?? 0);
+  // The next step starts a quarter of a step before the last one ends.
+  expect((w[0]?.[1] ?? 0) - (w[1]?.[0] ?? 0)).toBeCloseTo(len * 0.25, 12);
+  expect(steps(0, 1, 2, 0)).toEqual([[0, 0.5], [0.5, 1]]);
 });

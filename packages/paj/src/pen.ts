@@ -2,7 +2,9 @@
  * The pen collects drawing commands as data. Calls with near-zero opacity or
  * fraction add nothing, so a scene can call every command on every frame.
  */
-import type { Palette } from "./palette.ts";
+import type { Timeline } from "./scene.ts";
+import { hueOf, stageTheme, type ColorRole, type Theme } from "./theme.ts";
+import { cubicBezier, type Ease } from "./time.ts";
 import type { Shape, TextAnchor, TextRole } from "./shapes.ts";
 import { isFiniteVec, wrapAngle, type Mapper, type Vec2 } from "./vec.ts";
 
@@ -73,8 +75,12 @@ export interface EquationColumn {
 
 export interface PenOptions {
   readonly map: Mapper;
-  /** Scenes take their colours from here, so one scene draws on any palette; its ink is the default colour. */
-  readonly palette: Palette;
+  /** Scenes take their colours from here, so one scene draws on any theme; its ink is the default colour. */
+  readonly theme?: Theme;
+  /** @deprecated The old name of theme; theme wins when both are given. */
+  readonly palette?: Theme;
+  /** The scene's narration windows; render passes the scene's own. Defaults to an empty timeline. */
+  readonly timeline?: Timeline;
   readonly column?: EquationColumn;
   /** When true, equations fade in without their small rise. */
   readonly reducedMotion?: boolean;
@@ -82,7 +88,15 @@ export interface PenOptions {
 
 export interface Pen {
   readonly map: Mapper;
-  readonly palette: Palette;
+  readonly theme: Theme;
+  /** @deprecated The same object as theme. */
+  readonly palette: Theme;
+  /** The scene's narration windows, so a scene follows its voice, prepared audio included. */
+  readonly timeline: Timeline;
+  /** The theme's easing, for a scene's own moves. */
+  readonly ease: Ease;
+  /** A colour by role, such as "a", "highlight" or "axis"; scenes never name hex. */
+  hue(role: ColorRole): string;
   readonly reducedMotion: boolean;
   /** Where equation rows sit, in screen pixels. */
   readonly column: EquationColumn;
@@ -115,9 +129,31 @@ export const DEFAULT_COLUMN: EquationColumn = { x: 600, top: 62, rowHeight: 46 }
 
 const hidden = (v: number): boolean => !(v > MIN_VISIBLE);
 
+/** A timeline with no sentences, for a pen made outside render. */
+const NO_TIMELINE: Timeline = {
+  starts: [1],
+  sentenceCount: 0,
+  at: () => 1,
+  window: () => [1, 1],
+  sentenceAt: () => -1,
+};
+
+/** One easing function per theme object, so a pen made every frame does not rebuild it. */
+const easeCache = new WeakMap<Theme, Ease>();
+export function themeEase(t: Theme): Ease {
+  let e = easeCache.get(t);
+  if (e === undefined) {
+    const [x1, y1, x2, y2] = t.motion.ease;
+    e = cubicBezier(x1, y1, x2, y2);
+    easeCache.set(t, e);
+  }
+  return e;
+}
+
 export function createPen(options: PenOptions): Pen {
-  const { map, palette } = options;
-  const ink = palette.ink;
+  const { map } = options;
+  const theme = options.theme ?? options.palette ?? stageTheme;
+  const ink = theme.ink;
   const column = options.column ?? DEFAULT_COLUMN;
   const reducedMotion = options.reducedMotion ?? false;
   const out: Shape[] = [];
@@ -158,7 +194,11 @@ export function createPen(options: PenOptions): Pen {
 
   const pen: Pen = {
     map,
-    palette,
+    theme,
+    palette: theme,
+    timeline: options.timeline ?? NO_TIMELINE,
+    ease: themeEase(theme),
+    hue: (role) => hueOf(theme, role),
     reducedMotion,
     column,
     line(a, b, style = {}) {

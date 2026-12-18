@@ -27,15 +27,16 @@ async function put(body: string) {
 let lastSaid = "";
 const saver = createHandSaver({
   put,
-  store: { get: () => localStorage.getItem(LOCAL_KEY), set: (t) => localStorage.setItem(LOCAL_KEY, t) },
+  store: { get: () => localStorage.getItem(LOCAL_KEY), set: (t) => localStorage.setItem(LOCAL_KEY, t), remove: () => localStorage.removeItem(LOCAL_KEY) },
   setTimer: (fn, ms) => window.setTimeout(fn, ms),
   clearTimer: (id) => window.clearTimeout(id),
   onState: (s: SaveState) => {
     saveLine.textContent = saveStateText(s);
     saveLine.dataset.state = s.kind;
-    // Only a save that did not reach the server is spoken, once per message.
-    if ((s.kind === "failed" || s.kind === "device") && s.message !== lastSaid) announce(s.message);
-    lastSaid = s.kind === "failed" || s.kind === "device" ? s.message : "";
+    // Only a save that did not reach the server, or a device that keeps no copy, is spoken, once per message.
+    const said = s.kind === "failed" || s.kind === "device" ? s.message : s.kind === "saved" && s.note !== undefined ? s.note : "";
+    if (said !== "" && said !== lastSaid) announce(said);
+    if (s.kind !== "waiting" && s.kind !== "saving") lastSaid = said;
   },
 });
 // A change waiting to be sent goes out before the page closes.
@@ -88,6 +89,7 @@ initPhoto({
     if (back !== undefined) handle.dispatch({ type: "goto", key: back });
     return { added, note: refused.length === 0 ? "" : "Not added (the letter has the most samples it can hold): " + [...new Set(refused)].join(", ") + "." };
   },
+  focusWriting: () => holder.querySelector<HTMLElement>('[data-hs-focus="pad"]')?.focus(),
 });
 
 initAdvise({

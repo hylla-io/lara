@@ -1,7 +1,8 @@
 /** A photo made ready to send: its size cut down to what a reader needs, and its data URL split. */
 
 export const PHOTO_MAX_SIDE = 2000;
-const SENDABLE = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+/** The kinds the server's reader takes; a GIF would be refused there, so it is refused here first. */
+const SENDABLE = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 /** The size to draw the photo at: its own, or scaled so the longer side is at most `max`. */
 export function photoSize(width: number, height: number, max = PHOTO_MAX_SIDE): { readonly width: number; readonly height: number } {

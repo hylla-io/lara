@@ -1,5 +1,6 @@
 /** One math item to shape records, in a given look; every animation is a choice of looks over time. */
 import type { PathShape, Shape } from "../shapes.ts";
+import type { Ease } from "../time.ts";
 import type { Vec2 } from "../vec.ts";
 import type { MathItem, MathObject } from "./object.ts";
 import { partialLines } from "./strokes.ts";
@@ -12,6 +13,12 @@ export interface MathDrawOptions {
   readonly ink?: string;
   /** No movement and no part-way fades: an animation shows its start, then its end. A scene passes pen.reducedMotion. */
   readonly reducedMotion?: boolean;
+  /**
+   * How each item moves: its rise in writeOn and its glide in morph. A scene passes pen.ease so motion starts at
+   * once and settles, and then passes its own progress through unchanged, so the motion is eased only once.
+   * Defaults to the ease-in-out each function had before.
+   */
+  readonly ease?: Ease;
 }
 
 export interface ItemLook {

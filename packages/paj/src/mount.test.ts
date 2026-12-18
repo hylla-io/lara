@@ -5,6 +5,8 @@ import type { Scene } from "./scene.ts";
 import { FakeDocument, FakeMediaQuery, type FakeElement } from "./testing/fake-dom.ts";
 import { MIN_TARGET_PX, playerStyles } from "./styles.ts";
 import { manim } from "./palette.ts";
+import { chalkTheme, paperTheme, stageTheme } from "./theme.ts";
+import type { TrackRequest } from "./narrator.ts";
 
 test("keyAction as a table", () => {
   const cases: Array<[string, FocusKind, KeyAction | null]> = [
@@ -230,4 +232,94 @@ test("a frame after a pause does not count the paused time", () => {
   s.frame(5000);
   s.frame(5050);
   expect(m.player.view().clock).toBeCloseTo(0.1, 9);
+});
+
+const mountWith = (options: { narrator?: Narrator; dark?: FakeMediaQuery; theme?: typeof stageTheme; muted?: boolean; scenes?: Scene[] }) => {
+  const doc = new FakeDocument();
+  const host = doc.createElement("div");
+  const s = manual();
+  const reduced = new FakeMediaQuery(false);
+  const dark = options.dark ?? new FakeMediaQuery(false);
+  const m = mountPlayer(host as unknown as HTMLElement, {
+    scenes: options.scenes ?? scenes,
+    scheduler: s.scheduler,
+    matchMedia: (q) => (q.includes("color-scheme") ? dark : reduced) as unknown as MediaQueryList,
+    ...(options.narrator === undefined ? {} : { narrator: options.narrator }),
+    ...(options.theme === undefined ? {} : { theme: options.theme }),
+    ...(options.muted === undefined ? {} : { muted: options.muted }),
+  });
+  const root = host.children[0] as FakeElement;
+  const byClass = (c: string) => root.find((e) => e.getAttribute("class") === c) as FakeElement;
+  const byLabel = (label: string) => root.find((e) => e.getAttribute("aria-label") === label) as FakeElement;
+  return { root, m, s, byClass, byLabel, dark };
+};
+
+test("the theme follows prefers-color-scheme, and its changes, between paper and stage", () => {
+  const { root, byClass, dark } = mountWith({ dark: new FakeMediaQuery(true) });
+  const style = root.find((e) => e.tagName === "STYLE") as FakeElement;
+  expect(root.getAttribute("data-theme")).toBe("stage");
+  expect(style.textContent).toContain("background:" + stageTheme.background);
+  const svg = root.find((e) => e.tagName === "SVG") as FakeElement;
+  expect(svg.find((e) => e.tagName === "CIRCLE")?.getAttribute("fill")).toBe(stageTheme.ink);
+  dark.change(false);
+  expect(root.getAttribute("data-theme")).toBe("paper");
+  expect(style.textContent).toContain("background:" + paperTheme.background);
+  expect(svg.find((e) => e.tagName === "CIRCLE")?.getAttribute("fill")).toBe(paperTheme.ink);
+  expect(byClass("paj-status")).not.toBe(null);
+});
+
+test("a single theme is kept whatever the colour scheme", () => {
+  const { root, dark } = mountWith({ theme: chalkTheme, dark: new FakeMediaQuery(true) });
+  expect(root.getAttribute("data-theme")).toBe("chalk");
+  dark.change(false);
+  expect(root.getAttribute("data-theme")).toBe("chalk");
+  expect(dark.listenerCount()).toBe(0);
+});
+
+test("with no voice on the page, the status says sound is off and captions are announced", () => {
+  // The default narrator here is silent: this test process has no Audio and no speechSynthesis.
+  const { byClass } = mountWith({});
+  expect(byClass("paj-status").textContent).toContain("Sound is off");
+  expect(byClass("paj-status").getAttribute("data-sound")).toBe("off");
+  expect(byClass("paj-sr").getAttribute("aria-live")).toBe("polite");
+});
+
+test("the Play button's own click starts the sound, at once; the Sound button turns it off and on", () => {
+  const asked: TrackRequest[] = [];
+  let duringClick = false;
+  let startedInClick = false;
+  const narrator: Narrator = {
+    gates: true,
+    speak: () => ({ cancel() {} }),
+    track(req) {
+      asked.push(req);
+      if (duringClick) startedInClick = true;
+      return { cancel() {}, time: () => null };
+    },
+  };
+  const voiced: Scene[] = [{ title: "V", narration: { sentences: ["Hello there."], audio: { src: "v.mp3", marks: [{ sentence: 0, start: 0, end: 1 }] } }, draw() {} }];
+  const { byLabel, byClass, m } = mountWith({ narrator, scenes: voiced });
+  expect(asked.length).toBe(0);
+  const play = byLabel("Play");
+  duringClick = true;
+  play.dispatch("click");
+  duringClick = false;
+  expect(startedInClick).toBe(true);
+  expect(byClass("paj-status").getAttribute("data-sound")).toBe("on");
+  expect(byClass("paj-sr").getAttribute("aria-live")).toBe("off");
+  const sound = byClass("paj-sound");
+  expect([sound.textContent, sound.getAttribute("aria-pressed")]).toEqual(["Sound on", "true"]);
+  sound.dispatch("click");
+  expect(m.player.view().muted).toBe(true);
+  expect([sound.textContent, sound.getAttribute("aria-pressed")]).toEqual(["Sound off", "false"]);
+  expect(byClass("paj-status").textContent).toBe("Sound is off.");
+  expect(byClass("paj-sr").getAttribute("aria-live")).toBe("polite");
+  sound.dispatch("click");
+  expect(asked.length).toBe(2);
+});
+
+test("the player can start muted", () => {
+  const { m, byClass } = mountWith({ muted: true, narrator: { gates: true, speak: () => ({ cancel() {} }) } });
+  expect(m.player.view().muted).toBe(true);
+  expect(byClass("paj-sound").getAttribute("aria-pressed")).toBe("false");
 });

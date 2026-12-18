@@ -28,6 +28,8 @@
   </div>
   <div class="group" role="group" aria-label="Input">
     <button type="button" id="finger-draws" role="switch" aria-checked="false">Finger draws</button>
+    <button type="button" id="snap-shapes" role="switch" aria-checked="true" aria-describedby="snap-hint">Clean up shapes</button>
+    <span id="snap-hint" class="visually-hidden">With the pen or pencil, hold still at the end of a stroke to turn it into a clean line or shape.</span>
   </div>
   <label class="ruling">Ruling
     <select id="ruling">
@@ -48,6 +50,13 @@
     <button type="button" id="page-new">New page</button>
     <ul id="page-list"></ul>
     <p id="pages-note" class="note" role="status"></p>
+    <form id="search-form" role="search" aria-label="Search notes">
+      <label for="search-input">Search notes</label>
+      <input id="search-input" type="search" maxlength="200" autocomplete="off">
+      <button type="submit">Search</button>
+    </form>
+    <p id="search-note" class="note" role="status"></p>
+    <ul id="search-hits" aria-label="Search results"></ul>
     <a id="page-map" href="/map.html">Map of concepts</a>
     <a id="page-hand-link" href="/hand.html">My hand</a>
   </nav>
@@ -63,6 +72,7 @@
       </form>
     </div>
     <p id="reader-note" class="note"></p>
+    <p id="sections-note" class="note" role="status" hidden></p>
     <div class="sheet">
       <div id="surface" class="ruling-lines" role="img" aria-label="Writing surface, 0 strokes">
         <svg aria-hidden="true"><g id="strokes"></g><g id="selection"></g><g id="live"></g></svg>
@@ -73,11 +83,14 @@
         <div id="reading-blocks"></div>
       </section>
     </div>
+    <div id="sections" hidden></div>
   </main>
 </div>
 <div id="select-bar" role="toolbar" aria-label="Selection" hidden>
   <span id="select-count"></span>
   <button type="button" id="select-read" aria-describedby="reader-note">Read this</button>
+  <button type="button" id="select-smooth" hidden>Smooth this stroke</button>
+  <button type="button" id="select-restore" hidden>Back to my ink</button>
   <button type="button" id="select-delete">Delete</button>
   <button type="button" id="select-done">Done</button>
   <span class="hint">Drag inside the box, or use the arrow keys, to move.</span>
@@ -105,6 +118,7 @@
     <dt>pressure</dt><dd data-out="pressure">n/a</dd>
     <dt>tiltX, tiltY</dt><dd data-out="tilt">n/a</dd>
     <dt>altitude, azimuth</dt><dd data-out="angles">n/a</dd>
+    <dt>twist</dt><dd data-out="twist">n/a</dd>
     <dt>events per second</dt><dd data-out="rate">n/a</dd>
     <dt>coalesced in last move</dt><dd data-out="coalesced">n/a</dd>
     <dt>window.appletHost</dt><dd data-out="host">n/a</dd>

@@ -1,13 +1,17 @@
 /**
  * "From a photo": the person takes or chooses a photo, types what is written on it, and the
- * server's reader traces the letters. Each traced letter is drawn over the photo with its number
- * and listed with accept and reject; only accepted ones go into the trainer as samples.
+ * server's reader traces the letters. Each traced letter is listed with its own picture and accept
+ * and reject (and drawn over the photo when the server says where it is); the writings left out are
+ * listed with their reasons; only accepted ones go into the trainer as samples.
+ *
+ * The status line speaks only on a result (a photo opened, a tracing back, samples added), so each
+ * accept or reject changes the summary line, which is not live, and is told by its button's state.
  */
-import type { TrainerSample } from "handstil/trainer";
+import { sampleThumb, type TrainerSample } from "handstil/trainer";
 import { el, must, ok, postJson } from "./dom.ts";
-import { API_HAND_TRACE, handFailure, parseTrace, type TracedLetter, traceBody } from "./hand-api.ts";
+import { API_HAND_TRACE, handFailure, type LeftOut, parseTrace, traceBody } from "./hand-api.ts";
 import { dataUrlParts, photoSize } from "./photo.ts";
-import { acceptedSamples, decide, decisionSummary, type Decision, overlayPath, type TraceItem, traceItems } from "./trace-samples.ts";
+import { acceptedSamples, decide, decisionSummary, type Decision, addedWords, leftOutWords, overlayPath, type TraceItem, traceItems, traceResult } from "./trace-samples.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -16,6 +20,8 @@ export interface PhotoTarget {
   queue(): readonly string[];
   /** Adds the samples; answers how many went in and a note when some did not. */
   add(samples: readonly { key: string; sample: TrainerSample }[]): { added: number; note: string };
+  /** Moves focus to the trainer's writing box, where the added samples now are. */
+  focusWriting(): void;
 }
 
 function readFile(f: File): Promise<string> {
@@ -55,12 +61,15 @@ export function initPhoto(target: PhotoTarget): void {
   const expect = must<HTMLInputElement>("#photo-expect");
   const traceBtn = must<HTMLButtonElement>("#photo-trace");
   const status = must<HTMLElement>("#photo-status");
+  const summary = must<HTMLElement>("#photo-summary");
   const list = must<HTMLUListElement>("#photo-letters");
+  const leftPart = must<HTMLElement>("#photo-left-out-part");
+  const leftList = must<HTMLUListElement>("#photo-left-out");
   const addBtn = must<HTMLButtonElement>("#photo-add");
 
   let photo: { mediaType: string; data: string; width: number; height: number } | null = null;
-  let letters: TracedLetter[] = [];
   let items: TraceItem[] = [];
+  let leftOut: readonly LeftOut[] = [];
   let busy = false;
 
   const size = (): { width: number; height: number } => ({ width: photo?.width ?? 1, height: photo?.height ?? 1 });
@@ -69,43 +78,43 @@ export function initPhoto(target: PhotoTarget): void {
   function drawOverlay(): void {
     const s = size();
     overlay.setAttribute("viewBox", "0 0 " + s.width + " " + s.height);
-    overlay.replaceChildren(...items.map((it, n) => {
+    overlay.replaceChildren(...items.flatMap((it, n) => {
+      const place = it.place;
+      if (place === undefined) return [];
       const g = document.createElementNS(SVG_NS, "g");
       g.setAttribute("class", "traced traced-" + it.decision);
       const p = document.createElementNS(SVG_NS, "path");
-      p.setAttribute("d", overlayPath(it.traced, s));
+      p.setAttribute("d", overlayPath(place, s));
       p.setAttribute("stroke-width", String(Math.max(2, s.height / 250)));
       const r = document.createElementNS(SVG_NS, "rect");
-      r.setAttribute("x", String(it.traced.box.x * s.width));
-      r.setAttribute("y", String(it.traced.box.y * s.height));
-      r.setAttribute("width", String(it.traced.box.w * s.width));
-      r.setAttribute("height", String(it.traced.box.h * s.height));
+      r.setAttribute("x", String(place.box.x * s.width));
+      r.setAttribute("y", String(place.box.y * s.height));
+      r.setAttribute("width", String(place.box.w * s.width));
+      r.setAttribute("height", String(place.box.h * s.height));
       r.setAttribute("stroke-width", String(Math.max(1, s.height / 500)));
       const t = document.createElementNS(SVG_NS, "text");
-      t.setAttribute("x", String(it.traced.box.x * s.width));
-      t.setAttribute("y", String(Math.max(12, it.traced.box.y * s.height - 4)));
+      t.setAttribute("x", String(place.box.x * s.width));
+      t.setAttribute("y", String(Math.max(12, place.box.y * s.height - 4)));
       t.setAttribute("font-size", String(Math.max(12, s.height / 40)));
       t.textContent = String(n + 1);
       g.append(r, p, t);
-      return g;
+      return [g];
     }));
   }
 
-  /** A small picture of one traced letter, cut from its box. */
+  /** A small picture of one traced writing, drawn from its sample. */
   function letterPicture(it: TraceItem): SVGSVGElement {
-    const s = size();
+    const thumb = sampleThumb(it.sample);
     const svg = document.createElementNS(SVG_NS, "svg");
-    const b = it.traced.box;
-    const pad = 0.15;
-    const [x, y, w, h] = [(b.x - b.w * pad) * s.width, (b.y - b.h * pad) * s.height, b.w * (1 + 2 * pad) * s.width, b.h * (1 + 2 * pad) * s.height];
-    svg.setAttribute("viewBox", [x, y, w, h].map((v) => v.toFixed(1)).join(" "));
+    svg.setAttribute("viewBox", thumb.viewBox);
     svg.setAttribute("width", "56");
     svg.setAttribute("height", "56");
     svg.setAttribute("role", "img");
     svg.setAttribute("aria-label", "Traced “" + it.char + "”");
+    const box = thumb.viewBox.split(" ").map(Number);
     const p = document.createElementNS(SVG_NS, "path");
-    p.setAttribute("d", overlayPath(it.traced, s));
-    p.setAttribute("stroke-width", String(Math.max(w, h) / 25));
+    p.setAttribute("d", thumb.paths.join(" "));
+    p.setAttribute("stroke-width", String(Math.max(box[2] ?? 1, box[3] ?? 1) / 25));
     svg.append(p);
     return svg;
   }
@@ -133,7 +142,9 @@ export function initPhoto(target: PhotoTarget): void {
     }));
     addBtn.hidden = items.length === 0;
     addBtn.setAttribute("aria-disabled", String(!items.some((i) => i.decision === "accepted")));
-    if (items.length > 0 && !busy) status.textContent = decisionSummary(items);
+    summary.textContent = items.length > 0 ? decisionSummary(items) : "";
+    leftPart.hidden = leftOut.length === 0;
+    leftList.replaceChildren(...leftOut.map((l) => el("li", { text: leftOutWords(l) })));
     if (focusKey) list.querySelector<HTMLElement>('[data-focus="' + CSS.escape(focusKey) + '"]')?.focus();
   }
 
@@ -141,7 +152,7 @@ export function initPhoto(target: PhotoTarget): void {
     const f = input.files?.[0];
     if (!f) return;
     items = [];
-    letters = [];
+    leftOut = [];
     render();
     try {
       const original = await readFile(f);
@@ -172,19 +183,20 @@ export function initPhoto(target: PhotoTarget): void {
       status.textContent = handFailure(answer.status, answer.body, "trace");
       return;
     }
-    letters = parseTrace(answer.body);
-    items = traceItems(letters, target.queue());
-    status.textContent = items.length === 0 ? "No letters were found on this photo." : "Found " + items.length + (items.length === 1 ? " letter. " : " letters. ") + "Accept or reject each one below.";
+    const trace = parseTrace(answer.body, size());
+    items = traceItems(trace.writings, target.queue());
+    leftOut = trace.leftOut;
+    status.textContent = traceResult(items.length, leftOut.length);
     render();
   });
 
   addBtn.addEventListener("click", () => {
     if (addBtn.getAttribute("aria-disabled") === "true") return;
-    const samples = acceptedSamples(items, letters, size());
-    const { added, note } = target.add(samples);
+    const { added, note } = target.add(acceptedSamples(items));
     items = items.filter((i) => i.decision !== "accepted");
     render();
-    const said = "Added " + added + (added === 1 ? " sample" : " samples") + " to the trainer." + (note ? " " + note : "");
-    status.textContent = said;
+    // The accepted items are gone with the focused button, so focus goes where the samples went.
+    target.focusWriting();
+    status.textContent = addedWords(added, note);
   });
 }

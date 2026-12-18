@@ -4,6 +4,9 @@
  * a low exit it begins lower. A. J. W. M. Thomassen and L. R. B. Schomaker, "Between-letter
  * context effects in handwriting trajectories", in H. S. R. Kao, G. P. van Galen and R. Hoosain
  * (eds.), Graphonomics: Contemporary Research in Handwriting, North-Holland, 1986, 253-272.
+ * Checked against library and author records; the chapter has no DOI. The chapter finds that a
+ * stroke's form shifts with its neighbours, much as sounds do in speech; the direction of the
+ * shift modelled below is this module's own simple reading of that, not a figure from it.
  *
  * Here the pen's travel in the air from one letter's exit to the next one's entry is drawn
  * toward a typical length, and the entry is pulled toward the exit's height.

@@ -1,0 +1,52 @@
+import { expect, test } from "bun:test";
+import { buildCatalog, findVoice, parseVoiceId, recommendedVoices, usdPerExplainer, voiceId } from "./catalog.ts";
+import { parseSayVoices } from "./say.ts";
+import { SAY_LISTING } from "./testing/fakes.ts";
+
+test("voice ids round trip, with model names that hold slashes", () => {
+  expect(parseVoiceId("mac:Eddy (English (UK))")).toEqual({ provider: "mac", voice: "Eddy (English (UK))" });
+  expect(parseVoiceId(voiceId("openrouter", "af_heart", "hexgrad/kokoro-82m"))).toEqual({ provider: "openrouter", model: "hexgrad/kokoro-82m", voice: "af_heart" });
+  for (const bad of ["", "mac:", "x:y", "openai:marin", "openai:tts-1:", ":a"]) expect(parseVoiceId(bad)).toBeNull();
+});
+
+test("groups by where they run; Mac English voices first; a missing key is named, never its value", () => {
+  const groups = buildCatalog(parseSayVoices(SAY_LISTING), (v) => v === "OPENROUTER_API_KEY");
+  expect(groups.map((g) => g.provider)).toEqual(["mac", "openai", "openrouter"]);
+  expect(groups[0]?.voices.map((v) => v.name)).toEqual(["Eddy (English (UK))", "Albert", "Allison (Enhanced)", "Samantha", "Alva"]);
+  expect(groups[1]?.available).toBe(false);
+  expect(groups[1]?.missingKey).toBe("OPENAI_API_KEY");
+  expect(groups[1]?.voices.every((v) => !v.available)).toBe(true);
+  expect(groups[2]?.missingKey).toBeNull();
+  expect(findVoice(groups, "openai:gpt-4o-mini-tts:marin")?.priceKnown).toBe(false);
+  expect(findVoice(groups, "openai:tts-1:marin")).toBeUndefined();
+  expect(findVoice(groups, "openrouter:hexgrad/kokoro-82m:af_heart")?.usdPerExplainer).toBeCloseTo(0.0108, 10);
+  expect(findVoice(groups, "openrouter:qwen/qwen3-tts-1.7b:ryan")?.usdPerExplainer).toBeCloseTo(0.054, 10);
+  expect(findVoice(groups, "mac:Samantha")?.usdPerExplainer).toBe(0);
+});
+
+test("a three-minute explainer is priced at 2,700 characters", () => {
+  expect(usdPerExplainer(15)).toBeCloseTo(0.0405, 10);
+  expect(usdPerExplainer(30)).toBeCloseTo(0.081, 10);
+});
+
+test("the recommended Mac voice is found when its name carries its language", () => {
+  const groups = buildCatalog(
+    [
+      { name: "Samantha (English (US))", locale: "en_US", sample: "" },
+      { name: "Matilda (Enhanced)", locale: "en_AU", sample: "" },
+      { name: "Anna (Premium)", locale: "de_DE", sample: "" },
+    ],
+    () => false,
+  );
+  expect(recommendedVoices(groups).map((r) => r.voice.id)).toEqual([
+    "openrouter:hexgrad/kokoro-82m:af_heart",
+    "openrouter:hexgrad/kokoro-82m:bm_george",
+    "openai:gpt-4o-mini-tts:marin",
+    "openai:gpt-4o-mini-tts:cedar",
+    "openrouter:qwen/qwen3-tts-1.7b:ryan",
+    "openrouter:qwen/qwen3-tts-1.7b:serena",
+    "mac:Samantha (English (US))",
+    "mac:Matilda (Enhanced)",
+  ]);
+  expect(recommendedVoices(groups)[0]?.leaves).toBe("The text goes to OpenRouter and from there only to Together.");
+});

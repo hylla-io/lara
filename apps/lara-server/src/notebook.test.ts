@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { emptyStyle, type StyleSheet } from "blicka";
-import { memoryLedger } from "uttag";
+import { memoryLedger, type Spawn, type SpawnRequest } from "uttag";
 import { openChangeLog } from "./changelog.ts";
 import { mathDoor } from "./math.ts";
 import { createNotebook } from "./notebook.ts";
 import { createPageStore } from "./pages.ts";
-import { makeReader, type Reader, spent, todayLedger } from "./reader.ts";
+import { makeReader, type Reader, type ReaderKind, spent, todayLedger } from "./reader.ts";
 import { createReadingStore } from "./readings.ts";
 import { counterIds, memoryLogFiles, memoryTextFile } from "./test-fakes.ts";
 
@@ -22,7 +22,7 @@ function fakeOpenRouter(content: string, cost = 0.001) {
   return { fetch, sent };
 }
 
-async function setup(options: { env?: Record<string, string>; content?: string; readModel?: string | null; maxUsdPerDay?: number; mathFetch?: (url: string, init: RequestInit) => Promise<Response> } = {}) {
+async function setup(options: { env?: Record<string, string>; content?: string; readModel?: string | null; maxUsdPerDay?: number; mathFetch?: (url: string, init: RequestInit) => Promise<Response>; kind?: ReaderKind; spawn?: Spawn } = {}) {
   const env = options.env ?? { OPENROUTER_API_KEY: KEY };
   let clock = Date.UTC(2026, 5, 1, 12);
   const files = memoryLogFiles();
@@ -33,6 +33,8 @@ async function setup(options: { env?: Record<string, string>; content?: string; 
   const ledger = todayLedger({ ledger: inner, now: () => clock, dayOf: (ms) => String(Math.floor(ms / 86_400_000)) });
   const openRouter = fakeOpenRouter(options.content ?? JSON.stringify({ blocks: REPLY_BLOCKS }));
   const reader: Reader = makeReader({
+    ...(options.kind ? { kind: options.kind } : {}),
+    ...(options.spawn ? { spawn: options.spawn } : {}),
     env: (n) => env[n],
     readModel: options.readModel === undefined ? "vendor/reader-1" : options.readModel,
     providers: ["google-vertex"],
@@ -76,7 +78,7 @@ async function setup(options: { env?: Record<string, string>; content?: string; 
     const r = (await notebook.post(path, typeof value === "string" ? value : JSON.stringify(value)))!;
     return { status: r.status, text: await r.text() };
   };
-  return { get, post, style, lines, openRouter, aborts, inner, tick: (ms: number) => (clock += ms) };
+  return { get, post, style, lines, openRouter, aborts, inner, reader, tick: (ms: number) => (clock += ms) };
 }
 
 const READ = { page: "p1", strokeIds: ["s1", "s2"], image: { mediaType: "image/png", data: "iVBORw0KGgo=" }, box: { x: 10, y: 20, w: 300, h: 80 } };
@@ -85,7 +87,7 @@ test("config without a key: the reader is not ready and says why; never a key", 
   const s = await setup({ env: {} });
   const c = await s.get("/api/config");
   expect(c.body).toEqual({
-    reader: { ready: false, why: "OPENROUTER_API_KEY is not set in the server's environment" },
+    reader: { ready: false, kind: "openrouter", why: "OPENROUTER_API_KEY is not set in the server's environment" },
     math: { ready: false, why: "FUNDERA_SECRET is not set in the server's environment" },
     limits: { maxUsdPerDay: 1, spentUsdToday: 0 },
   });
@@ -96,13 +98,13 @@ test("config without a key: the reader is not ready and says why; never a key", 
 
 test("config with a key but no model: not ready, no model invented", async () => {
   const s = await setup({ readModel: null });
-  expect((await s.get("/api/config")).body.reader).toEqual({ ready: false, why: "no model is named: start the server with --read-model <OpenRouter model id>" });
+  expect((await s.get("/api/config")).body.reader).toEqual({ ready: false, kind: "openrouter", why: "no model is named: start the server with --read-model <OpenRouter model id>" });
 });
 
 test("a reading is made, stored and listed; the key goes only in the model call", async () => {
   const s = await setup();
   const c = await s.get("/api/config");
-  expect(c.body.reader).toEqual({ ready: true, model: "vendor/reader-1", providers: ["google-vertex"] });
+  expect(c.body.reader).toEqual({ ready: true, kind: "openrouter", model: "vendor/reader-1", providers: ["google-vertex"] });
   expect(JSON.stringify(c.body)).not.toContain(KEY);
   const r = await s.post("/api/read", READ);
   expect(r.status).toBe(200);
@@ -266,4 +268,53 @@ test("check-steps answers only each pair's verdict: no reason or counterexample 
   expect(JSON.parse((await s.post("/api/math/check-steps", { steps: [] })).text).error).toBe("no-math");
   reply = new Response('{"error":"bad step"}', { status: 422 });
   expect((await s.post("/api/math/check-steps", { steps: [] })).status).toBe(422);
+  // Whatever the status, a body the service sends is never passed on: only a fixed one.
+  const leaky = JSON.stringify({ detail: "the right line is x = -2", pairs: [{ from: 0, to: 1, verdict: "not-equal", reason: "x = -2" }] });
+  for (const [status, want, error] of [[400, 422, "bad-steps"], [413, 422, "bad-steps"], [422, 422, "bad-steps"], [404, 503, "no-math"], [500, 503, "no-math"], [502, 503, "no-math"], [201, 503, "no-math"]] as const) {
+    reply = new Response(leaky, { status });
+    const got = await s.post("/api/math/check-steps", { steps: ["x^2 = 4", "x = 2"], syntax: "latex" });
+    expect({ status, got: got.status, error: JSON.parse(got.text).error, leaks: got.text.includes("x = -2") }).toEqual({ status, got: want, error, leaks: false });
+  }
+});
+
+/** A fake claude program: answers each run with a stream-json result giving the blocks and a reported cost. */
+function fakeClaude(costUsd: number) {
+  const runs: SpawnRequest[] = [];
+  const spawn: Spawn = async (request) => {
+    runs.push(request);
+    const result = { type: "result", subtype: "success", is_error: false, result: "", structured_output: { blocks: REPLY_BLOCKS }, total_cost_usd: costUsd, usage: { input_tokens: 10, output_tokens: 5 }, modelUsage: { "claude-haiku": { provider: "firstParty" } } };
+    const lines = [{ type: "assistant", message: { model: "claude-haiku", content: [] } }, result].map((l) => JSON.stringify(l)).join("\n");
+    return { exitCode: 0, stdout: lines + "\n", stderr: "" };
+  };
+  return { spawn, runs };
+}
+
+test("--reader claude-code: ready with no key, in safe-mode with no tools, haiku by default, and /api/config says so", async () => {
+  const claude = fakeClaude(0.002);
+  const s = await setup({ env: {}, kind: "claude-code", readModel: null, spawn: claude.spawn });
+  expect((await s.get("/api/config")).body.reader).toEqual({ ready: true, kind: "claude-code", model: "haiku", providers: [] });
+  const r = await s.post("/api/read", READ);
+  expect(r.status).toBe(200);
+  expect((JSON.parse(r.text) as { reading: { blocks: Array<{ latex: string }> } }).reading.blocks[0]!.latex).toBe("2+z=4");
+  expect(s.openRouter.sent.length).toBe(0);
+  const args = claude.runs[0]!.args;
+  expect(claude.runs[0]!.cmd).toBe("claude");
+  expect(args).toContain("--safe-mode");
+  expect(args.slice(args.indexOf("--tools"), args.indexOf("--tools") + 2)).toEqual(["--tools", ""]);
+  expect(args.slice(args.indexOf("--model"), args.indexOf("--model") + 2)).toEqual(["--model", "haiku"]);
+  // The reported cost is what the ledger counts.
+  expect((await s.get("/api/config")).body.limits).toEqual({ maxUsdPerDay: 1, spentUsdToday: 0.002 });
+  const named = await setup({ env: {}, kind: "claude-code", readModel: "sonnet", spawn: fakeClaude(0).spawn });
+  expect(((await named.get("/api/config")).body.reader as { model: string }).model).toBe("sonnet");
+});
+
+test("--reader claude-code keeps the spending cap, by the cost the program reports", async () => {
+  const claude = fakeClaude(0.98);
+  const s = await setup({ env: {}, kind: "claude-code", readModel: null, spawn: claude.spawn, maxUsdPerDay: 1 });
+  expect((await s.post("/api/read", READ)).status).toBe(200);
+  // 0.98 spent and a 0.05 estimate pass the 1 dollar cap, so the next read is refused unsent.
+  const refused = await s.post("/api/read", READ);
+  expect(refused.status).toBe(402);
+  expect(JSON.parse(refused.text).error).toBe("limit");
+  expect(claude.runs.length).toBe(1);
 });

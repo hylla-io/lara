@@ -36,7 +36,8 @@ export { contextShift, type ContextShift, pullStart } from "./context.ts";
 export { variationOf } from "./variation.ts";
 export { handFromJson, handToJson, LIMITS, validateGlyph, validateHand, validateSettings, validateTool } from "./validate.ts";
 export { arc, compactGlyph, parseCompactPaths } from "./compact.ts";
-export { BUILTIN_HAND, SYMBOL_ALIASES } from "./builtin.ts";
+export { BUILTIN_HAND } from "./builtin.ts";
+export { SYMBOL_ALIASES } from "./aliases.ts";
 export { findTool, type ResolvedTool, resolveTool } from "./tool.ts";
 export {
   type CharBox,
@@ -48,10 +49,37 @@ export {
   type WriteOptions,
   type Written,
 } from "./write.ts";
+export { type Align, ALIGNS, fitText, type FitTextOptions, type FittedText, MAX_FIT_TEXT, normaliseText } from "./layout.ts";
+export { flattenSvgPath, MAX_PATH_POINTS, type PathLetter, type PathOptions, writeOnPath, type WrittenOnPath } from "./path.ts";
+export {
+  checkShapeEdit,
+  type Direction,
+  DIRECTIONS,
+  editGlyph,
+  findLoops,
+  GLYPH_REGIONS,
+  type GlyphPart,
+  glyphParts,
+  type Loop,
+  type OperationSpec,
+  type Region,
+  REGION_NAMES,
+  type RegionName,
+  type RegionSpec,
+  regionWeights,
+  SHAPE_EDITS,
+  SHAPE_OPERATIONS,
+  type ShapeEditSpec,
+  type ShapeOperation,
+} from "./regions.ts";
+export { type AdjustPreview, previewAdjustments } from "./preview.ts";
+export { adoptVariation, MAX_VARIATIONS, variationsOf, type VariationsOptions } from "./variations.ts";
 export { blendGlyph, type FitResult, type FitSample, fitGlyph, type Normalised, normaliseSample, type NormaliseOptions, resampleCount } from "./fit.ts";
 export { createGlyphSource, type GlyphMetrics, type GlyphSource, type MathStyle, stretchGlyph } from "./math.ts";
 export { toSvg } from "./svg.ts";
 export {
+  ADJUSTABLE_SETTINGS,
+  type AdjustableSetting,
   type Adjustment,
   type AdjustProblem,
   type AdjustResult,

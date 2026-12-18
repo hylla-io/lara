@@ -86,7 +86,7 @@ export function frame(pen: Pen, camera: Camera, options: CameraFrameOptions = {}
   const z = screenZoom(pen.map, camera);
   const prefix = (options.key ?? "camera") + ":";
   // Shapes are made by a pen on the base map, then zoomed in screen space, so widths and sizes scale with the picture.
-  const inner = createPen({ map: pen.map, palette: pen.palette, reducedMotion: pen.reducedMotion, column: pen.column });
+  const inner = createPen({ map: pen.map, theme: pen.theme, timeline: pen.timeline, reducedMotion: pen.reducedMotion, column: pen.column });
   let sent = 0;
   const flush = (): void => {
     const all = inner.shapes();
@@ -99,7 +99,11 @@ export function frame(pen: Pen, camera: Camera, options: CameraFrameOptions = {}
   };
   return {
     map: cameraMapper(pen.map, camera),
-    palette: pen.palette,
+    theme: pen.theme,
+    palette: pen.theme,
+    timeline: pen.timeline,
+    ease: pen.ease,
+    hue: pen.hue,
     reducedMotion: pen.reducedMotion,
     column: pen.column,
     line: via(inner.line),

@@ -4,12 +4,12 @@
  * outlined strokes, the tool bar, selection, reading, the server sync and the "what the page
  * receives" panel. Pages and the reading panel live in their own modules.
  */
-import { type Stroke, strokePath } from "linje";
-import { attachPen, type PenAttachment } from "linje/pen";
+import { canKeepWriting, restoreOriginal, type Shape, smoothStroke, type Stroke, strokePath } from "linje";
+import { attachPen, type HoverPoint, type PenAttachment } from "linje/pen";
 import { API_CONFIG, configForStatus, type NotebookConfig, parseConfig, unreadIds } from "./api.ts";
 import { announce, getJson, must, ok, reducedMotion } from "./dom.ts";
 import { createTapRecogniser, type TapInput } from "./gestures.ts";
-import { addStroke, applyOp, clearAll, emptyInk, eraseStrokes, type InkState, type InkStep, moveStrokes, redo, undo, visibleStrokes } from "./history.ts";
+import { addCleaned, addStroke, applyOp, clearAll, emptyInk, eraseStrokes, type InkState, type InkStep, moveStrokes, redo, replaceStroke, undo, visibleStrokes } from "./history.ts";
 import { lassoSelect, rectContains, strokesBox } from "./lasso.ts";
 import { createPanRecogniser } from "./pan.ts";
 import { initPages } from "./pages-view.ts";
@@ -21,6 +21,8 @@ import { dismissRefused, emptyOutbox, enqueue, type OutboxState, type SendResult
 import { refusedExport, refusedNotice, sendResultFor } from "./refused.ts";
 import { describePencil, parsePencilDetail, PENCIL_EVENT } from "./pencil.ts";
 import { strokesHit } from "./erase.ts";
+import { initSections } from "./sections-view.ts";
+import { NOTEBOOK_SNAP, parseSnapSetting, SNAP_KEY, snapFor, snapSettingText, snapWords } from "./snap-policy.ts";
 import { afterPencilTap, choose, type InkTool, palmRuleFor, styleFor, type ToolChoice } from "./tools.ts";
 import { API_STROKES, fromWire, isPageId, parseSavedOutbox, parseStrokeList, requestFor, saveOutboxText, toWire, type WireOp } from "./wire.ts";
 
@@ -63,6 +65,7 @@ let selected: ReadonlySet<string> = new Set();
 
 const reading = initReading({ page });
 initPages({ page });
+const sections = initSections({ page, reading, strokes: () => visibleStrokes(ink) });
 
 const pageHand = must<HTMLButtonElement>("#page-hand");
 pageHand.addEventListener("click", () => {
@@ -130,6 +133,8 @@ const selectCount = must<HTMLElement>("#select-count");
 const selectRead = must<HTMLButtonElement>("#select-read");
 const selectDelete = must<HTMLButtonElement>("#select-delete");
 const selectDone = must<HTMLButtonElement>("#select-done");
+const selectSmooth = must<HTMLButtonElement>("#select-smooth");
+const selectRestore = must<HTMLButtonElement>("#select-restore");
 const MOVE_STEP = 8;
 
 const selectedStrokes = (): Stroke[] => visibleStrokes(ink).filter((s) => selected.has(s.meta.id));
@@ -154,6 +159,9 @@ function setSelection(ids: readonly string[]): void {
     selectionLayer.appendChild(rect);
   }
   selectBar.hidden = selected.size === 0;
+  const one = selected.size === 1 ? selectedStrokes()[0] : undefined;
+  selectSmooth.hidden = one === undefined;
+  selectRestore.hidden = one?.written === undefined;
   const n = selected.size;
   selectCount.textContent = n + (n === 1 ? " stroke selected" : " strokes selected");
   if (n !== had && n > 0) announce(selectCount.textContent);
@@ -173,6 +181,37 @@ function deleteSelection(): void {
   announce(ids.length + (ids.length === 1 ? " stroke deleted. Undo brings it back." : " strokes deleted. Undo brings them back."));
 }
 
+/** "Smooth this stroke": the one selected stroke redrawn along a smooth curve, its writing kept inside it. */
+function smoothSelected(): void {
+  const one = selected.size === 1 ? selectedStrokes()[0] : undefined;
+  if (one === undefined) return;
+  let next: Stroke;
+  try {
+    next = canKeepWriting(one) ? smoothStroke(one, { id: randomId() }) : one;
+  } catch {
+    next = one;
+  }
+  if (next === one) return announce("This stroke cannot be smoothed: it is too short or too long.");
+  // The new stroke is selected before the step draws it, so the bar, and the focus in it, stay.
+  selected = new Set([next.meta.id]);
+  step(replaceStroke(ink, one.meta.id, next));
+  announce("Smoothed. Undo, or Back to my ink, brings back the stroke as written.");
+}
+
+/** The ink as written, for a stroke that hold-to-clean-up or smoothing redrew. */
+function restoreSelected(): void {
+  const one = selected.size === 1 ? selectedStrokes()[0] : undefined;
+  if (one?.written === undefined) return;
+  const back = restoreOriginal(one);
+  selected = new Set([back.meta.id]);
+  step(replaceStroke(ink, one.meta.id, back));
+  // This button hides once the ink is back; the focus moves to its neighbour.
+  selectSmooth.focus();
+  announce("Your ink as written is back.");
+}
+
+selectSmooth.addEventListener("click", smoothSelected);
+selectRestore.addEventListener("click", restoreSelected);
 selectDelete.addEventListener("click", deleteSelection);
 selectDone.addEventListener("click", () => {
   setSelection([]);
@@ -186,12 +225,53 @@ function step(next: InkStep): void {
   outbox = enqueue(outbox, next.ops.map(toWire));
   saveQueue();
   render();
+  sections.inkChanged();
   void flush();
 }
 
 // ---- live strokes and the eraser -----------------------------------------------------------
 
 const live = new Map<string, { el: SVGPathElement; d: string }>();
+/** The clean stroke's id of a snapped stroke in progress, and the id its live path is kept under. */
+const snapping = new Map<string, string>();
+
+/** A stroke's centre line as path data, for the live layer. */
+function centreLine(stroke: Stroke): string {
+  return stroke.samples.map((p, i) => (i === 0 ? "M" : "L") + p.x.toFixed(1) + " " + p.y.toFixed(1)).join("");
+}
+
+function showSnapped(liveId: string | undefined, stroke: Stroke): void {
+  const l = liveId === undefined ? undefined : live.get(liveId);
+  if (!l) return;
+  l.d = centreLine(stroke);
+  l.el.classList.add("snapped");
+  frame ??= requestAnimationFrame(paintLive);
+}
+
+// A faint dot where the Pencil's tip will land, while it hovers above the glass.
+const hoverDot = document.createElementNS(SVG_NS, "circle");
+hoverDot.setAttribute("class", "hover-dot");
+hoverDot.style.display = "none";
+liveLayer.appendChild(hoverDot);
+let hoverFrame: number | null = null;
+let hoverAt: HoverPoint | null = null;
+
+function paintHover(): void {
+  hoverFrame = null;
+  if (hoverAt === null) {
+    hoverDot.style.display = "none";
+    return;
+  }
+  hoverDot.setAttribute("cx", hoverAt.x.toFixed(1));
+  hoverDot.setAttribute("cy", hoverAt.y.toFixed(1));
+  hoverDot.setAttribute("r", (Math.max(1.5, styleFor(tools.current).baseWidth / 2) + 1).toFixed(1));
+  hoverDot.style.display = "";
+}
+
+function hover(at: HoverPoint | null): void {
+  hoverAt = at;
+  hoverFrame ??= requestAnimationFrame(paintHover);
+}
 const erasing = new Set<string>();
 /** Strokes captured with the select tool: a lasso path, or a drag that moves the selection. */
 const selecting = new Map<string, { mode: "lasso"; points: { x: number; y: number }[] } | { mode: "move"; from: { x: number; y: number }; dx: number; dy: number }>();
@@ -238,7 +318,24 @@ function endErase(commit: boolean): void {
 
 const penCallbacks = {
   makeId: randomId,
+  onHover(at: HoverPoint) {
+    hover(at);
+  },
+  onHoverEnd() {
+    hover(null);
+  },
+  onSnap(shape: Shape, stroke: Stroke, original: Stroke) {
+    snapping.set(stroke.meta.id, original.meta.id);
+    showSnapped(original.meta.id, stroke);
+    announce(snapWords(shape.kind));
+  },
+  onAdjust(_shape: Shape, stroke: Stroke) {
+    // Each change of the shape redraws it; only the snap itself is announced.
+    const liveId = snapping.get(stroke.meta.id) ?? (snapping.size === 1 ? [...snapping.values()][0] : undefined);
+    showSnapped(liveId, stroke);
+  },
   onStart(stroke: Stroke) {
+    hover(null);
     if (tools.current === "select") {
       const at = stroke.samples[0] ?? { x: 0, y: 0 };
       const box = selectionBox();
@@ -284,7 +381,7 @@ const penCallbacks = {
     if (stroke.meta.tool === "eraser") eraseAt(added);
     else addLivePoints(stroke.meta.id, added);
   },
-  onEnd(stroke: Stroke) {
+  onEnd(stroke: Stroke, original?: Stroke) {
     const sel = selecting.get(stroke.meta.id);
     if (sel) {
       selecting.delete(stroke.meta.id);
@@ -300,9 +397,12 @@ const penCallbacks = {
       return;
     }
     if (stroke.meta.tool === "eraser") return endErase(true);
-    live.get(stroke.meta.id)?.el.remove();
-    live.delete(stroke.meta.id);
-    step(addStroke(ink, stroke));
+    const liveId = original?.meta.id ?? stroke.meta.id;
+    snapping.delete(stroke.meta.id);
+    live.get(liveId)?.el.remove();
+    live.delete(liveId);
+    // A snapped stroke keeps the ink as written inside it, so undo can bring that back.
+    step(original === undefined ? addStroke(ink, stroke) : addCleaned(ink, stroke));
   },
   onCancel(stroke: Stroke) {
     const sel = selecting.get(stroke.meta.id);
@@ -314,6 +414,7 @@ const penCallbacks = {
       return;
     }
     if (stroke.meta.tool === "eraser") return endErase(false);
+    for (const [cleanId, liveId] of snapping) if (liveId === stroke.meta.id) snapping.delete(cleanId);
     live.get(stroke.meta.id)?.el.remove();
     live.delete(stroke.meta.id);
   },
@@ -321,9 +422,36 @@ const penCallbacks = {
 
 // The palm rule is fixed when the pen is attached, so the finger switch attaches it again.
 let pen: PenAttachment | null = null;
+function readSnap(): boolean {
+  try {
+    return parseSnapSetting(localStorage.getItem(SNAP_KEY));
+  } catch {
+    return true;
+  }
+}
+/** Hold-to-clean-up: on for the pen and pencil until the person switches it off; read at each stroke's start. */
+let snapOn = readSnap();
+const snapButton = must<HTMLButtonElement>("#snap-shapes");
+snapButton.setAttribute("aria-checked", String(snapOn));
+snapButton.addEventListener("click", () => {
+  snapOn = !snapOn;
+  snapButton.setAttribute("aria-checked", String(snapOn));
+  try {
+    localStorage.setItem(SNAP_KEY, snapSettingText(snapOn));
+  } catch {
+    // The choice lasts until the page closes.
+  }
+});
+
 function attach(): void {
   pen?.detach();
-  pen = attachPen(surface, { ...penCallbacks, style: () => styleFor(tools.current), palm: palmRuleFor({ fingerDraws }) });
+  pen = attachPen(surface, {
+    ...penCallbacks,
+    style: () => ({ ...styleFor(tools.current), snap: snapFor({ place: "notebook", tool: tools.current, on: snapOn }) }),
+    palm: palmRuleFor({ fingerDraws }),
+    // linje keeps hold-to-clean-up off unless asked; each stroke's style says whether it may snap.
+    snap: NOTEBOOK_SNAP,
+  });
 }
 attach();
 
@@ -459,6 +587,8 @@ async function readNow(strokes: readonly Stroke[]): Promise<void> {
     const outcome = await readStrokes({ page, strokes });
     if (outcome.ok) {
       reading.add(outcome.record);
+      sections.readingAdded(outcome.record.id);
+      sections.readingsChanged();
       const n = outcome.record.reading.blocks.length;
       announce("Read. " + n + (n === 1 ? " block" : " blocks") + " in the reading.");
     } else {
@@ -487,7 +617,7 @@ async function loadConfig(): Promise<void> {
 
 paintReader();
 void loadConfig();
-void reading.load();
+void reading.load().then(() => sections.readingsChanged());
 globalThis.addEventListener("resize", () => render());
 
 // ---- the server -----------------------------------------------------------------------------
@@ -632,6 +762,7 @@ const fields = {
   pressure: out("pressure"),
   tilt: out("tilt"),
   angles: out("angles"),
+  twist: out("twist"),
   rate: out("rate"),
   coalesced: out("coalesced"),
   host: out("host"),
@@ -653,6 +784,7 @@ function paintPanel(): void {
     fields.pressure.textContent = e.pressure.toFixed(3);
     fields.tilt.textContent = e.tiltX + "°, " + e.tiltY + "°";
     fields.angles.textContent = deg(e.altitudeAngle) + ", " + deg(e.azimuthAngle);
+    fields.twist.textContent = e.pointerType === "pen" ? e.twist + "°" : "n/a";
     fields.rate.textContent = meter.rate(performance.now()).toFixed(0);
     fields.coalesced.textContent = String(coalesced);
   }

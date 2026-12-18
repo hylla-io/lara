@@ -33,12 +33,12 @@ function table(head: readonly string[], rows: readonly (readonly string[])[]): s
 
 function summaryTable(rows: readonly ContestantSummary[]): string {
   return table(
-    ["Contestant", "Pages", "Failed", "Lines right", "Character error rate", "Math right", "Labels right", "Errors near a doubt", "Doubts on or beside an error", "Doubts with a look-alike reading", "Cost per page", "Seconds per page"],
+    ["Contestant", "Pages", "Failed", "Lines right", "Character error rate", "Math right", "Labels right", "Doubt F1", "Doubt precision", "Doubt recall", "Doubt recall, one character of slack", "Doubt coverage", "Cost per page", "Seconds per page"],
     [...rows]
       .sort((a, b) => a.cer - b.cer || (a.contestant < b.contestant ? -1 : 1))
       .map((r) => [
         r.contestant, String(r.pages), String(r.failed), pct(r.linesRight), r.cer.toFixed(3), pct(r.mathRight), pct(r.labelsRight),
-        pct(r.doubtsCaught), pct(r.doubtsNearError), pct(r.doubtsLookAlike), usd(r.costPerPageUsd), r.secondsPerPage.toFixed(1),
+        pct(r.doubtF1), pct(r.doubtPrecision), pct(r.doubtRecall), pct(r.doubtRecallWithSlack), pct(r.doubtCoverage), usd(r.costPerPageUsd), r.secondsPerPage.toFixed(1),
       ]),
   );
 }
@@ -64,7 +64,7 @@ export function renderReport(options: ReportOptions): string {
     `Seed ${options.seed}. Spent ${usd(options.spentUsd)} of a cap of ${usd(options.capUsd)}. ${options.itemIds.length} items in the set.`,
     ...lostLine(options.scores),
     "",
-    "Lines right: truth lines read exactly, after normalisation. Character error rate: edit distance over the length of the truth, lower is better. Math right: math lines whose LaTeX is equivalent after normalisation. Labels right: of the list numbers in the truth (\"2.\"), those read with the same number; labels are compared apart from the lines. Errors near a doubt: the share of wrongly read characters under a doubt mark or right beside one. Doubts on or beside an error: the share of doubt marks with a wrong character under them or right beside them. Doubts with a look-alike reading: the share of doubt marks whose other readings differ only by case, accent or a shape that looks alike (Ä or A, 0 or O, 1 or 7), so the doubt was fair even where the reading was right. n/a: nothing to measure.",
+    "Lines right: truth lines read exactly, after normalisation. Character error rate: edit distance over the length of the truth, lower is better. Math right: math lines whose LaTeX is equivalent after normalisation. Labels right: of the list numbers in the truth (\"2.\"), those read with the same number; labels are compared apart from the lines. Doubt marks are judged against the truth, character by character. Doubt precision: of the marked characters, the share that were read wrong, or whose mark offered the true reading; a mark on a character read right is a false alarm, even if its other reading only changes the case. Doubt recall: of the wrongly read characters, the share under a mark; the slack column also counts one right beside a mark. Doubt coverage: the share of all characters read that are marked. Doubt F1: one number from precision and recall; high only when the marks are both few and right. A reader that marks everything shows high recall, low precision, high coverage and a low F1. n/a: nothing to measure.",
   ];
   const summaries = summariseScores(options.scores);
   for (const condition of ["plain", "style"] as const) {

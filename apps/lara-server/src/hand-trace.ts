@@ -1,11 +1,14 @@
 /**
  * Tracing: a vision model reads a photo or a tablet drawing of handwritten characters and gives,
- * for each character in reading order, its box and its pen path as polylines through the middle
- * of the stroke. Coordinates are fractions of the image. The reply is checked and capped here,
- * then cleaned (points kept inside the image, repeats dropped) and grouped by character, so the
- * trainer can take each one as a sample of that letter.
+ * for each character in reading order, its line, its box and its pen path as polylines through
+ * the middle of the stroke. Coordinates are fractions of the image. The reply is checked and
+ * capped here (points kept inside the image, repeats dropped), then handstil's fromTraced turns
+ * each letter into a clean sample in the trainer's units: jumps split, paths smoothed, the
+ * baseline and x-height measured per line, and timing and pressure from its speed model. The
+ * letters fromTraced leaves out come back with its reasons.
  */
 import type { Model } from "blicka";
+import { DEFAULT_METRICS, fromTraced, type HandMetrics, type TracedSample } from "handstil";
 import { askChecked, type Checked, isFiniteNumber } from "./agent-call.ts";
 import { isRecord } from "lara-delat";
 
@@ -19,14 +22,27 @@ const SLACK = 0.02;
 
 export type TracePoint = readonly [number, number];
 
-export interface TraceSample {
+/** One character as the model traced it, checked and cleaned, in reading order. */
+export interface TracedChar {
+  readonly char: string;
+  /** The line of the image it is on, from 0, top line first. */
+  readonly line: number;
   readonly paths: readonly (readonly TracePoint[])[];
   readonly box: { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
 }
 
-export interface TracedLetter {
+/** A letter fromTraced left out: its place in the traced list, its character and handstil's reason. */
+export interface LeftOut {
+  readonly index: number;
   readonly char: string;
-  readonly samples: readonly TraceSample[];
+  readonly problem: string;
+}
+
+/** What POST /api/hand/trace answers. */
+export interface TraceResult {
+  /** handstil's TracedSample: { index, char, sample: { strokes, baseline, xHeight } }, in the trainer's units. */
+  readonly samples: readonly TracedSample[];
+  readonly left: readonly LeftOut[];
 }
 
 const num = { type: "number" } as const;
@@ -41,9 +57,10 @@ export const TRACE_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["char", "box", "paths"],
+        required: ["char", "line", "box", "paths"],
         properties: {
           char: { type: "string" },
+          line: { type: "integer" },
           box: { type: "object", additionalProperties: false, required: ["x", "y", "w", "h"], properties: { x: num, y: num, w: num, h: num } },
           paths: { type: "array", items: { type: "array", items: { type: "array", items: num } } },
         },
@@ -62,6 +79,7 @@ export function traceTask(expect: string | null): string {
   const lines = [
     "These are handwritten characters. For each character, in reading order (left to right, then the next line down), give:",
     "- char: the one character it is (a letter, digit or symbol), exactly as written, upper or lower case kept.",
+    "- line: which line of writing it is on, counting from 0 for the top line.",
     "- box: its bounding box around the ink, as x, y, w, h.",
     "- paths: its pen path, as one or more polylines. Each polyline is one pen-down movement: a list of [x, y] points that follows the middle of the stroke, in the order and direction a hand would write it.",
     "",
@@ -84,16 +102,17 @@ const inRange = (v: number): boolean => v >= -SLACK && v <= 1 + SLACK;
 const clamp01 = (v: number): number => Math.round(Math.min(1, Math.max(0, v)) * 10_000) / 10_000;
 
 /** Checks a tracing reply and cleans it; a reply over any limit or out of the image is refused. */
-export function checkTrace(reply: unknown, expect: string | null): Checked<TracedLetter[]> {
+export function checkTrace(reply: unknown, expect: string | null): Checked<TracedChar[]> {
   const problems: string[] = [];
   if (!isRecord(reply) || !Array.isArray(reply.chars)) return { ok: false, problems: ["the reply must be an object with a chars list"] };
   if (reply.chars.length > TRACE_LIMITS.chars) return { ok: false, problems: ["at most " + TRACE_LIMITS.chars + " characters"] };
   let total = 0;
-  const found: { char: string; sample: TraceSample }[] = [];
+  const found: TracedChar[] = [];
   reply.chars.forEach((c: unknown, i: number) => {
     const at = "chars[" + i + "]";
     if (!isRecord(c)) return problems.push(at + " must be an object");
     if (!isChar(c.char)) problems.push(at + ".char must be exactly one character");
+    if (!Number.isSafeInteger(c.line) || (c.line as number) < 0 || (c.line as number) >= TRACE_LIMITS.chars) problems.push(at + ".line must be a whole number from 0");
     const b = c.box;
     if (!isRecord(b) || ![b.x, b.y, b.w, b.h].every(isFiniteNumber)) return problems.push(at + ".box must have numbers x, y, w and h");
     const [x, y, w, h] = [b.x, b.y, b.w, b.h] as number[];
@@ -117,7 +136,12 @@ export function checkTrace(reply: unknown, expect: string | null): Checked<Trace
       if (pts.length >= 2) paths.push(pts);
     });
     if (problems.length === 0 && paths.length === 0) problems.push(at + " has no polyline with two different points");
-    if (problems.length === 0) found.push({ char: c.char as string, sample: { paths, box: { x: clamp01(x!), y: clamp01(y!), w: clamp01(w!), h: clamp01(h!) } } });
+    if (problems.length === 0) {
+      const bx = clamp01(x!);
+      const by = clamp01(y!);
+      // The box is kept inside the image, as fromTraced asks.
+      found.push({ char: c.char as string, line: c.line as number, paths, box: { x: bx, y: by, w: Math.min(clamp01(w!), 1 - bx), h: Math.min(clamp01(h!), 1 - by) } });
+    }
   });
   if (total > TRACE_LIMITS.points) problems.push("at most " + TRACE_LIMITS.points + " points in all");
   if (problems.length === 0 && expect !== null) {
@@ -126,19 +150,36 @@ export function checkTrace(reply: unknown, expect: string | null): Checked<Trace
     if (got.length > want.length || got.some((ch, k) => ch !== want[k])) problems.push("the characters should follow the person's list " + JSON.stringify(want.join("")) + " in order; you gave " + JSON.stringify(got.join("")));
   }
   if (problems.length > 0) return { ok: false, problems };
-  const letters = new Map<string, TraceSample[]>();
-  for (const f of found) letters.set(f.char, [...(letters.get(f.char) ?? []), f.sample]);
-  return { ok: true, value: [...letters].map(([char, samples]) => ({ char, samples })) };
+  return { ok: true, value: found };
+}
+
+/**
+ * The checked characters as handstil's fromTraced takes them, run through it: clean samples in
+ * the units of the trainer's guide box, and the letters it left out with its reasons.
+ */
+export function toSamples(chars: readonly TracedChar[], options: { imageSize: { width: number; height: number }; metrics?: HandMetrics }): TraceResult {
+  const letters = chars.map((c) => ({
+    char: c.char,
+    line: c.line,
+    box: { x: c.box.x, y: c.box.y, width: c.box.w, height: c.box.h },
+    strokes: c.paths.map((p) => p.map(([x, y]) => ({ x, y }))),
+  }));
+  const done = fromTraced(letters, { imageSize: options.imageSize, metrics: options.metrics ?? DEFAULT_METRICS });
+  return { samples: done.samples, left: done.problems.map((p) => ({ index: p.index, char: chars[p.index]?.char ?? "", problem: p.problem })) };
 }
 
 export interface TraceInput {
   readonly image: { readonly mediaType: string; readonly data: string };
   readonly expect: string | null;
+  /** The picture's size in pixels, read from its header. */
+  readonly imageSize: { readonly width: number; readonly height: number };
+  /** The metrics of the hand the samples are for; handstil's defaults when absent. */
+  readonly metrics?: HandMetrics;
 }
 
-export async function traceHand(model: Model, input: TraceInput): Promise<TracedLetter[]> {
+export async function traceHand(model: Model, input: TraceInput): Promise<TraceResult> {
   let rounds = 0;
-  return askChecked({
+  const chars = await askChecked({
     model,
     system: TRACE_SYSTEM,
     first: { role: "user", parts: [{ type: "image", mediaType: input.image.mediaType, data: input.image.data }, { type: "text", text: traceTask(input.expect) }] },
@@ -150,4 +191,5 @@ export async function traceHand(model: Model, input: TraceInput): Promise<Traced
     // kept, since the photo may simply hold fewer or other characters than they said.
     check: (reply) => checkTrace(reply, rounds++ === 0 ? input.expect : null),
   });
+  return toSamples(chars, { imageSize: input.imageSize, ...(input.metrics ? { metrics: input.metrics } : {}) });
 }

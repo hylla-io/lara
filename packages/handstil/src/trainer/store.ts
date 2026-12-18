@@ -5,6 +5,8 @@ import { validateGlyph, validateHand } from "../validate.ts";
 import {
   DEFAULT_RULES,
   type EntryStatus,
+  SAMPLE_SOURCES,
+  type SampleSource,
   TRAINER_FORMAT,
   TRAINER_FORMAT_VERSION,
   type TrainerEntry,
@@ -47,7 +49,10 @@ function sample(v: unknown, path: string): TrainerSample {
     }
     return s as Stroke;
   });
-  return { strokes, baseline: num(o.baseline, `${path}.baseline`, -1e7, 1e7), xHeight: num(o.xHeight, `${path}.xHeight`, 1e-6, 1e7) };
+  const out = { strokes, baseline: num(o.baseline, `${path}.baseline`, -1e7, 1e7), xHeight: num(o.xHeight, `${path}.xHeight`, 1e-6, 1e7) };
+  if (o.source === undefined) return out;
+  if (!(SAMPLE_SOURCES as readonly unknown[]).includes(o.source)) fail(`${path}.source`, `must be one of ${SAMPLE_SOURCES.join(", ")}`);
+  return { ...out, source: o.source as SampleSource };
 }
 
 const STATUSES: readonly EntryStatus[] = ["collecting", "fitted", "accepted", "skipped"];
@@ -94,6 +99,46 @@ export function saveTrainer(state: TrainerState): string {
   return JSON.stringify(state);
 }
 
+function parse(text: string, path: string): Obj {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    fail(path, "is not valid JSON");
+  }
+  return obj(parsed, path);
+}
+
+/**
+ * Progress JSON split into the hand and the rest, so a store that keeps the hand on its own
+ * need not keep or send it twice. Both parts are JSON text; `joinProgress` puts them back.
+ * Nothing is checked here beyond the outline: `loadTrainer` checks the joined progress.
+ */
+export function splitProgress(text: string): { hand: string; progress: string } {
+  const o = parse(text, "trainer");
+  if (o.format !== TRAINER_FORMAT) fail("format", `must be "${TRAINER_FORMAT}"`);
+  const { hand, ...rest } = o;
+  return { hand: JSON.stringify(obj(hand, "hand")), progress: JSON.stringify(rest) };
+}
+
+/**
+ * The progress JSON again from its two parts. The hand goes back where `saveTrainer` puts it,
+ * after the version, so joining what `splitProgress` made gives the same text.
+ */
+export function joinProgress(parts: { hand: string; progress: string }): string {
+  const hand = parse(parts.hand, "hand");
+  const rest = parse(parts.progress, "trainer");
+  if (rest.format !== TRAINER_FORMAT) fail("format", `must be "${TRAINER_FORMAT}"`);
+  if (Object.hasOwn(rest, "hand")) fail("hand", "the progress part must not hold a hand of its own");
+  const out: Obj = {};
+  for (const [k, v] of Object.entries(rest)) {
+    out[k] = v;
+    if (k === "version") out.hand = hand;
+  }
+  if (!Object.hasOwn(out, "hand")) out.hand = hand;
+  return JSON.stringify(out);
+}
+
 /** Progress from JSON text; throws HandError on bad JSON or a bad field. A held slip is not kept. */
 export function loadTrainer(text: string): TrainerState {
   let parsed: unknown;
@@ -104,6 +149,7 @@ export function loadTrainer(text: string): TrainerState {
   }
   const o = obj(parsed, "trainer");
   if (o.format !== TRAINER_FORMAT) fail("format", `must be "${TRAINER_FORMAT}"`);
+  if (o.hand === undefined) fail("hand", "is missing; join the hand and the progress with joinProgress first");
   // Version 1 differs only in the hand and glyphs inside it, which the hand reader migrates.
   if (o.version !== 1 && o.version !== TRAINER_FORMAT_VERSION) fail("version", `this build reads versions 1 and ${TRAINER_FORMAT_VERSION}`);
   const rawHand = obj(o.hand, "hand");

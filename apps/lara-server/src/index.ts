@@ -12,7 +12,7 @@
  * The /api/ requests are in api.ts (the notebook endpoints in notebook.ts, the study endpoints
  * in study-api.ts over study.ts, the hand endpoints in hand-api.ts, the export in export.ts);
  * CONTRACT.md lists them all. "up" starts the math service as a child first (launcher.ts). The reader is set up once at start from
- * OPENROUTER_API_KEY and --read-model (reader.ts); FUNDERA_URL is checked first (math-url.ts).
+ * --reader, OPENROUTER_API_KEY and --read-model (reader.ts); FUNDERA_URL is checked first (math-url.ts).
  */
 import { type FSWatcher, watch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
@@ -29,18 +29,21 @@ import { DEFAULT_MATH_URL, mathDoor } from "./math.ts";
 import { checkMathUrl } from "./math-url.ts";
 import { createNotebook } from "./notebook.ts";
 import { createPageStore } from "./pages.ts";
-import { makeReader, type Reader, spent, todayLedger } from "./reader.ts";
+import { makeReader, type Reader, type ReaderKind, spent, todayLedger } from "./reader.ts";
 import { createReadingStore } from "./readings.ts";
 import { createNonceMemory, openReplayFloor } from "./replay.ts";
 import { jsonlLedger } from "uttag";
 import {
   cacheControl,
+  CONTENT_SECURITY_POLICY,
   contentType,
   DEFAULT_ESTIMATE_USD_PER_CALL,
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_PAGES,
   DEFAULT_MAX_USD_PER_DAY,
-  hostAllowed,
+  type Door,
+  doorOf,
+  HSTS_VALUE,
   type NetIface,
   pickTailscaleAddress,
   secureContextNote,
@@ -55,6 +58,8 @@ import { createStudy } from "./study.ts";
 import { createStudyApi } from "./study-api.ts";
 import { createHandApi } from "./hand-api.ts";
 import { createHandStore } from "./hand.ts";
+import { createSectionStore } from "./sections.ts";
+import { createSectionsApi } from "./sections-api.ts";
 import { nodeLauncherEdges, runUp, startMath } from "./launcher.ts";
 import { type Scheduler, simpleScheduler } from "karta";
 import { handleSync, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps } from "./sync.ts";
@@ -65,7 +70,10 @@ export {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_PAGES,
   DEFAULT_PORT,
+  type Door,
+  doorOf,
   hostAllowed,
+  HSTS_VALUE,
   isTailscaleIpv4,
   type NetIface,
   originAllowed,
@@ -87,7 +95,20 @@ export { checkEntry, handleSync, pathWithQuery, type SyncDeps, UNAUTHORISED_BODY
 export { privateTextFile, type TextFile } from "./files.ts";
 export { checkTitle, createPageStore, DEFAULT_TITLE, FIRST_PAGE, foldPages, PageInputError, type PageStore, type PageSummary } from "./pages.ts";
 export { type CorrectionReason, createReadingStore, foldReadings, type PageBox, parseBlocks, ReadingInputError, type ReadingRecord, type ReadingStore } from "./readings.ts";
-export { KEY_VARIABLE, localDay, makeReader, OPENROUTER_BASE_URL, type Reader, type ReaderSetup, spent, todayLedger } from "./reader.ts";
+export {
+  DEFAULT_CLAUDE_CODE_MODEL,
+  isReaderKind,
+  KEY_VARIABLE,
+  localDay,
+  makeReader,
+  OPENROUTER_BASE_URL,
+  type Reader,
+  READER_KINDS,
+  type ReaderKind,
+  type ReaderSetup,
+  spent,
+  todayLedger,
+} from "./reader.ts";
 export { DEFAULT_MATH_URL, HEALTH_TTL_MS, isMathOp, MATH_OPS, type MathAnswer, type MathDoor, mathDoor, type MathOp, type MathSetup, type MathStatus, SECRET_VARIABLE } from "./math.ts";
 export { checkMathUrl } from "./math-url.ts";
 export { API_CONFIG, API_MATH, API_PAGES, API_READ, API_READINGS, createNotebook, isNotebookPath, loadStyle, type Notebook, type NotebookDeps } from "./notebook.ts";
@@ -129,20 +150,55 @@ export {
   publicProblem,
   type StudyApi,
 } from "./study-api.ts";
-export { API_HAND, API_HAND_ADVISE, API_HAND_TRACE, createHandApi, type HandApi, type HandApiDeps, isHandPath } from "./hand-api.ts";
-export { createHandStore, HAND_SAVE_VERSION, HandInputError, type HandStore, type HandStoreDeps, HandStoreError, KIND_HAND_SAVE, MAX_HAND_BYTES, type StoredHand } from "./hand.ts";
-export { type TracedLetter, type TraceSample, TRACE_LIMITS, TRACE_SCHEMA, checkTrace, traceHand } from "./hand-trace.ts";
-export { type Advice, ADVISE_SCHEMA, adviseHand, checkAdvice, describeForAgent, type ProposedAdjustment } from "./hand-advise.ts";
+export { API_HAND, API_HAND_ADVISE, API_HAND_TRACE, createHandApi, type HandApi, type HandApiDeps, isHandPath, MAX_HAND_BODY, TRACE_TYPES_TEXT } from "./hand-api.ts";
+export {
+  checkedHand,
+  checkedProgressText,
+  createHandStore,
+  HAND_SAVE_VERSION,
+  HandInputError,
+  type HandStore,
+  type HandStoreDeps,
+  HandStoreError,
+  HandTooLargeError,
+  KIND_HAND_SAVE,
+  MAX_HAND_BYTES,
+  MAX_PROGRESS_BYTES,
+  type StoredHand,
+} from "./hand.ts";
+export { checkTrace, type LeftOut, TRACE_IMAGE_TYPES, TRACE_LIMITS, TRACE_SCHEMA, type TracedChar, traceHand, type TraceResult, toSamples } from "./hand-trace.ts";
+export { fromBase64, imageSize, type ImageSize, type ImageType } from "./image-size.ts";
+export { type Advice, ADVISE_SCHEMA, adviseHand, checkAdvice, describeForAgent, type ProposedAdjustment, settingsForAgent } from "./hand-advise.ts";
 export { stepVerdicts } from "./notebook.ts";
-export { type Child, childEnv, type LauncherEdges, LEAN_PROJECT_VARIABLE, type MathChild, nodeLauncherEdges, runUp, serverEnv, type Spawn, startMath } from "./launcher.ts";
+export { createSectionStore, DEFAULT_SHOW, foldSections, type FoldedSections, IMPLICIT_ORDER, IMPLICIT_SECTION, type Section, SectionExistsError, SectionInputError, type SectionStore } from "./sections.ts";
+export { blocksText, foldWord, MAX_HITS, MAX_QUERY, MAX_QUERY_WORDS, pageDocs, queryWords, type Search, type SearchDoc, type SearchHit, textSearch, wordsOf } from "./search.ts";
+export { API_SEARCH, API_SECTIONS, createSectionsApi, isSectionsPath, sectionMethods, type SectionsApi, type SectionsApiDeps } from "./sections-api.ts";
+export {
+  type Child,
+  isReservedPort,
+  RESERVED_PORT_RANGE,
+  RESERVED_PORTS,
+  CHILD_ENV_NAMES,
+  CHILD_ENV_PREFIXES,
+  childEnv,
+  type LauncherEdges,
+  LEAN_PROJECT_VARIABLE,
+  type MathChild,
+  nodeLauncherEdges,
+  runUp,
+  serverEnv,
+  type Spawn,
+  startMath,
+  STOP_SIGNALS,
+  type StopSignal,
+} from "./launcher.ts";
 
 const REBUILD_SETTLE_MS = 150;
 
 const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
-  "Content-Security-Policy":
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+  "Content-Security-Policy": CONTENT_SECURITY_POLICY,
 };
 
 function reply(status: number, body: string | Uint8Array<ArrayBuffer>, type: string, cache = "no-store"): Response {
@@ -192,7 +248,9 @@ export interface StartOptions {
   /** Epoch milliseconds; defaults to Date.now. */
   readonly now?: () => number;
   readonly randomBytes?: (n: number) => Uint8Array;
-  /** The reader's model id (--read-model); without it the reader is not ready. */
+  /** Which reader (--reader); OpenRouter by default. */
+  readonly readerKind?: ReaderKind;
+  /** The reader's model id (--read-model); without it an OpenRouter reader is not ready. */
   readonly readModel?: string | null;
   readonly providers?: readonly string[];
   readonly maxUsdPerDay?: number;
@@ -209,6 +267,8 @@ export interface StartOptions {
   readonly exportEnabled?: boolean;
   /** The review scheduler; defaults to karta's simpleScheduler. */
   readonly scheduler?: Scheduler;
+  /** An HTTPS proxy ("tailscale serve") is in front of the loopback listener (--behind-https); see doorOf. */
+  readonly behindHttps?: boolean;
 }
 
 export interface RunningServer {
@@ -257,10 +317,26 @@ function serveApplet(ctx: Context, path: string, head: boolean): Response {
 }
 
 async function handle(ctx: Context, request: Request, boundAddress: string, secure: boolean): Promise<Response> {
-  const host = request.headers.get("host");
-  if (!hostAllowed({ host, port: ctx.port(), boundAddress, allowHosts: ctx.options.allowHosts }) || host === null) {
-    return text(403, "this Host is not allowed");
-  }
+  const door = doorOf({
+    host: request.headers.get("host"),
+    port: ctx.port(),
+    boundAddress,
+    allowHosts: ctx.options.allowHosts,
+    secure,
+    behindHttps: ctx.options.behindHttps ?? false,
+    forwardedHost: request.headers.get("x-forwarded-host"),
+    forwardedProto: request.headers.get("x-forwarded-proto"),
+  });
+  if (door === null) return text(403, "this Host is not allowed");
+  const response = await route(ctx, request, door);
+  // A name the HTTPS proxy serves stays https in the browser from now on.
+  if (door.hsts) response.headers.set("Strict-Transport-Security", HSTS_VALUE);
+  return response;
+}
+
+async function route(ctx: Context, request: Request, door: Door): Promise<Response> {
+  const host = door.host;
+  const secure = door.scheme === "https";
   const path = new URL(request.url).pathname;
   if (path.startsWith(SYNC_PREFIX)) return handleSync(ctx.sync, request);
   if (isApiPath(path)) {
@@ -320,6 +396,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const reader =
     options.reader ??
     makeReader({
+      kind: options.readerKind ?? "openrouter",
       env,
       readModel: options.readModel ?? null,
       providers: options.providers ?? [],
@@ -330,8 +407,9 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       onLedgerError: () => log("lara-server: the ledger could not be written"),
       fetch: netFetch,
     });
-  log("lara-server: reader " + (reader.ready ? "ready, model " + reader.modelName : "not ready: " + reader.why));
+  log("lara-server: reader " + (reader.ready ? "ready, " + (reader.kind ?? "openrouter") + ", model " + reader.modelName : "not ready: " + reader.why));
   const readings = createReadingStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
+  const sections = createSectionStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
   const math = mathDoor({ url: mathUrl, env, fetch: (u, init) => netFetch(u, init), timeout: (ms) => AbortSignal.timeout(ms), now });
   const notebook = createNotebook({
     pages,
@@ -373,7 +451,8 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         reader,
         log,
       }),
-      exporter: options.exportEnabled === false ? null : createExporter({ pages, strokes: stores.store, readings, log }),
+      sections: createSectionsApi({ sections, log: stores.log, pages }),
+      exporter: options.exportEnabled === false ? null : createExporter({ pages, strokes: stores.store, readings, sections, log }),
       log,
     },
     sync: {
@@ -456,8 +535,8 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   return { port, urls, stop };
 }
 
-/** The server's options from the parsed flags. */
-function serverOptions(args: ServerArgs, dataDir: string, env?: (name: string) => string | undefined): StartOptions {
+/** The server's options from the parsed flags; "up" and the plain server both start from these. */
+export function serverOptions(args: ServerArgs, dataDir: string, env?: (name: string) => string | undefined): StartOptions {
   return {
     port: args.port,
     tailscale: args.tailscale,
@@ -467,12 +546,14 @@ function serverOptions(args: ServerArgs, dataDir: string, env?: (name: string) =
     log: console.log,
     maxPages: args.maxPages,
     maxBytes: args.maxBytes,
+    readerKind: args.reader,
     readModel: args.readModel,
     providers: args.providers,
     maxUsdPerDay: args.maxUsdPerDay,
     estimateUsdPerCall: args.estimateUsdPerCall,
     allowRemoteMath: args.allowRemoteMath,
     exportEnabled: !args.noExport,
+    behindHttps: args.behindHttps,
     ...(env ? { env } : {}),
     ...(args.tlsCert !== null && args.tlsKey !== null ? { tls: { cert: args.tlsCert, key: args.tlsKey } } : {}),
   };
@@ -481,7 +562,10 @@ function serverOptions(args: ServerArgs, dataDir: string, env?: (name: string) =
 function announce(args: ServerArgs, running: RunningServer): void {
   for (const url of running.urls) console.log("lara-server: " + url);
   const scheme = args.tlsCert !== null ? "https://" : "http://";
-  for (const h of args.allowHosts) console.log("lara-server: also as " + scheme + h + ":" + running.port + "/ (--allow-host)");
+  for (const h of args.allowHosts) {
+    if (args.behindHttps) console.log("lara-server: also as https://" + h + "/ through the HTTPS proxy in front of port " + running.port + " (--allow-host, --behind-https)");
+    else console.log("lara-server: also as " + scheme + h + ":" + running.port + "/ (--allow-host)");
+  }
   const note = secureContextNote(args);
   if (note !== null) console.log(note);
 }
@@ -518,7 +602,7 @@ if (import.meta.main) {
     const edges = nodeLauncherEdges(console.log);
     await runUp({
       noMath: command.noMath,
-      startMath: () => startMath(edges, { serviceDir: join(import.meta.dir, "..", "..", "..", "services", "fundera") }),
+      startMath: (track) => startMath(edges, { serviceDir: join(import.meta.dir, "..", "..", "..", "services", "fundera"), onChild: track }),
       startServer: async (env) => {
         const running = await startServer(serverOptions(args, args.dataDir ?? defaultData, env));
         announce(args, running);

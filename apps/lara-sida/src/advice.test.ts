@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { applyAdjustments, BUILTIN_HAND } from "handstil";
-import { accepted, adjustmentWords, adviceState, previewPair, previewText, refusedOnApply, rejected, undone } from "./advice.ts";
+import { accepted, adjustmentWords, adviceState, previewNames, previewPair, previewText, refusedOnApply, rejected, undone } from "./advice.ts";
+
+const plain = (adjustments: readonly Parameters<typeof adjustmentWords>[0][]) => adjustments.map((adjustment) => ({ adjustment, why: "" }));
 
 test("each adjustment in plain words", () => {
   const cases: Array<[Parameters<typeof adjustmentWords>[0], string]> = [
@@ -16,13 +18,13 @@ test("each adjustment in plain words", () => {
 });
 
 test("a proposal the hand cannot take is refused with its reason; the rest wait for the person", () => {
-  const s = adviceState({ adjustments: [{ glyph: "y", setting: "tail", change: 0.8 }, { glyph: "a", setting: "tail", change: 0.8 }, { setting: "slant", change: 99 }], explain: "e", hand: BUILTIN_HAND });
+  const s = adviceState({ proposals: plain([{ glyph: "y", setting: "tail", change: 0.8 }, { glyph: "a", setting: "tail", change: 0.8 }, { setting: "slant", change: 99 }]), explain: "e", hand: BUILTIN_HAND });
   expect(s.items.map((i) => i.status)).toEqual(["proposed", "refused", "refused"]);
   expect(s.items[1]!.problem).toContain("below the baseline");
 });
 
 test("accept, reject and the one undo", () => {
-  let s = adviceState({ adjustments: [{ glyph: "y", setting: "tail", change: 0.8 }, { setting: "slant", change: 1 }], explain: "", hand: BUILTIN_HAND });
+  let s = adviceState({ proposals: plain([{ glyph: "y", setting: "tail", change: 0.8 }, { setting: "slant", change: 1 }]), explain: "", hand: BUILTIN_HAND });
   s = accepted(s, 0);
   s = rejected(s, 1);
   expect(s.items.map((i) => i.status)).toEqual(["accepted", "rejected"]);
@@ -45,4 +47,22 @@ test("the preview writes the same words before and after, and only the change di
   if ("problem" in same) throw new Error(same.problem);
   expect(JSON.stringify(same.after.strokes)).toBe(JSON.stringify(same.before.strokes));
   expect(previewPair(BUILTIN_HAND, { glyph: "a", setting: "tail", change: 0.5 }, 1)).toHaveProperty("problem");
+});
+
+test("each item keeps the agent's reason beside its own words", () => {
+  const s = adviceState({ proposals: [{ adjustment: { glyph: "y", setting: "tail", change: 0.8 }, why: "The tail reaches the next line." }], explain: "", hand: BUILTIN_HAND });
+  expect(s.items[0]).toMatchObject({ why: "The tail reaches the next line.", status: "proposed" });
+});
+
+test("the before and after previews are named by what changed", () => {
+  const names = (a: Parameters<typeof adjustmentWords>[0]) => previewNames(BUILTIN_HAND, applyAdjustments(BUILTIN_HAND, [a]).hand, a);
+  expect(names({ glyph: "y", setting: "tail", change: 0.8 })).toEqual({ before: "The letter y before: tail 1.0", after: "The letter y after: tail 0.8" });
+  expect(names({ glyph: "a", setting: "slant", change: -3 })).toEqual({ before: "The letter a before: slant 0.0", after: "The letter a after: slant -3.0" });
+  const slant = BUILTIN_HAND.settings.slant;
+  expect(names({ setting: "slant", change: 2 })).toEqual({ before: "Your hand before: slant " + (slant).toFixed(1), after: "Your hand after: slant " + (slant + 2).toFixed(1) });
+  const v = names({ glyph: "a", setting: "variation.starts", change: 0.5 });
+  expect(v.after).toBe("The letter a after: variation.starts " + (Number(v.before.split(" ").at(-1)) + 0.5).toFixed(1));
+  const pair = previewPair(BUILTIN_HAND, { glyph: "y", setting: "tail", change: 0.8 }, 9);
+  if ("problem" in pair) throw new Error(pair.problem);
+  expect(pair.names.after).toBe("The letter y after: tail 0.8");
 });

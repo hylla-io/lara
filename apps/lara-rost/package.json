@@ -1,0 +1,13 @@
+{
+  "name": "lara-rost",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Voices for narration: makes speech for a scene and lets a person hear and choose a voice.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@hylla-io/paj": "workspace:*"
+  }
+}

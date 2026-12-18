@@ -21,11 +21,19 @@
       "name": "lara-delat",
       "version": "0.0.0",
     },
+    "apps/lara-rost": {
+      "name": "lara-rost",
+      "version": "0.0.0",
+      "dependencies": {
+        "@hylla-io/paj": "workspace:*",
+      },
+    },
     "apps/lara-server": {
       "name": "lara-server",
       "version": "0.0.0",
       "dependencies": {
         "blicka": "workspace:*",
+        "handstil": "workspace:*",
         "karta": "workspace:*",
         "kvot": "workspace:*",
         "lara-delat": "workspace:*",
@@ -44,6 +52,13 @@
         "karta": "workspace:*",
         "kvot": "workspace:*",
         "lara-delat": "workspace:*",
+        "linje": "workspace:*",
+      },
+    },
+    "apps/lara-yta": {
+      "name": "lara-yta",
+      "version": "0.0.0",
+      "dependencies": {
         "linje": "workspace:*",
       },
     },
@@ -174,9 +189,13 @@
 
     "lara-lastest": ["lara-lastest@workspace:experiments/lastest"],
 
+    "lara-rost": ["lara-rost@workspace:apps/lara-rost"],
+
     "lara-server": ["lara-server@workspace:apps/lara-server"],
 
     "lara-sida": ["lara-sida@workspace:apps/lara-sida"],
+
+    "lara-yta": ["lara-yta@workspace:apps/lara-yta"],
 
     "linje": ["linje@workspace:packages/linje"],
 

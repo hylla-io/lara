@@ -1,11 +1,13 @@
 /**
  * The hand's contract with lara-server, as plain data: the stored hand and the trainer's
  * progress (GET and PUT /api/hand), a photo traced into letters (POST /api/hand/trace) and an
- * agent's proposed adjustments (POST /api/hand/advise). Parsers keep what they can read; a
+ * agent's proposed adjustments, asked about the hand the page holds (POST /api/hand/advise). Parsers keep what they can read; a
  * missing endpoint (404) or a server without a reader (503) is a normal answer the page degrades on.
  */
-import { type Adjustment, type Hand, validateHand } from "handstil";
-import { serverMessage } from "./server-words.ts";
+import { type Adjustment, fromTraced, type Hand, HandError, type TracedLetter, TRACED_LIMITS, validateHand } from "handstil";
+import { joinProgress, splitProgress, TRAINER_LIMITS, type TrainerSample } from "handstil/trainer";
+import { type Stroke, validateStroke } from "linje";
+import { serverError, serverMessage } from "./server-words.ts";
 
 export const API_HAND = "/api/hand";
 export const API_HAND_TRACE = "/api/hand/trace";
@@ -37,18 +39,49 @@ function progressOf(value: unknown): string | null {
   return isObj(value) ? JSON.stringify(value) : null;
 }
 
-/** GET /api/hand: { hand, progress }. */
-export function parseStoredHand(value: unknown): StoredHand {
-  const o = isObj(value) ? value : {};
-  return { hand: handOf(o.hand), progress: progressOf(o.progress) };
+/**
+ * The progress without the hand inside it. The hand always travels and is kept beside the
+ * progress, so keeping it inside too would send and store it twice (handstil's splitProgress).
+ * Text that does not split is kept as it is.
+ */
+export function progressApart(progress: string): string {
+  try {
+    return splitProgress(progress).progress;
+  } catch {
+    return progress;
+  }
 }
 
-/** PUT /api/hand: { hand, progress? }, the progress as the object it holds. */
+/** The progress with the hand put back where the trainer reads it; text that already holds a hand, or does not join, is kept as it is. */
+export function progressJoined(progress: string, hand: Hand | null): string {
+  let o: unknown;
+  try {
+    o = JSON.parse(progress);
+  } catch {
+    return progress;
+  }
+  if (hand === null || !isObj(o) || Object.hasOwn(o, "hand")) return progress;
+  try {
+    return joinProgress({ hand: JSON.stringify(hand), progress });
+  } catch {
+    return progress;
+  }
+}
+
+/** GET /api/hand: { hand, progress }, the progress joined with the hand kept beside it. */
+export function parseStoredHand(value: unknown): StoredHand {
+  const o = isObj(value) ? value : {};
+  const hand = handOf(o.hand);
+  const progress = progressOf(o.progress);
+  return { hand, progress: progress === null ? null : progressJoined(progress, hand) };
+}
+
+/** PUT /api/hand: { hand, progress? }, the progress as the object it holds, without a second copy of the hand. */
 export function handPutBody(hand: Hand, progress?: string | null): string {
   let p: unknown;
   if (progress) {
     try {
-      p = JSON.parse(progress) as unknown;
+      p = JSON.parse(progressApart(progress)) as unknown;
     } catch {
       p = undefined;
     }
@@ -66,22 +99,60 @@ export interface FracBox {
   readonly h: number;
 }
 
-/** One traced writing of a character: its paths and box, in fractions of the image. */
-export interface TracedSample {
+/** Where a writing sits on the photo, when the server says: its paths and box in fractions of the image. */
+export interface PhotoPlace {
   readonly paths: readonly (readonly (readonly [number, number])[])[];
   readonly box: FracBox;
 }
 
-export interface TracedLetter {
+/** One traced writing of a character, as a sample in the trainer's guide-box units. */
+export interface TracedWriting {
   readonly char: string;
-  readonly samples: readonly TracedSample[];
+  readonly sample: TrainerSample;
+  /** Only an older server says where the writing is on the photo. */
+  readonly place?: PhotoPlace;
+}
+
+/** A writing the tracing left out, with the reason in plain words; `index` counts from 0. */
+export interface LeftOut {
+  readonly char?: string;
+  readonly index: number;
+  readonly reason: string;
+}
+
+export interface Trace {
+  readonly writings: readonly TracedWriting[];
+  readonly leftOut: readonly LeftOut[];
 }
 
 const unit = (v: unknown): v is number => finite(v) && v >= -0.5 && v <= 1.5;
+const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 const MAX_LETTERS = 400;
+const MAX_WRITINGS = 400;
 const MAX_POINTS = 2000;
+const MAX_REASON = 200;
 
-function parseSample(v: unknown): TracedSample | undefined {
+const charOf = (v: unknown): string | undefined => (typeof v === "string" && v !== "" && Array.from(v).length <= 8 ? v : undefined);
+const line = (s: string): string => {
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length > MAX_REASON ? t.slice(0, MAX_REASON - 1) + "…" : t;
+};
+
+/** A cleaned sample from a current server, checked as the trainer would check it; undefined when it does not hold. */
+function cleanSample(v: unknown): TrainerSample | undefined {
+  if (!isObj(v) || !Array.isArray(v.strokes) || v.strokes.length === 0 || v.strokes.length > TRAINER_LIMITS.strokes) return undefined;
+  if (!finite(v.baseline) || !finite(v.xHeight) || v.xHeight <= 0) return undefined;
+  try {
+    for (const s of v.strokes) validateStroke(s as Stroke);
+  } catch {
+    return undefined;
+  }
+  // Every writing this route sends was traced off a photo, and the trainer records that.
+  return { strokes: v.strokes as Stroke[], baseline: v.baseline, xHeight: v.xHeight, source: "photo" };
+}
+
+/** An older server's writing: paths and a box in fractions of the image. */
+function oldPlace(v: unknown): PhotoPlace | undefined {
   if (!isObj(v) || !isObj(v.box) || !Array.isArray(v.paths)) return undefined;
   const b = v.box;
   if (!unit(b.x) || !unit(b.y) || !finite(b.w) || !finite(b.h) || b.w <= 0 || b.h <= 0) return undefined;
@@ -93,14 +164,96 @@ function parseSample(v: unknown): TracedSample | undefined {
   return paths.length === 0 ? undefined : { paths, box: { x: b.x, y: b.y, w: b.w, h: b.h } };
 }
 
-/** POST /api/hand/trace: { letters: [{ char, samples: [{ paths, box }] }] }. */
-export function parseTrace(value: unknown): TracedLetter[] {
+/** handstil's tracing input for an older server's writing, its numbers kept inside the image. */
+function tracedInput(char: string, place: PhotoPlace): TracedLetter {
+  const x = clamp01(place.box.x);
+  const y = clamp01(place.box.y);
+  return {
+    char,
+    box: { x, y, width: Math.max(1e-6, Math.min(place.box.w, 1 - x)), height: Math.max(1e-6, Math.min(place.box.h, 1 - y)) },
+    strokes: place.paths.slice(0, TRACED_LIMITS.strokes).map((p) => p.map(([px, py]) => ({ x: clamp01(px), y: clamp01(py) }))),
+  };
+}
+
+/** handstil's reason for a letter, without its count in a list the person never saw. */
+const ownReason = (problem: string): string => line(problem.replace(/^Letter \d+(: |, )/, ""));
+
+const isIndex = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+
+/**
+ * The server's answer: { samples: [{ index, char, sample }], left: [{ index, char, problem }] },
+ * handstil's TracedSample list and the letters fromTraced left out with its reasons. `index` is
+ * the letter's place in the traced list, so the reasons name the letter the person sees counted.
+ */
+function currentTrace(value: Obj): Trace {
+  const writings: TracedWriting[] = [];
+  const leftOut: LeftOut[] = [];
+  const samples = Array.isArray(value.samples) ? value.samples.slice(0, MAX_WRITINGS) : [];
+  for (const s of samples) {
+    if (!isObj(s) || !isIndex(s.index)) continue;
+    const char = charOf(s.char);
+    const sample = cleanSample(s.sample);
+    if (char !== undefined && sample !== undefined) writings.push({ char, sample });
+    else leftOut.push({ ...(char === undefined ? {} : { char }), index: s.index, reason: "This writing could not be read." });
+  }
+  const left = Array.isArray(value.left) ? value.left.slice(0, MAX_LETTERS) : [];
+  for (const l of left) {
+    if (!isObj(l) || !isIndex(l.index) || typeof l.problem !== "string" || l.problem.trim() === "") continue;
+    const char = charOf(l.char);
+    leftOut.push({ ...(char === undefined ? {} : { char }), index: l.index, reason: ownReason(l.problem) });
+  }
+  leftOut.sort((a, b) => a.index - b.index);
+  return { writings, leftOut };
+}
+
+/**
+ * POST /api/hand/trace. The current server's answer is { samples, left } (see currentTrace). Two
+ * older shapes are still read: { letters: [{ char, samples: [trainer sample] }], leftOut: [{ char?,
+ * index, reason }] }, and the oldest, { letters: [{ char, samples: [{ paths, box }] }] } in
+ * fractions of the image; those paths go through fromTraced here, with the photo's size, so every
+ * server gives the trainer the same kind of sample. A writing that does not read is left out with
+ * its reason.
+ */
+export function parseTrace(value: unknown, imageSize: { readonly width: number; readonly height: number }): Trace {
+  if (isObj(value) && (Array.isArray(value.samples) || Array.isArray(value.left))) return currentTrace(value);
+  const writings: (TracedWriting | undefined)[] = [];
+  const leftOut: LeftOut[] = [];
+  const old: { at: number; char: string; place: PhotoPlace }[] = [];
   const list = isObj(value) && Array.isArray(value.letters) ? value.letters.slice(0, MAX_LETTERS) : [];
-  return list.flatMap((l) => {
-    if (!isObj(l) || typeof l.char !== "string" || l.char === "" || Array.from(l.char).length > 8 || !Array.isArray(l.samples)) return [];
-    const samples = l.samples.map(parseSample).filter((s): s is TracedSample => s !== undefined);
-    return samples.length === 0 ? [] : [{ char: l.char, samples }];
-  });
+  for (const l of list) {
+    const char = isObj(l) ? charOf(l.char) : undefined;
+    if (!isObj(l) || char === undefined || !Array.isArray(l.samples)) continue;
+    for (const s of l.samples) {
+      if (writings.length >= MAX_WRITINGS) break;
+      const at = writings.length;
+      const sample = cleanSample(s);
+      const place = sample === undefined ? oldPlace(s) : undefined;
+      writings.push(sample === undefined ? undefined : { char, sample });
+      if (place !== undefined) old.push({ at, char, place });
+      else if (sample === undefined) leftOut.push({ char, index: at, reason: "This writing could not be read." });
+    }
+  }
+  if (old.length > 0) {
+    try {
+      const out = fromTraced(old.map((o) => tracedInput(o.char, o.place)), { imageSize });
+      for (const s of out.samples) {
+        const o = old[s.index]!;
+        writings[o.at] = { char: o.char, sample: s.sample, place: o.place };
+      }
+      for (const p of out.problems) leftOut.push({ char: old[p.index]!.char, index: old[p.index]!.at, reason: ownReason(p.problem) });
+    } catch (e) {
+      if (!(e instanceof HandError)) throw e;
+      for (const o of old) leftOut.push({ char: o.char, index: o.at, reason: "The tracing was too large to use. Try a photo with fewer letters." });
+    }
+  }
+  const given = isObj(value) && Array.isArray(value.leftOut) ? value.leftOut.slice(0, MAX_LETTERS) : [];
+  for (const g of given) {
+    if (!isObj(g) || !Number.isSafeInteger(g.index) || (g.index as number) < 0 || typeof g.reason !== "string" || g.reason.trim() === "") continue;
+    const char = charOf(g.char);
+    leftOut.push({ ...(char === undefined ? {} : { char }), index: g.index as number, reason: line(g.reason) });
+  }
+  leftOut.sort((a, b) => a.index - b.index);
+  return { writings: writings.filter((w): w is TracedWriting => w !== undefined), leftOut };
 }
 
 /** The trace request; `expect` is left out when the person typed nothing. */
@@ -111,38 +264,55 @@ export function traceBody(options: { readonly mediaType: string; readonly data: 
 
 // ---- advice ---------------------------------------------------------------------------------------
 
+/** One proposed adjustment and the agent's reason for it. */
+export interface Proposal {
+  readonly adjustment: Adjustment;
+  readonly why: string;
+}
+
 export interface Advice {
-  readonly adjustments: readonly Adjustment[];
+  readonly proposals: readonly Proposal[];
   readonly explain: string;
 }
 
-/** POST /api/hand/advise: { adjustments, explain }. Only the adjustment's own three fields are kept. */
+const MAX_WHY = 300;
+
+/** POST /api/hand/advise: { adjustments: [{ glyph?, setting, change, why }], explain }. Only those fields are kept. */
 export function parseAdvice(value: unknown): Advice | undefined {
   if (!isObj(value) || !Array.isArray(value.adjustments)) return undefined;
-  const adjustments = value.adjustments.slice(0, 50).flatMap((a): Adjustment[] => {
+  const proposals = value.adjustments.slice(0, 50).flatMap((a): Proposal[] => {
     if (!isObj(a) || typeof a.setting !== "string" || !finite(a.change)) return [];
     if (a.glyph !== undefined && typeof a.glyph !== "string") return [];
-    return [{ ...(typeof a.glyph === "string" ? { glyph: a.glyph } : {}), setting: a.setting.slice(0, 64), change: a.change }];
+    const adjustment: Adjustment = { ...(typeof a.glyph === "string" ? { glyph: a.glyph } : {}), setting: a.setting.slice(0, 64), change: a.change };
+    const why = typeof a.why === "string" ? a.why.replace(/\s+/g, " ").trim().slice(0, MAX_WHY) : "";
+    return [{ adjustment, why }];
   });
-  return { adjustments, explain: typeof value.explain === "string" ? value.explain.slice(0, 2000) : "" };
+  return { proposals, explain: typeof value.explain === "string" ? value.explain.slice(0, 2000) : "" };
 }
 
-export function adviseBody(say: string): string {
-  return JSON.stringify({ say: say.trim().slice(0, 2000) });
+/** The advise request: what the person said and the hand as the page holds it now, so the agent sees no older copy. */
+export function adviseBody(say: string, hand: Hand): string {
+  return JSON.stringify({ say: say.trim().slice(0, 2000), hand });
 }
 
 /** A plain sentence for a hand request that failed, with the server's own message when it sent one. */
-export function handFailure(status: number | null, body: unknown, what: "load" | "save" | "trace" | "advise"): string {
-  if (status === null) return what === "save" ? "Not saved: the server cannot be reached. A copy is kept on this device." : "The server cannot be reached right now.";
+export function handFailure(status: number | null, body: unknown, what: "load" | "save" | "trace" | "advise", options: { readonly deviceFull?: boolean } = {}): string {
+  const copy = options.deviceFull ? " This device's storage is full too, so the change is kept only in this open page until it saves." : " A copy is kept on this device.";
+  if (status === null) return what === "save" ? "Not saved: the server cannot be reached." + copy : "The server cannot be reached right now.";
+  const code = serverError(body);
+  if (status === 404 && what === "advise" && code === "no-hand") return "There is no hand to change yet: write a few letters first.";
   if (status === 404) {
     if (what === "trace") return "This server cannot read photos of handwriting yet.";
-    if (what === "advise") return "This server has no agent to ask yet.";
-    return what === "save" ? "This server does not keep a hand yet. A copy is kept on this device." : "This server does not keep a hand yet.";
+    if (what === "advise") return "This server cannot propose changes to a hand yet.";
+    return what === "save" ? "This server does not keep a hand yet." + copy : "This server does not keep a hand yet.";
   }
   if (status === 503) return "No reader is set up on this server, so this cannot be done right now.";
   if (status === 402) return "The spending limit for the reader is reached. Nothing was charged for this.";
   if (status === 502) return "The reader did not give a usable answer. Try again.";
   const said = serverMessage(body);
-  if (status === 422 && what === "save") return "Not saved: the server says the hand is not valid" + (said ? " (" + said + ")." : ".");
-  return (what === "save" ? "Not saved" : "That did not work") + " (the server answered " + status + (said ? ": " + said : "") + ").";
+  const full = options.deviceFull ? copy : "";
+  if (status === 413 && what === "save") return "Not saved: the hand and its samples are too large for the server. Remove some samples, then it saves again." + full;
+  if (status === 413 && what === "trace") return "The photo is too large to send. Try a smaller photo.";
+  if (status === 422 && what === "save") return "Not saved: the server says the hand is not valid" + (said ? " (" + said + ")." : ".") + full;
+  return (what === "save" ? "Not saved" : "That did not work") + " (the server answered " + status + (said ? ": " + said : "") + ")." + full;
 }

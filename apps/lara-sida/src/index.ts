@@ -87,18 +87,18 @@ export { createMeasuredGlyphs, fontCss, fontsById, MATH_FONT_FAMILY, markedIds, 
 export { handPicture, type HandPicture, handSeed, handText, inHand } from "./hand.ts";
 export { type HandMath, type HandMathText, kvotGlyphs, mathInHand, penLine } from "./hand-math.ts";
 export {
-  type Advice, adviseBody, API_HAND, API_HAND_ADVISE, API_HAND_TRACE, type FracBox, handFailure, handOf, handPutBody, parseAdvice, parseStoredHand,
-  parseTrace, type StoredHand, type TracedLetter, type TracedSample, traceBody,
+  type Advice, adviseBody, API_HAND, API_HAND_ADVISE, API_HAND_TRACE, type FracBox, handFailure, handOf, handPutBody, type LeftOut, progressApart, progressJoined, parseAdvice, parseStoredHand,
+  parseTrace, type PhotoPlace, type Proposal, type StoredHand, type Trace, type TracedWriting, traceBody,
 } from "./hand-api.ts";
 export {
-  createHandSaver, type HandSaver, LOCAL_KEY, type LocalCopy, localCopyText, parseLocalCopy, SAVE_DELAY_MS, type SaverDeps, type SaveState, saveStateText,
+  createHandSaver, DEVICE_FULL, type HandSaver, LOCAL_KEY, type LocalCopy, localCopyText, parseLocalCopy, SAVE_DELAY_MS, type SaverDeps, type SaveState, saveStateText,
   type StartingHand, startingHand,
 } from "./hand-save.ts";
 export {
-  acceptedSamples, type Decision, decide, decisionSummary, keyForChar, overlayPath, photoXHeight, sampleFromTrace, type TraceItem, traceItems,
+  acceptedSamples, addedWords, type Decision, decide, decisionSummary, keyForChar, leftOutWords, overlayPath, type TraceItem, traceItems, traceResult,
 } from "./trace-samples.ts";
 export {
-  accepted, adjustmentWords, type AdviceItem, type AdviceState, adviceState, type AdviceStatus, previewPair, previewText, refusedOnApply, rejected, undone,
+  accepted, adjustmentWords, type AdviceItem, type AdviceState, adviceState, type AdviceStatus, previewNames, previewPair, previewText, refusedOnApply, rejected, undone,
 } from "./advice.ts";
 export { dataUrlParts, PHOTO_MAX_SIDE, photoSize } from "./photo.ts";
 export {

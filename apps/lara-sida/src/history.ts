@@ -3,7 +3,7 @@
  * undo and redo stacks. Each user action returns the wire operations the server must receive.
  * Undo never deletes a stroke; it hides or shows it, so redo and the server log stay simple.
  */
-import type { Stroke } from "linje";
+import { restoreOriginal, type Stroke } from "linje";
 
 /** A change the server stores. "add" carries the stroke itself. */
 export type InkOp =
@@ -17,7 +17,13 @@ export type InkAction =
   | { readonly kind: "erase"; readonly ids: readonly string[] }
   | { readonly kind: "clear"; readonly ids: readonly string[] }
   /** A move adds moved copies under new ids and hides the originals, so the server log stays append-only. */
-  | { readonly kind: "move"; readonly from: readonly string[]; readonly to: readonly string[] };
+  | { readonly kind: "move"; readonly from: readonly string[]; readonly to: readonly string[] }
+  /**
+   * A stroke hold-to-clean-up redrew: `id` is the clean stroke, `written` the id of the ink as
+   * written, which the clean stroke carries (linje's restoreOriginal). Undo shows that ink; it is
+   * sent to the server only then, so a kept snap stores the writing once, inside the clean stroke.
+   */
+  | { readonly kind: "clean"; readonly id: string; readonly written: string };
 
 export interface InkState {
   /** Every stroke added, oldest first, hidden ones included. */
@@ -124,11 +130,38 @@ export function moveStrokes(
   return { state: next, ops, ids: to };
 }
 
+/**
+ * Adds a stroke that hold-to-clean-up made, as one undoable action whose undo brings back the ink
+ * as written. A stroke with no written ink inside it is added as plain ink.
+ */
+export function addCleaned(state: InkState, clean: Stroke): InkStep {
+  if (clean.written === undefined || clean.written.id === clean.meta.id) return addStroke(state, clean);
+  if (hasStroke(state, clean.meta.id)) return { state, ops: [] };
+  const next = pushUndo({ ...state, strokes: [...state.strokes, clean] }, { kind: "clean", id: clean.meta.id, written: clean.written.id });
+  return { state: next, ops: [{ kind: "add", stroke: clean }] };
+}
+
+/**
+ * Puts `to` in the place of the visible stroke `from`, as one undoable action: "smooth this
+ * stroke", or the ink as written brought back. A stroke already known (hidden) is shown again
+ * rather than added twice, so the server never sees the same id added again.
+ */
+export function replaceStroke(state: InkState, from: string, to: Stroke): InkStep {
+  if (from === to.meta.id || !visibleStrokes(state).some((s) => s.meta.id === from)) return { state, ops: [] };
+  const known = hasStroke(state, to.meta.id);
+  const added = known ? state : { ...state, strokes: [...state.strokes, to] };
+  const next = pushUndo(withHidden(withHidden(added, [from], true), [to.meta.id], false), { kind: "move", from: [from], to: [to.meta.id] });
+  const ops: InkOp[] = known ? [{ kind: "hide", ids: [from] }, { kind: "show", ids: [to.meta.id] }] : [{ kind: "add", stroke: to }, { kind: "hide", ids: [from] }];
+  return { state: next, ops };
+}
+
 /** The ids an action shows and hides when it is done; undo swaps them. */
 function effect(action: InkAction): { show: readonly string[]; hide: readonly string[] } {
   switch (action.kind) {
     case "add":
       return { show: [action.id], hide: [] };
+    case "clean":
+      return { show: [action.id], hide: [action.written] };
     case "erase":
     case "clear":
       return { show: [], hide: action.ids };
@@ -156,6 +189,14 @@ export function undo(state: InkState): InkStep {
   if (!action) return { state, ops: [] };
   const { show, hide } = effect(action);
   const moved = { ...state, undo: state.undo.slice(0, -1), redo: [...state.redo, action] };
+  if (action.kind === "clean" && !hasStroke(state, action.written)) {
+    // The ink as written was never sent: it comes out of the clean stroke now, under its own id.
+    const clean = state.strokes.find((s) => s.meta.id === action.id);
+    if (clean === undefined) return applyEffect(moved, hide, show);
+    const original = restoreOriginal(clean);
+    const step = applyEffect({ ...moved, strokes: [...moved.strokes, original] }, [], show);
+    return { state: step.state, ops: [{ kind: "add", stroke: original }, ...step.ops] };
+  }
   return applyEffect(moved, hide, show);
 }
 

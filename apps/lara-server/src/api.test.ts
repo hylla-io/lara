@@ -8,6 +8,8 @@ import { mathDoor } from "./math.ts";
 import { createNotebook } from "./notebook.ts";
 import { createPageStore } from "./pages.ts";
 import { createReadingStore } from "./readings.ts";
+import { createSectionStore } from "./sections.ts";
+import { createSectionsApi } from "./sections-api.ts";
 import { createStrokeStore } from "./store.ts";
 import { counterIds, memoryLogFiles, memoryTextFile } from "./test-fakes.ts";
 import { simpleScheduler } from "karta";
@@ -18,6 +20,8 @@ import { createHandStore } from "./hand.ts";
 import { memoryBlobFiles } from "./test-fakes.ts";
 import { openBlobStore } from "./blobs.ts";
 import { smallGraph } from "./study-fixture.ts";
+import { BUILTIN_HAND } from "handstil";
+import { MAX_HAND_BODY } from "./hand-api.ts";
 
 const HOST = "127.0.0.1:8000";
 const stroke = (id: string): string =>
@@ -50,10 +54,12 @@ async function setup(maxPages = 100, options: { exportEnabled?: boolean } = {}) 
     log: (l) => lines.push(l),
   });
   const study = createStudyApi(createStudy({ graphFile: memoryTextFile(), masteryFile: memoryTextFile(), scheduler: simpleScheduler(), now }));
-  const exporter = options.exportEnabled === false ? null : createExporter({ pages, strokes: store, readings, log: (l: string) => lines.push(l) });
+  const sectionStore = createSectionStore({ log, now, newId });
+  const sections = createSectionsApi({ sections: sectionStore, log, pages });
+  const exporter = options.exportEnabled === false ? null : createExporter({ pages, strokes: store, readings, sections: sectionStore, log: (l: string) => lines.push(l) });
   const handStore = createHandStore({ handFile: memoryTextFile(), progressFile: memoryTextFile(), blobs: await openBlobStore({ files: memoryBlobFiles() }), log, now, newId });
   const hand = createHandApi({ store: handStore, reader: { ready: false, why: "no reader in this test" }, log: (l: string) => lines.push(l) });
-  const deps = { store, notebook, study, hand, exporter, log: (l: string) => lines.push(l) };
+  const deps = { store, notebook, study, hand, sections, exporter, log: (l: string) => lines.push(l) };
   const call = async (method: string, path: string, body?: string, headers: Record<string, string> = { "content-type": "application/json" }) => {
     const request = new Request("http://" + HOST + path, { method, headers, ...(body === undefined ? {} : { body }) });
     const r = await handleApi(deps, request, { path: new URL(request.url).pathname, host: HOST, secure: false });
@@ -170,11 +176,78 @@ test("the study endpoints are reached through the API: PUT /api/graph needs the 
 test("the hand routes: GET and PUT /api/hand, POST trace and advise; other methods 405", async () => {
   const s = await setup();
   expect(JSON.parse((await s.call("GET", "/api/hand")).text)).toEqual({ hand: null, progress: null });
-  const hand = { format: "handstil.hand", version: 1, name: "mine", glyphs: {} };
+  const hand = JSON.parse(JSON.stringify(BUILTIN_HAND)) as unknown;
   expect((await s.call("PUT", "/api/hand", JSON.stringify({ hand }))).text).toBe('{"ok":true}');
+  const outline = { format: "handstil.hand", version: 1, name: "mine", glyphs: {} };
+  const refused = await s.call("PUT", "/api/hand", JSON.stringify({ hand: outline }));
+  expect({ status: refused.status, error: JSON.parse(refused.text).error }).toEqual({ status: 422, error: "bad-hand" });
   expect(JSON.parse((await s.call("GET", "/api/hand")).text).hand).toEqual(hand);
   expect((await s.call("POST", "/api/hand", "{}")).status).toBe(405);
   expect(JSON.parse((await s.call("POST", "/api/hand/trace", "{}")).text).error).toBe("no-reader");
   expect(JSON.parse((await s.call("POST", "/api/hand/advise", '{"say":"x"}')).text).error).toBe("no-reader");
   expect((await s.call("PUT", "/api/hand", JSON.stringify({ hand }), { "content-type": "application/json", origin: "https://evil.example" })).status).toBe(403);
+});
+
+test("sections: GET, POST, POST by id and DELETE, each through the API's origin check; old pages read as one ink section", async () => {
+  const s = await setup();
+  await s.store.add("p1", stroke("a"));
+  const listed = JSON.parse((await s.call("GET", "/api/sections?page=p1")).text) as { page: string; sections: Array<{ id: string; implicit?: boolean; ink?: unknown }> };
+  expect(listed).toMatchObject({ page: "p1", sections: [{ id: "all-ink", implicit: true, ink: { strokeIds: ["a"] } }] });
+  const section = { id: "t1", kind: "text", text: { blocks: [{ kind: "text", text: "Momentum is conserved" }] } };
+  const added = await s.call("POST", "/api/sections", JSON.stringify({ page: "p1", section }));
+  expect(added.status).toBe(200);
+  expect(JSON.parse(added.text).section).toMatchObject({ id: "t1", kind: "text", show: { as: "typed" } });
+  expect(JSON.parse((await s.call("POST", "/api/sections", JSON.stringify({ page: "p1", section }))).text).error).toBe("exists");
+  const patched = await s.call("POST", "/api/sections/t1", JSON.stringify({ page: "p1", patch: { show: { as: "hand", hand: { clean: 0.8, spelling: "corrected", seed: 5 } } } }));
+  expect(JSON.parse(patched.text).section.show.as).toBe("hand");
+  const cases: Array<[string, string, string | undefined, Record<string, string> | undefined, number, string]> = [
+    ["GET", "/api/sections?page=Bad", undefined, undefined, 400, "bad-request"],
+    ["POST", "/api/sections", "{", undefined, 400, "bad-request"],
+    ["POST", "/api/sections", JSON.stringify({ page: "p1" }), undefined, 400, "bad-request"],
+    ["POST", "/api/sections", JSON.stringify({ page: "p1", section: { kind: "chart" } }), undefined, 400, "bad-request"],
+    ["POST", "/api/sections/t1", JSON.stringify({ page: "p1", patch: { ink: { strokeIds: [] } } }), undefined, 400, "bad-request"],
+    ["POST", "/api/sections/none", JSON.stringify({ page: "p1", patch: { order: "W" } }), undefined, 404, "not-found"],
+    ["POST", "/api/sections", JSON.stringify({ page: "p1", section }), { "content-type": "application/json", origin: "http://evil.example" }, 403, "origin"],
+    ["DELETE", "/api/sections/t1?page=p1", undefined, { origin: "http://evil.example" }, 403, "origin"],
+    ["DELETE", "/api/sections/none?page=p1", undefined, {}, 404, "not-found"],
+    ["PUT", "/api/sections", "{}", undefined, 405, "method"],
+    ["DELETE", "/api/sections?page=p1", undefined, {}, 405, "method"],
+    ["GET", "/api/sections/t1", undefined, undefined, 405, "method"],
+    ["POST", "/api/search", "{}", undefined, 405, "method"],
+    ["GET", "/api/search?q=", undefined, undefined, 400, "bad-request"],
+    ["GET", "/api/search?q=" + "x".repeat(201), undefined, undefined, 400, "bad-request"],
+  ];
+  for (const [method, path, body, headers, status, error] of cases) {
+    const r = await s.call(method, path, body, headers);
+    expect({ method, path, status: r.status, error: JSON.parse(r.text).error }).toEqual({ method, path, status, error });
+  }
+  const hits = JSON.parse((await s.call("GET", "/api/search?q=moment")).text) as { hits: Array<{ page: string; section: string; snippet: string; score: number }> };
+  expect(hits.hits).toEqual([{ page: "p1", section: "t1", snippet: "Momentum is conserved", score: 1 }]);
+  const doc = JSON.parse((await s.call("GET", "/api/export?page=p1")).text) as { sections: Array<{ id: string }> };
+  expect(doc.sections.map((x) => x.id)).toEqual(["all-ink", "t1"]);
+  const removed = await s.call("DELETE", "/api/sections/t1?page=p1", undefined, {});
+  expect(JSON.parse(removed.text)).toEqual({ removed: true });
+  expect(JSON.parse((await s.call("GET", "/api/sections?page=p1")).text).sections.map((x: { id: string }) => x.id)).toEqual(["all-ink"]);
+});
+
+test("search finds a reading's text and LaTeX across pages", async () => {
+  const s = await setup();
+  await s.readings.add({ page: "p1", strokeIds: [], box: { x: 0, y: 0, w: 1, h: 1 }, reading: READING });
+  const got = JSON.parse((await s.call("GET", "/api/search?q=X")).text) as { hits: Array<{ page: string; section: string | null; reading?: string }> };
+  expect(got.hits.map((h) => [h.page, h.section, typeof h.reading])).toEqual([["p1", null, "string"]]);
+});
+
+test("PUT /api/hand takes a body over the usual 8 MiB, so a 4 MiB hand with its progress fits; past its own limit it is 413", async () => {
+  const s = await setup();
+  const hand = JSON.parse(JSON.stringify(BUILTIN_HAND)) as Record<string, unknown>;
+  const { createTrainer, saveTrainer } = await import("handstil/trainer");
+  const progress = { ...(JSON.parse(saveTrainer(createTrainer({ hand: BUILTIN_HAND }))) as Record<string, unknown>), pad: "x".repeat(MAX_BODY - 40_000) };
+  const body = JSON.stringify({ hand, progress });
+  expect(body.length).toBeGreaterThan(MAX_BODY);
+  expect((await s.call("PUT", "/api/hand", body)).text).toBe('{"ok":true}');
+  const over = await s.call("PUT", "/api/hand", "x".repeat(MAX_HAND_BODY + 1));
+  expect(over.status).toBe(413);
+  expect(JSON.parse(over.text)).toEqual({ error: "too-large", message: "the request is larger than " + MAX_HAND_BODY + " bytes" });
+  // Other routes keep the usual limit.
+  expect((await s.call("POST", "/api/pages", "x".repeat(MAX_BODY + 1))).status).toBe(413);
 });

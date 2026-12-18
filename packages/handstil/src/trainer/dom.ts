@@ -13,16 +13,20 @@ import { focusTarget } from "./focus.ts";
 import { createTrainer, step, type TrainerAction, type TrainerRules, type TrainerState } from "./state.ts";
 import { loadTrainer, saveTrainer } from "./store.ts";
 import { TRAINER_STYLES } from "./styles.ts";
+import { TRAINER_PEN } from "./pen.ts";
 import {
   compareView,
   DEFAULT_FORMULA,
   DEFAULT_SEED_TEXT,
   guideLines,
   letterVariation,
+  previewFrame,
   sampleFromBox,
   sampleThumb,
+  valueText,
   VARIATION_LABELS,
   variationRow,
+  variationRowLabel,
   viewOf,
 } from "./view-model.ts";
 
@@ -134,6 +138,8 @@ export function mountTrainer(element: HTMLElement, options: MountTrainerOptions 
   const samplesHead = el("h3", { id: `${id}-samples` }, "Samples");
   const samples = el("ul", { class: "hs-samples", "aria-labelledby": samplesHead.id });
   const compareHead = el("h3", {}, "Ideal over the samples");
+  // The two kinds of line differ in thickness as well as colour, and this key says so in words.
+  const compareKey = el("p", { class: "hs-help", id: `${id}-comparekey` }, "Thin grey lines are your samples; the thick line is the ideal.");
   const compare = el("div", { class: "hs-compare" });
   const acceptBtn = button("Accept ideal", () => dispatch({ type: "accept" }), "hs-primary", "accept");
   const redoBtn = button("Redo character", () => dispatch({ type: "redo" }), "", "redo");
@@ -144,12 +150,14 @@ export function mountTrainer(element: HTMLElement, options: MountTrainerOptions 
   const varyHead = el("h3", { id: `${id}-vary` }, "How this letter varies");
   const varyHelp = el("p", { class: "hs-help", id: `${id}-varyhelp` },
     "Twelve fresh writings of the letter with the variation set below. Move the slider until they vary as much as you want.");
-  const varyRow = el("ul", { class: "hs-variations", "aria-labelledby": varyHead.id, "aria-describedby": varyHelp.id });
+  // One picture with one name: a list of twelve separately named pictures says the same thing twelve times.
+  const varyRow = el("div", { class: "hs-variations", role: "img", "aria-describedby": varyHelp.id });
   const varyNew = button("Draw twelve new", () => dispatch({ type: "newSeed" }), "", "vary-new");
   const varyRange = (kind: VariationKind | "all", label: string, max: number) => {
     const row = el("div", { class: "hs-setting" });
     const input = el("input", { type: "range", id: `${id}-vary-${kind}`, min: "0", max: String(max), step: "0.05", "data-hs-focus": `vary-${kind}` });
-    const output = el("output", { for: input.id });
+    // The visible value is plain text; the slider's own value text carries it to assistive technology.
+    const output = el("span", { class: "hs-value", "aria-hidden": "true" });
     input.addEventListener("input", () => dispatch({ type: "vary", kind, value: Number(input.value) }));
     row.append(el("label", { for: input.id }, label), input, output);
     return { row, input, output };
@@ -191,13 +199,13 @@ export function mountTrainer(element: HTMLElement, options: MountTrainerOptions 
     return [feature, box] as const;
   }));
   settings.append(naturalGroup);
-  const ranges = new Map<SettingId, { input: HTMLInputElement; output: HTMLOutputElement }>();
+  const ranges = new Map<SettingId, { input: HTMLInputElement; output: HTMLSpanElement }>();
   for (const s of SETTINGS) {
     const row = el("div", { class: "hs-setting" });
     const input = el("input", {
       type: "range", id: `${id}-${s.id}`, min: String(s.min), max: String(s.max), step: String(s.step),
     });
-    const output = el("output", { for: input.id });
+    const output = el("span", { class: "hs-value", "aria-hidden": "true" });
     input.addEventListener("input", () => dispatch({ type: "set", setting: s.id, value: Number(input.value) }));
     row.append(el("label", { for: input.id }, `${s.label} (${s.unit})`), input, output);
     settings.append(row);
@@ -208,7 +216,7 @@ export function mountTrainer(element: HTMLElement, options: MountTrainerOptions 
     replay();
   }));
 
-  root.append(status, progress, nav, prompt, padHelp, pad, padRow, slip, samplesHead, samples, compareHead, compare, decideRow, varyHead, varyBox, previewHead, preview, settings);
+  root.append(status, progress, nav, prompt, padHelp, pad, padRow, slip, samplesHead, samples, compareHead, compareKey, compare, decideRow, varyHead, varyBox, previewHead, preview, settings);
   element.append(style, root);
 
   const toolStyle = () => {
@@ -216,6 +224,7 @@ export function mountTrainer(element: HTMLElement, options: MountTrainerOptions 
     return { tool: t.kind, color: "#1b1a18", baseWidth: 3 };
   };
   const pen: PenAttachment = attachPen(pad, {
+    ...TRAINER_PEN,
     style: toolStyle,
     onStart: (s) => { live = s; drawPad(); },
     onPoint: (s) => { live = s; drawPad(); },
@@ -266,14 +275,14 @@ export function mountTrainer(element: HTMLElement, options: MountTrainerOptions 
     if (frame !== undefined) win?.cancelAnimationFrame(frame);
     frame = undefined;
     if (reduced() || !win?.requestAnimationFrame) return drawPreview();
-    const total = 1500;
     let start: number | undefined;
     const tick = (now: number): void => {
       start ??= now;
-      const t = now - start;
-      // The writing is shown at a fixed quick pace, whatever its real duration.
-      drawPreview(t >= total ? undefined : t * 8);
-      frame = t >= total ? undefined : win.requestAnimationFrame(tick);
+      // The writing is shown at a fixed quick pace, whatever its real duration; reduced motion,
+      // even when turned on mid-way, shows it whole at once.
+      const f = previewFrame(now - start, { total: 1500, pace: 8, reduced: reduced() });
+      drawPreview(f.limitMs);
+      frame = f.done ? undefined : win.requestAnimationFrame(tick);
     };
     frame = win.requestAnimationFrame(tick);
   }
@@ -315,29 +324,37 @@ export function mountTrainer(element: HTMLElement, options: MountTrainerOptions 
       const r = ranges.get(s.id)!;
       const value = readSetting(state.hand, s.id);
       if (doc.activeElement !== r.input) r.input.value = String(value);
-      r.output.textContent = String(Math.round(value * 1000) / 1000);
+      setText(r.output, valueText(value, s.unit));
+      r.input.setAttribute("aria-valuetext", valueText(value, s.unit));
     }
     const lv = letterVariation(state);
-    const setRange = (r: { input: HTMLInputElement; output: HTMLOutputElement }, value: number) => {
+    const setRange = (r: { input: HTMLInputElement; output: HTMLSpanElement }, value: number) => {
       if (doc.activeElement !== r.input) r.input.value = String(value);
-      r.output.textContent = String(Math.round(value * 100) / 100);
+      setText(r.output, valueText(value, "times"));
+      r.input.setAttribute("aria-valuetext", `${valueText(value, "times")} the hand`);
       r.input.disabled = lv.glyph === undefined;
     };
     setRange(varyAll, lv.all);
     for (const k of lv.kinds) setRange(varyKinds.get(k.kind)!, k.value);
-    varyRow.replaceChildren(...variationRow(state).map(({ written }, i) => {
-      const li = el("li");
-      const svg = svgEl("svg", { viewBox: "0 0 60 60", role: "img", "aria-label": `Variation ${i + 1} of ${v.char}` });
+    const row = variationRow(state);
+    if (row.length === 0) varyRow.setAttribute("aria-label", `No writings of ${v.char} yet`);
+    else varyRow.setAttribute("aria-label", variationRowLabel(v.char, row.length, lv.all));
+    varyRow.replaceChildren(...row.map(({ written }) => {
+      const svg = svgEl("svg", { viewBox: "0 0 60 60", "aria-hidden": "true", focusable: "false" });
       for (const s of written.strokes) {
         const p = strokePath(s, { profile: written.widthProfile });
         svg.append(svgEl("path", { d: p.d, class: "hs-ink" }));
       }
-      li.append(svg);
-      return li;
+      return svg;
     }));
     for (const [feature, box] of switches) box.checked = state.hand.settings.natural[feature].on;
     if (frame === undefined) drawPreview();
     drawPad();
+  }
+
+  /** Sets text only when it changes, so nothing is rewritten that a screen reader might read again. */
+  function setText(n: Element, text: string): void {
+    if (n.textContent !== text) n.textContent = text;
   }
 
   const focusKeyOf = (n: Element | null): string | null => (n && root.contains(n) ? n.getAttribute("data-hs-focus") : null);

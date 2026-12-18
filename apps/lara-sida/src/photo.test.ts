@@ -12,6 +12,8 @@ test("a data URL is split into a media type and base64 data; other kinds are ref
   expect(dataUrlParts("data:image/jpeg;base64,QUJD")).toEqual({ mediaType: "image/jpeg", data: "QUJD" });
   expect(dataUrlParts("data:image/PNG;base64,QQ==")).toEqual({ mediaType: "image/png", data: "QQ==" });
   expect(dataUrlParts("data:image/heic;base64,QUJD")).toBeUndefined();
+  // The server's reader refuses a GIF, so the page does not send one.
+  expect(dataUrlParts("data:image/gif;base64,R0lG")).toBeUndefined();
   expect(dataUrlParts("data:text/html;base64,PGI+")).toBeUndefined();
   expect(dataUrlParts("https://example.invalid/x.jpg")).toBeUndefined();
 });

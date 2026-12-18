@@ -5,13 +5,31 @@
  */
 import type { Page } from "playwright";
 import { assert, eventually, noErrors, type Suite } from "./harness.ts";
-import { type PenPoint, penLine, penLoop, playStroke } from "./strokes.ts";
+import { type PenPoint, penLetter, penLine, penLoop, playStroke, playTimedStroke } from "./strokes.ts";
 
 let nextPointer = 10;
 
 export async function draw(page: Page, points: readonly PenPoint[], pointerType: "pen" | "touch" = "pen"): Promise<void> {
   await page.evaluate(playStroke, { selector: "#surface", points: [...points], pointerType, pointerId: nextPointer++ });
 }
+
+/** Draws on the page's clock: `stepMs` between points, then a hold of `holdMs` before the pen lifts. */
+async function drawTimed(page: Page, points: readonly PenPoint[], stepMs: number, holdMs: number): Promise<void> {
+  await page.evaluate(playTimedStroke, { selector: "#surface", points: [...points], pointerType: "pen" as const, pointerId: nextPointer++, stepMs, holdMs });
+}
+
+interface StoredStroke {
+  readonly id: string;
+  readonly shape?: unknown;
+  readonly written?: { readonly id: string };
+}
+
+async function storedStrokes(page: Page, base: string, pageId: string): Promise<StoredStroke[]> {
+  const res = await page.request.get(base + "/api/strokes?page=" + pageId);
+  return ((await res.json()) as { strokes?: StoredStroke[] }).strokes ?? [];
+}
+
+const currentPage = (page: Page): string => new URL(page.url()).searchParams.get("page") ?? "p1";
 
 async function storedCount(page: Page, base: string, pageId: string): Promise<number> {
   const res = await page.request.get(base + "/api/strokes?page=" + pageId);
@@ -117,5 +135,90 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
     assert(titles.includes("Algebra practice"), "server titles: " + titles.join(", "));
     assert((await drawnCount(page)) === 0, "the new page is not empty");
     noErrors(watch, "new page and rename");
+  });
+
+  await sectionSteps(suite, page, base, watch);
+  await snapSteps(suite, page, base, watch);
+}
+
+/** Sections on the fresh page: one added and changed to typed text, then found by search. */
+async function sectionSteps(suite: Suite, page: Page, base: string, watch: { take(): string[] }): Promise<void> {
+  const word = "photosynthesis";
+  let sectionId = "";
+  await suite.step("a section is added below and changed to typed text, and its text is kept", async () => {
+    await page.locator("#sections .section").first().waitFor();
+    const before = await page.locator("#sections .section").count();
+    await page.locator('#sections .section [data-act="below"]').first().click();
+    await eventually("one more section", async () => (await page.locator("#sections .section").count()) === before + 1);
+    const added = page.locator("#sections .section").nth(1);
+    sectionId = (await added.getAttribute("data-section")) ?? "";
+    assert(sectionId !== "", "the new section has no id");
+    // To an explainer and back to typed text, as a person changing their mind would. A section
+    // keeps its kind on the server, so each change puts a new section, with a new id, in its place.
+    await added.locator('[data-act="kind"]').selectOption("explainer");
+    await eventually("the explainer card", async () => (await page.locator("#sections .section").nth(1).locator(".explainer-card").count()) === 1);
+    assert(((await page.locator("#sections .section").nth(1).locator(".explainer-card").textContent()) ?? "").includes("come later"), "the explainer card does not say the styles come later");
+    await page.locator("#sections .section").nth(1).locator('[data-act="kind"]').selectOption("text");
+    await eventually("a typed text section again", async () => (await page.locator("#sections .section").nth(1).locator("textarea").count()) === 1);
+    sectionId = (await page.locator("#sections .section").nth(1).getAttribute("data-section")) ?? "";
+    const area = page.locator("#section-" + sectionId + " textarea");
+    await area.waitFor();
+    await area.fill("Leaves make sugar by " + word + ".");
+    await area.evaluate((t: HTMLTextAreaElement) => t.setSelectionRange(0, 6));
+    await page.locator("#section-" + sectionId + ' [data-act="mark"]').click();
+    await eventually("the highlight is shown", async () => ((await page.textContent("#section-" + sectionId + " mark")) ?? "") === "Leaves");
+    await eventually("the server keeps the typed section", async () => {
+      const res = await page.request.get(base + "/api/sections?page=" + currentPage(page));
+      // A text section's content is { blocks: SectionBlock[] } (apps/lara-server/CONTRACT.md, "Sections").
+      const list = ((await res.json()) as { sections?: { id: string; kind: string; text?: { blocks?: { text?: string }[] } }[] }).sections ?? [];
+      const s = list.find((x) => x.id === sectionId);
+      return s?.kind === "text" && (s.text?.blocks ?? []).some((b) => (b.text ?? "").includes(word));
+    });
+    noErrors(watch, "a typed section");
+  });
+
+  await suite.step("search finds the typed word and jumps to its section", async () => {
+    if (!(await page.locator("#search-input").isVisible())) await page.click("#pages-toggle");
+    await page.fill("#search-input", word);
+    await page.press("#search-input", "Enter");
+    const hit = page.locator('#search-hits a[href*="#section-' + sectionId + '"]');
+    await eventually("a hit for the typed section", async () => (await hit.count()) > 0);
+    await hit.first().click();
+    await eventually("the section's heading has the focus", async () => (await page.evaluate(() => document.activeElement?.id ?? "")) === "section-" + sectionId + "-name");
+    noErrors(watch, "search");
+  });
+}
+
+/** Hold-to-clean-up on the pen: a held straight line snaps and undo brings back the ink; a slow letter never snaps. */
+async function snapSteps(suite: Suite, page: Page, base: string, watch: { take(): string[] }): Promise<void> {
+  await suite.step("a straight line held still snaps to a clean line, and undo brings back the ink as written", async () => {
+    await page.click('[data-tool="pen"]');
+    assert((await page.getAttribute("#snap-shapes", "aria-checked")) === "true", "Clean up shapes is not on");
+    const pageId = currentPage(page);
+    const before = (await storedStrokes(page, base, pageId)).length;
+    await drawTimed(page, penLine([60, 400], [360, 404], 20), 8, 1000);
+    let clean: StoredStroke | undefined;
+    await eventually("a clean line is stored", async () => {
+      const list = await storedStrokes(page, base, pageId);
+      clean = list.length === before + 1 ? list[list.length - 1] : undefined;
+      return clean?.shape !== undefined && clean.written !== undefined;
+    });
+    await page.click("#undo");
+    await eventually("the ink as written is back", async () => {
+      const list = await storedStrokes(page, base, pageId);
+      const last = list[list.length - 1];
+      return list.length === before + 1 && last?.id === clean!.written!.id && last.shape === undefined;
+    });
+    noErrors(watch, "snap and undo");
+  });
+
+  await suite.step("a letter written slowly, with a pause at its foot, is not cleaned up", async () => {
+    const pageId = currentPage(page);
+    const before = (await storedStrokes(page, base, pageId)).length;
+    await drawTimed(page, penLetter(80, 520), 120, 1000);
+    await eventually("the letter is stored", async () => (await storedStrokes(page, base, pageId)).length === before + 1);
+    const last = (await storedStrokes(page, base, pageId)).pop();
+    assert(last?.shape === undefined && last?.written === undefined, "the slow letter was redrawn as a shape");
+    noErrors(watch, "slow letter");
   });
 }

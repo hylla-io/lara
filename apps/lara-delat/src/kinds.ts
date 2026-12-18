@@ -6,7 +6,8 @@
  * A stroke is carried in linje's JSON form; this module checks its outline (v, id, arrays),
  * and the receiver decodes it fully with linje.
  */
-import { ContractError, type Entry, exactKeys, isRecord, type Json } from "./entry.ts";
+import { ContractError, type Entry, exactKeys, isRecord, isSha256Hex, type Json, MAX_BLOB_BYTES } from "./entry.ts";
+import { contentKeyOf, isOrderKey, isSectionId, readContent, readShow, type SectionContent, type SectionShow } from "./sections.ts";
 
 export const KIND_STROKE_ADD = "stroke.add";
 export const KIND_STROKE_HIDE = "stroke.hide";
@@ -16,6 +17,12 @@ export const KIND_PAGE_RENAME = "page.rename";
 export const KIND_NOTE_TEXT = "note.text";
 export const KIND_READING_ADD = "reading.add";
 export const KIND_READING_CORRECT = "reading.correct";
+export const KIND_HAND_SAVE = "hand.save";
+export const KIND_SECTION_ADD = "section.add";
+export const KIND_SECTION_SET = "section.set";
+export const KIND_SECTION_REMOVE = "section.remove";
+/** What a hand.save touches: there is one hand, so every save aims at the same target. */
+export const HAND_TARGET = "hand";
 
 export const CHANGE_KINDS = [
   KIND_STROKE_ADD,
@@ -26,6 +33,10 @@ export const CHANGE_KINDS = [
   KIND_NOTE_TEXT,
   KIND_READING_ADD,
   KIND_READING_CORRECT,
+  KIND_HAND_SAVE,
+  KIND_SECTION_ADD,
+  KIND_SECTION_SET,
+  KIND_SECTION_REMOVE,
 ] as const;
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
 
@@ -33,9 +44,12 @@ export interface ChangeMeta {
   readonly seen?: string;
 }
 
+/** The linje stroke formats an entry may carry: linje reads both, and writes 2 only when a stroke needs it. */
+export const STROKE_JSON_VERSIONS: readonly number[] = [1, 2];
+
 /** A linje stroke in its JSON form, seen from outside: the rest is linje's to check. */
 export interface StrokeJsonOutline {
-  readonly v: 1;
+  readonly v: 1 | 2;
   readonly id: string;
   readonly [key: string]: Json;
 }
@@ -97,7 +111,43 @@ export type Change =
       readonly blocks: readonly JsonObject[];
       readonly reason: ReadingReason;
       readonly meta?: ChangeMeta;
-    };
+    }
+  | {
+      /**
+       * A save of the person's handwriting: the hand (handstil's Hand JSON) and, when saved with
+       * it, the trainer progress, each named by the sha256 of its bytes, which are a blob.
+       */
+      readonly kind: "hand.save";
+      readonly v: 1;
+      readonly hand: string;
+      readonly handBytes: number;
+      readonly progress?: string;
+      readonly progressBytes?: number;
+      readonly meta?: ChangeMeta;
+    }
+  | {
+      /** A new section of a page: its id, its place (order key), its content and how it is shown. */
+      readonly kind: "section.add";
+      readonly v: 1;
+      readonly page: string;
+      readonly section: string;
+      readonly order: string;
+      readonly content: SectionContent;
+      readonly show: SectionShow;
+      readonly meta?: ChangeMeta;
+    }
+  | {
+      /** A change to a section: each field given replaces the one before; the content keeps its kind. */
+      readonly kind: "section.set";
+      readonly v: 1;
+      readonly page: string;
+      readonly section: string;
+      readonly order?: string;
+      readonly content?: SectionContent;
+      readonly show?: SectionShow;
+      readonly meta?: ChangeMeta;
+    }
+  | { readonly kind: "section.remove"; readonly v: 1; readonly page: string; readonly section: string; readonly meta?: ChangeMeta };
 
 const PAGE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_TITLE = 200;
@@ -107,6 +157,7 @@ const MAX_BLOCKS = 200;
 export const isPageId = (v: unknown): v is string => typeof v === "string" && PAGE.test(v);
 const isShortId = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= 128;
 const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const isBlobSize = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= MAX_BLOB_BYTES;
 
 export function isChangeKind(kind: string): kind is ChangeKind {
   return (CHANGE_KINDS as readonly string[]).includes(kind);
@@ -144,7 +195,7 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       const p = exactKeys(payload, kind, ["v", "page", "stroke"], ["meta"]);
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       const s = p.stroke;
-      if (!isRecord(s) || s.v !== 1 || !isShortId(s.id)) throw new ContractError(kind + ": stroke must be linje's JSON form, v 1, with an id");
+      if (!isRecord(s) || !STROKE_JSON_VERSIONS.includes(s.v as number) || !isShortId(s.id)) throw new ContractError(kind + ": stroke must be linje's JSON form, v 1 or 2, with an id");
       return withMeta({ kind, v: 1, page: page(p), stroke: s as unknown as StrokeJsonOutline }, meta(p.meta));
     }
     case "stroke.hide":
@@ -195,7 +246,61 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       const change = { kind, v: 1, page: page(p), reading: p.reading, blocks: p.blocks as JsonObject[], reason: p.reason } as const;
       return withMeta(change, meta(p.meta));
     }
+    case "hand.save": {
+      const p = exactKeys(payload, kind, ["v", "hand", "handBytes"], ["progress", "progressBytes", "meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      if (!isSha256Hex(p.hand)) throw new ContractError(kind + ": hand must be a sha256 of 64 lower-case hex digits");
+      if (!isBlobSize(p.handBytes)) throw new ContractError(kind + ": handBytes must be a whole number from 0 to " + MAX_BLOB_BYTES);
+      if ((p.progress === undefined) !== (p.progressBytes === undefined)) throw new ContractError(kind + ": progress and progressBytes go together");
+      if (p.progress !== undefined && !isSha256Hex(p.progress)) throw new ContractError(kind + ": progress must be a sha256 of 64 lower-case hex digits");
+      if (p.progressBytes !== undefined && !isBlobSize(p.progressBytes)) throw new ContractError(kind + ": progressBytes must be a whole number from 0 to " + MAX_BLOB_BYTES);
+      const base = { kind, v: 1, hand: p.hand, handBytes: p.handBytes } as const;
+      const withProgress = p.progress !== undefined ? { ...base, progress: p.progress as string, progressBytes: p.progressBytes as number } : base;
+      return withMeta(withProgress, meta(p.meta));
+    }
+    case "section.add": {
+      const p = exactKeys(payload, kind, ["v", "page", "section", "order", "kind", "show"], ["ink", "text", "explainer", "meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      const id = sectionId(p, kind);
+      const order = orderKey(p.order, kind);
+      const key = contentKeyOf(p, kind);
+      if (key === null || key !== p.kind) throw new ContractError(kind + ": holds the content of its kind, " + String(p.kind) + ", under that key and no other");
+      const content = readContent(key, p[key], kind);
+      return withMeta({ kind, v: 1, page: page(p), section: id, order, content, show: readShow(p.show, kind + ": show") }, meta(p.meta));
+    }
+    case "section.set": {
+      const p = exactKeys(payload, kind, ["v", "page", "section"], ["order", "ink", "text", "explainer", "show", "meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      const id = sectionId(p, kind);
+      const key = contentKeyOf(p, kind);
+      if (p.order === undefined && key === null && p.show === undefined) throw new ContractError(kind + ": changes nothing; give order, show, or the content");
+      const change = {
+        kind,
+        v: 1,
+        page: page(p),
+        section: id,
+        ...(p.order !== undefined ? { order: orderKey(p.order, kind) } : {}),
+        ...(key !== null ? { content: readContent(key, p[key], kind) } : {}),
+        ...(p.show !== undefined ? { show: readShow(p.show, kind + ": show") } : {}),
+      } as const;
+      return withMeta(change, meta(p.meta));
+    }
+    case "section.remove": {
+      const p = exactKeys(payload, kind, ["v", "page", "section"], ["meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      return withMeta({ kind, v: 1, page: page(p), section: sectionId(p, kind) }, meta(p.meta));
+    }
   }
+}
+
+function sectionId(p: Record<string, unknown>, kind: string): string {
+  if (!isSectionId(p.section)) throw new ContractError(kind + ": section must be an id of 1 to 128 of A-Z, a-z, 0-9, '.', '_' and '-'");
+  return p.section;
+}
+
+function orderKey(v: unknown, kind: string): string {
+  if (!isOrderKey(v)) throw new ContractError(kind + ": order must be 1 to 128 of 0-9, A-Z and a-z, not ending in 0");
+  return v;
 }
 
 /** The change an entry holds, or null when its kind is not one Lära knows (kept, not read). */
@@ -203,7 +308,7 @@ export function changeOf(entry: Entry): Change | null {
   return isChangeKind(entry.kind) ? readChange(entry.kind, entry.payload) : null;
 }
 
-/** What a change touches, as "stroke:<page>/<id>", "page:<page>", "note:<page>/<region>" or "reading:<page>/<id>". */
+/** What a change touches, as "stroke:<page>/<id>", "page:<page>", "note:<page>/<region>", "reading:<page>/<id>", "section:<page>/<id>" or "hand". */
 export function targetsOf(change: Change): string[] {
   switch (change.kind) {
     case "stroke.add":
@@ -219,5 +324,11 @@ export function targetsOf(change: Change): string[] {
     case "reading.add":
     case "reading.correct":
       return ["reading:" + change.page + "/" + change.reading];
+    case "hand.save":
+      return [HAND_TARGET];
+    case "section.add":
+    case "section.set":
+    case "section.remove":
+      return ["section:" + change.page + "/" + change.section];
   }
 }

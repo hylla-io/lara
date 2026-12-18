@@ -1,9 +1,10 @@
 /**
  * Pen speed along one stroke, from the sigma-lognormal model of the Kinematic Theory of rapid
  * human movements: R. Plamondon, "A kinematic theory of rapid human movements. Part I: Movement
- * representation and generation", Biological Cybernetics 72(4), 295-307, 1995; and R. Plamondon
- * and M. Djioua, "A multi-level representation paradigm for handwriting stroke generation",
- * Human Movement Science 25(4-5), 586-607, 2006.
+ * representation and generation", Biological Cybernetics 72(4), 295-307, 1995,
+ * doi:10.1007/BF00202785; and R. Plamondon and M. Djioua, "A multi-level representation paradigm
+ * for handwriting stroke generation", Human Movement Science 25(4-5), 586-607, 2006,
+ * doi:10.1016/j.humov.2006.07.004. Both checked against the publishers' records.
  *
  * The theory models a stroke's speed as the impulse response of many coupled neuromuscular
  * parts, which tends to a lognormal curve: the pen speeds up quickly, peaks before the middle
@@ -18,8 +19,9 @@ const TAIL = 0.01;
 
 /**
  * The inverse of the standard normal cumulative distribution, by P. J. Acklam's rational
- * approximation (relative error below 1.2e-9), which needs no iteration and so is exactly
- * repeatable.
+ * approximation (relative error below 1.15e-9), which needs no iteration and so is exactly
+ * repeatable. Unverified: Acklam published it only on a web page that is no longer reachable;
+ * the coefficients and the error bound here match what later sources quote from it.
  */
 export function normalQuantile(p: number): number {
   if (!(p > 0 && p < 1)) throw new RangeError("normalQuantile needs 0 < p < 1");

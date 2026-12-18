@@ -1,21 +1,34 @@
 /**
  * The reader: which model reads handwriting, set up once at start from the environment and the
- * flags. With OPENROUTER_API_KEY set and a --read-model given, it is uttag's OpenAI-compatible
- * client for OpenRouter, the key read by a function at each call (never stored), wrapped in
- * uttag's limits with a JSON-lines ledger and a daily spending cap. Otherwise the reader is not
- * ready and says why. No model is chosen for the person.
+ * flags. Two kinds:
+ *
+ * - "openrouter" (the default): with OPENROUTER_API_KEY set and a --read-model given, uttag's
+ *   OpenAI-compatible client for OpenRouter, the key read by a function at each call (never
+ *   stored). Otherwise the reader is not ready and says why. No model is chosen for the person.
+ * - "claude-code" (--reader claude-code): uttag's claudeCode, which runs the Claude Code program
+ *   headless in safe-mode isolation with no tools, MCP servers or slash commands, on the
+ *   program's own login, so no key is read here. --read-model names the model, "haiku" by default.
+ *
+ * Either is wrapped in uttag's limits with a JSON-lines ledger and a daily spending cap, which
+ * counts each call at the cost the provider or program reports, else at the estimate.
  *
  * The cap is per day: the ledger the limits see holds only today's calls.
  */
 import type { Model as BlickaModel } from "blicka";
-import { type Ledger, type LedgerEntry, openAiCompatible, withLimits } from "uttag";
+import { claudeCode, type Ledger, type LedgerEntry, type Model, openAiCompatible, type Spawn, withLimits } from "uttag";
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const KEY_VARIABLE = "OPENROUTER_API_KEY";
 
+export const READER_KINDS = ["openrouter", "claude-code"] as const;
+export type ReaderKind = (typeof READER_KINDS)[number];
+export const isReaderKind = (v: string): v is ReaderKind => (READER_KINDS as readonly string[]).includes(v);
+/** The model claude-code reads with when --read-model is not given. */
+export const DEFAULT_CLAUDE_CODE_MODEL = "haiku";
+
 export type Reader =
-  | { readonly ready: true; readonly model: BlickaModel; readonly modelName: string; readonly providers: readonly string[] }
-  | { readonly ready: false; readonly why: string };
+  | { readonly ready: true; readonly kind?: ReaderKind; readonly model: BlickaModel; readonly modelName: string; readonly providers: readonly string[] }
+  | { readonly ready: false; readonly kind?: ReaderKind; readonly why: string };
 
 /** The local day of an instant, as a key: two instants on the same day give the same key. */
 export function localDay(ms: number): string {
@@ -47,6 +60,10 @@ export function spent(entries: readonly LedgerEntry[]): number {
 }
 
 export interface ReaderSetup {
+  /** Which reader; "openrouter" when absent. */
+  readonly kind?: ReaderKind;
+  /** Runs the claude program for "claude-code"; uttag's real spawn when absent. */
+  readonly spawn?: Spawn;
   /** Reads an environment variable at the moment it is called. */
   readonly env: (name: string) => string | undefined;
   readonly readModel: string | null;
@@ -61,9 +78,27 @@ export interface ReaderSetup {
   readonly fetch?: typeof fetch;
 }
 
+/** The model wrapped in the daily cap and the ledger. */
+function limited(client: Model, setup: ReaderSetup): BlickaModel {
+  return withLimits(client, {
+    ledger: setup.ledger,
+    now: setup.now,
+    maxCostUsd: setup.maxUsdPerDay,
+    estimateCostUsd: () => setup.estimateUsdPerCall,
+    onLedgerError: setup.onLedgerError,
+  }) as BlickaModel;
+}
+
 export function makeReader(setup: ReaderSetup): Reader {
-  if ((setup.env(KEY_VARIABLE) ?? "") === "") return { ready: false, why: KEY_VARIABLE + " is not set in the server's environment" };
-  if (setup.readModel === null) return { ready: false, why: "no model is named: start the server with --read-model <OpenRouter model id>" };
+  if (setup.kind === "claude-code") {
+    const model = setup.readModel ?? DEFAULT_CLAUDE_CODE_MODEL;
+    // safe-mode keeps the person's own setup out (CLAUDE.md, skills, plugins, hooks, MCP) and
+    // works with the program's login; claudeCode passes no tools in either mode.
+    const client = claudeCode({ model, systemPrompt: "", isolation: "safe-mode", ...(setup.spawn ? { spawn: setup.spawn } : {}) });
+    return { ready: true, kind: "claude-code", model: limited(client, setup), modelName: model, providers: [] };
+  }
+  if ((setup.env(KEY_VARIABLE) ?? "") === "") return { ready: false, kind: "openrouter", why: KEY_VARIABLE + " is not set in the server's environment" };
+  if (setup.readModel === null) return { ready: false, kind: "openrouter", why: "no model is named: start the server with --read-model <OpenRouter model id>" };
   const client = openAiCompatible({
     baseUrl: OPENROUTER_BASE_URL,
     model: setup.readModel,
@@ -77,12 +112,5 @@ export function makeReader(setup: ReaderSetup): Reader {
   });
   // OpenRouter names the provider in a reply by display name, not by the routing slug, so the
   // providers are kept by routing (provider.only, no fallbacks) and not checked after the reply.
-  const limited = withLimits(client, {
-    ledger: setup.ledger,
-    now: setup.now,
-    maxCostUsd: setup.maxUsdPerDay,
-    estimateCostUsd: () => setup.estimateUsdPerCall,
-    onLedgerError: setup.onLedgerError,
-  });
-  return { ready: true, model: limited as BlickaModel, modelName: setup.readModel, providers: [...setup.providers] };
+  return { ready: true, kind: "openrouter", model: limited(client, setup), modelName: setup.readModel, providers: [...setup.providers] };
 }

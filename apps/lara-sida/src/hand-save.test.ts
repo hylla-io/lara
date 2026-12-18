@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { BUILTIN_HAND } from "handstil";
+import { createTrainer, loadTrainer, saveTrainer } from "handstil/trainer";
 import type { Answer } from "./dom.ts";
-import { createHandSaver, localCopyText, parseLocalCopy, type SaveState, saveStateText, startingHand } from "./hand-save.ts";
+import { createHandSaver, DEVICE_FULL, localCopyText, parseLocalCopy, type SaveState, saveStateText, startingHand } from "./hand-save.ts";
 
-function fakes(answers: Answer[]) {
+function fakes(answers: Answer[], options: { full?: boolean } = {}) {
   const timers = new Map<number, () => void>();
   let next = 1;
   const sent: string[] = [];
@@ -14,7 +15,14 @@ function fakes(answers: Answer[]) {
       sent.push(body);
       return answers.shift() ?? { status: 200, body: { ok: true } };
     },
-    store: { get: () => stored, set: (t) => void (stored = t) },
+    store: {
+      get: () => stored,
+      set: (t) => {
+        if (options.full) throw new Error("QuotaExceededError");
+        stored = t;
+      },
+      remove: () => void (stored = null),
+    },
     setTimer: (fn) => {
       timers.set(next, fn);
       return next++;
@@ -28,7 +36,7 @@ function fakes(answers: Answer[]) {
     for (const [, fn] of all) fn();
     await new Promise((r) => setTimeout(r, 0));
   };
-  return { saver, sent, states, fire, timers, stored: () => stored };
+  return { saver, sent, states, fire, timers, stored: () => stored, put: (t: string) => void (stored = t) };
 }
 
 test("many changes in a quiet moment send one request; the device copy is marked saved after", async () => {
@@ -65,7 +73,7 @@ test("a change made while a save is on the way is sent after it", async () => {
       sent.push(body);
       return new Promise<Answer>((r) => (release = r));
     },
-    store: { get: () => null, set: () => {} },
+    store: { get: () => null, set: () => {}, remove: () => {} },
     setTimer: (fn) => timers.push(fn),
     clearTimer: () => {},
     onState: () => {},
@@ -92,4 +100,39 @@ test("where to start: unsent changes on this device, then the server, then the d
   expect(parseLocalCopy(localCopyText({ hand: BUILTIN_HAND, progress: null, unsaved: true }))?.hand?.name).toBe(BUILTIN_HAND.name);
   expect(parseLocalCopy("{")).toBeNull();
   expect(parseLocalCopy(null)).toBeNull();
+});
+
+test("a full device store is said plainly, and its old copy is removed so the server's copy is the truth", async () => {
+  const f = fakes([{ status: 200, body: {} }], { full: true });
+  f.put(localCopyText({ hand: BUILTIN_HAND, progress: '{"old":true}', unsaved: true }));
+  f.saver.change(BUILTIN_HAND, '{"n":1}');
+  expect(f.stored()).toBeNull();
+  await f.fire();
+  expect(f.saver.state()).toEqual({ kind: "saved", note: DEVICE_FULL });
+  expect(saveStateText(f.saver.state())).toBe("Saved. " + DEVICE_FULL);
+  // At the next load nothing on the device can win over the server.
+  expect(startingHand({ hand: BUILTIN_HAND, progress: "s" }, parseLocalCopy(f.stored()))).toMatchObject({ from: "server", progress: "s" });
+});
+
+test("a full device store and a server that cannot be reached: the change is kept only in the open page, and it says so", async () => {
+  const f = fakes([{ status: null, body: null }], { full: true });
+  f.saver.change(BUILTIN_HAND, null);
+  await f.fire();
+  expect(f.saver.state().kind).toBe("failed");
+  expect(saveStateText(f.saver.state())).toBe("Not saved: the server cannot be reached. This device's storage is full too, so the change is kept only in this open page until it saves.");
+});
+
+test("a body too large for the server gets its own plain message", async () => {
+  const f = fakes([{ status: 413, body: { error: "too-large", message: "the body is larger than 8388608 bytes" } }]);
+  f.saver.change(BUILTIN_HAND, null);
+  await f.fire();
+  expect(saveStateText(f.saver.state())).toBe("Not saved: the hand and its samples are too large for the server. Remove some samples, then it saves again.");
+});
+
+test("the device copy keeps the hand once and gives the whole progress back", () => {
+  const progress = saveTrainer(createTrainer({ hand: BUILTIN_HAND, queue: ["l"] }));
+  const text = localCopyText({ hand: BUILTIN_HAND, progress, unsaved: true });
+  expect((JSON.parse(text) as { progress: string }).progress.includes('"glyphs"')).toBe(false);
+  const back = parseLocalCopy(text)!;
+  expect(loadTrainer(back.progress!).hand).toEqual(loadTrainer(progress).hand);
 });

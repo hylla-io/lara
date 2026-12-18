@@ -7,6 +7,9 @@ export {
   DEFAULT_RULES,
   type EntryStatus,
   entryOf,
+  MAX_BATCH,
+  SAMPLE_SOURCES,
+  type SampleSource,
   step,
   TRAINER_FORMAT,
   TRAINER_FORMAT_VERSION,
@@ -16,7 +19,7 @@ export {
   type TrainerSample,
   type TrainerState,
 } from "./state.ts";
-export { loadTrainer, saveTrainer, TRAINER_LIMITS } from "./store.ts";
+export { joinProgress, loadTrainer, saveTrainer, splitProgress, TRAINER_LIMITS } from "./store.ts";
 export {
   compareView,
   DEFAULT_FORMULA,
@@ -30,13 +33,18 @@ export {
   type TrainerView,
   VARIATION_COUNT,
   VARIATION_LABELS,
+  previewFrame,
+  valueText,
   variationRow,
+  variationRowLabel,
   viewOf,
 } from "./view-model.ts";
 export { focusFallbacks, focusTarget } from "./focus.ts";
 export { TRAINER_STYLES } from "./styles.ts";
 export { mountTrainer, type MountTrainerOptions, type TrainerHandle } from "./dom.ts";
 export {
+  ADJUSTABLE_SETTINGS,
+  type AdjustableSetting,
   type Adjustment,
   type AdjustProblem,
   type AdjustResult,
@@ -57,3 +65,4 @@ export {
 } from "../adjust.ts";
 export { fromTraced, type TracedLetter, type TracedOptions, type TracedResult, type TracedSample, TRACED_LIMITS } from "../traced.ts";
 export { describeGlyph, describeHand, glyphDistance, type GlyphSummary, type HandSummary } from "../describe.ts";
+export { TRAINER_PEN } from "./pen.ts";

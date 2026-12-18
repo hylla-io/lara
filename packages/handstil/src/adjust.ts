@@ -15,7 +15,8 @@ import {
   type ToolProfile,
   type VariationKind,
 } from "./form.ts";
-import { validateGlyph, validateHand } from "./validate.ts";
+import { type Direction, editGlyph, type Region, SHAPE_OPERATIONS, type ShapeOperation } from "./regions.ts";
+import { LIMITS, validateGlyph, validateHand } from "./validate.ts";
 import { glyphsFor } from "./write.ts";
 
 /** A hand-wide setting the trainer's panel shows and an adjustment may change. */
@@ -114,6 +115,84 @@ export const GLYPH_CHANGES: Readonly<Record<GlyphChange, GlyphChangeSpec>> = {
   "variation.baseline": { label: "Add to how much this letter moves off the baseline", kind: "add", unit: "times the hand's jitter", min: -2, max: 2 },
 };
 
+/** One plain line per hand setting, for an agent choosing what to change. */
+const SETTING_DESCRIPTIONS: Readonly<Record<SettingId, string>> = {
+  slant: "How far every letter leans forward; negative leans back.",
+  size: "How large the writing is drawn, in output units per em.",
+  letterGap: "Extra space between the letters of a word.",
+  wordGap: "Width of the space between words.",
+  lineHeight: "Distance from one line's baseline to the next.",
+  baselineWander: "How far the line of writing drifts up and down.",
+  jitterScale: "One knob over all jitter: 0 writes the ideal every time, 1 as tuned, 2 twice as loose.",
+  "jitter.starts": "How far the start of each stroke wanders.",
+  "jitter.ends": "How far the end of each stroke wanders.",
+  "jitter.curvature": "How far the middle of a stroke bows off its ideal line.",
+  "jitter.width": "Share by which a letter's width grows or shrinks each time.",
+  "jitter.gaps": "How much the gap between letters varies.",
+  "jitter.pressure": "Share by which pen pressure rises or falls each time.",
+  "jitter.size": "Share by which a whole letter grows or shrinks each time.",
+  "jitter.slant": "Degrees by which each letter leans more or less than the hand's slant.",
+  "jitter.baseline": "How far each letter sits above or below the baseline.",
+  "natural.speed": "Strength of pen speed rising and falling along a stroke, with pressure and width following it.",
+  "natural.drift": "Strength of slant, size and height drifting slowly together along a line.",
+  "natural.shape": "Strength of letters varying in the directions the person's own samples varied.",
+  "natural.context": "Strength of each letter's start following where the letter before it ended.",
+  "tool.handAngle": "Angle of the pen to the paper: 90 upright, lower lies flatter and draws wider.",
+  "tool.pressure": "How hard the hand presses; 0.5 is neutral.",
+  "tool.inkLevel": "Ink left in a pen; a dry pen draws thinner, fainter and grainier.",
+  "tool.leadSharpness": "Sharpness of a pencil lead; a blunt lead draws wider.",
+  "tool.width": "Line width at neutral pressure.",
+};
+
+/** One name `applyAdjustments` accepts as `setting`, with what it does and the change it allows. */
+export interface AdjustableSetting {
+  /** The `setting` value of an Adjustment. */
+  readonly name: string;
+  /**
+   * "hand": no `glyph`; "glyph": the adjustment names a `glyph` and changes every variant of it.
+   * A name can be in both scopes, as "slant" is: the scope, not the name, tells them apart.
+   */
+  readonly scope: "hand" | "glyph";
+  /** One plain line on what the setting does. */
+  readonly description: string;
+  /** "add": `change` is added to the value; "scale": the value is multiplied by `change`. */
+  readonly kind: "add" | "scale";
+  readonly unit: string;
+  /** The `change` one adjustment may carry, both ends included. */
+  readonly change: { readonly min: number; readonly max: number };
+  /** For a hand setting, the range its value must stay in after the change. */
+  readonly value?: { readonly min: number; readonly max: number };
+}
+
+/**
+ * Every setting name `applyAdjustments` accepts, as data, so a server can offer the list to an
+ * agent without keeping a copy. It is built from SETTINGS and GLYPH_CHANGES, the tables the
+ * checks themselves read, so it cannot fall out of step with them.
+ */
+export const ADJUSTABLE_SETTINGS: readonly AdjustableSetting[] = [
+  ...SETTINGS.map(
+    (s): AdjustableSetting => ({
+      name: s.id,
+      scope: "hand",
+      description: SETTING_DESCRIPTIONS[s.id],
+      kind: "add",
+      unit: s.unit,
+      change: { min: -s.maxChange, max: s.maxChange },
+      value: { min: s.min, max: s.max },
+    }),
+  ),
+  ...(Object.entries(GLYPH_CHANGES) as [GlyphChange, GlyphChangeSpec][]).map(
+    ([name, g]): AdjustableSetting => ({
+      name,
+      scope: "glyph",
+      description: `${g.label}${g.kind === "scale" ? " (a factor: 1 keeps it, 1.1 is 10% more)" : ""}.`,
+      kind: g.kind,
+      unit: g.unit,
+      change: { min: g.min, max: g.max },
+    }),
+  ),
+];
+
 /**
  * One small change. Without `glyph`, `setting` is a SettingId and `change` is added to it.
  * With `glyph` (a character or symbol name), `setting` is a GlyphChange.
@@ -123,6 +202,17 @@ export interface Adjustment {
   readonly glyph?: string;
   readonly setting: string;
   readonly change: number;
+  /**
+   * For a shape edit (setting is one of SHAPE_EDITS' names, change its amount): the part of the
+   * glyph. Example: { glyph: "a", setting: "shift", change: 0.1, direction: "left", region: { name: "top" } }.
+   */
+  readonly region?: Region;
+  /** For "shift": which way. */
+  readonly direction?: Direction;
+  /** For a shape edit: one variant by index; default every variant. */
+  readonly variant?: number;
+  /** For "restore", the undo of a shape edit: the glyph's variants as they were. */
+  readonly restore?: readonly Glyph[];
 }
 
 export interface AppliedAdjustment {
@@ -252,7 +342,18 @@ function changeGlyph(glyph: Glyph, change: GlyphChange, v: number): Glyph {
   }
 }
 
-function inverseOf(a: Adjustment): Adjustment {
+function isShapeOperation(v: string): v is ShapeOperation {
+  return (SHAPE_OPERATIONS as readonly string[]).includes(v);
+}
+
+/** The glyph's variants as they stand, for undoing an edit that moved its points. */
+function restoreOf(hand: Hand, a: Adjustment): Adjustment {
+  const found = glyphsFor(hand, a.glyph!)!;
+  return { glyph: found.key, setting: "restore", change: 0, restore: found.variants };
+}
+
+function inverseOf(a: Adjustment, before: Hand): Adjustment {
+  if (a.glyph !== undefined && (isShapeOperation(a.setting) || a.setting === "restore")) return restoreOf(before, a);
   const scale = a.glyph !== undefined && isGlyphChange(a.setting) && GLYPH_CHANGES[a.setting].kind === "scale";
   return { ...a, change: scale ? 1 / a.change : -a.change };
 }
@@ -269,6 +370,11 @@ function applyOne(hand: Hand, a: Adjustment): Hand {
     }
     return setSetting(hand, s.id, readSetting(hand, s.id) + a.change);
   }
+  if (isShapeOperation(a.setting)) return applyShape(hand, a);
+  if (a.setting !== "restore" && (a.region !== undefined || a.direction !== undefined || a.variant !== undefined || a.restore !== undefined)) {
+    throw new HandError({ path: a.setting.slice(0, 32), problem: "takes no region, direction, variant or restore; those belong to shape edits" });
+  }
+  if (a.setting === "restore") return applyRestore(hand, a);
   if (!isGlyphChange(a.setting)) throw new HandError({ path: "setting", problem: `no glyph change named "${a.setting.slice(0, 32)}"` });
   const g = GLYPH_CHANGES[a.setting];
   if (a.change < g.min || a.change > g.max) {
@@ -281,18 +387,48 @@ function applyOne(hand: Hand, a: Adjustment): Hand {
   return { ...hand, glyphs: { ...hand.glyphs, [found.key]: variants } };
 }
 
+function applyShape(hand: Hand, a: Adjustment): Hand {
+  const found = glyphsFor(hand, a.glyph!);
+  if (!found) throw new HandError({ path: "glyph", problem: `the hand has no glyph for "${a.glyph!.slice(0, 32)}"` });
+  if (a.variant !== undefined && !(Number.isInteger(a.variant) && a.variant >= 0 && a.variant < found.variants.length)) {
+    throw new HandError({ path: "variant", problem: `must be a whole number from 0 to ${found.variants.length - 1}` });
+  }
+  const edit = {
+    region: a.region as Region,
+    operation: a.setting as ShapeOperation,
+    amount: a.change,
+    ...(a.direction !== undefined ? { direction: a.direction } : {}),
+  };
+  const variants = found.variants.map((v, i) =>
+    a.variant === undefined || a.variant === i ? validateGlyph(editGlyph(v, edit, hand.metrics), `glyphs.${found.key}[${i}]`) : v,
+  );
+  return { ...hand, glyphs: { ...hand.glyphs, [found.key]: variants } };
+}
+
+function applyRestore(hand: Hand, a: Adjustment): Hand {
+  const found = glyphsFor(hand, a.glyph!);
+  if (!found) throw new HandError({ path: "glyph", problem: `the hand has no glyph for "${a.glyph!.slice(0, 32)}"` });
+  const r = a.restore;
+  if (!Array.isArray(r) || r.length === 0 || r.length > LIMITS.variants) {
+    throw new HandError({ path: "restore", problem: `needs 1 to ${LIMITS.variants} glyph variants` });
+  }
+  const variants = r.map((v, i) => validateGlyph(v, `restore[${i}]`));
+  return { ...hand, glyphs: { ...hand.glyphs, [found.key]: variants } };
+}
+
 /** Applies the list in order; throws HandError naming the first bad item, leaving nothing applied. */
 export function applyAdjustments(hand: Hand, adjustments: readonly Adjustment[]): AdjustResult {
   let out = hand;
   const applied: AppliedAdjustment[] = [];
   adjustments.forEach((a, index) => {
+    const before = out;
     try {
       out = applyOne(out, a);
     } catch (e) {
       if (e instanceof HandError) throw new HandError({ path: `adjustments[${index}].${e.path}`, problem: e.message.replace(/^handstil: [^:]*: /, "") });
       throw e;
     }
-    applied.push({ adjustment: a, inverse: inverseOf(a) });
+    applied.push({ adjustment: a, inverse: inverseOf(a, before) });
   });
   validateHand(out);
   return { hand: out, applied, undo: applied.map((x) => x.inverse).reverse() };

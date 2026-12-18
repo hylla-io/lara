@@ -11,9 +11,23 @@
  *    once the clock reaches that sentence's start. One late start costs one sentence, not the
  *    rest of the scene, and a voice that never starts costs at most one timeout per sentence.
  * 4. Under reduced motion the player stops at the end of each scene; the person steps on.
+ *
+ * Sound the browser blocks: a browser may refuse sound that no tap started (iPadOS does, for a new element or a
+ * page that has had no tap). When a voice reports "blocked", the player does not fall back to another voice,
+ * which would be blocked too: it runs on its clock with captions in step and says soundBlocked, until a tap
+ * calls retrySound (or play, or unmuting).
+ *
+ * Prepared audio: when a scene carries usable audio and the narrator can play it, the clock is the audio's
+ * own clock. It waits until sound starts, then follows the file's time, so rules 1 and 2 hold by
+ * construction: the clock reaches a sentence's start exactly when its voice starts, and cannot pass the
+ * next start before the voice gets there. If the file fails, or no sound starts within the voice timeout,
+ * that scene falls back to sentence-by-sentence speech, and from there to the clock with captions.
+ *
+ * The clock moves in whole microseconds, so the same elapsed time gives the same clock whatever the frame
+ * rate was, and so the same picture.
  */
-import { silentNarrator, type Narrator, type SpeechHandle } from "./narrator.ts";
-import { sceneDuration, sceneTimeline, type Scene, type Timeline } from "./scene.ts";
+import { silentNarrator, type Narrator, type SpeechHandle, type TrackHandle, type VoiceFailure } from "./narrator.ts";
+import { sceneDuration, sceneTimeline, sentencesOf, usableAudio, type Scene, type Timeline } from "./scene.ts";
 import { clamp } from "./time.ts";
 
 export interface PlayerOptions {
@@ -34,7 +48,12 @@ export interface PlayerOptions {
   readonly maxStepSeconds?: number;
   /** Start on the final frame of the first scene, as a poster. Defaults to true. */
   readonly startAtEnd?: boolean;
+  /** Start with sound off: captions run on the clock. */
+  readonly muted?: boolean;
 }
+
+/** What is reading the narration aloud now. */
+export type VoiceKind = "audio" | "speech" | "none";
 
 export interface PlayerView {
   readonly sceneIndex: number;
@@ -52,7 +71,18 @@ export interface PlayerView {
   readonly reducedMotion: boolean;
   /** True while a voice is speaking and holding the clock. */
   readonly speaking: boolean;
+  /** What is reading aloud: prepared audio, the browser's speech, or nothing. */
+  readonly voice: VoiceKind;
+  /** Sound is off by the person's choice. */
+  readonly muted: boolean;
+  /** The last voice failed; captions run on the clock until a voice starts again. */
+  readonly voiceError: boolean;
+  /** The browser refused to make sound without a tap; captions run on the clock until retrySound in a tap. */
+  readonly soundBlocked: boolean;
 }
+
+/** A clock value in whole microseconds, so sums of frame steps do not depend on how time was cut up. */
+export const quantizeSeconds = (s: number): number => Math.round(s * 1e6) / 1e6;
 
 export interface SeekOptions {
   /** Restart narration from the sentence at the new position, when playing. Defaults to true. */
@@ -74,6 +104,10 @@ export interface Player {
   setRate(rate: number): void;
   setReducedMotion(on: boolean): void;
   setNarrator(narrator: Narrator): void;
+  /** Sound off or on; on restarts the voice from where the picture is, when playing. */
+  setMuted(on: boolean): void;
+  /** Call inside a person's tap after the browser blocked sound: the voice starts again from where the picture is. */
+  retrySound(): void;
   /** Called after every change; returns the unsubscribe function. */
   subscribe(listener: (view: PlayerView) => void): () => void;
   dispose(): void;
@@ -82,6 +116,8 @@ export interface Player {
 interface Speech {
   token: number;
   active: boolean;
+  mode: VoiceKind;
+  track: TrackHandle | null;
   heard: boolean;
   sentence: number;
   /** The sentence most recently asked of the narrator. */
@@ -108,8 +144,13 @@ export function createPlayer(options: PlayerOptions): Player {
   let hold = 0;
   let now = 0;
   let pinned = reduced;
+  let muted = options.muted ?? false;
+  let voiceError = false;
+  let soundBlocked = false;
+  /** Scenes whose audio failed; they speak sentence by sentence from then on. */
+  const brokenAudio = new Set<number>();
   const listeners = new Set<(view: PlayerView) => void>();
-  const speech: Speech = { token: 0, active: false, heard: false, sentence: -1, requested: -1, retryFrom: -1, startedAt: 0, handle: null };
+  const speech: Speech = { token: 0, active: false, mode: "none", track: null, heard: false, sentence: -1, requested: -1, retryFrom: -1, startedAt: 0, handle: null };
 
   const scene = (): Scene => scenes[index] as Scene;
   const timeline = (): Timeline => timelines[index] as Timeline;
@@ -120,7 +161,8 @@ export function createPlayer(options: PlayerOptions): Player {
 
   const view = (): PlayerView => {
     const p = progress();
-    const holding = speech.active && speech.heard && speech.sentence >= 0;
+    const audio = speech.mode === "audio" && speech.active && speech.heard;
+    const holding = audio || (speech.active && speech.heard && speech.sentence >= 0);
     return {
       sceneIndex: index,
       sceneCount: scenes.length,
@@ -130,9 +172,13 @@ export function createPlayer(options: PlayerOptions): Player {
       progress: p,
       frame: reduced && pinned ? 1 : p,
       playing,
-      sentenceIndex: holding ? speech.sentence : timeline().sentenceAt(p),
+      sentenceIndex: holding && !audio ? speech.sentence : timeline().sentenceAt(p),
       reducedMotion: reduced,
       speaking: holding,
+      voice: speech.active ? speech.mode : "none",
+      muted,
+      voiceError,
+      soundBlocked,
     };
   };
 
@@ -145,16 +191,20 @@ export function createPlayer(options: PlayerOptions): Player {
   const stopSpeech = (): void => {
     speech.token += 1;
     const h = speech.handle;
+    const tr = speech.track;
     speech.handle = null;
+    speech.track = null;
+    speech.mode = "none";
     speech.active = false;
     speech.heard = false;
     speech.sentence = -1;
     speech.retryFrom = -1;
     h?.cancel();
+    tr?.cancel();
   };
 
   const speakSentence = (i: number, token: number): void => {
-    const sentences = scene().narration ?? [];
+    const sentences = sentencesOf(scene().narration);
     const text = sentences[i];
     if (text === undefined) {
       speech.active = false;
@@ -168,6 +218,7 @@ export function createPlayer(options: PlayerOptions): Player {
         if (token !== speech.token) return;
         speech.heard = true;
         speech.sentence = i;
+        voiceError = false;
         clock = Math.max(clock, timeline().at(i) * duration());
         emit();
       },
@@ -181,9 +232,11 @@ export function createPlayer(options: PlayerOptions): Player {
         } else speech.active = false;
         emit();
       },
-      onError: () => {
+      onError: (reason?: VoiceFailure) => {
         if (token !== speech.token) return;
         stopSpeech();
+        if (reason === "blocked") soundBlocked = true;
+        else voiceError = true;
         emit();
       },
     });
@@ -191,12 +244,63 @@ export function createPlayer(options: PlayerOptions): Player {
     if (token === speech.token && speech.requested === i) speech.handle = handle;
   };
 
+  /** Plays the scene's audio from where the picture is; the clock waits for it, then follows it. */
+  const playTrack = (src: string, track: NonNullable<Narrator["track"]>): void => {
+    const token = speech.token;
+    const sceneAt = index;
+    speech.active = true;
+    speech.mode = "audio";
+    speech.heard = false;
+    speech.startedAt = now;
+    const handle = track.call(narrator, {
+      src,
+      from: clock * rate,
+      rate,
+      onStart: () => {
+        if (token !== speech.token) return;
+        speech.heard = true;
+        voiceError = false;
+        emit();
+      },
+      onEnd: () => {
+        if (token !== speech.token) return;
+        speech.track = null;
+        speech.active = false;
+        speech.mode = "none";
+        emit();
+      },
+      onError: (reason?: VoiceFailure) => {
+        if (token !== speech.token) return;
+        if (reason === "blocked") {
+          // The file is fine; the browser wants a tap. Speech now would be refused as well.
+          stopSpeech();
+          soundBlocked = true;
+        } else audioFailed(sceneAt);
+        emit();
+      },
+    });
+    if (token === speech.token) speech.track = handle;
+  };
+
+  /** The scene's audio is given up: speak from the sentence the picture is in. */
+  const audioFailed = (sceneAt: number): void => {
+    brokenAudio.add(sceneAt);
+    stopSpeech();
+    if (playing && sceneAt === index) speakFrom(timeline().sentenceAt(progress()));
+  };
+
   const speakFrom = (k: number): void => {
     stopSpeech();
-    if (!narrator.gates) return;
-    const sentences = scene().narration ?? [];
+    if (!narrator.gates || muted || soundBlocked) return;
+    const audio = usableAudio(scene().narration);
+    if (audio !== null && narrator.track !== undefined && !brokenAudio.has(index)) {
+      playTrack(audio.src, narrator.track);
+      return;
+    }
+    const sentences = sentencesOf(scene().narration);
     if (k < 0 || k >= sentences.length) return;
     speech.active = true;
+    speech.mode = "speech";
     speech.heard = false;
     speech.startedAt = now;
     speakSentence(k, speech.token);
@@ -216,6 +320,8 @@ export function createPlayer(options: PlayerOptions): Player {
     play() {
       if (playing) return;
       playing = true;
+      // Play is a person's act: sound the browser blocked before may start now.
+      soundBlocked = false;
       if (clock >= duration() - 0.01) clock = 0;
       hold = 0;
       pinned = reduced;
@@ -237,16 +343,23 @@ export function createPlayer(options: PlayerOptions): Player {
       now += step;
       if (!playing) return;
       if (speech.active && !speech.heard && now - speech.startedAt > voiceTimeout) {
-        const missed = speech.requested;
-        stopSpeech();
-        speech.retryFrom = missed + 1;
+        if (speech.mode === "audio") audioFailed(index);
+        else {
+          const missed = speech.requested;
+          stopSpeech();
+          speech.retryFrom = missed + 1;
+        }
       }
       const d = duration();
-      clock += step;
+      if (speech.active && speech.mode === "audio") {
+        // The audio is the clock: hold until sound starts, then follow the file.
+        const t = speech.heard ? speech.track?.time() : null;
+        if (t !== null && t !== undefined && Number.isFinite(t)) clock = Math.min(d, quantizeSeconds(Math.max(0, t) / rate));
+      } else clock = quantizeSeconds(clock + step);
       if (!speech.active && speech.retryFrom >= 0 && speech.retryFrom < timeline().sentenceCount) {
         if (clock >= timeline().at(speech.retryFrom) * d) speakFrom(speech.retryFrom);
       }
-      if (speech.active && speech.heard && speech.sentence >= 0) clock = Math.min(clock, timeline().at(speech.sentence + 1) * d);
+      if (speech.active && speech.mode === "speech" && speech.heard && speech.sentence >= 0) clock = Math.min(clock, timeline().at(speech.sentence + 1) * d);
       if (clock >= d) {
         clock = d;
         if (!speech.active && reduced) {
@@ -297,9 +410,25 @@ export function createPlayer(options: PlayerOptions): Player {
       pinned = on;
       emit();
     },
+    setMuted(on) {
+      if (muted === on) return;
+      muted = on;
+      if (!on) soundBlocked = false;
+      if (on) stopSpeech();
+      else if (playing) speakFrom(timeline().sentenceAt(progress()));
+      emit();
+    },
+    retrySound() {
+      if (!soundBlocked) return;
+      soundBlocked = false;
+      voiceError = false;
+      if (playing) speakFrom(timeline().sentenceAt(progress()));
+      emit();
+    },
     setNarrator(n) {
       stopSpeech();
       narrator = n;
+      brokenAudio.clear();
       if (playing) speakFrom(timeline().sentenceAt(progress()));
       emit();
     },

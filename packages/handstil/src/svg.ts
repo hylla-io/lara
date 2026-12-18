@@ -19,6 +19,8 @@ export function toSvg(options: {
   profile?: WidthProfile;
   padding?: number;
   background?: string;
+  /** A fixed picture area in output units, in place of the ink's bounds plus padding. */
+  box?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
 }): string {
   const padding = options.padding ?? 4;
   const parts: string[] = [];
@@ -43,10 +45,10 @@ export function toSvg(options: {
     maxX = 0;
     maxY = 0;
   }
-  const x = minX - padding;
-  const y = minY - padding;
-  const w = maxX - minX + 2 * padding;
-  const h = maxY - minY + 2 * padding;
+  const x = options.box ? options.box.x : minX - padding;
+  const y = options.box ? options.box.y : minY - padding;
+  const w = options.box ? options.box.width : maxX - minX + 2 * padding;
+  const h = options.box ? options.box.height : maxY - minY + 2 * padding;
   const bg = options.background
     ? `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(h)}" fill="${escapeXml(options.background)}"/>`
     : "";

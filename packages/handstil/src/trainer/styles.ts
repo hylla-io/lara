@@ -37,8 +37,7 @@ export const TRAINER_STYLES = `
 .hs-samples svg { width: 72px; height: 72px; }
 .hs-samples .hs-line { vector-effect: non-scaling-stroke; stroke-width: 2px; }
 .hs-variations { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 4px; padding: 0; margin: 0; }
-.hs-variations li { border: 1px solid var(--hs-hairline); border-radius: 8px; }
-.hs-variations svg { display: block; width: 100%; height: 64px; }
+.hs-variations svg { display: block; width: 100%; height: 64px; border: 1px solid var(--hs-hairline); border-radius: 8px; }
 .hs-vary { display: grid; gap: 8px; }
 .hs-vary-more summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 .hs-natural { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
@@ -54,7 +53,7 @@ export const TRAINER_STYLES = `
 .hs-settings legend { font-weight: 600; padding: 0 4px; }
 .hs-setting { display: grid; grid-template-columns: minmax(10rem, 14rem) 1fr 4.5rem; gap: 8px; align-items: center; }
 .hs-setting input[type=range] { min-height: 44px; width: 100%; accent-color: var(--hs-accent); }
-.hs-setting output { font-variant-numeric: tabular-nums; color: var(--hs-muted); }
+.hs-setting .hs-value { font-variant-numeric: tabular-nums; color: var(--hs-muted); }
 .hs-tool label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 8px; }
 .hs-tool input { width: 22px; height: 22px; accent-color: var(--hs-accent); }
 .hs-help, .hs-status { color: var(--hs-muted); margin: 0; }

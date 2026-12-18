@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Narrator, SpeakRequest } from "./narrator.ts";
+import type { Narrator, SpeakRequest, TrackRequest } from "./narrator.ts";
 import { createPlayer } from "./player.ts";
 import type { Scene } from "./scene.ts";
 
@@ -304,4 +304,140 @@ test("subscribers hear changes until they leave", () => {
   off();
   p.next();
   expect(seen).toEqual([1]);
+});
+
+describe("prepared audio", () => {
+  /** Four sentences in an 11.2 second scene: the last voice ends at 10, then the usual pause. */
+  const marks = [
+    { sentence: 0, start: 0.5, end: 2.5 },
+    { sentence: 1, start: 3, end: 5 },
+    { sentence: 2, start: 5.5, end: 8 },
+    { sentence: 3, start: 8.5, end: 10 },
+  ];
+  const voiced = (title: string): Scene => ({ title, narration: { sentences: say, audio: { src: title + ".mp3", marks } }, draw() {} });
+  const AD = 10 + 1.2;
+
+  const fakeVoices = () => {
+    const tracks: Array<{ req: TrackRequest; time: number | null; cancelled: boolean }> = [];
+    const speaks: SpeakRequest[] = [];
+    const narrator: Narrator = {
+      gates: true,
+      speak(r) {
+        speaks.push(r);
+        return { cancel() {} };
+      },
+      track(req) {
+        const t = { req, time: null as number | null, cancelled: false };
+        tracks.push(t);
+        return { cancel: () => void (t.cancelled = true), time: () => t.time };
+      },
+    };
+    const last = () => tracks[tracks.length - 1] as { req: TrackRequest; time: number | null; cancelled: boolean };
+    return { narrator, tracks, speaks, last };
+  };
+
+  test("audio sets the scene's length and windows", () => {
+    const p = createPlayer({ scenes: [voiced("A")] });
+    expect(p.view().duration).toBeCloseTo(AD, 12);
+  });
+
+  test("the clock waits for sound to start, then follows the file; rules 1 and 2 hold", () => {
+    const v = fakeVoices();
+    const p = createPlayer({ scenes: [voiced("A"), voiced("B")], narrator: v.narrator });
+    p.play();
+    // Asked at once, from where the picture is.
+    expect(v.tracks.length).toBe(1);
+    expect(v.last().req).toMatchObject({ src: "A.mp3", from: 0, rate: 1 });
+    run(p, 1);
+    expect(p.view().clock).toBe(0);
+    expect(p.view().voice).toBe("audio");
+    v.last().req.onStart();
+    v.last().time = 1;
+    p.tick(0.016);
+    expect(p.view()).toMatchObject({ clock: 1, sentenceIndex: 0, speaking: true });
+    // Rule 1: the voice reaches sentence 1, and the clock is at its start at once.
+    v.last().time = 3;
+    p.tick(0.016);
+    expect(p.view().clock).toBeCloseTo(3, 9);
+    expect(p.view().sentenceIndex).toBe(1);
+    // Rule 2: the voice stalls inside sentence 1, and the clock may not pass sentence 2's start.
+    v.last().time = 4.9;
+    run(p, 5);
+    expect(p.view().clock).toBeCloseTo(4.9, 9);
+    expect(p.view().clock).toBeLessThan(5.5);
+    // The file ends; the clock runs on, holds, and the next scene's file is asked for.
+    v.last().time = 10.2;
+    p.tick(0.016);
+    v.last().req.onEnd();
+    run(p, 2.5);
+    expect(p.view().sceneIndex).toBe(1);
+    expect(v.last().req.src).toBe("B.mp3");
+  });
+
+  test("pause stops the file; play resumes it where the picture is, at the rate", () => {
+    const v = fakeVoices();
+    const p = createPlayer({ scenes: [voiced("A")], narrator: v.narrator });
+    p.play();
+    v.last().req.onStart();
+    v.last().time = 4;
+    p.tick(0.016);
+    p.pause();
+    expect(v.last().cancelled).toBe(true);
+    p.setRate(2);
+    p.play();
+    expect(v.last().req).toMatchObject({ from: 4, rate: 2 });
+    v.last().req.onStart();
+    v.last().time = 6;
+    p.tick(0.016);
+    expect(p.view().clock).toBeCloseTo(3, 9);
+  });
+
+  test("a file that fails falls back to speech from the sentence the picture is in", () => {
+    const v = fakeVoices();
+    const p = createPlayer({ scenes: [voiced("A")], narrator: v.narrator });
+    p.seek(0.5);
+    p.play();
+    v.last().req.onError();
+    expect(v.speaks.map((s) => s.text)).toEqual([say[2]]);
+    expect(p.view().voice).toBe("speech");
+    // The broken file is not asked for again in this scene.
+    p.pause();
+    p.play();
+    expect(v.tracks.length).toBe(1);
+  });
+
+  test("a file that never starts is given up after the voice timeout", () => {
+    const v = fakeVoices();
+    const p = createPlayer({ scenes: [voiced("A")], narrator: v.narrator, voiceTimeoutSeconds: 1 });
+    p.play();
+    run(p, 1.2);
+    expect(v.last().cancelled).toBe(true);
+    expect(v.speaks.length).toBe(1);
+  });
+
+  test("muted: no voice is asked for and captions follow the clock; unmuting starts the file where the picture is", () => {
+    const v = fakeVoices();
+    const p = createPlayer({ scenes: [voiced("A")], narrator: v.narrator, muted: true });
+    p.play();
+    run(p, 3.2);
+    expect([v.tracks.length, v.speaks.length]).toEqual([0, 0]);
+    expect(p.view()).toMatchObject({ voice: "none", muted: true, sentenceIndex: 1 });
+    p.setMuted(false);
+    expect(v.last().req.from).toBeCloseTo(3.2, 6);
+    p.setMuted(true);
+    expect(v.last().cancelled).toBe(true);
+  });
+});
+
+describe("the voice error state", () => {
+  test("a speech error shows until a voice starts again", () => {
+    const f = fakeNarrator();
+    const p = createPlayer({ scenes, narrator: f.narrator });
+    p.play();
+    f.last().onError();
+    expect(p.view().voiceError).toBe(true);
+    p.seek(0.3);
+    f.last().onStart();
+    expect(p.view().voiceError).toBe(false);
+  });
 });

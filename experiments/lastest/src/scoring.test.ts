@@ -37,16 +37,16 @@ describe("scoreResult", () => {
 
   test("doubt usefulness: errors under a doubt, and doubts that were right", () => {
     const right = scoreResult({ item, result: result([text("Solve 7", [{ in: "text", at: [6, 7], read: "7", alternatives: ["1"] }]), math("x^2=4")]) });
-    expect(right.page.errorRecall).toBe(1);
-    expect(right.page.markNearError).toBe(1);
+    expect(right.page).toMatchObject({ recall: 1, precision: 1, f1: 1 });
     const half = scoreResult({
       item,
       result: result([text("Solve 7", [{ in: "text", at: [0, 1], read: "S", alternatives: ["5"] }, { in: "text", at: [6, 7], read: "7", alternatives: ["1"] }]), math("x^2=4")]),
     });
-    expect(half.page.markNearError).toBe(0.5);
+    // "S" read right with "5" as its other reading: a false alarm, though 5 and S look alike.
+    expect(half.page).toMatchObject({ recall: 1, precision: 0.5 });
+    expect(half.page.f1).toBeCloseTo(2 / 3);
     const none = scoreResult({ item, result: result([text("Solve 7"), math("x^2=4")]) });
-    expect(none.page.errorRecall).toBe(0);
-    expect(none.page.markNearError).toBeUndefined();
+    expect(none.page).toMatchObject({ recall: 0, precision: undefined, coverage: 0, f1: undefined });
   });
 
   test("a reading line is shown against one truth line only", () => {
@@ -149,11 +149,15 @@ describe("the handwritten page that read 0% in both doubt columns", () => {
     expect(s.misreadings.map((m) => m.reading)).toEqual(["THE QUICK BROWN JUMPS OVER THE LAZY DOLG."]);
   });
 
-  test("the doubt columns say what the marks were worth", () => {
+  test("the doubt columns judge the marks against the truth", () => {
     const [sum] = summariseScores([s]);
-    expect(sum!.doubtsCaught).toBe(1);
-    expect(sum!.doubtsNearError).toBeCloseTo(1 / 3);
-    expect(sum!.doubtsLookAlike).toBeCloseTo(1 / 3);
+    // The one error, an extra "L", sits beside the marked "G": caught only with slack.
+    expect(sum!.doubtRecall).toBe(0);
+    expect(sum!.doubtRecallWithSlack).toBe(1);
+    // "Q", "G" and "Ä" were read right, so all three marks are false alarms, the "Ä" too.
+    expect(sum!.doubtPrecision).toBe(0);
+    expect(sum!.doubtF1).toBe(0);
+    expect(sum!.doubtCoverage).toBeCloseTo(3 / s.page.readChars);
   });
 });
 

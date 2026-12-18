@@ -10,6 +10,7 @@ test("pages are read one at a time as the stream is taken", async () => {
     pages: { list: async () => [page("a"), page("b"), page("c")] },
     strokes: { list: async (id) => (asked.push(id), { strokes: [], skipped: 0 }) },
     readings: { list: async () => [] },
+    sections: { list: async () => [] },
     log: () => undefined,
   });
   const reader = (await exporter.get(new URLSearchParams())).body!.getReader();
@@ -26,6 +27,7 @@ test("a page that fails to read ends the stream with an error, and says which pa
     pages: { list: async () => [page("a"), page("b")] },
     strokes: { list: async (id) => (id === "b" ? Promise.reject(new Error("disk")) : { strokes: [], skipped: 0 }) },
     readings: { list: async () => [] },
+    sections: { list: async () => [] },
     log: (l) => lines.push(l),
   });
   const r = await exporter.get(new URLSearchParams());

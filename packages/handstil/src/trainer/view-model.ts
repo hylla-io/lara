@@ -120,6 +120,43 @@ export const VARIATION_LABELS: Readonly<Record<VariationKind, string>> = {
   baseline: "Height on the baseline",
 };
 
+/**
+ * A slider's value in words, shown beside it and given to assistive technology as its value
+ * text, so both read the same: "6 degrees", "40%", "0.6 of 1", "1.5 times the hand".
+ */
+export function valueText(value: number, unit: string): string {
+  const r = (v: number, places: number): string => String(Math.round(v * 10 ** places) / 10 ** places + 0);
+  switch (unit) {
+    case "share":
+      return `${r(value * 100, 1)}%`;
+    case "0 to 1":
+      return `${r(value, 2)} of 1`;
+    case "times":
+      return `${r(value, 2)} times`;
+    case "degrees":
+      return `${r(value, 2)} degree${value === 1 ? "" : "s"}`;
+    default:
+      return `${r(value, 3)} ${unit}`;
+  }
+}
+
+/**
+ * The one name of the row of fresh writings: the row is a single picture, so a screen reader
+ * hears one description instead of twelve pictures.
+ */
+export function variationRowLabel(char: string, count: number, all: number): string {
+  return `${count} fresh writings of ${char}, varying at ${valueText(all, "times")} the hand's variation`;
+}
+
+/**
+ * How much of the preview to draw at `elapsed` ms into its redraw: `limitMs` is undefined when the
+ * whole writing shows, and `done` ends the animation. Under reduced motion it is done at once.
+ */
+export function previewFrame(elapsed: number, options: { total: number; pace: number; reduced: boolean }): { limitMs: number | undefined; done: boolean } {
+  if (options.reduced || !(elapsed < options.total)) return { limitMs: undefined, done: true };
+  return { limitMs: Math.max(0, elapsed) * options.pace, done: false };
+}
+
 /** How many fresh variations the per-letter panel draws. */
 export const VARIATION_COUNT = 12;
 

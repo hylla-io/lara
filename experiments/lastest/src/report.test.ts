@@ -29,6 +29,14 @@ test("one table per condition, a per-item table and the worst misreadings", () =
   expect(md).toContain("No misread lines.");
 });
 
+test("the doubt columns: F1 beside precision, both recalls and coverage", () => {
+  const marked: Block = { kind: "math", latex: "a|b=7", doubt: 0.5, doubts: [{ in: "latex", at: [4, 5], read: "7", alternatives: ["1"] }] };
+  const md = renderReport({ scores: [scoreResult({ item, result: line("cheap", "plain", [marked, { kind: "text", text: "done", doubt: 0, doubts: [] }]) })], seed: 1, capUsd: 10, spentUsd: 0, itemIds: ["own-page-01"] });
+  expect(md).toContain("| Doubt F1 | Doubt precision | Doubt recall | Doubt recall, one character of slack | Doubt coverage |");
+  // One of nine characters ("a|b=7" and "done") is marked, and it is the wrong one.
+  expect(md).toContain("| 100% | 100% | 100% | 100% | 11% |");
+});
+
 test("a code cell survives pipes, backticks and line breaks", () => {
   expect(codeCell("a|b")).toBe("` a\\|b `");
   expect(codeCell("x`y")).toBe("`` x`y ``");

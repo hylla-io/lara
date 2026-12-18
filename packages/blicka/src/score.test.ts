@@ -18,9 +18,10 @@ describe("score", () => {
     });
     expect(s.exact).toBe(false);
     expect(s.cer).toBeCloseTo(1 / 5);
-    expect(s.marks).toEqual([{ block: 0, at: [2, 3], read: "7", truth: "1", wrong: true, nearError: true, lookAlike: true, truthInAlternatives: true }]);
-    expect(s.markNearError).toBe(1);
-    expect(s.errorRecall).toBe(1);
+    expect(s.marks).toEqual([{ block: 0, at: [2, 3], read: "7", truth: "1", wrong: true, nearError: true, truthInAlternatives: true, earned: true }]);
+    expect(s.precision).toBe(1);
+    expect(s.recall).toBe(1);
+    expect(s.f1).toBe(1);
     expect(s.alternativeHit).toBe(1);
   });
 
@@ -30,8 +31,9 @@ describe("score", () => {
       truth: { blocks: [{ latex: "a+b=e" }, { latex: "z" }] },
     });
     expect(s.marks[0]).toMatchObject({ wrong: false, truth: "a" });
-    expect(s.markNearError).toBe(0);
-    expect(s.errorRecall).toBe(0);
+    expect(s.precision).toBe(0);
+    expect(s.recall).toBe(0);
+    expect(s.f1).toBe(0);
     expect(s.alternativeHit).toBeUndefined();
   });
 
@@ -52,34 +54,34 @@ describe("score case table", () => {
     truth: string[];
     want: Partial<ReturnType<typeof score>>;
   }> = [
-    { name: "both empty", reading: [], truth: [], want: { exact: true, cer: 0, errorRecall: undefined, markNearError: undefined, wrongChars: 0 } },
+    { name: "both empty", reading: [], truth: [], want: { exact: true, cer: 0, recall: undefined, precision: undefined, coverage: undefined, f1: undefined, wrongChars: 0 } },
     { name: "empty reading of a page", reading: [], truth: ["x=1"], want: { exact: false, distance: 3, cer: 1, wrongChars: 0 } },
     { name: "a reading of an empty page", reading: [math("x=1")], truth: [], want: { exact: false, distance: 3, cer: 3, wrongChars: 3 } },
-    { name: "spacing only", reading: [math("x = 1 + 2")], truth: ["x=1+2"], want: { exact: true, wrongChars: 0, errorRecall: undefined } },
-    { name: "braces only", reading: [math("x^{2}+\\frac{1}{2}")], truth: ["x^2+\\frac12"], want: { exact: true, cer: 0, wrongChars: 0, errorRecall: undefined } },
+    { name: "spacing only", reading: [math("x = 1 + 2")], truth: ["x=1+2"], want: { exact: true, wrongChars: 0, recall: undefined } },
+    { name: "braces only", reading: [math("x^{2}+\\frac{1}{2}")], truth: ["x^2+\\frac12"], want: { exact: true, cer: 0, wrongChars: 0, recall: undefined } },
     {
       name: "spacing around a real error counts only the error",
       reading: [math("x = 7", mark7([4, 5]))],
       truth: ["x=1"],
-      want: { exact: false, wrongChars: 1, wrongCovered: 1, errorRecall: 1, markNearError: 1, alternativeHit: 1 },
+      want: { exact: false, wrongChars: 1, wrongCovered: 1, recall: 1, recallWithSlack: 1, precision: 1, alternativeHit: 1 },
     },
     {
       name: "braces around a real error count only the error",
       reading: [math("x^{7}+1", mark7([3, 4]))],
       truth: ["x^1+1"],
-      want: { wrongChars: 1, errorRecall: 1, markNearError: 1, alternativeHit: 1 },
+      want: { wrongChars: 1, recall: 1, precision: 1, alternativeHit: 1 },
     },
     {
       name: "reordered blocks cost in cer but are not misread",
       reading: [math("b=2"), math("a=1")],
       truth: ["a=1", "b=2"],
-      want: { exact: false, wrongChars: 0, errorRecall: undefined },
+      want: { exact: false, wrongChars: 0, recall: undefined },
     },
     {
       name: "a mark on a reordered right block is not on an error",
       reading: [math("y=7", mark7([2, 3])), math("a=1")],
       truth: ["a=1", "y=7"],
-      want: { markNearError: 0, wrongChars: 0 },
+      want: { precision: 0, coverage: 1 / 6, wrongChars: 0 },
     },
     {
       name: "more blocks read than written: the extra is wrong",
@@ -103,25 +105,25 @@ describe("score case table", () => {
       name: "a mark in the other field is unplaced and not scored",
       reading: [math("x=7", [{ in: "text", at: [0, 1], read: "x", alternatives: [] }])],
       truth: ["x=1"],
-      want: { unplacedMarks: 1, marks: [], markNearError: undefined, wrongChars: 1, errorRecall: 0 },
+      want: { unplacedMarks: 1, marks: [], precision: undefined, coverage: 0, wrongChars: 1, recall: 0, f1: undefined },
     },
     {
       name: "an empty mark is on no error",
       reading: [math("x=7", [{ in: "latex", at: [2, 2], read: "", alternatives: [] }])],
       truth: ["x=1"],
-      want: { markNearError: 0, wrongChars: 1, wrongCovered: 0 },
+      want: { precision: undefined, coverage: 0, wrongChars: 1, wrongCovered: 0 },
     },
     {
       name: "a left-out character is charged to its neighbour, so a mark there catches it",
       reading: [math("x=", [{ in: "latex", at: [1, 2], read: "=", alternatives: ["=1"] }])],
       truth: ["x=1"],
-      want: { wrongChars: 1, errorRecall: 1, markNearError: 1, alternativeHit: 1 },
+      want: { wrongChars: 1, recall: 1, precision: 1, alternativeHit: 1 },
     },
     {
       name: "a mark on a block read exactly is on no error",
       reading: [math("x = 1", [{ in: "latex", at: [4, 5], read: "1", alternatives: ["7"] }])],
       truth: ["x=1"],
-      want: { exact: true, markNearError: 0, wrongChars: 0, errorRecall: undefined, alternativeHit: undefined },
+      want: { exact: true, precision: 0, coverage: 1 / 3, readChars: 3, wrongChars: 0, recall: undefined, f1: undefined, alternativeHit: undefined },
     },
     {
       name: "a mark beyond the content is clamped",
@@ -140,7 +142,11 @@ describe("score case table", () => {
   test("summarise pools recall over characters, not pages", () => {
     const big = score({ reading: { blocks: [math("abcd", [{ in: "latex", at: [0, 4], read: "abcd", alternatives: [] }])] }, truth: { blocks: [{ latex: "wxyz" }] } });
     const small = score({ reading: { blocks: [math("a")] }, truth: { blocks: [{ latex: "b" }] } });
-    expect(summarise([big, small]).errorRecall).toBeCloseTo(4 / 5);
+    const sum = summarise([big, small]);
+    expect(sum.recall).toBeCloseTo(4 / 5);
+    expect(sum.recallWithSlack).toBeCloseTo(4 / 5);
+    expect(sum.precision).toBe(1);
+    expect(sum.coverage).toBeCloseTo(4 / 5);
   });
 });
 
@@ -164,22 +170,71 @@ describe("the handwritten page that read 0% in both doubt columns", () => {
     expect(s.wrongChars).toBe(1);
     expect(s.wrongUnder).toBe(0);
     expect(s.wrongCovered).toBe(1);
-    expect(s.errorRecall).toBe(1);
+    expect(s.recall).toBe(0);
+    expect(s.recallWithSlack).toBe(1);
   });
 
   test("each mark is judged on its own line, its offsets carried across the split", () => {
-    expect(s.marks.map((m) => [m.read, m.truth, m.wrong, m.nearError, m.lookAlike])).toEqual([
+    expect(s.marks.map((m) => [m.read, m.truth, m.wrong, m.nearError, m.earned])).toEqual([
       ["Q", "Q", false, false, false],
       ["G", "G", false, true, false],
-      ["Ä", "Ä", false, false, true],
+      ["Ä", "Ä", false, false, false],
     ]);
     expect(s.unplacedMarks).toBe(0);
   });
 
-  test("the two shares of the marks: beside an error, and a look-alike other reading", () => {
-    expect(s.markNearError).toBeCloseTo(1 / 3);
-    expect(s.markLookAlike).toBeCloseTo(1 / 3);
-    expect(s.markUseful).toBeCloseTo(2 / 3);
+  test("three marks on characters read right are false alarms, whatever their case", () => {
+    expect(s.markedChars).toBe(3);
+    expect(s.earnedChars).toBe(0);
+    expect(s.precision).toBe(0);
+    expect(s.f1).toBe(0);
+    expect(s.coverage).toBeCloseTo(3 / s.readChars);
+  });
+});
+
+describe("a reader that marks everything", () => {
+  // Two letters are misread. One reader marks just those two and offers the truth; the other marks
+  // every letter and offers its other case, which case folding would call a look-alike.
+  const truth = { blocks: [{ text: "the quick brown fox" }] };
+  const read = "tha quick brown fax";
+  const other = (c: string): string => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase());
+  const everything: Block["doubts"] = [...read].flatMap((c, k) => (c === " " ? [] : [{ in: "text" as const, at: [k, k + 1] as const, read: c, alternatives: [other(c)] }]));
+  const two: Block["doubts"] = [
+    { in: "text", at: [2, 3], read: "a", alternatives: ["e"] },
+    { in: "text", at: [17, 18], read: "a", alternatives: ["o"] },
+  ];
+  const run = (doubts: Block["doubts"]) => score({ reading: { blocks: [{ kind: "text", text: read, doubt: 0.5, doubts }] }, truth });
+  const all = run(everything);
+  const few = run(two);
+
+  test("marking only the wrong letters is perfect", () => {
+    expect(few).toMatchObject({ wrongChars: 2, precision: 1, recall: 1, recallWithSlack: 1, f1: 1, alternativeHit: 1 });
+    expect(few.coverage).toBeCloseTo(2 / 16);
+  });
+
+  test("marking every letter shows high recall, low precision and high coverage", () => {
+    expect(all.recall).toBe(1);
+    expect(all.precision).toBeCloseTo(2 / 16);
+    expect(all.coverage).toBe(1);
+    expect(all.marks.filter((m) => m.earned)).toHaveLength(2);
+  });
+
+  test("and scores clearly worse in the summary", () => {
+    expect(all.f1!).toBeLessThan(0.25);
+    expect(few.f1! - all.f1!).toBeGreaterThan(0.7);
+    expect(summarise([all]).f1!).toBeLessThan(summarise([few]).f1! - 0.7);
+  });
+
+  test("one wide mark over the whole line is no better than many", () => {
+    const wide = run([{ in: "text", at: [0, 19], read, alternatives: [read.toUpperCase()] }]);
+    expect(wide).toMatchObject({ recall: 1, coverage: 1 });
+    expect(wide.precision).toBeCloseTo(2 / 16);
+    expect(wide.f1!).toBeLessThan(0.25);
+  });
+
+  test("a mark beside an error counts only with slack", () => {
+    const beside = run([{ in: "text", at: [1, 2], read: "h", alternatives: ["H"] }]);
+    expect(beside).toMatchObject({ recall: 0, recallWithSlack: 0.5, precision: 0, f1: 0 });
   });
 });
 
@@ -195,7 +250,7 @@ describe("lines and labels", () => {
       name: "a mark on the second line of a joined block lands on its error",
       reading: [text("ok\nx7", [{ in: "text", at: [4, 5], read: "7", alternatives: ["1"] }])],
       truth: [{ text: "ok" }, { text: "x1" }],
-      want: { wrongChars: 1, wrongUnder: 1, errorRecall: 1, markNearError: 1, alternativeHit: 1 },
+      want: { wrongChars: 1, wrongUnder: 1, recall: 1, precision: 1, alternativeHit: 1 },
     },
     {
       name: "a mark only on a label is unplaced",
@@ -207,7 +262,7 @@ describe("lines and labels", () => {
       name: "an error two characters from a mark is not caught",
       reading: [math("abXcd", [{ in: "latex", at: [0, 1], read: "a", alternatives: ["o"] }])],
       truth: [{ latex: "abcd" }],
-      want: { wrongChars: 1, errorRecall: 0, markNearError: 0, markLookAlike: 0 },
+      want: { wrongChars: 1, recall: 0, recallWithSlack: 0, precision: 0, f1: 0 },
     },
   ];
   for (const c of cases) test(c.name, () => expect(score({ reading: { blocks: c.reading }, truth: { blocks: c.truth } })).toMatchObject(c.want));

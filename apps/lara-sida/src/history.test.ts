@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { addStroke, applyOp, clearAll, emptyInk, eraseStrokes, type InkState, moveStrokes, redo, UNDO_LIMIT, undo, visibleStrokes } from "./history.ts";
+import { cleanStroke, restoreOriginal } from "linje";
+import { addCleaned, addStroke, applyOp, clearAll, emptyInk, eraseStrokes, type InkState, moveStrokes, redo, replaceStroke, UNDO_LIMIT, undo, visibleStrokes } from "./history.ts";
 import { line } from "./test-strokes.ts";
 
 const a = line({ id: "a", from: [0, 0], to: [10, 0] });
@@ -98,5 +99,47 @@ describe("moving a selection", () => {
       const step = moveStrokes(s, opts);
       expect({ name, ops: step.ops, undo: step.state.undo.length }).toEqual({ name, ops: [], undo: 1 });
     }
+  });
+});
+
+/** "w" drawn a little crooked, and the clean line hold-to-clean-up made of it under the id "c". */
+const crooked = { ...line({ id: "w", from: [0, 0], to: [40, 3] }), samples: [{ x: 0, y: 0, t: 0, pressure: 0.5 }, { x: 20, y: 4, t: 8, pressure: 0.5 }, { x: 40, y: 1, t: 16, pressure: 0.5 }] };
+const clean = cleanStroke(crooked, { kind: "line", from: { x: 0, y: 0 }, to: { x: 40, y: 1 } }, { id: "c" });
+
+describe("hold-to-clean-up and smoothing in the history", () => {
+  test("a snapped stroke is stored once, and undo brings back the ink as written; redo the clean shape again", () => {
+    let s = addCleaned(emptyInk(), clean);
+    expect(ids(s.state)).toEqual(["c"]);
+    expect(s.ops).toEqual([{ kind: "add", stroke: clean }]);
+    s = undo(s.state);
+    expect(ids(s.state)).toEqual(["w"]);
+    expect(s.ops).toEqual([{ kind: "add", stroke: restoreOriginal(clean) }, { kind: "hide", ids: ["c"] }]);
+    expect(visibleStrokes(s.state)[0]!.samples).toEqual(crooked.samples);
+    s = redo(s.state);
+    expect(ids(s.state)).toEqual(["c"]);
+    expect(s.ops).toEqual([{ kind: "hide", ids: ["w"] }, { kind: "show", ids: ["c"] }]);
+    // The ink as written is now known, so a second undo shows it rather than adding it again.
+    s = undo(s.state);
+    expect(s.ops).toEqual([{ kind: "hide", ids: ["c"] }, { kind: "show", ids: ["w"] }]);
+    expect(s.state.strokes.filter((x) => x.meta.id === "w").length).toBe(1);
+  });
+
+  test("a stroke with no written ink inside it is added as plain ink", () => {
+    const s = addCleaned(emptyInk(), a);
+    expect(s.state.undo).toEqual([{ kind: "add", id: "a" }]);
+  });
+
+  test("smoothing replaces one visible stroke as one undoable action; restoring a known stroke shows it again", () => {
+    let s = addStroke(emptyInk(), crooked);
+    s = replaceStroke(s.state, "w", clean);
+    expect(ids(s.state)).toEqual(["c"]);
+    expect(s.ops).toEqual([{ kind: "add", stroke: clean }, { kind: "hide", ids: ["w"] }]);
+    const back = replaceStroke(s.state, "c", restoreOriginal(clean));
+    expect(ids(back.state)).toEqual(["w"]);
+    expect(back.ops).toEqual([{ kind: "hide", ids: ["c"] }, { kind: "show", ids: ["w"] }]);
+    const undone = undo(back.state);
+    expect(ids(undone.state)).toEqual(["c"]);
+    expect(replaceStroke(s.state, "nope", a).ops).toEqual([]);
+    expect(replaceStroke(s.state, "c", clean).ops).toEqual([]);
   });
 });

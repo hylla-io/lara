@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createSvgDomRenderer } from "../svg-dom.ts";
 import { paper } from "../palette.ts";
-import { render, renderStill, sceneDuration } from "../scene.ts";
+import { render, renderStill, sceneDuration, sentencesOf } from "../scene.ts";
 import { FakeDocument } from "../testing/fake-dom.ts";
 import { completingSquareScene } from "./completing-square.ts";
 
@@ -43,7 +43,7 @@ test("every frame renders on both renderers, with finite numbers and unique keys
 });
 
 test("the scene's length follows its narration", () => {
-  expect(completingSquareScene.narration?.length).toBe(6);
+  expect(sentencesOf(completingSquareScene.narration).length).toBe(6);
   expect(sceneDuration(completingSquareScene)).toBeGreaterThan(20);
 });
 

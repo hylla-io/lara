@@ -4,13 +4,22 @@
  * control has focus: left and right arrows change scene, Home and End jump to the
  * first and last scene; a focused button acts on space and Enter as usual. The
  * picture is an image, not a control, so it takes no focus.
+ *
+ * Sound: the narrator defaults to the best voice the page has (prepared audio, then the browser's speech,
+ * then silent captions). Sound starts only inside the Play button's own click handler (or the keyboard's
+ * toggle, also a user's act), synchronously, because iPadOS plays nothing that starts outside a user's act.
+ * Right after, still inside the tap, the narrator's unlock() makes sure its audio element and speech have made sound
+ * once during a person's act, so later sentences and scenes, which start from the frame loop, may sound too. A
+ * scene's sentences play from one joined file with marks, so a scene needs one play() call, not one per sentence.
+ * A browser that still refuses makes the Sound button read "Tap to turn sound on"; the captions keep in step.
+ * A Sound button turns it off and on, and a status line says plainly when sound is off.
  */
-import { silentNarrator, type Narrator } from "./narrator.ts";
-import { manim, type Palette } from "./palette.ts";
+import { createAutoNarrator, type Narrator } from "./narrator.ts";
 import { createPlayer, type Player, type PlayerView } from "./player.ts";
-import { DEFAULT_STAGE, render, type Scene, type Stage } from "./scene.ts";
+import { DEFAULT_STAGE, render, sentencesOf, type Scene, type Stage } from "./scene.ts";
 import { createSvgDomRenderer, SVG_NS } from "./svg-dom.ts";
 import { playerStyles } from "./styles.ts";
+import { DEFAULT_THEMES, type Theme, type ThemePair } from "./theme.ts";
 
 /** What a key does, given what has focus. Data, so it is tested without a browser. */
 export type KeyAction = "toggle" | "next" | "prev" | "first" | "last";
@@ -42,10 +51,20 @@ export interface FrameScheduler {
   cancel(id: number): void;
 }
 
+export type ColorSchemeChoice = "system" | "light" | "dark";
+
 export interface MountOptions {
   readonly scenes: readonly Scene[];
+  /** Defaults to createAutoNarrator(): prepared audio, else the browser's speech, else silent captions. */
   readonly narrator?: Narrator;
-  readonly palette?: Palette;
+  /** One theme, or a light and a dark one to follow the colour scheme. Defaults to paper and stage. */
+  readonly theme?: Theme | ThemePair;
+  /** "system" (the default) follows prefers-color-scheme and its changes; ignored for a single theme. */
+  readonly colorScheme?: ColorSchemeChoice;
+  /** @deprecated One fixed theme, by its old name; theme wins when both are given. */
+  readonly palette?: Theme;
+  /** Start with sound off. */
+  readonly muted?: boolean;
   readonly stage?: Stage;
   /** "system" follows prefers-reduced-motion and its changes; a boolean fixes it. */
   readonly reducedMotion?: boolean | "system";
@@ -53,7 +72,7 @@ export interface MountOptions {
   readonly label?: string;
   /** Defaults to requestAnimationFrame. */
   readonly scheduler?: FrameScheduler;
-  /** Defaults to globalThis.matchMedia; used only for reducedMotion "system". */
+  /** Defaults to globalThis.matchMedia; used for reducedMotion and colorScheme "system". */
   readonly matchMedia?: (query: string) => MediaQueryList;
 }
 
@@ -65,9 +84,16 @@ export interface MountedPlayer {
 
 let mountCount = 0;
 
+const isPair = (t: Theme | ThemePair): t is ThemePair => "light" in t && "dark" in t;
+
+/** A frame timestamp in whole microseconds, so a step is the same however the frames fell. */
+const micros = (ms: number): number => Math.round(ms * 1000);
+
 export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPlayer {
   const doc = host.ownerDocument;
-  const palette = options.palette ?? manim;
+  const chosen = options.theme ?? options.palette ?? DEFAULT_THEMES;
+  const pair: ThemePair = isPair(chosen) ? chosen : { light: chosen, dark: chosen };
+  const media = options.matchMedia ?? globalThis.matchMedia;
   const stage = options.stage ?? DEFAULT_STAGE;
   const scheduler: FrameScheduler = options.scheduler ?? {
     request: (cb) => globalThis.requestAnimationFrame(cb),
@@ -78,12 +104,16 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
 
   const motionQuery =
     options.reducedMotion === undefined || options.reducedMotion === "system"
-      ? (options.matchMedia ?? globalThis.matchMedia)?.("(prefers-reduced-motion: reduce)")
+      ? media?.("(prefers-reduced-motion: reduce)")
       : undefined;
   const reducedAtStart = typeof options.reducedMotion === "boolean" ? options.reducedMotion : (motionQuery?.matches ?? false);
-  const narrator = options.narrator ?? silentNarrator;
+  const scheme = options.colorScheme ?? "system";
+  const schemeQuery = scheme === "system" && pair.light !== pair.dark ? media?.("(prefers-color-scheme: dark)") : undefined;
+  let dark = scheme === "dark" || (scheme === "system" && (schemeQuery?.matches ?? false));
+  let theme = dark ? pair.dark : pair.light;
+  const narrator = options.narrator ?? createAutoNarrator();
 
-  const player = createPlayer({ scenes: options.scenes, narrator, reducedMotion: reducedAtStart });
+  const player = createPlayer({ scenes: options.scenes, narrator, reducedMotion: reducedAtStart, muted: options.muted ?? false });
 
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] => {
     const e = doc.createElement(tag);
@@ -92,8 +122,8 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
     return e;
   };
 
-  const root = el("section", { class: "paj-player", "aria-label": options.label ?? "Animation player" });
-  const style = el("style", {}, playerStyles(palette));
+  const root = el("section", { class: "paj-player", "aria-label": options.label ?? "Animation player", "data-theme": theme.name });
+  const style = el("style", {}, playerStyles(theme));
   const svg = doc.createElementNS(SVG_NS, "svg");
   svg.setAttribute("class", "paj-stage");
   svg.setAttribute("viewBox", "0 0 " + stage.width + " " + stage.height);
@@ -114,7 +144,11 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
   const playB = el("button", { type: "button", class: "paj-play", "aria-label": "Play" }, "▶");
   const nextB = el("button", { type: "button", "aria-label": "Next scene" }, "▶▶");
   const scrub = el("input", { type: "range", min: "0", max: "1000", step: "1", value: "0", "aria-label": "Position in scene" });
-  controls.append(prevB, playB, nextB, scrub);
+  // A toggle: its name stays "Sound" and aria-pressed says whether it is on; the visible text says it too.
+  const soundB = el("button", { type: "button", class: "paj-sound", "aria-pressed": "true" }, "Sound on");
+  controls.append(prevB, playB, nextB, scrub, soundB);
+  // Says plainly when there is no sound, and why; polite, as it changes only on a person's act or a failure.
+  const status = el("p", { class: "paj-status", role: "status" });
 
   const nav = el("nav", { class: "paj-chips", "aria-label": "Scenes" });
   const list = el("ol");
@@ -134,9 +168,9 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
   captions.append(capTitle, capText);
   // A hidden live region gets only the sentence now playing, so a screen reader hears each
   // sentence once. It stays quiet when a voice already reads the narration aloud.
-  const announcer = el("p", { class: "paj-sr", "aria-live": narrator.gates ? "off" : "polite" });
+  const announcer = el("p", { class: "paj-sr", "aria-live": narrator.gates && !(options.muted ?? false) ? "off" : "polite" });
 
-  root.append(style, svg, controls, nav, captions, announcer);
+  root.append(style, svg, controls, status, nav, captions, announcer);
   host.appendChild(root);
 
   const shapes = createSvgDomRenderer({ container: layer, document: doc });
@@ -147,16 +181,43 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
   let spans: HTMLSpanElement[] = [];
   let chipIndex = -1;
   let playingShown: boolean | null = null;
+  let valueText = "";
+  let soundKey = "";
 
+  // Every write below is skipped when its value has not changed, so a frame touches only what moved.
   const sync = (v: PlayerView): void => {
-    const frameKey = v.sceneIndex + ":" + v.frame + ":" + v.reducedMotion;
+    const frameKey = theme.name + ":" + v.sceneIndex + ":" + v.frame + ":" + v.reducedMotion;
     if (frameKey !== drawnKey) {
       drawnKey = frameKey;
-      shapes.update(render(v.scene, v.frame, { palette, stage, reducedMotion: v.reducedMotion }));
+      shapes.update(render(v.scene, v.frame, { theme, stage, reducedMotion: v.reducedMotion }));
     }
     const pos = String(Math.round(v.progress * 1000));
     if (scrub.value !== pos) scrub.value = pos;
-    scrub.setAttribute("aria-valuetext", Math.round(v.progress * 100) + " percent of scene " + (v.sceneIndex + 1));
+    const vt = Math.round(v.progress * 100) + " percent of scene " + (v.sceneIndex + 1);
+    if (vt !== valueText) {
+      valueText = vt;
+      scrub.setAttribute("aria-valuetext", vt);
+    }
+    const voiceOn = narrator.gates && !v.muted;
+    const blocked = voiceOn && v.soundBlocked;
+    const sk = voiceOn + ":" + v.muted + ":" + v.voiceError + ":" + blocked;
+    if (sk !== soundKey) {
+      soundKey = sk;
+      soundB.setAttribute("aria-pressed", v.muted || blocked ? "false" : "true");
+      soundB.textContent = v.muted ? "Sound off" : blocked ? "Tap to turn sound on" : "Sound on";
+      status.textContent = v.muted
+        ? "Sound is off."
+        : !narrator.gates
+          ? "Sound is off: this device has no voice. Captions follow the picture."
+          : blocked
+            ? "Sound is off: the browser wants a tap first. Tap to turn sound on. Captions follow the picture."
+            : v.voiceError
+              ? "Sound is off: the voice did not play. Captions follow the picture."
+              : "Sound is on: press Play to hear it.";
+      const heard = voiceOn && !v.voiceError && !blocked;
+      status.setAttribute("data-sound", heard ? "on" : "off");
+      announcer.setAttribute("aria-live", heard ? "off" : "polite");
+    }
     if (playingShown !== v.playing) {
       playingShown = v.playing;
       playB.textContent = v.playing ? "❚❚" : "▶";
@@ -177,7 +238,7 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
         captionScene = v.sceneIndex;
         capTitle.textContent = v.sceneIndex + 1 + ". " + v.scene.title;
         capText.replaceChildren();
-        spans = (v.scene.narration ?? []).map((sentence) => {
+        spans = sentencesOf(v.scene.narration).map((sentence) => {
           const span = el("span", {}, sentence + " ");
           capText.appendChild(span);
           return span;
@@ -192,7 +253,7 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
           span.removeAttribute("aria-current");
         }
       });
-      const current = v.scene.narration?.[v.sentenceIndex];
+      const current = sentencesOf(v.scene.narration)[v.sentenceIndex];
       // The first draw is the poster; announcing it on page load would only be noise.
       if (announced) announcer.textContent = current ?? "";
       announced = true;
@@ -216,9 +277,10 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
   };
   function loop(t: number): void {
     frameId = null;
+    // Time comes from the frame's own timestamp, never from a count of frames.
     const before = last;
-    last = t;
-    if (before !== null) player.tick((t - before) / 1000);
+    last = micros(t);
+    if (before !== null) player.tick((last - before) / 1e6);
     schedule(player.view().playing);
   }
   const unsubscribe = player.subscribe((v) => {
@@ -226,9 +288,15 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
     schedule(v.playing);
   });
 
+  /** A person's tap: the player acts first, so a voice it asks for starts inside the tap, then the narrator unlocks. */
+  const tapped = (act: () => void): void => {
+    act();
+    narrator.unlock?.();
+  };
+
   const run = (a: KeyAction): void => {
     const v = player.view();
-    if (a === "toggle") player.toggle();
+    if (a === "toggle") tapped(() => player.toggle());
     else if (a === "next") player.next();
     else if (a === "prev") player.prev();
     else if (a === "first") player.goTo(0);
@@ -242,7 +310,16 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
     listeners.push(() => target.removeEventListener(type, h));
   };
 
-  on(playB, "click", () => player.toggle());
+  // Sound starts here, inside the click, with no await before it: player.play() asks the narrator to
+  // speak or play at once, which iPadOS allows only during a person's act.
+  on(playB, "click", () => tapped(() => player.toggle()));
+  on(soundB, "click", () =>
+    tapped(() => {
+      const v = player.view();
+      if (v.soundBlocked && !v.muted) player.retrySound();
+      else player.setMuted(!v.muted);
+    }),
+  );
   on(prevB, "click", () => player.prev());
   on(nextB, "click", () => player.next());
   on(scrub, "input", () => player.seek(Number(scrub.value) / 1000, { restartNarration: false }));
@@ -264,6 +341,15 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
   });
   if (motionQuery !== undefined) {
     on<MediaQueryListEvent>(motionQuery, "change", (e) => player.setReducedMotion(e.matches));
+  }
+  if (schemeQuery !== undefined) {
+    on<MediaQueryListEvent>(schemeQuery, "change", (e) => {
+      dark = e.matches;
+      theme = dark ? pair.dark : pair.light;
+      style.textContent = playerStyles(theme);
+      root.setAttribute("data-theme", theme.name);
+      sync(player.view());
+    });
   }
 
   sync(player.view());

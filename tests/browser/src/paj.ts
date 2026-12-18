@@ -26,6 +26,14 @@ export async function pajSteps(suite: Suite, page: Page, base: string, watch: { 
     noErrors(watch, "scenes");
   });
 
+  await suite.step("the sound switch shows, and the theme picker changes the player's theme", async () => {
+    assert(await page.getByRole("button", { name: /Sound (on|off)/ }).isVisible(), "no visible sound switch");
+    await page.getByLabel("Theme").selectOption("chalk");
+    await eventually("the chalk theme", async () => (await page.locator(".paj-player").getAttribute("data-theme")) === "chalk");
+    await page.getByLabel("Theme").selectOption("system");
+    noErrors(watch, "theme and sound");
+  });
+
   if (!options.motion) return;
   await suite.step("playing changes the frames", async () => {
     await page.locator("[data-scene]").first().click();

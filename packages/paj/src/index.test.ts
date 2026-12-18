@@ -6,13 +6,15 @@ test("the public entry exposes the engine, the player and the demo", () => {
     "clamp", "seg", "easeInOutCubic", "lerp", "mid", "mapper", "createPen", "shapesToSvg", "createSvgDomRenderer",
     "render", "renderStill", "narrationTimeline", "sceneDuration", "createPlayer", "silentNarrator",
     "createSpeechNarrator", "mountPlayer", "keyAction", "playerStyles", "manim", "paper", "unitCircleScene",
-    "frame", "lerpCamera", "graph", "drawFraction", "axes", "plot", "markAlong", "renderFrames", "storyboard",
+    "frame", "lerpCamera", "theme", "themes", "stageTheme", "paperTheme", "chalkTheme", "createAudioNarrator", "createAutoNarrator", "SILENT_WAV_BYTES",
+    "withVoiceTiming", "voiceMarks", "cubicBezier", "steps", "graph", "drawFraction", "axes", "plot", "markAlong", "renderFrames", "storyboard",
   ];
   for (const n of names) expect([n, n in paj]).toEqual([n, true]);
 });
 
-test("palettes are data with the seed's colours and the paper page", () => {
-  expect(paj.manim).toMatchObject({ blue: "#58c4dd", teal: "#5cd0b3", green: "#83c167", yellow: "#f4e04d", gold: "#f0ac5f", red: "#fc6255", purple: "#9a72ac" });
+test("the three themes are data, and the old palette names still point at them", () => {
+  expect(paj.themes.stage.hues).toEqual({ blue: "#8fb0ff", teal: "#55cbbd", amber: "#f2a463", violet: "#b79dff", rose: "#ff8597", green: "#73d394" });
   expect(paj.paper).toMatchObject({ background: "#faf9f6", ink: "#1b1a18", accent: "#2b55c9" });
-  for (const pal of [paj.manim, paj.paper]) expect(JSON.parse(JSON.stringify(pal))).toEqual(pal);
+  expect<paj.Theme>(paj.manim).toBe(paj.stageTheme);
+  for (const t of Object.values(paj.themes)) expect(JSON.parse(JSON.stringify(t))).toEqual(t);
 });

@@ -3,7 +3,22 @@
  * apply, a before and after preview, and the person's choice. Only accepted ones change the
  * hand, one at a time, and the last accepted can be taken back once.
  */
-import { type Adjustment, applyAdjustments, checkAdjustments, GLYPH_CHANGES, type GlyphChangeSpec, type Hand, SETTINGS, write, type Written } from "handstil";
+import {
+  type Adjustment,
+  applyAdjustments,
+  checkAdjustments,
+  GLYPH_CHANGES,
+  type GlyphChangeSpec,
+  type Hand,
+  readSetting,
+  readVariation,
+  type SettingId,
+  SETTINGS,
+  VARIATION_KINDS,
+  type VariationKind,
+  write,
+  type Written,
+} from "handstil";
 
 const round = (v: number, d = 3): number => Math.round(v * 10 ** d) / 10 ** d + 0;
 const pct = (factor: number): string => Math.round(Math.abs(factor - 1) * 100) + "%";
@@ -41,6 +56,8 @@ export type AdviceStatus = "proposed" | "accepted" | "rejected" | "refused";
 export interface AdviceItem {
   readonly adjustment: Adjustment;
   readonly words: string;
+  /** The agent's reason, in its own words; "" when it gave none. */
+  readonly why: string;
   readonly status: AdviceStatus;
   /** Why it cannot apply to the hand, in handstil's words. */
   readonly problem?: string;
@@ -54,10 +71,10 @@ export interface AdviceState {
 }
 
 /** The proposals checked one by one against the hand: one that cannot apply is refused, with its reason. */
-export function adviceState(options: { readonly adjustments: readonly Adjustment[]; readonly explain: string; readonly hand: Hand }): AdviceState {
-  const items = options.adjustments.map((adjustment): AdviceItem => {
+export function adviceState(options: { readonly proposals: readonly { readonly adjustment: Adjustment; readonly why: string }[]; readonly explain: string; readonly hand: Hand }): AdviceState {
+  const items = options.proposals.map(({ adjustment, why }): AdviceItem => {
     const problem = checkAdjustments(options.hand, [adjustment])[0]?.problem;
-    return { adjustment, words: adjustmentWords(adjustment), ...(problem === undefined ? { status: "proposed" as const } : { status: "refused" as const, problem }) };
+    return { adjustment, words: adjustmentWords(adjustment), why, ...(problem === undefined ? { status: "proposed" as const } : { status: "refused" as const, problem }) };
   });
   return { explain: options.explain, items, lastAccepted: null };
 }
@@ -97,8 +114,54 @@ export function previewText(a: Adjustment): string {
   return [g, g + g, g].join(" ");
 }
 
+/** A value as a person reads it: one decimal, or two when one would hide it. */
+const shown = (v: number): string => {
+  const r = Math.round(v * 100) / 100 + 0;
+  return Number.isInteger(r * 10) ? r.toFixed(1) : r.toFixed(2);
+};
+
+/** The variation kind a glyph change sets, such as "starts" for "variation.starts". */
+function variationKind(setting: string): VariationKind | "all" | undefined {
+  if (!setting.startsWith("variation.")) return undefined;
+  const k = setting.slice("variation.".length);
+  return k === "all" || (VARIATION_KINDS as readonly string[]).includes(k) ? (k as VariationKind | "all") : undefined;
+}
+
+/**
+ * Names for the before and after previews that say what changed, as
+ * "The letter y before: tail 1.0" and "The letter y after: tail 0.8". A letter's own shape change
+ * is a factor of 1 or a step from 0 before; a variation or a setting of the hand is read from the
+ * hand before and after.
+ */
+export function previewNames(before: Hand, after: Hand, a: Adjustment): { readonly before: string; readonly after: string } {
+  const what = a.glyph === undefined ? "Your hand" : "The letter " + a.glyph;
+  const name = a.setting;
+  let from: number;
+  let to: number;
+  const kind = variationKind(a.setting);
+  const g0 = a.glyph === undefined ? undefined : before.glyphs[a.glyph]?.[0];
+  const g1 = a.glyph === undefined ? undefined : after.glyphs[a.glyph]?.[0];
+  if (a.glyph === undefined) {
+    from = readSetting(before, a.setting as SettingId);
+    to = readSetting(after, a.setting as SettingId);
+  } else if (kind !== undefined && g0 && g1) {
+    from = readVariation(g0, kind);
+    to = readVariation(g1, kind);
+  } else {
+    const scale = Object.hasOwn(GLYPH_CHANGES, a.setting) && (GLYPH_CHANGES as Readonly<Record<string, GlyphChangeSpec>>)[a.setting]!.kind === "scale";
+    from = scale ? 1 : 0;
+    to = a.change;
+  }
+  return { before: what + " before: " + name + " " + shown(from), after: what + " after: " + name + " " + shown(to) };
+}
+
 /** The preview written with the hand as it is and with this one adjustment, by the same seed. */
-export function previewPair(hand: Hand, a: Adjustment, seed: number, size = 32): { readonly before: Written; readonly after: Written } | { readonly problem: string } {
+export function previewPair(
+  hand: Hand,
+  a: Adjustment,
+  seed: number,
+  size = 32,
+): { readonly before: Written; readonly after: Written; readonly names: { readonly before: string; readonly after: string } } | { readonly problem: string } {
   const text = previewText(a);
   let after: Hand;
   try {
@@ -107,5 +170,5 @@ export function previewPair(hand: Hand, a: Adjustment, seed: number, size = 32):
     return { problem: e instanceof Error ? e.message.replace(/^handstil: /, "") : "it cannot apply" };
   }
   const opts = { seed, x: 4, y: size * 1.1, size, idPrefix: "p-" };
-  return { before: write(text, hand, opts), after: write(text, after, opts) };
+  return { before: write(text, hand, opts), after: write(text, after, opts), names: previewNames(hand, after, a) };
 }

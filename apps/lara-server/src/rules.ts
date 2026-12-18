@@ -12,8 +12,11 @@ export const USAGE = [
   "usage: bun apps/lara-server/src/index.ts [--port 8790] [--tailscale [--tls-cert <file> --tls-key <file>]] [--allow-host <name>]...",
   "         [--dev] [--data <folder>] [--max-pages <n>] [--max-bytes <n>[k|m|g]]",
   "         [--read-model <openrouter model id>] [--provider <slug>]... [--max-usd-per-day 1] [--estimate-usd-per-call 0.05]",
+  "         [--reader openrouter | claude-code]   (claude-code: the claude program, safe-mode, no tools, no key; --read-model haiku by default)",
   "         [--allow-remote-math]   (FUNDERA_URL may then be a remote https address)",
   "         [--no-export]   (GET /api/export answers 403; whoever can reach the page could otherwise download every note)",
+  "         [--behind-https]   (an HTTPS proxy such as \"tailscale serve\" is in front of this http listener: for an --allow-host name",
+  "                             the page's Origin must be https, and answers carry Strict-Transport-Security; needs --allow-host)",
   "       bun apps/lara-server/src/index.ts up [the flags above] [--no-math]",
   "         (also starts the math service from services/fundera with uv, on a free port, and stops it on exit)",
   "       bun apps/lara-server/src/index.ts pair --base https://<mac>.<tailnet>.ts.net[:port] [--label <name>] [--data <folder>]",
@@ -34,7 +37,9 @@ export interface ServerArgs {
   readonly tlsKey: string | null;
   readonly maxPages: number;
   readonly maxBytes: number;
-  /** The model the reader asks; without it the reader is not ready. */
+  /** Which reader: OpenRouter (the default) or the claude program (--reader claude-code). */
+  readonly reader: "openrouter" | "claude-code";
+  /** The model the reader asks; without it an OpenRouter reader is not ready, and claude-code asks haiku. */
   readonly readModel: string | null;
   /** OpenRouter provider slugs the reader may be routed to; empty means any. */
   readonly providers: readonly string[];
@@ -45,6 +50,11 @@ export interface ServerArgs {
   readonly allowRemoteMath: boolean;
   /** Turns GET /api/export off. */
   readonly noExport: boolean;
+  /**
+   * An HTTPS proxy ("tailscale serve") is in front of the loopback listener: a request for an
+   * --allow-host name came over https, so its page's Origin is https and its answers carry HSTS.
+   */
+  readonly behindHttps: boolean;
 }
 
 export const DEFAULT_MAX_USD_PER_DAY = 1;
@@ -80,10 +90,12 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   let maxPages = DEFAULT_MAX_PAGES;
   let maxBytes = DEFAULT_MAX_BYTES;
   let readModel: string | null = null;
+  let reader: "openrouter" | "claude-code" = "openrouter";
   let maxUsdPerDay = DEFAULT_MAX_USD_PER_DAY;
   let estimateUsdPerCall = DEFAULT_ESTIMATE_USD_PER_CALL;
   let allowRemoteMath = false;
   let noExport = false;
+  let behindHttps = false;
   const providers: string[] = [];
   const allowHosts: string[] = [];
   const value = (i: number, flag: string): string => {
@@ -141,6 +153,12 @@ export function parseArgs(args: readonly string[]): ServerArgs {
         readModel = v;
         break;
       }
+      case "--reader": {
+        const v = value(++i, "--reader");
+        if (v !== "openrouter" && v !== "claude-code") throw new Error("--reader " + v + ": not openrouter or claude-code\n" + USAGE);
+        reader = v;
+        break;
+      }
       case "--provider": {
         const v = value(++i, "--provider").toLowerCase();
         if (!PROVIDER_SLUG.test(v)) throw new Error("--provider " + v + ": not a provider slug\n" + USAGE);
@@ -159,6 +177,9 @@ export function parseArgs(args: readonly string[]): ServerArgs {
       case "--no-export":
         noExport = true;
         break;
+      case "--behind-https":
+        behindHttps = true;
+        break;
       case "--help":
       case "-h":
         help = true;
@@ -169,15 +190,17 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   }
   if ((tlsCert === null) !== (tlsKey === null)) throw new Error("--tls-cert and --tls-key go together\n" + USAGE);
   if (tlsCert !== null && !tailscale) throw new Error("--tls-cert and --tls-key serve the Tailscale address; give --tailscale too\n" + USAGE);
-  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes, readModel, providers, maxUsdPerDay, estimateUsdPerCall, allowRemoteMath, noExport };
+  if (behindHttps && allowHosts.length === 0) throw new Error("--behind-https needs the proxy's name: give --allow-host <mac>.<tailnet>.ts.net\n" + USAGE);
+  if (reader === "claude-code" && providers.length > 0) throw new Error("--provider routes OpenRouter; it does not go with --reader claude-code\n" + USAGE);
+  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes, reader, readModel, providers, maxUsdPerDay, estimateUsdPerCall, allowRemoteMath, noExport, behindHttps };
 }
 
 /**
  * The one line to print when the Tailscale address is served over plain http: the iPad then
  * treats the page as not in a secure context. Null when there is nothing to say.
  */
-export function secureContextNote(args: Pick<ServerArgs, "tailscale" | "tlsCert" | "allowHosts">): string | null {
-  if (!args.tailscale || args.tlsCert !== null) return null;
+export function secureContextNote(args: Pick<ServerArgs, "tailscale" | "tlsCert" | "allowHosts"> & { readonly behindHttps?: boolean }): string | null {
+  if (!args.tailscale || args.tlsCert !== null || args.behindHttps === true) return null;
   const name = args.allowHosts.find((h) => h.endsWith(".ts.net")) ?? "<mac>.<tailnet>.ts.net";
   return "lara-server: the Tailscale address is plain http, so the page there is not in a secure context; make a certificate with: tailscale cert " + name + " (then pass --tls-cert " + name + ".crt --tls-key " + name + ".key)";
 }
@@ -257,6 +280,63 @@ export function hostAllowed(options: {
   return LOOPBACK_NAMES.has(split.name) || split.name === options.boundAddress || options.allowHosts.includes(split.name);
 }
 
+/**
+ * How one request reached this server, as far as the server can trust it: the host its page was
+ * served as, the scheme the browser used, and whether answers carry Strict-Transport-Security.
+ */
+export interface Door {
+  /** The host and port the browser asked for, lower case, as it is in the page's Origin. */
+  readonly host: string;
+  readonly scheme: "http" | "https";
+  readonly hsts: boolean;
+}
+
+/** One year: the browser keeps to https for the --allow-host names this long. */
+export const HSTS_VALUE = "max-age=31536000";
+
+/**
+ * The door a request came through, or null when its Host is refused (see hostAllowed).
+ *
+ * Without behindHttps nothing changes: the scheme is the listener's own (https only on a TLS
+ * listener). With behindHttps an HTTPS proxy is in front of the loopback listener, so:
+ * - a Host that is an --allow-host name is the proxy's: its scheme is https, it may carry the
+ *   proxy's port (the name alone stops DNS rebinding), and its answers carry HSTS;
+ * - a loopback name keeps http, since a page opened on this Mac by 127.0.0.1 is plain http;
+ * - X-Forwarded-Host and X-Forwarded-Proto are read only here, only for a request that came
+ *   over loopback (the listener on 127.0.0.1, which nothing off this Mac reaches), and only when
+ *   they say https and name an --allow-host name, and only after the Host itself passed. Any other
+ *   forwarded header is ignored, so a forwarded header never widens what the Host check allows.
+ */
+export function doorOf(options: {
+  host: string | null;
+  port: number;
+  boundAddress: string;
+  allowHosts: readonly string[];
+  /** The listener serves TLS itself (--tls-cert). */
+  secure: boolean;
+  behindHttps: boolean;
+  forwardedHost?: string | null;
+  forwardedProto?: string | null;
+}): Door | null {
+  const { host, allowHosts, behindHttps } = options;
+  if (host === null) return null;
+  const split = splitHost(host);
+  if (split === null) return null;
+  const proxied = behindHttps && allowHosts.includes(split.name);
+  // The Host is checked first, forwarded headers or not: it is what stops DNS rebinding.
+  if (!proxied && !hostAllowed(options)) return null;
+  if (behindHttps && options.boundAddress === "127.0.0.1" && options.forwardedHost != null && options.forwardedProto != null) {
+    const proto = options.forwardedProto.split(",")[0]!.trim().toLowerCase();
+    const fwd = splitHost(options.forwardedHost.split(",")[0]!);
+    if (proto === "https" && fwd !== null && allowHosts.includes(fwd.name)) {
+      return { host: fwd.name + (fwd.port === null ? "" : ":" + fwd.port), scheme: "https", hsts: true };
+    }
+  }
+  const normal = split.name + (split.port === null ? "" : ":" + split.port);
+  if (proxied) return { host: normal, scheme: "https", hsts: true };
+  return { host: normal, scheme: options.secure ? "https" : "http", hsts: false };
+}
+
 /** A write must come from this server's own page: no Origin (not a browser) or <scheme>://<Host>. */
 export function originAllowed(options: { origin: string | null; host: string; secure?: boolean }): boolean {
   if (options.origin === null) return true;
@@ -299,7 +379,18 @@ const TYPES: Readonly<Record<string, string>> = {
   png: "image/png",
   ico: "image/x-icon",
   txt: "text/plain; charset=utf-8",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
+  mp3: "audio/mpeg",
 };
+
+/**
+ * The Content-Security-Policy of every answer. Media comes only from this origin: the sound-unlock clip
+ * (site/silence.wav) and prepared narration clips are files the server serves, so neither data: nor blob:
+ * media is allowed.
+ */
+export const CONTENT_SECURITY_POLICY =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 
 export function contentType(name: string): string {
   const base = name.slice(name.lastIndexOf("/") + 1);

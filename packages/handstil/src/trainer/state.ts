@@ -40,9 +40,19 @@ export const DEFAULT_RULES: TrainerRules = {
   learnSlant: true,
 };
 
+/**
+ * Where a sample came from. linje's strokes name the input device, and a photo is none of its
+ * devices, so the trainer sample carries this itself: "pen" for writing in the box, "photo" for
+ * letters traced off a picture.
+ */
+export const SAMPLE_SOURCES = ["pen", "photo"] as const;
+export type SampleSource = (typeof SAMPLE_SOURCES)[number];
+
 /** One writing in the guide box: strokes in box units, with the guide lines it was written on. */
 export interface TrainerSample {
   readonly strokes: readonly Stroke[];
+  /** Where the sample came from; "pen" when absent. */
+  readonly source?: SampleSource;
   /** y of the baseline, in the strokes' units. */
   readonly baseline: number;
   /** Height of the x-height line above the baseline, in the strokes' units. */
@@ -69,8 +79,8 @@ export interface TrainerState {
   readonly queue: readonly string[];
   readonly index: number;
   readonly entries: Readonly<Record<string, TrainerEntry>>;
-  /** A sample the slip rule held back, waiting for keep or drop. */
-  readonly pending?: { readonly sample: TrainerSample; readonly verdict: SlipVerdict };
+  /** A sample the slip rule held back, waiting for keep or drop; `key` names its letter when it is not the current one. */
+  readonly pending?: { readonly sample: TrainerSample; readonly verdict: SlipVerdict; readonly key?: string };
   readonly rules: TrainerRules;
   /** The seed of the preview writing. */
   readonly seed: number;
@@ -84,6 +94,13 @@ export interface TrainerState {
 
 export type TrainerAction =
   | { readonly type: "add"; readonly sample: TrainerSample }
+  /** A sample for a named letter (a queue key, or the character it writes), which need not be the current one; the current letter stays. */
+  | { readonly type: "addTo"; readonly key: string; readonly sample: TrainerSample }
+  /**
+   * Samples for many letters at once, as from one photo. Samples the slip rule would hold are
+   * left out and named in the notice, unless `keepSlips` is set; nothing is held for a question.
+   */
+  | { readonly type: "addMany"; readonly samples: readonly { readonly key: string; readonly sample: TrainerSample }[]; readonly keepSlips?: boolean }
   | { readonly type: "keepSlip" }
   | { readonly type: "dropSlip" }
   | { readonly type: "remove"; readonly index: number }
@@ -201,6 +218,88 @@ function verdictWords(v: SlipVerdict): string {
     : `This sample is far from the others (${v.distance.toFixed(2)} em, the limit is ${v.threshold}).`;
 }
 
+/** The most samples one batch may carry. */
+export const MAX_BATCH = 512;
+
+/** Why a sample cannot go to a letter, or undefined when it can; a slip is judged separately. */
+function cannotAdd(state: TrainerState, key: string, entry: TrainerEntry, sample: TrainerSample): string | undefined {
+  if (!state.queue.includes(key)) return `${describeKey(key)} is not in the list`;
+  if (sample.strokes.length === 0) return "nothing written";
+  if (sample.source !== undefined && !(SAMPLE_SOURCES as readonly string[]).includes(sample.source)) return "the source must be pen or photo";
+  if (entry.samples.length >= state.rules.maxSamples) return `${describeKey(key)} has ${state.rules.maxSamples} samples, the most`;
+  return undefined;
+}
+
+function judge(state: TrainerState, entry: TrainerEntry, sample: TrainerSample): SlipVerdict {
+  return judgeSample({
+    sample,
+    others: entry.samples,
+    rule: { threshold: state.rules.slipThreshold, minOthers: state.rules.minOthers, points: state.rules.points },
+    metrics: state.hand.metrics,
+  });
+}
+
+/** The queue key for a key or for the character it writes, so "α" finds "alpha"; else the input. */
+function queueKey(state: TrainerState, keyOrChar: string): string {
+  if (state.queue.includes(keyOrChar)) return keyOrChar;
+  return state.queue.find((k) => charFor(k) === keyOrChar) ?? keyOrChar;
+}
+
+/** Adds one sample to a named letter, holding it when the slip rule says so; the current letter stays. */
+function addTo(state: TrainerState, named: string, sample: TrainerSample): TrainerState {
+  if (state.pending) return { ...state, notice: "Keep or drop the held sample first." };
+  const key = queueKey(state, named);
+  const entry = entryOf(state, key);
+  const why = cannotAdd(state, key, entry, sample);
+  if (why !== undefined) {
+    // Writing in the box keeps its short, familiar notices; a named letter's notice names it.
+    if (key === currentKey(state) && sample.strokes.length === 0) return { ...state, notice: "Nothing written yet." };
+    if (key === currentKey(state) && entry.samples.length >= state.rules.maxSamples) {
+      return { ...state, notice: `${state.rules.maxSamples} samples is the most; remove one first.` };
+    }
+    return { ...state, notice: `Not added: ${why}.` };
+  }
+  const verdict = judge(state, entry, sample);
+  if (verdict.slip) {
+    const pending = key === currentKey(state) ? { sample, verdict } : { sample, verdict, key };
+    const of = key === currentKey(state) ? "" : `For ${describeKey(key)}: `;
+    return { ...state, pending, notice: `${of}${verdictWords(verdict)} Keep it anyway, or drop it?` };
+  }
+  const next = refit(state, key, [...entry.samples, sample], entry);
+  return withEntry(state, key, next, samplesAdded(state, key, next));
+}
+
+/** Adds many samples at once; one notice says what was added and what was left out. */
+function addMany(state: TrainerState, items: readonly { key: string; sample: TrainerSample }[], keepSlips: boolean): TrainerState {
+  if (state.pending) return { ...state, notice: "Keep or drop the held sample first." };
+  if (items.length === 0) return { ...state, notice: "No samples to add." };
+  if (items.length > MAX_BATCH) return { ...state, notice: `Not added: at most ${MAX_BATCH} samples at once.` };
+  let s = state;
+  const added = new Map<string, number>();
+  const left: string[] = [];
+  for (const item of items) {
+    const key = queueKey(s, item.key);
+    const sample = item.sample;
+    const entry = entryOf(s, key);
+    const why = cannotAdd(s, key, entry, sample);
+    if (why !== undefined) {
+      left.push(why);
+      continue;
+    }
+    if (!keepSlips && judge(s, entry, sample).slip) {
+      left.push(`a sample of ${describeKey(key)} far from the others`);
+      continue;
+    }
+    s = withEntry(s, key, refit(s, key, [...entry.samples, sample], entry), "");
+    added.set(key, (added.get(key) ?? 0) + 1);
+  }
+  const n = [...added.values()].reduce((a, b) => a + b, 0);
+  const letters = [...added.keys()].map(describeKey);
+  const head = n === 0 ? "No samples added." : `Added ${n} sample${n === 1 ? "" : "s"} to ${letters.length === 1 ? letters[0] : `${letters.length} letters: ${letters.join(", ")}`}.`;
+  const tail = left.length === 0 ? "" : ` Left out ${left.length}: ${[...new Set(left)].join("; ")}.`;
+  return { ...s, notice: head + tail };
+}
+
 /** One step of the trainer. A step that cannot apply leaves the state as it was, with a notice saying why. */
 export function step(state: TrainerState, action: TrainerAction): TrainerState {
   try {
@@ -215,29 +314,19 @@ function apply(state: TrainerState, action: TrainerAction): TrainerState {
   const key = currentKey(state);
   const entry = entryOf(state, key);
   switch (action.type) {
-    case "add": {
-      if (state.pending) return { ...state, notice: "Keep or drop the held sample first." };
-      if (action.sample.strokes.length === 0) return { ...state, notice: "Nothing written yet." };
-      if (entry.samples.length >= state.rules.maxSamples) {
-        return { ...state, notice: `${state.rules.maxSamples} samples is the most; remove one first.` };
-      }
-      const verdict = judgeSample({
-        sample: action.sample,
-        others: entry.samples,
-        rule: { threshold: state.rules.slipThreshold, minOthers: state.rules.minOthers, points: state.rules.points },
-        metrics: state.hand.metrics,
-      });
-      if (verdict.slip) {
-        return { ...state, pending: { sample: action.sample, verdict }, notice: `${verdictWords(verdict)} Keep it anyway, or drop it?` };
-      }
-      const next = refit(state, key, [...entry.samples, action.sample], entry);
-      return withEntry(state, key, next, samplesAdded(state, key, next));
-    }
+    case "add":
+      return addTo(state, key, action.sample);
+    case "addTo":
+      return addTo(state, action.key, action.sample);
+    case "addMany":
+      return addMany(state, action.samples, action.keepSlips === true);
     case "keepSlip": {
       if (!state.pending) return { ...state, notice: "No sample is held." };
       const { pending: _held, ...rest } = state;
-      const next = refit(rest, key, [...entry.samples, state.pending.sample], entry);
-      return withEntry(rest, key, next, `Kept. ${samplesAdded(rest, key, next)}`);
+      const at = state.pending.key ?? key;
+      const held = entryOf(state, at);
+      const next = refit(rest, at, [...held.samples, state.pending.sample], held);
+      return withEntry(rest, at, next, `Kept. ${samplesAdded(rest, at, next)}`);
     }
     case "dropSlip": {
       if (!state.pending) return { ...state, notice: "No sample is held." };

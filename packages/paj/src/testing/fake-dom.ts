@@ -55,24 +55,28 @@ export class FakeElement extends FakeTarget {
   }
   setAttribute(k: string, v: string): void {
     this.writes += 1;
+    this.ownerDocument.counts.attr += 1;
     this.attrs.set(k, v);
   }
   getAttribute(k: string): string | null {
     return this.attrs.get(k) ?? null;
   }
   removeAttribute(k: string): void {
+    this.ownerDocument.counts.attr += 1;
     this.attrs.delete(k);
   }
   get value(): string {
     return this.attrs.get("value") ?? "";
   }
   set value(v: string) {
+    this.ownerDocument.counts.attr += 1;
     this.attrs.set("value", v);
   }
   get textContent(): string {
     return this.children.length > 0 ? this.children.map((c) => c.textContent).join("") : this.text;
   }
   set textContent(v: string | null) {
+    this.ownerDocument.counts.text += 1;
     for (const c of this.children) c.parentNode = null;
     this.children = [];
     this.text = v ?? "";
@@ -89,6 +93,7 @@ export class FakeElement extends FakeTarget {
     for (const c of cs) this.appendChild(c);
   }
   insertBefore(c: FakeElement, ref: FakeElement | null): FakeElement {
+    this.ownerDocument.counts.tree += 1;
     if (c.parentNode !== null) c.parentNode.removeChild(c);
     const i = ref === null ? this.children.length : this.children.indexOf(ref);
     if (i < 0) throw new Error("ref is not a child");
@@ -114,6 +119,12 @@ export class FakeElement extends FakeTarget {
     let e: FakeElement | null = this;
     while (e !== null && !e.attrs.has(name)) e = e.parentNode;
     return e;
+  }
+  /** This element and everything under it as text, attributes sorted, for comparing pictures. */
+  serialize(): string {
+    const attrs = [...this.attrs.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => k + '="' + v + '"').join(" ");
+    const inner = this.children.length > 0 ? this.children.map((c) => c.serialize()).join("") : this.text;
+    return "<" + this.tagName + " " + attrs + ">" + inner + "</" + this.tagName + ">";
   }
   /** Depth-first search by tag name, or by an attribute's value. */
   find(test: (e: FakeElement) => boolean): FakeElement | null {
@@ -143,7 +154,24 @@ export class FakeElement extends FakeTarget {
   }
 }
 
+/** Every write any element of a document took, so tests can count DOM work per frame. */
+export interface WriteCounts {
+  attr: number;
+  text: number;
+  /** Insertions and moves. */
+  tree: number;
+}
+
 export class FakeDocument {
+  readonly counts: WriteCounts = { attr: 0, text: 0, tree: 0 };
+  /** The counts so far, and a reset to zero. */
+  takeCounts(): WriteCounts {
+    const c = { ...this.counts };
+    this.counts.attr = 0;
+    this.counts.text = 0;
+    this.counts.tree = 0;
+    return c;
+  }
   createElement(tag: string): FakeElement {
     return new FakeElement(this, tag, null);
   }

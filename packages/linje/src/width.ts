@@ -28,6 +28,41 @@ export interface WidthProfile {
   readonly grainFrequency: number;
   /** Altitude assumed when a sample carries no tilt, in radians. */
   readonly defaultAltitude: number;
+  /**
+   * Radians: the altitude where tilt shading begins, and where it is full. Between them it eases
+   * in, as graphite starts to touch with its side. Left out, shading grows evenly from upright
+   * (PI/2) to flat (0).
+   */
+  readonly tiltFrom?: number;
+  readonly tiltFull?: number;
+}
+
+/**
+ * How one input device's raw pressure becomes the 0..1 the tools read: readings at or below
+ * `floor` count as none, readings at or above `full` as all, and `gamma` bends the range between
+ * (below 1 makes light pressure count for more). Plain data, so a person can tune it per device.
+ */
+export interface DevicePressure {
+  readonly floor: number;
+  readonly full: number;
+  readonly gamma: number;
+}
+
+/**
+ * Apple Pencil in everyday writing reads about 0.05 to 0.6 and rarely passes 0.7, so the range
+ * is stretched to make that span the whole width range; the gamma lifts light strokes a little.
+ */
+export const defaultDevicePressure: DevicePressure = { floor: 0.02, full: 0.65, gamma: 0.85 };
+
+/** Leaves pressure as the device gave it. */
+export const linearDevicePressure: DevicePressure = { floor: 0, full: 1, gamma: 1 };
+
+/** A raw pressure through the device curve, 0..1. */
+export function devicePressure(raw: number, curve: DevicePressure): number {
+  const span = curve.full - curve.floor;
+  const u = span > 0 ? (raw - curve.floor) / span : raw >= curve.full ? 1 : 0;
+  const c = u <= 0 ? 0 : u >= 1 ? 1 : u;
+  return c ** Math.max(0.05, curve.gamma);
 }
 
 const base: WidthProfile = {
@@ -47,18 +82,23 @@ const base: WidthProfile = {
 
 /** The profile each tool starts with. Spread one and change fields to tune it. */
 export const defaultProfiles: Readonly<Record<Tool, WidthProfile>> = {
-  pen: { ...base, minScale: 0.35, maxScale: 1.25, pressureCurve: 0.8, speedThinning: 0.2 },
+  // A fine pen: a light touch draws a hairline about a fifth of a firm one's width.
+  pen: { ...base, minScale: 0.3, maxScale: 1.7, speedThinning: 0.15 },
+  // A soft pencil: upright and light it is thin and grey; firm it is darker and a little wider;
+  // held low it shades a band several times wider and paler, as graphite on its side does.
   pencil: {
     ...base,
-    minScale: 0.5,
-    maxScale: 1.1,
+    minScale: 0.45,
+    maxScale: 1.3,
     speedThinning: 0.05,
-    tiltWidening: 2.5,
-    tiltLightening: 0.55,
-    pressureLightening: 0.6,
+    tiltWidening: 3.5,
+    tiltLightening: 0.6,
+    pressureLightening: 0.7,
     grain: 0.18,
     grainFrequency: 0.7,
     defaultAltitude: 1.1,
+    tiltFrom: 1.05,
+    tiltFull: 0.3,
   },
   marker: { ...base, minScale: 0.9, maxScale: 1.1 },
   eraser: { ...base },
@@ -102,27 +142,47 @@ function speeds(samples: readonly Sample[]): number[] {
   return out;
 }
 
+/** 0 upright .. 1 flat: how much the pen lies down, eased between the profile's two altitudes. */
+export function tiltShade(altitude: number, profile: WidthProfile): number {
+  const from = profile.tiltFrom ?? Math.PI / 2;
+  const full = profile.tiltFull ?? 0;
+  if (from <= full) return altitude <= full ? 1 : 0;
+  const u = clamp((from - altitude) / (from - full), 0, 1);
+  if (profile.tiltFrom === undefined && profile.tiltFull === undefined) return u;
+  return u * u * (3 - 2 * u);
+}
+
+export interface StrokeWidthsOptions {
+  /** Defaults to the stroke tool's profile in `defaultProfiles`. */
+  readonly profile?: WidthProfile;
+  /** The input device's pressure curve; defaults to `defaultDevicePressure`. */
+  readonly pressure?: DevicePressure;
+}
+
 /** The half-width and opacity of the ink at each sample of the stroke. */
-export function strokeWidths(stroke: Stroke, options: { profile?: WidthProfile } = {}): StrokeWidths {
+export function strokeWidths(stroke: Stroke, options: StrokeWidthsOptions = {}): StrokeWidths {
   const { meta, samples } = stroke;
   const profile = options.profile ?? defaultProfiles[meta.tool];
+  const curve = options.pressure ?? defaultDevicePressure;
   const noise = profile.grain > 0 ? createNoise({ seed: hashSeed(meta.seed, "grain") }) : undefined;
   const v = speeds(samples);
   const halfWidths: number[] = [];
   const alphas: number[] = [];
   samples.forEach((s, i) => {
-    const pressure = clamp(meta.device === "pencil" ? s.pressure : profile.fixedPressure, 0, 1);
+    // The fixed pressure stands in for a reading, so it goes through the device curve too.
+    const raw = clamp(meta.device === "pencil" ? s.pressure : profile.fixedPressure, 0, 1);
+    const pressure = devicePressure(raw, curve);
     const curved = pressure ** profile.pressureCurve;
     let scale = profile.minScale + (profile.maxScale - profile.minScale) * curved;
     scale *= 1 - profile.speedThinning * clamp(v[i]! / profile.speedReference, 0, 1);
-    const flat = 1 - clamp(sampleAltitude(s, profile.defaultAltitude) / (Math.PI / 2), 0, 1);
+    const flat = tiltShade(sampleAltitude(s, profile.defaultAltitude), profile);
     scale *= 1 + profile.tiltWidening * flat;
     if (noise) {
       const f = profile.grainFrequency;
       scale *= 1 + profile.grain * noise.noise2(s.x * f + 0.5, s.y * f + 0.5);
     }
     halfWidths.push(Math.max(0.05, (meta.baseWidth / 2) * scale));
-    const alpha = (1 - profile.tiltLightening * flat) * (1 - profile.pressureLightening * (1 - pressure));
+    const alpha = (1 - profile.tiltLightening * flat) * (1 - profile.pressureLightening * (1 - curved));
     alphas.push(clamp(alpha, 0.05, 1));
   });
   return { halfWidths, alphas };

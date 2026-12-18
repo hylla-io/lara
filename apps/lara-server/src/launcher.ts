@@ -19,8 +19,13 @@ export const MATH_URL_VARIABLE = "FUNDERA_URL";
 /** uv makes the service's environment on its first run, which can take a while. */
 export const MATH_START_TIMEOUT_MS = 120_000;
 export const HEALTH_POLL_MS = 250;
-/** Ports the developer's own servers use; the launcher never takes them. */
-export const RESERVED_PORTS: readonly number[] = [8790, 8791];
+/** The range the developer's own servers use (the page server, its math service and room for more); the launcher never takes a port in it. */
+export const RESERVED_PORT_RANGE = { from: 8790, to: 8799 } as const;
+/** Every port in the reserved range. */
+export const RESERVED_PORTS: readonly number[] = Array.from({ length: RESERVED_PORT_RANGE.to - RESERVED_PORT_RANGE.from + 1 }, (_, i) => RESERVED_PORT_RANGE.from + i);
+export const isReservedPort = (port: number): boolean => port >= RESERVED_PORT_RANGE.from && port <= RESERVED_PORT_RANGE.to;
+/** How many times a reserved port from the free-port probe is asked again before giving up. */
+const PORT_TRIES = 10;
 
 /** A started child process, as the launcher holds it. */
 export interface Child {
@@ -56,10 +61,24 @@ export interface MathChild {
   stop(): void;
 }
 
-/** The child's environment: the inherited one, with the fresh secret and the Lean project when given. */
+/** Variables the child gets by name: the path, the home folder, the user and the temporary folder. */
+export const CHILD_ENV_NAMES: readonly string[] = ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LANGUAGE", "SSL_CERT_FILE", "SSL_CERT_DIR"];
+/** Variables the child gets by prefix: the locale, and what uv, elan (Lean) and their caches read. */
+export const CHILD_ENV_PREFIXES: readonly string[] = ["LC_", "UV_", "ELAN_", "XDG_"];
+/** A name with one of these words is a credential, which the math service never needs. */
+const CREDENTIAL = /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH/i;
+
+/**
+ * The child's environment, built up from nothing: the names and prefixes above, never a
+ * credential (the reader's keys stay with the server), then the fresh secret and the Lean
+ * project when given.
+ */
 export function childEnv(base: Readonly<Record<string, string | undefined>>, secret: string, leanProject: string | null): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(base)) if (v !== undefined && k !== SECRET_VARIABLE && k !== LEAN_PROJECT_VARIABLE) env[k] = v;
+  for (const [k, v] of Object.entries(base)) {
+    if (v === undefined || CREDENTIAL.test(k)) continue;
+    if (CHILD_ENV_NAMES.includes(k) || CHILD_ENV_PREFIXES.some((p) => k.startsWith(p))) env[k] = v;
+  }
   env[SECRET_VARIABLE] = secret;
   if (leanProject !== null) env[LEAN_PROJECT_VARIABLE] = leanProject;
   return env;
@@ -68,17 +87,18 @@ export function childEnv(base: Readonly<Record<string, string | undefined>>, sec
 /**
  * Starts fundera from serviceDir on a free loopback port and waits for its /health. Resolves null,
  * after one line that says why, when it cannot: the service or uv is missing, the child ends
- * early, or it is not healthy in time (then it is stopped).
+ * early, or it is not healthy in time (then it is stopped). onChild hears the child's stop the
+ * moment it is spawned, so a signal during the health wait can stop it.
  */
-export async function startMath(edges: LauncherEdges, options: { serviceDir: string; timeoutMs?: number }): Promise<MathChild | null> {
+export async function startMath(edges: LauncherEdges, options: { serviceDir: string; timeoutMs?: number; onChild?: (stop: () => void) => void }): Promise<MathChild | null> {
   const say = (why: string): null => {
     edges.log("lara-server: " + why + "; going on without math");
     return null;
   };
   if (!(await edges.exists(join(options.serviceDir, "pyproject.toml")))) return say("the math service is not at " + options.serviceDir);
   let port = await edges.freePort();
-  for (let tries = 0; RESERVED_PORTS.includes(port) && tries < 5; tries++) port = await edges.freePort();
-  if (RESERVED_PORTS.includes(port)) return say("no free port for the math service");
+  for (let tries = 0; isReservedPort(port) && tries < PORT_TRIES; tries++) port = await edges.freePort();
+  if (isReservedPort(port)) return say("no free port for the math service outside " + RESERVED_PORT_RANGE.from + " to " + RESERVED_PORT_RANGE.to);
   const secret = toHex(edges.randomBytes(32));
   const leanDir = join(options.serviceDir, "lean-project");
   const lean = (await edges.exists(leanDir)) ? leanDir : null;
@@ -88,6 +108,7 @@ export async function startMath(edges: LauncherEdges, options: { serviceDir: str
   } catch {
     return say("uv could not be started (is it installed and on PATH?)");
   }
+  options.onChild?.(() => child.kill());
   let ended: number | null | undefined;
   void child.exited.then((code) => (ended = code));
   const url = "http://127.0.0.1:" + port;
@@ -123,45 +144,71 @@ export interface Stoppable {
   stop(): void;
 }
 
+export const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+export type StopSignal = (typeof STOP_SIGNALS)[number];
+
 /**
- * Runs "up": the math child unless noMath, then the server; on a signal, or when the server cannot
- * start, the server and the child are stopped and the process ends.
+ * Runs "up": the math child unless noMath, then the server. The signal handlers and the exit hook
+ * are in place before the child is spawned, so a stop at any stage (the health wait, the server's
+ * start, or later) stops the child. On a signal, or when the server cannot start, the server and
+ * the child are stopped and the process ends.
  */
 export async function runUp(options: {
   readonly noMath: boolean;
-  readonly startMath: () => Promise<MathChild | null>;
+  /** Starts the child; calls track with the child's stop as soon as it is spawned. */
+  readonly startMath: (track: (stop: () => void) => void) => Promise<MathChild | null>;
   readonly startServer: (env: (name: string) => string | undefined) => Promise<Stoppable>;
   readonly baseEnv: (name: string) => string | undefined;
-  readonly onSignal: (signal: "SIGINT" | "SIGTERM", handler: () => void) => void;
+  readonly onSignal: (signal: StopSignal, handler: () => void) => void;
   readonly onExit: (handler: () => void) => void;
   readonly exit: (code: number) => void;
   readonly log: (line: string) => void;
 }): Promise<void> {
-  const math = options.noMath ? null : await options.startMath();
-  if (options.noMath) options.log("lara-server: --no-math: the math service is not started");
-  let stopped = false;
+  let childStop: (() => void) | null = null;
+  let childStopped = false;
+  let server: Stoppable | null = null;
+  let stopping = false;
   const stopChild = (): void => {
-    if (stopped) return;
-    stopped = true;
-    math?.stop();
+    if (childStopped || childStop === null) return;
+    childStopped = true;
+    childStop();
   };
-  options.onExit(stopChild);
-  let server: Stoppable;
+  const track = (stop: () => void): void => {
+    childStop = stop;
+    // A stop that came before the spawn reached here still stops it.
+    if (stopping) stopChild();
+  };
+  options.onExit(() => {
+    stopping = true;
+    stopChild();
+  });
+  for (const sig of STOP_SIGNALS) {
+    options.onSignal(sig, () => {
+      stopping = true;
+      server?.stop();
+      stopChild();
+      options.exit(0);
+    });
+  }
+  const math = options.noMath ? null : await options.startMath(track);
+  if (options.noMath) options.log("lara-server: --no-math: the math service is not started");
+  if (math !== null && childStop === null) track(() => math.stop());
+  if (stopping) return;
+  let started: Stoppable;
   try {
-    server = await options.startServer(serverEnv(options.baseEnv, math));
+    started = await options.startServer(serverEnv(options.baseEnv, math));
   } catch (e) {
     stopChild();
     options.log("lara-server: " + (e as Error).message);
     options.exit(1);
     return;
   }
-  for (const sig of ["SIGINT", "SIGTERM"] as const) {
-    options.onSignal(sig, () => {
-      server.stop();
-      stopChild();
-      options.exit(0);
-    });
+  // A stop that came while the server was starting stops it now that it is here.
+  if (stopping) {
+    started.stop();
+    return;
   }
+  server = started;
 }
 
 /** The real edges: Bun.spawn with an argument list, the file system, the network and the clock. */

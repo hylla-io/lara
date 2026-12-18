@@ -98,7 +98,7 @@ export function createNotebook(deps: NotebookDeps): Notebook {
       deps.log("lara-server: the ledger could not be read");
     }
     return json(200, {
-      reader: r.ready ? { ready: true, model: r.modelName, providers: r.providers } : { ready: false, why: r.why },
+      reader: r.ready ? { ready: true, kind: r.kind ?? "openrouter", model: r.modelName, providers: r.providers } : { ready: false, kind: r.kind ?? "openrouter", why: r.why },
       math: await deps.math.status(),
       limits: { maxUsdPerDay: deps.maxUsdPerDay, spentUsdToday },
     });
@@ -172,7 +172,11 @@ export function createNotebook(deps: NotebookDeps): Notebook {
     if (raw.length > MAX_MATH_BODY) return problem(413, "too-large", "a math request is at most 256 kB");
     const answer = await deps.math.call({ op, body: raw });
     if (answer.kind === "no-math") return problem(503, "no-math", answer.message);
-    if (op === "check-steps" && answer.status === 200) {
+    if (op === "check-steps") {
+      // Any body the service sends here can quote the right line, so none is passed on: a 200
+      // gives only the verdicts, and every other status a fixed body.
+      if (answer.status === 400 || answer.status === 413 || answer.status === 422) return problem(422, "bad-steps", "the math service could not read these steps");
+      if (answer.status !== 200) return problem(503, "no-math", "the math service could not check these steps");
       const pairs = stepVerdicts(answer.body);
       return pairs === null ? problem(503, "no-math", "the math service's answer did not read") : json(200, { pairs });
     }

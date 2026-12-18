@@ -2,19 +2,24 @@
  * Keeping the hand: every change is copied to this device at once and sent to PUT /api/hand
  * after a quiet moment, so writing many samples sends one request. The state is shown to the
  * person in words. The clock, the timer, the store and the request come in from outside.
+ *
+ * When this device's storage is full the server's copy is the truth: the old device copy is
+ * removed, so a stale one can never win over the server at the next load, and the person is told.
  */
 import type { Hand } from "handstil";
 import type { Answer } from "./dom.ts";
-import { handFailure, handOf, handPutBody, type StoredHand } from "./hand-api.ts";
+import { handFailure, handOf, handPutBody, progressApart, progressJoined, type StoredHand } from "./hand-api.ts";
 
 export const SAVE_DELAY_MS = 1200;
 export const LOCAL_KEY = "lara-hand";
+export const DEVICE_FULL = "This device's storage is full, so it keeps no copy; the server's copy is the one used.";
 
 export type SaveState =
   | { readonly kind: "idle" }
   | { readonly kind: "waiting" }
   | { readonly kind: "saving" }
-  | { readonly kind: "saved" }
+  /** `note` says the device keeps no copy because its storage is full. */
+  | { readonly kind: "saved"; readonly note?: string }
   /** Kept on this device only: the server does not keep a hand, or could not be reached. */
   | { readonly kind: "device"; readonly message: string }
   | { readonly kind: "failed"; readonly message: string };
@@ -29,7 +34,7 @@ export function saveStateText(s: SaveState): string {
     case "saving":
       return "Saving…";
     case "saved":
-      return "Saved.";
+      return s.note === undefined ? "Saved." : "Saved. " + s.note;
     case "device":
     case "failed":
       return s.message;
@@ -41,8 +46,9 @@ export interface LocalCopy extends StoredHand {
   readonly unsaved: boolean;
 }
 
+/** The device copy holds the hand once: the progress is kept without the hand inside it. */
 export function localCopyText(copy: LocalCopy): string {
-  return JSON.stringify({ v: 1, hand: copy.hand, progress: copy.progress, unsaved: copy.unsaved });
+  return JSON.stringify({ v: 1, hand: copy.hand, progress: copy.progress === null ? null : progressApart(copy.progress), unsaved: copy.unsaved });
 }
 
 export function parseLocalCopy(text: string | null): LocalCopy | null {
@@ -55,8 +61,8 @@ export function parseLocalCopy(text: string | null): LocalCopy | null {
   }
   if (typeof o !== "object" || o === null || (o as { v?: unknown }).v !== 1) return null;
   const r = o as { hand?: unknown; progress?: unknown; unsaved?: unknown };
-  const progress = typeof r.progress === "string" && r.progress !== "" ? r.progress : null;
   const hand = handOf(r.hand);
+  const progress = typeof r.progress === "string" && r.progress !== "" ? progressJoined(r.progress, hand) : null;
   return hand === null && progress === null ? null : { hand, progress, unsaved: r.unsaved === true };
 }
 
@@ -79,7 +85,7 @@ export function startingHand(server: StoredHand | null, local: LocalCopy | null)
 
 export interface SaverDeps {
   readonly put: (body: string) => Promise<Answer>;
-  readonly store: { get(): string | null; set(text: string): void };
+  readonly store: { get(): string | null; set(text: string): void; remove(): void };
   readonly setTimer: (fn: () => void, ms: number) => number;
   readonly clearTimer: (id: number) => void;
   readonly onState: (s: SaveState) => void;
@@ -103,12 +109,19 @@ export function createHandSaver(deps: SaverDeps): HandSaver {
     state = s;
     deps.onState(s);
   };
+  let deviceFull = false;
   const keep = (unsaved: boolean): void => {
     if (!latest) return;
     try {
       deps.store.set(localCopyText({ hand: latest.hand, progress: latest.progress, unsaved }));
+      deviceFull = false;
     } catch {
-      // A full or closed store leaves the server copy as the only one.
+      deviceFull = true;
+      try {
+        deps.store.remove();
+      } catch {
+        // A store that cannot even remove holds nothing this page can reach.
+      }
     }
   };
 
@@ -126,13 +139,14 @@ export function createHandSaver(deps: SaverDeps): HandSaver {
     sending = false;
     const okay = answer.status !== null && answer.status >= 200 && answer.status < 300;
     if (latest === sent) {
+      const say = handFailure(answer.status, answer.body, "save", { deviceFull });
       if (okay) {
         keep(false);
-        set({ kind: "saved" });
-      } else if (answer.status === null || answer.status === 404 || answer.status === 503) {
-        set({ kind: "device", message: handFailure(answer.status, answer.body, "save") });
+        set(deviceFull ? { kind: "saved", note: DEVICE_FULL } : { kind: "saved" });
+      } else if (!deviceFull && (answer.status === null || answer.status === 404 || answer.status === 503)) {
+        set({ kind: "device", message: say });
       } else {
-        set({ kind: "failed", message: handFailure(answer.status, answer.body, "save") });
+        set({ kind: "failed", message: say });
       }
     }
     if (again || latest !== sent) {

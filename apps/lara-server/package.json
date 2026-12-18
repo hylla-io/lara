@@ -18,6 +18,7 @@
     "blicka": "workspace:*",
     "uttag": "workspace:*",
     "kvot": "workspace:*",
-    "karta": "workspace:*"
+    "karta": "workspace:*",
+    "handstil": "workspace:*"
   }
 }

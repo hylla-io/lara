@@ -1,16 +1,19 @@
 import { expect, test } from "bun:test";
+import { fromTraced } from "handstil";
 import { DEFAULT_QUEUE } from "handstil/trainer";
-import type { TracedLetter } from "./hand-api.ts";
-import { acceptedSamples, decide, decisionSummary, keyForChar, overlayPath, photoXHeight, sampleFromTrace, traceItems } from "./trace-samples.ts";
+import type { TracedWriting } from "./hand-api.ts";
+import { acceptedSamples, addedWords, decide, decisionSummary, keyForChar, leftOutWords, overlayPath, traceItems, traceResult } from "./trace-samples.ts";
 
 const queue = DEFAULT_QUEUE.map((q) => q.key);
 const size = { width: 1000, height: 500 };
 const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
-const letters: TracedLetter[] = [
-  { char: "a", samples: [{ paths: [[[0.1, 0.4], [0.12, 0.5]]], box: box(0.1, 0.4, 0.02, 0.1) }] },
-  { char: "y", samples: [{ paths: [[[0.2, 0.4], [0.21, 0.58]]], box: box(0.2, 0.4, 0.02, 0.18) }] },
-  { char: "l", samples: [{ paths: [[[0.3, 0.32], [0.3, 0.5]]], box: box(0.3, 0.32, 0.01, 0.18) }] },
-  { char: "ℵ", samples: [{ paths: [[[0.4, 0.4], [0.41, 0.5]]], box: box(0.4, 0.4, 0.01, 0.1) }] },
+const sample = fromTraced([{ char: "a", box: { x: 0.1, y: 0.4, width: 0.02, height: 0.1 }, strokes: [[{ x: 0.1, y: 0.4 }, { x: 0.12, y: 0.5 }]] }], { imageSize: size }).samples[0]!.sample;
+const place = { paths: [[[0.1, 0.4], [0.12, 0.5]] as [number, number][]], box: box(0.1, 0.4, 0.02, 0.1) };
+const writings: TracedWriting[] = [
+  { char: "a", sample, place },
+  { char: "y", sample },
+  { char: "l", sample },
+  { char: "ℵ", sample },
 ];
 
 test("a character's trainer key: itself, or the symbol name it stands for", () => {
@@ -19,33 +22,29 @@ test("a character's trainer key: itself, or the symbol name it stands for", () =
   expect(keyForChar("ℵ", queue)).toBeUndefined();
 });
 
-test("the x-height comes from the small round letters; else from all writings", () => {
-  expect(photoXHeight(letters, size)).toBeCloseTo(50);
-  expect(photoXHeight([letters[2]!], size)).toBeCloseTo(0.18 * 500 * 0.6);
-});
-
-test("a sample sits on the box's foot, or an x-height under the top for a letter that descends", () => {
-  const l = sampleFromTrace({ char: "l", traced: letters[2]!.samples[0]!, size, xHeight: 50, id: "t" });
-  expect(l.baseline).toBeCloseTo(250);
-  expect(l.xHeight).toBe(50);
-  expect(l.strokes[0]!.samples.map((q) => [q.x, q.y])).toEqual([[300, 160], [300, 250]]);
-  const y = sampleFromTrace({ char: "y", traced: letters[1]!.samples[0]!, size, xHeight: 50, id: "t" });
-  expect(y.baseline).toBeCloseTo(250);
-});
-
-test("only accepted writings with a trainer key become samples; a symbol it lacks cannot be accepted", () => {
-  let items = traceItems(letters, queue);
-  expect(items.map((i) => [i.id, i.key])).toEqual([["t0-0", "a"], ["t1-0", "y"], ["t2-0", "l"], ["t3-0", undefined]]);
-  items = decide(items, "t0-0", "accepted");
-  items = decide(items, "t1-0", "rejected");
-  items = decide(items, "t3-0", "accepted");
+test("only accepted writings with a trainer key become samples, as the server's cleaned samples; a symbol it lacks cannot be accepted", () => {
+  let items = traceItems(writings, queue);
+  expect(items.map((i) => [i.id, i.key, i.place !== undefined])).toEqual([["t0", "a", true], ["t1", "y", false], ["t2", "l", false], ["t3", undefined, false]]);
+  items = decide(items, "t0", "accepted");
+  items = decide(items, "t1", "rejected");
+  items = decide(items, "t3", "accepted");
   expect(items[3]!.decision).toBe("undecided");
   expect(decisionSummary(items)).toBe("1 accepted, 1 rejected, 2 to decide.");
-  const out = acceptedSamples(items, letters, size);
-  expect(out.map((o) => o.key)).toEqual(["a"]);
-  expect(out[0]!.sample.baseline).toBeCloseTo(250);
+  const out = acceptedSamples(items);
+  expect(out).toEqual([{ key: "a", sample }]);
 });
 
 test("the overlay path is in the photo's pixels", () => {
-  expect(overlayPath(letters[0]!.samples[0]!, size)).toBe("M100 200L120 250");
+  expect(overlayPath(place, size)).toBe("M100 200L120 250");
+});
+
+test("what the photo section says: a result once, each left-out writing with its reason, and how many were added", () => {
+  expect(traceResult(0, 0)).toBe("No letters were found on this photo.");
+  expect(traceResult(3, 0)).toBe("Found 3 letters. Accept or reject each one below.");
+  expect(traceResult(1, 2)).toBe("Found 1 letter. Accept or reject each one below. 2 writings were left out; the reasons are listed.");
+  expect(traceResult(0, 1)).toBe("No letters could be used. 1 writing was left out; the reasons are listed.");
+  expect(leftOutWords({ char: "g", index: 3, reason: "its height could not be measured." })).toBe("Writing 4, “g”: its height could not be measured.");
+  expect(leftOutWords({ index: 0, reason: "blurred." })).toBe("Writing 1: blurred.");
+  expect(addedWords(1, "")).toBe("Added 1 sample to the trainer.");
+  expect(addedWords(2, "Not added: q.")).toBe("Added 2 samples to the trainer. Not added: q.");
 });

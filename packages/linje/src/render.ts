@@ -2,11 +2,13 @@
 import { bounds, type Bounds, dedupe, resample, simplify, smooth } from "./geometry.ts";
 import { centerlinePath, outlinePath } from "./outline.ts";
 import type { Stroke } from "./stroke.ts";
-import { strokeWidths, type WidthProfile } from "./width.ts";
+import { type DevicePressure, strokeWidths, type WidthProfile } from "./width.ts";
 
 export interface StrokePathOptions {
   /** Defaults to the stroke tool's profile in `defaultProfiles`. */
   readonly profile?: WidthProfile;
+  /** The input device's pressure curve; defaults to `defaultDevicePressure`. */
+  readonly pressure?: DevicePressure;
   /**
    * Ramer-Douglas-Peucker tolerance applied first, to drop pen jitter. Default 0, keeping all:
    * simplifying looks only at position, so it also drops pressure changes along straight parts.
@@ -41,7 +43,7 @@ export function strokePath(stroke: Stroke, options: StrokePathOptions = {}): Str
   const samples = resample(smoothed, { spacing });
   const { halfWidths, alphas } = strokeWidths(
     { meta: stroke.meta, samples },
-    options.profile ? { profile: options.profile } : {},
+    { ...(options.profile ? { profile: options.profile } : {}), ...(options.pressure ? { pressure: options.pressure } : {}) },
   );
   const opacity = alphas.length === 0 ? 1 : alphas.reduce((a, b) => a + b, 0) / alphas.length;
   const outline = outlinePath({ points: samples, halfWidths, precision });

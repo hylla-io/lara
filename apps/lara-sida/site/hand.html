@@ -42,7 +42,12 @@
     </div>
     <button type="button" id="photo-trace" aria-disabled="true">Trace the letters</button>
     <p id="photo-status" class="note" role="status"></p>
+    <p id="photo-summary" class="note"></p>
     <ul id="photo-letters" class="hand-list" aria-label="Letters found on the photo"></ul>
+    <div id="photo-left-out-part" hidden>
+      <h3 id="photo-left-out-heading">Left out</h3>
+      <ul id="photo-left-out" class="hand-list" aria-labelledby="photo-left-out-heading"></ul>
+    </div>
     <div class="hand-row">
       <button type="button" id="photo-add" hidden>Add the accepted letters to the trainer</button>
     </div>

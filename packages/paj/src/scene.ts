@@ -3,7 +3,7 @@
  * Scrubbing, stills and playback all call the same draw, so they never disagree.
  */
 import { createPen, type EquationColumn, type Pen } from "./pen.ts";
-import { manim, type Palette } from "./palette.ts";
+import { stageTheme, type Theme } from "./theme.ts";
 import type { Shape } from "./shapes.ts";
 import { svgDocument } from "./svg-string.ts";
 import { clamp } from "./time.ts";
@@ -15,11 +15,75 @@ export type DurationRule =
   /** From the narration's word count: words / (wordsPerSecond * rate) + padSeconds. */
   | { readonly kind: "words"; readonly wordsPerSecond?: number; readonly padSeconds?: number };
 
+/** Where one sentence is spoken in a narration's audio file, in seconds of that file. */
+export interface VoiceMark {
+  readonly sentence: number;
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Prepared narration audio: one file for the scene and where each sentence sits in it. */
+export interface NarrationAudio {
+  readonly src: string;
+  /** One mark per sentence. */
+  readonly marks: readonly VoiceMark[];
+  /** Length of the file in seconds, when known. */
+  readonly duration?: number;
+}
+
+/** Narration with optional prepared audio. */
+export interface Narration {
+  readonly sentences: readonly string[];
+  readonly audio?: NarrationAudio;
+}
+
+/** A plain list of sentences, or sentences with audio. */
+export type NarrationInput = readonly string[] | Narration;
+
+const isSentenceList = (n: NarrationInput): n is readonly string[] => Array.isArray(n);
+
+/** Any narration input as sentences and audio. */
+export function narrationOf(input: NarrationInput | undefined): Narration {
+  if (input === undefined) return { sentences: [] };
+  return isSentenceList(input) ? { sentences: input } : input;
+}
+
+/** The sentences of a narration input, which are also the captions. */
+export function sentencesOf(input: NarrationInput | undefined): readonly string[] {
+  return narrationOf(input).sentences;
+}
+
+/**
+ * The audio of a narration when it can drive the clock: one finite mark per sentence, starts in order,
+ * no mark ending before it starts. Marks come back sorted by sentence. Anything else gives null, and the
+ * narration times itself by its words.
+ */
+export function usableAudio(input: NarrationInput | undefined): NarrationAudio | null {
+  const n = narrationOf(input);
+  const audio = n.audio;
+  if (audio === undefined || n.sentences.length === 0 || audio.src === "") return null;
+  const marks = [...audio.marks].sort((a, b) => a.sentence - b.sentence);
+  if (marks.length !== n.sentences.length) return null;
+  let last = 0;
+  for (let i = 0; i < marks.length; i += 1) {
+    const m = marks[i] as VoiceMark;
+    if (m.sentence !== i || !Number.isFinite(m.start) || !Number.isFinite(m.end) || m.start < last || m.end < m.start) return null;
+    last = m.start;
+  }
+  return { ...audio, marks };
+}
+
+/** The scene length, at rate 1, that a narration's audio needs: the file, or the last sentence and a pause. */
+export function audioSeconds(audio: NarrationAudio): number {
+  const lastEnd = audio.marks.reduce((t, m) => Math.max(t, m.end), 0);
+  return Math.max(audio.duration ?? 0, lastEnd + PAD_SECONDS, 0.1);
+}
+
 export interface Scene {
   readonly title: string;
-  /** One string per spoken sentence; also the captions. */
-  readonly narration?: readonly string[];
-  /** Defaults to the word rule when there is narration, else 4 seconds. */
+  /** One string per spoken sentence (also the captions), or sentences with prepared audio. */
+  readonly narration?: NarrationInput;
+  /** Defaults to the word rule when there is narration, else 4 seconds. Usable audio sets the length itself. */
   readonly duration?: DurationRule;
   /** Where the math origin sits and its scale; defaults to the stage centre at 75 px per unit. */
   readonly view?: View;
@@ -61,13 +125,18 @@ export interface DurationOptions {
 
 export function sceneDuration(scene: Pick<Scene, "narration" | "duration">, options: DurationOptions = {}): number {
   const rate = options.rate !== undefined && options.rate > 0 ? options.rate : 1;
-  const words = (scene.narration ?? []).reduce((n, s) => n + sentenceWords(s), 0);
+  const audio = usableAudio(scene.narration);
+  if (audio !== null) return audioSeconds(audio) / rate;
+  const words = sentencesOf(scene.narration).reduce((n, s) => n + sentenceWords(s), 0);
   const rule: DurationRule = scene.duration ?? (words > 0 ? { kind: "words" } : { kind: "seconds", seconds: SILENT_SCENE_SECONDS });
   if (rule.kind === "seconds") return Math.max(0.1, rule.seconds);
   return Math.max(0.1, words / ((rule.wordsPerSecond ?? WORDS_PER_SECOND) * rate) + (rule.padSeconds ?? PAD_SECONDS));
 }
 
-/** Time windows built from narration: sentence i starts at the share of words spoken before it. */
+/**
+ * Time windows built from narration: sentence i starts at the share of words spoken before it, or, with
+ * usable audio, where its voice starts in the file.
+ */
 export interface Timeline {
   /** Start fraction of each sentence, then 1 at the end: length is sentences + 1. */
   readonly starts: readonly number[];
@@ -80,14 +149,21 @@ export interface Timeline {
   sentenceAt(p: number): number;
 }
 
-export function narrationTimeline(sentences: readonly string[]): Timeline {
-  const words = sentences.map(sentenceWords);
-  const total = words.reduce((a, b) => a + b, 0);
+export function narrationTimeline(input: NarrationInput): Timeline {
+  const sentences = sentencesOf(input);
+  const audio = usableAudio(input);
   const starts: number[] = [];
-  let done = 0;
-  for (const w of words) {
-    starts.push(done / total);
-    done += w;
+  if (audio !== null) {
+    const total = audioSeconds(audio);
+    for (const m of audio.marks) starts.push(Math.min(1, m.start / total));
+  } else {
+    const words = sentences.map(sentenceWords);
+    const total = words.reduce((a, b) => a + b, 0);
+    let done = 0;
+    for (const w of words) {
+      starts.push(done / total);
+      done += w;
+    }
   }
   starts.push(1);
   const n = sentences.length;
@@ -112,7 +188,9 @@ export function sceneTimeline(scene: Pick<Scene, "narration">): Timeline {
 }
 
 export interface RenderOptions {
-  readonly palette?: Palette;
+  readonly theme?: Theme;
+  /** @deprecated The old name of theme. */
+  readonly palette?: Theme;
   readonly stage?: Stage;
   readonly column?: EquationColumn;
   readonly reducedMotion?: boolean;
@@ -127,7 +205,8 @@ export function render(scene: Scene, p: number, options: RenderOptions = {}): re
   const stage = options.stage ?? DEFAULT_STAGE;
   const pen = createPen({
     map: mapper(scene.view ?? defaultView(stage)),
-    palette: options.palette ?? manim,
+    theme: options.theme ?? options.palette ?? stageTheme,
+    timeline: sceneTimeline(scene),
     ...(options.column === undefined ? {} : { column: options.column }),
     reducedMotion: options.reducedMotion ?? false,
   });
@@ -138,12 +217,61 @@ export function render(scene: Scene, p: number, options: RenderOptions = {}): re
 /** A still: one frame as a standalone SVG string with its background and text alternative. */
 export function renderStill(scene: Scene, p: number, options: RenderOptions = {}): string {
   const stage = options.stage ?? DEFAULT_STAGE;
-  const palette = options.palette ?? manim;
-  return svgDocument(render(scene, p, { ...options, reducedMotion: true }), {
+  const theme = options.theme ?? options.palette ?? stageTheme;
+  return svgDocument(render(scene, p, { ...options, theme, reducedMotion: true }), {
     width: stage.width,
     height: stage.height,
-    background: palette.background,
+    background: theme.background,
     title: scene.title,
     ...(scene.description === undefined ? {} : { description: scene.description }),
   });
+}
+
+export interface VoiceTimingOptions {
+  /** Silence before the first sentence in the file, in seconds. */
+  readonly lead?: number;
+  /** Silence between sentences in the file, in seconds. */
+  readonly gap?: number;
+}
+
+/**
+ * Marks for a file built from sentences of the given measured lengths, laid one after another with the
+ * given silences. A length that is not a finite number above 0 counts as 0.
+ */
+export function voiceMarks(durations: readonly number[], options: VoiceTimingOptions = {}): VoiceMark[] {
+  const lead = Math.max(0, options.lead ?? 0.25);
+  const gap = Math.max(0, options.gap ?? 0.4);
+  let t = lead;
+  return durations.map((d, sentence) => {
+    const len = Number.isFinite(d) && d > 0 ? d : 0;
+    const mark = { sentence, start: t, end: t + len };
+    t += len + gap;
+    return mark;
+  });
+}
+
+export interface VoiceTiming extends VoiceTimingOptions {
+  readonly src: string;
+  /** Measured length of each sentence's voice, in seconds, in order. */
+  readonly durations: readonly number[];
+  /** Length of the whole file, when known. */
+  readonly duration?: number;
+}
+
+/**
+ * The scene with its time windows rebuilt from measured sentence lengths: each sentence's window starts
+ * where its voice starts and lasts at least as long as its voice, so the animation waits for the voice.
+ * A scene that draws by pen.timeline follows the new windows with no other change. A length list that
+ * does not match the sentences leaves the scene as it was.
+ */
+export function withVoiceTiming(scene: Scene, timing: VoiceTiming): Scene {
+  const sentences = sentencesOf(scene.narration);
+  if (timing.durations.length !== sentences.length || sentences.length === 0) return scene;
+  const audio: NarrationAudio = {
+    src: timing.src,
+    marks: voiceMarks(timing.durations, timing),
+    ...(timing.duration === undefined ? {} : { duration: timing.duration }),
+  };
+  const { duration: _rule, ...rest } = scene;
+  return { ...rest, narration: { sentences, audio } };
 }

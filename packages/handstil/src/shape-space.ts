@@ -4,7 +4,8 @@
  * tail swings, and whole regions move together. A principal component analysis of the resampled
  * points finds those few directions (T. F. Cootes, C. J. Taylor, D. H. Cooper and J. Graham,
  * "Active shape models: their training and application", Computer Vision and Image
- * Understanding 61(1), 38-59, 1995). New instances are the ideal plus steps along them, so the
+ * Understanding 61(1), 38-59, 1995, doi:10.1006/cviu.1995.1004; checked against the publisher's
+ * record). New instances are the ideal plus steps along them, so the
  * letter varies the way the person's letter varies and still looks like theirs.
  *
  * With n samples of 2m coordinates each, n is small, so the eigenvectors come from the n-by-n

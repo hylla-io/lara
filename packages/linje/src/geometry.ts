@@ -44,11 +44,10 @@ function lerp(a: number, b: number, u: number): number {
   return a + (b - a) * u;
 }
 
-function lerpAngle(a: number, b: number, u: number): number {
-  const full = 2 * Math.PI;
+function lerpAngle(a: number, b: number, u: number, full = 2 * Math.PI): number {
   let d = (b - a) % full;
-  if (d > Math.PI) d -= full;
-  if (d < -Math.PI) d += full;
+  if (d > full / 2) d -= full;
+  if (d < -full / 2) d += full;
   const r = (a + d * u) % full;
   return r < 0 ? r + full : r;
 }
@@ -64,6 +63,7 @@ export function lerpSample(a: Sample, b: Sample, u: number): Sample {
     ...(a.tiltY !== undefined && b.tiltY !== undefined ? { tiltY: lerp(a.tiltY, b.tiltY, u) } : {}),
     ...(a.altitude !== undefined && b.altitude !== undefined ? { altitude: lerp(a.altitude, b.altitude, u) } : {}),
     ...(a.azimuth !== undefined && b.azimuth !== undefined ? { azimuth: lerpAngle(a.azimuth, b.azimuth, u) } : {}),
+    ...(a.twist !== undefined && b.twist !== undefined ? { twist: lerpAngle(a.twist, b.twist, u, 360) } : {}),
   };
 }
 

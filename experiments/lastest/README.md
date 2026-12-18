@@ -50,6 +50,26 @@ match its file name, or a public item has a licence it does not know.
 How it is scored: spacing, `x^{2}` against `x^2`, `\\left(` against `(` and the like do not
 count as errors (blicka's normal forms).
 
+## How the doubt marks are scored
+
+A reader can mark a part of what it read as doubtful and give other readings. The marks are
+judged against your truth, one character at a time. Spaces are not counted.
+
+- **Doubt precision**: of the characters under a mark, the share that deserved one. A character
+  deserves a mark when it was read wrong, or when the reading differs from the truth and the
+  truth is one of the mark's other readings. A mark on a character read right is a false alarm,
+  even when its other reading looks alike: a right "Ä" marked with "A" counts against the reader.
+- **Doubt recall**: of the characters read wrong, the share under a mark. A second column counts
+  a wrong character right beside a mark too, so you can see near misses.
+- **Doubt coverage**: the share of all characters read that sit under a mark. Many marks, or
+  wide ones, raise it.
+- **Doubt F1**: precision and recall in one number. It is high only when the marks are few and
+  on the errors.
+
+An example: two letters of "the quick brown fox" are read wrong. A reader that marks just those
+two scores precision 100%, recall 100%, coverage 13% and F1 100%. A reader that marks every
+letter also has recall 100%, but precision 13%, coverage 100% and F1 22%.
+
 ## Run it
 
 ```sh

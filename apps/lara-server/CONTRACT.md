@@ -11,6 +11,33 @@ with `Content-Type: application/json`. Every API answer has `Cache-Control: no-s
 | The Host header does not name this server | 403 | text |
 | A handler throws | 500 | text `server error`; under `/api/` JSON error `server` |
 
+The Host must be a loopback name (`127.0.0.1`, `localhost`, `[::1]`), the address the listener
+is bound to, or an `--allow-host` name, each with no port or this server's port. The server sets
+no cookies; nothing it answers depends on one.
+
+## Behind an HTTPS door: `--behind-https`
+
+For an HTTPS proxy in front of the loopback listener, such as `tailscale serve`: the browser
+speaks https to the proxy, the proxy speaks http to this server. Start with `--behind-https
+--allow-host <mac>.<tailnet>.ts.net` (the flag needs at least one `--allow-host`). Then:
+
+- A request whose Host is an `--allow-host` name came through the proxy: its scheme is https, so
+  a write's Origin must be exactly `https://<that Host>` (for example
+  `https://mac.tail1.ts.net` or `https://mac.tail1.ts.net:8443`); its Host may carry the
+  proxy's own port, since the name alone stops DNS rebinding; and every answer to it carries
+  `Strict-Transport-Security: max-age=31536000` (no `includeSubDomains`: ts.net names are not
+  all ours).
+- A loopback Host keeps http: a write's Origin is `http://127.0.0.1:<port>` and so on, and
+  no HSTS is sent.
+- `X-Forwarded-Host` and `X-Forwarded-Proto` are read only with the flag, only on the loopback
+  listener (nothing off this Mac reaches it), only after the Host itself passed, and only when
+  they say `https` and name an `--allow-host` name; then that name is the Host for the Origin
+  check and HSTS. Any other forwarded header is ignored. Without the flag no forwarded header is
+  ever read.
+
+Without the flag nothing changes: the scheme is the listener's own (https only on the Tailscale
+listener with `--tls-cert`).
+
 ## Who can reach what
 
 The server listens on 127.0.0.1, so any program on this Mac can reach every `/api/` endpoint,
@@ -21,25 +48,36 @@ calling; the Host and Origin checks stop other web sites, not other devices. A p
 a secret and can reach `/sync/` only with signed requests; pairing gives no extra reach to
 `/api/`, which is open to it anyway when it is on the tailnet. Start the server with
 `--no-export` to turn the export off, and limit the tailnet's access rules to your own devices.
+Behind `tailscale serve` (`--behind-https`) the server listens on 127.0.0.1 only, but the proxy
+lets every device the tailnet lets reach this Mac do the same through it.
 
 ## Writes to /api/
 
-Every POST or PUT to `/api/`: Origin absent or this server's own; `Content-Type: application/json`;
-body at most 8 MiB. Every endpoint, the stroke endpoints too, answers a refusal as a JSON error.
+Every POST, PUT or DELETE to `/api/`: Origin absent or this server's own (`<scheme>://<Host>`,
+the scheme as above); for POST and PUT also `Content-Type: application/json` (a DELETE has no
+body, and as a method a cross-site browser must ask about first, it needs none);
+body at most 8 MiB, except `PUT /api/hand` and `POST /api/hand/advise`, whose body may be 12 MiB
+and 64 KiB (12,648,448 bytes): a 4 MiB hand with an 8 MiB progress. Every endpoint, the stroke
+endpoints too, answers a refusal as a JSON error.
 
 | When | Status | error |
 | --- | --- | --- |
-| Not GET or POST (export: not GET; graph and hand: not GET or PUT) | 405 | `method` |
+| Not GET or POST (export and search: not GET; graph and hand: not GET or PUT; a section by id: not POST or DELETE) | 405 | `method` |
 | Another Origin | 403 | `origin` |
 | Not `application/json` | 415 | `content-type` |
-| Body over 8 MiB | 413 | `too-large` |
+| Body over its limit (8 MiB; the hand routes above, 12 MiB and 64 KiB) | 413 | `too-large`, message `the request is larger than <n> bytes` |
 | Storage full (the page or byte cap) | 507 | `full` |
 | Unknown path | 404 | `not-found` |
 
 ## Strokes
 
-- `GET /api/strokes?page=<id>` → 200 `{ page, strokes: StrokeJsonV1[] }` (visible strokes, oldest first); 400 `bad-request` bad page.
+- `GET /api/strokes?page=<id>` → 200 `{ page, strokes: StrokeJson[] }` (visible strokes, oldest first); 400 `bad-request` bad page.
 - `POST /api/strokes?page=<id>`, body a linje stroke → 200 `{ stored: boolean, id }`; 400 `bad-request` bad page or stroke; 507 `full`.
+
+A stroke is linje's JSON form, version 1 or 2 (`v`): linje writes 2 only for a stroke with a
+`twist` channel or a clean `shape`, else 1, and reads both. Any other version is 400
+`bad-request`. A stroke is sent back in the version it was stored in. Change-log entries and
+sync carry both versions too (see lara-delat).
 - `POST /api/strokes/hide?page=<id>`, body `{ ids: string[] }` → 200 `{ hidden: n }`; 400 `bad-request`; 507 `full`.
 - `POST /api/strokes/show?page=<id>`, body `{ ids: string[] }` → 200 `{ shown: n }`; 400 `bad-request`; 507 `full`.
 
@@ -56,7 +94,8 @@ the table above.
 ## Config
 
 - `GET /api/config` → 200 `{ reader, math, limits }`:
-  - `reader`: `{ ready: true, model, providers }` or `{ ready: false, why }`.
+  - `reader`: `{ ready: true, kind, model, providers }` or `{ ready: false, kind, why }`. `kind` is
+    `"openrouter"` or `"claude-code"`, the reader the server was started with (`--reader`).
   - `math`: `{ ready: true }` only when FUNDERA_SECRET is set and the math service's
     `GET /health` answered 200 within the last 30 seconds; else `{ ready: false, why }`.
   - `limits`: `{ maxUsdPerDay, spentUsdToday }`.
@@ -90,9 +129,16 @@ atomically. karta does all graph logic; times come from the server's clock. A co
 when karta's scheduler gives it a recall strength of at least 0.8 now. A stored file that does not
 read answers 500 `store` and is left as it is.
 
-- `GET /api/graph` → 200 `{ graph, mastered: string[] }`; `graph` is karta's Graph JSON, or an
-  empty graph when none is stored; `mastered` is in graph order.
-- `PUT /api/graph`, body `{ graph }` → 200 `{ graph, mastered }` once karta's shape reader and
+No GET answer carries a problem's answer value, hints or solution. Every problem the server sends,
+in the graph, in a merge record or in an explanation, goes through one function, `publicProblem`,
+which keeps `{ id, statement, concepts, difficulty, answer: { kind, options? }, hintCount, span?,
+redistributable? }`. Hints and the solution come only one at a time, by the POST routes below.
+
+- `GET /api/graph` → 200 `{ graph, mastered: string[] }`; `graph` is karta's Graph JSON with every
+  problem made public (`problems[]` and each `merges[].problems[]`), or an empty graph when none
+  is stored; `mastered` is in graph order.
+- `PUT /api/graph`, body `{ graph }` (the full graph, answers and all) → 200 `{ graph, mastered }`,
+  the graph made public as in GET, once karta's shape reader and
   checker find no fault; 422 `bad-graph` with `faults: [{ id?, message }]` otherwise; 400
   `bad-request` when the body is not JSON or has no `graph`.
 - `GET /api/concept/<id>` (the id URI-encoded) → 200 `{ explain }`, the Explanation karta's
@@ -130,53 +176,177 @@ read answers 500 `store` and is left as it is.
   256 KiB); 503 `no-math` (no secret, no answer in 15 s, refused secret, or not JSON).
   `check-steps` takes `{ steps: string[], syntax: "latex" }` and answers 200 only
   `{ pairs: [{ from, to, verdict }] }`: the service's reason and counterexample are removed here,
-  since they can show the right line; an answer that does not read is 503 `no-math`.
+  since they can show the right line; an answer that does not read is 503 `no-math`. No body the
+  service sends for check-steps is ever passed on: a 400, 413 or 422 from it is 422 `bad-steps`
+  ("the math service could not read these steps"), any other status but 200 is 503 `no-math`
+  ("the math service could not check these steps").
+
+The general operations (simplify, solve, factor, expand, diff, integrate, limit, series and
+evaluate) are a calculator the learner may use, and they stay open from the page's origin. So
+`/api/math/solve` can solve the very equation a problem asks about, and the server does not stop
+that: a wall here would be one the learner can walk around with any other calculator. Hiding the
+calculator while a problem check is the point is a tutor rule, and it belongs in the page, which
+knows when the learner is working a problem.
 
 ## The hand (handstil)
 
 The person's hand is `data/hand.json` and the trainer progress `data/hand-progress.json`, each
-replaced whole and atomically. handstil is not a dependency of this server, so a hand is checked
-here only by its outline: a JSON object with `format: "handstil.hand"` and a whole `version` from
-1, at most 4 MiB as JSON; progress likewise with `format: "handstil.trainer"`. The page runs
-handstil's own validator before it sends one. Every save is also a change-log entry of kind
-`hand.save`, payload `{ v: 1, hand: <sha256>, handBytes, progress?: <sha256>, progressBytes?,
-meta: { seen } }`, the bytes kept in the blob store under that sha256, so a paired device can fetch
-them by `/sync/blob/<sha256>`.
+replaced whole and atomically; the text kept is the text sent. The progress is kept and sent
+apart from the hand, in handstil's `splitProgress` form: the trainer progress with no `hand`
+key, so the hand is stored once. Every save is checked by handstil itself: the hand by
+`validateHand`, the progress by joining it with that hand (`joinProgress`) and reading the
+result with `loadTrainer` (both from `handstil/trainer`), so the server keeps nothing the
+trainer could not load once joined with the hand. A hand is at most 4 MiB as JSON and the
+progress, which holds every sample, at most 8 MiB. Every save is also a
+change-log entry of kind `hand.save` (see lara-delat), payload `{ v: 1, hand: <sha256>,
+handBytes, progress?: <sha256>, progressBytes?, meta?: { seen } }`, aimed at the target `hand`,
+the bytes kept in the blob store under that sha256, so a paired device can fetch them by
+`/sync/blob/<sha256>`.
 
-- `GET /api/hand` → 200 `{ hand: Hand | null, progress: TrainerProgress | null }`; 500 `store`
-  when a stored file does not read.
-- `PUT /api/hand`, body `{ hand, progress? }` → 200 `{ ok: true }`; without `progress` the stored
-  progress stays. 422 `bad-hand` (not of the outline, or too large); 400 `bad-request`; 507 `full`.
-- `POST /api/hand/trace`, body `{ image: { mediaType: "image/png" | "image/jpeg" | "image/webp",
-  data: base64 }, expect?: string }` (`expect`: the characters on the image, in order, at most
-  400) → 200 `{ letters: [{ char, samples: [{ paths: [[[x, y], ...]], box: { x, y, w, h } }] }] }`,
-  one sample per written copy, grouped by character in order of first appearance. Coordinates are
-  fractions of the image (0 to 1, y down). The model's reply is checked here: at most 200
-  characters, 8 polylines a character, 120 points a polyline, 12,000 points in all; points kept
-  inside the image, repeats dropped; one repair round. A reply that still differs from `expect`
-  after the repair is kept. The page runs handstil's own cleaning on what it takes. 400
-  `bad-request`; 413 `too-large` (base64 over 6 MiB); 402 `limit`; 502 `reader-failed`; 503
-  `no-reader`.
-- `POST /api/hand/advise`, body `{ say: string }` (1 to 2000 characters) → 200 `{ adjustments:
-  [{ glyph?, setting, change: number, why }], explain }`, each in handstil's Adjustment form plus
-  the agent's reason. The server describes the stored hand itself (settings, metrics, and per glyph
-  variants, strokes, points, samples, advance, mean spread and own jitter; at most 16,000
-  characters) and asks the model for `{ glyph | null, setting, change: { kind: "scale" | "set" |
-  "add", value }, why }`; it converts each to handstil's form (whole-hand: add as is, set and
-  scale against the current value; a glyph change keeps handstil's kind) and applies none. At most
-  12; `why` cut to 300 characters, `explain` to 1500. The page checks them with handstil and
-  applies only those the person accepts. 404 `no-hand` (none stored); 400 `bad-request`; 402
-  `limit`; 502 `reader-failed`; 503 `no-reader`.
+- `GET /api/hand` → 200 `{ hand: Hand | null, progress: object | null }`, `progress` apart from
+  the hand (no `hand` key; a file kept whole by an earlier build is answered with its inner hand
+  taken out). The page joins them with handstil's `joinProgress`. 500 `store` when a stored
+  file does not read.
+- `PUT /api/hand`, body `{ hand, progress? }` → 200 `{ ok: true }`. `progress` is the trainer
+  progress apart from the hand (what handstil's `splitProgress` gives as `progress`, sent as
+  an object); progress sent whole, with a `hand` inside, is accepted too and that inner hand is
+  dropped: the `hand` beside it is the one saved. Without `progress` the stored progress stays. 422 `bad-hand` with handstil's own message (such as `handstil: version: this
+  build reads versions 1 and 2`); 413 `too-large` (`the hand is larger than 4 MiB`, `the progress is
+  larger than 8 MiB`, or the body over its limit); 400 `bad-request`; 507 `full`.
+- `POST /api/hand/trace`, body `{ image: { mediaType, data: base64 }, expect?: string }`. The
+  picture must be PNG, JPEG or WebP (`image/png`, `image/jpeg`, `image/webp`); its size in pixels
+  is read from its own header. `expect`: the characters on the image, in order, at most 400.
+  → 200 `{ samples, left }`:
+  - `samples`: handstil's `TracedSample[]`, one per letter it could clean, in reading order:
+    `{ index, char, sample: { strokes, baseline, xHeight } }`. `index` is the letter's place in
+    the traced list (from 0); `sample` is a trainer sample (handstil's `TrainerSample`) in the
+    units of the trainer's guide box, 320 tall: `strokes` are linje strokes (`{ meta, samples:
+    [{ x, y, t, pressure }] }`), `baseline` the baseline's y and `xHeight` the x-height, both in
+    those units. The page gives it to the trainer as it is, as `{ type: "add", sample }`.
+  - `left`: the letters handstil's `fromTraced` left out, `[{ index, char, problem }]`, `problem`
+    its reason in plain words (such as `Letter 3: its lines break into more than 32 strokes.`).
+  The model traces each character as `{ char, line, box, paths }` in fractions of the image; the
+  reply is checked here (at most 200 characters, 8 polylines a character, 120 points a polyline,
+  12,000 points in all; points kept inside the image, repeats dropped; one repair round; a reply
+  that still differs from `expect` after the repair is kept), then `fromTraced` drops near
+  repeats, splits a path at a jump, smooths it, measures the baseline and x-height per line from
+  the letters' kinds and the stored hand's metrics (handstil's defaults without a stored hand),
+  and gives timing and pressure from its speed model. 400 `bad-request` (another type, not base64,
+  or bytes that do not read as the type sent); 413 `too-large` (base64 over 6 MiB); 402 `limit`;
+  502 `reader-failed`; 503 `no-reader`.
+- `POST /api/hand/advise`, body `{ say: string, hand?: Hand }` (`say` 1 to 2000 characters) → 200
+  `{ adjustments: [{ glyph?, setting, change: number, why }], explain }`. Each adjustment is
+  handstil's Adjustment (`{ glyph?, setting, change }`, `change` in handstil's own meaning: added
+  to a hand setting; a factor or an amount added for a glyph change, by the setting's kind) plus
+  `why`, one sentence for the person. The hand described is the `hand` sent, when there is one
+  (the page's hand, unsaved changes and all), else the stored hand. It is described by handstil's
+  `describeHand` (settings, and per glyph its size, slant, spread, per-letter `variation` and
+  `modes`, with the samples the stored progress holds; at most 16,000 characters), and the agent
+  is offered every setting handstil's `applyAdjustments` accepts, read from handstil's
+  `ADJUSTABLE_SETTINGS` with their ranges: the hand settings, the `jitter.*` amounts (`size`,
+  `slant` and `baseline` among them), the `natural.*` amounts, and the glyph changes with every
+  `variation.*` kind. The reply is checked by a dry run of `applyAdjustments` on that hand, each
+  adjustment alone and the list together; nothing is applied. At most 12; `why` cut to 300
+  characters, `explain` to 1500. The page applies only those the person accepts. 404 `no-hand`
+  only when no hand was sent and none is stored; 422 `bad-hand` (the hand sent is refused by
+  handstil, with its message); 413 `too-large`; 400 `bad-request`; 402 `limit`; 500 `store` (the
+  stored hand does not read); 502 `reader-failed`; 503 `no-reader`.
 
 Both agent calls use the reader's model and its daily cap, tagged `lara-hand-trace` and
 `lara-hand-advise` in the ledger.
+
+## Sections
+
+A page is made of sections, in order. Each is one kind:
+
+- `ink`: `{ strokeIds: string[], readingId? }`, strokes of the page and the reading that is their
+  text, when they have been read;
+- `text`: `{ blocks: SectionBlock[] }`, typed text and formulas;
+- `explainer`: `{ style: "learn" | "atlas" | "walk" | "machine" | "wild", blocks: SectionBlock[] }`.
+
+The text is the truth: a text or explainer section holds its text and LaTeX, an ink section's
+text is its reading's, and all of it is searched (below). How a section is shown is `show`:
+`{ as: "typed" | "hand", hand?: { clean, spelling, seed } }`. `as: "hand"` draws the text in the
+person's own idealized hand (handstil): `clean` from 0 to 1 is how much of their sloppiness is
+removed (0 keeps it all), `spelling` is `"as-written"` or `"corrected"`, and `seed` (a whole
+number from 0 to 4294967295) fixes the jitter so the section looks the same each time. `hand`
+may be kept while `as` is `"typed"`, so switching back keeps the person's choice. The server
+draws nothing; the page does.
+
+A `SectionBlock` is `{ kind: "text", text, highlights? }` or `{ kind: "math", latex, text?,
+highlights? }` (a math block's `text` is an optional plain form beside its LaTeX). `highlights`
+is `[{ from, to, mark }]`: a span of the block's `text` (a text block) or `latex` (a math block)
+in UTF-16 code units, `from` inclusive and `to` exclusive, `0 <= from < to <= length`; `mark` is
+a name of 1 to 32 of a-z, 0-9 and `-`, starting with a letter (such as `key`). Limits: 200
+blocks, 20,000 characters a field, 200 highlights a block, 10,000 stroke ids, and one section's
+entry at most 256 KiB.
+
+A section as the server answers it: `{ id, page, order, kind, ink | text | explainer, show,
+created, updated, implicit? }` (times epoch ms, as the writing device gave them). `id` is 1 to
+128 of A-Z, a-z, 0-9, `.`, `_` and `-`, starting with a letter or digit; the server makes a
+uuid when none is given. `order` is an order key: 1 to 128 base-62 digits (0-9, A-Z, a-z), not
+ending in `0`, compared as plain strings. lara-delat's `orderBetween(before, after)` gives a key
+between two (null for the start or the end), so a section goes in place without renumbering the
+rest and two devices can insert on their own; two sections with one key sort by id.
+
+**Old pages.** A page that has strokes and has never had a section entry is answered as one ink
+section, `{ id: "all-ink", order: "V", kind: "ink", ink: { strokeIds: <every visible stroke> },
+show: { as: "typed" }, implicit: true }`. Changing it, removing it, or adding a section to that
+page first writes it down as a real section (with the strokes visible then), in the same write.
+From then on the page has only its real sections: a stroke drawn later is in no section until the
+page puts it in one with a `section.set` of the ink section's `strokeIds`.
+
+- `GET /api/sections?page=<id>` → 200 `{ page, sections: Section[] }`, in order; 400 `bad-request`.
+- `POST /api/sections`, body `{ page, section: { id?, order?, kind, ink | text | explainer, show? } }`
+  → 200 `{ section }`. Without `order` it goes after the last section; without `show` it is
+  `{ as: "typed" }`. 400 `bad-request` (a bad page or field, with the reason); 409 `exists` (the
+  page has, or had, a section with this id: a removed id is not used again); 507 `full`.
+- `POST /api/sections/<id>`, body `{ page, patch: { order?, show?, kind?, ink | text | explainer } }`
+  → 200 `{ section }`. Each field given replaces the one before; the content is replaced whole;
+  a section keeps its kind (`kind`, when given, must be its own). 400 `bad-request`; 404
+  `not-found`; 507 `full`.
+- `DELETE /api/sections/<id>?page=<id>` → 200 `{ removed: true }`; 404 `not-found`; 507 `full`.
+
+Each write is one change-log entry from device `mac-page` (two when the implicit section is
+written down first), aimed at `section:<page>/<id>`, so sections sync like strokes:
+
+- `section.add`: `{ v: 1, page, section, order, kind, ink | text | explainer, show, meta? }`, the
+  content under the key its kind names and no other;
+- `section.set`: `{ v: 1, page, section, order?, show?, ink | text | explainer, meta? }`, at least
+  one of them;
+- `section.remove`: `{ v: 1, page, section, meta? }`.
+
+A page's sections are its section entries folded in arrival order: an add makes a section once
+(a second add of the id, even after a remove, is ignored); a set changes a live section (a
+content of another kind is ignored); a remove ends it.
+
+## Search
+
+- `GET /api/search?q=<text>` → 200 `{ hits: [{ page, section, reading?, snippet, score }] }`, best
+  first, at most 50; 400 `bad-request` when `q` is over 200 characters or has no word.
+
+It searches every page: each text and explainer section's blocks (text and LaTeX), and each
+reading's text and LaTeX (its newest correction when it has one). A reading's hit has `reading`
+and the `section` of the ink section whose `readingId` names it, else `"all-ink"` on a page with
+the implicit section, else `null`. Words are letters and digits (a LaTeX command such as
+`\frac` is the word `frac`), case-folded with accents set aside. Every word of `q` (at most
+16) must match a word of the text exactly or as its start; each counts 2 exact or 1 prefix, plus
+0.25 for each further match up to 4; ties go by page, section and reading. `snippet` is plain
+text around the first match, at most about 160 characters, with `…` where it is cut: the page
+puts it in as text, never as HTML, since a reading's text is model output.
+
+Vector search comes later. It plugs in at one function: `Search` in `src/search.ts`,
+`(docs: SearchDoc[], query, limit) => SearchHit[]`, given to `createSectionsApi` in place of
+`textSearch`. The documents, the route and this answer stay as they are.
 
 ## Export
 
 With `--no-export` both answer 403 `export-off`.
 
-- `GET /api/export?page=<id>` → 200 one JSON document `{ v: 1, page: PageSummary, strokes, readings }`
-  (visible strokes; readings with their newest correction), as an attachment `lara-<id>.json`;
+- `GET /api/export?page=<id>` → 200 one JSON document `{ v: 1, page: PageSummary, strokes, readings, sections }`
+  (visible strokes; readings with their newest correction; sections in order, as GET
+  /api/sections answers them, the implicit one included; `sections` was added to version 1, and
+  a reader that does not know it skips it), as an attachment `lara-<id>.json`;
   400 `bad-request`; 404 `not-found`.
 - `GET /api/export` → 200 `application/jsonl`, one such document per line, every page, newest
   first, streamed page by page, as an attachment `lara-notes.jsonl`. A page that cannot be read
@@ -201,10 +371,29 @@ With `--no-export` both answer 403 `export-off`.
 the page server. It spawns `uv run python -m fundera --port <free loopback port>` in
 `services/fundera` directly (an argument list, no shell), with a fresh random secret made in
 memory and given only in the child's environment (`FUNDERA_SECRET`) and to the math door; it
-never takes ports 8790 or 8791. With a folder `services/fundera/lean-project` it also sets
+never gives the child a port from 8790 to 8799 (the developer's own servers' range): the
+free-port probe is asked again up to 10 times, then it serves without math. Every server flag,
+`--behind-https` included, is passed through to the page server. With a folder `services/fundera/lean-project` it also sets
 `FUNDERA_LEAN_PROJECT`. It waits up to 120 s for the child's `/health`. When the service or uv
 is missing, the child ends early or is not healthy in time, it says so in one line and serves
-without math. On SIGINT, SIGTERM or exit it stops the child (SIGTERM). `--no-math` starts no child.
+without math. The handlers for SIGINT, SIGTERM and SIGHUP and the exit hook are in place before
+the child is spawned, so a stop at any stage (the health wait, the server's start, or later)
+stops the child (SIGTERM). `--no-math` starts no child.
+
+The child's environment is built from nothing: `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR`,
+`LANG`, `LANGUAGE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, every `LC_*`, `UV_*`, `ELAN_*` and `XDG_*`,
+never a name with KEY, TOKEN, SECRET, PASSWORD, CREDENTIAL or AUTH in it, then `FUNDERA_SECRET` and
+`FUNDERA_LEAN_PROJECT`. The reader's keys never reach it.
+
+## The reader
+
+`--reader openrouter` (the default) reads through OpenRouter with `OPENROUTER_API_KEY` and
+`--read-model <OpenRouter model id>`, routed by `--provider`. `--reader claude-code [--read-model
+haiku]` runs the `claude` program on PATH through uttag's `claudeCode`, in safe-mode isolation with
+no tools, MCP servers or slash commands, on the program's own login; no key is read, and the model
+is `haiku` when `--read-model` is not given. `--provider` does not go with it. Both are under the
+same daily cap (`--max-usd-per-day`), each call counted at the cost the provider or the program
+reports (claude's `total_cost_usd`), else at `--estimate-usd-per-call`.
 
 ## The math service address
 

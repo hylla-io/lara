@@ -2,7 +2,7 @@
 import { referenceTasks } from './content/index.ts';
 import { compileRequest, MAX_BODY } from './site/compile.ts';
 import { digest } from './site/digest.ts';
-import { hostHeaderOk, parseServeArgs, SERVE_USAGE } from './site/host.ts';
+import { hostHeaderOk, originOk, parseServeArgs, SERVE_USAGE } from './site/host.ts';
 import { toHtml } from './site/html.ts';
 import { buildPage } from './site/page.ts';
 import { STYLE } from './site/style.ts';
@@ -23,7 +23,8 @@ async function main(): Promise<number> {
     console.error(`${args.error}\n${SERVE_USAGE}`);
     return 2;
   }
-  const { port, host } = args.value;
+  const { port, host, allowHosts, behindHttps } = args.value;
+  const access = { host, port, allowHosts, behindHttps };
   const resultsPath = args.value.results ?? `${import.meta.dir}/../../../data/former/run2.jsonl`;
   const f = Bun.file(resultsPath);
   const resultsText = (await f.exists()) ? await f.text() : null;
@@ -41,12 +42,14 @@ async function main(): Promise<number> {
     port,
     maxRequestBodySize: MAX_BODY,
     async fetch(req) {
-      if (!hostHeaderOk(req.headers.get('host'), host, port)) return text('wrong host\n', 421);
+      if (!hostHeaderOk(req.headers.get('host'), host, port, allowHosts)) return text('wrong host\n', 421);
       const path = new URL(req.url).pathname;
       if (path === '/compile') {
         if (req.method !== 'POST') return text('use POST\n', 405, { Allow: 'POST' });
         const type = (req.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
         if (type !== 'application/json') return text('Content-Type must be application/json\n', 415);
+        // A browser names the page that sent a write; one from any other page is refused.
+        if (!originOk(req.headers.get('origin'), access)) return text('wrong origin\n', 403);
         const declared = Number(req.headers.get('content-length') ?? '0');
         if (declared > MAX_BODY) return text('body too large\n', 413);
         const raw = await req.text();
@@ -72,6 +75,7 @@ async function main(): Promise<number> {
   });
   const shown = host.includes(':') ? `[${host}]` : host;
   console.log(`serving on http://${shown}:${server.port}/ (results: ${resultsText === null ? 'none found' : name})`);
+  for (const n of allowHosts) console.log(`also answering as ${behindHttps ? 'https' : 'http'}://${n}:${server.port}/`);
   return 0;
 }
 

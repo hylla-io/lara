@@ -7,6 +7,17 @@ test("the entry loads by package name without starting a server", () => {
   expect(entry.DEFAULT_PORT).toBe(8790);
 });
 
+test("up and the plain server pass --behind-https through to the server's options", () => {
+  for (const argv of [["up", "--behind-https", "--allow-host", "mac.tail1.ts.net", "--no-math"], ["--behind-https", "--allow-host", "mac.tail1.ts.net"]]) {
+    const command = entry.parseCommand(argv);
+    if (command.kind !== "up" && command.kind !== "serve") throw new Error("not a server command");
+    const options = entry.serverOptions(command.args, "/d");
+    expect({ argv, behindHttps: options.behindHttps, allowHosts: options.allowHosts }).toEqual({ argv, behindHttps: true, allowHosts: ["mac.tail1.ts.net"] });
+  }
+  const plain = entry.parseCommand(["up"]);
+  expect(plain.kind === "up" && entry.serverOptions(plain.args, "/d").behindHttps).toBe(false);
+});
+
 // The check runs before the page is built or any file is opened, so these start nothing.
 const start = (url: string, allowRemoteMath: boolean) =>
   entry.startServer({

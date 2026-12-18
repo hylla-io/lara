@@ -1,8 +1,9 @@
 /** A compact plain-data reading of a hand, for an agent to reason over before it proposes adjustments. */
 import { BUILTIN_HAND } from "./builtin.ts";
 import { resampleCount } from "./fit.ts";
-import { type Glyph, type Hand, VARIATION_KINDS, type VariationKind } from "./form.ts";
+import { DEFAULT_METRICS, type Glyph, type Hand, type HandMetrics, VARIATION_KINDS, type VariationKind } from "./form.ts";
 import { GLYPH_CHANGES, type GlyphChange, readSetting, SETTINGS, type SettingId } from "./adjust.ts";
+import { glyphParts, REGION_NAMES, type RegionName, SHAPE_OPERATIONS, type ShapeOperation } from "./regions.ts";
 import { findTool } from "./tool.ts";
 import { variationOf } from "./variation.ts";
 
@@ -27,6 +28,12 @@ export interface GlyphSummary {
   readonly variation?: Readonly<Partial<Record<VariationKind, number>>>;
   /** Main directions of the samples' spread, as their standard deviations in em; absent for a drawn form. */
   readonly modes?: readonly number[];
+  /**
+   * Parts a shape edit may name beyond those every glyph has (whole, top, bottom, left, right, and
+   * each stroke's start and end): "ascender", "descender", and each loop as "bowl <stroke> at x,y"
+   * with its middle in em, which a region's `near` may give. glyphParts has the full list.
+   */
+  readonly parts: readonly string[];
 }
 
 export interface HandSummary {
@@ -35,7 +42,13 @@ export interface HandSummary {
   readonly settings: Readonly<Record<SettingId, number>>;
   readonly glyphs: readonly GlyphSummary[];
   /** What an adjustment may name: hand settings, and changes to one glyph. */
-  readonly adjustable: { readonly hand: readonly SettingId[]; readonly glyph: readonly GlyphChange[] };
+  readonly adjustable: {
+    readonly hand: readonly SettingId[];
+    readonly glyph: readonly GlyphChange[];
+    /** Shape edits on a part of a glyph, and the region names they take. */
+    readonly shape: readonly ShapeOperation[];
+    readonly regions: readonly RegionName[];
+  };
 }
 
 const r3 = (v: number): number => Math.round(v * 1000) / 1000 + 0;
@@ -72,7 +85,7 @@ export function glyphDistance(a: Glyph, b: Glyph): number | null {
   return n === 0 ? null : sum / n;
 }
 
-export function describeGlyph(key: string, variants: readonly Glyph[]): GlyphSummary {
+export function describeGlyph(key: string, variants: readonly Glyph[], metrics: HandMetrics = DEFAULT_METRICS): GlyphSummary {
   const g = variants[0]!;
   const ys = g.paths.flat().map((q) => q.y);
   const spreads = g.paths.flat().map((q) => q.s ?? 0);
@@ -91,6 +104,9 @@ export function describeGlyph(key: string, variants: readonly Glyph[]): GlyphSum
     fromBuiltin: d === null ? null : r3(d),
     ...(differs.length > 0 ? { variation: Object.fromEntries(differs) } : {}),
     ...(g.modes && g.modes.length > 0 ? { modes: g.modes.map((m) => r3(m.sd)) } : {}),
+    parts: glyphParts(g, metrics).flatMap((p) =>
+      p.name === "ascender" || p.name === "descender" ? [p.name] : p.name === "bowl" ? [`bowl ${p.stroke ?? 0} at ${p.at.x},${p.at.y}`] : [],
+    ),
   };
 }
 
@@ -104,8 +120,13 @@ export function describeHand(hand: Hand, options: { glyphs?: readonly string[] }
     settings,
     glyphs: keys.flatMap((k) => {
       const v = hand.glyphs[k];
-      return v ? [describeGlyph(k, v)] : [];
+      return v ? [describeGlyph(k, v, hand.metrics)] : [];
     }),
-    adjustable: { hand: SETTINGS.map((s) => s.id), glyph: Object.keys(GLYPH_CHANGES) as GlyphChange[] },
+    adjustable: {
+      hand: SETTINGS.map((s) => s.id),
+      glyph: Object.keys(GLYPH_CHANGES) as GlyphChange[],
+      shape: SHAPE_OPERATIONS,
+      regions: REGION_NAMES,
+    },
   };
 }

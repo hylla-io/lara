@@ -3,8 +3,12 @@
  * and had no per-letter multipliers, no size, slant or baseline jitter and no naturalness
  * settings; version 2 keeps multipliers over the hand's jitter, so one letter's looseness
  * follows the hand-wide knobs.
+ *
+ * A migrated hand writes as it did under version 1: what version 1 lacked starts off, so the
+ * naturalness features are switched off (at their default strengths, ready to switch on) and
+ * the size, slant and baseline jitter are 0, unless the file itself names them.
  */
-import { DEFAULT_SETTINGS, type JitterAmounts, MAX_VARIATION } from "./form.ts";
+import { DEFAULT_SETTINGS, type JitterAmounts, MAX_VARIATION, type NaturalFeatureId, type Naturalness } from "./form.ts";
 
 type Obj = Record<string, unknown>;
 
@@ -37,6 +41,10 @@ function num(v: unknown, fallback: number): number {
   return typeof v === "number" && Number.isFinite(v) ? v : fallback;
 }
 
+/** The naturalness a version 1 hand gets: every feature off, at its default strength. */
+const off = (k: NaturalFeatureId) => ({ on: false, amount: DEFAULT_SETTINGS.natural[k].amount });
+export const MIGRATED_NATURAL: Naturalness = { speed: off("speed"), drift: off("drift"), shape: off("shape"), context: off("context") };
+
 /** A parsed version 1 hand as a version 2 hand, still unchecked: `validateHand` checks the result. */
 export function migrateHandV1(raw: Obj): Obj {
   const settings = isObj(raw.settings) ? raw.settings : {};
@@ -54,8 +62,8 @@ export function migrateHandV1(raw: Obj): Obj {
     version: 2,
     settings: {
       ...settings,
-      jitter: { size: d.size, slant: d.slant, baseline: d.baseline, ...jitter },
-      natural: settings.natural ?? DEFAULT_SETTINGS.natural,
+      jitter: { size: 0, slant: 0, baseline: 0, ...jitter },
+      natural: settings.natural ?? MIGRATED_NATURAL,
     },
     glyphs: isObj(raw.glyphs) ? glyphs : raw.glyphs,
   };

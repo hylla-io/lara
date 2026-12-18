@@ -5,6 +5,7 @@ export {
   isDevice,
   isTool,
   MAX_SAMPLES,
+  MAX_WRITTEN_SAMPLES,
   SAMPLE_RANGES,
   type Sample,
   type Stroke,
@@ -13,9 +14,22 @@ export {
   type Tool,
   TOOLS,
   validateMeta,
+  restoreOriginal,
   validateStroke,
+  type WrittenInk,
 } from "./stroke.ts";
-export { decodeStroke, encodeStroke, STROKE_FORMAT_VERSION, strokeFromJson, type StrokeJsonV1, strokeToJson } from "./codec.ts";
+export {
+  decodeStroke,
+  encodeStroke,
+  STROKE_FORMAT_VERSION,
+  strokeFromJson,
+  type StrokeJson,
+  type StrokeJsonV1,
+  type StrokeJsonVersion1,
+  type StrokeJsonVersion2,
+  type WrittenJson,
+  strokeToJson,
+} from "./codec.ts";
 export {
   type Bounds,
   bounds,
@@ -29,6 +43,19 @@ export {
   smooth,
 } from "./geometry.ts";
 export { createNoise, createRandom, hashSeed, type Noise, type Random } from "./slump.ts";
-export { defaultProfiles, sampleAltitude, strokeWidths, type StrokeWidths, type WidthProfile } from "./width.ts";
+export {
+  defaultDevicePressure,
+  defaultProfiles,
+  type DevicePressure,
+  devicePressure,
+  linearDevicePressure,
+  sampleAltitude,
+  strokeWidths,
+  type StrokeWidths,
+  type StrokeWidthsOptions,
+  tiltShade,
+  type WidthProfile,
+} from "./width.ts";
 export { centerlinePath, type OutlineInput, outlinePath, outlinePolygon, polygonToPath } from "./outline.ts";
 export { strokePath, type StrokePath, type StrokePathOptions } from "./render.ts";
+export * from "./shape/index.ts";

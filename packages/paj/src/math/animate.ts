@@ -3,7 +3,7 @@
  * writeOn writes a formula, morph turns one formula into another, highlight points at a subterm.
  */
 import type { Shape } from "../shapes.ts";
-import { easeOutCubic, seg } from "../time.ts";
+import { easeInOutCubic, easeOutCubic, seg } from "../time.ts";
 import type { Vec2 } from "../vec.ts";
 import { mixColor } from "./color.ts";
 import { colorOf, drawMath, drawsAsStrokes, itemShapes, type MathDrawOptions } from "./draw.ts";
@@ -32,7 +32,7 @@ export function writeOn(obj: MathObject, p: number, options: MathDrawOptions = {
   const n = obj.items.length;
   return obj.items.flatMap((it) => {
     const [a, b] = writeWindow(it.index, n);
-    const q = seg(p, a, b, easeOutCubic);
+    const q = seg(p, a, b, options.ease ?? easeOutCubic);
     if (drawsAsStrokes(it)) return itemShapes(it, { key: it.key, color, reveal: q, opacity: Math.min(1, q * 4) });
     const dy = options.reducedMotion ? 0 : (1 - q) * RISE * it.size;
     return itemShapes(it, { key: it.key, color, reveal: 1, opacity: q, dy });
@@ -108,9 +108,10 @@ export function blendItems(a: MathItem, b: MathItem, t: number): MathItem {
 export function morph(from: MathObject, to: MathObject, p: number, options: MathDrawOptions = {}): Shape[] {
   const ca = colorOf(from, options);
   const cb = colorOf(to, options);
-  const out = seg(p, 0, 0.4);
-  const inn = seg(p, 0.6, 1);
-  const glide = seg(p, 0.1, 0.9);
+  const ease = options.ease ?? easeInOutCubic;
+  const out = seg(p, 0, 0.4, ease);
+  const inn = seg(p, 0.6, 1, ease);
+  const glide = seg(p, 0.1, 0.9, ease);
   // Reduced motion: one formula at a time, whole, so two never show on top of each other part-faded.
   if (options.reducedMotion) return p < 0.5 ? drawMath(from, options) : drawMath(to, options);
   const fadeOut = (it: MathItem): Shape[] => itemShapes(it, { key: it.key, color: ca, opacity: 1 - out, reveal: 1 });

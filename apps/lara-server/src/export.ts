@@ -1,12 +1,13 @@
 /**
  * Taking notes out: GET /api/export?page=<id> answers one JSON document with the page, its
- * visible strokes and its readings; GET /api/export answers every page, one such document per
+ * visible strokes, its readings and its sections; GET /api/export answers every page, one such document per
  * line (JSON lines), made page by page as the reader takes them so a large notebook is never
  * held in memory whole.
  */
 import { isPageId } from "lara-delat";
 import type { PageStore, PageSummary } from "./pages.ts";
 import type { ReadingRecord, ReadingStore } from "./readings.ts";
+import type { Section, SectionStore } from "./sections.ts";
 import type { PageStrokes, StrokeStore } from "./store.ts";
 
 export const API_EXPORT = "/api/export";
@@ -17,12 +18,15 @@ export interface PageExport {
   readonly page: PageSummary;
   readonly strokes: PageStrokes["strokes"];
   readonly readings: readonly ReadingRecord[];
+  /** In order; a page with strokes and no sections has its one implicit ink section. Added in version 1 without a bump: a reader that does not know it skips it. */
+  readonly sections: readonly Section[];
 }
 
 export interface ExportDeps {
   readonly pages: Pick<PageStore, "list">;
   readonly strokes: Pick<StrokeStore, "list">;
   readonly readings: Pick<ReadingStore, "list">;
+  readonly sections: Pick<SectionStore, "list">;
   readonly log: (line: string) => void;
 }
 
@@ -39,8 +43,8 @@ const problem = (status: number, error: string, message: string): Response =>
 
 export function createExporter(deps: ExportDeps): Exporter {
   const documentOf = async (page: PageSummary): Promise<PageExport> => {
-    const [{ strokes }, readings] = await Promise.all([deps.strokes.list(page.id), deps.readings.list(page.id)]);
-    return { v: EXPORT_VERSION, page, strokes, readings };
+    const [{ strokes }, readings, sections] = await Promise.all([deps.strokes.list(page.id), deps.readings.list(page.id), deps.sections.list(page.id)]);
+    return { v: EXPORT_VERSION, page, strokes, readings, sections };
   };
 
   const page = async (id: string): Promise<PageExport | null> => {

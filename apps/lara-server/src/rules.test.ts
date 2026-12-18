@@ -1,13 +1,16 @@
 import { expect, test } from "bun:test";
 import {
   cacheControl,
+  CONTENT_SECURITY_POLICY,
   contentType,
   DEFAULT_MAX_BYTES,
   DEFAULT_ESTIMATE_USD_PER_CALL,
   DEFAULT_MAX_PAGES,
   DEFAULT_MAX_USD_PER_DAY,
   DEFAULT_PORT,
+  doorOf,
   hostAllowed,
+  HSTS_VALUE,
   type NetIface,
   originAllowed,
   parseArgs,
@@ -29,12 +32,14 @@ test("flags, case by case", () => {
     tlsKey: null,
     maxPages: DEFAULT_MAX_PAGES,
     maxBytes: DEFAULT_MAX_BYTES,
+    reader: "openrouter",
     readModel: null,
     providers: [],
     maxUsdPerDay: DEFAULT_MAX_USD_PER_DAY,
     estimateUsdPerCall: DEFAULT_ESTIMATE_USD_PER_CALL,
     allowRemoteMath: false,
     noExport: false,
+    behindHttps: false,
   };
   const cases: Array<[string[], unknown]> = [
     [[], base],
@@ -42,6 +47,8 @@ test("flags, case by case", () => {
     [["--port", "0"], { ...base, port: 0 }],
     [["--tailscale", "--allow-host", "Mac.Tail1.ts.net", "--allow-host", "mac.tail1.ts.net"], { ...base, tailscale: true, allowHosts: ["mac.tail1.ts.net"] }],
     [["--dev", "--data", "/tmp/x"], { ...base, dev: true, dataDir: "/tmp/x" }],
+    [["--behind-https", "--allow-host", "mac.tail1.ts.net"], { ...base, behindHttps: true, allowHosts: ["mac.tail1.ts.net"] }],
+    [["--behind-https"], "error"],
     [["--port", "70000"], "error"],
     [["--port"], "error"],
     [["--port", "--dev"], "error"],
@@ -57,6 +64,12 @@ test("flags, case by case", () => {
     [["--max-usd-per-day", "0.25", "--estimate-usd-per-call", "0.01"], { ...base, maxUsdPerDay: 0.25, estimateUsdPerCall: 0.01 }],
     [["--allow-remote-math"], { ...base, allowRemoteMath: true }],
     [["--no-export"], { ...base, noExport: true }],
+    [["--reader", "claude-code"], { ...base, reader: "claude-code" }],
+    [["--reader", "claude-code", "--read-model", "haiku"], { ...base, reader: "claude-code", readModel: "haiku" }],
+    [["--reader", "openrouter"], base],
+    [["--reader", "claude"], "error"],
+    [["--reader"], "error"],
+    [["--reader", "claude-code", "--provider", "openai"], "error"],
     [["--read-model"], "error"],
     [["--read-model", "bad model"], "error"],
     [["--provider", "a b"], "error"],
@@ -123,6 +136,60 @@ test("Origin check", () => {
   expect(originAllowed({ origin: "http://mac.tail1.ts.net:8790", host: "mac.tail1.ts.net:8790", secure: true })).toBe(false);
 });
 
+test("behind an HTTPS proxy: the door each request came through, case by case", () => {
+  const ALLOW = ["mac.tail1.ts.net"];
+  type Case = [name: string, facts: { host: string | null; bound?: string; behind?: boolean; fh?: string; fp?: string; secure?: boolean }, want: ReturnType<typeof doorOf>];
+  const https = (host: string) => ({ host, scheme: "https" as const, hsts: true });
+  const http = (host: string) => ({ host, scheme: "http" as const, hsts: false });
+  const cases: Case[] = [
+    ["flag off: an allowed name keeps the listener's http", { host: "mac.tail1.ts.net:8790", behind: false }, http("mac.tail1.ts.net:8790")],
+    ["flag off: the proxy's port is refused", { host: "mac.tail1.ts.net:443", behind: false }, null],
+    ["flag off: forwarded headers are ignored", { host: "127.0.0.1:8790", behind: false, fh: "mac.tail1.ts.net", fp: "https" }, http("127.0.0.1:8790")],
+    ["flag on: the proxy's name is https with HSTS", { host: "mac.tail1.ts.net" }, https("mac.tail1.ts.net")],
+    ["flag on: the proxy's name on its own port", { host: "Mac.Tail1.ts.net:8443" }, https("mac.tail1.ts.net:8443")],
+    ["flag on: loopback names keep http", { host: "127.0.0.1:8790" }, http("127.0.0.1:8790")],
+    ["flag on: localhost keeps http", { host: "localhost:8790" }, http("localhost:8790")],
+    ["flag on: a loopback name on another port is still refused", { host: "127.0.0.1:8791" }, null],
+    ["flag on: another name is refused", { host: "evil.example" }, null],
+    ["flag on: no Host is refused", { host: null }, null],
+    ["flag on, over loopback: forwarded https for the allowed name is used", { host: "127.0.0.1:8790", fh: "mac.tail1.ts.net", fp: "https" }, https("mac.tail1.ts.net")],
+    ["flag on, over loopback: forwarded http is ignored", { host: "127.0.0.1:8790", fh: "mac.tail1.ts.net", fp: "http" }, http("127.0.0.1:8790")],
+    ["flag on, over loopback: a forwarded other name is ignored", { host: "127.0.0.1:8790", fh: "evil.example", fp: "https" }, http("127.0.0.1:8790")],
+    ["flag on, over loopback: forwarded headers never pass a refused Host (DNS rebinding)", { host: "evil.example", fh: "mac.tail1.ts.net", fp: "https" }, null],
+    ["flag on, not over loopback: forwarded headers are ignored", { host: "100.101.102.103:8790", bound: "100.101.102.103", fh: "mac.tail1.ts.net", fp: "https" }, http("100.101.102.103:8790")],
+    ["flag off, TLS listener: its own scheme", { host: "100.101.102.103:8790", bound: "100.101.102.103", behind: false, secure: true }, { host: "100.101.102.103:8790", scheme: "https", hsts: false }],
+  ];
+  for (const [name, f, want] of cases) {
+    const got = doorOf({
+      host: f.host,
+      port: 8790,
+      boundAddress: f.bound ?? "127.0.0.1",
+      allowHosts: ALLOW,
+      secure: f.secure ?? false,
+      behindHttps: f.behind ?? true,
+      forwardedHost: f.fh ?? null,
+      forwardedProto: f.fp ?? null,
+    });
+    expect({ name, got }).toEqual({ name, got: want });
+  }
+  expect(HSTS_VALUE).toBe("max-age=31536000");
+});
+
+test("behind an HTTPS proxy: a write's Origin must be https with the allowed name; loopback keeps http", () => {
+  const door = (host: string, fh?: string) =>
+    doorOf({ host, port: 8790, boundAddress: "127.0.0.1", allowHosts: ["mac.tail1.ts.net"], secure: false, behindHttps: true, forwardedHost: fh ?? null, forwardedProto: fh ? "https" : null })!;
+  const ok = (origin: string | null, d: ReturnType<typeof door>) => originAllowed({ origin, host: d.host, secure: d.scheme === "https" });
+  const proxied = door("mac.tail1.ts.net:8443");
+  expect(ok("https://mac.tail1.ts.net:8443", proxied)).toBe(true);
+  expect(ok("http://mac.tail1.ts.net:8443", proxied)).toBe(false);
+  expect(ok("https://evil.example", proxied)).toBe(false);
+  expect(ok("https://mac.tail1.ts.net", door("127.0.0.1:8790", "mac.tail1.ts.net"))).toBe(true);
+  const local = door("127.0.0.1:8790");
+  expect(ok("http://127.0.0.1:8790", local)).toBe(true);
+  expect(ok("https://127.0.0.1:8790", local)).toBe(false);
+  expect(secureContextNote({ tailscale: true, tlsCert: null, allowHosts: ["mac.tail1.ts.net"], behindHttps: true })).toBeNull();
+});
+
 test("static paths, case by case", () => {
   const cases: Array<[string, unknown]> = [
     ["/", { kind: "file", name: "index.html" }],
@@ -146,9 +213,30 @@ test("types and caching", () => {
   expect(contentType("index.html")).toBe("text/html; charset=utf-8");
   expect(contentType("/assets/ink-page.js")).toBe("text/javascript; charset=utf-8");
   expect(contentType("noext")).toBe("application/octet-stream");
+  expect(contentType("/silence.wav")).toBe("audio/wav");
+  expect(contentType("/narration/one.m4a")).toBe("audio/mp4");
   expect(cacheControl({ contentType: "text/html; charset=utf-8", dev: false })).toBe("no-store");
   expect(cacheControl({ contentType: "text/css", dev: true })).toBe("no-store");
   expect(cacheControl({ contentType: "text/css", dev: false })).toBe("no-cache");
+});
+
+test("the content security policy: media only from this origin, no data: or blob: media", () => {
+  const directives = new Map(
+    CONTENT_SECURITY_POLICY.split(";").map((d) => {
+      const [name, ...sources] = d.trim().split(/\s+/);
+      return [name!, sources] as const;
+    }),
+  );
+  // The page unlocks sound with site/silence.wav and plays prepared clips from this origin too.
+  expect(directives.get("media-src")).toEqual(["'self'"]);
+  expect(directives.get("default-src")).toEqual(["'self'"]);
+  expect(directives.get("script-src")).toEqual(["'self'"]);
+  expect(directives.get("object-src")).toEqual(["'none'"]);
+  expect(directives.get("frame-ancestors")).toEqual(["'none'"]);
+  for (const [name, sources] of directives) {
+    expect({ name, blob: sources.includes("blob:") }).toEqual({ name, blob: false });
+    if (name !== "img-src") expect({ name, data: sources.includes("data:") }).toEqual({ name, data: false });
+  }
 });
 
 test("byte counts and the secure-context note", () => {

@@ -1,25 +1,32 @@
 import { expect, test } from "bun:test";
-import { manim, paper, type Palette } from "./palette.ts";
+import { asPalette, manim, palettes, paper } from "./palette.ts";
+import { chalkTheme, paperTheme, stageTheme, theme, type Theme } from "./theme.ts";
 
-const luminance = (hex: string): number => {
-  const n = Number.parseInt(hex.slice(1), 16);
-  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
-    const s = v / 255;
-    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * (ch[0] ?? 0) + 0.7152 * (ch[1] ?? 0) + 0.0722 * (ch[2] ?? 0);
-};
-const contrast = (a: string, b: string): number => {
-  const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m) as [number, number];
-  return (x + 0.05) / (y + 0.05);
-};
+test("the old palette names are the new themes, so old callers still build and draw", () => {
+  // A palette is the theme object itself, seen through the wider old type.
+  expect<Theme>(manim).toBe(stageTheme);
+  expect<Theme>(paper).toBe(paperTheme);
+  expect<Record<string, Theme>>(palettes).toEqual({ manim: stageTheme, paper: paperTheme });
+});
 
-test("every colour of each palette can carry text on its background (4.5:1)", () => {
-  const colourKeys = ["ink", "muted", "accent", "blue", "teal", "green", "yellow", "gold", "red", "purple"] as const;
-  for (const pal of [manim, paper] as Palette[]) {
-    for (const k of colourKeys) {
-      const ratio = contrast(pal[k], pal.background);
-      expect([pal.name, k, ratio >= 4.5 ? "ok" : ratio.toFixed(2)]).toEqual([pal.name, k, "ok"]);
-    }
-  }
+test("the old colour fields read the theme's hues, and stay out of copies and JSON", () => {
+  expect([manim.blue, manim.teal, manim.green, manim.yellow, manim.gold, manim.red, manim.purple]).toEqual([
+    stageTheme.hues.blue,
+    stageTheme.hues.teal,
+    stageTheme.hues.green,
+    stageTheme.hues.amber,
+    stageTheme.hues.amber,
+    stageTheme.hues.rose,
+    stageTheme.hues.violet,
+  ]);
+  expect(paper.cycle).toEqual(["blue", "teal", "amber", "violet", "rose", "green"].map((h) => paperTheme.hues[h as keyof typeof paperTheme.hues]));
+  expect(Object.keys(paper)).not.toContain("cycle");
+  expect(JSON.parse(JSON.stringify(paper))).not.toHaveProperty("blue");
+  expect({ ...manim }).not.toHaveProperty("red");
+  // A theme made from a palette is a plain theme again; asPalette gives it the fields back.
+  const warm = asPalette(theme(paper, { hues: { rose: "#a01010" } }));
+  expect(warm.red).toBe("#a01010");
+  const frozen = asPalette(Object.freeze({ ...chalkTheme }));
+  expect(frozen.purple).toBe(chalkTheme.hues.violet);
+  expect(asPalette(manim)).toBe(manim);
 });

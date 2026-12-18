@@ -4,6 +4,10 @@ import { StrokeFormatError } from "./stroke.ts";
 import { createRandom } from "./slump.ts";
 import { type Sample, type Stroke } from "./stroke.ts";
 import { line, stroke } from "./test-fixtures.ts";
+import { MAX_WRITTEN_SAMPLES, restoreOriginal } from "./stroke.ts";
+
+/** A version 1 stroke written by the version 1 encoder before version 2 existed: a pencil "a". */
+const V1_FILE = (await Bun.file(`${import.meta.dir}/fixtures/stroke-v1.json`).text()).trim();
 
 describe("stroke JSON form", () => {
   test("round-trips a stroke with every channel, rounded", () => {
@@ -30,7 +34,8 @@ describe("stroke JSON form", () => {
   const good = strokeToJson(stroke(line(2)));
   const cases: { name: string; input: unknown; path: string }[] = [
     { name: "not an object", input: [1], path: "(root)" },
-    { name: "wrong version", input: { ...good, v: 2 }, path: "v" },
+    { name: "an unknown version", input: { ...good, v: 3 }, path: "v" },
+    { name: "a version 2 field in version 1", input: { ...good, twist: [0, 0] }, path: "twist" },
     { name: "unknown field", input: { ...good, extra: 1 }, path: "extra" },
     { name: "unknown tool", input: { ...good, tool: "crayon" }, path: "tool" },
     { name: "unknown device", input: { ...good, device: "glove" }, path: "device" },
@@ -125,6 +130,111 @@ describe("stroke JSON form", () => {
       expect(back.samples.length).toBe(s.samples.length);
       // A second pass changes nothing: the rounded form is a fixed point.
       expect(encodeStroke(back)).toBe(encodeStroke(s));
+    }
+  });
+
+  test("reads a version 1 stroke as it was written before version 2", () => {
+    const v1 = '{"v":1,"id":"old","tool":"pencil","color":"#000","baseWidth":3,"seed":7,"device":"pencil","xy":[0,0,1,1],"t":[0,8],"p":[0.2,0.4],"angle":[1,2,1.1,2]}';
+    const s = decodeStroke(v1);
+    expect(s.samples[1]).toEqual({ x: 1, y: 1, t: 8, pressure: 0.4, altitude: 1.1, azimuth: 2 });
+    expect(encodeStroke(s)).toBe(v1);
+  });
+
+  test("writes version 2 with a twist channel, and reads it back", () => {
+    const s = stroke([
+      { x: 0, y: 0, t: 0, pressure: 0.5, twist: 359.96 },
+      { x: 1, y: 0, t: 8, pressure: 0.5, twist: 12.34 },
+    ]);
+    const json = strokeToJson(s);
+    expect(json.v).toBe(2);
+    expect(json).toMatchObject({ twist: [360, 12.3] });
+    const back = decodeStroke(encodeStroke(s));
+    expect(back.samples.map((x) => x.twist)).toEqual([360, 12.3]);
+    expect(encodeStroke(back)).toBe(encodeStroke(s));
+  });
+
+  test("a stroke with neither twist nor shape is still written as version 1", () => {
+    expect(strokeToJson(stroke(line(2))).v).toBe(1);
+  });
+
+  test("refuses twist on some samples only, and twist of the wrong length", () => {
+    const s = stroke([{ x: 0, y: 0, t: 0, pressure: 0.5, twist: 1 }, { x: 1, y: 0, t: 1, pressure: 0.5 }]);
+    expect(() => encodeStroke(s)).toThrow("twist must be given on every sample or on none");
+    const good2 = { ...strokeToJson(stroke(line(2))), v: 2 };
+    expect(() => strokeFromJson({ ...good2, twist: [1] })).toThrow(StrokeFormatError);
+    expect(() => strokeFromJson({ ...good2, twist: [1, 400] })).toThrow("samples[1].twist");
+  });
+
+  test("a version 2 stroke may carry a shape; a bad shape is refused by its path", () => {
+    const good2 = { ...strokeToJson(stroke(line(2))), v: 2 };
+    const shape = { kind: "line" as const, from: { x: 0, y: 0 }, to: { x: 1, y: 0 } };
+    expect(strokeFromJson({ ...good2, shape }).shape).toEqual(shape);
+    let caught: unknown;
+    try {
+      strokeFromJson({ ...good2, shape: { ...shape, to: { x: 0 } } });
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as StrokeFormatError).path).toBe("shape.to.y");
+  });
+
+  test("reads the stored version 1 file, and writes it back byte for byte", () => {
+    const s = decodeStroke(V1_FILE);
+    expect(s.meta).toEqual({ id: "w-a-1", tool: "pencil", color: "#1d1d1f", baseWidth: 2.5, seed: 3141592653, device: "pencil" });
+    expect(s.samples.length).toBe(64);
+    expect([typeof s.samples[0]!.tiltX, typeof s.samples[0]!.altitude]).toEqual(["number", "number"]);
+    expect(s.shape).toBeUndefined();
+    expect(encodeStroke(s)).toBe(V1_FILE);
+  });
+
+  describe("the written ink beside a clean stroke", () => {
+    const shape = { kind: "line" as const, from: { x: 0, y: 0 }, to: { x: 2, y: 0 } };
+    const writing = stroke([
+      { x: 0.004, y: 0.3, t: 0, pressure: 0.21, twist: 10 },
+      { x: 1.2, y: -0.4, t: 7.96, pressure: 0.4, twist: 12 },
+      { x: 2.01, y: 0.1, t: 16, pressure: 0.3, twist: 14 },
+    ], { id: "w1" });
+    const clean = { ...stroke(line(3), { id: "c1" }), shape, written: { id: "w1", samples: writing.samples } };
+
+    test("goes into version 2 with its own channels, and restoreOriginal of the decoded stroke is what was written", () => {
+      const json = strokeToJson(clean);
+      expect(json.v).toBe(2);
+      expect(json).toMatchObject({ id: "c1", written: { id: "w1", xy: [0, 0.3, 1.2, -0.4, 2.01, 0.1], t: [0, 8, 16], twist: [10, 12, 14] } });
+      const back = decodeStroke(encodeStroke(clean));
+      expect(encodeStroke(restoreOriginal(back))).toBe(encodeStroke(writing));
+      expect(restoreOriginal(back)).toEqual(decodeStroke(encodeStroke(writing)));
+    });
+
+    test("a stroke that was never cleaned is its own original", () => {
+      expect(restoreOriginal(writing)).toBe(writing);
+    });
+
+    const good2 = JSON.parse(encodeStroke(clean)) as Record<string, unknown>;
+    const w = good2.written as Record<string, unknown>;
+    const bad: { name: string; input: unknown; path: string }[] = [
+      { name: "written ink in version 1", input: { ...strokeToJson(stroke(line(2))), written: w }, path: "written" },
+      { name: "written ink with no shape", input: { ...good2, shape: undefined }, path: "written" },
+      { name: "written ink under the clean stroke's own id", input: { ...good2, written: { ...w, id: "c1" } }, path: "written.id" },
+      { name: "written ink that is not an object", input: { ...good2, written: [1] }, path: "written" },
+      { name: "an unknown field in the written ink", input: { ...good2, written: { ...w, shape } }, path: "written.shape" },
+      { name: "written ink of the wrong length", input: { ...good2, written: { ...w, p: [0.5] } }, path: "written.p" },
+      {
+        name: "written ink over the cap",
+        input: { ...good2, written: { id: "w1", xy: new Array(2 * (MAX_WRITTEN_SAMPLES + 1)).fill(0), t: new Array(MAX_WRITTEN_SAMPLES + 1).fill(0), p: new Array(MAX_WRITTEN_SAMPLES + 1).fill(0.5) } },
+        path: "written.t",
+      },
+    ];
+    for (const c of bad) {
+      test(`refuses ${c.name}`, () => {
+        let caught: unknown;
+        try {
+          strokeFromJson(JSON.parse(JSON.stringify(c.input)));
+        } catch (error) {
+          caught = error;
+        }
+        expect(caught).toBeInstanceOf(StrokeFormatError);
+        expect((caught as StrokeFormatError).path).toBe(c.path);
+      });
     }
   });
 });

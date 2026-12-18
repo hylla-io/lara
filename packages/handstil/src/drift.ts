@@ -2,9 +2,11 @@
  * Variation correlated in time. A hand does not choose each letter's slant, size and height on
  * the baseline afresh: they drift slowly along a line, and a word, planned and written as one
  * unit (G. P. van Galen, "Handwriting: Issues for a psychomotor theory", Human Movement Science
- * 10(2-3), 165-191, 1991), shares a small offset of its own. The drift is smooth gradient noise
- * (K. Perlin, "An image synthesizer", SIGGRAPH 1985) read at a low frequency along the line's
- * position, so neighbouring letters vary together and far ones independently.
+ * 10(2-3), 165-191, 1991, doi:10.1016/0167-9457(91)90003-G), shares a small offset of its own.
+ * The drift is smooth gradient noise (K. Perlin, "An image synthesizer", SIGGRAPH '85, Computer
+ * Graphics 19(3), 287-296, 1985, doi:10.1145/325165.325247) read at a low frequency along the
+ * line's position, so neighbouring letters vary together and far ones independently. Both
+ * references checked against the publishers' records.
  */
 import { createNoise, createRandom, hashSeed, type Noise } from "./linje.ts";
 

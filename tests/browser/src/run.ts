@@ -11,7 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, type BrowserContextOptions, webkit } from "playwright";
 import { noErrors, Suite, watchPage } from "./harness.ts";
+import { handSteps } from "./hand.ts";
 import { checkKeyboard } from "./keyboard.ts";
+import { mapSteps } from "./map.ts";
 import { draw, notebookSteps } from "./notebook.ts";
 import { pajSteps } from "./paj.ts";
 import { startServer } from "./server.ts";
@@ -56,6 +58,20 @@ async function main(): Promise<number> {
         await page.screenshot({ path: join(shots, "ipad-light-paj.png") });
         await checkKeyboard(page, "demo");
         noErrors(watch, "keyboard");
+      });
+      await handSteps(suite, page, server.base, watch);
+      await suite.step("hand: screenshot", async () => {
+        await page.screenshot({ path: join(shots, "ipad-light-hand.png"), fullPage: true });
+      });
+      // The map's first step needs the fresh server's empty graph: nothing before here puts one.
+      await mapSteps(suite, page, server.base, watch);
+      await suite.step("map: screenshot", async () => {
+        await page.goto(server.base + "/map.html");
+        // The page remembers the person's last choice of map or list, and the list step chose List.
+        await page.locator("#map-region:not([hidden]), #map-list:not([hidden])").first().waitFor();
+        if ((await page.getAttribute("#show-map", "aria-pressed")) !== "true") await page.click("#show-map");
+        await page.locator("#map-canvas button.node").first().waitFor();
+        await page.screenshot({ path: join(shots, "ipad-light-map.png"), fullPage: true });
       });
       await ctx.close();
     }

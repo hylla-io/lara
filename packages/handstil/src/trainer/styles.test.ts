@@ -30,3 +30,8 @@ test("text colours keep 4.5:1 and the accent 3:1 against the paper in both schem
   values("muted").forEach((c, i) => expect(contrast(c, paper[i]!)).toBeGreaterThanOrEqual(4.5));
   values("accent").forEach((c, i) => expect(contrast(c, paper[i]!)).toBeGreaterThanOrEqual(3));
 });
+
+test("the ideal and the samples differ in line width, not in colour alone", () => {
+  const width = (cls: string): number => Number(new RegExp(`\\.${cls} \\{[^}]*stroke-width: ([0-9.]+)`).exec(TRAINER_STYLES)![1]);
+  expect(width("hs-ideal")).toBeGreaterThanOrEqual(2 * width("hs-ghost"));
+});

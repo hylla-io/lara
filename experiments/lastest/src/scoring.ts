@@ -18,8 +18,10 @@
  *   the truth line is long); with none, it was not read, at a distance of its whole length.
  * - Page scores (cer, doubts) are blicka's score, with each matched truth line spelt as the
  *   reading spelt it, so typing differences that the normal forms ignore do not move marks.
- *   Doubt columns: errors within one character of a mark; marks on or beside an error; marks
- *   whose alternatives are a look-alike other reading.
+ *   Doubt columns, judged with the truth: precision (of the marked characters, those wrong, or
+ *   whose mark offered the truth), recall (wrong characters under a mark; with one character of
+ *   slack as a second number), coverage (marked characters over all read) and F1 of precision
+ *   and strict recall, so a reader that marks everything shows low precision and high coverage.
  * - A failed reading scores as an empty page. A lost one (possibly paid, result lost) shows in
  *   the per-item table but is left out of every summary: nothing is known of what it read.
  * - Only the newest result of each key counts, so a lost reading read again replaces it.
@@ -202,12 +204,16 @@ export interface ContestantSummary {
   readonly mathRight: number | undefined;
   /** Labels right over all truth labels; undefined when the truth has none. */
   readonly labelsRight: number | undefined;
-  /** Of the wrongly read characters, the share within one character of a doubt mark, pooled. */
-  readonly doubtsCaught: number | undefined;
-  /** Of the doubt marks, the share on or beside an error, pooled. */
-  readonly doubtsNearError: number | undefined;
-  /** Of the doubt marks, the share whose alternatives are a look-alike other reading, pooled. */
-  readonly doubtsLookAlike: number | undefined;
+  /** Of the marked characters, the share wrong or whose mark offered the truth, pooled. */
+  readonly doubtPrecision: number | undefined;
+  /** Of the wrongly read characters, the share under a doubt mark, pooled. */
+  readonly doubtRecall: number | undefined;
+  /** As doubtRecall, counting a wrong character within one character of a mark too. */
+  readonly doubtRecallWithSlack: number | undefined;
+  /** Of all characters read, the share under a doubt mark, pooled. */
+  readonly doubtCoverage: number | undefined;
+  /** F1 of doubtPrecision and doubtRecall. */
+  readonly doubtF1: number | undefined;
   readonly costPerPageUsd: number;
   readonly secondsPerPage: number;
 }
@@ -235,9 +241,11 @@ export function summariseScores(scores: readonly ItemScore[]): ContestantSummary
       cer: set.cer,
       mathRight: mathLines === 0 ? undefined : sum((s) => s.mathRight) / mathLines,
       labelsRight: labels === 0 ? undefined : sum((s) => s.labelsRight) / labels,
-      doubtsCaught: set.errorRecall,
-      doubtsNearError: set.markNearError,
-      doubtsLookAlike: set.markLookAlike,
+      doubtPrecision: set.precision,
+      doubtRecall: set.recall,
+      doubtRecallWithSlack: set.recallWithSlack,
+      doubtCoverage: set.coverage,
+      doubtF1: set.f1,
       costPerPageUsd: sum((s) => s.costUsd) / group.length,
       secondsPerPage: sum((s) => s.ms) / group.length / 1000,
     };

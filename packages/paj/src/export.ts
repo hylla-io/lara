@@ -2,15 +2,16 @@
  * A scene as files: every frame as an SVG string for a video or a poster, and a storyboard of stills, one at the
  * end of each narration sentence. Both call the scene's own draw, so they match playback.
  */
-import type { Palette } from "./palette.ts";
-import { manim } from "./palette.ts";
-import { render, sceneDuration, sceneTimeline, type Scene, type Stage } from "./scene.ts";
+import { render, sceneDuration, sceneTimeline, sentencesOf, type Scene, type Stage } from "./scene.ts";
+import { stageTheme, type Theme } from "./theme.ts";
 import { svgDocument } from "./svg-string.ts";
 
 export interface ExportOptions {
   readonly width: number;
   readonly height: number;
-  readonly palette?: Palette;
+  readonly theme?: Theme;
+  /** @deprecated The old name of theme. */
+  readonly palette?: Theme;
   readonly reducedMotion?: boolean;
   /** Speech rate, which sets the scene's length. */
   readonly rate?: number;
@@ -33,13 +34,13 @@ export function frameTimes(duration: number, fps: number): number[] {
 
 const still = (scene: Scene, p: number, options: ExportOptions, description?: string): string => {
   const stage: Stage = { width: options.width, height: options.height };
-  const palette = options.palette ?? manim;
-  const shapes = render(scene, p, { stage, palette, reducedMotion: options.reducedMotion ?? false });
+  const theme = options.theme ?? options.palette ?? stageTheme;
+  const shapes = render(scene, p, { stage, theme, reducedMotion: options.reducedMotion ?? false });
   const text = description ?? scene.description;
   return svgDocument(shapes, {
     width: stage.width,
     height: stage.height,
-    background: palette.background,
+    background: theme.background,
     title: scene.title,
     ...(text === undefined ? {} : { description: text }),
   });
@@ -66,7 +67,7 @@ export const STORYBOARD_LEAD = 1e-6;
 
 /** One still at the end of each narration sentence; a scene without narration gives its final frame. */
 export function storyboard(scene: Scene, options: ExportOptions): StoryboardPanel[] {
-  const sentences = scene.narration ?? [];
+  const sentences = sentencesOf(scene.narration);
   if (sentences.length === 0) return [{ sentence: -1, text: "", p: 1, svg: still(scene, 1, options) }];
   const timeline = sceneTimeline(scene);
   return sentences.map((text, i) => {

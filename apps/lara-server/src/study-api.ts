@@ -4,7 +4,7 @@
  * (through study.ts). The server has checked Host, Origin and the content type before a write
  * reaches here. Errors are JSON { error, message }.
  */
-import { type Explanation, gradeAnswer, type Problem } from "karta";
+import { type Explanation, type Graph, gradeAnswer, type MergeRecord, type Problem } from "karta";
 import { isRecord } from "lara-delat";
 import type { MathDoor } from "./math.ts";
 import { isGradeName, type Study, StudyFullError, StudyStoreError } from "./study.ts";
@@ -60,6 +60,19 @@ export function publicProblem(p: Problem): PublicProblem {
     ...(p.span !== undefined ? { span: p.span } : {}),
     ...(p.redistributable !== undefined ? { redistributable: p.redistributable } : {}),
   };
+}
+
+/**
+ * karta's graph as the browser may see it: every problem, also those a merge record keeps, made
+ * public by publicProblem, the one place an answer, a hint or a solution is taken out.
+ */
+export type PublicGraph = Omit<Graph, "problems" | "merges"> & {
+  problems: PublicProblem[];
+  merges: (Omit<MergeRecord, "problems"> & { problems: PublicProblem[] })[];
+};
+
+export function publicGraph(g: Graph): PublicGraph {
+  return { ...g, problems: g.problems.map(publicProblem), merges: g.merges.map((m) => ({ ...m, problems: m.problems.map(publicProblem) })) };
 }
 
 /** karta's explanation with each problem made public. */
@@ -150,7 +163,7 @@ export function createStudyApi(study: Study, options: { math?: MathDoor | null }
 
   const get = (path: string) =>
     guarded(async () => {
-      if (path === API_GRAPH) return json(200, { graph: await study.graph(), mastered: await study.mastered() });
+      if (path === API_GRAPH) return json(200, { graph: publicGraph(await study.graph()), mastered: await study.mastered() });
       if (path === API_NEXT) return json(200, { frontier: await study.next() });
       if (path.startsWith(API_CONCEPT)) {
         const id = conceptId(path);
@@ -225,7 +238,7 @@ export function createStudyApi(study: Study, options: { math?: MathDoor | null }
       if (!isRecord(parsed.body) || !("graph" in parsed.body)) return problem(400, "bad-request", "send { graph }");
       const result = await study.replaceGraph(parsed.body.graph);
       if (!result.ok) return problem(422, "bad-graph", "the graph has " + result.faults.length + " fault(s)", { faults: result.faults });
-      return json(200, { graph: result.value, mastered: await study.mastered() });
+      return json(200, { graph: publicGraph(result.value), mastered: await study.mastered() });
     });
 
   return { get, post, put };

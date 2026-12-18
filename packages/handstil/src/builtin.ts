@@ -4,6 +4,7 @@
  * A trained hand from `fitGlyph` and `blendGlyph` replaces it glyph by glyph.
  */
 import { arc, compactGlyph } from "./compact.ts";
+export { SYMBOL_ALIASES } from "./aliases.ts";
 import { DEFAULT_METRICS, DEFAULT_SETTINGS, type Glyph, type Hand, HAND_FORMAT, HAND_FORMAT_VERSION } from "./form.ts";
 
 type Row = readonly [advance: number, data: string];
@@ -139,16 +140,6 @@ function build(rows: Record<string, Row>, opts: { joins?: boolean; stretchy?: bo
   }
   return out;
 }
-
-/** Unicode characters that name a symbol key, so "∫" and "integral" find the same glyph. */
-export const SYMBOL_ALIASES: Readonly<Record<string, string>> = {
-  "α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "θ": "theta", "λ": "lambda",
-  "μ": "mu", "π": "pi", "σ": "sigma", "φ": "phi", "ω": "omega", "Δ": "Delta",
-  "Σ": "sum", "∑": "sum", "∫": "integral", "√": "sqrt", "∞": "infinity", "±": "pm",
-  "∂": "partial", "−": "-", "·": ".", "⋅": ".", "∗": "*", "’": "'", "‘": "'", "“": '"', "”": '"',
-  minus: "-", plus: "+", equals: "=", times: "×", divide: "÷",
-  lparen: "(", rparen: ")", lbracket: "[", rbracket: "]", lbrace: "{", rbrace: "}", vert: "|",
-};
 
 /** The stand-in hand. Plain print forms, not joined; every key holds one variant. */
 export const BUILTIN_HAND: Hand = {

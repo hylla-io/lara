@@ -1,5 +1,5 @@
 /** Text to strokes: lay glyphs on a baseline, join, jitter, slant, time and press. */
-import { SYMBOL_ALIASES } from "./builtin.ts";
+import { SYMBOL_ALIASES } from "./aliases.ts";
 import { contextShift, pullStart } from "./context.ts";
 import { type DriftFields, driftAt, driftFields, mixDrift } from "./drift.ts";
 import {
@@ -44,6 +44,12 @@ export interface WriteOptions {
   readonly settings?: SettingsOverride;
   /** Prefix for stroke ids. Default "h". */
   readonly idPrefix?: string;
+  /**
+   * How tidy, 0..1. 1 (the default) writes the ideal with only the hand's chosen jitter; toward 0
+   * the measured spread of the person's samples comes back in: steps along the shape modes,
+   * baseline drift and uneven gaps, so a section can look as loose as the person really writes.
+   */
+  readonly clean?: number;
 }
 
 export interface CharBox {
@@ -102,6 +108,12 @@ export type Item =
 
 export interface ComposeOptions {
   readonly items: readonly Item[];
+  /** Where these items start in the whole text, so a part composes as it would inside the whole. */
+  readonly from?: ComposeState;
+  /** Em added to each line's x, by line number from the first line of the text; for alignment. */
+  readonly lineOffsets?: readonly number[];
+  /** 0..1, as WriteOptions.clean. */
+  readonly clean?: number;
   readonly hand: Hand;
   readonly settings: HandSettings;
   readonly seed: number;
@@ -111,6 +123,33 @@ export interface ComposeOptions {
   readonly tool?: string | ToolProfile;
   readonly idPrefix: string;
 }
+
+/** The running state between items, so composing part of a text continues as the whole would. */
+export interface ComposeState {
+  /** Index in the whole text of the first item. */
+  readonly index: number;
+  readonly line: number;
+  readonly word: number;
+  /** Strokes already written. */
+  readonly runs: number;
+  /** Em of stroke already written. */
+  readonly along: number;
+}
+
+export const START: ComposeState = { index: 0, line: 0, word: 0, runs: 0, along: 0 };
+
+/** compose's result, with which item drew each sample (-1 for a joining line) and the state after. */
+export interface Composed extends Written {
+  readonly owners: readonly (readonly number[])[];
+  readonly end: ComposeState;
+}
+
+/**
+ * How far toward his real spread clean 0 goes, per kind. Shape: steps along the modes, in
+ * standard deviations, about where his own samples sat. Loose: a glyph with no measured spread
+ * gets its point jitter multiplied up by this much. The rest are em.
+ */
+const MESS = { shape: 1.5, loose: 2, gaps: 0.06, wander: 0.03, baseline: 0.02 } as const;
 
 interface Run {
   points: PenPoint[];
@@ -151,25 +190,27 @@ function letterOf(options: {
   settings: HandSettings;
   fields: NoiseFields;
   drift: DriftFields;
+  mess: number;
 }): { letter: Letter; paths: readonly GlyphPath[] } {
-  const { glyph, index, penX, line, word, settings, fields } = options;
+  const { glyph, index, penX, line, word, settings, fields, mess } = options;
   const js = settings.jitterScale;
   const jit = settings.jitter;
   const nat = settings.natural;
   const own = { size: smoothAt(fields.size, index * 0.41), slant: smoothAt(fields.slant, index * 0.29), baseline: smoothAt(fields.baseline, index * 0.33) };
-  const driftAmount = on(nat.drift);
+  const driftAmount = on(nat.drift) + mess * (1 - on(nat.drift));
   const d = driftAmount > 0 ? driftAt(options.drift, { x: penX, line, word }) : undefined;
   const mix = (k: "size" | "slant" | "baseline"): number => (d ? mixDrift(own[k], d[k], driftAmount) : own[k]);
   const scale = 1 + js * jit.width * variationOf(glyph, "width") * smoothAt(fields.width, index * 0.37);
   const grow = 1 + js * jit.size * variationOf(glyph, "size") * mix("size");
   const lean = Math.tan((js * jit.slant * variationOf(glyph, "slant") * mix("slant") * Math.PI) / 180);
-  const lift = js * jit.baseline * variationOf(glyph, "baseline") * mix("baseline");
+  const lift = (js * jit.baseline * variationOf(glyph, "baseline") + mess * MESS.baseline) * mix("baseline");
   const place = (q: Xy): Xy => ({ x: penX + grow * (q.x * scale - q.y * lean), y: grow * q.y + lift });
   const shapeAmount = on(nat.shape);
   const modes = glyph.modes ?? [];
-  if (shapeAmount === 0 || modes.length === 0 || js === 0) return { letter: { place, scale: scale * grow, pointShare: 1, glyph }, paths: glyph.paths };
+  const shapeK = js * shapeAmount + mess * MESS.shape;
+  if (shapeK === 0 || modes.length === 0) return { letter: { place, scale: scale * grow, pointShare: 1, glyph }, paths: glyph.paths };
   const point = (variationOf(glyph, "starts") + variationOf(glyph, "ends") + variationOf(glyph, "curvature")) / 3;
-  const k = js * shapeAmount * point;
+  const k = shapeK * point;
   // Perlin noise stays within about half its range; doubling it gives steps of about one standard deviation.
   const coefficients = modes.map((_, m) => k * 2 * fields.shape.noise2(index * 0.43 + 0.5, m * 5 + 0.5));
   return {
@@ -178,26 +219,53 @@ function letterOf(options: {
   };
 }
 
-/** The layout and drawing core shared by `write` and the math glyph source. */
-export function compose(options: ComposeOptions): Written {
+/**
+ * Extra point jitter at full mess, per kind: none where shape modes carry the spread, the mean
+ * spread fit measured where there is one, else the hand's own jitter multiplied up.
+ */
+function looseness(glyph: Glyph | undefined, jit: JitterAmounts, kind: "starts" | "ends" | "curvature"): number {
+  if (!glyph || (glyph.modes?.length ?? 0) > 0) return 0;
+  let sum = 0;
+  let n = 0;
+  for (const path of glyph.paths) for (const q of path) if (q.s !== undefined) {
+    sum += q.s;
+    n += 1;
+  }
+  return n > 0 ? sum / n : MESS.loose * jit[kind];
+}
+
+/** The clean option as a mess amount 0..1; throws HandError outside 0..1. */
+export function messOf(clean: number | undefined): number {
+  if (clean === undefined) return 0;
+  if (!(typeof clean === "number" && clean >= 0 && clean <= 1)) throw new HandError({ path: "clean", problem: "must be a number from 0 to 1" });
+  return 1 - clean;
+}
+
+/** The layout and drawing core shared by `write`, the box and path layouts and the math glyph source. */
+export function compose(options: ComposeOptions): Composed {
   const { items, hand, settings, size, idPrefix } = options;
   const seed = options.seed >>> 0;
+  const mess = messOf(options.clean);
+  const from = options.from ?? START;
+  const offsets = options.lineOffsets ?? [];
   const fields = noiseFields(seed);
   const drift = driftFields(seed);
   const js = settings.jitterScale;
   const jit = settings.jitter;
   const nat = settings.natural;
+  const gapNoise = js * jit.gaps + mess * MESS.gaps;
   const resolved = resolveTool({ profile: findTool({ hand, ...(options.tool ? { tool: options.tool } : {}) }), size });
   const runs: Run[] = [];
   const placed: { item: Item; index: number; penX: number; advance: number; line: number; joined: boolean }[] = [];
   const letters = new Map<number, Letter>();
   let penX = 0;
-  let line = 0;
-  let word = 0;
+  let line = from.line;
+  let word = from.word;
   let prev: { glyph: Glyph; letter: Letter; exit: Xy } | undefined;
-  items.forEach((item, index) => {
+  items.forEach((item, at) => {
+    const index = from.index + at;
     if (item.kind !== "glyph") {
-      const gap = item.kind === "newline" ? 0 : settings.wordGap + js * jit.gaps * smoothAt(fields.gaps, index * 0.53);
+      const gap = item.kind === "newline" ? 0 : settings.wordGap + gapNoise * smoothAt(fields.gaps, index * 0.53);
       placed.push({ item, index, penX, advance: gap, line, joined: false });
       if (item.kind === "newline") {
         line += 1;
@@ -208,7 +276,7 @@ export function compose(options: ComposeOptions): Written {
       return;
     }
     const { glyph } = item;
-    let { letter, paths } = letterOf({ glyph, index, penX, line, word, settings, fields, drift });
+    let { letter, paths } = letterOf({ glyph, index, penX, line, word, settings, fields, drift, mess });
     let own = paths.map((path) => densify(path, index).map((q) => ({ ...q, ...letter.place(q) })));
     let joined = false;
     const last = runs[runs.length - 1];
@@ -227,7 +295,7 @@ export function compose(options: ComposeOptions): Written {
       const shift = contextShift({ exit: prev.exit, entry: own[0][0]!, amount: context });
       if (shift.gap !== 0) {
         penX += shift.gap;
-        ({ letter, paths } = letterOf({ glyph, index, penX, line, word, settings, fields, drift }));
+        ({ letter, paths } = letterOf({ glyph, index, penX, line, word, settings, fields, drift, mess }));
         own = paths.map((path) => densify(path, index).map((q) => ({ ...q, ...letter.place(q) })));
       }
       own[0] = pullStart(own[0]!, shift.pull);
@@ -239,13 +307,13 @@ export function compose(options: ComposeOptions): Written {
     const lastRun = runs[runs.length - 1]?.points;
     const exit = lastRun?.[lastRun.length - 1] ?? letter.place({ x: glyph.advance, y: 0 });
     prev = { glyph, letter, exit: { x: exit.x, y: exit.y } };
-    penX += advance + settings.letterGap + js * jit.gaps * smoothAt(fields.gaps, index * 0.53);
+    penX += advance + settings.letterGap + gapNoise * smoothAt(fields.gaps, index * 0.53);
   });
 
   const tanSlant = Math.tan((settings.slant * Math.PI) / 180);
   const toOut = (q: PenPoint, ln: number): Xy => {
-    const wander = js * settings.baselineWander * smoothAt(fields.wander, q.x * 0.35 + ln * 7.1);
-    const ex = q.x - q.y * tanSlant;
+    const wander = (js * settings.baselineWander + mess * MESS.wander) * smoothAt(fields.wander, q.x * 0.35 + ln * 7.1);
+    const ex = q.x - q.y * tanSlant + (offsets[ln] ?? 0);
     const ey = ln * settings.lineHeight + q.y + wander;
     return { x: options.x + ex * size, y: options.y + ey * size };
   };
@@ -254,15 +322,17 @@ export function compose(options: ComposeOptions): Written {
   const strokes: Stroke[] = [];
   const timeline: { start: number; end: number }[] = [];
   const ink = new Map<number, { minX: number; minY: number; maxX: number; maxY: number }>();
+  const owners: number[][] = [];
   let clock = 0;
-  let along = 0;
-  runs.forEach((run, k) => {
+  let along = from.along;
+  runs.forEach((run, local) => {
+    const k = from.runs + local;
     const l0 = letters.get(run.points[0]!.g);
     const l1 = letters.get(run.points[run.points.length - 1]!.g);
     const amounts = {
-      starts: js * jit.starts * variationOf(l0?.glyph, "starts") * (l0?.pointShare ?? 1),
-      ends: js * jit.ends * variationOf(l1?.glyph, "ends") * (l1?.pointShare ?? 1),
-      curvature: js * jit.curvature * variationOf(l0?.glyph, "curvature") * (l0?.pointShare ?? 1),
+      starts: js * jit.starts * variationOf(l0?.glyph, "starts") * (l0?.pointShare ?? 1) + mess * looseness(l0?.glyph, jit, "starts"),
+      ends: js * jit.ends * variationOf(l1?.glyph, "ends") * (l1?.pointShare ?? 1) + mess * looseness(l1?.glyph, jit, "ends"),
+      curvature: js * jit.curvature * variationOf(l0?.glyph, "curvature") * (l0?.pointShare ?? 1) + mess * looseness(l0?.glyph, jit, "curvature"),
     };
     const moved = jitterRun({ run: run.points, amounts, fields, index: k, along });
     const lengths = arcLengths(moved);
@@ -309,6 +379,7 @@ export function compose(options: ComposeOptions): Written {
       },
       samples,
     });
+    owners.push(moved.map((q) => q.g));
     timeline.push({ start: clock, end: clock + t });
     clock += t + settings.liftMs;
   });
@@ -320,7 +391,7 @@ export function compose(options: ComposeOptions): Written {
       index: p.index,
       char: p.item.char,
       key: p.item.kind === "glyph" ? p.item.key : undefined,
-      x: options.x + p.penX * size,
+      x: options.x + (p.penX + (offsets[p.line] ?? 0)) * size,
       y: baseline - ascent * size,
       width: p.advance * size,
       height: (ascent + descent) * size,
@@ -331,27 +402,43 @@ export function compose(options: ComposeOptions): Written {
   });
   const missing = items.filter((it) => it.kind === "missing").map((it) => it.char);
   const duration = timeline.length === 0 ? 0 : timeline[timeline.length - 1]!.end;
-  return { strokes, timeline, duration, boxes, missing, widthProfile: resolved.profile };
+  const end: ComposeState = { index: from.index + items.length, line, word, runs: from.runs + runs.length, along };
+  return { strokes, timeline, duration, boxes, missing, widthProfile: resolved.profile, owners, end };
 }
 
-/** Writes text in a hand. Deterministic for the seed; spaces, tabs and line breaks lay out as gaps. */
-export function write(text: string, hand: Hand, options: WriteOptions): Written {
-  if (!Number.isInteger(options.seed) || options.seed < 0 || options.seed > 0xffffffff) {
-    throw new HandError({ path: "seed", problem: "must be an unsigned 32-bit integer" });
-  }
-  const chars = Array.from(text);
-  if (chars.length > MAX_TEXT) throw new HandError({ path: "text", problem: `longer than ${MAX_TEXT} characters` });
-  const settings = mergeSettings(hand.settings, options.settings);
-  const items: Item[] = chars.map((char, i) => {
+/** The items for a text: a glyph variant per character, picked by the seed, or a gap. */
+export function itemsFor(chars: readonly string[], hand: Hand, seed: number): Item[] {
+  return chars.map((char, i) => {
     if (char === "\n") return { kind: "newline", char };
     if (char === " " || char === "\t") return { kind: "space", char };
     const found = glyphsFor(hand, char);
     if (!found) return { kind: "missing", char };
-    const pick = createRandom(hashSeed(options.seed, "variant", i)).int(found.variants.length);
+    const pick = createRandom(hashSeed(seed, "variant", i)).int(found.variants.length);
     return { kind: "glyph", char, key: found.key, glyph: found.variants[pick]! };
   });
-  return compose({
-    items,
+}
+
+/** Throws HandError unless the seed is an unsigned 32-bit integer. */
+export function checkSeed(seed: number): void {
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
+    throw new HandError({ path: "seed", problem: "must be an unsigned 32-bit integer" });
+  }
+}
+
+/** The text as code points; throws HandError past MAX_TEXT. */
+export function charsOf(text: string): string[] {
+  const chars = Array.from(text);
+  if (chars.length > MAX_TEXT) throw new HandError({ path: "text", problem: `longer than ${MAX_TEXT} characters` });
+  return chars;
+}
+
+/** Writes text in a hand. Deterministic for the seed; spaces, tabs and line breaks lay out as gaps. */
+export function write(text: string, hand: Hand, options: WriteOptions): Written {
+  checkSeed(options.seed);
+  const chars = charsOf(text);
+  const settings = mergeSettings(hand.settings, options.settings);
+  const { owners: _owners, end: _end, ...written } = compose({
+    items: itemsFor(chars, hand, options.seed),
     hand,
     settings,
     seed: options.seed,
@@ -359,8 +446,10 @@ export function write(text: string, hand: Hand, options: WriteOptions): Written 
     y: options.y ?? 0,
     size: options.size ?? settings.size,
     ...(options.tool !== undefined ? { tool: options.tool } : {}),
+    ...(options.clean !== undefined ? { clean: options.clean } : {}),
     idPrefix: options.idPrefix ?? "h",
   });
+  return written;
 }
 
 /** The strokes as they stand at `ms` into the replay: whole, cut part-way, or not yet begun. */

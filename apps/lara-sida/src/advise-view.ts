@@ -1,7 +1,8 @@
 /**
  * "Ask the agent": the person says what to change; POST /api/hand/advise proposes adjustments.
- * Each is listed in plain words with a before and after preview drawn by handstil, and is
- * applied only when the person accepts it. The last accepted change can be undone once.
+ * Each is listed in plain words with the agent's reason and a before and after preview drawn by
+ * handstil, and is applied only when the person accepts it. The request carries the hand the page
+ * holds, so the agent judges the letters as they are now, not a copy still waiting to be saved. The last accepted change can be undone once.
  */
 import type { Adjustment, Hand } from "handstil";
 import { accepted, type AdviceState, adviceState, previewPair, refusedOnApply, rejected, undone } from "./advice.ts";
@@ -34,8 +35,8 @@ export function initAdvise(target: AdviseTarget): void {
     const pair = previewPair(target.hand(), a, PREVIEW_SEED);
     if ("problem" in pair) return el("p", { class: "note", text: "No preview: " + pair.problem });
     return el("div", { class: "advise-preview" }, [
-      el("figure", {}, [strokesSvg({ strokes: pair.before.strokes, profile: pair.before.widthProfile, label: "Before", className: "hand" }), el("figcaption", { text: "Before" })]),
-      el("figure", {}, [strokesSvg({ strokes: pair.after.strokes, profile: pair.after.widthProfile, label: "After", className: "hand" }), el("figcaption", { text: "After" })]),
+      el("figure", {}, [strokesSvg({ strokes: pair.before.strokes, profile: pair.before.widthProfile, label: pair.names.before, className: "hand" }), el("figcaption", { text: "Before" })]),
+      el("figure", {}, [strokesSvg({ strokes: pair.after.strokes, profile: pair.after.widthProfile, label: pair.names.after, className: "hand" }), el("figcaption", { text: "After" })]),
     ]);
   }
 
@@ -50,6 +51,7 @@ export function initAdvise(target: AdviseTarget): void {
     const s = state;
     list.replaceChildren(...s.items.map((it, i) => {
       const parts: (Node | string)[] = [el("p", { class: "advise-words", text: it.words })];
+      if (it.why !== "") parts.push(el("p", { class: "note advise-why", text: "Why: " + it.why }));
       if (it.status === "proposed") {
         parts.push(preview(it.adjustment));
         const yes = el("button", { text: "Accept", attrs: { type: "button", "data-focus": "a" + i + ":yes" } });
@@ -92,7 +94,7 @@ export function initAdvise(target: AdviseTarget): void {
     busy = true;
     ask.setAttribute("aria-disabled", "true");
     status.textContent = "Asking the agent…";
-    const answer = await postJson(API_HAND_ADVISE, adviseBody(say.value));
+    const answer = await postJson(API_HAND_ADVISE, adviseBody(say.value, target.hand()));
     busy = false;
     ask.setAttribute("aria-disabled", "false");
     const advice = ok(answer) ? parseAdvice(answer.body) : undefined;
@@ -100,7 +102,7 @@ export function initAdvise(target: AdviseTarget): void {
       status.textContent = ok(answer) ? "The agent's answer could not be read." : handFailure(answer.status, answer.body, "advise");
       return;
     }
-    state = adviceState({ adjustments: advice.adjustments, explain: advice.explain, hand: target.hand() });
+    state = adviceState({ proposals: advice.proposals, explain: advice.explain, hand: target.hand() });
     const n = state.items.length;
     status.textContent = n === 0 ? "The agent proposed no changes." : "The agent proposed " + n + (n === 1 ? " change" : " changes") + ". Each is listed below with a before and after.";
     render();

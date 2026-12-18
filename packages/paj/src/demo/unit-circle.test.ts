@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createSvgDomRenderer } from "../svg-dom.ts";
 import { paper } from "../palette.ts";
-import { render, renderStill, sceneDuration } from "../scene.ts";
+import { render, renderStill, sceneDuration, sentencesOf } from "../scene.ts";
 import { FakeDocument } from "../testing/fake-dom.ts";
 import { unitCircleScene } from "./unit-circle.ts";
 
@@ -29,5 +29,5 @@ test("every frame renders on both renderers without error, with finite numbers",
 
 test("the demo's length follows its narration", () => {
   expect(sceneDuration(unitCircleScene)).toBeGreaterThan(15);
-  expect(unitCircleScene.narration?.length).toBe(5);
+  expect(sentencesOf(unitCircleScene.narration).length).toBe(5);
 });

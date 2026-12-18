@@ -1,0 +1,45 @@
+{
+  "format": "handstil.hand",
+  "version": 1,
+  "name": "Old notebook hand",
+  "metrics": { "xHeight": 0.48, "capHeight": 0.7, "ascent": 0.82, "descent": 0.3 },
+  "settings": {
+    "slant": 8,
+    "size": 40,
+    "letterGap": 0.05,
+    "wordGap": 0.3,
+    "lineHeight": 1.6,
+    "baselineWander": 0.015,
+    "joined": false,
+    "speed": 5,
+    "liftMs": 120,
+    "jitter": { "starts": 0.02, "ends": 0.01, "curvature": 0.01, "width": 0.05, "gaps": 0.02, "pressure": 0.1 },
+    "jitterScale": 1,
+    "tool": "pencil"
+  },
+  "glyphs": {
+    "l": [
+      {
+        "paths": [[{ "x": 0.12, "y": -0.8 }, { "x": 0.1, "y": -0.4 }, { "x": 0.08, "y": 0, "p": 0.6 }]],
+        "advance": 0.24,
+        "jitter": { "starts": 0.04, "ends": 0.005, "curvature": 0 }
+      }
+    ],
+    "o": [
+      {
+        "paths": [[
+          { "x": 0.3, "y": -0.48 }, { "x": 0.08, "y": -0.36 }, { "x": 0.06, "y": -0.1 },
+          { "x": 0.24, "y": 0 }, { "x": 0.42, "y": -0.14 }, { "x": 0.42, "y": -0.38 }, { "x": 0.3, "y": -0.48 }
+        ]],
+        "advance": 0.5
+      }
+    ],
+    "i": [
+      { "paths": [[{ "x": 0.1, "y": -0.46 }, { "x": 0.08, "y": 0 }], [{ "x": 0.12, "y": -0.66 }]], "advance": 0.2 },
+      { "paths": [[{ "x": 0.11, "y": -0.47 }, { "x": 0.08, "y": 0, "c": true }], [{ "x": 0.13, "y": -0.68 }]], "advance": 0.21 }
+    ]
+  },
+  "tools": {
+    "pencil": { "kind": "pencil", "width": 0.04, "handAngle": 50, "azimuth": 220, "pressure": 0.55, "inkLevel": 1, "leadSharpness": 0.6, "color": "#333333" }
+  }
+}

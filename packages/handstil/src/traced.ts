@@ -30,7 +30,8 @@ export interface TracedSample {
   /** Position of the letter in the input. */
   readonly index: number;
   readonly char: string;
-  readonly sample: { readonly strokes: readonly Stroke[]; readonly baseline: number; readonly xHeight: number };
+  /** `source` marks it as traced off a photo, as the trainer's samples record. */
+  readonly sample: { readonly strokes: readonly Stroke[]; readonly baseline: number; readonly xHeight: number; readonly source: "photo" };
 }
 
 export interface TracedResult {
@@ -223,7 +224,7 @@ export function fromTraced(letters: unknown, options: TracedOptions): TracedResu
       meta: { id: `traced-${r.index}-${i}`, tool: "pen", color: "#1b1a18", baseWidth: 3, seed: hashSeed("traced", r.index, i), device: "pencil" },
       samples: timed(run.map((q) => ({ x: guide.em * 0.3 + (q.x - r.left) * k, y: guide.baseline + (q.y - baseline) * k })), guide.em),
     }));
-    samples.push({ index: r.index, char: r.letter.char, sample: { strokes, baseline: guide.baseline, xHeight: guideX } });
+    samples.push({ index: r.index, char: r.letter.char, sample: { strokes, baseline: guide.baseline, xHeight: guideX, source: "photo" } });
   }
   problems.sort((a, b) => a.index - b.index);
   return { samples, problems };

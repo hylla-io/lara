@@ -31,3 +31,15 @@ test("the trainer is its own subpath, holding the view", () => {
   expect([...files].some((f) => f.endsWith("dom.ts"))).toBe(true);
   expect(outside.has("linje/pen")).toBe(true);
 });
+
+test("the library imports only linje: the main and trainer entries reach no other package, and the main entry no applet or script code", () => {
+  const main = reach(join(src, "index.ts"));
+  const trainer = reach(join(src, "trainer", "index.ts"));
+  const script = reach(join(src, "script", "index.ts"));
+  expect([...main.files].filter((f) => f.includes("/trainer/") || f.includes("/script/"))).toEqual([]);
+  for (const { outside } of [main, trainer, script]) {
+    for (const spec of outside) expect(spec === "linje" || spec.startsWith("linje/")).toBe(true);
+  }
+  expect([...script.files].filter((f) => f.includes("/trainer/"))).toEqual([]);
+  expect(pkg.exports["./script"]).toBe("./src/script/index.ts");
+});

@@ -73,7 +73,8 @@ test("bad input is refused before anything is written", async () => {
   const cases: Array<[string, () => Promise<unknown>]> = [
     ["bad page", () => store.add("../x", encodeStroke(stroke("a")))],
     ["not json", () => store.add("p1", "{")],
-    ["wrong version", () => store.add("p1", JSON.stringify({ ...JSON.parse(encodeStroke(stroke("a"))), v: 2 }))],
+    // linje reads stroke formats 1 and 2; 3 is a version neither has.
+    ["unknown version", () => store.add("p1", JSON.stringify({ ...JSON.parse(encodeStroke(stroke("a"))), v: 3 }))],
     ["unknown key", () => store.add("p1", JSON.stringify({ ...JSON.parse(encodeStroke(stroke("a"))), extra: 1 }))],
     ["bad ids", () => store.hide("p1", '{"ids":[1]}')],
     ["bad page on list", () => store.list("P")],
@@ -88,6 +89,20 @@ test("bad input is refused before anything is written", async () => {
     expect({ name, refused: err instanceof StoreInputError }).toEqual({ name, refused: true });
   }
   expect(files.data.size).toBe(0);
+});
+
+test("stroke formats 1 and 2 are both stored and listed, from the page and by sync", async () => {
+  const { log, store } = await setup();
+  const twisted: Stroke = { ...stroke("t"), samples: stroke("t").samples.map((s) => ({ ...s, twist: 10 })) };
+  const v2 = encodeStroke(twisted);
+  expect(JSON.parse(v2).v).toBe(2);
+  expect(JSON.parse(encodeStroke(stroke("a"))).v).toBe(1);
+  expect(await store.add("p1", encodeStroke(stroke("a")))).toEqual({ stored: true, id: "a" });
+  expect(await store.add("p1", v2)).toEqual({ stored: true, id: "t" });
+  const synced = JSON.parse(encodeStroke({ ...twisted, meta: { ...twisted.meta, id: "s" } })) as never;
+  await log.append([{ id: "11111111-0000-4000-8000-000000000003", device: "ipad", seq: 1, time: 5, kind: "stroke.add", payload: { v: 1, page: "p1", stroke: synced } }]);
+  const got = await store.list("p1");
+  expect({ ids: got.strokes.map((s) => s.id), versions: got.strokes.map((s) => s.v), skipped: got.skipped }).toEqual({ ids: ["a", "t", "s"], versions: [1, 2, 2], skipped: 0 });
 });
 
 test("an entry linje cannot read is skipped, not fatal", async () => {

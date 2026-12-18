@@ -3,7 +3,7 @@ import { graphReference, referenceTasks, sceneReference, tableReference } from '
 import { cloneView, type TableView } from '../tree.ts';
 import { compileRequest } from './compile.ts';
 import { digest, singleEscaped } from './digest.ts';
-import { hostAllowed, hostHeaderOk, parseServeArgs } from './host.ts';
+import { allowHostValid, hostAllowed, hostHeaderOk, originOk, parseServeArgs } from './host.ts';
 import { escapeHtml, h, textOf, toHtml, visible, type El, type Node } from './html.ts';
 import { buildPage } from './page.ts';
 import { layers, readableTex, renderGraph, renderScene, renderTable } from './views.ts';
@@ -158,11 +158,48 @@ group('host check', () => {
     expect(hostAllowed('example.com')).toBe(false);
   });
   test('the command line', () => {
-    expect(parseServeArgs(['--port', '8800'])).toEqual({ ok: true, value: { port: 8800, host: '127.0.0.1', results: null } });
+    expect(parseServeArgs(['--port', '8800'])).toEqual({ ok: true, value: { port: 8800, host: '127.0.0.1', results: null, allowHosts: [], behindHttps: false } });
     expect(parseServeArgs([]).ok).toBe(false);
     expect(parseServeArgs(['--port', '70000']).ok).toBe(false);
     expect(parseServeArgs(['--port', '1', '--host', '0.0.0.0']).ok).toBe(false);
     expect(parseServeArgs(['--port', '1', '--x', 'y']).ok).toBe(false);
+  });
+  test('behind tailscale serve: --allow-host repeats, --behind-https needs a name', () => {
+    expect(parseServeArgs(['--port', '18801', '--allow-host', 'Mac.Tail-1.ts.net', '--allow-host', 'b.ts.net', '--behind-https'])).toEqual({
+      ok: true,
+      value: { port: 18801, host: '127.0.0.1', results: null, allowHosts: ['mac.tail-1.ts.net', 'b.ts.net'], behindHttps: true },
+    });
+    expect(parseServeArgs(['--port', '1', '--behind-https']).ok).toBe(false);
+    expect(parseServeArgs(['--port', '1', '--behind-https', '--behind-https', '--allow-host', 'a.ts.net']).ok).toBe(false);
+    for (const bad of ['a.ts.net:443', '*.ts.net', 'https://a.ts.net', 'a..b', '-a.b', '', 'a b']) {
+      expect([bad, allowHostValid(bad)]).toEqual([bad, false]);
+      expect(parseServeArgs(['--port', '1', '--allow-host', bad]).ok).toBe(false);
+    }
+  });
+  test('an allowed name passes the Host check only with the server port', () => {
+    const allow = ['mac.tail-1.ts.net'];
+    expect(hostHeaderOk('mac.tail-1.ts.net:18801', '127.0.0.1', 18801, allow)).toBe(true);
+    expect(hostHeaderOk('MAC.tail-1.ts.net:18801', '127.0.0.1', 18801, allow)).toBe(true);
+    expect(hostHeaderOk('127.0.0.1:18801', '127.0.0.1', 18801, allow)).toBe(true);
+    expect(hostHeaderOk('mac.tail-1.ts.net', '127.0.0.1', 18801, allow)).toBe(false);
+    expect(hostHeaderOk('mac.tail-1.ts.net:443', '127.0.0.1', 18801, allow)).toBe(false);
+    expect(hostHeaderOk('other.ts.net:18801', '127.0.0.1', 18801, allow)).toBe(false);
+    expect(hostHeaderOk('mac.tail-1.ts.net:18801', '127.0.0.1', 18801)).toBe(false);
+  });
+  test('a write is taken with no Origin or from this server itself, https only behind the proxy', () => {
+    const plain = { host: '127.0.0.1', port: 18801 };
+    const behind = { host: '127.0.0.1', port: 18801, allowHosts: ['mac.tail-1.ts.net'], behindHttps: true };
+    expect(originOk(null, plain)).toBe(true);
+    expect(originOk('http://127.0.0.1:18801', plain)).toBe(true);
+    expect(originOk('http://evil.example', plain)).toBe(false);
+    expect(originOk('null', plain)).toBe(false);
+    expect(originOk('https://mac.tail-1.ts.net:18801', plain)).toBe(false);
+    expect(originOk('https://mac.tail-1.ts.net:18801', behind)).toBe(true);
+    expect(originOk('http://mac.tail-1.ts.net:18801', behind)).toBe(false);
+    expect(originOk('https://mac.tail-1.ts.net', behind)).toBe(false);
+    expect(originOk('https://other.ts.net:18801', behind)).toBe(false);
+    expect(originOk('http://mac.tail-1.ts.net:18801', { ...behind, behindHttps: false })).toBe(true);
+    expect(originOk('http://[::1]:18801', { host: '::1', port: 18801 })).toBe(true);
   });
 });
 

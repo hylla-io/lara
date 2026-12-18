@@ -19,6 +19,11 @@ export const fmt = (n: number): string => {
   return s === "-0.0" ? "0.0" : s;
 };
 const op = (n: number): string => n.toFixed(3);
+/** Widths, radii and font sizes: two decimals at most, so a size that glides writes the same text for the same value. */
+const len = (n: number): string => {
+  const r = Math.round(n * 100) / 100;
+  return String(Object.is(r, -0) ? 0 : r);
+};
 const pt = (p: Vec2): string => fmt(p[0]) + "," + fmt(p[1]);
 const pts = (ps: readonly Vec2[]): string => ps.map(pt).join(" ");
 
@@ -46,7 +51,7 @@ export function shapeToNode(shape: Shape): SvgNode {
         x2: fmt(end[0]),
         y2: fmt(end[1]),
         stroke: shape.color,
-        "stroke-width": String(shape.width),
+        "stroke-width": len(shape.width),
         opacity: op(shape.opacity),
         "stroke-linecap": "round",
       };
@@ -59,7 +64,7 @@ export function shapeToNode(shape: Shape): SvgNode {
         fill: shape.fill ?? "none",
         "fill-opacity": String(shape.fillOpacity),
         stroke: shape.stroke ?? "none",
-        "stroke-width": String(shape.width),
+        "stroke-width": len(shape.width),
         opacity: op(shape.opacity),
         "stroke-linejoin": "round",
       };
@@ -69,7 +74,7 @@ export function shapeToNode(shape: Shape): SvgNode {
     case "dot":
       return {
         tag: "circle",
-        attrs: { cx: fmt(shape.at[0]), cy: fmt(shape.at[1]), r: String(shape.radius), fill: shape.color, opacity: op(shape.opacity) },
+        attrs: { cx: fmt(shape.at[0]), cy: fmt(shape.at[1]), r: len(shape.radius), fill: shape.color, opacity: op(shape.opacity) },
         text: null,
       };
     case "text":
@@ -80,7 +85,7 @@ export function shapeToNode(shape: Shape): SvgNode {
           y: fmt(shape.at[1]),
           fill: shape.color,
           opacity: op(shape.opacity),
-          "font-size": String(shape.size),
+          "font-size": len(shape.size),
           "font-family": MATH_FONT,
           "font-style": shape.fontStyle ?? "italic",
           "text-anchor": shape.anchor,
@@ -92,13 +97,13 @@ export function shapeToNode(shape: Shape): SvgNode {
     case "arc":
       return {
         tag: "path",
-        attrs: { d: arcPathData(shape), fill: "none", stroke: shape.color, "stroke-width": String(shape.width), opacity: op(shape.opacity) },
+        attrs: { d: arcPathData(shape), fill: "none", stroke: shape.color, "stroke-width": len(shape.width), opacity: op(shape.opacity) },
         text: null,
       };
     case "rightAngle":
       return {
         tag: "polyline",
-        attrs: { points: pts(shape.points), fill: "none", stroke: shape.color, "stroke-width": String(shape.width), opacity: op(shape.opacity) },
+        attrs: { points: pts(shape.points), fill: "none", stroke: shape.color, "stroke-width": len(shape.width), opacity: op(shape.opacity) },
         text: null,
       };
     case "path": {
@@ -109,7 +114,7 @@ export function shapeToNode(shape: Shape): SvgNode {
         fill: shape.fill ?? "none",
         "fill-opacity": String(shape.fillOpacity),
         stroke: shape.color,
-        "stroke-width": String(shape.width),
+        "stroke-width": len(shape.width),
         opacity: op(shape.opacity),
         "stroke-linejoin": "round",
         "stroke-linecap": "round",

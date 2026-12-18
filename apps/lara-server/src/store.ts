@@ -8,7 +8,7 @@
  * importLegacy, with ids derived from the file and line, so a second import adds nothing.
  */
 import { join } from "node:path";
-import { decodeStroke, strokeFromJson, type StrokeJsonV1, strokeToJson } from "linje";
+import { decodeStroke, strokeFromJson, type StrokeJson, strokeToJson } from "linje";
 import { isPageId, parseIds } from "lara-sida";
 import { changeOf, cursorAt, type Entry, type Json, type LoggedEntry, sha256Hex } from "lara-delat";
 import type { ChangeLog, LogFiles } from "./changelog.ts";
@@ -23,7 +23,7 @@ export class StoreInputError extends Error {
 
 export interface PageStrokes {
   /** Visible strokes, oldest first. */
-  readonly strokes: readonly StrokeJsonV1[];
+  readonly strokes: readonly StrokeJson[];
   /** Entries that could not be read, such as a stroke linje refuses. */
   readonly skipped: number;
 }
@@ -39,13 +39,13 @@ export interface StrokeStore {
 /** Folds a page's entries into its visible strokes. A repeated add keeps the first. */
 export function foldEntries(entries: readonly LoggedEntry[], page: string): PageStrokes {
   const order: string[] = [];
-  const strokes = new Map<string, StrokeJsonV1>();
+  const strokes = new Map<string, StrokeJson>();
   const hidden = new Set<string>();
   let skipped = 0;
   for (const { entry } of entries) {
     try {
       const change = changeOf(entry);
-      if (change === null || change.page !== page) continue;
+      if (change === null || change.kind === "hand.save" || change.page !== page) continue;
       if (change.kind === "stroke.add") {
         const stroke = strokeToJson(strokeFromJson(change.stroke));
         if (!strokes.has(stroke.id)) {
@@ -90,7 +90,7 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
   return {
     async add(page, body) {
       checkPage(page);
-      let stroke: StrokeJsonV1;
+      let stroke: StrokeJson;
       try {
         stroke = strokeToJson(decodeStroke(body));
       } catch (e) {

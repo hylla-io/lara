@@ -110,6 +110,13 @@ describe("prompts", () => {
     expect(REPLY_SCHEMA.properties.blocks.items.required).toContain("why");
   });
 
+  test("keep list numbers out of formulas and stray marks from crossing out", () => {
+    expect(PROMPTS.system).toContain("Never put it inside the latex of a formula");
+    expect(PROMPTS.system).toContain("stray marks, dots or lines above or beside a line do not make it crossed-out");
+    expect(REPLY_SCHEMA.properties.blocks.items.required).toContain("label");
+    expect(REPLY_SCHEMA.properties.blocks.items.properties.label).toEqual({ type: ["string", "null"] });
+  });
+
   test("hold the reading rules", () => {
     for (const rule of ["Never fix the mathematics", "Never complete a thought", "Do not guess", "crossed-out", "aligned", "figure"]) {
       expect(PROMPTS.system).toContain(rule);

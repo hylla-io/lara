@@ -124,6 +124,8 @@ function checkBlock(raw: unknown, at: string, problems: string[]): Block | undef
   const rawText = optString(raw, "text", at, problems);
   const rawLatex = optString(raw, "latex", at, problems);
   const why = optString(raw, "why", at, problems)?.trim();
+  const label = optString(raw, "label", at, problems)?.trim();
+  if (label !== undefined && (label.includes(MARK_OPEN) || label.includes(MARK_CLOSE))) problems.push(`${at}.label holds no marks`);
   const box = checkBox(raw.box, at, problems);
   const doubt = raw.doubt;
   if (typeof doubt !== "number" || !Number.isFinite(doubt)) problems.push(`${at}.doubt must be a number from 0 to 1`);
@@ -165,6 +167,7 @@ function checkBlock(raw: unknown, at: string, problems: string[]): Block | undef
   return settleDoubt({
     kind: k,
     ...clean,
+    ...(label ? { label } : {}),
     ...(box ? { box } : {}),
     doubt: clamp01(doubt as number),
     doubts,

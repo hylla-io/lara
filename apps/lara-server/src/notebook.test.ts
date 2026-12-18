@@ -10,7 +10,7 @@ import { createReadingStore } from "./readings.ts";
 import { counterIds, memoryLogFiles, memoryTextFile } from "./test-fakes.ts";
 
 const KEY = "sk-or-test-key-never-shown";
-const REPLY_BLOCKS = [{ kind: "math", text: null, latex: "2+z=4", box: null, doubt: 0, doubts: [], why: null }];
+const REPLY_BLOCKS = [{ kind: "math", text: null, latex: "2+z=4", label: null, box: null, doubt: 0, doubts: [], why: null }];
 
 /** A fake OpenRouter: answers every call with the given text, and records what it was sent. */
 function fakeOpenRouter(content: string, cost = 0.001) {
@@ -250,4 +250,20 @@ test("a picture too large to read answers 413 too-large, before any model call",
   expect(big.status).toBe(413);
   expect(JSON.parse(big.text).error).toBe("too-large");
   expect(s.openRouter.sent.length).toBe(0);
+});
+
+test("check-steps answers only each pair's verdict: no reason or counterexample reaches the page", async () => {
+  const full = {
+    pairs: [{ from: 0, to: 1, verdict: "not-equal", method: "symbolic", reason: "x = -2 solves only the earlier equation", counterexample: { point: { x: "-2" } } }],
+    all_follow: false,
+    first_failure: 1,
+  };
+  let reply = new Response(JSON.stringify(full), { status: 200 });
+  const s = await setup({ env: { FUNDERA_SECRET: "f".repeat(40) }, mathFetch: async () => reply });
+  const r = await s.post("/api/math/check-steps", { steps: ["x^2 = 4", "x = 2"], syntax: "latex" });
+  expect(r).toEqual({ status: 200, text: JSON.stringify({ pairs: [{ from: 0, to: 1, verdict: "not-equal" }] }) });
+  reply = new Response("not json", { status: 200 });
+  expect(JSON.parse((await s.post("/api/math/check-steps", { steps: [] })).text).error).toBe("no-math");
+  reply = new Response('{"error":"bad step"}', { status: 422 });
+  expect((await s.post("/api/math/check-steps", { steps: [] })).status).toBe(422);
 });

@@ -61,6 +61,7 @@ describe("runCli join", () => {
     expect(await runCli(["join", "a.json", "b.json", "--state", "js", "--out", "ab.json", "--model", "m", "--max-usd", "1", "--usd-in", "3", "--usd-out", "15"], j.d)).toBe(0);
     expect(j.lines[0]).toBe("Model calls: 9 (at most 9 with every retry)");
     expect(await runCli(["join", "a.json", "b.json", "--state", "js", "--out", "ab.json", "--model", "m", "--max-usd", "1", "--usd-in", "3", "--usd-out", "15", "--yes"], j.d)).toBe(0);
-    expect(j.lines.at(-1)).toBe("Joined 7, contrasted 0, kept apart 2, refused 0. Wrote ab.json.");
+    expect(j.lines.at(-3)).toBe("Joined 7, contrasted 0, kept apart 2, refused 0. Wrote ab.json.");
+    expect([...j.ledgers.keys()]).toEqual(["js/join-ledger.jsonl", "js/ledger.jsonl"]);
   });
 });

@@ -1,9 +1,23 @@
 /**
  * Learning a glyph from real writing: normalise samples, resample them to matching points,
- * average them into an ideal path, and keep the spread, which becomes the glyph's jitter.
+ * average them into an ideal path, and keep the spread, which becomes the letter's own variation
+ * (multipliers over the hand's jitter) and its shape modes.
  */
-import { DEFAULT_METRICS, DEFAULT_PRESSURE, type Glyph, type GlyphPath, type GlyphPoint, HandError, type HandMetrics } from "./form.ts";
+import {
+  DEFAULT_METRICS,
+  DEFAULT_PRESSURE,
+  DEFAULT_SETTINGS,
+  type Glyph,
+  type GlyphPath,
+  type GlyphPoint,
+  type GlyphVariation,
+  HandError,
+  type HandMetrics,
+  type JitterAmounts,
+} from "./form.ts";
 import type { Stroke } from "./linje.ts";
+import { multiplierOf } from "./migrate.ts";
+import { shapeModes } from "./shape-space.ts";
 
 /** One writing of one character: its strokes in pen order, in any units. */
 export interface FitSample {
@@ -22,6 +36,8 @@ export interface NormaliseOptions {
   /** Space left and right of the ink, in em. Default 0.06. */
   readonly sideBearing?: number;
   readonly metrics?: HandMetrics;
+  /** The hand's jitter, which a letter's measured variation is a multiple of. Default: the default settings'. */
+  readonly base?: JitterAmounts;
 }
 
 export interface Normalised {
@@ -29,6 +45,11 @@ export interface Normalised {
   /** The lean measured before it was removed, in degrees, forward positive. */
   readonly slant: number;
   readonly width: number;
+  /** Highest and lowest ink, in em, y down. */
+  readonly top: number;
+  readonly bottom: number;
+  /** Whether guide lines fixed size and place, so top and bottom say something about the writing. */
+  readonly guided: boolean;
 }
 
 type Pt = { x: number; y: number; p: number };
@@ -84,9 +105,10 @@ export function normaliseSample(sample: FitSample, options: NormaliseOptions = {
   if (all.length === 0) throw new HandError({ path: "sample.strokes", problem: "holds no points" });
   let scale: number;
   let shiftY: number;
-  if (sample.baseline !== undefined && sample.xHeight !== undefined && sample.xHeight > 0) {
-    scale = metrics.xHeight / sample.xHeight;
-    shiftY = -sample.baseline * scale;
+  const guided = sample.baseline !== undefined && sample.xHeight !== undefined && sample.xHeight > 0;
+  if (guided) {
+    scale = metrics.xHeight / sample.xHeight!;
+    shiftY = -sample.baseline! * scale;
   } else {
     const box = options.box ?? { top: -metrics.capHeight, bottom: 0 };
     const minY = Math.min(...all.map((q) => q.y));
@@ -103,15 +125,28 @@ export function normaliseSample(sample: FitSample, options: NormaliseOptions = {
   const minX = Math.min(...upright.flat().map((q) => q.x));
   const maxX = Math.max(...upright.flat().map((q) => q.x));
   const placed = upright.map((path) => resampleCount(path.map((q) => ({ ...q, x: q.x - minX + bearing })), n));
-  return { paths: placed, slant: (Math.atan(-m) * 180) / Math.PI, width: maxX - minX + 2 * bearing };
+  const ys = upright.flat().map((q) => q.y);
+  return {
+    paths: placed,
+    slant: (Math.atan(-m) * 180) / Math.PI,
+    width: maxX - minX + 2 * bearing,
+    top: Math.min(...ys),
+    bottom: Math.max(...ys),
+    guided,
+  };
 }
 
 function mean(values: readonly number[]): number {
   return values.length === 0 ? 0 : values.reduce((a, b) => a + b, 0) / values.length;
 }
 
-/** Start, end and middle jitter from the spread along each path. */
-function jitterFromSpread(paths: readonly GlyphPath[]): NonNullable<Glyph["jitter"]> {
+function sd(values: readonly number[]): number {
+  const m = mean(values);
+  return Math.sqrt(mean(values.map((v) => (v - m) ** 2)));
+}
+
+/** Start, end and middle variation from the spread along each path, as multipliers over `base`. */
+function variationFromSpread(paths: readonly GlyphPath[], base: JitterAmounts): GlyphVariation {
   const starts: number[] = [];
   const ends: number[] = [];
   const middle: number[] = [];
@@ -124,8 +159,29 @@ function jitterFromSpread(paths: readonly GlyphPath[]): NonNullable<Glyph["jitte
       else middle.push(s);
     });
   }
-  const r = (v: number): number => Math.min(1, Math.round(v * 1e4) / 1e4);
-  return { starts: r(mean(starts)), ends: r(mean(ends)), curvature: r(mean(middle)) };
+  return {
+    starts: multiplierOf(mean(starts), base.starts),
+    ends: multiplierOf(mean(ends), base.ends),
+    curvature: multiplierOf(mean(middle), base.curvature),
+  };
+}
+
+/**
+ * Width, slant, size and baseline variation from how the samples differ as wholes. Size and
+ * baseline say something only when every sample was written on guide lines.
+ */
+function variationFromSamples(kept: readonly Normalised[], base: JitterAmounts): GlyphVariation {
+  const widths = kept.map((k) => k.width);
+  const out: Partial<Record<keyof GlyphVariation, number>> = {
+    width: multiplierOf(sd(widths) / Math.max(1e-9, mean(widths)), base.width),
+    slant: multiplierOf(sd(kept.map((k) => k.slant)), base.slant),
+  };
+  if (kept.every((k) => k.guided)) {
+    const heights = kept.map((k) => k.bottom - k.top);
+    out.size = multiplierOf(sd(heights) / Math.max(1e-9, mean(heights)), base.size);
+    out.baseline = multiplierOf(sd(kept.map((k) => k.bottom)), base.baseline);
+  }
+  return out;
 }
 
 function withJoins(paths: readonly GlyphPath[], advance: number, joinable: boolean): Glyph {
@@ -136,7 +192,6 @@ function withJoins(paths: readonly GlyphPath[], advance: number, joinable: boole
     paths,
     advance,
     ...(joinable && first && last ? { entry: { x: first.x, y: first.y }, exit: { x: last.x, y: last.y } } : {}),
-    jitter: jitterFromSpread(paths),
   };
 }
 
@@ -166,8 +221,12 @@ export function fitGlyph(options: NormaliseOptions & { samples: readonly FitSamp
     }),
   );
   const advance = mean(kept.map((k) => k.width));
+  const base = options.base ?? DEFAULT_SETTINGS.jitter;
+  const glyph = withJoins(paths, round(advance), options.joinable ?? true);
+  const modes = shapeModes(kept.map((k) => k.paths));
+  const variation = kept.length >= 2 ? { ...variationFromSpread(paths, base), ...variationFromSamples(kept, base) } : undefined;
   return {
-    glyph: withJoins(paths, round(advance), options.joinable ?? true),
+    glyph: { ...glyph, ...(variation ? { variation } : {}), ...(modes.length > 0 ? { modes } : {}) },
     used: kept.length,
     dropped: options.samples.length - kept.length,
     slant: mean(kept.map((k) => k.slant)),
@@ -222,5 +281,13 @@ export function blendGlyph(
   });
   const advance = round(glyph.advance + (other.advance - glyph.advance) * w);
   const joinable = options.joinable ?? (glyph.entry !== undefined && glyph.exit !== undefined);
-  return { ...withJoins(paths, advance, joinable), ...(glyph.stretchy ? { stretchy: true as const } : {}) };
+  const variation = { ...glyph.variation, ...variationFromSpread(paths, options.base ?? DEFAULT_SETTINGS.jitter) };
+  // Modes still fit when every path kept its point count.
+  const modes = glyph.modes?.every((m) => m.paths.every((p, i) => p.length === paths[i]?.length)) ? glyph.modes : undefined;
+  return {
+    ...withJoins(paths, advance, joinable),
+    variation,
+    ...(modes && modes.length > 0 ? { modes } : {}),
+    ...(glyph.stretchy ? { stretchy: true as const } : {}),
+  };
 }

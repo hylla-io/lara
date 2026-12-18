@@ -40,6 +40,12 @@ export interface LayoutSize {
 }
 
 export const MAP_SIZE: LayoutSize = { nodeW: 240, nodeH: 104, gapX: 72, gapY: 20 };
+
+/** The map's sizes for the page's text size: nodes grow with enlarged text, never shrink below the base. */
+export function mapSizeFor(fontPx: number, base: LayoutSize = MAP_SIZE): LayoutSize {
+  const k = Number.isFinite(fontPx) && fontPx > 16 ? fontPx / 16 : 1;
+  return { nodeW: Math.round(base.nodeW * k), nodeH: Math.round(base.nodeH * k), gapX: Math.round(base.gapX * k), gapY: Math.round(base.gapY * k) };
+}
 const SWEEPS = 4;
 
 /** The edges between known, distinct concepts, each once, in their first order. */

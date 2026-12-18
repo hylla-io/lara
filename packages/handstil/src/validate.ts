@@ -1,20 +1,30 @@
 /** Reading and writing a Hand as JSON, with every field checked. */
+import { migrateGlyphV1, migrateHandV1 } from "./migrate.ts";
 import {
+  DEFAULT_SETTINGS,
   type Glyph,
   type GlyphPath,
   type GlyphPoint,
   type Hand,
   HAND_FORMAT,
   HAND_FORMAT_VERSION,
+  HAND_FORMAT_VERSIONS_READ,
   HandError,
   type HandMetrics,
   type HandSettings,
+  type GlyphVariation,
   type JitterAmounts,
+  MAX_VARIATION,
+  NATURAL_FEATURES,
+  type NaturalFeature,
+  type Naturalness,
+  type ShapeMode,
   type ToolProfile,
+  VARIATION_KINDS,
 } from "./form.ts";
 
 /** Bounds on the work a hostile file can cause. */
-export const LIMITS = { glyphKeys: 4096, variants: 16, paths: 32, points: 2000 } as const;
+export const LIMITS = { glyphKeys: 4096, variants: 16, paths: 32, points: 2000, modes: 4 } as const;
 
 type Obj = Record<string, unknown>;
 
@@ -66,9 +76,33 @@ function xy(v: unknown, path: string): { x: number; y: number } {
   return { x: num(o.x, `${path}.x`, -10, 10), y: num(o.y, `${path}.y`, -10, 10) };
 }
 
-/** Checks one glyph; throws HandError on the first fault. */
-export function validateGlyph(v: unknown, path = "glyph"): Glyph {
+function variation(v: unknown, path: string): GlyphVariation {
   const o = obj(v, path);
+  const out: Partial<Record<string, number>> = {};
+  for (const k of Object.keys(o)) {
+    if (k !== "all" && !(VARIATION_KINDS as readonly string[]).includes(k)) fail(`${path}.${k.slice(0, 32)}`, `is not one of all, ${VARIATION_KINDS.join(", ")}`);
+    out[k] = num(o[k], `${path}.${k}`, 0, MAX_VARIATION);
+  }
+  return out;
+}
+
+function modes(v: unknown, path: string, paths: readonly GlyphPath[]): ShapeMode[] {
+  return arr(v, path, 0, LIMITS.modes).map((m, i) => {
+    const at = `${path}[${i}]`;
+    const o = obj(m, at);
+    const mp = arr(o.paths, `${at}.paths`, paths.length, paths.length).map((p, j) =>
+      arr(p, `${at}.paths[${j}]`, paths[j]!.length, paths[j]!.length).map((q, k) => xy(q, `${at}.paths[${j}][${k}]`)),
+    );
+    return { sd: num(o.sd, `${at}.sd`, 0, 10), paths: mp };
+  });
+}
+
+/**
+ * Checks one glyph; throws HandError on the first fault. A glyph still in the version 1 form,
+ * with measured `jitter` in em, is read as multipliers over `legacyBase`.
+ */
+export function validateGlyph(v: unknown, path = "glyph", legacyBase: JitterAmounts = DEFAULT_SETTINGS.jitter): Glyph {
+  const o = obj(migrateGlyphV1(v, legacyBase), path);
   const paths: GlyphPath[] = arr(o.paths, `${path}.paths`, 1, LIMITS.paths).map((p, i) =>
     arr(p, `${path}.paths[${i}]`, 1, LIMITS.points).map((q, j) => point(q, `${path}.paths[${i}][${j}]`)),
   );
@@ -78,7 +112,8 @@ export function validateGlyph(v: unknown, path = "glyph"): Glyph {
     entry?: { x: number; y: number };
     exit?: { x: number; y: number };
     stretchy?: true;
-    jitter?: Partial<Pick<JitterAmounts, "starts" | "ends" | "curvature">>;
+    variation?: GlyphVariation;
+    modes?: ShapeMode[];
   } = { paths, advance: num(o.advance, `${path}.advance`, 0.001, 10) };
   if (o.entry !== undefined) glyph.entry = xy(o.entry, `${path}.entry`);
   if (o.exit !== undefined) glyph.exit = xy(o.exit, `${path}.exit`);
@@ -86,14 +121,8 @@ export function validateGlyph(v: unknown, path = "glyph"): Glyph {
     if (o.stretchy !== true) fail(`${path}.stretchy`, "must be true when present");
     glyph.stretchy = true;
   }
-  if (o.jitter !== undefined) {
-    const j = obj(o.jitter, `${path}.jitter`);
-    const out: { starts?: number; ends?: number; curvature?: number } = {};
-    for (const k of ["starts", "ends", "curvature"] as const) {
-      if (j[k] !== undefined) out[k] = num(j[k], `${path}.jitter.${k}`, 0, 1);
-    }
-    glyph.jitter = out;
-  }
+  if (o.variation !== undefined) glyph.variation = variation(o.variation, `${path}.variation`);
+  if (o.modes !== undefined) glyph.modes = modes(o.modes, `${path}.modes`, paths);
   return glyph;
 }
 
@@ -106,7 +135,23 @@ function jitter(v: unknown, path: string): JitterAmounts {
     width: num(o.width, `${path}.width`, 0, 1),
     gaps: num(o.gaps, `${path}.gaps`, 0, 1),
     pressure: num(o.pressure, `${path}.pressure`, 0, 1),
+    size: num(o.size, `${path}.size`, 0, 1),
+    slant: num(o.slant, `${path}.slant`, 0, 20),
+    baseline: num(o.baseline, `${path}.baseline`, 0, 1),
   };
+}
+
+function feature(v: unknown, path: string): NaturalFeature {
+  const o = obj(v, path);
+  if (typeof o.on !== "boolean") fail(`${path}.on`, "must be true or false");
+  return { on: o.on, amount: num(o.amount, `${path}.amount`, 0, 1) };
+}
+
+function natural(v: unknown, path: string): Naturalness {
+  const o = obj(v, path);
+  const out = {} as Record<(typeof NATURAL_FEATURES)[number], NaturalFeature>;
+  for (const k of NATURAL_FEATURES) out[k] = feature(o[k], `${path}.${k}`);
+  return out;
 }
 
 /** Checks hand settings; throws HandError on the first fault. */
@@ -126,6 +171,7 @@ export function validateSettings(v: unknown, path = "settings"): HandSettings {
     jitter: jitter(o.jitter, `${path}.jitter`),
     jitterScale: num(o.jitterScale, `${path}.jitterScale`, 0, 10),
     tool: str(o.tool, `${path}.tool`, 64),
+    natural: natural(o.natural, `${path}.natural`),
   };
 }
 
@@ -155,11 +201,17 @@ function metrics(v: unknown, path: string): HandMetrics {
   };
 }
 
-/** Checks a whole hand from parsed JSON; throws HandError on the first fault. */
+/**
+ * Checks a whole hand from parsed JSON; throws HandError on the first fault. An older version is
+ * migrated to the current form first, so the result is always the current version.
+ */
 export function validateHand(v: unknown): Hand {
-  const o = obj(v, "hand");
-  if (o.format !== HAND_FORMAT) fail("format", `must be "${HAND_FORMAT}"`);
-  if (o.version !== HAND_FORMAT_VERSION) fail("version", `this build reads version ${HAND_FORMAT_VERSION} only`);
+  const raw = obj(v, "hand");
+  if (raw.format !== HAND_FORMAT) fail("format", `must be "${HAND_FORMAT}"`);
+  if (!(HAND_FORMAT_VERSIONS_READ as readonly unknown[]).includes(raw.version)) {
+    fail("version", `this build reads versions ${HAND_FORMAT_VERSIONS_READ.join(" and ")}`);
+  }
+  const o = raw.version === 1 ? migrateHandV1(raw) : raw;
   const g = obj(o.glyphs, "glyphs");
   const keys = Object.keys(g);
   if (keys.length > LIMITS.glyphKeys) fail("glyphs", `more than ${LIMITS.glyphKeys} keys`);

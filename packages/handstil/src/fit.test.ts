@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { blendGlyph, fitGlyph, normaliseSample, resampleCount } from "./fit.ts";
-import { HandError } from "./form.ts";
+import { DEFAULT_SETTINGS, HandError } from "./form.ts";
 import { createRandom } from "./linje.ts";
 import { strokeOf } from "./test-fixtures.ts";
 
@@ -55,7 +55,7 @@ describe("fitGlyph", () => {
       expect(q.s!).toBeGreaterThan(0.005);
       expect(q.s!).toBeLessThan(0.04);
     });
-    expect(fit.glyph.jitter!.curvature!).toBeGreaterThan(0);
+    expect(fit.glyph.variation!.curvature!).toBeGreaterThan(0);
     expect(fit.glyph.entry).toEqual({ x: fit.glyph.paths[0]![0]!.x, y: fit.glyph.paths[0]![0]!.y });
   });
   test("samples with an odd number of strokes are dropped", () => {
@@ -66,6 +66,31 @@ describe("fitGlyph", () => {
   });
   test("no samples is refused", () => {
     expect(() => fitGlyph({ samples: [] })).toThrow(HandError);
+  });
+});
+
+describe("fitGlyph measures how the letter varies", () => {
+  test("variation over the hand's amounts, and modes along the way the samples differ", () => {
+    // Samples that lean by different amounts: the main way they differ is the lean.
+    const samples = Array.from({ length: 10 }, (_, i) => ({ ...written(i + 1, 0.004, (i % 5) * 3), baseline: 500, xHeight: 100 }));
+    const fit = fitGlyph({ samples, points: 11 });
+    expect(fit.glyph.variation?.slant).toBeGreaterThan(1);
+    expect(fit.glyph.variation?.size).toBeDefined();
+    expect(fit.glyph.variation?.baseline).toBeDefined();
+    expect(fit.glyph.modes!.length).toBeGreaterThan(0);
+    expect(fit.glyph.modes![0]!.paths[0]!.length).toBe(11);
+  });
+  test("a larger hand-wide amount makes the same spread a smaller multiplier", () => {
+    const samples = Array.from({ length: 6 }, (_, i) => written(i + 1, 0.04, 0));
+    const a = fitGlyph({ samples, points: 11 }).glyph.variation!.curvature!;
+    const base = { ...DEFAULT_SETTINGS.jitter, curvature: DEFAULT_SETTINGS.jitter.curvature * 2 };
+    const b = fitGlyph({ samples, points: 11, base }).glyph.variation!.curvature!;
+    expect(b).toBeCloseTo(a / 2, 1);
+  });
+  test("one sample leaves the letter at the hand's variation, with no modes", () => {
+    const g = fitGlyph({ samples: [written(1, 0.04, 0)], points: 11 }).glyph;
+    expect(g.variation).toBeUndefined();
+    expect(g.modes).toBeUndefined();
   });
 });
 

@@ -64,6 +64,14 @@ let selected: ReadonlySet<string> = new Set();
 const reading = initReading({ page });
 initPages({ page });
 
+const pageHand = must<HTMLButtonElement>("#page-hand");
+pageHand.addEventListener("click", () => {
+  const on = pageHand.getAttribute("aria-pressed") !== "true";
+  pageHand.setAttribute("aria-pressed", String(on));
+  reading.wholePageInHand(on);
+  announce(on ? "Every reading on this page is shown in your hand." : "Readings are shown as text again.");
+});
+
 /** A random stroke id. crypto.randomUUID needs a secure context, which plain http over Tailscale is not. */
 function randomId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(12));

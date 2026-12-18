@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { emptyGraph, studyOrder } from "karta";
-import { crossings, layerOf, layoutMap, orderLayers, type Prereq, studyOrderOf } from "./graph-layout.ts";
+import { crossings, layerOf, layoutMap, MAP_SIZE, mapSizeFor, orderLayers, type Prereq, studyOrderOf } from "./graph-layout.ts";
 
 test("a layer is the longest prerequisite path into a concept", () => {
   const edges: Prereq[] = [["a", "b"], ["b", "c"], ["a", "c"], ["d", "c"]];
@@ -64,4 +64,14 @@ test("study order follows karta's rule", () => {
   expect(theirs.ok).toBe(true);
   expect(studyOrderOf(ids, edges)).toEqual(theirs.ok ? theirs.value : []);
   expect(studyOrderOf(["a", "b", "c"], [["a", "b"], ["b", "a"]])).toEqual(["c", "a", "b"]);
+});
+
+test("the map grows with enlarged text and keeps its base size otherwise", () => {
+  expect(mapSizeFor(16)).toEqual(MAP_SIZE);
+  expect(mapSizeFor(12)).toEqual(MAP_SIZE);
+  expect(mapSizeFor(Number.NaN)).toEqual(MAP_SIZE);
+  expect(mapSizeFor(32)).toEqual({ nodeW: 480, nodeH: 208, gapX: 144, gapY: 40 });
+  const big = layoutMap(["a", "b"], [["a", "b"]], mapSizeFor(32));
+  const small = layoutMap(["a", "b"], [["a", "b"]]);
+  expect(big.width).toBeGreaterThan(small.width);
 });

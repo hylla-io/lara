@@ -10,7 +10,8 @@
  * to /api/ must come from the page's own origin; every /sync/ request must be signed.
  *
  * The /api/ requests are in api.ts (the notebook endpoints in notebook.ts, the study endpoints
- * in study-api.ts over study.ts, the export in export.ts); CONTRACT.md lists them all. The reader is set up once at start from
+ * in study-api.ts over study.ts, the hand endpoints in hand-api.ts, the export in export.ts);
+ * CONTRACT.md lists them all. "up" starts the math service as a child first (launcher.ts). The reader is set up once at start from
  * OPENROUTER_API_KEY and --read-model (reader.ts); FUNDERA_URL is checked first (math-url.ts).
  */
 import { type FSWatcher, watch } from "node:fs";
@@ -43,6 +44,7 @@ import {
   type NetIface,
   pickTailscaleAddress,
   secureContextNote,
+  type ServerArgs,
   staticTarget,
   USAGE,
 } from "./rules.ts";
@@ -51,6 +53,9 @@ import { type ApiDeps, handleApi, isApiPath } from "./api.ts";
 import { createExporter } from "./export.ts";
 import { createStudy } from "./study.ts";
 import { createStudyApi } from "./study-api.ts";
+import { createHandApi } from "./hand-api.ts";
+import { createHandStore } from "./hand.ts";
+import { nodeLauncherEdges, runUp, startMath } from "./launcher.ts";
 import { type Scheduler, simpleScheduler } from "karta";
 import { handleSync, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps } from "./sync.ts";
 
@@ -101,13 +106,35 @@ export {
   MAX_MASTERY_BYTES,
   type Outcome,
   parseMastery,
+  type Reveal,
   type Study,
   type StudyDeps,
   type StudyFault,
   StudyFullError,
   StudyStoreError,
 } from "./study.ts";
-export { API_CONCEPT, API_GRAPH, API_MASTERY, API_NEXT, API_PLAN, createStudyApi, isStudyPath, type StudyApi } from "./study-api.ts";
+export {
+  API_CONCEPT,
+  API_GRAPH,
+  API_MASTERY,
+  API_NEXT,
+  API_PLAN,
+  API_PROBLEM,
+  type CheckVerdict,
+  checkAnswer,
+  createStudyApi,
+  isStudyPath,
+  type PublicProblem,
+  publicExplanation,
+  publicProblem,
+  type StudyApi,
+} from "./study-api.ts";
+export { API_HAND, API_HAND_ADVISE, API_HAND_TRACE, createHandApi, type HandApi, type HandApiDeps, isHandPath } from "./hand-api.ts";
+export { createHandStore, HAND_SAVE_VERSION, HandInputError, type HandStore, type HandStoreDeps, HandStoreError, KIND_HAND_SAVE, MAX_HAND_BYTES, type StoredHand } from "./hand.ts";
+export { type TracedLetter, type TraceSample, TRACE_LIMITS, TRACE_SCHEMA, checkTrace, traceHand } from "./hand-trace.ts";
+export { type Advice, ADVISE_SCHEMA, adviseHand, checkAdvice, describeForAgent, type ProposedAdjustment } from "./hand-advise.ts";
+export { stepVerdicts } from "./notebook.ts";
+export { type Child, childEnv, type LauncherEdges, LEAN_PROJECT_VARIABLE, type MathChild, nodeLauncherEdges, runUp, serverEnv, type Spawn, startMath } from "./launcher.ts";
 
 const REBUILD_SETTLE_MS = 150;
 
@@ -305,11 +332,12 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     });
   log("lara-server: reader " + (reader.ready ? "ready, model " + reader.modelName : "not ready: " + reader.why));
   const readings = createReadingStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
+  const math = mathDoor({ url: mathUrl, env, fetch: (u, init) => netFetch(u, init), timeout: (ms) => AbortSignal.timeout(ms), now });
   const notebook = createNotebook({
     pages,
     readings,
     reader,
-    math: mathDoor({ url: mathUrl, env, fetch: (u, init) => netFetch(u, init), timeout: (ms) => AbortSignal.timeout(ms), now }),
+    math,
     style: privateTextFile(join(options.dataDir, "style.json")),
     maxUsdPerDay,
     spentToday: async () => spent(await ledger.entries()),
@@ -331,7 +359,20 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
           scheduler: options.scheduler ?? simpleScheduler(),
           now,
         }),
+        { math },
       ),
+      hand: createHandApi({
+        store: createHandStore({
+          handFile: privateTextFile(join(options.dataDir, "hand.json")),
+          progressFile: privateTextFile(join(options.dataDir, "hand-progress.json")),
+          blobs: stores.sync.blobs,
+          log: stores.log,
+          now,
+          newId: () => crypto.randomUUID(),
+        }),
+        reader,
+        log,
+      }),
       exporter: options.exportEnabled === false ? null : createExporter({ pages, strokes: stores.store, readings, log }),
       log,
     },
@@ -415,6 +456,36 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   return { port, urls, stop };
 }
 
+/** The server's options from the parsed flags. */
+function serverOptions(args: ServerArgs, dataDir: string, env?: (name: string) => string | undefined): StartOptions {
+  return {
+    port: args.port,
+    tailscale: args.tailscale,
+    allowHosts: args.allowHosts,
+    dev: args.dev,
+    dataDir,
+    log: console.log,
+    maxPages: args.maxPages,
+    maxBytes: args.maxBytes,
+    readModel: args.readModel,
+    providers: args.providers,
+    maxUsdPerDay: args.maxUsdPerDay,
+    estimateUsdPerCall: args.estimateUsdPerCall,
+    allowRemoteMath: args.allowRemoteMath,
+    exportEnabled: !args.noExport,
+    ...(env ? { env } : {}),
+    ...(args.tlsCert !== null && args.tlsKey !== null ? { tls: { cert: args.tlsCert, key: args.tlsKey } } : {}),
+  };
+}
+
+function announce(args: ServerArgs, running: RunningServer): void {
+  for (const url of running.urls) console.log("lara-server: " + url);
+  const scheme = args.tlsCert !== null ? "https://" : "http://";
+  for (const h of args.allowHosts) console.log("lara-server: also as " + scheme + h + ":" + running.port + "/ (--allow-host)");
+  const note = secureContextNote(args);
+  if (note !== null) console.log(note);
+}
+
 if (import.meta.main) {
   let command;
   try {
@@ -424,7 +495,7 @@ if (import.meta.main) {
     process.exit(2);
   }
   const defaultData = join(import.meta.dir, "..", "data");
-  if (command.kind !== "serve") {
+  if (command.kind !== "serve" && command.kind !== "up") {
     try {
       const code = await runDeviceCommand(command, {
         devices: deviceRegistryAt(command.dataDir ?? defaultData),
@@ -443,38 +514,36 @@ if (import.meta.main) {
     console.log(USAGE);
     process.exit(0);
   }
-  let running: RunningServer;
-  try {
-    running = await startServer({
-      port: args.port,
-      tailscale: args.tailscale,
-      allowHosts: args.allowHosts,
-      dev: args.dev,
-      dataDir: args.dataDir ?? defaultData,
+  if (command.kind === "up") {
+    const edges = nodeLauncherEdges(console.log);
+    await runUp({
+      noMath: command.noMath,
+      startMath: () => startMath(edges, { serviceDir: join(import.meta.dir, "..", "..", "..", "services", "fundera") }),
+      startServer: async (env) => {
+        const running = await startServer(serverOptions(args, args.dataDir ?? defaultData, env));
+        announce(args, running);
+        return running;
+      },
+      baseEnv: (name) => process.env[name],
+      onSignal: (sig, handler) => process.on(sig, handler),
+      onExit: (handler) => process.on("exit", handler),
+      exit: (code) => process.exit(code),
       log: console.log,
-      maxPages: args.maxPages,
-      maxBytes: args.maxBytes,
-      readModel: args.readModel,
-      providers: args.providers,
-      maxUsdPerDay: args.maxUsdPerDay,
-      estimateUsdPerCall: args.estimateUsdPerCall,
-      allowRemoteMath: args.allowRemoteMath,
-      exportEnabled: !args.noExport,
-      ...(args.tlsCert !== null && args.tlsKey !== null ? { tls: { cert: args.tlsCert, key: args.tlsKey } } : {}),
     });
-  } catch (e) {
-    console.error("lara-server: " + (e as Error).message);
-    process.exit(1);
-  }
-  for (const url of running.urls) console.log("lara-server: " + url);
-  const scheme = args.tlsCert !== null ? "https://" : "http://";
-  for (const h of args.allowHosts) console.log("lara-server: also as " + scheme + h + ":" + running.port + "/ (--allow-host)");
-  const note = secureContextNote(args);
-  if (note !== null) console.log(note);
-  for (const sig of ["SIGINT", "SIGTERM"] as const) {
-    process.on(sig, () => {
-      running.stop();
-      process.exit(0);
-    });
+  } else {
+    let running: RunningServer;
+    try {
+      running = await startServer(serverOptions(args, args.dataDir ?? defaultData));
+    } catch (e) {
+      console.error("lara-server: " + (e as Error).message);
+      process.exit(1);
+    }
+    announce(args, running);
+    for (const sig of ["SIGINT", "SIGTERM"] as const) {
+      process.on(sig, () => {
+        running.stop();
+        process.exit(0);
+      });
+    }
   }
 }

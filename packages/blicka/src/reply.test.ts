@@ -46,6 +46,16 @@ describe("checkReply", () => {
     expect(r.ok && r.blocks[0]).toEqual({ kind: "math", latex: "x=1", doubt: 0.6, doubts: [], why: "smudged" });
   });
 
+  test("keeps a list number in the label, trimmed, and drops a blank one", () => {
+    const r = checkReply({ text: replyJson([{ latex: "x=1", label: " 2. " }, { latex: "y", label: "  " }]) });
+    expect(r.ok && r.blocks.map((b) => b.label)).toEqual(["2.", undefined]);
+  });
+
+  test("refuses a label that holds a mark or is not a string", () => {
+    expect(checkReply({ text: replyJson([{ latex: "x", label: `${O}2${C}.` }]) }).ok).toBe(false);
+    expect(checkReply({ text: replyJson([{ latex: "x", label: 2 }]) }).ok).toBe(false);
+  });
+
   test("refuses a reason that is not a string", () => {
     expect(checkReply({ text: replyJson([{ latex: "x", why: 3 }]) }).ok).toBe(false);
   });

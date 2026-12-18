@@ -18,6 +18,8 @@ export interface TruthLine {
   readonly text?: string;
   /** For a math line: LaTeX, without $ or display delimiters. */
   readonly latex?: string;
+  /** The list number written before the line ("2."); it may instead start the text or latex. */
+  readonly label?: string;
 }
 
 export interface TruthFile {
@@ -102,7 +104,8 @@ export function checkTruth(value: unknown, options: { name: string; publicLicenc
         problems.push(`${at}: not an object`);
         return;
       }
-      for (const key of Object.keys(line)) if (!["kind", "text", "latex"].includes(key)) problems.push(`${at}: unknown field "${key}"`);
+      for (const key of Object.keys(line)) if (!["kind", "text", "latex", "label"].includes(key)) problems.push(`${at}: unknown field "${key}"`);
+      if (line.label !== undefined && (typeof line.label !== "string" || line.label.trim() === "")) problems.push(`${at}: a label is text`);
       if (line.kind === "text") {
         if (typeof line.text !== "string" || line.text.trim() === "") problems.push(`${at}: a text line needs text`);
         if (line.latex !== undefined) problems.push(`${at}: a text line has no latex`);

@@ -2,16 +2,17 @@
  * The trainer as a pure state machine: plain data in, plain data out. Each step returns a new
  * state and a short notice a screen reader announces.
  */
-import { applyAdjustments, type Adjustment, setSetting, type SettingId } from "../adjust.ts";
+import { applyAdjustments, type Adjustment, setNatural, setSetting, type SettingId, withVariation } from "../adjust.ts";
 import { BUILTIN_HAND } from "../builtin.ts";
 import { blendGlyph, fitGlyph } from "../fit.ts";
-import { type Glyph, type Hand, HandError, TOOL_PRESETS } from "../form.ts";
+import { type Glyph, type Hand, HandError, MAX_VARIATION, type NaturalFeatureId, TOOL_PRESETS, type VariationKind } from "../form.ts";
+import { glyphsFor } from "../write.ts";
 import { hashSeed, type Stroke } from "../linje.ts";
 import { charFor, DEFAULT_QUEUE } from "./queue.ts";
 import { judgeSample, type SlipVerdict } from "./slip.ts";
 
 export const TRAINER_FORMAT = "handstil.trainer" as const;
-export const TRAINER_FORMAT_VERSION = 1 as const;
+export const TRAINER_FORMAT_VERSION = 2 as const;
 
 export interface TrainerRules {
   /** Samples needed before the trainer fits an ideal. */
@@ -97,7 +98,10 @@ export type TrainerAction =
   | { readonly type: "tool"; readonly kind: "pen" | "pencil" }
   | { readonly type: "newSeed" }
   | { readonly type: "adjust"; readonly adjustments: readonly Adjustment[] }
-  | { readonly type: "undoAdjust" };
+  | { readonly type: "undoAdjust" }
+  /** How much the current letter varies: one kind, or `all`, as a multiplier over the hand's jitter. */
+  | { readonly type: "vary"; readonly kind: VariationKind | "all"; readonly value: number }
+  | { readonly type: "natural"; readonly feature: NaturalFeatureId; readonly on: boolean };
 
 const EMPTY: TrainerEntry = { status: "collecting", samples: [] };
 
@@ -141,7 +145,7 @@ const joinable = (key: string): boolean => /^[a-zA-Z]$/.test(key);
 function refit(state: TrainerState, key: string, samples: readonly TrainerSample[], keep: TrainerEntry): TrainerEntry {
   const base = { samples, ...(keep.previous !== undefined ? { previous: keep.previous } : {}) };
   if (samples.length < state.rules.fitAfter) return { ...base, status: "collecting" };
-  const fit = fitGlyph({ samples, points: state.rules.points, metrics: state.hand.metrics, joinable: joinable(key) });
+  const fit = fitGlyph({ samples, points: state.rules.points, metrics: state.hand.metrics, base: state.hand.settings.jitter, joinable: joinable(key) });
   return { ...base, status: "fitted", fitted: fit.glyph, slant: fit.slant };
 }
 
@@ -276,6 +280,7 @@ function apply(state: TrainerState, action: TrainerAction): TrainerState {
         weight,
         points: state.rules.points,
         metrics: state.hand.metrics,
+        base: state.hand.settings.jitter,
         joinable: joinable(key),
       });
       const next: TrainerEntry = { ...entry, samples: [...entry.samples, action.sample], fitted: glyph };
@@ -311,6 +316,23 @@ function apply(state: TrainerState, action: TrainerAction): TrainerState {
     case "adjust": {
       const result = applyAdjustments(state.hand, action.adjustments);
       return { ...state, hand: result.hand, undo: result.undo, notice: `Applied ${result.applied.length} adjustments.` };
+    }
+    case "vary": {
+      if (!(Number.isFinite(action.value) && action.value >= 0 && action.value <= MAX_VARIATION)) {
+        return { ...state, notice: `Not done: a letter's variation is from 0 to ${MAX_VARIATION} times the hand's.` };
+      }
+      const set = (g: Glyph): Glyph => withVariation(g, action.kind, action.value);
+      const found = glyphsFor(state.hand, key);
+      // The hand's glyph changes when it is what the preview writes: accepted, or nothing fitted yet.
+      const inHand = found && (entry.status === "accepted" || !entry.fitted);
+      const hand = inHand ? { ...state.hand, glyphs: { ...state.hand.glyphs, [found.key]: found.variants.map(set) } } : state.hand;
+      if (!entry.fitted && !inHand) return { ...state, notice: `The hand has no ${describeKey(key)} yet.` };
+      const entries = entry.fitted ? { ...state.entries, [key]: { ...entry, fitted: set(entry.fitted) } } : state.entries;
+      return { ...state, hand, entries, notice: "" };
+    }
+    case "natural": {
+      const hand = setNatural(state.hand, action.feature, action.on);
+      return { ...state, hand, notice: "" };
     }
     case "undoAdjust": {
       if (!state.undo) return { ...state, notice: "Nothing to undo." };

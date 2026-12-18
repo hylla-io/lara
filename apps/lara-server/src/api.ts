@@ -6,6 +6,7 @@
  */
 import { API_HIDE, API_SHOW, API_STROKES } from "lara-sida";
 import { API_EXPORT, type Exporter } from "./export.ts";
+import { API_HAND, type HandApi, isHandPath } from "./hand-api.ts";
 import { isNotebookPath, type Notebook } from "./notebook.ts";
 import { originAllowed } from "./rules.ts";
 import { StoreInputError, type StrokeStore } from "./store.ts";
@@ -18,6 +19,7 @@ export interface ApiDeps {
   readonly store: StrokeStore;
   readonly notebook: Notebook;
   readonly study: StudyApi;
+  readonly hand: HandApi;
   /** null when the export is turned off (--no-export). */
   readonly exporter: Exporter | null;
   readonly log: (line: string) => void;
@@ -26,7 +28,7 @@ export interface ApiDeps {
 const isStrokePath = (path: string): boolean => path === API_STROKES || path.startsWith(API_STROKES + "/");
 
 export function isApiPath(path: string): boolean {
-  return isStrokePath(path) || isNotebookPath(path) || isStudyPath(path) || path === API_EXPORT;
+  return isStrokePath(path) || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || path === API_EXPORT;
 }
 
 const json = (status: number, value: unknown): Response =>
@@ -36,7 +38,7 @@ const refuse = (status: number, error: string, message: string): Response => jso
 /** The methods a path takes. */
 function methodsOf(path: string): readonly string[] {
   if (path === API_EXPORT) return ["GET"];
-  if (path === API_GRAPH) return ["GET", "PUT"];
+  if (path === API_GRAPH || path === API_HAND) return ["GET", "PUT"];
   return ["GET", "POST"];
 }
 
@@ -57,7 +59,7 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
         if (deps.exporter === null) return refuse(403, "export-off", "the export is turned off on this server (--no-export)");
         return await deps.exporter.get(query);
       }
-      return (await deps.study.get(path)) ?? (await deps.notebook.get(path, query)) ?? refuse(404, "not-found", "not found");
+      return (await deps.study.get(path)) ?? (await deps.hand.get(path)) ?? (await deps.notebook.get(path, query)) ?? refuse(404, "not-found", "not found");
     }
     if (!originAllowed({ origin: request.headers.get("origin"), host, secure })) return refuse(403, "origin", "this Origin may not write");
     // A JSON content type makes a cross-site browser ask first, and this server never says yes.
@@ -68,11 +70,11 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
     if (length > MAX_BODY) return refuse(413, "too-large", "the request is larger than " + MAX_BODY + " bytes");
     const body = await request.text();
     if (body.length > MAX_BODY) return refuse(413, "too-large", "the request is larger than " + MAX_BODY + " bytes");
-    if (request.method === "PUT") return (await deps.study.put(path, body)) ?? refuse(404, "not-found", "not found");
+    if (request.method === "PUT") return (await deps.study.put(path, body)) ?? (await deps.hand.put(path, body)) ?? refuse(404, "not-found", "not found");
     if (path === API_STROKES) return json(200, await deps.store.add(page, body));
     if (path === API_HIDE) return json(200, { hidden: await deps.store.hide(page, body) });
     if (path === API_SHOW) return json(200, { shown: await deps.store.show(page, body) });
-    return (await deps.study.post(path, body)) ?? (await deps.notebook.post(path, body)) ?? refuse(404, "not-found", "not found");
+    return (await deps.study.post(path, body)) ?? (await deps.hand.post(path, body)) ?? (await deps.notebook.post(path, body)) ?? refuse(404, "not-found", "not found");
   } catch (e) {
     if (e instanceof StoreInputError) return refuse(400, "bad-request", e.message);
     if ((e as Error).name === "CapError") return refuse(507, "full", (e as Error).message);

@@ -1,12 +1,15 @@
-/** The trainer's styles as one string, for a <style> element; no outside CSS. */
+/**
+ * The trainer's styles as one string, for a <style> element; no outside CSS. The sample strokes
+ * (--hs-ghost) keep at least 3:1 against the paper in both schemes, as graphics need.
+ */
 export const TRAINER_STYLES = `
 .hs-trainer {
-  --hs-paper: #faf9f6; --hs-ink: #1b1a18; --hs-accent: #2b55c9; --hs-hairline: #e6e2da; --hs-muted: #5f5a52; --hs-ghost: #b9b3a8;
+  --hs-paper: #faf9f6; --hs-ink: #1b1a18; --hs-accent: #2b55c9; --hs-hairline: #e6e2da; --hs-muted: #5f5a52; --hs-ghost: #857e73;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--hs-ink); background: var(--hs-paper);
   padding: 16px; display: grid; gap: 16px; max-width: 960px;
 }
 @media (prefers-color-scheme: dark) {
-  .hs-trainer { --hs-paper: #1b1a18; --hs-ink: #f1eee8; --hs-accent: #8fa9ff; --hs-hairline: #3a3732; --hs-muted: #b8b2a7; --hs-ghost: #6d675e; }
+  .hs-trainer { --hs-paper: #1b1a18; --hs-ink: #f1eee8; --hs-accent: #8fa9ff; --hs-hairline: #3a3732; --hs-muted: #b8b2a7; --hs-ghost: #7d776d; }
 }
 .hs-trainer h2, .hs-trainer h3 { margin: 0; font-weight: 600; }
 .hs-trainer h2 { font-size: 1.25rem; } .hs-trainer h3 { font-size: 1rem; }
@@ -33,6 +36,15 @@ export const TRAINER_STYLES = `
 .hs-samples li { display: grid; gap: 4px; justify-items: center; border: 1px solid var(--hs-hairline); border-radius: 8px; padding: 4px; }
 .hs-samples svg { width: 72px; height: 72px; }
 .hs-samples .hs-line { vector-effect: non-scaling-stroke; stroke-width: 2px; }
+.hs-variations { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 4px; padding: 0; margin: 0; }
+.hs-variations li { border: 1px solid var(--hs-hairline); border-radius: 8px; }
+.hs-variations svg { display: block; width: 100%; height: 64px; }
+.hs-vary { display: grid; gap: 8px; }
+.hs-vary-more summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.hs-natural { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.hs-natural legend { font-weight: 600; padding: 0; }
+.hs-natural label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+.hs-natural input { width: 22px; height: 22px; accent-color: var(--hs-accent); }
 .hs-compare { height: 200px; border: 1px solid var(--hs-hairline); border-radius: 12px; }
 /* The preview is a sheet of paper in either scheme, so the tool's own ink colour keeps its contrast. */
 .hs-preview { border: 1px solid var(--hs-hairline); border-radius: 12px; height: 180px; overflow: hidden; background: #faf9f6; }

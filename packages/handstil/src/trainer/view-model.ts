@@ -1,30 +1,17 @@
 /** What the trainer view shows, worked out as plain data so it is tested without a browser. */
 import { normaliseSample } from "../fit.ts";
-import type { Glyph, HandMetrics } from "../form.ts";
+import { type Glyph, type Hand, type HandMetrics, VARIATION_KINDS, type VariationKind } from "../form.ts";
+import { hashSeed } from "../linje.ts";
+import { glyphsFor, write, type Written } from "../write.ts";
+import { guideLines } from "../guide.ts";
 import { charFor } from "./queue.ts";
 import { currentKey, entryOf, type TrainerSample, type TrainerState } from "./state.ts";
 
 export const DEFAULT_SEED_TEXT = "The quick brown fox jumps over the lazy dog.";
 export const DEFAULT_FORMULA = "∫ f(x) dx = π/2 ± √(α+β)";
 
-/** The guide lines in a box `height` tall: one em is 0.6 of the box, the baseline at 0.72. */
-export function guideLines(metrics: HandMetrics, height: number): {
-  em: number;
-  baseline: number;
-  xLine: number;
-  capLine: number;
-  descender: number;
-} {
-  const em = height * 0.6;
-  const baseline = height * 0.72;
-  return {
-    em,
-    baseline,
-    xLine: baseline - metrics.xHeight * em,
-    capLine: baseline - metrics.capHeight * em,
-    descender: baseline + metrics.descent * em,
-  };
-}
+export { guideLines };
+
 
 /** A sample from strokes written in a box `height` tall. */
 export function sampleFromBox(strokes: TrainerSample["strokes"], metrics: HandMetrics, height: number): TrainerSample {
@@ -120,4 +107,54 @@ export function compareView(state: TrainerState): { viewBox: string; samples: st
     samples,
     ideal: e.fitted ? glyphPaths(e.fitted) : [],
   };
+}
+
+/** Words for each kind of a letter's variation, for the per-letter panel. */
+export const VARIATION_LABELS: Readonly<Record<VariationKind, string>> = {
+  starts: "Where strokes start",
+  ends: "Where strokes end",
+  curvature: "How curves bow",
+  width: "Width",
+  size: "Size",
+  slant: "Lean",
+  baseline: "Height on the baseline",
+};
+
+/** How many fresh variations the per-letter panel draws. */
+export const VARIATION_COUNT = 12;
+
+export interface LetterVariationView {
+  /** The glyph the panel shows: the fitted ideal while it waits for accept, else the hand's. */
+  readonly glyph: Glyph | undefined;
+  readonly all: number;
+  readonly kinds: readonly { readonly kind: VariationKind; readonly label: string; readonly value: number }[];
+}
+
+/** The current letter's glyph and its variation multipliers, as the panel's sliders show them. */
+export function letterVariation(state: TrainerState): LetterVariationView {
+  const key = currentKey(state);
+  const e = entryOf(state, key);
+  const glyph = e.status !== "accepted" && e.fitted ? e.fitted : glyphsFor(state.hand, key)?.variants[0];
+  return {
+    glyph,
+    all: glyph?.variation?.all ?? 1,
+    kinds: VARIATION_KINDS.map((kind) => ({ kind, label: VARIATION_LABELS[kind], value: glyph?.variation?.[kind] ?? 1 })),
+  };
+}
+
+/**
+ * The current letter written `count` times, each from its own seed off the trainer's seed, so the
+ * person sees how much it varies. A new seed draws a fresh row.
+ */
+export function variationRow(state: TrainerState, options: { count?: number; size?: number } = {}): { seed: number; written: Written }[] {
+  const key = currentKey(state);
+  const { glyph } = letterVariation(state);
+  if (!glyph) return [];
+  const hand: Hand = { ...state.hand, glyphs: { ...state.hand.glyphs, [key]: [glyph] } };
+  const text = glyphsFor(hand, charFor(key))?.key === key ? charFor(key) : key;
+  const size = options.size ?? 40;
+  return Array.from({ length: options.count ?? VARIATION_COUNT }, (_, i) => {
+    const seed = hashSeed(state.seed, "vary", i) >>> 0;
+    return { seed, written: write(text, hand, { seed, x: size * 0.3, y: size * 1.05, size, idPrefix: `v${i}-` }) };
+  });
 }

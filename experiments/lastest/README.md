@@ -43,6 +43,8 @@ match its file name, or a public item has a licence it does not know.
 - A math line holds LaTeX with no `$` or `\\[`. Working that runs over several lines can be
   one line per written line, or one `aligned` block with `\\\\` between lines, as the
   readers are asked to give it.
+- A list number before a line ("2.") may start the text or LaTeX, or go in a `"label"` field
+  of the line. Either way it is scored apart from the line, as "Labels right".
 - Leave out drawings and crossed-out work: they are not scored.
 
 How it is scored: spacing, `x^{2}` against `x^2`, `\\left(` against `(` and the like do not

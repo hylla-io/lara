@@ -1,15 +1,19 @@
 import { assertGraph, DEFAULT_LIMITS, emptyGraph, type Limits, shortHash } from "karta";
-import { isModelError, type Message, type Model, type Request, type Response } from "uttag";
+import type { Model, Request, Response } from "uttag";
 import { jsonOf, readWindowAnswer, WINDOW_SCHEMA } from "./answer.ts";
-import { assemble } from "./assemble.ts";
-import { blockedWindows, type CallLine, jobFiles, type LostCall, lostCalls, readCalls, recordedAnswers, sentCalls } from "./calls.ts";
-import { retryMessage, systemPrompt, windowMessage } from "./prompt.ts";
+import { type Assembled, assemble } from "./assemble.ts";
+import { addUsage, askTwice, CallLog, type Checked, lostMessage, settleLost, userMessage } from "./call-log.ts";
+import { jobFiles, type LostCall } from "./calls.ts";
+import { systemPrompt, windowMessage } from "./prompt.ts";
 import { DEFAULT_MAX_QUOTED_WORDS } from "./quote.ts";
 import { DEFAULT_SEEN_GRAMS, SeenGrams } from "./seen.ts";
 import { type SplitOptions, splitBook } from "./split.ts";
 import { fileStore, loadState, saveState, type StateStore } from "./state.ts";
 import { DEFAULT_SUMMARY_CHARS, runningSummary } from "./summary.ts";
 import type { Book, JobState } from "./types.ts";
+
+/** The ledger tag of the book pass's calls; each call adds its id (callTag). */
+export const WINDOW_TAG = "lara-bok:window";
 
 export interface RunOptions {
   book: Book;
@@ -25,13 +29,13 @@ export interface RunOptions {
   maxOutputTokens?: number;
   /** A call's cost guess before sending, written in its intent line. Default 0. */
   estimateUsd?: (request: Request) => number;
-  /** Send again a window whose last call was lost in a stop. Off by default: that call may have been paid. */
+  /** Send again a window whose last call was lost or failed. Off by default: that call may have been paid. */
   retryLost?: boolean;
   /**
-   * Told of calls lost in an earlier stop, before they are marked lost; the caller counts them
-   * against its cap. sent: every call of the log that was sent or may have been, lost ones too.
+   * Told of calls of an earlier run possibly paid whose answer never came (stopped, or failed
+   * after sending), before they are closed; the caller counts them against its cap.
    */
-  onLost?: (lost: readonly LostCall[], sent: number) => Promise<void>;
+  onLost?: (lost: readonly LostCall[]) => Promise<void>;
   /** The bound of the store of text shown so far. Default DEFAULT_SEEN_GRAMS. */
   seenGrams?: number;
   /** Told after each window is saved. */
@@ -61,10 +65,11 @@ const OTHER_JOB = "lara-bok: the job state belongs to another book or other sett
  * and records it. The state is saved after every window, so after a stop (a model error, a
  * limit, a crash) the same call goes on from the first window not done.
  *
- * Every call writes a synced intent line before it is sent and a result line, with the answer,
- * after. On a resume an answer of a window not yet saved is used again, not paid for again; an
- * intent with no result is told to onLost, counted in the usage at its estimate, and its window
- * is not sent again unless retryLost is set.
+ * Every call writes a synced intent line before it is sent and a result line after (see
+ * CallLog). On a resume an answer of a window not yet saved is used again, not paid for again;
+ * a call possibly paid whose answer never came (stopped, or failed after sending) is told to
+ * onLost, counted in the usage at its estimate, and its window is not sent again unless
+ * retryLost is set.
  */
 export async function runBook(o: RunOptions): Promise<JobState> {
   const store = o.store ?? fileStore;
@@ -74,106 +79,40 @@ export async function runBook(o: RunOptions): Promise<JobState> {
   const windows = splitBook(o.book.text, settings.split);
   const saved = await loadState(store, files.state);
   if (saved && saved.key !== key) throw new Error(OTHER_JOB);
-  const logText = await store.read(files.calls);
-  const calls: CallLine[] = readCalls(logText);
-  if (calls.some((l) => l.type === "intent" && l.key !== key)) throw new Error(OTHER_JOB);
+  const log = await CallLog.open({ store, path: files.calls, key, model: o.model, tag: WINDOW_TAG, otherJob: OTHER_JOB, ...(o.estimateUsd ? { estimateUsd: o.estimateUsd } : {}) });
   const state: JobState = saved ?? {
     version: 1, key, windowsDone: 0, graph: { ...emptyGraph(), sources: [o.book.source] }, justifications: [], refused: [],
     usage: { calls: 0, inputTokens: 0, outputTokens: 0 },
   };
   assertGraph(state.graph, { limits: settings.limits });
-
-  // A line cut mid-write must not join the next line.
-  let pendingNewline = logText !== null && logText !== "" && !logText.endsWith("\n");
-  const log = async (line: CallLine): Promise<void> => {
-    await store.appendSynced(files.calls, `${pendingNewline ? "\n" : ""}${JSON.stringify(line)}\n`);
-    pendingNewline = false;
-    calls.push(line);
-  };
-
-  const lost = lostCalls(calls);
-  if (lost.length > 0) {
-    await o.onLost?.(lost, sentCalls(calls));
-    state.usage.lostCalls = (state.usage.lostCalls ?? 0) + lost.reduce((n, l) => n + l.requests, 0);
-    state.usage.lostEstimateUsd = (state.usage.lostEstimateUsd ?? 0) + lost.reduce((n, l) => n + l.estimateUsd, 0);
-    // Saved before the lines that close them: a stop between counts them twice, never not at all.
-    await saveState(store, files.state, state);
-    for (const l of lost) await log({ v: 1, type: "result", id: l.id, outcome: "lost" });
-  }
-  const blocked = blockedWindows(calls);
-  const replay = recordedAnswers(calls);
+  await settleLost(log, state.usage, o.onLost, () => saveState(store, files.state, state));
 
   const seen = new SeenGrams(settings.maxQuotedWords, o.seenGrams ?? DEFAULT_SEEN_GRAMS);
   for (const w of windows.slice(0, state.windowsDone)) seen.add(w.text);
   const system = systemPrompt(o.book.source, settings.maxQuotedWords, settings.limits);
 
-  const ask = async (window: number, attempt: number, request: Request): Promise<Response> => {
-    const kept = replay.get(`${window}:${attempt}`);
-    if (kept !== undefined) {
-      replay.delete(`${window}:${attempt}`);
-      return { text: kept.text, json: kept.json, model: "replayed", usage: kept.usage };
-    }
-    const id = `w${window}-a${attempt}-${calls.length}`;
-    const estimateUsd = o.estimateUsd?.(request) ?? 0;
-    const requests = Math.max(1, o.model.maxRequests?.(request) ?? 1);
-    await log({ v: 1, type: "intent", id, key, window, attempt, requests, estimateUsd });
-    let response: Response;
-    try {
-      response = await o.model.complete(request);
-    } catch (e) {
-      const notSent = isModelError(e) && e.kind === "refused-by-limits";
-      await log({ v: 1, type: "result", id, outcome: notSent ? "not-sent" : "error" });
-      throw e;
-    }
-    const json = jsonOf(response);
-    await log({
-      v: 1, type: "result", id, outcome: "ok", text: response.text, json: json ?? null,
-      usage: { requests: response.usage.requests ?? 1, inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens },
-    });
-    return response;
-  };
-
   for (let i = state.windowsDone; i < windows.length; i++) {
-    if (blocked.has(i) && o.retryLost !== true)
-      throw new Error(`lara-bok: window ${i + 1}: a call was possibly paid and its result lost in a stop; it is not sent again unless you ask with --retry-lost`);
+    if (log.blocked.has(i) && o.retryLost !== true) throw new Error(lostMessage(i));
     const window = windows[i]!;
     seen.add(window.text);
-    const messages: Message[] = [user(windowMessage(o.book.source, window, runningSummary(state.graph, settings.summaryChars)))];
-    let faults: string[] = [];
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const response = await ask(i, attempt, {
-        system, messages, json: { schema: WINDOW_SCHEMA, name: "book_window" }, temperature: 0, tag: "lara-bok:window",
-        ...(o.maxOutputTokens !== undefined ? { maxOutputTokens: o.maxOutputTokens } : {}),
-      });
-      count(state, response);
-      const read = readWindowAnswer(jsonOf(response));
-      const done = read.ok
-        ? assemble(state.graph, read.value, { source: o.book.source, window, maxQuotedWords: settings.maxQuotedWords, limits: settings.limits, seen })
-        : read;
-      if (done.ok) {
-        state.graph = done.graph;
-        state.justifications.push(...done.justifications);
-        faults = [];
-        break;
-      }
-      faults = done.faults;
-      messages.push({ role: "assistant", parts: [{ type: "text", text: response.text || JSON.stringify(response.json ?? null) }] });
-      messages.push(user(retryMessage(faults)));
-    }
-    if (faults.length > 0) state.refused.push({ window: i, faults });
+    const first = userMessage(windowMessage(o.book.source, window, runningSummary(state.graph, settings.summaryChars)));
+    const check = (r: Response): Checked<Assembled & { ok: true }> => {
+      const read = readWindowAnswer(jsonOf(r));
+      if (!read.ok) return read;
+      const a = assemble(state.graph, read.value, { source: o.book.source, window, maxQuotedWords: settings.maxQuotedWords, limits: settings.limits, seen });
+      return a.ok ? { ok: true, value: a } : a;
+    };
+    const done = await askTwice(log, i, {
+      system, json: { schema: WINDOW_SCHEMA, name: "book_window" }, temperature: 0,
+      ...(o.maxOutputTokens !== undefined ? { maxOutputTokens: o.maxOutputTokens } : {}),
+    }, first, check, (u) => addUsage(state.usage, u));
+    if (done.ok) {
+      state.graph = done.value.graph;
+      state.justifications.push(...done.value.justifications);
+    } else state.refused.push({ window: i, faults: done.faults });
     state.windowsDone = i + 1;
     await saveState(store, files.state, state);
     o.onWindow?.(i + 1, windows.length);
   }
   return state;
-}
-
-function user(text: string): Message {
-  return { role: "user", parts: [{ type: "text", text }] };
-}
-
-function count(state: JobState, response: Response): void {
-  state.usage.calls += response.usage.requests ?? 1;
-  state.usage.inputTokens += response.usage.inputTokens;
-  state.usage.outputTokens += response.usage.outputTokens;
 }

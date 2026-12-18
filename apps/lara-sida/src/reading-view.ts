@@ -5,18 +5,20 @@
  * changed, and says so to the server.
  */
 import type { Block } from "blicka";
-import { strokePath } from "linje";
+import type { Hand } from "handstil";
+import { type Stroke, strokePath, type WidthProfile } from "linje";
 import {
   API_READINGS, type CorrectReason, correctBody, correctPath, parseReadings, type ReadingRecord, shownBlocks,
 } from "./api.ts";
 import { type Field, resolveDoubt, shownDoubts, splitDoubts } from "./doubts.ts";
 import { announce, el, getJson, must, ok, postJson } from "./dom.ts";
-import { inHand } from "./hand.ts";
+import { handPicture as drawInHand } from "./hand.ts";
 import { doubtLabel, handLabel, othersLabel } from "./labels.ts";
 import { mathSvg } from "./math-view.ts";
 import { inkTops, stackTops } from "./placement.ts";
 import { mathLines, type StepMark } from "./steps-check.ts";
 import { createStepsChecker, stepMarkView } from "./steps-view.ts";
+import { myHand } from "./stored-hand.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const WIDE = "(min-width: 761px)";
@@ -33,6 +35,8 @@ export interface ReadingView {
   records(): readonly ReadingRecord[];
   /** Places the blocks at their ink again, after the page or the panel changed size. */
   place(): void;
+  /** Shows every block in the person's hand, or goes back to each block's own choice. */
+  wholePageInHand(on: boolean): void;
 }
 
 export function initReading(options: { readonly page: string }): ReadingView {
@@ -49,6 +53,20 @@ export function initReading(options: { readonly page: string }): ReadingView {
   const localOnly = new Set<string>();
   const rawShown = new Set<string>();
   const handShown = new Set<string>();
+  /** A new variation is a new seed, per block. */
+  const variations = new Map<string, number>();
+  let allInHand = false;
+  let hand: Hand | null = null;
+  let handAsked = false;
+  const inHandNow = (key: string): boolean => allInHand || handShown.has(key);
+  function askHand(): void {
+    if (handAsked) return;
+    handAsked = true;
+    void myHand().then((h) => {
+      hand = h;
+      if (h) render();
+    });
+  }
   let openDoubt: string | null = null;
   let typing: string | null = null;
   const steps = createStepsChecker({ rerender: (key) => render(key) });
@@ -159,20 +177,36 @@ export function initReading(options: { readonly page: string }): ReadingView {
   }
 
   function handPicture(block: Block, key: string): Element {
-    const written = inHand({ block, blockId: key, size: 28 });
+    const pic = drawInHand({ block, blockId: key, size: 28, ...(hand ? { hand } : {}), variation: variations.get(key) ?? 0 });
     const svg = document.createElementNS(SVG_NS, "svg");
     let maxX = 1;
     let maxY = 1;
-    for (const stroke of written.strokes) {
-      const out = strokePath(stroke, { profile: written.widthProfile });
-      if (out.bounds) {
-        maxX = Math.max(maxX, out.bounds.maxX);
-        maxY = Math.max(maxY, out.bounds.maxY);
+    const draw = (strokes: readonly Stroke[], profile: WidthProfile | undefined): void => {
+      for (const stroke of strokes) {
+        const out = strokePath(stroke, profile ? { profile } : {});
+        if (out.bounds) {
+          maxX = Math.max(maxX, out.bounds.maxX);
+          maxY = Math.max(maxY, out.bounds.maxY);
+        }
+        const p = document.createElementNS(SVG_NS, "path");
+        p.setAttribute("d", out.d);
+        p.setAttribute("fill", "currentColor");
+        svg.append(p);
       }
-      const p = document.createElementNS(SVG_NS, "path");
-      p.setAttribute("d", out.d);
-      p.setAttribute("fill", "currentColor");
-      svg.append(p);
+    };
+    if (pic.kind === "text") draw(pic.written.strokes, pic.written.widthProfile);
+    else {
+      draw(pic.math.strokes, pic.math.profile);
+      maxX = Math.max(maxX, pic.math.width - 6);
+      maxY = Math.max(maxY, pic.math.height - 6);
+      for (const t of pic.math.texts) {
+        const n = document.createElementNS(SVG_NS, "text");
+        n.setAttribute("x", t.x.toFixed(1));
+        n.setAttribute("y", t.y.toFixed(1));
+        n.setAttribute("font-size", t.size.toFixed(1));
+        n.textContent = t.text;
+        svg.append(n);
+      }
     }
     const w = Math.ceil(maxX + 6);
     const h = Math.ceil(maxY + 6);
@@ -180,9 +214,15 @@ export function initReading(options: { readonly page: string }): ReadingView {
     svg.setAttribute("width", String(w));
     svg.setAttribute("height", String(h));
     svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", handLabel(block));
+    svg.setAttribute("aria-label", handLabel(block) + (hand ? "" : " (the built-in hand; make your own on the My hand page)"));
     svg.classList.add("hand");
-    return svg;
+    const again = el("button", { text: "New variation", attrs: { type: "button", "data-focus": key + ":variation" } });
+    again.addEventListener("click", () => {
+      variations.set(key, (variations.get(key) ?? 0) + 1);
+      render(key + ":variation");
+      announce("Written again, a little differently.");
+    });
+    return el("div", { class: "hand-wrap" }, [svg, again]);
   }
 
   function blockView(record: ReadingRecord, blocks: readonly Block[], b: number, step?: { readonly mark: StepMark; readonly line: number }): HTMLElement {
@@ -212,10 +252,19 @@ export function initReading(options: { readonly page: string }): ReadingView {
       controls.append(toggle("LaTeX", rawShown.has(key), key + ":raw", () => (rawShown.has(key) ? rawShown.delete(key) : rawShown.add(key))));
     }
     if (block.kind !== "figure") {
-      controls.append(toggle("In my hand", handShown.has(key), key + ":hand", () => (handShown.has(key) ? handShown.delete(key) : handShown.add(key))));
+      controls.append(toggle("In my hand", inHandNow(key), key + ":hand", () => {
+        askHand();
+        if (allInHand) {
+          // Turning one block off while the whole page is in hand leaves the others on.
+          allInHand = false;
+          for (const r of records) blocksOf(r).forEach((x, i) => x.kind !== "figure" && handShown.add(r.id + ":" + i));
+        }
+        if (handShown.has(key)) handShown.delete(key);
+        else handShown.add(key);
+      }));
     }
     const article = el("article", { class: "block", attrs: { tabindex: "-1", "data-focus": key, "aria-label": KIND_NAMES[block.kind] + " block" } }, [head, body, controls]);
-    if (handShown.has(key)) article.append(handPicture(block, key));
+    if (block.kind !== "figure" && inHandNow(key)) article.append(handPicture(block, key));
     return article;
   }
 
@@ -326,5 +375,11 @@ export function initReading(options: { readonly page: string }): ReadingView {
     },
     records: () => records,
     place,
+    wholePageInHand(on) {
+      allInHand = on;
+      if (!on) handShown.clear();
+      if (on) askHand();
+      render();
+    },
   };
 }

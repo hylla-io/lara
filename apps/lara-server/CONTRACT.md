@@ -29,7 +29,7 @@ body at most 8 MiB. Every endpoint, the stroke endpoints too, answers a refusal 
 
 | When | Status | error |
 | --- | --- | --- |
-| Not GET or POST (export: not GET; graph: not GET or PUT) | 405 | `method` |
+| Not GET or POST (export: not GET; graph and hand: not GET or PUT) | 405 | `method` |
 | Another Origin | 403 | `origin` |
 | Not `application/json` | 415 | `content-type` |
 | Body over 8 MiB | 413 | `too-large` |
@@ -85,7 +85,7 @@ entries (`{ v: 1, page, reading, blocks, reason, meta? }`), both aimed at `readi
 ## Study (the concept graph and mastery)
 
 The graph is `data/graph.json` (karta's JSON form) and the mastery history `data/mastery.json`
-(`{ v: 1, histories: { <concept id>: [{ at, grade, credit }] } }`), each replaced whole and
+(`{ v: 1, histories: { <concept id>: [{ at, grade, credit }] }, reveals?: [{ at, problem }] }`), each replaced whole and
 atomically. karta does all graph logic; times come from the server's clock. A concept is mastered
 when karta's scheduler gives it a recall strength of at least 0.8 now. A stored file that does not
 read answers 500 `store` and is left as it is.
@@ -96,8 +96,21 @@ read answers 500 `store` and is left as it is.
   checker find no fault; 422 `bad-graph` with `faults: [{ id?, message }]` otherwise; 400
   `bad-request` when the body is not JSON or has no `graph`.
 - `GET /api/concept/<id>` (the id URI-encoded) → 200 `{ explain }`, the Explanation karta's
-  `explain(graph, id, mastered)` gives (its `value`, not the ok wrapper); 404 `not-found`; 422
-  `bad-graph` with `faults` when karta cannot explain it.
+  `explain(graph, id, mastered)` gives (its `value`, not the ok wrapper), with every problem made
+  public: `{ id, statement, concepts, difficulty, answer: { kind, options? }, hintCount, span?,
+  redistributable? }`. No answer value, hint or solution is sent; a choice keeps its options
+  (`{ id, blocks }`). 404 `not-found`; 422 `bad-graph` with `faults` when karta cannot explain it.
+- `POST /api/problem/<id>/hint`, body `{ n }` (a whole number from 0) → 200 `{ n, hint: Block[],
+  hintCount }`, the nth hint only; 400 `bad-request`; 404 `not-found` (no such problem, or no hint n).
+- `POST /api/problem/<id>/check`, body `{ answer }` → 200 `{ verdict: "right" | "wrong" }` or
+  `{ verdict: "cannot-check", why }`. A number (or numeric text) and a choice (a list of option ids)
+  are graded by karta; an expression (SymPy text, at most 2000 characters) goes to the math
+  service's `/equal`, and only its verdict is used ("unknown", a 422 or no service is
+  "cannot-check"); a proof or free answer is "cannot-check". The answer itself is never sent.
+  404 `not-found`; 400 `bad-request`.
+- `POST /api/problem/<id>/reveal`, body `{}` or empty → 200 `{ solution: Block[] }`, and the
+  reveal is recorded in the mastery file as `reveals: [{ at, problem }]`; a reveal is not a review
+  and changes no schedule. 404 `not-found`; 507 `full`.
 - `GET /api/next` → 200 `{ frontier: [{ id, title, one_line }] }`: karta's frontier over the
   stored mastery, in graph order.
 - `POST /api/mastery`, body `{ concept, grade: "again" | "hard" | "good" | "easy" }` → 200
@@ -115,7 +128,48 @@ read answers 500 `store` and is left as it is.
   series, evaluate, equal, check-steps; the body is passed to the math service as it is.
   → the service's status and JSON body; 404 `not-found` (no such op); 413 `too-large` (over
   256 KiB); 503 `no-math` (no secret, no answer in 15 s, refused secret, or not JSON).
-  `check-steps` takes `{ steps: string[], syntax: "latex" }`.
+  `check-steps` takes `{ steps: string[], syntax: "latex" }` and answers 200 only
+  `{ pairs: [{ from, to, verdict }] }`: the service's reason and counterexample are removed here,
+  since they can show the right line; an answer that does not read is 503 `no-math`.
+
+## The hand (handstil)
+
+The person's hand is `data/hand.json` and the trainer progress `data/hand-progress.json`, each
+replaced whole and atomically. handstil is not a dependency of this server, so a hand is checked
+here only by its outline: a JSON object with `format: "handstil.hand"` and a whole `version` from
+1, at most 4 MiB as JSON; progress likewise with `format: "handstil.trainer"`. The page runs
+handstil's own validator before it sends one. Every save is also a change-log entry of kind
+`hand.save`, payload `{ v: 1, hand: <sha256>, handBytes, progress?: <sha256>, progressBytes?,
+meta: { seen } }`, the bytes kept in the blob store under that sha256, so a paired device can fetch
+them by `/sync/blob/<sha256>`.
+
+- `GET /api/hand` → 200 `{ hand: Hand | null, progress: TrainerProgress | null }`; 500 `store`
+  when a stored file does not read.
+- `PUT /api/hand`, body `{ hand, progress? }` → 200 `{ ok: true }`; without `progress` the stored
+  progress stays. 422 `bad-hand` (not of the outline, or too large); 400 `bad-request`; 507 `full`.
+- `POST /api/hand/trace`, body `{ image: { mediaType: "image/png" | "image/jpeg" | "image/webp",
+  data: base64 }, expect?: string }` (`expect`: the characters on the image, in order, at most
+  400) → 200 `{ letters: [{ char, samples: [{ paths: [[[x, y], ...]], box: { x, y, w, h } }] }] }`,
+  one sample per written copy, grouped by character in order of first appearance. Coordinates are
+  fractions of the image (0 to 1, y down). The model's reply is checked here: at most 200
+  characters, 8 polylines a character, 120 points a polyline, 12,000 points in all; points kept
+  inside the image, repeats dropped; one repair round. A reply that still differs from `expect`
+  after the repair is kept. The page runs handstil's own cleaning on what it takes. 400
+  `bad-request`; 413 `too-large` (base64 over 6 MiB); 402 `limit`; 502 `reader-failed`; 503
+  `no-reader`.
+- `POST /api/hand/advise`, body `{ say: string }` (1 to 2000 characters) → 200 `{ adjustments:
+  [{ glyph?, setting, change: number, why }], explain }`, each in handstil's Adjustment form plus
+  the agent's reason. The server describes the stored hand itself (settings, metrics, and per glyph
+  variants, strokes, points, samples, advance, mean spread and own jitter; at most 16,000
+  characters) and asks the model for `{ glyph | null, setting, change: { kind: "scale" | "set" |
+  "add", value }, why }`; it converts each to handstil's form (whole-hand: add as is, set and
+  scale against the current value; a glyph change keeps handstil's kind) and applies none. At most
+  12; `why` cut to 300 characters, `explain` to 1500. The page checks them with handstil and
+  applies only those the person accepts. 404 `no-hand` (none stored); 400 `bad-request`; 402
+  `limit`; 502 `reader-failed`; 503 `no-reader`.
+
+Both agent calls use the reader's model and its daily cap, tagged `lara-hand-trace` and
+`lara-hand-advise` in the ledger.
 
 ## Export
 
@@ -140,6 +194,17 @@ With `--no-export` both answer 403 `export-off`.
 `/sync/push` (POST), `/sync/pull` (GET), `/sync/blobs/missing` (POST), `/sync/blob/<sha256>`
 (PUT, GET). 401 for any unsigned or replayed request, 413 over 32 MiB (a blob over its own cap),
 400 for a bad body, 404, 405, 503 when the server cannot record the request, 507 when full.
+
+## Starting with the math service: `up`
+
+`bun apps/lara-server/src/index.ts up [the usual flags] [--no-math]` starts the math service, then
+the page server. It spawns `uv run python -m fundera --port <free loopback port>` in
+`services/fundera` directly (an argument list, no shell), with a fresh random secret made in
+memory and given only in the child's environment (`FUNDERA_SECRET`) and to the math door; it
+never takes ports 8790 or 8791. With a folder `services/fundera/lean-project` it also sets
+`FUNDERA_LEAN_PROJECT`. It waits up to 120 s for the child's `/health`. When the service or uv
+is missing, the child ends early or is not healthy in time, it says so in one line and serves
+without math. On SIGINT, SIGTERM or exit it stops the child (SIGTERM). `--no-math` starts no child.
 
 ## The math service address
 

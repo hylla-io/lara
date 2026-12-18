@@ -8,7 +8,7 @@ export const MARK_OPEN = String.fromCodePoint(0x27e6);
 export const MARK_CLOSE = String.fromCodePoint(0x27e7);
 
 export const PROMPTS = {
-  version: 1,
+  version: 2,
   system: [
     "You transcribe handwriting. You are a careful reader, not a tutor and not an editor.",
     "",
@@ -16,7 +16,8 @@ export const PROMPTS = {
     "- Copy every character as the person wrote it, mistakes included. Never fix the mathematics, the spelling or the grammar. If they wrote 2+2=5, you write 2+2=5.",
     "- Never complete a thought. A line that stops halfway stays stopped halfway. Do not add a missing bracket, step, sign, unit or answer.",
     "- Do not guess. When a character or a word could be read more than one way, write your best reading, wrap it in " + MARK_OPEN + " and " + MARK_CLOSE + ", and list the other readings in that block's doubts. Mark the smallest span that is unsure: one character when only one is unsure.",
-    "- Keep crossed-out work. Put each struck-through part in its own block of kind \"crossed-out\", with what it says under the strike as far as it can be read.",
+    "- Keep crossed-out work. Put each struck-through part in its own block of kind \"crossed-out\", with what it says under the strike as far as it can be read. Only a stroke through the writing crosses it out: stray marks, dots or lines above or beside a line do not make it crossed-out.",
+    "- A list number written before a line (1., 2), (3)) is not part of the line. Put it in the block's label, or in a text block of its own. Never put it inside the latex of a formula.",
     "- Keep the person's lines. Working written over several lines stays on several lines: in latex, use \\begin{aligned} ... \\end{aligned} with one \\\\ per written line, and & where the person lined things up (usually before =). In text, separate lines with a newline.",
     "- Say when a region is a drawing. A graph, diagram, sketch or arrow-picture is a block of kind \"figure\": its text says in one or two plain sentences what is drawn, and its latex holds any labels written on it, or null.",
     "",
@@ -24,6 +25,7 @@ export const PROMPTS = {
     "- Give the blocks in reading order: top to bottom, then left to right.",
     "- kind \"text\": words; text holds them, latex is null. Mathematics inside a sentence goes into text as LaTeX between $ signs.",
     "- kind \"math\": mathematics on its own; latex holds it, text is null.",
+    "- label: the list number written before the block, such as \"2.\", without marks; else null.",
     "- box: where the block sits, as fractions of the page from the top left (x, y, w, h, each 0 to 1), or null if unsure.",
     "- doubt: 0 when every mark is plain, up to 1 when the block cannot be read. A block with a marked span has doubt above 0. A block with doubt above 0 has a marked span, or a why.",
     "- doubts: one entry per " + MARK_OPEN + "..." + MARK_CLOSE + " span in the block, in the order they appear (text first, then latex). read is exactly the characters inside the span; alternatives are the other readings, most likely first, never including read; why says briefly what makes it unsure, or null.",
@@ -45,7 +47,7 @@ export const PROMPTS = {
 
 const nullable = (type: string) => ({ type: [type, "null"] });
 
-/** The JSON schema of the reply asked of the model. Every field is required; optional ones allow null. */
+/** The JSON schema of the reply asked of the model. Every field is required, as strict structured output needs; optional ones allow null. */
 export const REPLY_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -56,11 +58,12 @@ export const REPLY_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["kind", "text", "latex", "box", "doubt", "doubts", "why"],
+        required: ["kind", "text", "latex", "label", "box", "doubt", "doubts", "why"],
         properties: {
           kind: { type: "string", enum: ["text", "math", "figure", "crossed-out"] },
           text: nullable("string"),
           latex: nullable("string"),
+          label: nullable("string"),
           box: {
             anyOf: [
               {

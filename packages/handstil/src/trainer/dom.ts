@@ -5,14 +5,26 @@
 import { attachPen, type PenAttachment } from "linje/pen";
 import { SETTINGS, readSetting, type SettingId } from "../adjust.ts";
 import { findTool } from "../tool.ts";
-import type { Hand } from "../form.ts";
+import { type Hand, MAX_VARIATION, NATURAL_FEATURES, VARIATION_KINDS, type VariationKind } from "../form.ts";
 import { strokePath, type Stroke } from "../linje.ts";
 import { strokesAt, write } from "../write.ts";
 import { charFor } from "./queue.ts";
+import { focusTarget } from "./focus.ts";
 import { createTrainer, step, type TrainerAction, type TrainerRules, type TrainerState } from "./state.ts";
 import { loadTrainer, saveTrainer } from "./store.ts";
 import { TRAINER_STYLES } from "./styles.ts";
-import { compareView, DEFAULT_FORMULA, DEFAULT_SEED_TEXT, guideLines, sampleFromBox, sampleThumb, viewOf } from "./view-model.ts";
+import {
+  compareView,
+  DEFAULT_FORMULA,
+  DEFAULT_SEED_TEXT,
+  guideLines,
+  letterVariation,
+  sampleFromBox,
+  sampleThumb,
+  VARIATION_LABELS,
+  variationRow,
+  viewOf,
+} from "./view-model.ts";
 
 export interface MountTrainerOptions {
   /** The hand to start from; the built-in hand when absent. Ignored when `progress` is given. */
@@ -71,8 +83,8 @@ export function mountTrainer(element: HTMLElement, options: MountTrainerOptions 
     for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
     return n;
   };
-  const button = (label: string, onClick: () => void, cls = ""): HTMLButtonElement => {
-    const b = el("button", { type: "button", ...(cls ? { class: cls } : {}) }, label);
+  const button = (label: string, onClick: () => void, cls = "", focusKey = ""): HTMLButtonElement => {
+    const b = el("button", { type: "button", ...(cls ? { class: cls } : {}), ...(focusKey ? { "data-hs-focus": focusKey } : {}) }, label);
     b.addEventListener("click", onClick);
     return b;
   };
@@ -96,25 +108,25 @@ export function mountTrainer(element: HTMLElement, options: MountTrainerOptions 
   );
 
   const prompt = el("p", { class: "hs-prompt" });
-  const pad = el("div", { class: "hs-pad", role: "group", "aria-label": "Writing box", "aria-describedby": `${id}-padhelp` });
+  const pad = el("div", { class: "hs-pad", role: "group", "aria-label": "Writing box", "aria-describedby": `${id}-padhelp`, tabindex: "-1", "data-hs-focus": "pad" });
   const padHelp = el("p", { class: "hs-help", id: `${id}-padhelp` },
     "Write the character in the box with Pencil, a finger or a mouse, sitting on the dark baseline with small letters reaching the line above it. Then press Add sample.");
   const padSvg = svgEl("svg", { "aria-hidden": "true" });
   pad.append(padSvg);
 
-  const addBtn = button("Add sample", () => commit("add"), "hs-primary");
-  const blendBtn = button("Blend into ideal", () => commit("blend"));
+  const addBtn = button("Add sample", () => commit("add"), "hs-primary", "add");
+  const blendBtn = button("Blend into ideal", () => commit("blend"), "", "blend");
   const clearBtn = button("Clear box", () => {
     drawn = [];
     drawPad();
-  });
+  }, "", "clear");
   const padRow = el("div", { class: "hs-row" });
   padRow.append(addBtn, blendBtn, clearBtn);
 
   const slip = el("div", { class: "hs-slip", role: "group", "aria-labelledby": `${id}-sliptext`, hidden: "" });
   const slipText = el("p", { id: `${id}-sliptext` });
-  const keepBtn = button("Keep anyway", () => dispatch({ type: "keepSlip" }));
-  const dropBtn = button("Drop it", () => dispatch({ type: "dropSlip" }));
+  const keepBtn = button("Keep anyway", () => dispatch({ type: "keepSlip" }), "", "keep");
+  const dropBtn = button("Drop it", () => dispatch({ type: "dropSlip" }), "", "drop");
   const slipRow = el("div", { class: "hs-row" });
   slipRow.append(keepBtn, dropBtn);
   slip.append(slipText, slipRow);
@@ -123,11 +135,35 @@ export function mountTrainer(element: HTMLElement, options: MountTrainerOptions 
   const samples = el("ul", { class: "hs-samples", "aria-labelledby": samplesHead.id });
   const compareHead = el("h3", {}, "Ideal over the samples");
   const compare = el("div", { class: "hs-compare" });
-  const acceptBtn = button("Accept ideal", () => dispatch({ type: "accept" }), "hs-primary");
-  const redoBtn = button("Redo character", () => dispatch({ type: "redo" }));
-  const undoBtn = button("Undo adjustments", () => dispatch({ type: "undoAdjust" }));
+  const acceptBtn = button("Accept ideal", () => dispatch({ type: "accept" }), "hs-primary", "accept");
+  const redoBtn = button("Redo character", () => dispatch({ type: "redo" }), "", "redo");
+  const undoBtn = button("Undo adjustments", () => dispatch({ type: "undoAdjust" }), "", "undo");
   const decideRow = el("div", { class: "hs-row" });
   decideRow.append(acceptBtn, redoBtn, undoBtn);
+
+  const varyHead = el("h3", { id: `${id}-vary` }, "How this letter varies");
+  const varyHelp = el("p", { class: "hs-help", id: `${id}-varyhelp` },
+    "Twelve fresh writings of the letter with the variation set below. Move the slider until they vary as much as you want.");
+  const varyRow = el("ul", { class: "hs-variations", "aria-labelledby": varyHead.id, "aria-describedby": varyHelp.id });
+  const varyNew = button("Draw twelve new", () => dispatch({ type: "newSeed" }), "", "vary-new");
+  const varyRange = (kind: VariationKind | "all", label: string, max: number) => {
+    const row = el("div", { class: "hs-setting" });
+    const input = el("input", { type: "range", id: `${id}-vary-${kind}`, min: "0", max: String(max), step: "0.05", "data-hs-focus": `vary-${kind}` });
+    const output = el("output", { for: input.id });
+    input.addEventListener("input", () => dispatch({ type: "vary", kind, value: Number(input.value) }));
+    row.append(el("label", { for: input.id }, label), input, output);
+    return { row, input, output };
+  };
+  const varyAll = varyRange("all", "How much this letter varies (times the hand)", 3);
+  const varyMore = el("details", { class: "hs-vary-more" });
+  varyMore.append(el("summary", {}, "Each kind of variation"));
+  const varyKinds = new Map(VARIATION_KINDS.map((k) => {
+    const r = varyRange(k, `${VARIATION_LABELS[k]} (times the hand)`, Math.min(3, MAX_VARIATION));
+    varyMore.append(r.row);
+    return [k, r] as const;
+  }));
+  const varyBox = el("div", { class: "hs-vary" });
+  varyBox.append(varyHelp, varyRow, varyNew, varyAll.row, varyMore);
 
   const previewHead = el("h3", {}, "Preview");
   const preview = el("div", { class: "hs-preview" });
@@ -144,6 +180,17 @@ export function mountTrainer(element: HTMLElement, options: MountTrainerOptions 
     return r;
   });
   settings.append(toolGroup);
+  const naturalGroup = el("fieldset", { class: "hs-natural" });
+  naturalGroup.append(el("legend", {}, "Natural writing"));
+  const switches = new Map(NATURAL_FEATURES.map((feature) => {
+    const box = el("input", { type: "checkbox", id: `${id}-natural-${feature}`, "data-hs-focus": `natural-${feature}` });
+    box.addEventListener("change", () => dispatch({ type: "natural", feature, on: box.checked }));
+    const l = el("label", { for: box.id });
+    l.append(box, doc.createTextNode(SETTINGS.find((s) => s.id === `natural.${feature}`)?.label ?? feature));
+    naturalGroup.append(l);
+    return [feature, box] as const;
+  }));
+  settings.append(naturalGroup);
   const ranges = new Map<SettingId, { input: HTMLInputElement; output: HTMLOutputElement }>();
   for (const s of SETTINGS) {
     const row = el("div", { class: "hs-setting" });
@@ -161,7 +208,7 @@ export function mountTrainer(element: HTMLElement, options: MountTrainerOptions 
     replay();
   }));
 
-  root.append(status, progress, nav, prompt, padHelp, pad, padRow, slip, samplesHead, samples, compareHead, compare, decideRow, previewHead, preview, settings);
+  root.append(status, progress, nav, prompt, padHelp, pad, padRow, slip, samplesHead, samples, compareHead, compare, decideRow, varyHead, varyBox, previewHead, preview, settings);
   element.append(style, root);
 
   const toolStyle = () => {
@@ -254,7 +301,7 @@ export function mountTrainer(element: HTMLElement, options: MountTrainerOptions 
       const li = el("li");
       const svg = svgEl("svg", { viewBox: t.viewBox, role: "img", "aria-label": `Sample ${i + 1}` });
       for (const d of t.paths) svg.append(svgEl("path", { d, class: "hs-line" }));
-      li.append(svg, button(`Remove sample ${i + 1}`, () => dispatch({ type: "remove", index: i })));
+      li.append(svg, button(`Remove sample ${i + 1}`, () => dispatch({ type: "remove", index: i }), "", `remove-${i}`));
       return li;
     }) ?? []);
     const c = compareView(state);
@@ -270,14 +317,53 @@ export function mountTrainer(element: HTMLElement, options: MountTrainerOptions 
       if (doc.activeElement !== r.input) r.input.value = String(value);
       r.output.textContent = String(Math.round(value * 1000) / 1000);
     }
+    const lv = letterVariation(state);
+    const setRange = (r: { input: HTMLInputElement; output: HTMLOutputElement }, value: number) => {
+      if (doc.activeElement !== r.input) r.input.value = String(value);
+      r.output.textContent = String(Math.round(value * 100) / 100);
+      r.input.disabled = lv.glyph === undefined;
+    };
+    setRange(varyAll, lv.all);
+    for (const k of lv.kinds) setRange(varyKinds.get(k.kind)!, k.value);
+    varyRow.replaceChildren(...variationRow(state).map(({ written }, i) => {
+      const li = el("li");
+      const svg = svgEl("svg", { viewBox: "0 0 60 60", role: "img", "aria-label": `Variation ${i + 1} of ${v.char}` });
+      for (const s of written.strokes) {
+        const p = strokePath(s, { profile: written.widthProfile });
+        svg.append(svgEl("path", { d: p.d, class: "hs-ink" }));
+      }
+      li.append(svg);
+      return li;
+    }));
+    for (const [feature, box] of switches) box.checked = state.hand.settings.natural[feature].on;
     if (frame === undefined) drawPreview();
     drawPad();
   }
 
+  const focusKeyOf = (n: Element | null): string | null => (n && root.contains(n) ? n.getAttribute("data-hs-focus") : null);
+  const canFocus = (n: Element): boolean =>
+    !(n as HTMLButtonElement).disabled && n.closest("[hidden]") === null && n.isConnected;
+
+  /** After a render, puts focus back on the control it was on, or on a neighbour when that is gone or off. */
+  function keepFocus(was: string | null, before: Element | null): void {
+    const now = doc.activeElement;
+    // Focus that a render moved on purpose, such as to the held-sample question, stays where it went.
+    const kept = now !== null && root.contains(now) && canFocus(now);
+    const available = new Set<string>();
+    for (const n of root.querySelectorAll("[data-hs-focus]")) if (canFocus(n)) available.add(n.getAttribute("data-hs-focus")!);
+    const target = focusTarget({ was, kept, available });
+    if (target === null) return;
+    const n = root.querySelector<HTMLElement>(`[data-hs-focus="${target}"]`);
+    n?.focus();
+  }
+
   function dispatch(action: TrainerAction): TrainerState {
     const before = state.hand;
+    const focused = doc.activeElement;
+    const was = focusKeyOf(focused);
     state = step(state, action);
     render();
+    keepFocus(was, focused);
     if (state.hand !== before) options.onChange?.(state.hand);
     options.onProgress?.(saveTrainer(state));
     return state;

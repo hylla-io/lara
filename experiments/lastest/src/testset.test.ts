@@ -64,6 +64,9 @@ describe("checkTruth", () => {
       "x: lines[0]: a math line needs latex",
       "x: lines[0]: a math line has no text",
     ]);
+    expect(checkTruth({ id: "x", source: "own-page", licence: "own", lines: [{ kind: "math", latex: "a", label: "2." }, { kind: "text", text: "b", label: " " }] }, { name: "x" })).toEqual([
+      "x: lines[1]: a label is text",
+    ]);
     expect(checkTruth({ id: "x", source: "own-sheet", licence: "CC0-1.0", lines: [] }, { name: "x" })).toEqual([
       'x: an own item has licence "own"',
       "x: lines must be a non-empty list",

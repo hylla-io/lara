@@ -33,6 +33,8 @@ export interface Block {
   readonly text?: string;
   /** LaTeX as written; multi-line working keeps its lines, in an aligned environment. */
   readonly latex?: string;
+  /** The list number written before the block ("2."), kept out of text and latex. */
+  readonly label?: string;
   readonly box?: Box;
   /** 0 sure .. 1 unreadable. Above 0 only with a mark in `doubts` or a `why`. */
   readonly doubt: number;

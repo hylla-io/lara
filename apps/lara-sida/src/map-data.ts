@@ -6,6 +6,7 @@
  */
 import type { Block as KartaBlock, Span } from "karta";
 import type { Prereq } from "./graph-layout.ts";
+import { serverMessage } from "./server-words.ts";
 
 export const API_GRAPH = "/api/graph";
 export const API_NEXT = "/api/next";
@@ -58,18 +59,38 @@ export function parseNext(value: unknown): ConceptRef[] {
   return isObj(value) ? refs(value.frontier) : [];
 }
 
+/** What a concept needs first, in words for the list: "Needs Limits and Sets." or "Needs nothing first." */
+export function needsText(id: string, prereqs: readonly Prereq[], title: (id: string) => string): string {
+  const needs = [...new Set(prereqs.filter(([, to]) => to === id).map(([from]) => from))].map(title);
+  if (needs.length === 0) return "Needs nothing first.";
+  const last = needs.pop()!;
+  return "Needs " + (needs.length === 0 ? last : needs.join(", ") + " and " + last) + ".";
+}
+
 /** What the map says when there is no graph yet, in plain words. */
 export const EMPTY_GRAPH_NOTE =
   "There is no concept map yet. A map comes from a book: the lara-bok command reads the book and makes a graph of its concepts, and the graph is put on this server with PUT /api/graph. Then the map shows here.";
 
-/** A plain note for a map, a concept or a frontier that did not come back. */
-export function mapFailure(status: number | null, what: "map" | "concept" | "grade"): string {
+/**
+ * A plain note for a map, a concept, a grade or a plan that did not come back, with the
+ * server's own message from its { error, message } body when it sent one.
+ */
+export function mapFailure(status: number | null, what: "map" | "concept" | "grade" | "plan", body?: unknown): string {
   if (status === null) return "The server cannot be reached right now.";
+  const said = serverMessage(body);
+  const with_ = (s: string): string => (said === "" ? s + "." : s + ": " + said + ".");
+  // The server answers 404 to a grade when the concept was taken out of the graph.
+  if (status === 404 && what === "grade") return "This concept is no longer in the map, so the grade was not saved.";
   if (status === 404 && what === "concept") return "This concept is not in the map.";
-  if (status === 404 || status === 503) {
-    return what === "grade" ? "This server does not keep what you have mastered yet." : "This server does not keep a concept map yet.";
-  }
-  return "That did not work (the server answered " + status + ").";
+  if (status === 404 && what === "plan") return "This server cannot make a study plan yet.";
+  if (status === 503) return what === "grade" ? "This server does not keep what you have mastered yet." : "This server does not keep a concept map yet.";
+  if (status === 404) return "This server does not keep a concept map yet.";
+  if (status === 507) return with_("The record of what you have mastered is full, so this was not saved");
+  if (status === 422 && what === "concept") return with_("This concept cannot be shown, because the map has a fault");
+  if (status === 422 && what === "plan") return with_("No plan can be made from this");
+  if (status === 400) return with_("The server could not use this request");
+  if (status === 500) return with_("The server could not read what it keeps (it answered 500)");
+  return with_("That did not work (the server answered " + status + ")");
 }
 
 // ---- one concept ------------------------------------------------------------------------------

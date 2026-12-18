@@ -1,7 +1,23 @@
 /** Text to strokes: lay glyphs on a baseline, join, jitter, slant, time and press. */
 import { SYMBOL_ALIASES } from "./builtin.ts";
-import { type Glyph, type Hand, HandError, type HandSettings, type JitterAmounts, type ToolProfile } from "./form.ts";
-import { jitterRun, noiseFields, smoothAt } from "./jitter.ts";
+import { contextShift, pullStart } from "./context.ts";
+import { type DriftFields, driftAt, driftFields, mixDrift } from "./drift.ts";
+import {
+  type Glyph,
+  type GlyphPath,
+  type Hand,
+  HandError,
+  type HandSettings,
+  type JitterAmounts,
+  NATURAL_FEATURES,
+  type NaturalFeature,
+  type Naturalness,
+  type ToolProfile,
+} from "./form.ts";
+import { jitterRun, type NoiseFields, noiseFields, smoothAt } from "./jitter.ts";
+import { applyModes } from "./shape-space.ts";
+import { relativeSpeeds, speedPressure, strokeTimes } from "./speed.ts";
+import { variationOf } from "./variation.ts";
 import { createRandom, hashSeed, type Sample, type Stroke, type WidthProfile } from "./linje.ts";
 import { arcLengths, densify, joinCurve, type PenPoint } from "./shape.ts";
 import { findTool, resolveTool } from "./tool.ts";
@@ -9,8 +25,9 @@ import { findTool, resolveTool } from "./tool.ts";
 /** The longest text one call writes; it bounds the work a hostile input can cause. */
 export const MAX_TEXT = 20_000;
 
-export interface SettingsOverride extends Partial<Omit<HandSettings, "jitter">> {
+export interface SettingsOverride extends Partial<Omit<HandSettings, "jitter" | "natural">> {
   readonly jitter?: Partial<JitterAmounts>;
+  readonly natural?: { readonly [K in keyof Naturalness]?: Partial<NaturalFeature> };
 }
 
 export interface WriteOptions {
@@ -70,7 +87,12 @@ export function glyphsFor(hand: Hand, key: string): { key: string; variants: rea
 
 export function mergeSettings(base: HandSettings, over: SettingsOverride | undefined): HandSettings {
   if (!over) return base;
-  return { ...base, ...over, jitter: { ...base.jitter, ...over.jitter } };
+  const natural = { ...base.natural };
+  for (const k of NATURAL_FEATURES) {
+    const o = over.natural?.[k];
+    if (o) natural[k] = { ...base.natural[k], ...o };
+  }
+  return { ...base, ...over, jitter: { ...base.jitter, ...over.jitter }, natural };
 }
 
 /** One thing to lay down: a glyph, or a gap. */
@@ -95,10 +117,65 @@ interface Run {
   line: number;
 }
 
+type Xy = { readonly x: number; readonly y: number };
+
 const JOIN_TOLERANCE = 0.06;
 
-function near(a: { x: number; y: number }, b: { x: number; y: number }): boolean {
+function near(a: Xy, b: Xy): boolean {
   return Math.hypot(a.x - b.x, a.y - b.y) <= JOIN_TOLERANCE;
+}
+
+const on = (f: NaturalFeature): number => (f.on ? f.amount : 0);
+
+/** What one placed letter varies by, worked out once and read again when its strokes are drawn. */
+interface Letter {
+  /** From the glyph's em to the line's em. */
+  readonly place: (q: Xy) => Xy;
+  readonly scale: number;
+  /** Share of point jitter kept: less where the letter varies along its own shape modes. */
+  readonly pointShare: number;
+  readonly glyph: Glyph;
+}
+
+/**
+ * Where a glyph lands and how it is bent for this one writing: width, size, extra slant and
+ * height on the baseline, each the hand's amount times the letter's multiplier times noise
+ * (moved toward the line's drift when drift is on), and steps along its shape modes.
+ */
+function letterOf(options: {
+  glyph: Glyph;
+  index: number;
+  penX: number;
+  line: number;
+  word: number;
+  settings: HandSettings;
+  fields: NoiseFields;
+  drift: DriftFields;
+}): { letter: Letter; paths: readonly GlyphPath[] } {
+  const { glyph, index, penX, line, word, settings, fields } = options;
+  const js = settings.jitterScale;
+  const jit = settings.jitter;
+  const nat = settings.natural;
+  const own = { size: smoothAt(fields.size, index * 0.41), slant: smoothAt(fields.slant, index * 0.29), baseline: smoothAt(fields.baseline, index * 0.33) };
+  const driftAmount = on(nat.drift);
+  const d = driftAmount > 0 ? driftAt(options.drift, { x: penX, line, word }) : undefined;
+  const mix = (k: "size" | "slant" | "baseline"): number => (d ? mixDrift(own[k], d[k], driftAmount) : own[k]);
+  const scale = 1 + js * jit.width * variationOf(glyph, "width") * smoothAt(fields.width, index * 0.37);
+  const grow = 1 + js * jit.size * variationOf(glyph, "size") * mix("size");
+  const lean = Math.tan((js * jit.slant * variationOf(glyph, "slant") * mix("slant") * Math.PI) / 180);
+  const lift = js * jit.baseline * variationOf(glyph, "baseline") * mix("baseline");
+  const place = (q: Xy): Xy => ({ x: penX + grow * (q.x * scale - q.y * lean), y: grow * q.y + lift });
+  const shapeAmount = on(nat.shape);
+  const modes = glyph.modes ?? [];
+  if (shapeAmount === 0 || modes.length === 0 || js === 0) return { letter: { place, scale: scale * grow, pointShare: 1, glyph }, paths: glyph.paths };
+  const point = (variationOf(glyph, "starts") + variationOf(glyph, "ends") + variationOf(glyph, "curvature")) / 3;
+  const k = js * shapeAmount * point;
+  // Perlin noise stays within about half its range; doubling it gives steps of about one standard deviation.
+  const coefficients = modes.map((_, m) => k * 2 * fields.shape.noise2(index * 0.43 + 0.5, m * 5 + 0.5));
+  return {
+    letter: { place, scale: scale * grow, pointShare: 1 - shapeAmount, glyph },
+    paths: applyModes(glyph.paths, modes, coefficients),
+  };
 }
 
 /** The layout and drawing core shared by `write` and the math glyph source. */
@@ -106,14 +183,18 @@ export function compose(options: ComposeOptions): Written {
   const { items, hand, settings, size, idPrefix } = options;
   const seed = options.seed >>> 0;
   const fields = noiseFields(seed);
+  const drift = driftFields(seed);
   const js = settings.jitterScale;
   const jit = settings.jitter;
+  const nat = settings.natural;
   const resolved = resolveTool({ profile: findTool({ hand, ...(options.tool ? { tool: options.tool } : {}) }), size });
   const runs: Run[] = [];
   const placed: { item: Item; index: number; penX: number; advance: number; line: number; joined: boolean }[] = [];
+  const letters = new Map<number, Letter>();
   let penX = 0;
   let line = 0;
-  let prev: { glyph: Glyph; penX: number; scale: number } | undefined;
+  let word = 0;
+  let prev: { glyph: Glyph; letter: Letter; exit: Xy } | undefined;
   items.forEach((item, index) => {
     if (item.kind !== "glyph") {
       const gap = item.kind === "newline" ? 0 : settings.wordGap + js * jit.gaps * smoothAt(fields.gaps, index * 0.53);
@@ -122,72 +203,93 @@ export function compose(options: ComposeOptions): Written {
         line += 1;
         penX = 0;
       } else penX += gap;
+      if (prev) word += 1;
       prev = undefined;
       return;
     }
     const { glyph } = item;
-    const scale = 1 + js * jit.width * smoothAt(fields.width, index * 0.37);
-    const own = glyph.paths.map((path) =>
-      densify(path, index).map((q) => ({ ...q, x: penX + q.x * scale })),
-    );
+    let { letter, paths } = letterOf({ glyph, index, penX, line, word, settings, fields, drift });
+    let own = paths.map((path) => densify(path, index).map((q) => ({ ...q, ...letter.place(q) })));
     let joined = false;
     const last = runs[runs.length - 1];
     const first = own[0];
     if (settings.joined && prev?.glyph.exit && glyph.entry && last && first && first.length > 0) {
-      const exit = { x: prev.penX + prev.glyph.exit.x * prev.scale, y: prev.glyph.exit.y };
-      const entry = { x: penX + glyph.entry.x * scale, y: glyph.entry.y };
+      const exit = prev.letter.place(prev.glyph.exit);
+      const entry = letter.place(glyph.entry);
       if (near(last.points[last.points.length - 1]!, exit) && near(first[0]!, entry)) {
         last.points = [...last.points, ...joinCurve(last.points, first), ...first];
         own.shift();
         joined = true;
       }
     }
+    const context = on(nat.context);
+    if (!joined && context > 0 && prev && own[0] && own[0].length > 0) {
+      const shift = contextShift({ exit: prev.exit, entry: own[0][0]!, amount: context });
+      if (shift.gap !== 0) {
+        penX += shift.gap;
+        ({ letter, paths } = letterOf({ glyph, index, penX, line, word, settings, fields, drift }));
+        own = paths.map((path) => densify(path, index).map((q) => ({ ...q, ...letter.place(q) })));
+      }
+      own[0] = pullStart(own[0]!, shift.pull);
+    }
     for (const points of own) runs.push({ points, line });
-    const advance = glyph.advance * scale;
+    letters.set(index, letter);
+    const advance = glyph.advance * letter.scale;
     placed.push({ item, index, penX, advance, line, joined });
-    prev = { glyph, penX, scale };
+    const lastRun = runs[runs.length - 1]?.points;
+    const exit = lastRun?.[lastRun.length - 1] ?? letter.place({ x: glyph.advance, y: 0 });
+    prev = { glyph, letter, exit: { x: exit.x, y: exit.y } };
     penX += advance + settings.letterGap + js * jit.gaps * smoothAt(fields.gaps, index * 0.53);
   });
 
   const tanSlant = Math.tan((settings.slant * Math.PI) / 180);
-  const toOut = (q: PenPoint, ln: number): { x: number; y: number } => {
+  const toOut = (q: PenPoint, ln: number): Xy => {
     const wander = js * settings.baselineWander * smoothAt(fields.wander, q.x * 0.35 + ln * 7.1);
     const ex = q.x - q.y * tanSlant;
     const ey = ln * settings.lineHeight + q.y + wander;
     return { x: options.x + ex * size, y: options.y + ey * size };
   };
-  const glyphOf = new Map(items.map((it, i) => [i, it.kind === "glyph" ? it.glyph : undefined]));
-  const speed = (settings.speed * size) / 1000;
+  const speedOut = (settings.speed * size) / 1000;
+  const speedAmount = on(nat.speed);
   const strokes: Stroke[] = [];
   const timeline: { start: number; end: number }[] = [];
   const ink = new Map<number, { minX: number; minY: number; maxX: number; maxY: number }>();
   let clock = 0;
   let along = 0;
   runs.forEach((run, k) => {
-    const g0 = glyphOf.get(run.points[0]!.g);
-    const g1 = glyphOf.get(run.points[run.points.length - 1]!.g);
+    const l0 = letters.get(run.points[0]!.g);
+    const l1 = letters.get(run.points[run.points.length - 1]!.g);
     const amounts = {
-      starts: js * (g0?.jitter?.starts ?? jit.starts),
-      ends: js * (g1?.jitter?.ends ?? jit.ends),
-      curvature: js * (g0?.jitter?.curvature ?? jit.curvature),
+      starts: js * jit.starts * variationOf(l0?.glyph, "starts") * (l0?.pointShare ?? 1),
+      ends: js * jit.ends * variationOf(l1?.glyph, "ends") * (l1?.pointShare ?? 1),
+      curvature: js * jit.curvature * variationOf(l0?.glyph, "curvature") * (l0?.pointShare ?? 1),
     };
     const moved = jitterRun({ run: run.points, amounts, fields, index: k, along });
     const lengths = arcLengths(moved);
     const total = lengths[lengths.length - 1] ?? 0;
     along += total;
+    const outPoints = moved.map((q) => toOut(q, run.line));
+    const outLengths = arcLengths(outPoints.map((q) => ({ ...q, p: 0, g: 0 })));
+    const outTotal = outLengths[outLengths.length - 1] ?? 0;
+    // Each stroke's speed profile is a little more or less lopsided, as a hand's strokes are.
+    const sigma = 0.3 + 0.08 * smoothAt(fields.speed, k * 0.61);
+    const shares = speedAmount > 0 ? strokeTimes({ lengths: outLengths, sigma, amount: speedAmount }) : undefined;
+    const speeds = shares ? relativeSpeeds(outLengths, shares) : undefined;
     const samples: Sample[] = [];
     let t = 0;
     moved.forEach((q, i) => {
-      const out = toOut(q, run.line);
+      const out = outPoints[i]!;
       const d = lengths[i]!;
-      if (i > 0) {
-        const seg = (d - lengths[i - 1]!) * size;
+      if (shares) t = (shares[i]! * outTotal) / speedOut;
+      else if (i > 0) {
+        const seg = outLengths[i]! - outLengths[i - 1]!;
         const envelope = 0.35 + 0.65 * Math.sin((Math.PI * d) / Math.max(total, 1e-9));
-        t += seg / (speed * envelope);
+        t += seg / (speedOut * envelope);
       }
       const taper = Math.min(1, d / 0.04, (total - d) / 0.04);
       const wobble = 1 + js * jit.pressure * smoothAt(fields.pressure, (along - total + d) * 1.7);
-      const pressure = Math.min(1, Math.max(0, q.p * resolved.pressureGain * wobble * (0.7 + 0.3 * Math.max(0, taper))));
+      const follow = speeds ? speedPressure(speeds[i]!, speedAmount) : 1;
+      const pressure = Math.min(1, Math.max(0, q.p * resolved.pressureGain * wobble * follow * (0.7 + 0.3 * Math.max(0, taper))));
       samples.push({ x: out.x, y: out.y, t, pressure, altitude: resolved.altitude, azimuth: resolved.azimuth });
       if (q.g >= 0) {
         const b = ink.get(q.g);

@@ -13,7 +13,7 @@ describe("hand JSON", () => {
   });
   test.each([
     ["not json", "{", "hand"],
-    ["another version", JSON.stringify({ ...BUILTIN_HAND, version: 2 }), "version"],
+    ["an unknown version", JSON.stringify({ ...BUILTIN_HAND, version: 3 }), "version"],
     ["another format", JSON.stringify({ ...BUILTIN_HAND, format: "x" }), "format"],
     ["bad pressure", JSON.stringify({ ...BUILTIN_HAND, glyphs: { a: [{ advance: 0.5, paths: [[{ x: 0, y: 0, p: 2 }]] }] } }), "glyphs.a[0].paths[0][0].p"],
     ["no variants", JSON.stringify({ ...BUILTIN_HAND, glyphs: { a: [] } }), "glyphs.a"],

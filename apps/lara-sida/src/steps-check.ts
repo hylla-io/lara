@@ -66,6 +66,14 @@ export function markText(mark: StepMark): string {
   }
 }
 
+/**
+ * The attributes of the mark beside a line: an image with a name, since a screen reader skips a
+ * name on a plain span. Its symbol and words are drawn inside, hidden from the reader.
+ */
+export function stepMarkAttrs(mark: StepMark, line: number): Readonly<Record<string, string>> {
+  return { role: "img", "aria-label": "Line " + line + ": " + markText(mark) };
+}
+
 /** The sentence announced when a check is done: where the first failing line is, never what it should be. */
 export function stepsAnnouncement(check: StepsCheck): string {
   const n = check.marks.length;

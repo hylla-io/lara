@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Block } from "blicka";
-import { checkStepsBody, checkStepsFailure, markText, mathLines, stepMarks, stepsAnnouncement } from "./steps-check.ts";
+import { checkStepsBody, checkStepsFailure, markText, mathLines, stepMarkAttrs, stepMarks, stepsAnnouncement } from "./steps-check.ts";
 
 const math = (latex: string): Block => ({ kind: "math", latex, doubt: 0, doubts: [] });
 
@@ -53,4 +53,8 @@ test("a check that did not come back degrades to a plain note", () => {
   expect(checkStepsFailure(503)).toContain("not running");
   expect(checkStepsFailure(null)).toContain("cannot be reached");
   expect(checkStepsFailure(500)).toContain("500");
+});
+
+test("a step mark is an image with a name, so a screen reader reads it", () => {
+  expect(stepMarkAttrs("does-not-follow", 3)).toEqual({ role: "img", "aria-label": "Line 3: does not follow from the line above" });
 });

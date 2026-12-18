@@ -38,15 +38,15 @@ describe("scoreResult", () => {
   test("doubt usefulness: errors under a doubt, and doubts that were right", () => {
     const right = scoreResult({ item, result: result([text("Solve 7", [{ in: "text", at: [6, 7], read: "7", alternatives: ["1"] }]), math("x^2=4")]) });
     expect(right.page.errorRecall).toBe(1);
-    expect(right.page.markPrecision).toBe(1);
+    expect(right.page.markNearError).toBe(1);
     const half = scoreResult({
       item,
       result: result([text("Solve 7", [{ in: "text", at: [0, 1], read: "S", alternatives: ["5"] }, { in: "text", at: [6, 7], read: "7", alternatives: ["1"] }]), math("x^2=4")]),
     });
-    expect(half.page.markPrecision).toBe(0.5);
+    expect(half.page.markNearError).toBe(0.5);
     const none = scoreResult({ item, result: result([text("Solve 7"), math("x^2=4")]) });
     expect(none.page.errorRecall).toBe(0);
-    expect(none.page.markPrecision).toBeUndefined();
+    expect(none.page.markNearError).toBeUndefined();
   });
 
   test("a reading line is shown against one truth line only", () => {
@@ -124,5 +124,61 @@ describe("lost and repeated results", () => {
   test("only the newest result of a key is scored", () => {
     const scores = scoreRun({ items: [item], results: [result(undefined, { outcome: "lost" }), result([text("Solve 1"), math("x^2=4")])] });
     expect(scores.map((s) => s.outcome)).toEqual(["ok"]);
+  });
+});
+
+describe("the handwritten page that read 0% in both doubt columns", () => {
+  const page = itemOf("own-page-02", [
+    { kind: "text", text: "1. THE QUICK BROWN JUMPS OVER THE LAZY DOG." },
+    { kind: "text", text: "HYLLA, LÄRA, PAJ." },
+  ]);
+  const block: Block = {
+    kind: "text",
+    text: "1. THE QUICK BROWN JUMPS OVER THE LAZY DOLG.\nHYLLA, LÄRA, PAJ.",
+    doubt: 0.3,
+    doubts: [
+      { in: "text", at: [7, 8], read: "Q", alternatives: ["a"] },
+      { in: "text", at: [42, 43], read: "G", alternatives: ["A"] },
+      { in: "text", at: [53, 54], read: "Ä", alternatives: ["A"] },
+    ],
+  };
+  const s = scoreResult({ item: page, result: result([block], { key: "plain|a|own-page-02", itemId: "own-page-02" }) });
+
+  test("the joined block is split into its two lines before aligning", () => {
+    expect(s).toMatchObject({ truthLines: 2, linesRight: 1, labels: 1, labelsRight: 1 });
+    expect(s.misreadings.map((m) => m.reading)).toEqual(["THE QUICK BROWN JUMPS OVER THE LAZY DOLG."]);
+  });
+
+  test("the doubt columns say what the marks were worth", () => {
+    const [sum] = summariseScores([s]);
+    expect(sum!.doubtsCaught).toBe(1);
+    expect(sum!.doubtsNearError).toBeCloseTo(1 / 3);
+    expect(sum!.doubtsLookAlike).toBeCloseTo(1 / 3);
+  });
+});
+
+describe("labels", () => {
+  const numbered = itemOf("own-page-03", [{ kind: "math", latex: "x^2=4", label: "2." }, { kind: "text", text: "3. done" }]);
+  const run = (blocks: Block[]) => scoreResult({ item: numbered, result: result(blocks, { key: "plain|a|own-page-03", itemId: "own-page-03" }) });
+
+  test("a number inside the LaTeX of a formula is its label, not part of it", () => {
+    expect(run([math("2. x^2=4"), text("3. done")])).toMatchObject({ linesRight: 2, mathRight: 1, labels: 2, labelsRight: 2 });
+  });
+
+  test("a number in the label field or as its own block counts the same", () => {
+    expect(run([{ ...math("x^2=4"), label: "2." }, text("3."), text("done")])).toMatchObject({ linesRight: 2, labelsRight: 2 });
+  });
+
+  test("a wrong number costs the label, not the line", () => {
+    const s = run([math("5. x^2=4"), text("done")]);
+    expect(s).toMatchObject({ linesRight: 2, labels: 2, labelsRight: 0 });
+    expect(s.page.cer).toBe(0);
+    expect(summariseScores([s])[0]!.labelsRight).toBe(0);
+  });
+
+  test("two formula lines joined by \\\\ split before aligning", () => {
+    const two = itemOf("own-page-04", [{ kind: "math", latex: "x=1" }, { kind: "math", latex: "y=2" }]);
+    const s = scoreResult({ item: two, result: result([math("x=1 \\\\ y=2")], { key: "plain|a|own-page-04", itemId: "own-page-04" }) });
+    expect(s).toMatchObject({ linesRight: 2, mathRight: 2 });
   });
 });

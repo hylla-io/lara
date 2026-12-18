@@ -118,7 +118,7 @@ function problemOf(id: string, p: WindowAnswer["problems"][number], concepts: st
   };
 }
 
-interface Field {
+export interface Field {
   name: string;
   text: string;
 }
@@ -146,7 +146,8 @@ function textGroups(answer: WindowAnswer): { name: string; fields: Field[] }[] {
   ];
 }
 
-function copyFaults(groups: readonly { name: string; fields: Field[] }[], windowText: string, max: number, seen: SeenText | undefined): string[] {
+/** The copied-run faults of each group of fields: each field alone, and the fields of a group joined when none is at fault alone. */
+export function copyFaults(groups: readonly { name: string; fields: Field[] }[], windowText: string, max: number, seen: SeenText | undefined): string[] {
   const fix = `this source may not be shared, so write at most ${max} words in a row from it and paraphrase the rest`;
   const one = (f: Field): string | undefined => {
     const run = longestCopiedRun(f.text, windowText);
@@ -167,7 +168,7 @@ function copyFaults(groups: readonly { name: string; fields: Field[] }[], window
 }
 
 /** A model-written name, cut short for a fault line. */
-function clip(text: string): string {
+export function clip(text: string): string {
   return text.length > 40 ? `${text.slice(0, 40)}...` : text;
 }
 

@@ -1,5 +1,6 @@
 /**
- * The server program's subcommands: pair, devices and revoke. With none, it serves.
+ * The server program's subcommands: up (the server with the math service), pair, devices and
+ * revoke. With none, it serves.
  * The pairing link goes to the terminal once, through out(), and nowhere else.
  */
 import { join } from "node:path";
@@ -8,12 +9,17 @@ import { parseArgs, type ServerArgs, USAGE } from "./rules.ts";
 
 export type Command =
   | { readonly kind: "serve"; readonly args: ServerArgs }
+  | { readonly kind: "up"; readonly args: ServerArgs; readonly noMath: boolean }
   | { readonly kind: "pair"; readonly base: string; readonly label: string; readonly dataDir: string | null }
   | { readonly kind: "devices"; readonly dataDir: string | null }
   | { readonly kind: "revoke"; readonly id: string; readonly dataDir: string | null };
 
 export function parseCommand(argv: readonly string[]): Command {
   const [first, ...rest] = argv;
+  if (first === "up") {
+    const noMath = rest.includes("--no-math");
+    return { kind: "up", args: parseArgs(rest.filter((a) => a !== "--no-math")), noMath };
+  }
   if (first !== "pair" && first !== "devices" && first !== "revoke") return { kind: "serve", args: parseArgs(argv) };
   let dataDir: string | null = null;
   let base: string | null = null;
@@ -51,7 +57,7 @@ export function deviceRegistryAt(dataDir: string): DeviceRegistry {
 
 /** Runs pair, devices or revoke; returns the exit code. */
 export async function runDeviceCommand(
-  command: Exclude<Command, { kind: "serve" }>,
+  command: Exclude<Command, { kind: "serve" } | { kind: "up" }>,
   options: { devices: DeviceRegistry; out: (line: string) => void; randomBytes: (n: number) => Uint8Array; now: () => number },
 ): Promise<number> {
   const { devices, out } = options;

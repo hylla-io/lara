@@ -1,5 +1,5 @@
 /** Trainer progress as plain JSON, so a session can stop and go on later. Every field is checked on load. */
-import { HandError } from "../form.ts";
+import { HandError, type JitterAmounts } from "../form.ts";
 import { type Stroke, validateStroke } from "../linje.ts";
 import { validateGlyph, validateHand } from "../validate.ts";
 import {
@@ -52,17 +52,17 @@ function sample(v: unknown, path: string): TrainerSample {
 
 const STATUSES: readonly EntryStatus[] = ["collecting", "fitted", "accepted", "skipped"];
 
-function entry(v: unknown, path: string): TrainerEntry {
+function entry(v: unknown, path: string, base: JitterAmounts): TrainerEntry {
   const o = obj(v, path);
   if (!STATUSES.includes(o.status as EntryStatus)) fail(`${path}.status`, `must be one of ${STATUSES.join(", ")}`);
   const out: { -readonly [K in keyof TrainerEntry]: TrainerEntry[K] } = {
     status: o.status as EntryStatus,
     samples: list(o.samples, `${path}.samples`, TRAINER_LIMITS.samples).map((s, i) => sample(s, `${path}.samples[${i}]`)),
   };
-  if (o.fitted !== undefined) out.fitted = validateGlyph(o.fitted, `${path}.fitted`);
+  if (o.fitted !== undefined) out.fitted = validateGlyph(o.fitted, `${path}.fitted`, base);
   if (o.slant !== undefined) out.slant = num(o.slant, `${path}.slant`, -90, 90);
   if (o.previous !== undefined) {
-    out.previous = o.previous === null ? null : list(o.previous, `${path}.previous`, 16).map((g, i) => validateGlyph(g, `${path}.previous[${i}]`));
+    out.previous = o.previous === null ? null : list(o.previous, `${path}.previous`, 16).map((g, i) => validateGlyph(g, `${path}.previous[${i}]`, base));
   }
   return out;
 }
@@ -83,6 +83,12 @@ function rules(v: unknown): TrainerRules {
   };
 }
 
+function pickNumbers(o: Obj): Partial<JitterAmounts> {
+  const out: Partial<Record<keyof JitterAmounts, number>> = {};
+  for (const k of ["starts", "ends", "curvature"] as const) if (typeof o[k] === "number") out[k] = o[k];
+  return out;
+}
+
 /** The progress as JSON text. */
 export function saveTrainer(state: TrainerState): string {
   return JSON.stringify(state);
@@ -98,7 +104,13 @@ export function loadTrainer(text: string): TrainerState {
   }
   const o = obj(parsed, "trainer");
   if (o.format !== TRAINER_FORMAT) fail("format", `must be "${TRAINER_FORMAT}"`);
-  if (o.version !== TRAINER_FORMAT_VERSION) fail("version", `this build reads version ${TRAINER_FORMAT_VERSION} only`);
+  // Version 1 differs only in the hand and glyphs inside it, which the hand reader migrates.
+  if (o.version !== 1 && o.version !== TRAINER_FORMAT_VERSION) fail("version", `this build reads versions 1 and ${TRAINER_FORMAT_VERSION}`);
+  const rawHand = obj(o.hand, "hand");
+  const rawJitter = obj(obj(rawHand.settings, "hand.settings").jitter, "hand.settings.jitter");
+  const hand = validateHand(rawHand);
+  // A version 1 glyph's jitter was in em of the hand it was fitted for; the stored hand's amounts read it back.
+  const base = { ...hand.settings.jitter, ...pickNumbers(rawJitter) };
   const queue = list(o.queue, "queue", TRAINER_LIMITS.queue).map((k, i) => {
     if (typeof k !== "string" || k.length === 0 || k.length > 32) fail(`queue[${i}]`, "must be a short string");
     return k;
@@ -108,7 +120,7 @@ export function loadTrainer(text: string): TrainerState {
   const entries: Record<string, TrainerEntry> = {};
   for (const k of Object.keys(e)) {
     if (!queue.includes(k)) fail(`entries.${k.slice(0, 32)}`, "is not in the queue");
-    entries[k] = entry(e[k], `entries.${k}`);
+    entries[k] = entry(e[k], `entries.${k}`, base);
   }
   const seed = num(o.seed, "seed", 0, 0xffffffff);
   const baseSlant = o.baseSlant === undefined ? undefined : num(o.baseSlant, "baseSlant", -45, 45);
@@ -116,7 +128,7 @@ export function loadTrainer(text: string): TrainerState {
   return {
     format: TRAINER_FORMAT,
     version: TRAINER_FORMAT_VERSION,
-    hand: validateHand(o.hand),
+    hand,
     queue,
     index: Math.floor(num(o.index, "index", 0, queue.length - 1)),
     entries,

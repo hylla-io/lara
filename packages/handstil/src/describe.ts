@@ -1,9 +1,10 @@
 /** A compact plain-data reading of a hand, for an agent to reason over before it proposes adjustments. */
 import { BUILTIN_HAND } from "./builtin.ts";
 import { resampleCount } from "./fit.ts";
-import type { Glyph, Hand } from "./form.ts";
+import { type Glyph, type Hand, VARIATION_KINDS, type VariationKind } from "./form.ts";
 import { GLYPH_CHANGES, type GlyphChange, readSetting, SETTINGS, type SettingId } from "./adjust.ts";
 import { findTool } from "./tool.ts";
+import { variationOf } from "./variation.ts";
 
 export interface GlyphSummary {
   readonly key: string;
@@ -19,6 +20,13 @@ export interface GlyphSummary {
   readonly spread: number;
   /** Mean distance from the built-in form in em, or null when the stroke counts differ or there is none. */
   readonly fromBuiltin: number | null;
+  /**
+   * How much this letter varies, per kind, as multipliers over the hand's jitter (its own times
+   * its overall); only the kinds that differ from 1 are listed, and the field is absent when none do.
+   */
+  readonly variation?: Readonly<Partial<Record<VariationKind, number>>>;
+  /** Main directions of the samples' spread, as their standard deviations in em; absent for a drawn form. */
+  readonly modes?: readonly number[];
 }
 
 export interface HandSummary {
@@ -70,6 +78,7 @@ export function describeGlyph(key: string, variants: readonly Glyph[]): GlyphSum
   const spreads = g.paths.flat().map((q) => q.s ?? 0);
   const builtin = BUILTIN_HAND.glyphs[key]?.[0];
   const d = builtin ? glyphDistance(g, builtin) : null;
+  const differs = VARIATION_KINDS.map((k) => [k, r3(variationOf(g, k))] as const).filter(([, v]) => v !== 1);
   return {
     key,
     variants: variants.length,
@@ -80,6 +89,8 @@ export function describeGlyph(key: string, variants: readonly Glyph[]): GlyphSum
     slant: Math.round(lean(g) * 10) / 10 + 0,
     spread: r3(spreads.reduce((s, v) => s + v, 0) / Math.max(1, spreads.length)),
     fromBuiltin: d === null ? null : r3(d),
+    ...(differs.length > 0 ? { variation: Object.fromEntries(differs) } : {}),
+    ...(g.modes && g.modes.length > 0 ? { modes: g.modes.map((m) => r3(m.sd)) } : {}),
   };
 }
 

@@ -1,10 +1,13 @@
 /**
- * "In my hand": a read block written back as handwriting by handstil's built-in hand, with a
- * seed from the block's id so the same block always looks the same.
+ * "In my hand": a read block written back as handwriting, in the person's stored hand when there
+ * is one and handstil's built-in hand otherwise. Text is written line by line; math is laid out
+ * by kvot over the hand's glyphs. The seed comes from the block's id and a variation number, so
+ * the same block always looks the same until the person asks for a new variation.
  */
 import type { Block } from "blicka";
-import { BUILTIN_HAND, write, type Written } from "handstil";
+import { BUILTIN_HAND, type Hand, write, type Written } from "handstil";
 import { hashSeed } from "linje";
+import { type HandMath, mathInHand } from "./hand-math.ts";
 
 const SYMBOLS: Record<string, string> = {
   alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", theta: "θ", lambda: "λ", mu: "μ", pi: "π",
@@ -37,13 +40,39 @@ export function handText(block: Pick<Block, "text" | "latex">): string {
   return s.replace(/[ \t]+/g, " ").trim();
 }
 
-/** The seed of a block's handwriting. */
-export function handSeed(blockId: string): number {
-  return hashSeed("lara-hand", blockId);
+/** The seed of a block's handwriting; variation 0 is the block's own look. */
+export function handSeed(blockId: string, variation = 0): number {
+  return variation === 0 ? hashSeed("lara-hand", blockId) : hashSeed("lara-hand", blockId, variation);
 }
 
-/** The block written in the built-in hand at `size` units per em, its first baseline at `size`. */
-export function inHand(options: { readonly block: Pick<Block, "text" | "latex">; readonly blockId: string; readonly size: number }): Written {
+/** The block written in `hand` (the built-in one by default) at `size` units per em, its first baseline at `size`. */
+export function inHand(options: {
+  readonly block: Pick<Block, "text" | "latex">;
+  readonly blockId: string;
+  readonly size: number;
+  readonly hand?: Hand;
+  readonly variation?: number;
+}): Written {
   const { size } = options;
-  return write(handText(options.block).slice(0, 2000), BUILTIN_HAND, { seed: handSeed(options.blockId), x: 0, y: size, size, idPrefix: "hand-" });
+  return write(handText(options.block).slice(0, 2000), options.hand ?? BUILTIN_HAND, {
+    seed: handSeed(options.blockId, options.variation ?? 0), x: 0, y: size, size, idPrefix: "hand-",
+  });
+}
+
+export type HandPicture = { readonly kind: "text"; readonly written: Written } | { readonly kind: "math"; readonly math: HandMath };
+
+/** A math block is laid out by kvot over the hand's glyphs; every other block is written as text. */
+export function handPicture(options: {
+  readonly block: Pick<Block, "kind" | "text" | "latex">;
+  readonly blockId: string;
+  readonly size: number;
+  readonly hand?: Hand;
+  readonly variation?: number;
+}): HandPicture {
+  const { block } = options;
+  if (block.kind === "math" && block.latex !== undefined && block.latex.trim() !== "") {
+    const math = mathInHand({ latex: block.latex.slice(0, 2000), hand: options.hand ?? BUILTIN_HAND, seed: handSeed(options.blockId, options.variation ?? 0), em: options.size });
+    return { kind: "math", math };
+  }
+  return { kind: "text", written: inHand(options) };
 }

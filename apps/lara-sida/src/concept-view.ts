@@ -56,7 +56,7 @@ function gradeGroup(concept: string): HTMLElement {
       const answer = await postJson(API_MASTERY, masteryBody(concept, grade));
       for (const x of buttons) x.setAttribute("aria-disabled", "false");
       const reply = ok(answer) ? parseMastery(answer.body) : undefined;
-      status.textContent = reply ? masteryMessage({ concept, grade, reply, now: Date.now() }) : ok(answer) ? "Saved." : mapFailure(answer.status, "grade");
+      status.textContent = reply ? masteryMessage({ concept, grade, reply, now: Date.now() }) : ok(answer) ? "Saved." : mapFailure(answer.status, "grade", answer.body);
     });
     return b;
   });
@@ -110,7 +110,7 @@ export async function initConcept(id: string): Promise<void> {
   const concept = ok(answer) ? parseConcept(answer.body) : undefined;
   const back = el("p", {}, [el("a", { text: "Back to the map", attrs: { href: "/map.html" } })]);
   if (!concept) {
-    note.textContent = ok(answer) ? "The server's answer about this concept could not be read." : mapFailure(answer.status, "concept");
+    note.textContent = ok(answer) ? "The server's answer about this concept could not be read." : mapFailure(answer.status, "concept", answer.body);
     article.replaceChildren(back);
     return;
   }

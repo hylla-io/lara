@@ -2,8 +2,11 @@ import type { Graph, ProposeOptions } from "karta";
 import { proposeSameAs } from "karta";
 import { type RunOptions, runSettings } from "./job.ts";
 import { systemPrompt } from "./prompt.ts";
-import { splitBook } from "./split.ts";
-import type { Book } from "./types.ts";
+import { exercisesPrompt, exerciseWindows } from "./problems.ts";
+import { DEFAULT_MAX_QUOTED_WORDS } from "./quote.ts";
+import { type SplitOptions, splitBook } from "./split.ts";
+import { DEFAULT_SUMMARY_CHARS } from "./summary.ts";
+import type { Book, Window } from "./types.ts";
 
 export interface Prices {
   /** US dollars per million input tokens. */
@@ -37,10 +40,21 @@ export interface CostEstimate {
 /** A guess before a run: windows to go times the estimated tokens of each, and the worst case with every retry. */
 export function estimateBookCost(book: Book, run: Pick<RunOptions, "split" | "maxQuotedWords" | "summaryChars" | "limits">, o: CostOptions = {}): CostEstimate {
   const settings = runSettings(run);
+  const fixed = systemPrompt(book.source, settings.maxQuotedWords, settings.limits).length + settings.summaryChars + 300;
+  return windowsCost(splitBook(book.text, settings.split).slice(o.fromWindow ?? 0), fixed, o);
+}
+
+/** The same guess for the problems pass over the book's exercise windows. */
+export function estimateProblemsCost(
+  book: Book, run: { split?: SplitOptions; chapter?: string; maxQuotedWords?: number; summaryChars?: number }, o: CostOptions = {},
+): CostEstimate {
+  const fixed = exercisesPrompt(book.source, run.maxQuotedWords ?? DEFAULT_MAX_QUOTED_WORDS).length + (run.summaryChars ?? DEFAULT_SUMMARY_CHARS) + 300;
+  return windowsCost(exerciseWindows(book.text, run.split, run.chapter).slice(o.fromWindow ?? 0), fixed, o);
+}
+
+function windowsCost(windows: readonly Window[], fixed: number, o: CostOptions): CostEstimate {
   const cpt = o.charsPerToken ?? 4;
   const out = o.outputTokensPerWindow ?? 1500;
-  const fixed = systemPrompt(book.source, settings.maxQuotedWords, settings.limits).length + settings.summaryChars + 300;
-  const windows = splitBook(book.text, settings.split).slice(o.fromWindow ?? 0);
   const inputTokens = windows.reduce((n, w) => n + Math.ceil((fixed + w.text.length) / cpt), 0);
   const outputTokens = windows.length * out;
   const worstIn = 2 * inputTokens + outputTokens;

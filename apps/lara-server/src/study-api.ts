@@ -4,7 +4,9 @@
  * (through study.ts). The server has checked Host, Origin and the content type before a write
  * reaches here. Errors are JSON { error, message }.
  */
+import { type Explanation, gradeAnswer, type Problem } from "karta";
 import { isRecord } from "lara-delat";
+import type { MathDoor } from "./math.ts";
 import { isGradeName, type Study, StudyFullError, StudyStoreError } from "./study.ts";
 
 export const API_GRAPH = "/api/graph";
@@ -12,6 +14,11 @@ export const API_CONCEPT = "/api/concept/";
 export const API_NEXT = "/api/next";
 export const API_MASTERY = "/api/mastery";
 export const API_PLAN = "/api/plan";
+export const API_PROBLEM = "/api/problem/";
+
+/** The longest answer a learner may send to be checked. */
+const MAX_ANSWER = 2000;
+const MAX_CHOICES = 64;
 
 const MAX_GOAL = 1000;
 const MAX_DAYS = 366;
@@ -22,8 +29,45 @@ const json = (status: number, value: unknown): Response =>
 const problem = (status: number, error: string, message: string, more: Record<string, unknown> = {}): Response => json(status, { error, message, ...more });
 
 export function isStudyPath(path: string): boolean {
-  return path === API_GRAPH || path.startsWith(API_CONCEPT) || path === API_NEXT || path === API_MASTERY || path === API_PLAN;
+  return path === API_GRAPH || path.startsWith(API_CONCEPT) || path === API_NEXT || path === API_MASTERY || path === API_PLAN || path.startsWith(API_PROBLEM);
 }
+
+/**
+ * A problem as the browser may see it: no answer value, hints or solution, which come one at a
+ * time through /api/problem/<id>/hint and /reveal. A choice keeps its options, without which
+ * value is right.
+ */
+export interface PublicProblem {
+  readonly id: string;
+  readonly statement: Problem["statement"];
+  readonly concepts: readonly string[];
+  readonly difficulty: number;
+  readonly answer: { readonly kind: Problem["answer"]["kind"]; readonly options?: readonly { readonly id: string; readonly blocks: Problem["statement"] }[] };
+  readonly hintCount: number;
+  readonly span?: Problem["span"];
+  readonly redistributable?: boolean;
+}
+
+export function publicProblem(p: Problem): PublicProblem {
+  const a = p.answer;
+  return {
+    id: p.id,
+    statement: p.statement,
+    concepts: p.concepts,
+    difficulty: p.difficulty,
+    answer: a.kind === "choice" ? { kind: a.kind, options: a.options.map((o) => ({ id: o.id, blocks: o.blocks })) } : { kind: a.kind },
+    hintCount: p.hints.length,
+    ...(p.span !== undefined ? { span: p.span } : {}),
+    ...(p.redistributable !== undefined ? { redistributable: p.redistributable } : {}),
+  };
+}
+
+/** karta's explanation with each problem made public. */
+export function publicExplanation(e: Explanation): Omit<Explanation, "problems"> & { problems: { difficulty: number; problems: PublicProblem[] }[] } {
+  return { ...e, problems: e.problems.map((g) => ({ difficulty: g.difficulty, problems: g.problems.map(publicProblem) })) };
+}
+
+export type CheckVerdict = { readonly verdict: "right" | "wrong" } | { readonly verdict: "cannot-check"; readonly why: string };
 
 export interface StudyApi {
   /** A GET; null when the path is not one of these. */
@@ -51,7 +95,49 @@ function conceptId(path: string): string | null {
   }
 }
 
-export function createStudyApi(study: Study): StudyApi {
+function problemRoute(path: string): { id: string; action: "hint" | "check" | "reveal" } | null {
+  const m = /^\/api\/problem\/([^/]+)\/(hint|check|reveal)$/.exec(path);
+  if (!m) return null;
+  try {
+    return { id: decodeURIComponent(m[1]!), action: m[2] as "hint" | "check" | "reveal" };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a learner's answer is right. Numbers and choices are karta's to grade; an expression
+ * goes to the math service's /equal. Nothing the service says beyond its verdict is passed on,
+ * since its messages and counterexamples can quote the expected answer.
+ */
+export async function checkAnswer(problem: Problem, response: unknown, math: MathDoor | null): Promise<CheckVerdict> {
+  const a = problem.answer;
+  if (a.kind === "number") {
+    const n = typeof response === "number" ? response : typeof response === "string" && response.trim() !== "" ? Number(response) : NaN;
+    return { verdict: gradeAnswer(a, n) === "correct" ? "right" : "wrong" };
+  }
+  if (a.kind === "choice") {
+    if (!Array.isArray(response) || response.length > MAX_CHOICES || !response.every((r) => typeof r === "string")) return { verdict: "wrong" };
+    return { verdict: gradeAnswer(a, response as string[]) === "correct" ? "right" : "wrong" };
+  }
+  if (a.kind !== "expr") return { verdict: "cannot-check", why: "this kind of answer is checked by a person" };
+  if (typeof response !== "string" || response.trim() === "") return { verdict: "wrong" };
+  if (math === null) return { verdict: "cannot-check", why: "this server has no math service" };
+  const reply = await math.call({ op: "equal", body: JSON.stringify({ a: a.value, b: response }) });
+  if (reply.kind === "no-math") return { verdict: "cannot-check", why: "the math service is not running" };
+  if (reply.status === 422) return { verdict: "cannot-check", why: "the math service could not read this answer" };
+  let verdict: unknown;
+  try {
+    verdict = (JSON.parse(reply.body) as { verdict?: unknown }).verdict;
+  } catch {
+    verdict = undefined;
+  }
+  if (reply.status !== 200 || (verdict !== "equal" && verdict !== "not-equal")) return { verdict: "cannot-check", why: "the math service could not decide" };
+  return { verdict: verdict === "equal" ? "right" : "wrong" };
+}
+
+export function createStudyApi(study: Study, options: { math?: MathDoor | null } = {}): StudyApi {
+  const math = options.math ?? null;
   const guarded = async (work: () => Promise<Response | null>): Promise<Response | null> => {
     try {
       return await work();
@@ -71,7 +157,7 @@ export function createStudyApi(study: Study): StudyApi {
         const result = id === null ? null : await study.explain(id);
         if (result === null) return problem(404, "not-found", "no concept has this id");
         if (!result.ok) return problem(422, "bad-graph", "this concept cannot be explained", { faults: result.faults });
-        return json(200, { explain: result.value });
+        return json(200, { explain: publicExplanation(result.value) });
       }
       return null;
     });
@@ -101,11 +187,33 @@ export function createStudyApi(study: Study): StudyApi {
     return json(200, { plan: result.value });
   };
 
+  const onProblem = async (route: { id: string; action: "hint" | "check" | "reveal" }, body: unknown): Promise<Response> => {
+    if (route.action === "reveal") {
+      const shown = await study.reveal(route.id);
+      return shown === null ? problem(404, "not-found", "no problem has this id") : json(200, { solution: shown.solution });
+    }
+    const found = await study.problem(route.id);
+    if (found === null) return problem(404, "not-found", "no problem has this id");
+    if (!isRecord(body)) return problem(400, "bad-request", "send a JSON object");
+    if (route.action === "hint") {
+      const n = body.n;
+      if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return problem(400, "bad-request", "n must be a whole number from 0");
+      if (n >= found.hints.length) return problem(404, "not-found", "this problem has " + found.hints.length + " hint(s)");
+      return json(200, { n, hint: found.hints[n], hintCount: found.hints.length });
+    }
+    const answer = body.answer;
+    if (typeof answer === "string" && answer.length > MAX_ANSWER) return problem(400, "bad-request", "an answer is at most " + MAX_ANSWER + " characters");
+    return json(200, await checkAnswer(found, answer, math));
+  };
+
   const post = (path: string, raw: string) =>
     guarded(async () => {
-      if (path !== API_MASTERY && path !== API_PLAN) return null;
-      const parsed = parse(raw);
+      const route = problemRoute(path);
+      if (path !== API_MASTERY && path !== API_PLAN && route === null) return null;
+      // A reveal needs no body, so an empty one reads as {}.
+      const parsed = route !== null && raw.trim() === "" ? { ok: true as const, body: {} } : parse(raw);
       if (!parsed.ok) return problem(400, "bad-request", "the body is not JSON");
+      if (route !== null) return onProblem(route, parsed.body);
       return path === API_MASTERY ? mastery(parsed.body) : studyPlan(parsed.body);
     });
 

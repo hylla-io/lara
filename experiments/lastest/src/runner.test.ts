@@ -9,7 +9,7 @@ import { scoreRun } from "./scoring.ts";
 import { itemOf } from "./testing.ts";
 
 function reply(blocks: ReadonlyArray<Record<string, unknown>>, costUsd = 0.01): Response {
-  const body = { blocks: blocks.map((b) => ({ kind: "math", text: null, latex: null, box: null, doubt: 0, doubts: [], why: null, ...b })) };
+  const body = { blocks: blocks.map((b) => ({ kind: "math", text: null, latex: null, label: null, box: null, doubt: 0, doubts: [], why: null, ...b })) };
   return { text: JSON.stringify(body), json: body, usage: { inputTokens: 10, outputTokens: 5, costUsd }, model: "steady" };
 }
 

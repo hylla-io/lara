@@ -30,6 +30,43 @@ export function smallGraph(): Graph {
   return g;
 }
 
+/** The small graph with three problems on concept a: a number, an expression and a proof. */
+export function graphWithProblems(): Graph {
+  const g = smallGraph();
+  const base = { concepts: ["a"], difficulty: 1, statement: [{ kind: "text" as const, text: "Find it." }] };
+  g.problems = [
+    {
+      ...base,
+      id: "p-num",
+      answer: { kind: "number", value: 42, check: { method: "tolerance", absolute: 0.5 } },
+      hints: [[{ kind: "text", text: "HINT-ZERO" }], [{ kind: "text", text: "HINT-ONE" }]],
+      solution: [{ kind: "text", text: "SOLUTION-NUM" }],
+    },
+    {
+      ...base,
+      id: "p-expr",
+      answer: { kind: "expr", value: "SECRET-EXPR", check: { method: "symbolic-equal" } },
+      hints: [],
+      solution: [{ kind: "math", latex: "SOLUTION-EXPR" }],
+    },
+    {
+      ...base,
+      id: "p-choice",
+      answer: { kind: "choice", value: ["o2"], options: [{ id: "o1", blocks: [{ kind: "text", text: "one" }] }, { id: "o2", blocks: [{ kind: "text", text: "two" }] }], check: { method: "exact-set" } },
+      hints: [],
+      solution: [],
+    },
+    {
+      ...base,
+      id: "p-proof",
+      answer: { kind: "proof", value: [{ kind: "text", text: "SECRET-PROOF" }], check: { method: "person" } },
+      hints: [],
+      solution: [],
+    },
+  ];
+  return g;
+}
+
 /** A graph whose prerequisites form a cycle, which karta's checker refuses. */
 export function cyclicGraph(): Graph {
   const g = smallGraph();

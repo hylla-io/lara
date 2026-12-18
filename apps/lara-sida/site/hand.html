@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Lära: my hand</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/assets/hand-page.js"></script>
+</head>
+<body class="hand-page">
+<header class="bar">
+  <nav aria-label="Lära" class="group">
+    <a href="/">Notebook</a>
+    <a href="/map.html">Map</a>
+    <a href="/hand.html" aria-current="page">My hand</a>
+  </nav>
+  <p id="save-state" class="save-state"></p>
+</header>
+<main id="hand-main">
+  <h1>My hand</h1>
+  <p class="intro">Write each letter a few times, with Pencil or from a photo of your writing. The page fits your letters and draws them back with a little variation, the way a hand varies. Ask the agent to change what you do not like. Nothing here is a learning model: your hand is a set of letter shapes and settings you can see and change.</p>
+  <p id="hand-note" class="note" role="status"></p>
+  <section id="trainer-part" aria-label="Train your letters">
+    <div id="trainer"></div>
+  </section>
+
+  <section id="photo-part" aria-labelledby="photo-heading">
+    <h2 id="photo-heading">From a photo</h2>
+    <p class="note">Take a photo of a page of your writing, or choose one. Type the characters on it in order, so the reader knows what to look for. Then accept or reject each letter it finds.</p>
+    <div class="hand-row">
+      <label for="photo-file" class="file-label">Take or choose a photo</label>
+      <input type="file" id="photo-file" accept="image/*" capture="environment">
+    </div>
+    <div id="photo-stage" class="photo-stage" hidden>
+      <img id="photo-img" alt="Your photo">
+      <svg id="photo-overlay" aria-hidden="true"></svg>
+    </div>
+    <div class="hand-row">
+      <label for="photo-expect">The characters on the photo, in order</label>
+      <input type="text" id="photo-expect" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2000">
+    </div>
+    <button type="button" id="photo-trace" aria-disabled="true">Trace the letters</button>
+    <p id="photo-status" class="note" role="status"></p>
+    <ul id="photo-letters" class="hand-list" aria-label="Letters found on the photo"></ul>
+    <div class="hand-row">
+      <button type="button" id="photo-add" hidden>Add the accepted letters to the trainer</button>
+    </div>
+  </section>
+
+  <section id="advise-part" aria-labelledby="advise-heading">
+    <h2 id="advise-heading">Ask the agent</h2>
+    <form id="advise-form">
+      <label for="advise-say">What should change in your hand?</label>
+      <textarea id="advise-say" rows="3" maxlength="2000" placeholder="the tail of y is too long, and my a varies too much"></textarea>
+      <button type="submit" id="advise-ask">Ask</button>
+    </form>
+    <p id="advise-status" class="note" role="status"></p>
+    <p id="advise-explain" class="advise-explain"></p>
+    <ul id="advise-list" class="hand-list" aria-label="Proposed changes"></ul>
+    <button type="button" id="advise-undo" aria-disabled="true">Undo the last accepted change</button>
+  </section>
+</main>
+<p id="announce" class="visually-hidden" role="status"></p>
+</body>
+</html>

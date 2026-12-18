@@ -37,4 +37,5 @@ export { MARKED_DOUBT_FLOOR, settleDoubt } from "./doubt.ts";
 export { agree, alignBlocks, likeness } from "./agree.ts";
 export { normaliseLatex, normaliseText } from "./normalise.ts";
 export { editDistance } from "./diff.ts";
-export { type MarkScore, score, type Score, type SetScore, summarise, type Truth } from "./score.ts";
+export { LOOK_ALIKES, looksAlike, type MarkScore, score, type Score, type SetScore, summarise, type Truth } from "./score.ts";
+export { blockLines, type LineUnit, pageLines, sameLabel, splitLabel } from "./lines.ts";

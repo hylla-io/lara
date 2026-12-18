@@ -14,6 +14,8 @@ export const USAGE = [
   "         [--read-model <openrouter model id>] [--provider <slug>]... [--max-usd-per-day 1] [--estimate-usd-per-call 0.05]",
   "         [--allow-remote-math]   (FUNDERA_URL may then be a remote https address)",
   "         [--no-export]   (GET /api/export answers 403; whoever can reach the page could otherwise download every note)",
+  "       bun apps/lara-server/src/index.ts up [the flags above] [--no-math]",
+  "         (also starts the math service from services/fundera with uv, on a free port, and stops it on exit)",
   "       bun apps/lara-server/src/index.ts pair --base https://<mac>.<tailnet>.ts.net[:port] [--label <name>] [--data <folder>]",
   "       bun apps/lara-server/src/index.ts devices [--data <folder>]",
   "       bun apps/lara-server/src/index.ts revoke <device id> [--data <folder>]",

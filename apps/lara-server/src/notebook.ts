@@ -53,6 +53,26 @@ export async function loadStyle(file: TextFile): Promise<StyleSheet | null> {
   }
 }
 
+/**
+ * Only each pair's verdict from a check-steps answer: its reason and counterexample can show the
+ * learner the right line, which the page must not receive. null when the answer does not read.
+ */
+export function stepVerdicts(body: string): { from: number; to: number; verdict: string }[] | null {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!isRecord(doc) || !Array.isArray(doc.pairs)) return null;
+  const out: { from: number; to: number; verdict: string }[] = [];
+  for (const p of doc.pairs) {
+    if (!isRecord(p) || !Number.isSafeInteger(p.from) || !Number.isSafeInteger(p.to) || typeof p.verdict !== "string") return null;
+    out.push({ from: p.from as number, to: p.to as number, verdict: p.verdict });
+  }
+  return out;
+}
+
 /** Whether a path is one this module answers. */
 export function isNotebookPath(path: string): boolean {
   return path === API_PAGES || path.startsWith(API_PAGES + "/") || path === API_CONFIG || path === API_READ || path === API_READINGS || path.startsWith(API_READINGS + "/") || path.startsWith(API_MATH);
@@ -152,6 +172,10 @@ export function createNotebook(deps: NotebookDeps): Notebook {
     if (raw.length > MAX_MATH_BODY) return problem(413, "too-large", "a math request is at most 256 kB");
     const answer = await deps.math.call({ op, body: raw });
     if (answer.kind === "no-math") return problem(503, "no-math", answer.message);
+    if (op === "check-steps" && answer.status === 200) {
+      const pairs = stepVerdicts(answer.body);
+      return pairs === null ? problem(503, "no-math", "the math service's answer did not read") : json(200, { pairs });
+    }
     return new Response(answer.body, { status: answer.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
   };
 

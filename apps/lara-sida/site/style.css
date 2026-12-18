@@ -284,7 +284,10 @@ body.demo main { max-width: 64rem; margin: 0 auto; padding: 1rem; }
 .step-does-not-follow { text-decoration: underline 2px var(--accent); text-underline-offset: 3px; }
 .step-unknown { color: var(--muted); }
 .steps-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-#page-map { justify-content: flex-start; width: 100%; margin-top: 8px; border-radius: 8px; }
+#page-map, #page-hand-link { justify-content: flex-start; width: 100%; margin-top: 8px; border-radius: 8px; }
+.hand-wrap { display: grid; justify-items: start; gap: 4px; margin-top: 6px; }
+.hand-wrap svg.hand { margin-top: 0; }
+svg.hand text { fill: currentColor; font-family: var(--serif); }
 
 /* The map page: concepts in columns by prerequisite depth; it pans by drag and by scroll. */
 body.map-page { min-height: 100vh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
@@ -318,7 +321,6 @@ button.node {
   padding: 8px 12px;
   text-align: left;
   border-radius: 2px;
-  overflow: hidden;
 }
 .node-title { font-family: var(--serif); font-weight: 600; }
 .node-line { font-size: 0.85rem; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -327,6 +329,22 @@ button.node-mastered, .legend .node-mastered { border-radius: 28px; border: 3px 
 button.node-next, .legend .node-next { border: 2px dashed var(--accent); }
 #study-list li { margin: 6px 0; }
 #study-list a { min-height: var(--target); display: inline-flex; padding: 0 4px; }
+#study-list .needs { display: block; color: var(--muted); font-size: 0.9rem; padding-left: 4px; }
+
+/* The study plan under the map. */
+#plan { max-width: 46rem; margin-top: 24px; }
+#plan[hidden] { display: none; }
+#plan h2 { font-size: 1.2rem; }
+#plan fieldset { border: 1px solid var(--line); border-radius: 10px; }
+.plan-goals { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; max-height: 16rem; overflow: auto; }
+.plan-goals li { display: flex; align-items: center; min-height: var(--target); gap: 8px; }
+.plan-goals input, .hand-list input[type="checkbox"] { width: 24px; height: 24px; margin: 10px; }
+.plan-numbers { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0; }
+input[type="number"] {
+  min-height: var(--target); width: 6rem; padding: 0 10px; font: inherit; color: var(--ink);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+}
+.plan-days h3 { font-size: 1rem; margin: 12px 0 4px; }
 
 /* One concept. */
 #concept { max-width: 46rem; }
@@ -336,7 +354,10 @@ button.node-next, .legend .node-next { border: 2px dashed var(--accent); }
 #concept h3 { font-size: 1rem; margin: 12px 0 4px; }
 #concept .meta { color: var(--muted); margin: 2px 0; }
 #concept .one-line { font-family: var(--serif); font-size: 1.15rem; }
-#concept ul.links a, #concept ul.problems { padding-left: 0; }
+#concept ul.links, #concept ul.problems { padding-left: 0; }
+#concept ul.links { list-style: none; }
+#concept ul.links li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; min-height: var(--target); }
+#concept ul.links a { min-height: var(--target); min-width: var(--target); display: inline-flex; align-items: center; padding: 0 8px 0 0; }
 #concept ul.problems { list-style: none; display: grid; gap: 12px; }
 #concept ul.problems > li { padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 #concept .grades { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -350,3 +371,46 @@ button.node-next, .legend .node-next { border: 2px dashed var(--accent); }
 @media (prefers-reduced-motion: no-preference) {
   button.node { transition: box-shadow 120ms ease-out; }
 }
+
+/* My hand: the trainer, a photo with its traced letters over it, and the agent's proposals. */
+body.hand-page { min-height: 100vh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#hand-main { max-width: 60rem; padding: 8px 16px 48px; }
+#hand-main h1 { font-size: 1.5rem; margin: 8px 0; }
+#hand-main h2 { font-size: 1.2rem; margin: 28px 0 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+#hand-main .intro { max-width: 46rem; }
+.save-state { margin: 0 0 0 auto; color: var(--muted); }
+.save-state[data-state="failed"] { color: var(--ink); font-weight: 600; }
+.save-state:empty { display: none; }
+.hand-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 0; }
+input[type="file"] { min-height: var(--target); font: inherit; color: var(--ink); }
+#hand-main input[type="text"] { flex: 1 1 16rem; }
+#hand-main textarea {
+  display: block; width: 100%; max-width: 40rem; margin: 6px 0 8px; padding: 8px 10px; font: inherit;
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+}
+#photo-add[hidden], #photo-stage[hidden] { display: none; }
+.photo-stage { position: relative; display: inline-block; max-width: 100%; margin: 8px 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.photo-stage img { display: block; max-width: 100%; height: auto; }
+.photo-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Traced letters over a photo of any colour: a light halo under each line keeps it visible. */
+#photo-overlay path, #photo-overlay rect { fill: none; paint-order: stroke; stroke-linecap: round; stroke-linejoin: round; }
+#photo-overlay .traced path { stroke: #2b55c9; }
+#photo-overlay .traced rect { stroke: #2b55c9; stroke-dasharray: 6 4; }
+#photo-overlay .traced-rejected path, #photo-overlay .traced-rejected rect { stroke: #5f5b54; opacity: 0.6; }
+#photo-overlay .traced-accepted rect { stroke-dasharray: none; }
+#photo-overlay text { fill: #ffffff; stroke: #1b1a18; stroke-width: 3px; paint-order: stroke; font-family: var(--sans); font-weight: 700; }
+.hand-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.traced-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.traced-item svg { flex: none; background: var(--bg); border-radius: 6px; }
+.traced-item svg path { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-linejoin: round; }
+.traced-item .hand-row { margin: 0 0 0 auto; }
+.traced-rejected { opacity: 0.75; }
+.advise-explain:empty { display: none; }
+.advise-item { padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.advise-item:focus { outline: 3px solid var(--accent); outline-offset: 2px; }
+.advise-words { margin: 0 0 6px; font-weight: 600; }
+.advise-accepted { border-color: var(--accent); }
+.advise-preview { display: flex; flex-wrap: wrap; gap: 12px; }
+.advise-preview figure { margin: 0; }
+.advise-preview svg.hand { display: block; max-width: 100%; height: auto; color: var(--ink); }
+.advise-preview figcaption { color: var(--muted); font-size: 0.85rem; }

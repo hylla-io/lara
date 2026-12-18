@@ -12,6 +12,13 @@ export interface NoiseFields {
   readonly ends: Noise;
   readonly curvature: Noise;
   readonly pressure: Noise;
+  readonly size: Noise;
+  readonly slant: Noise;
+  readonly baseline: Noise;
+  /** Coefficients along a glyph's shape modes: one row per mode. */
+  readonly shape: Noise;
+  /** The spread of each stroke's speed profile. */
+  readonly speed: Noise;
 }
 
 export function noiseFields(seed: number): NoiseFields {
@@ -24,6 +31,11 @@ export function noiseFields(seed: number): NoiseFields {
     ends: field("ends"),
     curvature: field("curvature"),
     pressure: field("pressure"),
+    size: field("size"),
+    slant: field("slant"),
+    baseline: field("baseline"),
+    shape: field("shape"),
+    speed: field("speed"),
   };
 }
 

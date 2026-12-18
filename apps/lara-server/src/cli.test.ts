@@ -7,6 +7,11 @@ import { memoryDeviceFiles } from "./test-fakes.ts";
 test("commands, case by case", () => {
   expect(parseCommand(["--port", "0"]).kind).toBe("serve");
   expect(parseCommand(["pair", "--base", "https://m.t.ts.net", "--label", "My iPad", "--data", "/d"])).toEqual({ kind: "pair", base: "https://m.t.ts.net", label: "My iPad", dataDir: "/d" });
+  const up = parseCommand(["up", "--port", "0", "--no-math"]);
+  expect(up.kind === "up" && up.noMath && up.args.port === 0).toBe(true);
+  const upMath = parseCommand(["up"]);
+  expect(upMath.kind === "up" && !upMath.noMath).toBe(true);
+  expect(() => parseCommand(["up", "--nope"])).toThrow();
   expect(parseCommand(["devices"])).toEqual({ kind: "devices", dataDir: null });
   expect(parseCommand(["revoke", "abc", "--data", "/d"])).toEqual({ kind: "revoke", id: "abc", dataDir: "/d" });
   for (const bad of [["pair"], ["pair", "--base"], ["revoke"], ["revoke", "a", "b"], ["devices", "x"], ["devices", "--label", "x"]]) {

@@ -4,7 +4,9 @@
  * checked, so an edited reading shows no old marks.
  */
 import { announce, el, ok, postJson } from "./dom.ts";
-import { API_CHECK_STEPS, checkStepsBody, checkStepsFailure, markText, type StepMark, stepMarks, type StepsCheck, stepsAnnouncement } from "./steps-check.ts";
+import {
+  API_CHECK_STEPS, checkStepsBody, checkStepsFailure, markText, type StepMark, stepMarkAttrs, stepMarks, type StepsCheck, stepsAnnouncement,
+} from "./steps-check.ts";
 
 type CheckState = { readonly lines: string; readonly busy: boolean; readonly check?: StepsCheck; readonly note?: string };
 
@@ -20,7 +22,7 @@ export interface StepsChecker {
 /** The mark beside a line: a symbol and words, so it is not told by colour alone. */
 export function stepMarkView(mark: StepMark, line: number): HTMLElement | null {
   if (mark === "first") return null;
-  return el("span", { class: "step-mark step-" + mark, attrs: { "aria-label": "Line " + line + ": " + markText(mark) } }, [
+  return el("span", { class: "step-mark step-" + mark, attrs: stepMarkAttrs(mark, line) }, [
     el("span", { text: SYMBOLS[mark], attrs: { "aria-hidden": "true" } }),
     el("span", { text: " " + markText(mark), attrs: { "aria-hidden": "true" } }),
   ]);

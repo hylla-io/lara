@@ -17,7 +17,7 @@ function fakeFetch(calls: Call[]): typeof fetch {
     const url = String(input);
     calls.push({ url, body: String(init?.body), headers: (init?.headers ?? {}) as Record<string, string> });
     if (url.startsWith("https://api.mathpix.com/")) return new Response(JSON.stringify({ text: "Solve\n\\[ x^{2}=4 \\]", confidence: 1 }));
-    const body = { blocks: [{ kind: "text", text: "Solve", latex: null, box: null, doubt: 0, doubts: [], why: null }, { kind: "math", text: null, latex: "x^2=9", box: null, doubt: 0, doubts: [], why: null }] };
+    const body = { blocks: [{ kind: "text", text: "Solve", latex: null, label: null, box: null, doubt: 0, doubts: [], why: null }, { kind: "math", text: null, latex: "x^2=9", label: null, box: null, doubt: 0, doubts: [], why: null }] };
     return new Response(JSON.stringify({ model: "m", provider: "P", choices: [{ message: { content: JSON.stringify(body) } }], usage: { prompt_tokens: 9, completion_tokens: 3, cost: 0.001 } }));
   };
   return f as unknown as typeof fetch;

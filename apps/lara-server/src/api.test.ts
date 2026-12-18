@@ -13,6 +13,10 @@ import { counterIds, memoryLogFiles, memoryTextFile } from "./test-fakes.ts";
 import { simpleScheduler } from "karta";
 import { createStudy } from "./study.ts";
 import { createStudyApi } from "./study-api.ts";
+import { createHandApi } from "./hand-api.ts";
+import { createHandStore } from "./hand.ts";
+import { memoryBlobFiles } from "./test-fakes.ts";
+import { openBlobStore } from "./blobs.ts";
 import { smallGraph } from "./study-fixture.ts";
 
 const HOST = "127.0.0.1:8000";
@@ -47,7 +51,9 @@ async function setup(maxPages = 100, options: { exportEnabled?: boolean } = {}) 
   });
   const study = createStudyApi(createStudy({ graphFile: memoryTextFile(), masteryFile: memoryTextFile(), scheduler: simpleScheduler(), now }));
   const exporter = options.exportEnabled === false ? null : createExporter({ pages, strokes: store, readings, log: (l: string) => lines.push(l) });
-  const deps = { store, notebook, study, exporter, log: (l: string) => lines.push(l) };
+  const handStore = createHandStore({ handFile: memoryTextFile(), progressFile: memoryTextFile(), blobs: await openBlobStore({ files: memoryBlobFiles() }), log, now, newId });
+  const hand = createHandApi({ store: handStore, reader: { ready: false, why: "no reader in this test" }, log: (l: string) => lines.push(l) });
+  const deps = { store, notebook, study, hand, exporter, log: (l: string) => lines.push(l) };
   const call = async (method: string, path: string, body?: string, headers: Record<string, string> = { "content-type": "application/json" }) => {
     const request = new Request("http://" + HOST + path, { method, headers, ...(body === undefined ? {} : { body }) });
     const r = await handleApi(deps, request, { path: new URL(request.url).pathname, host: HOST, secure: false });
@@ -159,4 +165,16 @@ test("the study endpoints are reached through the API: PUT /api/graph needs the 
   const graded = await s.call("POST", "/api/mastery", JSON.stringify({ concept: "a", grade: "easy" }));
   expect(JSON.parse(graded.text).mastered).toEqual(["a"]);
   expect((await s.call("GET", "/api/concept/b")).status).toBe(200);
+});
+
+test("the hand routes: GET and PUT /api/hand, POST trace and advise; other methods 405", async () => {
+  const s = await setup();
+  expect(JSON.parse((await s.call("GET", "/api/hand")).text)).toEqual({ hand: null, progress: null });
+  const hand = { format: "handstil.hand", version: 1, name: "mine", glyphs: {} };
+  expect((await s.call("PUT", "/api/hand", JSON.stringify({ hand }))).text).toBe('{"ok":true}');
+  expect(JSON.parse((await s.call("GET", "/api/hand")).text).hand).toEqual(hand);
+  expect((await s.call("POST", "/api/hand", "{}")).status).toBe(405);
+  expect(JSON.parse((await s.call("POST", "/api/hand/trace", "{}")).text).error).toBe("no-reader");
+  expect(JSON.parse((await s.call("POST", "/api/hand/advise", '{"say":"x"}')).text).error).toBe("no-reader");
+  expect((await s.call("PUT", "/api/hand", JSON.stringify({ hand }), { "content-type": "application/json", origin: "https://evil.example" })).status).toBe(403);
 });

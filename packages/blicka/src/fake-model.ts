@@ -22,6 +22,6 @@ export function scriptedModel(replies: ReadonlyArray<Partial<ModelReply> & { tex
 /** A reply body in the shape the schema asks for. */
 export function replyJson(blocks: ReadonlyArray<Record<string, unknown>>): string {
   return JSON.stringify({
-    blocks: blocks.map((b) => ({ kind: "math", text: null, latex: null, box: null, doubt: 0, doubts: [], why: null, ...b })),
+    blocks: blocks.map((b) => ({ kind: "math", text: null, latex: null, label: null, box: null, doubt: 0, doubts: [], why: null, ...b })),
   });
 }

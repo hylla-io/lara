@@ -39,7 +39,7 @@ describe("runBook after a stop", () => {
     const blocked = fakeModel([]);
     await expect(runBook({ book: calcBook(), model: blocked, stateDir: "j", store: files, onLost })).rejects.toThrow("--retry-lost");
     expect(blocked.requests).toHaveLength(0);
-    expect(told).toEqual([[{ id: "w0-a0-0", window: 0, attempt: 0, requests: 1, estimateUsd: 0.25 }]]);
+    expect(told).toEqual([[{ id: "w0-a0-0", window: 0, attempt: 0, requests: 1, estimateUsd: 0.25, how: "stopped", tag: "lara-bok:window#w0-a0-0" }]]);
     expect(JSON.parse(files.files.get("j/state.json")!).usage).toEqual({ calls: 0, inputTokens: 0, outputTokens: 0, lostCalls: 1, lostEstimateUsd: 0.25 });
 
     // Told once: the next start finds it closed as lost, and the window still waits for --retry-lost.

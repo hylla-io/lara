@@ -1,7 +1,9 @@
 /** The form of a Hand: plain, versioned JSON a person and an agent refine together. */
 
 export const HAND_FORMAT = "handstil.hand" as const;
-export const HAND_FORMAT_VERSION = 1 as const;
+export const HAND_FORMAT_VERSION = 2 as const;
+/** Versions `validateHand` reads; an older one is migrated to the current form on read. */
+export const HAND_FORMAT_VERSIONS_READ = [1, 2] as const;
 
 /**
  * One point of a glyph's pen path, in em units: x grows right, y grows down, the baseline is
@@ -21,7 +23,10 @@ export interface GlyphPoint {
 /** One pen-down movement. */
 export type GlyphPath = readonly GlyphPoint[];
 
-/** Jitter amounts. Starts, ends, curvature and gaps are in em; width and pressure are fractions. */
+/**
+ * Jitter amounts. Starts, ends, curvature, gaps and baseline are in em; width, size and pressure
+ * are shares; slant is in degrees.
+ */
 export interface JitterAmounts {
   /** How far a stroke's start wanders. */
   readonly starts: number;
@@ -35,7 +40,58 @@ export interface JitterAmounts {
   readonly gaps: number;
   /** Share by which pressure rises or falls. */
   readonly pressure: number;
+  /** Share by which a letter grows or shrinks as a whole. */
+  readonly size: number;
+  /** Degrees by which a letter leans more or less than the hand's slant. */
+  readonly slant: number;
+  /** How far a letter sits above or below the baseline, in em. */
+  readonly baseline: number;
 }
+
+/** The kinds of variation a letter has its own amount of. */
+export const VARIATION_KINDS = ["starts", "ends", "curvature", "width", "size", "slant", "baseline"] as const;
+export type VariationKind = (typeof VARIATION_KINDS)[number];
+
+/**
+ * How much one letter varies, as multipliers over the hand-wide jitter: 1 varies as the hand
+ * does, 0 writes this letter the same every time, 2 twice as loose. `all` multiplies every kind.
+ */
+export type GlyphVariation = Readonly<Partial<Record<VariationKind | "all", number>>>;
+
+/** The largest multiplier a letter's variation may hold. */
+export const MAX_VARIATION = 5;
+
+/**
+ * One main direction in which the samples of a glyph differ from its ideal: a displacement per
+ * point of every path, one standard deviation long, in em.
+ */
+export interface ShapeMode {
+  /** The standard deviation along this direction, in em over the whole glyph; for ordering and description. */
+  readonly sd: number;
+  /** Matches the glyph's paths point by point. */
+  readonly paths: readonly (readonly { readonly x: number; readonly y: number }[])[];
+}
+
+/** One way of making writing look more natural, with a switch and a strength 0..1. */
+export interface NaturalFeature {
+  readonly on: boolean;
+  readonly amount: number;
+}
+
+/** The ways of making writing look natural beyond plain smooth noise; each is its own module. */
+export interface Naturalness {
+  /** Pen speed rises and falls along a stroke as a hand's does; pressure and width follow it. */
+  readonly speed: NaturalFeature;
+  /** Slant, size and baseline drift slowly along a line, with a small offset per word. */
+  readonly drift: NaturalFeature;
+  /** Letters vary along the directions the person's own samples vary in. */
+  readonly shape: NaturalFeature;
+  /** Where the previous letter left the paper moves the next letter's start and gap. */
+  readonly context: NaturalFeature;
+}
+
+export const NATURAL_FEATURES = ["speed", "drift", "shape", "context"] as const satisfies readonly (keyof Naturalness)[];
+export type NaturalFeatureId = (typeof NATURAL_FEATURES)[number];
 
 export interface Glyph {
   readonly paths: readonly GlyphPath[];
@@ -47,8 +103,10 @@ export interface Glyph {
   readonly exit?: { readonly x: number; readonly y: number };
   /** A bracket or sign a math layout may stretch upright. */
   readonly stretchy?: true;
-  /** Jitter this glyph measured from real samples; it replaces the hand's amounts it names. */
-  readonly jitter?: Partial<Pick<JitterAmounts, "starts" | "ends" | "curvature">>;
+  /** How much this letter varies, over the hand's jitter; fit measures it from the samples' spread. */
+  readonly variation?: GlyphVariation;
+  /** Main directions of the samples' spread, largest first, when fit had enough samples. */
+  readonly modes?: readonly ShapeMode[];
 }
 
 export interface HandMetrics {
@@ -104,6 +162,7 @@ export interface HandSettings {
   readonly jitterScale: number;
   /** Name of a tool in the hand's tools, or of a preset. */
   readonly tool: string;
+  readonly natural: Naturalness;
 }
 
 export interface Hand {
@@ -129,9 +188,15 @@ export const DEFAULT_SETTINGS: HandSettings = {
   joined: false,
   speed: 6,
   liftMs: 110,
-  jitter: { starts: 0.015, ends: 0.015, curvature: 0.012, width: 0.04, gaps: 0.03, pressure: 0.12 },
+  jitter: { starts: 0.015, ends: 0.015, curvature: 0.012, width: 0.04, gaps: 0.03, pressure: 0.12, size: 0.03, slant: 1.5, baseline: 0.01 },
   jitterScale: 1,
   tool: "pen",
+  natural: {
+    speed: { on: true, amount: 0.6 },
+    drift: { on: true, amount: 0.6 },
+    shape: { on: true, amount: 0.8 },
+    context: { on: true, amount: 0.5 },
+  },
 };
 
 export const DEFAULT_METRICS: HandMetrics = { xHeight: 0.5, capHeight: 0.7, ascent: 0.8, descent: 0.28 };

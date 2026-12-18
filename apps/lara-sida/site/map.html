@@ -13,6 +13,7 @@
   <nav aria-label="Lära" class="group">
     <a href="/">Notebook</a>
     <a href="/map.html" id="map-home">Map</a>
+    <a href="/hand.html">My hand</a>
   </nav>
   <div class="group" role="group" aria-label="Show the concepts as" id="map-switch">
     <button type="button" id="show-map" aria-pressed="true">Map</button>
@@ -33,6 +34,24 @@
   <section id="map-list" aria-labelledby="list-heading" hidden>
     <h2 id="list-heading">Concepts in study order</h2>
     <ol id="study-list"></ol>
+  </section>
+  <section id="plan" aria-labelledby="plan-heading" hidden>
+    <h2 id="plan-heading">Make a study plan</h2>
+    <form id="plan-form">
+      <fieldset>
+        <legend>Concepts to reach</legend>
+        <ul id="plan-goals" class="plan-goals"></ul>
+      </fieldset>
+      <div class="plan-numbers">
+        <label for="plan-minutes">Minutes per day</label>
+        <input id="plan-minutes" type="number" inputmode="numeric" min="1" max="1440" step="1" value="30">
+        <label for="plan-days">Days</label>
+        <input id="plan-days" type="number" inputmode="numeric" min="1" max="366" step="1" value="7">
+      </div>
+      <button type="submit" id="plan-make">Make the plan</button>
+    </form>
+    <p id="plan-status" class="note" role="status"></p>
+    <div id="plan-out"></div>
   </section>
   <article id="concept" aria-labelledby="concept-title" hidden></article>
 </main>

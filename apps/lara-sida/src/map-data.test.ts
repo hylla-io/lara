@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import {
-  blocksText, conceptHref, conceptPath, difficultyLabel, EMPTY_GRAPH_NOTE, mapFailure, masteryBody, masteryMessage, newPageBody,
+  blocksText, conceptHref, conceptPath, difficultyLabel, EMPTY_GRAPH_NOTE, mapFailure, masteryBody, masteryMessage, needsText, newPageBody,
   parseConcept, parseGraphReply, parseKartaBlock, parseMastery, parseNext, problemTitle, spanText,
 } from "./map-data.ts";
 
@@ -35,6 +35,23 @@ test("an empty map says how a graph gets there; failures are plain notes", () =>
   expect(mapFailure(503, "grade")).toContain("mastered");
   expect(mapFailure(null, "map")).toContain("cannot be reached");
   expect(mapFailure(500, "map")).toContain("500");
+});
+
+test("the server's message is shown; a 404 to a grade means the concept left the map", () => {
+  expect(mapFailure(404, "grade", { error: "not-found", message: "no concept has this id" })).toBe("This concept is no longer in the map, so the grade was not saved.");
+  expect(mapFailure(507, "grade", { error: "full", message: "the mastery file is full" })).toBe("The record of what you have mastered is full, so this was not saved: the mastery file is full.");
+  expect(mapFailure(422, "concept", { error: "bad-graph", message: "this concept cannot be explained" })).toBe("This concept cannot be shown, because the map has a fault: this concept cannot be explained.");
+  expect(mapFailure(500, "map", { error: "store", message: "bad file" })).toBe("The server could not read what it keeps (it answered 500): bad file.");
+  expect(mapFailure(422, "plan", { error: "bad-plan", message: "no plan can be made from this" })).toBe("No plan can be made from this: no plan can be made from this.");
+  expect(mapFailure(404, "plan")).toBe("This server cannot make a study plan yet.");
+  expect(mapFailure(418, "map", "text")).toBe("That did not work (the server answered 418).");
+});
+
+test("the list says what each concept needs first", () => {
+  const title = (id: string): string => id.toUpperCase();
+  expect(needsText("c", [["a", "c"], ["b", "c"], ["a", "c"], ["c", "d"]], title)).toBe("Needs A and B.");
+  expect(needsText("d", [["a", "d"], ["b", "d"], ["c", "d"]], title)).toBe("Needs A, B and C.");
+  expect(needsText("a", [["a", "c"]], title)).toBe("Needs nothing first.");
 });
 
 test("karta blocks: every kind is read, unknown ones are dropped", () => {

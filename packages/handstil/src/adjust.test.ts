@@ -1,11 +1,36 @@
 import { describe, expect, test } from "bun:test";
-import { applyAdjustments, checkAdjustments, readSetting, SETTINGS, setSetting } from "./adjust.ts";
+import { applyAdjustments, checkAdjustments, readSetting, SETTINGS, setNatural, setSetting } from "./adjust.ts";
 import { BUILTIN_HAND } from "./builtin.ts";
 import { describeHand } from "./describe.ts";
 import { HandError } from "./form.ts";
 import { write } from "./write.ts";
 
 const depth = (key: string, hand = BUILTIN_HAND) => describeHand(hand, { glyphs: [key] }).glyphs[0]!.depth;
+
+describe("variation and naturalness adjustments", () => {
+  test("a letter's own variation moves by an added amount, and its inverse takes it back", () => {
+    const r = applyAdjustments(BUILTIN_HAND, [{ glyph: "o", setting: "variation.slant", change: 0.5 }, { glyph: "o", setting: "variation.all", change: -0.25 }]);
+    expect(r.hand.glyphs.o![0]!.variation).toEqual({ slant: 1.5, all: 0.75 });
+    const back = applyAdjustments(r.hand, r.undo).hand.glyphs.o![0]!.variation;
+    expect(back).toEqual({ slant: 1, all: 1 });
+  });
+  test("a variation below 0 is refused", () => {
+    expect(() => applyAdjustments(BUILTIN_HAND, [{ glyph: "o", setting: "variation.size", change: -1.5 }])).toThrow(/variation\.size/);
+  });
+  test("the naturalness amounts and the new jitter amounts are settings", () => {
+    const r = applyAdjustments(BUILTIN_HAND, [{ setting: "natural.drift", change: -0.2 }, { setting: "jitter.slant", change: 1 }]);
+    expect(r.hand.settings.natural.drift.amount).toBeCloseTo(0.4, 9);
+    expect(r.hand.settings.jitter.slant).toBeCloseTo(2.5, 9);
+    expect(readSetting(r.hand, "natural.drift")).toBeCloseTo(0.4, 9);
+    expect(setNatural(BUILTIN_HAND, "shape", false).settings.natural.shape).toEqual({ on: false, amount: 0.8 });
+  });
+  test("a shape change moves the letter's modes with it", () => {
+    const g = { ...BUILTIN_HAND.glyphs.l![0]!, modes: [{ sd: 0.01, paths: BUILTIN_HAND.glyphs.l![0]!.paths.map((p) => p.map(() => ({ x: 0.01, y: 0 }))) }] };
+    const hand = { ...BUILTIN_HAND, glyphs: { ...BUILTIN_HAND.glyphs, l: [g] } };
+    const wide = applyAdjustments(hand, [{ glyph: "l", setting: "width", change: 2 }]).hand.glyphs.l![0]!;
+    expect(wide.modes![0]!.paths[0]![0]!.x).toBeCloseTo(0.02, 9);
+  });
+});
 
 describe("applyAdjustments", () => {
   test("makes the tail of y longer by a factor, and its inverse takes it back", () => {
@@ -43,7 +68,7 @@ describe("applyAdjustments", () => {
     ];
     const r = applyAdjustments(BUILTIN_HAND, list);
     expect(r.hand.glyphs.alpha![0]!.advance).toBeCloseTo(BUILTIN_HAND.glyphs.alpha![0]!.advance * 1.1, 9);
-    expect(r.hand.glyphs.alpha![0]!.jitter?.starts).toBeCloseTo(BUILTIN_HAND.settings.jitter.starts * 2, 9);
+    expect(r.hand.glyphs.alpha![0]!.variation?.all).toBeCloseTo(2, 9);
     const back = applyAdjustments(r.hand, r.undo).hand.glyphs.alpha![0]!;
     back.paths.flat().forEach((q, i) => {
       const o = BUILTIN_HAND.glyphs.alpha![0]!.paths.flat()[i]!;

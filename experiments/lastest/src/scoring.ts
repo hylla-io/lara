@@ -2,9 +2,12 @@
  * Scoring readings against the truth: per item and contestant, then folded per condition. Pure.
  *
  * The rules:
- * - Lines: a truth line is one entry of the truth file; a reading's lines are its math blocks
- *   (LaTeX, else text) and the non-blank lines of its text blocks. Figures and crossed-out
- *   blocks are left out, as the truth leaves them out.
+ * - Lines: both sides are cut by blicka's pageLines, so a block or truth entry holding two
+ *   written lines (a newline, or \\ in LaTeX outside an environment) is two lines. Figures and
+ *   crossed-out blocks are left out, as the truth leaves them out.
+ * - Labels: a list number before a line ("2."), in a label field, its own block or the line's
+ *   start, is kept apart from the body. Lines compare by body; labels are counted on their own:
+ *   of the truth lines with a label, those whose paired reading line has the same number.
  * - Two lines are the same (sameLine) when, of one kind, their normal forms are equal; of
  *   different kinds, when they are equal with all spaces and outer dollar signs gone, or their
  *   LaTeX normal forms are then equal. So "$x = 2$" as text matches the math line x=2.
@@ -15,18 +18,22 @@
  *   the truth line is long); with none, it was not read, at a distance of its whole length.
  * - Page scores (cer, doubts) are blicka's score, with each matched truth line spelt as the
  *   reading spelt it, so typing differences that the normal forms ignore do not move marks.
+ *   Doubt columns: errors within one character of a mark; marks on or beside an error; marks
+ *   whose alternatives are a look-alike other reading.
  * - A failed reading scores as an empty page. A lost one (possibly paid, result lost) shows in
  *   the per-item table but is left out of every summary: nothing is known of what it read.
  * - Only the newest result of each key counts, so a lost reading read again replaces it.
  */
-import { type Block, editDistance, normaliseLatex, normaliseText, type Score, score, summarise, type Truth } from "blicka";
+import { type Block, editDistance, normaliseLatex, normaliseText, pageLines, sameLabel, type Score, score, summarise, type Truth } from "blicka";
 import { type Condition, latestResults, type ResultLine } from "./results.ts";
 import type { TestItem, TruthFile } from "./testset.ts";
 
 export interface Line {
   readonly kind: "text" | "math";
-  /** Text as written, or LaTeX. */
+  /** Text as written, or LaTeX, without its label. */
   readonly content: string;
+  /** The list number before the line, as written ("2."). */
+  readonly label?: string;
 }
 
 export interface Misreading {
@@ -48,6 +55,10 @@ export interface ItemScore {
   readonly mathLines: number;
   /** Math lines of the truth matched by an equivalent LaTeX line, after normalisation. */
   readonly mathRight: number;
+  /** Truth lines with a label. */
+  readonly labels: number;
+  /** Of those, the ones whose paired reading line carries the same number. */
+  readonly labelsRight: number;
   /** blicka's score of the page: distance, CER and the doubt marks. */
   readonly page: Score;
   readonly costUsd: number;
@@ -55,17 +66,24 @@ export interface ItemScore {
   readonly misreadings: readonly Misreading[];
 }
 
+type Lined = Pick<Block, "text" | "latex" | "label"> & { readonly kind: "text" | "math" };
+
+function linesOf(entries: readonly Lined[]): Line[] {
+  return pageLines(entries).map((u) => ({ kind: entries[u.block]!.kind, content: u.body, ...(u.label !== undefined ? { label: u.label } : {}) }));
+}
+
 export function truthLines(truth: Pick<TruthFile, "lines">): Line[] {
-  return truth.lines.map((l) => (l.kind === "math" ? { kind: "math", content: l.latex ?? "" } : { kind: "text", content: l.text ?? "" }));
+  return linesOf(
+    truth.lines.map((l): Lined => ({
+      ...(l.kind === "math" ? { kind: "math", latex: l.latex ?? "" } : { kind: "text", text: l.text ?? "" }),
+      ...(l.label !== undefined ? { label: l.label } : {}),
+    })),
+  );
 }
 
 /** Text and math blocks as lines; figures and crossed-out work are not in the truth, so they are left out. */
 export function readingLines(blocks: readonly Block[]): Line[] {
-  return blocks.flatMap((b): Line[] => {
-    if (b.kind === "math") return [{ kind: "math", content: b.latex ?? b.text ?? "" }];
-    if (b.kind === "text") return (b.text ?? "").split("\n").filter((t) => t.trim() !== "").map((t) => ({ kind: "text", content: t }));
-    return [];
-  });
+  return linesOf(blocks.flatMap((b): Lined[] => (b.kind === "math" ? [{ ...b, kind: "math", latex: b.latex ?? b.text ?? "" }] : b.kind === "text" ? [{ ...b, kind: "text" }] : [])));
 }
 
 const bare = (s: string): string => normaliseText(s).replace(/^\$+|\$+$/g, "").replace(/\s+/g, "");
@@ -111,7 +129,7 @@ export function alignLines(truth: readonly Line[], read: readonly Line[]): Array
  */
 function toTruth(lines: readonly Line[], read: readonly Line[], pairs: ReadonlyArray<readonly [number, number]>): Truth {
   const spelt = new Map(pairs.filter(([t, r]) => lines[t]!.kind === read[r]!.kind).map(([t, r]) => [t, read[r]!.content]));
-  return { blocks: lines.map((l, i) => (l.kind === "math" ? { latex: spelt.get(i) ?? l.content } : { text: spelt.get(i) ?? l.content })) };
+  return { blocks: lines.map((l, i) => ({ ...(l.kind === "math" ? { latex: spelt.get(i) ?? l.content } : { text: spelt.get(i) ?? l.content }), ...(l.label !== undefined ? { label: l.label } : {}) })) };
 }
 
 export function scoreResult(options: { item: TestItem; result: ResultLine }): ItemScore {
@@ -141,6 +159,8 @@ export function scoreResult(options: { item: TestItem; result: ResultLine }): It
     const content = truth[t]!.content;
     return p ? { itemId: item.id, truth: content, reading: read[p.r]!.content, distance: p.d } : { itemId: item.id, truth: content, reading: "", distance: normaliseLine(truth[t]!).length };
   });
+  const readFor = new Map<number, number>([...pairs, ...[...paired].map(([t, p]) => [t, p.r] as const)]);
+  const labelled = truth.map((l, i) => [l, i] as const).filter(([l]) => l.label !== undefined);
   return {
     key: result.key,
     condition: result.condition,
@@ -151,6 +171,8 @@ export function scoreResult(options: { item: TestItem; result: ResultLine }): It
     linesRight: pairs.length,
     mathLines: truth.filter((l) => l.kind === "math").length,
     mathRight: pairs.filter(([t, r]) => truth[t]!.kind === "math" && read[r]!.kind === "math").length,
+    labels: labelled.length,
+    labelsRight: labelled.filter(([l, i]) => readFor.has(i) && sameLabel(l.label, read[readFor.get(i)!]!.label)).length,
     page: score({ reading: { blocks }, truth: toTruth(truth, read, pairs) }),
     costUsd: result.costUsd,
     ms: result.ms,
@@ -178,10 +200,14 @@ export interface ContestantSummary {
   readonly cer: number;
   /** Math lines right over all math lines; undefined when the truth has none. */
   readonly mathRight: number | undefined;
-  /** Of the wrongly read characters, the share under a doubt mark (mean over pages). */
+  /** Labels right over all truth labels; undefined when the truth has none. */
+  readonly labelsRight: number | undefined;
+  /** Of the wrongly read characters, the share within one character of a doubt mark, pooled. */
   readonly doubtsCaught: number | undefined;
-  /** Of the doubt marks, the share that sat on an error. */
-  readonly doubtsRight: number | undefined;
+  /** Of the doubt marks, the share on or beside an error, pooled. */
+  readonly doubtsNearError: number | undefined;
+  /** Of the doubt marks, the share whose alternatives are a look-alike other reading, pooled. */
+  readonly doubtsLookAlike: number | undefined;
   readonly costPerPageUsd: number;
   readonly secondsPerPage: number;
 }
@@ -199,6 +225,7 @@ export function summariseScores(scores: readonly ItemScore[]): ContestantSummary
     const set = summarise(group.map((s) => s.page));
     const sum = (f: (s: ItemScore) => number): number => group.reduce((n, s) => n + f(s), 0);
     const mathLines = sum((s) => s.mathLines);
+    const labels = sum((s) => s.labels);
     return {
       condition: first.condition,
       contestant: first.contestant,
@@ -207,8 +234,10 @@ export function summariseScores(scores: readonly ItemScore[]): ContestantSummary
       linesRight: sum((s) => s.linesRight) / Math.max(1, sum((s) => s.truthLines)),
       cer: set.cer,
       mathRight: mathLines === 0 ? undefined : sum((s) => s.mathRight) / mathLines,
+      labelsRight: labels === 0 ? undefined : sum((s) => s.labelsRight) / labels,
       doubtsCaught: set.errorRecall,
-      doubtsRight: set.markPrecision,
+      doubtsNearError: set.markNearError,
+      doubtsLookAlike: set.markLookAlike,
       costPerPageUsd: sum((s) => s.costUsd) / group.length,
       secondsPerPage: sum((s) => s.ms) / group.length / 1000,
     };

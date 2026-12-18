@@ -84,15 +84,35 @@ export { latexSpeech } from "./latex-speech.ts";
 export { doubtLabel, handLabel, othersLabel, spokenPiece } from "./labels.ts";
 export { paperHeight, parseRuling, type Ruling, RULING_KEY, RULINGS } from "./ruling.ts";
 export { createMeasuredGlyphs, fontCss, fontsById, MATH_FONT_FAMILY, markedIds, type Measurer, mathSvgItems, type SvgItem, type SvgPicture, type SvgText, type TextMeasure } from "./math-svg.ts";
-export { handSeed, handText, inHand } from "./hand.ts";
+export { handPicture, type HandPicture, handSeed, handText, inHand } from "./hand.ts";
+export { type HandMath, type HandMathText, kvotGlyphs, mathInHand, penLine } from "./hand-math.ts";
 export {
-  API_CHECK_STEPS, checkStepsBody, checkStepsFailure, markText, mathLines, type StepMark, stepMarks, type StepsCheck, stepsAnnouncement,
+  type Advice, adviseBody, API_HAND, API_HAND_ADVISE, API_HAND_TRACE, type FracBox, handFailure, handOf, handPutBody, parseAdvice, parseStoredHand,
+  parseTrace, type StoredHand, type TracedLetter, type TracedSample, traceBody,
+} from "./hand-api.ts";
+export {
+  createHandSaver, type HandSaver, LOCAL_KEY, type LocalCopy, localCopyText, parseLocalCopy, SAVE_DELAY_MS, type SaverDeps, type SaveState, saveStateText,
+  type StartingHand, startingHand,
+} from "./hand-save.ts";
+export {
+  acceptedSamples, type Decision, decide, decisionSummary, keyForChar, overlayPath, photoXHeight, sampleFromTrace, type TraceItem, traceItems,
+} from "./trace-samples.ts";
+export {
+  accepted, adjustmentWords, type AdviceItem, type AdviceState, adviceState, type AdviceStatus, previewPair, previewText, refusedOnApply, rejected, undone,
+} from "./advice.ts";
+export { dataUrlParts, PHOTO_MAX_SIDE, photoSize } from "./photo.ts";
+export {
+  API_PLAN, notReachedText, parsePlan, planBody, type PlanDay, planDayTitle, type PlanItem, planItemText, type PlanRequest, planRequest, type StudyPlan,
+} from "./plan-data.ts";
+export { serverError, serverMessage } from "./server-words.ts";
+export {
+  API_CHECK_STEPS, checkStepsBody, checkStepsFailure, markText, mathLines, type StepMark, stepMarkAttrs, stepMarks, type StepsCheck, stepsAnnouncement,
 } from "./steps-check.ts";
-export { crossings, layerOf, layoutMap, type LayoutSize, MAP_SIZE, type MapLayout, orderLayers, type PlacedEdge, type PlacedNode, type Prereq, studyOrderOf } from "./graph-layout.ts";
+export { crossings, layerOf, layoutMap, type LayoutSize, MAP_SIZE, mapSizeFor, type MapLayout, orderLayers, type PlacedEdge, type PlacedNode, type Prereq, studyOrderOf } from "./graph-layout.ts";
 export { createDragPan, DRAG_THRESHOLD, type DragInput, type DragPan } from "./map-pan.ts";
 export {
   API_GRAPH, API_MASTERY, API_NEXT, blocksText, conceptHref, conceptPath, type ConceptPage, type ConceptProblem, type ConceptRef, difficultyLabel,
-  EMPTY_GRAPH_NOTE, type Grade, GRADES, type MapGraph, mapFailure, masteryBody, masteryMessage, type MasteryReply, newPageBody, parseConcept,
+  EMPTY_GRAPH_NOTE, type Grade, GRADES, type MapGraph, mapFailure, masteryBody, masteryMessage, type MasteryReply, needsText, newPageBody, parseConcept,
   parseGraphReply, parseKartaBlock, parseMastery, parseNext, problemTitle, spanText,
 } from "./map-data.ts";
 export {
@@ -126,6 +146,6 @@ const appDir = join(import.meta.dir, "..");
 
 export const siteLayout: SiteLayout = {
   staticRoot: join(appDir, "site"),
-  entrypoints: [join(appDir, "src", "ink-page.ts"), join(appDir, "src", "paj-page.ts"), join(appDir, "src", "map-page.ts")],
+  entrypoints: [join(appDir, "src", "ink-page.ts"), join(appDir, "src", "paj-page.ts"), join(appDir, "src", "map-page.ts"), join(appDir, "src", "hand-page.ts")],
   watch: [join(appDir, "src"), join(appDir, "..", "..", "packages")],
 };

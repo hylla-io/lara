@@ -23,11 +23,17 @@ export {
   DEFAULT_SEED_TEXT,
   glyphPaths,
   guideLines,
+  letterVariation,
+  type LetterVariationView,
   sampleFromBox,
   sampleThumb,
   type TrainerView,
+  VARIATION_COUNT,
+  VARIATION_LABELS,
+  variationRow,
   viewOf,
 } from "./view-model.ts";
+export { focusFallbacks, focusTarget } from "./focus.ts";
 export { TRAINER_STYLES } from "./styles.ts";
 export { mountTrainer, type MountTrainerOptions, type TrainerHandle } from "./dom.ts";
 export {
@@ -41,9 +47,13 @@ export {
   type GlyphChange,
   type GlyphChangeSpec,
   readSetting,
+  readVariation,
+  setNatural,
   setSetting,
   SETTINGS,
   type SettingId,
   type SettingSpec,
+  withVariation,
 } from "../adjust.ts";
+export { fromTraced, type TracedLetter, type TracedOptions, type TracedResult, type TracedSample, TRACED_LIMITS } from "../traced.ts";
 export { describeGlyph, describeHand, glyphDistance, type GlyphSummary, type HandSummary } from "../describe.ts";

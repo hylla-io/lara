@@ -112,4 +112,14 @@ describe("savantModel", () => {
     expect(sent.every((s) => !s.body.includes("test-key"))).toBe(true);
     expect(JSON.parse(sent[0]!.body).model).toBe("subq-savant-1.4");
   });
+
+  test("sends no temperature: SubQ answered 400 \"'temperature' must be 1\" to temperature 0", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const fake = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+    }) as unknown as typeof fetch;
+    await savantModel({ readKey: () => "k", fetch: fake }).complete({ messages: [{ role: "user", parts: [{ type: "text", text: "hi" }] }], temperature: 0 });
+    expect("temperature" in bodies[0]!).toBe(false);
+  });
 });

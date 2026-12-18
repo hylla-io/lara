@@ -68,6 +68,32 @@ export function causeText(cause: unknown): string {
   return cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause);
 }
 
+/** The longest provider message providerMessage returns. */
+const PROVIDER_MESSAGE_CHARS = 300;
+
+/**
+ * The provider's own error text of a provider-error, read on purpose from its detail: the
+ * reply body's error.message, error (a string) or message, on one line and at most 300
+ * characters. Undefined when the body is not JSON or names no message; the raw body is never
+ * returned. A provider may quote the request in it, so print it only where the request itself
+ * may be shown, such as the terminal of the person who sent it.
+ */
+export function providerMessage(error: unknown): string | undefined {
+  if (!isModelError(error, "provider-error") || error.detail === undefined) return undefined;
+  let body: unknown;
+  try {
+    body = JSON.parse(error.detail);
+  } catch {
+    return undefined;
+  }
+  if (typeof body !== "object" || body === null) return undefined;
+  const root = body as Record<string, unknown>;
+  const inner = typeof root.error === "object" && root.error !== null ? (root.error as Record<string, unknown>).message : root.error;
+  const found = typeof inner === "string" ? inner : typeof root.message === "string" ? root.message : undefined;
+  const text = found?.replace(/\s+/gu, " ").trim();
+  return text === undefined || text === "" ? undefined : text.slice(0, PROVIDER_MESSAGE_CHARS);
+}
+
 export function abortedError(): ModelError {
   return new ModelError({ kind: "aborted", message: "the call was aborted" });
 }

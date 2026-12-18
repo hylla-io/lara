@@ -17,6 +17,7 @@ function makeModel(spec: ModelSpec): Model {
   return openAiCompatible({
     baseUrl: spec.baseUrl,
     model: spec.model,
+    ...(spec.sendTemperature !== undefined ? { sendTemperature: spec.sendTemperature } : {}),
     apiKey: () => {
       const key = process.env[spec.keyEnv];
       if (key === undefined || key === "") throw new Error(`set the environment variable ${spec.keyEnv} to the API key`);

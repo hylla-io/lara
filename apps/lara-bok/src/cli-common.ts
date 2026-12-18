@@ -8,7 +8,7 @@ import type { StateStore } from "./state.ts";
 /** Which model to make; the key, when one is needed, is read from the environment by name at call time. */
 export type ModelSpec =
   | { kind: "claude-code"; model: string; isolation: "safe-mode" | "bare" }
-  | { kind: "openai"; model: string; baseUrl: string; keyEnv: string };
+  | { kind: "openai"; model: string; baseUrl: string; keyEnv: string; /** false: the endpoint refuses a temperature, so none is sent. */ sendTemperature?: boolean };
 
 export interface CliDeps {
   readText(path: string): Promise<string>;

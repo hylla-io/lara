@@ -8,7 +8,7 @@ export const ENV_KEYS = ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_
 export type EnvKey = (typeof ENV_KEYS)[number];
 
 /** Extra settings for one model; the model name is always the caller's. */
-export type EnvModelOptions = Pick<OpenAiCompatibleOptions, "allowedProviders" | "headers" | "structuredOutput">;
+export type EnvModelOptions = Pick<OpenAiCompatibleOptions, "allowedProviders" | "headers" | "structuredOutput" | "sendTemperature">;
 
 /** Extra settings for one embedder; the model name is always the caller's. */
 export type EnvEmbedderOptions = Pick<OpenAiEmbedderOptions, "allowedProviders" | "headers" | "maxBatchItems" | "maxBatchChars">;

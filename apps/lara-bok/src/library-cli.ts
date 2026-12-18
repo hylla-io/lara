@@ -94,7 +94,11 @@ async function addWhole(path: string, dir: string, f: Flags, deps: CliDeps): Pro
   const ledger = deps.ledger(files.ledger);
   const fresh = (r: Request): number => requestCost(r, prices);
   const model = withLimits(
-    deps.makeModel({ kind: "openai", model: f.model ?? SUBQ_SAVANT.model, baseUrl: f["base-url"] ?? SUBQ_SAVANT.baseUrl, keyEnv: f["key-env"] ?? SUBQ_SAVANT.keyEnv }),
+    deps.makeModel({
+      kind: "openai", model: f.model ?? SUBQ_SAVANT.model, baseUrl: f["base-url"] ?? SUBQ_SAVANT.baseUrl, keyEnv: f["key-env"] ?? SUBQ_SAVANT.keyEnv,
+      // SubQ's endpoint refuses any temperature; another --base-url gets the request's own.
+      ...(f["base-url"] === undefined ? { sendTemperature: SUBQ_SAVANT.sendTemperature } : {}),
+    }),
     // Each call may send two requests when the endpoint refuses structured output, so the call cap doubles the worst case.
     { ledger, now: deps.now, maxCalls: 2 * estimate.worstCaseCalls, maxCostUsd: maxUsd, estimateCostUsd: fresh, onLedgerError: () => deps.print("lara-bok: could not write the ledger") },
   );

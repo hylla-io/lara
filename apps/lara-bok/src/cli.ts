@@ -13,6 +13,7 @@ import { EXERCISES_TAG, problemsProgress, runProblems } from "./problems-job.ts"
 import { putGraph, PutUsageError } from "./put.ts";
 import { graphReport } from "./report.ts";
 import { loadState } from "./state.ts";
+import { providerMessage } from "uttag";
 import type { Book } from "./types.ts";
 
 export { type CliDeps, type ModelSpec, requestCost } from "./cli-common.ts";
@@ -56,7 +57,9 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
     return usage(deps, "give a command: read or problems with one book, join with two or more graphs, report with one graph, put, library, or course");
   } catch (e) {
     if (e instanceof UsageError || e instanceof PutUsageError) return usage(deps, e.message);
-    deps.print(`lara-bok: ${e instanceof Error ? e.message : "the run failed"}`);
+    // The provider's own words (never the request or key) say why; the status alone does not.
+    const says = providerMessage(e);
+    deps.print(`lara-bok: ${e instanceof Error ? e.message : "the run failed"}${says !== undefined ? ` (the provider says: ${says})` : ""}`);
     return 1;
   }
 }

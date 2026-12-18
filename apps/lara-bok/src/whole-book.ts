@@ -20,6 +20,8 @@ export const SUBQ_SAVANT = {
   model: "subq-savant-1.4",
   contextTokens: 4_000_000,
   keyEnv: "SUBQ_API_KEY",
+  /** Verified by a real call: Savant answers 400 "Unsupported value: 'temperature' must be 1." to temperature 0. */
+  sendTemperature: false,
   reported: "as the reader reported, unverified",
 } as const;
 
@@ -31,6 +33,7 @@ export function savantModel(o: { readKey: () => string | undefined; fetch?: type
   return openAiCompatible({
     baseUrl: o.baseUrl ?? SUBQ_SAVANT.baseUrl,
     model: o.model ?? SUBQ_SAVANT.model,
+    sendTemperature: SUBQ_SAVANT.sendTemperature,
     apiKey: () => {
       const key = o.readKey();
       if (key === undefined || key === "") throw new Error(`set the environment variable ${SUBQ_SAVANT.keyEnv} to the API key`);

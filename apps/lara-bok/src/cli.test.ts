@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseGraph } from "karta";
-import { fakeModel } from "uttag";
+import { fakeModel, ModelError } from "uttag";
 import { runCli } from "./cli.ts";
 import { deps, readArgs, USAGE_LINES } from "./cli.test-support.ts";
 import { answerStep, goodAnswers } from "./sample.test-support.ts";
@@ -35,6 +35,13 @@ describe("runCli read", () => {
     second.d.ledger = first.d.ledger;
     expect(await runCli([...readArgs, "--yes"], second.d)).toBe(0);
     expect(second.lines[0]).toBe("Windows to read: 4");
+  });
+
+  test("a provider's refusal prints the provider's own message, not only the status", async () => {
+    const detail = '{"error":{"message":"Unsupported value: \'temperature\' must be 1.","type":"invalid_request_error"}}';
+    const { d, lines } = deps(fakeModel([new ModelError({ kind: "provider-error", status: 400, message: "the endpoint answered 400", detail })]));
+    expect(await runCli([...readArgs, "--yes"], d)).toBe(1);
+    expect(lines.at(-1)).toBe("lara-bok: the endpoint answered 400 (the provider says: Unsupported value: 'temperature' must be 1.)");
   });
 
   test("bad arguments print the usage and exit 2", async () => {

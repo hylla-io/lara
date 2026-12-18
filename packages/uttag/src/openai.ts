@@ -22,6 +22,12 @@ export interface OpenAiCompatibleOptions {
    * and falls back to a prompt instruction when the endpoint refuses it.
    */
   readonly structuredOutput?: "auto" | "native" | "prompt";
+  /**
+   * Whether the endpoint takes a temperature; true when absent. false leaves the request's
+   * temperature out, for an endpoint that refuses any but its own (SubQ Savant answers 400
+   * "Unsupported value: 'temperature' must be 1." to temperature 0).
+   */
+  readonly sendTemperature?: boolean;
 }
 
 /** A Model over any OpenAI-compatible Chat Completions endpoint. */
@@ -81,7 +87,7 @@ export function openAiCompatible(options: OpenAiCompatibleOptions): Model {
 }
 
 export function buildBody(
-  options: Pick<OpenAiCompatibleOptions, "model" | "allowedProviders">,
+  options: Pick<OpenAiCompatibleOptions, "model" | "allowedProviders" | "sendTemperature">,
   request: Request,
   native: boolean,
 ): Record<string, unknown> {
@@ -92,7 +98,7 @@ export function buildBody(
   messages.push(...request.messages.map(toWire));
   const body: Record<string, unknown> = { model: options.model, messages };
   if (request.maxOutputTokens !== undefined) body.max_tokens = request.maxOutputTokens;
-  if (request.temperature !== undefined) body.temperature = request.temperature;
+  if (request.temperature !== undefined && options.sendTemperature !== false) body.temperature = request.temperature;
   if (native && request.json !== undefined) {
     body.response_format = {
       type: "json_schema",

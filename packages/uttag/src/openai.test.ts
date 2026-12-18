@@ -120,6 +120,18 @@ describe("openAiCompatible", () => {
     expect(res.json).toEqual({ n: 1 });
   });
 
+  test("sendTemperature false leaves the request's temperature out; by default it is sent", async () => {
+    // SubQ Savant answered 400 "Unsupported value: 'temperature' must be 1." to temperature 0.
+    const f = fakeFetch([ok("a"), ok("b")]);
+    const withIt = openAiCompatible({ baseUrl: "u", model: "m", apiKey: () => "k", fetch: f.fetch });
+    const without = openAiCompatible({ baseUrl: "u", model: "m", apiKey: () => "k", fetch: f.fetch, sendTemperature: false });
+    await withIt.complete({ ...hello, temperature: 0 });
+    await without.complete({ ...hello, temperature: 0, maxOutputTokens: 9 });
+    expect(f.seen[0]?.body.temperature).toBe(0);
+    expect("temperature" in (f.seen[1]?.body ?? {})).toBe(false);
+    expect(f.seen[1]?.body.max_tokens).toBe(9);
+  });
+
   test("an answer that does not fit the schema is a bad-response", async () => {
     const f = fakeFetch([ok('{"n": "four"}')]);
     const model = openAiCompatible({ baseUrl: "u", model: "m", apiKey: () => "k", fetch: f.fetch });

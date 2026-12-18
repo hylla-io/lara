@@ -50,7 +50,7 @@ describe("lara-bok library", () => {
   test("add, join, report and overrule from the command line", async () => {
     const t = setup([...algebraAnswers, ...topologyAnswers, ...Array.from({ length: 10 }, () => judge)]);
     expect(await runCli([...addAlg, ...prices, "--max-usd", "5", "--yes"], t.d)).toBe(0);
-    expect(t.specs[0]).toEqual({ kind: "openai", model: "subq-savant-1.4", baseUrl: "https://api.subq.ai/v1", keyEnv: "SUBQ_API_KEY" });
+    expect(t.specs[0]).toEqual({ kind: "openai", model: "subq-savant-1.4", baseUrl: "https://api.subq.ai/v1", keyEnv: "SUBQ_API_KEY", sendTemperature: false });
     expect(await runCli([...addTop, ...prices, "--max-usd", "5", "--yes"], t.d)).toBe(0);
     expect((await loadLibrary(t.d.store, "lib")).books.map((b) => b.source.id)).toEqual(["alg", "top"]);
     expect(await t.d.store.read("lib/jobs/alg/whole-calls.jsonl")).not.toBeNull();

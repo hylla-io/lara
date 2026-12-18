@@ -1,5 +1,5 @@
 export type { Message, Model, Part, Request, Response, Usage } from "./types.ts";
-export { isModelError, ModelError, type ModelErrorKind, type ModelErrorOptions } from "./errors.ts";
+export { isModelError, ModelError, type ModelErrorKind, type ModelErrorOptions, providerMessage } from "./errors.ts";
 export { checkJson, type JsonSchema, type JsonType } from "./schema.ts";
 export { openAiCompatible, type OpenAiCompatibleOptions } from "./openai.ts";
 export { CLAUDE_IMAGE_TYPES, claudeCode, type ClaudeCodeIsolation, type ClaudeCodeOptions } from "./claude-code.ts";

@@ -1,4 +1,9 @@
 # Fixtures
 
-`limits-and-derivatives.md` was written for this repository as a test fixture: two short
-invented chapters on limits and derivatives. It is dedicated to the public domain.
+Both books were written for this repository as test fixtures and are dedicated to the public
+domain.
+
+- `limits-and-derivatives.md`: two short invented chapters on limits and derivatives.
+- `change-and-motion.md`: one short invented chapter that names three of the same ideas
+  differently ("limiting value", "unbroken", "instantaneous rate"), for the test of joining
+  two books.

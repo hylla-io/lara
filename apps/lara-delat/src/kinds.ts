@@ -14,8 +14,19 @@ export const KIND_STROKE_SHOW = "stroke.show";
 export const KIND_PAGE_CREATE = "page.create";
 export const KIND_PAGE_RENAME = "page.rename";
 export const KIND_NOTE_TEXT = "note.text";
+export const KIND_READING_ADD = "reading.add";
+export const KIND_READING_CORRECT = "reading.correct";
 
-export const CHANGE_KINDS = [KIND_STROKE_ADD, KIND_STROKE_HIDE, KIND_STROKE_SHOW, KIND_PAGE_CREATE, KIND_PAGE_RENAME, KIND_NOTE_TEXT] as const;
+export const CHANGE_KINDS = [
+  KIND_STROKE_ADD,
+  KIND_STROKE_HIDE,
+  KIND_STROKE_SHOW,
+  KIND_PAGE_CREATE,
+  KIND_PAGE_RENAME,
+  KIND_NOTE_TEXT,
+  KIND_READING_ADD,
+  KIND_READING_CORRECT,
+] as const;
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
 
 export interface ChangeMeta {
@@ -37,6 +48,22 @@ export interface Region {
   readonly h: number;
 }
 
+/** A box in page units. */
+export interface Box {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+export type ReadingReason = "misread" | "my-change";
+
+/**
+ * A reading's result and a correction's blocks, seen from outside: their full shape is the
+ * reader's (blicka) to check, so the receiver decodes them fully.
+ */
+export type JsonObject = { readonly [key: string]: Json };
+
 export type Change =
   | { readonly kind: "stroke.add"; readonly v: 1; readonly page: string; readonly stroke: StrokeJsonOutline; readonly meta?: ChangeMeta }
   | { readonly kind: "stroke.hide" | "stroke.show"; readonly v: 1; readonly page: string; readonly ids: readonly string[]; readonly meta?: ChangeMeta }
@@ -49,11 +76,33 @@ export type Change =
       readonly text: string;
       readonly source: "typed" | "converted";
       readonly meta?: ChangeMeta;
+    }
+  | {
+      readonly kind: "reading.add";
+      readonly v: 1;
+      readonly page: string;
+      /** The reading's id. */
+      readonly reading: string;
+      readonly box: Box;
+      readonly strokeIds: readonly string[];
+      readonly result: JsonObject;
+      readonly meta?: ChangeMeta;
+    }
+  | {
+      readonly kind: "reading.correct";
+      readonly v: 1;
+      readonly page: string;
+      /** The id of the reading corrected. */
+      readonly reading: string;
+      readonly blocks: readonly JsonObject[];
+      readonly reason: ReadingReason;
+      readonly meta?: ChangeMeta;
     };
 
 const PAGE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_TITLE = 200;
 const MAX_IDS = 10_000;
+const MAX_BLOCKS = 200;
 
 export const isPageId = (v: unknown): v is string => typeof v === "string" && PAGE.test(v);
 const isShortId = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= 128;
@@ -78,6 +127,14 @@ function withMeta<T extends object>(base: T, m: ChangeMeta | undefined): T & { m
 function page(p: Record<string, unknown>): string {
   if (!isPageId(p.page)) throw new ContractError("page must be 1 to 64 of a-z, 0-9 and -, starting with a letter or digit");
   return p.page;
+}
+
+function box(value: unknown, kind: string): Box {
+  const b = exactKeys(value, "box", ["x", "y", "w", "h"]);
+  if (![b.x, b.y, b.w, b.h].every(isFiniteNumber) || (b.w as number) < 0 || (b.h as number) < 0) {
+    throw new ContractError(kind + ": box must have finite x, y, w, h, with w and h not below 0");
+  }
+  return { x: b.x as number, y: b.y as number, w: b.w as number, h: b.h as number };
 }
 
 /** Reads the payload of a known kind; throws ContractError on a fault. */
@@ -116,6 +173,28 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       const region: Region = { id: r.id, x: r.x as number, y: r.y as number, w: r.w as number, h: r.h as number };
       return withMeta({ kind, v: 1, page: page(p), region, text: p.text, source: p.source }, meta(p.meta));
     }
+    case "reading.add": {
+      const p = exactKeys(payload, kind, ["v", "page", "reading", "box", "strokeIds", "result"], ["meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      if (!isShortId(p.reading)) throw new ContractError(kind + ": reading must be an id of 1 to 128 characters");
+      if (!Array.isArray(p.strokeIds) || p.strokeIds.length > MAX_IDS || !p.strokeIds.every(isShortId)) {
+        throw new ContractError(kind + ": strokeIds must be at most " + MAX_IDS + " ids of 1 to 128 characters");
+      }
+      if (!isRecord(p.result)) throw new ContractError(kind + ": result must be an object");
+      const change = { kind, v: 1, page: page(p), reading: p.reading, box: box(p.box, kind), strokeIds: p.strokeIds as string[], result: p.result as JsonObject } as const;
+      return withMeta(change, meta(p.meta));
+    }
+    case "reading.correct": {
+      const p = exactKeys(payload, kind, ["v", "page", "reading", "blocks", "reason"], ["meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      if (!isShortId(p.reading)) throw new ContractError(kind + ": reading must be an id of 1 to 128 characters");
+      if (!Array.isArray(p.blocks) || p.blocks.length > MAX_BLOCKS || !p.blocks.every(isRecord)) {
+        throw new ContractError(kind + ": blocks must be a list of at most " + MAX_BLOCKS + " objects");
+      }
+      if (p.reason !== "misread" && p.reason !== "my-change") throw new ContractError(kind + ': reason must be "misread" or "my-change"');
+      const change = { kind, v: 1, page: page(p), reading: p.reading, blocks: p.blocks as JsonObject[], reason: p.reason } as const;
+      return withMeta(change, meta(p.meta));
+    }
   }
 }
 
@@ -124,7 +203,7 @@ export function changeOf(entry: Entry): Change | null {
   return isChangeKind(entry.kind) ? readChange(entry.kind, entry.payload) : null;
 }
 
-/** What a change touches, as "stroke:<page>/<id>", "page:<page>" or "note:<page>/<region>". */
+/** What a change touches, as "stroke:<page>/<id>", "page:<page>", "note:<page>/<region>" or "reading:<page>/<id>". */
 export function targetsOf(change: Change): string[] {
   switch (change.kind) {
     case "stroke.add":
@@ -137,5 +216,8 @@ export function targetsOf(change: Change): string[] {
       return ["page:" + change.page];
     case "note.text":
       return ["note:" + change.page + "/" + change.region.id];
+    case "reading.add":
+    case "reading.correct":
+      return ["reading:" + change.page + "/" + change.reading];
   }
 }

@@ -1,0 +1,49 @@
+/** handstil/trainer: collect samples, fit an ideal hand, tune it by hand or by agent. Holds the DOM view. */
+export { DEFAULT_QUEUE, charFor, type QueueGroup, type QueueItem, queueItem } from "./queue.ts";
+export { judgeSample, sampleDistance, type SlipRule, type SlipVerdict } from "./slip.ts";
+export {
+  createTrainer,
+  currentKey,
+  DEFAULT_RULES,
+  type EntryStatus,
+  entryOf,
+  step,
+  TRAINER_FORMAT,
+  TRAINER_FORMAT_VERSION,
+  type TrainerAction,
+  type TrainerEntry,
+  type TrainerRules,
+  type TrainerSample,
+  type TrainerState,
+} from "./state.ts";
+export { loadTrainer, saveTrainer, TRAINER_LIMITS } from "./store.ts";
+export {
+  compareView,
+  DEFAULT_FORMULA,
+  DEFAULT_SEED_TEXT,
+  glyphPaths,
+  guideLines,
+  sampleFromBox,
+  sampleThumb,
+  type TrainerView,
+  viewOf,
+} from "./view-model.ts";
+export { TRAINER_STYLES } from "./styles.ts";
+export { mountTrainer, type MountTrainerOptions, type TrainerHandle } from "./dom.ts";
+export {
+  type Adjustment,
+  type AdjustProblem,
+  type AdjustResult,
+  type AppliedAdjustment,
+  applyAdjustments,
+  checkAdjustments,
+  GLYPH_CHANGES,
+  type GlyphChange,
+  type GlyphChangeSpec,
+  readSetting,
+  setSetting,
+  SETTINGS,
+  type SettingId,
+  type SettingSpec,
+} from "../adjust.ts";
+export { describeGlyph, describeHand, glyphDistance, type GlyphSummary, type HandSummary } from "../describe.ts";

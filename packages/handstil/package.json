@@ -5,7 +5,8 @@
   "description": "Handwriting drawn by code: a tunable ideal hand, seeded smooth jitter, fitting from samples, and math glyph metrics.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./trainer": "./src/trainer/index.ts"
   },
   "dependencies": {
     "linje": "workspace:*"

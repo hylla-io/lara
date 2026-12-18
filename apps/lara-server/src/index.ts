@@ -9,8 +9,8 @@
  * each; never 0.0.0.0. Every request's Host must name the listener (DNS rebinding); every write
  * to /api/ must come from the page's own origin; every /sync/ request must be signed.
  *
- * The /api/ requests are in api.ts (the notebook endpoints in notebook.ts, the export in
- * export.ts); CONTRACT.md lists them all. The reader is set up once at start from
+ * The /api/ requests are in api.ts (the notebook endpoints in notebook.ts, the study endpoints
+ * in study-api.ts over study.ts, the export in export.ts); CONTRACT.md lists them all. The reader is set up once at start from
  * OPENROUTER_API_KEY and --read-model (reader.ts); FUNDERA_URL is checked first (math-url.ts).
  */
 import { type FSWatcher, watch } from "node:fs";
@@ -49,6 +49,9 @@ import {
 import { createStrokeStore, importLegacy, type StrokeStore } from "./store.ts";
 import { type ApiDeps, handleApi, isApiPath } from "./api.ts";
 import { createExporter } from "./export.ts";
+import { createStudy } from "./study.ts";
+import { createStudyApi } from "./study-api.ts";
+import { type Scheduler, simpleScheduler } from "karta";
 import { handleSync, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps } from "./sync.ts";
 
 export {
@@ -87,6 +90,24 @@ export { type Applet, appletFile, buildApplet } from "./applet.ts";
 export { type Command, parseCommand, runDeviceCommand } from "./cli.ts";
 export { type ApiDeps, handleApi, isApiPath, MAX_BODY } from "./api.ts";
 export { API_EXPORT, createExporter, EXPORT_VERSION, type ExportDeps, type Exporter, type PageExport } from "./export.ts";
+export {
+  type ConceptLine,
+  createStudy,
+  type Due,
+  GRADES,
+  type GradeName,
+  isGradeName,
+  MASTERY_VERSION,
+  MAX_MASTERY_BYTES,
+  type Outcome,
+  parseMastery,
+  type Study,
+  type StudyDeps,
+  type StudyFault,
+  StudyFullError,
+  StudyStoreError,
+} from "./study.ts";
+export { API_CONCEPT, API_GRAPH, API_MASTERY, API_NEXT, API_PLAN, createStudyApi, isStudyPath, type StudyApi } from "./study-api.ts";
 
 const REBUILD_SETTLE_MS = 150;
 
@@ -157,6 +178,10 @@ export interface StartOptions {
   readonly allowRemoteMath?: boolean;
   /** Replaces the reader made from the environment; given in tests. */
   readonly reader?: Reader;
+  /** GET /api/export answers 403 when false (--no-export). Defaults to true. */
+  readonly exportEnabled?: boolean;
+  /** The review scheduler; defaults to karta's simpleScheduler. */
+  readonly scheduler?: Scheduler;
 }
 
 export interface RunningServer {
@@ -212,7 +237,13 @@ async function handle(ctx: Context, request: Request, boundAddress: string, secu
   const path = new URL(request.url).pathname;
   if (path.startsWith(SYNC_PREFIX)) return handleSync(ctx.sync, request);
   if (isApiPath(path)) {
-    const response = await handleApi(ctx.api, request, { path, host, secure });
+    let response: Response;
+    try {
+      response = await handleApi(ctx.api, request, { path, host, secure });
+    } catch (e) {
+      ctx.options.log("lara-server: " + (e as Error).name + " on " + path);
+      response = json(500, { error: "server", message: "server error" });
+    }
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.headers.set(name, value);
     return response;
   }
@@ -290,7 +321,20 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   let port = options.port;
   const ctx: Context = {
     options,
-    api: { store: stores.store, notebook, exporter: createExporter({ pages, strokes: stores.store, readings, log }), log },
+    api: {
+      store: stores.store,
+      notebook,
+      study: createStudyApi(
+        createStudy({
+          graphFile: privateTextFile(join(options.dataDir, "graph.json")),
+          masteryFile: privateTextFile(join(options.dataDir, "mastery.json")),
+          scheduler: options.scheduler ?? simpleScheduler(),
+          now,
+        }),
+      ),
+      exporter: options.exportEnabled === false ? null : createExporter({ pages, strokes: stores.store, readings, log }),
+      log,
+    },
     sync: {
       ...stores.sync,
       devices: deviceRegistryAt(options.dataDir),
@@ -415,6 +459,7 @@ if (import.meta.main) {
       maxUsdPerDay: args.maxUsdPerDay,
       estimateUsdPerCall: args.estimateUsdPerCall,
       allowRemoteMath: args.allowRemoteMath,
+      exportEnabled: !args.noExport,
       ...(args.tlsCert !== null && args.tlsKey !== null ? { tls: { cert: args.tlsCert, key: args.tlsKey } } : {}),
     });
   } catch (e) {

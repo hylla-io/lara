@@ -278,3 +278,75 @@ button[role="switch"][aria-checked="true"]::before { background: var(--accent); 
 body.demo { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 body.demo .top { padding: 8px 12px; border-bottom: 1px solid var(--line); }
 body.demo main { max-width: 64rem; margin: 0 auto; padding: 1rem; }
+
+/* Check my steps: a quiet mark beside each line of a reading, told by symbol and words. */
+.step-mark { margin-left: auto; font-weight: 600; color: var(--ink); }
+.step-does-not-follow { text-decoration: underline 2px var(--accent); text-underline-offset: 3px; }
+.step-unknown { color: var(--muted); }
+.steps-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+#page-map { justify-content: flex-start; width: 100%; margin-top: 8px; border-radius: 8px; }
+
+/* The map page: concepts in columns by prerequisite depth; it pans by drag and by scroll. */
+body.map-page { min-height: 100vh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.bar nav.group a { border-radius: 10px; text-decoration: none; }
+.bar nav.group a[aria-current="page"] { box-shadow: inset 0 -3px 0 var(--accent); font-weight: 600; }
+#map-main { padding: 8px 16px 32px; }
+#map-main h1 { font-size: 1.5rem; margin: 8px 0; }
+#map-switch[hidden], #map-region[hidden], #map-list[hidden], #map-legend[hidden], #concept[hidden], #map-heading[hidden] { display: none; }
+.legend { color: var(--muted); font-size: 0.9rem; }
+.legend .key { display: inline-block; padding: 2px 10px; margin: 2px 4px 2px 0; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+#map-region {
+  position: relative;
+  height: min(72vh, 52rem);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  touch-action: pan-x pan-y;
+  cursor: grab;
+}
+#map-region.panning { cursor: grabbing; user-select: none; }
+#map-canvas { position: relative; margin: 24px; }
+#map-canvas svg { position: absolute; inset: 0; overflow: visible; }
+#map-canvas svg path { fill: none; stroke: var(--muted); stroke-width: 1.25; opacity: 0.7; }
+button.node {
+  position: absolute;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 12px;
+  text-align: left;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.node-title { font-family: var(--serif); font-weight: 600; }
+.node-line { font-size: 0.85rem; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.node-state { font-size: 0.8rem; font-weight: 700; }
+button.node-mastered, .legend .node-mastered { border-radius: 28px; border: 3px double var(--ink); }
+button.node-next, .legend .node-next { border: 2px dashed var(--accent); }
+#study-list li { margin: 6px 0; }
+#study-list a { min-height: var(--target); display: inline-flex; padding: 0 4px; }
+
+/* One concept. */
+#concept { max-width: 46rem; }
+#concept h1 { font-size: 1.6rem; margin: 8px 0 4px; }
+#concept h1:focus { outline: none; }
+#concept h2 { font-size: 1.15rem; margin: 20px 0 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+#concept h3 { font-size: 1rem; margin: 12px 0 4px; }
+#concept .meta { color: var(--muted); margin: 2px 0; }
+#concept .one-line { font-family: var(--serif); font-size: 1.15rem; }
+#concept ul.links a, #concept ul.problems { padding-left: 0; }
+#concept ul.problems { list-style: none; display: grid; gap: 12px; }
+#concept ul.problems > li { padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+#concept .grades { display: flex; flex-wrap: wrap; gap: 8px; }
+#concept blockquote { margin: 8px 0; padding-left: 12px; border-left: 3px solid var(--line); font-family: var(--serif); }
+#concept figure.quote { margin: 8px 0; }
+#concept figcaption { color: var(--muted); font-size: 0.9rem; }
+#concept .table-wrap { overflow-x: auto; }
+#concept table { border-collapse: collapse; }
+#concept th, #concept td { padding: 4px 10px; border: 1px solid var(--line); text-align: left; }
+#concept .math-block svg.math { display: block; margin: 6px 0; fill: currentColor; color: var(--ink); }
+@media (prefers-reduced-motion: no-preference) {
+  button.node { transition: box-shadow 120ms ease-out; }
+}

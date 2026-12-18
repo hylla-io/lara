@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dismissRefused, emptyOutbox, enqueue, isUnreachable, RETRY_FIRST_MS, RETRY_MAX_MS, settle, take } from "./outbox.ts";
+import { dismissRefused, emptyOutbox, enqueue, isFull, isUnreachable, RETRY_FIRST_MS, RETRY_MAX_MS, settle, syncStatus, take } from "./outbox.ts";
 
 const stored = { outcome: "stored" } as const;
 const unreachable = { outcome: "unreachable" } as const;
@@ -51,4 +51,25 @@ test("only the person's dismissal forgets refused items", () => {
   const s = emptyOutbox<string>({ refused: [{ data: '"x"', reason: "no" }] });
   expect(dismissRefused(s).refused).toEqual([]);
   expect(dismissRefused(dismissRefused(s))).toEqual(dismissRefused(s));
+});
+
+test("a full store keeps the change in the queue, waits, and is never called unreachable", () => {
+  let s = enqueue(emptyOutbox<string>(), ["a", "b"]);
+  s = settle(take(s, 0)!.state, { outcome: "full" }, 0);
+  expect(s.pending).toEqual(["a", "b"]);
+  expect(s.refused).toEqual([]);
+  expect(s.retryAt).toBe(RETRY_FIRST_MS);
+  expect({ full: isFull(s), unreachable: isUnreachable(s) }).toEqual({ full: true, unreachable: false });
+  expect(syncStatus(s, false)).toBe("The Mac's storage for Lära is full. 2 unsent changes are kept here and sent when there is room.");
+  expect(syncStatus(s, true)).not.toContain("unreachable");
+  s = settle(take(s, s.retryAt!)!.state, { outcome: "stored" }, s.retryAt!);
+  expect({ full: isFull(s), status: syncStatus(s, false) }).toEqual({ full: false, status: "" });
+});
+
+test("the status line: nothing when all is well, unreachable with the count otherwise", () => {
+  const s = enqueue(emptyOutbox<string>(), ["a"]);
+  expect(syncStatus(s, false)).toBe("");
+  expect(syncStatus(s, true)).toBe("Server unreachable. 1 unsent change.");
+  const down = settle(take(s, 0)!.state, { outcome: "unreachable" }, 0);
+  expect(syncStatus(down, false)).toBe("Server unreachable. 1 unsent change.");
 });

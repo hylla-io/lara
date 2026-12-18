@@ -38,6 +38,9 @@ export interface WindowAnswer {
   problems: ProblemAnswer[];
 }
 
+/** The longest concept title, in characters; karta also limits it to a few words. */
+export const MAX_TITLE_CHARS = 80;
+
 const str: JsonSchema = { type: "string" };
 const strOrNull: JsonSchema = { type: ["string", "null"] };
 
@@ -52,7 +55,7 @@ export const WINDOW_SCHEMA: JsonSchema = {
         type: "object",
         additionalProperties: false,
         required: ["title", "kind", "one_line", "short"],
-        properties: { title: str, kind: { type: "string", enum: [...CONCEPT_KINDS] }, one_line: str, short: str },
+        properties: { title: { type: "string", maxLength: MAX_TITLE_CHARS }, kind: { type: "string", enum: [...CONCEPT_KINDS] }, one_line: str, short: str },
       },
     },
     links: {

@@ -46,6 +46,48 @@ describe("assemble", () => {
   });
 });
 
+describe("assemble copy checks", () => {
+  const priv = calcSource({ licence: "owned-private", redistributable: false });
+  const book = "The limit does not care about the value f(a) itself. Only near values matter.";
+  const at = (text: string): Window => ({ index: 0, text, span: { start: 0, end: text.length } });
+  const one = (c: Partial<WindowAnswer["concepts"][number]>): WindowAnswer => ({
+    concepts: [{ title: "Limit", kind: "definition", one_line: "What f nears.", short: "", ...c }], links: [], problems: [],
+  });
+  const faults = (a: WindowAnswer, text = book): string[] => {
+    const r = assemble({ ...emptyGraph(), sources: [priv] }, a, { source: priv, window: at(text), maxQuotedWords: 8 });
+    return r.ok ? [] : r.faults;
+  };
+
+  test("a title longer than the limit is refused", () => {
+    expect(faults(one({ title: "x".repeat(81) }))).toContain(`concept "${"x".repeat(40)}..." title has 81 characters, at most 80`);
+    expect(faults(one({ title: "x".repeat(80) }))).toEqual([]);
+  });
+
+  test("a run cut across a concept's title and fields is refused once, as the fields together", () => {
+    expect(faults(one({ title: "The limit does not care", one_line: "about the value f(a) itself." }))).toEqual([
+      'concept "The limit does not care" title, one_line and short together copies 10 words in a row from the book; this source may not be shared, so write at most 8 words in a row from it and paraphrase the rest',
+    ]);
+    expect(faults(one({ short: "The limit does not care about the value f(a) itself." }))).toEqual([
+      'concept "Limit" short copies 10 words in a row from the book; this source may not be shared, so write at most 8 words in a row from it and paraphrase the rest',
+    ]);
+  });
+
+  test("a problem's answer_where is checked too", () => {
+    const a: WindowAnswer = { concepts: [], links: [], problems: [
+      { statement: "Find it.", concepts: [], difficulty: 1, answer: null, answer_where: "the limit does not care about the value f(a) itself" },
+    ] };
+    expect(faults(a)[0]).toContain("problem 1 answer_where copies 10 words");
+  });
+
+  test("text shown in an earlier window is refused through the seen store", () => {
+    const seen = { copies: (t: string): boolean => t.includes("earlier") };
+    const r = assemble({ ...emptyGraph(), sources: [priv] }, one({ short: "From the earlier part." }), { source: priv, window: at(book), maxQuotedWords: 8, seen });
+    expect(r.ok ? [] : r.faults).toEqual([
+      'concept "Limit" short copies more than 8 words in a row from an earlier part of the book; this source may not be shared, so write at most 8 words in a row from it and paraphrase the rest',
+    ]);
+  });
+});
+
 describe("runningSummary", () => {
   test("full lines when they fit, then newest titles within the bound", () => {
     const r = assemble(start(), {

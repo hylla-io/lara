@@ -175,3 +175,59 @@ test("destroy removes everything and stops listening", () => {
   expect(root.listenerCount()).toBe(0);
   expect(query.listenerCount()).toBe(0);
 });
+
+test("exactly one frame is pending at any time, through play, pause, seek, scene change and unmount", () => {
+  const live = new Set<object>();
+  const narrator: Narrator = {
+    gates: true,
+    speak: () => {
+      const handle = { cancel: () => void live.delete(handle) };
+      live.add(handle);
+      return handle;
+    },
+  };
+  const { m, s } = mount({ narrator });
+  let most = 0;
+  let t = 0;
+  const tick = (): void => {
+    t += 16;
+    s.frame(t);
+    most = Math.max(most, s.pending());
+  };
+  m.player.play();
+  for (let i = 0; i < 40; i += 1) tick();
+  expect(s.pending()).toBe(1);
+  m.player.pause();
+  expect(s.pending()).toBe(0);
+  for (let i = 0; i < 10; i += 1) tick();
+  m.player.play();
+  expect(s.pending()).toBe(1);
+  for (let i = 0; i < 40; i += 1) tick();
+  m.player.seek(0.5);
+  expect(s.pending()).toBe(1);
+  for (let i = 0; i < 40; i += 1) tick();
+  m.player.next();
+  expect(m.player.view().sceneIndex).toBe(1);
+  for (let i = 0; i < 40; i += 1) tick();
+  m.player.goTo(0);
+  for (let i = 0; i < 30; i += 1) tick();
+  expect(most).toBe(1);
+  expect(s.pending()).toBe(m.player.view().playing ? 1 : 0);
+  expect(live.size).toBeGreaterThan(0);
+  m.destroy();
+  expect(s.pending()).toBe(0);
+  expect(live.size).toBe(0);
+});
+
+test("a frame after a pause does not count the paused time", () => {
+  const { m, s } = mount();
+  m.player.seek(0);
+  m.player.play();
+  s.frame(0);
+  s.frame(50);
+  m.player.pause();
+  m.player.play();
+  s.frame(5000);
+  s.frame(5050);
+  expect(m.player.view().clock).toBeCloseTo(0.1, 9);
+});

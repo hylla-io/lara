@@ -1,0 +1,322 @@
+/**
+ * The trainer as a pure state machine: plain data in, plain data out. Each step returns a new
+ * state and a short notice a screen reader announces.
+ */
+import { applyAdjustments, type Adjustment, setSetting, type SettingId } from "../adjust.ts";
+import { BUILTIN_HAND } from "../builtin.ts";
+import { blendGlyph, fitGlyph } from "../fit.ts";
+import { type Glyph, type Hand, HandError, TOOL_PRESETS } from "../form.ts";
+import { hashSeed, type Stroke } from "../linje.ts";
+import { charFor, DEFAULT_QUEUE } from "./queue.ts";
+import { judgeSample, type SlipVerdict } from "./slip.ts";
+
+export const TRAINER_FORMAT = "handstil.trainer" as const;
+export const TRAINER_FORMAT_VERSION = 1 as const;
+
+export interface TrainerRules {
+  /** Samples needed before the trainer fits an ideal. */
+  readonly fitAfter: number;
+  /** Median distance in em, after normalisation, above which a sample is held as a slip. */
+  readonly slipThreshold: number;
+  /** Samples needed before the slip rule judges at all. */
+  readonly minOthers: number;
+  readonly maxSamples: number;
+  /** Points per path when fitting. */
+  readonly points: number;
+  /** Share a blended sample moves the ideal; 0 means 1 / (samples + 1). */
+  readonly blendWeight: number;
+  /** Set the hand's slant from the mean lean of the accepted characters. */
+  readonly learnSlant: boolean;
+}
+
+export const DEFAULT_RULES: TrainerRules = {
+  fitAfter: 3,
+  slipThreshold: 0.12,
+  minOthers: 2,
+  maxSamples: 12,
+  points: 32,
+  blendWeight: 0,
+  learnSlant: true,
+};
+
+/** One writing in the guide box: strokes in box units, with the guide lines it was written on. */
+export interface TrainerSample {
+  readonly strokes: readonly Stroke[];
+  /** y of the baseline, in the strokes' units. */
+  readonly baseline: number;
+  /** Height of the x-height line above the baseline, in the strokes' units. */
+  readonly xHeight: number;
+}
+
+export type EntryStatus = "collecting" | "fitted" | "accepted" | "skipped";
+
+export interface TrainerEntry {
+  readonly status: EntryStatus;
+  readonly samples: readonly TrainerSample[];
+  /** The ideal fitted or blended from the samples. */
+  readonly fitted?: Glyph;
+  /** Mean lean of the samples, in degrees. */
+  readonly slant?: number;
+  /** The hand's glyphs before the first accept, so redo can restore them; null when there were none. */
+  readonly previous?: readonly Glyph[] | null;
+}
+
+export interface TrainerState {
+  readonly format: typeof TRAINER_FORMAT;
+  readonly version: typeof TRAINER_FORMAT_VERSION;
+  readonly hand: Hand;
+  readonly queue: readonly string[];
+  readonly index: number;
+  readonly entries: Readonly<Record<string, TrainerEntry>>;
+  /** A sample the slip rule held back, waiting for keep or drop. */
+  readonly pending?: { readonly sample: TrainerSample; readonly verdict: SlipVerdict };
+  readonly rules: TrainerRules;
+  /** The seed of the preview writing. */
+  readonly seed: number;
+  /** The hand's slant before the trainer learned one, so redoing every accept restores it. */
+  readonly baseSlant?: number;
+  /** Inverses of the last adjustments, for undo. */
+  readonly undo?: readonly Adjustment[];
+  /** What the last step did, in words. */
+  readonly notice: string;
+}
+
+export type TrainerAction =
+  | { readonly type: "add"; readonly sample: TrainerSample }
+  | { readonly type: "keepSlip" }
+  | { readonly type: "dropSlip" }
+  | { readonly type: "remove"; readonly index: number }
+  | { readonly type: "accept" }
+  | { readonly type: "redo" }
+  | { readonly type: "blend"; readonly sample: TrainerSample }
+  | { readonly type: "skip" }
+  | { readonly type: "next" }
+  | { readonly type: "previous" }
+  | { readonly type: "goto"; readonly key: string }
+  | { readonly type: "set"; readonly setting: SettingId; readonly value: number }
+  | { readonly type: "tool"; readonly kind: "pen" | "pencil" }
+  | { readonly type: "newSeed" }
+  | { readonly type: "adjust"; readonly adjustments: readonly Adjustment[] }
+  | { readonly type: "undoAdjust" };
+
+const EMPTY: TrainerEntry = { status: "collecting", samples: [] };
+
+export function createTrainer(options: {
+  hand?: Hand;
+  queue?: readonly string[];
+  rules?: Partial<TrainerRules>;
+  seed?: number;
+} = {}): TrainerState {
+  const queue = options.queue ?? DEFAULT_QUEUE.map((q) => q.key);
+  if (queue.length === 0) throw new HandError({ path: "queue", problem: "needs at least one character" });
+  return {
+    format: TRAINER_FORMAT,
+    version: TRAINER_FORMAT_VERSION,
+    hand: options.hand ?? BUILTIN_HAND,
+    queue: [...queue],
+    index: 0,
+    entries: {},
+    rules: { ...DEFAULT_RULES, ...options.rules },
+    seed: (options.seed ?? 1) >>> 0,
+    notice: `Write ${describeKey(queue[0]!)} in the box.`,
+  };
+}
+
+/** The character the person is asked for now. */
+export function currentKey(state: TrainerState): string {
+  return state.queue[state.index]!;
+}
+
+export function entryOf(state: TrainerState, key = currentKey(state)): TrainerEntry {
+  return state.entries[key] ?? EMPTY;
+}
+
+function describeKey(key: string): string {
+  const c = charFor(key);
+  return c === key ? `"${c}"` : `"${c}" (${key})`;
+}
+
+const joinable = (key: string): boolean => /^[a-zA-Z]$/.test(key);
+
+function refit(state: TrainerState, key: string, samples: readonly TrainerSample[], keep: TrainerEntry): TrainerEntry {
+  const base = { samples, ...(keep.previous !== undefined ? { previous: keep.previous } : {}) };
+  if (samples.length < state.rules.fitAfter) return { ...base, status: "collecting" };
+  const fit = fitGlyph({ samples, points: state.rules.points, metrics: state.hand.metrics, joinable: joinable(key) });
+  return { ...base, status: "fitted", fitted: fit.glyph, slant: fit.slant };
+}
+
+function withEntry(state: TrainerState, key: string, entry: TrainerEntry, notice: string): TrainerState {
+  return { ...state, entries: { ...state.entries, [key]: entry }, notice };
+}
+
+function learnedSlant(state: TrainerState): Hand {
+  if (!state.rules.learnSlant) return state.hand;
+  const slants = Object.values(state.entries).filter((e) => e.status === "accepted" && e.slant !== undefined).map((e) => e.slant!);
+  if (slants.length === 0) {
+    return state.baseSlant === undefined ? state.hand : { ...state.hand, settings: { ...state.hand.settings, slant: state.baseSlant } };
+  }
+  const mean = slants.reduce((a, b) => a + b, 0) / slants.length;
+  const slant = Math.max(-30, Math.min(30, Math.round(mean * 2) / 2));
+  return { ...state.hand, settings: { ...state.hand.settings, slant } };
+}
+
+function withGlyph(hand: Hand, key: string, glyphs: readonly Glyph[] | null): Hand {
+  const next = { ...hand.glyphs };
+  if (glyphs === null) delete next[key];
+  else next[key] = glyphs;
+  return { ...hand, glyphs: next };
+}
+
+function moveTo(state: TrainerState, index: number, lead = ""): TrainerState {
+  const i = Math.max(0, Math.min(state.queue.length - 1, index));
+  const key = state.queue[i]!;
+  const e = entryOf(state, key);
+  const where = `${i + 1} of ${state.queue.length}`;
+  const tail = e.status === "accepted" ? "already accepted" : `${e.samples.length} of ${state.rules.fitAfter} samples`;
+  return { ...state, index: i, notice: `${lead}${describeKey(key)}, ${where}, ${tail}.` };
+}
+
+/** The next character after the current one that is not yet accepted, or undefined. */
+function nextOpen(state: TrainerState): number | undefined {
+  for (let i = state.index + 1; i < state.queue.length; i++) {
+    if (entryOf(state, state.queue[i]!).status !== "accepted") return i;
+  }
+  return undefined;
+}
+
+function samplesAdded(state: TrainerState, key: string, entry: TrainerEntry): string {
+  const n = entry.samples.length;
+  if (entry.status === "fitted") return `Sample ${n} of ${describeKey(key)} added. The ideal is fitted: accept, redo, or add more.`;
+  return `Sample ${n} of ${state.rules.fitAfter} of ${describeKey(key)} added.`;
+}
+
+function verdictWords(v: SlipVerdict): string {
+  if (!v.slip) return "";
+  return v.reason === "strokes"
+    ? `This sample has ${v.got} strokes, the others have ${v.expected}.`
+    : `This sample is far from the others (${v.distance.toFixed(2)} em, the limit is ${v.threshold}).`;
+}
+
+/** One step of the trainer. A step that cannot apply leaves the state as it was, with a notice saying why. */
+export function step(state: TrainerState, action: TrainerAction): TrainerState {
+  try {
+    return apply(state, action);
+  } catch (e) {
+    if (e instanceof HandError) return { ...state, notice: `Not done: ${e.message.replace(/^handstil: /, "")}` };
+    throw e;
+  }
+}
+
+function apply(state: TrainerState, action: TrainerAction): TrainerState {
+  const key = currentKey(state);
+  const entry = entryOf(state, key);
+  switch (action.type) {
+    case "add": {
+      if (state.pending) return { ...state, notice: "Keep or drop the held sample first." };
+      if (action.sample.strokes.length === 0) return { ...state, notice: "Nothing written yet." };
+      if (entry.samples.length >= state.rules.maxSamples) {
+        return { ...state, notice: `${state.rules.maxSamples} samples is the most; remove one first.` };
+      }
+      const verdict = judgeSample({
+        sample: action.sample,
+        others: entry.samples,
+        rule: { threshold: state.rules.slipThreshold, minOthers: state.rules.minOthers, points: state.rules.points },
+        metrics: state.hand.metrics,
+      });
+      if (verdict.slip) {
+        return { ...state, pending: { sample: action.sample, verdict }, notice: `${verdictWords(verdict)} Keep it anyway, or drop it?` };
+      }
+      const next = refit(state, key, [...entry.samples, action.sample], entry);
+      return withEntry(state, key, next, samplesAdded(state, key, next));
+    }
+    case "keepSlip": {
+      if (!state.pending) return { ...state, notice: "No sample is held." };
+      const { pending: _held, ...rest } = state;
+      const next = refit(rest, key, [...entry.samples, state.pending.sample], entry);
+      return withEntry(rest, key, next, `Kept. ${samplesAdded(rest, key, next)}`);
+    }
+    case "dropSlip": {
+      if (!state.pending) return { ...state, notice: "No sample is held." };
+      const { pending: _held, ...rest } = state;
+      return { ...rest, notice: "Dropped the held sample." };
+    }
+    case "remove": {
+      if (!(action.index >= 0 && action.index < entry.samples.length)) return { ...state, notice: "No such sample." };
+      const samples = entry.samples.filter((_, i) => i !== action.index);
+      const next = refit(state, key, samples, entry);
+      return withEntry(state, key, next, `Removed sample ${action.index + 1}; ${samples.length} left.`);
+    }
+    case "accept": {
+      if (!entry.fitted || entry.status === "accepted") return { ...state, notice: "Nothing to accept yet." };
+      const previous = entry.previous !== undefined ? entry.previous : (state.hand.glyphs[key] ?? null);
+      const accepted: TrainerEntry = { ...entry, status: "accepted", previous };
+      const s1 = {
+        ...state,
+        hand: withGlyph(state.hand, key, [entry.fitted]),
+        entries: { ...state.entries, [key]: accepted },
+        baseSlant: state.baseSlant ?? state.hand.settings.slant,
+      };
+      const s2 = { ...s1, hand: learnedSlant(s1) };
+      const n = nextOpen(s2);
+      const lead = `Accepted ${describeKey(key)}. `;
+      return n === undefined ? { ...s2, notice: `${lead}Every character is done.` } : moveTo(s2, n, `${lead}Next: `);
+    }
+    case "redo": {
+      const hand = entry.previous !== undefined ? withGlyph(state.hand, key, entry.previous) : state.hand;
+      const { [key]: _gone, ...entries } = state.entries;
+      const s1: TrainerState = { ...state, hand, entries };
+      return { ...s1, hand: entry.status === "accepted" ? learnedSlant(s1) : hand, notice: `Cleared ${describeKey(key)}; write it again.` };
+    }
+    case "blend": {
+      if (!entry.fitted) return { ...state, notice: "Blend needs a fitted ideal first." };
+      const weight = state.rules.blendWeight > 0 ? state.rules.blendWeight : 1 / (entry.samples.length + 1);
+      const glyph = blendGlyph({
+        glyph: entry.fitted,
+        toward: action.sample,
+        weight,
+        points: state.rules.points,
+        metrics: state.hand.metrics,
+        joinable: joinable(key),
+      });
+      const next: TrainerEntry = { ...entry, samples: [...entry.samples, action.sample], fitted: glyph };
+      const hand = entry.status === "accepted" ? withGlyph(state.hand, key, [glyph]) : state.hand;
+      return { ...withEntry(state, key, next, `Blended one more sample into ${describeKey(key)}.`), hand };
+    }
+    case "skip": {
+      const skipped: TrainerEntry = entry.status === "accepted" ? entry : { ...entry, status: "skipped" };
+      const s1 = { ...state, entries: { ...state.entries, [key]: skipped } };
+      return moveTo(s1, Math.min(state.index + 1, state.queue.length - 1), `Skipped ${describeKey(key)}. Next: `);
+    }
+    case "next":
+      return moveTo(state, state.index + 1);
+    case "previous":
+      return moveTo(state, state.index - 1);
+    case "goto": {
+      const i = state.queue.indexOf(action.key);
+      return i < 0 ? { ...state, notice: "That character is not in the list." } : moveTo(state, i);
+    }
+    case "set":
+      return { ...state, hand: setSetting(state.hand, action.setting, action.value), notice: "" };
+    case "tool": {
+      const tools = { ...state.hand.tools };
+      tools[action.kind] ??= TOOL_PRESETS[action.kind]!;
+      return {
+        ...state,
+        hand: { ...state.hand, tools, settings: { ...state.hand.settings, tool: action.kind } },
+        notice: `Writing with a ${action.kind}.`,
+      };
+    }
+    case "newSeed":
+      return { ...state, seed: hashSeed(state.seed, "trainer", "next") >>> 0, notice: "A new instance of the preview." };
+    case "adjust": {
+      const result = applyAdjustments(state.hand, action.adjustments);
+      return { ...state, hand: result.hand, undo: result.undo, notice: `Applied ${result.applied.length} adjustments.` };
+    }
+    case "undoAdjust": {
+      if (!state.undo) return { ...state, notice: "Nothing to undo." };
+      const result = applyAdjustments(state.hand, state.undo);
+      const { undo: _done, ...rest } = state;
+      return { ...rest, hand: result.hand, notice: "Undid the last adjustments." };
+    }
+  }
+}

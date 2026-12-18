@@ -21,8 +21,13 @@ export function writeWindow(i: number, n: number): readonly [number, number] {
   return [s, s + d];
 }
 
-/** Reveals the formula item by item in reading order; each fades in and rises, or is drawn stroke by stroke. */
+/**
+ * Reveals the formula item by item in reading order; each fades in and rises, or is drawn stroke by stroke. With
+ * reduced motion the whole formula appears at the midpoint.
+ */
 export function writeOn(obj: MathObject, p: number, options: MathDrawOptions = {}): Shape[] {
+  // Reduced motion has no part-way state: a fade or a half-drawn stroke is motion too.
+  if (options.reducedMotion) return p < 0.5 ? [] : drawMath(obj, options);
   const color = colorOf(obj, options);
   const n = obj.items.length;
   return obj.items.flatMap((it) => {
@@ -98,7 +103,7 @@ export function blendItems(a: MathItem, b: MathItem, t: number): MathItem {
 
 /**
  * from becomes to: matched items glide to their new places, the rest fade out early or fade in late. With reduced
- * motion nothing moves: the old formula fades out and the new one fades in.
+ * motion nothing moves or fades: the old formula shows until the midpoint, the new one from it.
  */
 export function morph(from: MathObject, to: MathObject, p: number, options: MathDrawOptions = {}): Shape[] {
   const ca = colorOf(from, options);
@@ -106,14 +111,8 @@ export function morph(from: MathObject, to: MathObject, p: number, options: Math
   const out = seg(p, 0, 0.4);
   const inn = seg(p, 0.6, 1);
   const glide = seg(p, 0.1, 0.9);
-  if (options.reducedMotion) {
-    // A straight cross-fade: the two opacities always sum to one, so the formula never vanishes mid-way.
-    const k = Math.max(0, Math.min(1, p));
-    return [
-      ...from.items.flatMap((it) => itemShapes(it, { key: it.key, color: ca, opacity: 1 - k, reveal: 1 })),
-      ...to.items.flatMap((it) => itemShapes(it, { key: it.key + "~in", color: cb, opacity: k, reveal: 1 })),
-    ];
-  }
+  // Reduced motion: one formula at a time, whole, so two never show on top of each other part-faded.
+  if (options.reducedMotion) return p < 0.5 ? drawMath(from, options) : drawMath(to, options);
   const fadeOut = (it: MathItem): Shape[] => itemShapes(it, { key: it.key, color: ca, opacity: 1 - out, reveal: 1 });
   const fadeIn = (it: MathItem): Shape[] => itemShapes(it, { key: it.key + "~in", color: cb, opacity: inn, reveal: 1 });
   const m = matchItems(from, to);

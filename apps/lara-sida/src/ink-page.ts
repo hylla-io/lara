@@ -17,8 +17,8 @@ import { readStrokes } from "./read-action.ts";
 import { initReading } from "./reading-view.ts";
 import { paperHeight, parseRuling, RULING_KEY, RULINGS } from "./ruling.ts";
 import { createRateMeter } from "./meter.ts";
-import { dismissRefused, emptyOutbox, enqueue, isUnreachable, type OutboxState, type SendResult, settle, take } from "./outbox.ts";
-import { refusalReason, refusedExport, refusedNotice } from "./refused.ts";
+import { dismissRefused, emptyOutbox, enqueue, type OutboxState, type SendResult, settle, syncStatus, take } from "./outbox.ts";
+import { refusedExport, refusedNotice, sendResultFor } from "./refused.ts";
 import { describePencil, parsePencilDetail, PENCIL_EVENT } from "./pencil.ts";
 import { strokesHit } from "./erase.ts";
 import { afterPencilTap, choose, type InkTool, palmRuleFor, styleFor, type ToolChoice } from "./tools.ts";
@@ -502,14 +502,9 @@ function saveQueue(): void {
 }
 
 function showStatus(): void {
-  const n = outbox.pending.length;
-  if (isUnreachable(outbox) || serverDown) {
-    status.hidden = false;
-    status.textContent = "Server unreachable. " + n + " unsent " + (n === 1 ? "change" : "changes") + ".";
-  } else {
-    status.hidden = true;
-    status.textContent = "";
-  }
+  const text = syncStatus(outbox, serverDown);
+  status.hidden = text === "";
+  if (status.textContent !== text) status.textContent = text;
 }
 
 /** Shows the refused changes: a visible notice that a screen reader announces, with a way out. */
@@ -562,10 +557,8 @@ async function send(op: WireOp): Promise<SendResult> {
   const { path, body } = requestFor(op, page);
   try {
     const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body });
-    if (res.ok) return { outcome: "stored" };
-    if (res.status < 400 || res.status >= 500) return { outcome: "unreachable" };
-    const text = await res.text().catch(() => "");
-    return { outcome: "refused", reason: refusalReason({ status: res.status, body: text.slice(0, 4096) }) };
+    const text = res.ok ? "" : await res.text().catch(() => "");
+    return sendResultFor({ status: res.status, body: text });
   } catch {
     return { outcome: "unreachable" };
   }

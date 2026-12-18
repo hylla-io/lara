@@ -33,3 +33,20 @@ export {
 export { blendGlyph, type FitResult, type FitSample, fitGlyph, type Normalised, normaliseSample, type NormaliseOptions, resampleCount } from "./fit.ts";
 export { createGlyphSource, type GlyphMetrics, type GlyphSource, type MathStyle, stretchGlyph } from "./math.ts";
 export { toSvg } from "./svg.ts";
+export {
+  type Adjustment,
+  type AdjustProblem,
+  type AdjustResult,
+  type AppliedAdjustment,
+  applyAdjustments,
+  checkAdjustments,
+  GLYPH_CHANGES,
+  type GlyphChange,
+  type GlyphChangeSpec,
+  readSetting,
+  setSetting,
+  SETTINGS,
+  type SettingId,
+  type SettingSpec,
+} from "./adjust.ts";
+export { describeGlyph, describeHand, glyphDistance, type GlyphSummary, type HandSummary } from "./describe.ts";

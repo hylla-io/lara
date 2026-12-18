@@ -1,5 +1,7 @@
-// The command-line entry: bun run apps/lara-bok/src/main.ts read <book> ... (see USAGE in cli.ts).
-import { claudeCode, jsonlLedger, memoryLedger, type Model, openAiCompatible } from "uttag";
+// The command-line entry and its real edges: bun apps/lara-bok/src/main.ts read <book> ... (see USAGE in cli.ts).
+import { mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
+import { claudeCode, jsonlLedger, type Ledger, type Model, openAiCompatible } from "uttag";
 import { type CliDeps, type ModelSpec, runCli } from "./cli.ts";
 import { fileStore } from "./state.ts";
 
@@ -17,6 +19,19 @@ function makeModel(spec: ModelSpec): Model {
   });
 }
 
+/** A JSONL ledger whose folder is made before the first write. */
+function folderLedger(path: string): Ledger {
+  const inner = jsonlLedger({ path });
+  return {
+    kind: "file",
+    async record(entry) {
+      await mkdir(dirname(path), { recursive: true });
+      await inner.record(entry);
+    },
+    entries: () => inner.entries(),
+  };
+}
+
 export const realDeps: CliDeps = {
   readText: (path) => Bun.file(path).text(),
   writeText: async (path, text) => {
@@ -25,8 +40,9 @@ export const realDeps: CliDeps = {
   print: (line) => console.log(line),
   makeModel,
   store: fileStore,
-  ledger: (path) => (path === undefined ? memoryLedger() : jsonlLedger({ path })),
+  ledger: (path) => folderLedger(path),
   now: () => Date.now(),
+  fetch: (url, init) => fetch(url, init),
 };
 
 if (import.meta.main) process.exit(await runCli(process.argv.slice(2), realDeps));

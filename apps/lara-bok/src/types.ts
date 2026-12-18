@@ -46,5 +46,12 @@ export interface JobState {
   graph: Graph;
   justifications: Justification[];
   refused: RefusedWindow[];
-  usage: { calls: number; inputTokens: number; outputTokens: number };
+  usage: {
+    calls: number;
+    inputTokens: number;
+    outputTokens: number;
+    /** Calls possibly paid whose answer was lost in a stop; counted at their estimate. */
+    lostCalls?: number;
+    lostEstimateUsd?: number;
+  };
 }

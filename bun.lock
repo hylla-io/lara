@@ -26,6 +26,7 @@
       "version": "0.0.0",
       "dependencies": {
         "blicka": "workspace:*",
+        "karta": "workspace:*",
         "kvot": "workspace:*",
         "lara-delat": "workspace:*",
         "lara-sida": "workspace:*",
@@ -40,6 +41,7 @@
         "@hylla-io/paj": "workspace:*",
         "blicka": "workspace:*",
         "handstil": "workspace:*",
+        "karta": "workspace:*",
         "kvot": "workspace:*",
         "lara-delat": "workspace:*",
         "linje": "workspace:*",

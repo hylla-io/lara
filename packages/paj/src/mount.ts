@@ -200,18 +200,30 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
     }
   };
 
+  // The one place a frame is asked for or given up, so at most one is ever pending: tick emits,
+  // and the listener and the loop both come here.
   let frameId: number | null = null;
   let last: number | null = null;
-  const loop = (t: number): void => {
+  const schedule = (playing: boolean): void => {
+    if (playing) {
+      if (frameId === null) frameId = scheduler.request(loop);
+      return;
+    }
+    if (frameId !== null) scheduler.cancel(frameId);
     frameId = null;
-    if (last !== null) player.tick((t - last) / 1000);
-    last = t;
-    if (player.view().playing) frameId = scheduler.request(loop);
-    else last = null;
+    // A paused stretch is not played time: the next frame only starts the clock.
+    last = null;
   };
+  function loop(t: number): void {
+    frameId = null;
+    const before = last;
+    last = t;
+    if (before !== null) player.tick((t - before) / 1000);
+    schedule(player.view().playing);
+  }
   const unsubscribe = player.subscribe((v) => {
     sync(v);
-    if (v.playing && frameId === null) frameId = scheduler.request(loop);
+    schedule(v.playing);
   });
 
   const run = (a: KeyAction): void => {

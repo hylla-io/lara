@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { REASON_MAX, refusalReason, refusedExport, refusedNotice } from "./refused.ts";
+import type { SendResult } from "./outbox.ts";
+import { REASON_MAX, refusalReason, refusedExport, refusedNotice, sendResultFor, serverWords } from "./refused.ts";
 
 const add = (reason: string) => ({ data: JSON.stringify({ kind: "add", stroke: { id: "s" } }), reason });
 
@@ -28,4 +29,33 @@ test("the copied text holds every change and its reason", () => {
     { reason: "r1", change: { kind: "add", stroke: { id: "s" } } },
     { reason: "r2", change: "{" },
   ]);
+});
+
+test("the server's words come from a JSON error's message, or from plain text", () => {
+  const cases: Array<[string, string, string]> = [
+    ["JSON with a message", '{"error":"bad-stroke","message":"altitude out of range"}', "altitude out of range"],
+    ["JSON with only an error", '{"error":"bad-stroke"}', "bad-stroke"],
+    ["JSON with an empty message", '{"error":"bad-stroke","message":"  "}', "bad-stroke"],
+    ["plain text", "refused: altitude\n", "refused: altitude\n"],
+    ["JSON that is not an error", "[1,2]", "[1,2]"],
+    ["empty", "", ""],
+  ];
+  for (const [name, body, want] of cases) expect({ name, got: serverWords(body) }).toEqual({ name, got: want });
+  expect(refusalReason({ status: 400, body: '{"error":"bad-stroke","message":"altitude\\nout of range"}' })).toBe("altitude out of range");
+  expect(refusalReason({ status: 400, body: '{"error":"x","message":7}' })).toBe("x");
+});
+
+test("a send's answer: stored, refused with the server's words, storage full, or not reached", () => {
+  const cases: Array<[string, number | null, string, SendResult]> = [
+    ["stored", 200, "", { outcome: "stored" }],
+    ["refused, JSON", 400, '{"error":"bad","message":"no such page"}', { outcome: "refused", reason: "no such page" }],
+    ["refused, text", 409, "taken", { outcome: "refused", reason: "taken" }],
+    ["full, JSON", 507, '{"error":"full","message":"disk"}', { outcome: "full" }],
+    ["full, text", 507, "full", { outcome: "full" }],
+    ["server error", 500, "{}", { outcome: "unreachable" }],
+    ["busy", 503, "", { outcome: "unreachable" }],
+    ["redirect", 302, "", { outcome: "unreachable" }],
+    ["no answer", null, "", { outcome: "unreachable" }],
+  ];
+  for (const [name, status, body, want] of cases) expect({ name, got: sendResultFor({ status, body }) }).toEqual({ name, got: want });
 });

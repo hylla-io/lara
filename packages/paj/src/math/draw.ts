@@ -10,7 +10,7 @@ export const DEFAULT_INK = "#1b1a18";
 export interface MathDrawOptions {
   /** The colour of formulas that have none; a scene passes pen.palette.ink. */
   readonly ink?: string;
-  /** Movement is left out: items fade or cross-fade in place. A scene passes pen.reducedMotion. */
+  /** No movement and no part-way fades: an animation shows its start, then its end. A scene passes pen.reducedMotion. */
   readonly reducedMotion?: boolean;
 }
 

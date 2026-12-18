@@ -3,6 +3,7 @@
  * handwriting package. Stroke paths are SVG path data, flattened here into polylines that can be drawn part way.
  */
 import type { Vec2 } from "../vec.ts";
+export { partialLines } from "../polyline.ts";
 
 export interface StrokeGlyph {
   /** SVG path data in pixels at the asked size: origin at the glyph's baseline left, y down. One entry per stroke, in writing order. */
@@ -118,44 +119,4 @@ export function flattenPathData(d: string): Vec2[][] {
   }
   flush();
   return out.filter((line) => line.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])));
-}
-
-const length = (line: readonly Vec2[]): number => {
-  let n = 0;
-  for (let k = 1; k < line.length; k += 1) {
-    const a = line[k - 1] as Vec2, b = line[k] as Vec2;
-    n += Math.hypot(b[0] - a[0], b[1] - a[1]);
-  }
-  return n;
-};
-
-/** The first fraction of the lines' total length, in order: how a pen writes them. */
-export function partialLines(lines: readonly (readonly Vec2[])[], fraction: number): Vec2[][] {
-  const total = lines.reduce((n, l) => n + length(l), 0);
-  let left = Math.max(0, Math.min(1, fraction)) * total;
-  const out: Vec2[][] = [];
-  for (const line of lines) {
-    if (left <= 0) break;
-    const part: Vec2[] = [];
-    for (let k = 0; k < line.length; k += 1) {
-      const b = line[k] as Vec2;
-      if (k === 0) {
-        part.push(b);
-        continue;
-      }
-      const a = line[k - 1] as Vec2;
-      const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (d <= left) {
-        part.push(b);
-        left -= d;
-      } else {
-        const t = d === 0 ? 0 : left / d;
-        part.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-        left = 0;
-        break;
-      }
-    }
-    if (part.length > 1) out.push(part);
-  }
-  return out;
 }

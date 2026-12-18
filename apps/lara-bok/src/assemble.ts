@@ -2,8 +2,9 @@ import {
   allocateIds, baseId, checkGraph, type Concept, type Edge, foldEdges, type Graph, type Limits, normaliseTitle, type Problem,
   shortHash, type Source, type Span, sourceMayShare,
 } from "karta";
-import type { WindowAnswer } from "./answer.ts";
-import { copiedRunFaults, words } from "./quote.ts";
+import { MAX_TITLE_CHARS, type WindowAnswer } from "./answer.ts";
+import { longestCopiedRun, words } from "./quote.ts";
+import type { SeenText } from "./seen.ts";
 import type { Justification, Window } from "./types.ts";
 
 /** Who asserts the links lara-bok reads: an agent, since a model proposed them. */
@@ -14,6 +15,8 @@ export interface AssembleContext {
   window: Window;
   maxQuotedWords: number;
   limits?: Limits;
+  /** Book text shown in earlier windows of the job; the current window is checked exactly. */
+  seen?: SeenText;
 }
 
 export type Assembled = { ok: true; graph: Graph; justifications: Justification[] } | { ok: false; faults: string[] };
@@ -32,14 +35,18 @@ export function spanOf(source: Source, window: Window): Span {
 /**
  * Adds one window's answer to the graph. A concept whose normalised title (or an alias) is
  * already in the graph gets this window's span; a new one gets a stable id from karta.
- * Refused, with every fault: a title that names no concept, text copied past the limit from a
- * source that may not be shared, or anything karta's checker finds in the result.
+ * Refused, with every fault: a title that names no concept or is too long, text copied past
+ * the limit from a source that may not be shared (each field, and the fields of one item
+ * together, against this window and every window shown before), or anything karta's checker
+ * finds in the result.
  */
 export function assemble(graph: Graph, answer: WindowAnswer, ctx: AssembleContext): Assembled {
   const { source, window } = ctx;
   const span = spanOf(source, window);
   const faults: string[] = [];
-  if (!sourceMayShare(source)) faults.push(...copiedRunFaults(textFields(answer), window.text, ctx.maxQuotedWords));
+  for (const c of answer.concepts)
+    if (c.title.length > MAX_TITLE_CHARS) faults.push(`concept "${clip(c.title)}" title has ${c.title.length} characters, at most ${MAX_TITLE_CHARS}`);
+  if (!sourceMayShare(source)) faults.push(...copyFaults(textGroups(answer), window.text, ctx.maxQuotedWords, ctx.seen));
 
   const byKey = new Map<string, string>();
   for (const c of graph.concepts) for (const t of [c.title, ...(c.aliases ?? [])]) byKey.set(normaliseTitle(t), c.id);
@@ -111,18 +118,57 @@ function problemOf(id: string, p: WindowAnswer["problems"][number], concepts: st
   };
 }
 
-function textFields(answer: WindowAnswer): { name: string; text: string }[] {
+interface Field {
+  name: string;
+  text: string;
+}
+
+/** The written fields of each item; the fields of one item are also checked joined, so a run cut across them is found. */
+function textGroups(answer: WindowAnswer): { name: string; fields: Field[] }[] {
   return [
-    ...answer.concepts.flatMap((c) => [
-      { name: `concept "${c.title}" one_line`, text: c.one_line },
-      { name: `concept "${c.title}" short`, text: c.short },
-    ]),
-    ...answer.links.map((l) => ({ name: `link "${l.from}" ${l.kind} "${l.to}" sentence`, text: l.sentence })),
-    ...answer.problems.flatMap((p, i) => [
-      { name: `problem ${i + 1} statement`, text: p.statement },
-      { name: `problem ${i + 1} answer`, text: p.answer ?? "" },
-    ]),
+    ...answer.concepts.map((c) => ({
+      name: `concept "${clip(c.title)}" title, one_line and short together`,
+      fields: [
+        { name: `concept "${clip(c.title)}" title`, text: c.title },
+        { name: `concept "${clip(c.title)}" one_line`, text: c.one_line },
+        { name: `concept "${clip(c.title)}" short`, text: c.short },
+      ],
+    })),
+    ...answer.links.map((l) => ({ name: "", fields: [{ name: `link "${clip(l.from)}" ${l.kind} "${clip(l.to)}" sentence`, text: l.sentence }] })),
+    ...answer.problems.map((p, i) => ({
+      name: `problem ${i + 1} statement, answer and answer_where together`,
+      fields: [
+        { name: `problem ${i + 1} statement`, text: p.statement },
+        { name: `problem ${i + 1} answer`, text: p.answer ?? "" },
+        { name: `problem ${i + 1} answer_where`, text: p.answer_where ?? "" },
+      ],
+    })),
   ];
+}
+
+function copyFaults(groups: readonly { name: string; fields: Field[] }[], windowText: string, max: number, seen: SeenText | undefined): string[] {
+  const fix = `this source may not be shared, so write at most ${max} words in a row from it and paraphrase the rest`;
+  const one = (f: Field): string | undefined => {
+    const run = longestCopiedRun(f.text, windowText);
+    if (run > max) return `${f.name} copies ${run} words in a row from the book; ${fix}`;
+    if (seen?.copies(f.text) === true) return `${f.name} copies more than ${max} words in a row from an earlier part of the book; ${fix}`;
+    return undefined;
+  };
+  const out: string[] = [];
+  for (const g of groups) {
+    const each = g.fields.flatMap((f) => one(f) ?? []);
+    out.push(...each);
+    if (each.length === 0 && g.fields.length > 1) {
+      const joined = one({ name: g.name, text: g.fields.map((f) => f.text).join(" ") });
+      if (joined !== undefined) out.push(joined);
+    }
+  }
+  return out;
+}
+
+/** A model-written name, cut short for a fault line. */
+function clip(text: string): string {
+  return text.length > 40 ? `${text.slice(0, 40)}...` : text;
 }
 
 function sameSpan(a: Span, b: Span): boolean {

@@ -50,4 +50,10 @@ export type { Player, PlayerOptions, PlayerView, SeekOptions } from "./player.ts
 export { keyAction, mountPlayer } from "./mount.ts";
 export type { FocusKind, FrameScheduler, KeyAction, MountedPlayer, MountOptions } from "./mount.ts";
 export { MIN_TARGET_PX, playerStyles } from "./styles.ts";
+export { cameraMapper, frame, lerpCamera, screenZoom, zoomPoint, zoomShape } from "./camera.ts";
+export type { Camera, CameraFrameOptions, ScreenZoom } from "./camera.ts";
+export { axes, drawFraction, graph, markAlong, plot, pointAlong, tickLabel, ticks } from "./graph.ts";
+export type { AxesOptions, Curve, CurvePoint, GraphOptions, TravellerStyle } from "./graph.ts";
+export { frameTimes, renderFrames, storyboard, STORYBOARD_LEAD } from "./export.ts";
+export type { ExportOptions, RenderFramesOptions, StoryboardPanel } from "./export.ts";
 export { demoScenes, unitCircleScene } from "./demo/unit-circle.ts";

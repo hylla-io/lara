@@ -84,6 +84,8 @@ export interface Pen {
   readonly map: Mapper;
   readonly palette: Palette;
   readonly reducedMotion: boolean;
+  /** Where equation rows sit, in screen pixels. */
+  readonly column: EquationColumn;
   /** Line from a toward b, drawn up to style.fraction. */
   line(a: Vec2, b: Vec2, style?: LineStyle): void;
   polygon(points: readonly Vec2[], style?: FillStyle): void;
@@ -158,6 +160,7 @@ export function createPen(options: PenOptions): Pen {
     map,
     palette,
     reducedMotion,
+    column,
     line(a, b, style = {}) {
       const key = nextKey("line", style.key);
       const opacity = opacityOf(style.opacity);

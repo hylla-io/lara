@@ -46,3 +46,12 @@ test("the scene's length follows its narration", () => {
   expect(completingSquareScene.narration?.length).toBe(6);
   expect(sceneDuration(completingSquareScene)).toBeGreaterThan(20);
 });
+
+test("under reduced motion the formula is never part-faded or doubled: every math mark is fully opaque", () => {
+  for (let k = 0; k <= 400; k += 1) {
+    const p = k / 400;
+    const math = render(completingSquareScene, p, { reducedMotion: true }).filter((s) => s.kind !== "polygon" && s.key.startsWith("square"));
+    const faded = math.filter((s) => s.opacity < 0.999).map((s) => s.key);
+    expect([p, faded]).toEqual([p, []]);
+  }
+});

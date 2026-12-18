@@ -15,6 +15,8 @@ import { inHand } from "./hand.ts";
 import { doubtLabel, handLabel, othersLabel } from "./labels.ts";
 import { mathSvg } from "./math-view.ts";
 import { inkTops, stackTops } from "./placement.ts";
+import { mathLines, type StepMark } from "./steps-check.ts";
+import { createStepsChecker, stepMarkView } from "./steps-view.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const WIDE = "(min-width: 761px)";
@@ -49,6 +51,7 @@ export function initReading(options: { readonly page: string }): ReadingView {
   const handShown = new Set<string>();
   let openDoubt: string | null = null;
   let typing: string | null = null;
+  const steps = createStepsChecker({ rerender: (key) => render(key) });
 
   const blocksOf = (r: ReadingRecord): readonly Block[] => edits.get(r.id) ?? shownBlocks(r);
 
@@ -182,12 +185,14 @@ export function initReading(options: { readonly page: string }): ReadingView {
     return svg;
   }
 
-  function blockView(record: ReadingRecord, blocks: readonly Block[], b: number): HTMLElement {
+  function blockView(record: ReadingRecord, blocks: readonly Block[], b: number, step?: { readonly mark: StepMark; readonly line: number }): HTMLElement {
     const block = blocks[b]!;
     const key = record.id + ":" + b;
     const count = shownDoubts(block);
     const head = el("div", { class: "block-head" }, [el("span", { class: "kind", text: KIND_NAMES[block.kind] })]);
     if (count > 0) head.append(el("span", { class: "count", text: count + (count === 1 ? " doubt" : " doubts") }));
+    const markView = step ? stepMarkView(step.mark, step.line) : null;
+    if (markView) head.append(markView);
     const body = el("div", { class: "block-body" });
     if (block.latex !== undefined && block.kind === "math") {
       const svg = rawShown.has(key) ? null : mathSvg({ latex: block.latex, em: 22 });
@@ -248,7 +253,14 @@ export function initReading(options: { readonly page: string }): ReadingView {
     for (const record of records) {
       const blocks = blocksOf(record);
       const group = el("div", { class: "reading-group", attrs: { "data-reading": record.id } });
-      blocks.forEach((_, b) => group.append(blockView(record, blocks, b)));
+      const lines = mathLines(blocks);
+      const check = lines ? steps.result(record.id, lines) : undefined;
+      let line = 0;
+      blocks.forEach((block, b) => {
+        const mark = check && block.kind !== "crossed-out" ? check.marks[line++] : undefined;
+        group.append(blockView(record, blocks, b, mark ? { mark, line } : undefined));
+      });
+      if (lines) group.append(steps.bar(record.id, lines));
       const bar = correctBar(record);
       if (bar) group.append(bar);
       views.push(group);

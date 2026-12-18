@@ -6,6 +6,7 @@ test("the public entry exposes the engine, the player and the demo", () => {
     "clamp", "seg", "easeInOutCubic", "lerp", "mid", "mapper", "createPen", "shapesToSvg", "createSvgDomRenderer",
     "render", "renderStill", "narrationTimeline", "sceneDuration", "createPlayer", "silentNarrator",
     "createSpeechNarrator", "mountPlayer", "keyAction", "playerStyles", "manim", "paper", "unitCircleScene",
+    "frame", "lerpCamera", "graph", "drawFraction", "axes", "plot", "markAlong", "renderFrames", "storyboard",
   ];
   for (const n of names) expect([n, n in paj]).toEqual([n, true]);
 });

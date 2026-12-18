@@ -27,13 +27,20 @@ test("writeOn shows nothing at 0, the whole formula at 1, and the left items fir
   expect(first?.opacity ?? 0).toBeGreaterThan(last?.opacity ?? 0);
 });
 
-test("writeOn makes each item rise into place, and with reduced motion it only fades", () => {
+test("writeOn makes each item rise into place", () => {
   const f = math("a", { at: [0, 100], size: 20 });
   const moving = texts(writeOn(f, 0.3))[0];
-  const still = texts(writeOn(f, 0.3, { reducedMotion: true }))[0];
   const final = texts(drawMath(f))[0];
   expect(moving?.at[1] ?? 0).toBeGreaterThan(final?.at[1] ?? 0);
-  expect(still?.at).toEqual(final?.at ?? [0, 0]);
+});
+
+test("writeOn with reduced motion has no part-way state: nothing before the midpoint, the whole formula from it", () => {
+  const f = math("x^2 + 6x = 7", { at: [0, 100] });
+  const still = drawMath(f);
+  for (let k = 0; k <= 100; k += 1) {
+    const p = k / 100;
+    expect([p, writeOn(f, p, { reducedMotion: true })]).toEqual([p, p < 0.5 ? [] : still]);
+  }
 });
 
 test("writeOn draws a handwritten glyph's strokes progressively", () => {
@@ -80,15 +87,17 @@ test("morph starts as the first formula and ends as the second, and matched item
   expect(new Set(keys).size).toBe(keys.length);
 });
 
-test("morph with reduced motion moves nothing: it cross-fades", () => {
+test("morph with reduced motion never overlaps the two formulas: the first until the midpoint, the second from it", () => {
   const a = math("x+1", { at: [0, 0] });
   const b = math("1+x", { at: [0, 50], idsFrom: a });
-  const homes = new Set([...texts(drawMath(a)), ...texts(drawMath(b))].map((s) => s.at.join()));
-  for (const p of [0.2, 0.5, 0.8]) for (const s of texts(morph(a, b, p, { reducedMotion: true }))) expect(homes.has(s.at.join())).toBe(true);
-  // the formula never vanishes: the two sides' opacities sum to one
-  const half = texts(morph(a, b, 0.5, { reducedMotion: true }));
-  expect(half.reduce((n, s) => n + s.opacity, 0)).toBeCloseTo(a.items.length * 0.5 + b.items.length * 0.5);
-  expect(half.every((s) => s.opacity > 0.4)).toBe(true);
+  const first = drawMath(a);
+  const second = drawMath(b);
+  for (let k = 0; k <= 100; k += 1) {
+    const p = k / 100;
+    const shapes = morph(a, b, p, { reducedMotion: true });
+    // Every frame is one formula, whole and fully opaque, in its own place.
+    expect([p, shapes]).toEqual([p, p < 0.5 ? first : second]);
+  }
 });
 
 test("highlight pulses the subterm's colour and leaves the rest alone", () => {

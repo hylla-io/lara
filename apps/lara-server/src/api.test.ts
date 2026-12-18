@@ -10,6 +10,10 @@ import { createPageStore } from "./pages.ts";
 import { createReadingStore } from "./readings.ts";
 import { createStrokeStore } from "./store.ts";
 import { counterIds, memoryLogFiles, memoryTextFile } from "./test-fakes.ts";
+import { simpleScheduler } from "karta";
+import { createStudy } from "./study.ts";
+import { createStudyApi } from "./study-api.ts";
+import { smallGraph } from "./study-fixture.ts";
 
 const HOST = "127.0.0.1:8000";
 const stroke = (id: string): string =>
@@ -22,7 +26,7 @@ const stroke = (id: string): string =>
   });
 const READING: Reading = { version: READING_VERSION, blocks: [{ kind: "math", latex: "x=1", doubt: 0, doubts: [] }], usage: { inputTokens: 1, outputTokens: 1 }, model: "m" };
 
-async function setup(maxPages = 100) {
+async function setup(maxPages = 100, options: { exportEnabled?: boolean } = {}) {
   const log = await openChangeLog({ dir: "/data", files: memoryLogFiles(), caps: { maxPages, maxBytes: 1024 * 1024, otherBytes: () => 0 } });
   const newId = counterIds();
   const now = () => 5000;
@@ -41,7 +45,9 @@ async function setup(maxPages = 100) {
     spentToday: async () => 0,
     log: (l) => lines.push(l),
   });
-  const deps = { store, notebook, exporter: createExporter({ pages, strokes: store, readings, log: (l: string) => lines.push(l) }), log: (l: string) => lines.push(l) };
+  const study = createStudyApi(createStudy({ graphFile: memoryTextFile(), masteryFile: memoryTextFile(), scheduler: simpleScheduler(), now }));
+  const exporter = options.exportEnabled === false ? null : createExporter({ pages, strokes: store, readings, log: (l: string) => lines.push(l) });
+  const deps = { store, notebook, study, exporter, log: (l: string) => lines.push(l) };
   const call = async (method: string, path: string, body?: string, headers: Record<string, string> = { "content-type": "application/json" }) => {
     const request = new Request("http://" + HOST + path, { method, headers, ...(body === undefined ? {} : { body }) });
     const r = await handleApi(deps, request, { path: new URL(request.url).pathname, host: HOST, secure: false });
@@ -50,7 +56,7 @@ async function setup(maxPages = 100) {
   return { call, store, readings, lines };
 }
 
-test("a read request too large answers 413 too-large as JSON; a stroke too large answers 413 as text", async () => {
+test("a request too large answers 413 too-large as JSON, a stroke too", async () => {
   const s = await setup();
   const big = "x".repeat(MAX_BODY + 1);
   const read = await s.call("POST", "/api/read", big);
@@ -58,17 +64,38 @@ test("a read request too large answers 413 too-large as JSON; a stroke too large
   expect(JSON.parse(read.text).error).toBe("too-large");
   const strokes = await s.call("POST", "/api/strokes?page=p1", big);
   expect(strokes.status).toBe(413);
-  expect(strokes.type).toStartWith("text/plain");
+  expect(strokes.type).toBe("application/json");
+  expect(JSON.parse(strokes.text)).toEqual({ error: "too-large", message: "the request is larger than " + MAX_BODY + " bytes" });
 });
 
-test("storage full answers 507 full: JSON for the notebook, text for strokes", async () => {
+test("the stroke endpoints answer every refusal as JSON { error, message }", async () => {
+  const s = await setup();
+  const cases: Array<[string, string, string | undefined, Record<string, string> | undefined, number, string]> = [
+    ["GET", "/api/strokes?page=Bad", undefined, undefined, 400, "bad-request"],
+    ["POST", "/api/strokes?page=p1", "{not json", undefined, 400, "bad-request"],
+    ["POST", "/api/strokes/hide?page=p1", '{"ids":7}', undefined, 400, "bad-request"],
+    ["POST", "/api/strokes/show?page=p1", '{"ids":[]}', { "content-type": "text/plain" }, 415, "content-type"],
+    ["POST", "/api/strokes?page=p1", stroke("a"), { "content-type": "application/json", origin: "http://evil.example" }, 403, "origin"],
+    ["PUT", "/api/strokes?page=p1", "{}", undefined, 405, "method"],
+  ];
+  for (const [method, path, body, headers, status, error] of cases) {
+    const r = await s.call(method, path, body, headers);
+    const got = JSON.parse(r.text) as { error: string; message: unknown };
+    expect({ path, status: r.status, type: r.type, error: got.error, message: typeof got.message }).toEqual({ path, status, type: "application/json", error, message: "string" });
+  }
+});
+
+test("storage full answers 507 full as JSON, for the notebook and for strokes", async () => {
   const s = await setup(1);
   const page = await s.call("POST", "/api/pages", "{}");
   expect(page.status).toBe(507);
   expect(JSON.parse(page.text).error).toBe("full");
   const strokes = await s.call("POST", "/api/strokes?page=p2", stroke("a"));
   expect(strokes.status).toBe(507);
-  expect(strokes.text).toContain("cap of 1 pages");
+  expect(strokes.type).toBe("application/json");
+  const got = JSON.parse(strokes.text) as { error: string; message: string };
+  expect(got.error).toBe("full");
+  expect(got.message).toContain("cap of 1 pages");
 });
 
 test("writes need the page's origin and JSON; export is GET only", async () => {
@@ -110,4 +137,26 @@ test("export of every page is JSON lines, one page a line", async () => {
   const docs = r.text.trim().split("\n").map((l) => JSON.parse(l) as { page: { id: string }; strokes: Array<{ id: string }> });
   expect(docs.map((d) => d.page.id).sort()).toEqual(["p1", "p2"]);
   expect(docs.find((d) => d.page.id === "p2")!.strokes.map((x) => x.id)).toEqual(["c"]);
+});
+
+test("with the export turned off, GET /api/export answers 403 export-off and nothing else changes", async () => {
+  const s = await setup(100, { exportEnabled: false });
+  for (const path of ["/api/export", "/api/export?page=p1"]) {
+    const r = await s.call("GET", path);
+    expect({ path, status: r.status, error: JSON.parse(r.text).error }).toEqual({ path, status: 403, error: "export-off" });
+  }
+  expect((await s.call("GET", "/api/pages")).status).toBe(200);
+});
+
+test("the study endpoints are reached through the API: PUT /api/graph needs the origin and JSON; POST to it is 405", async () => {
+  const s = await setup();
+  const body = JSON.stringify({ graph: smallGraph() });
+  expect((await s.call("PUT", "/api/graph", body, { "content-type": "application/json", origin: "http://evil.example" })).status).toBe(403);
+  expect((await s.call("PUT", "/api/graph", body, { "content-type": "text/plain" })).status).toBe(415);
+  expect(JSON.parse((await s.call("POST", "/api/graph", body)).text).error).toBe("method");
+  expect((await s.call("PUT", "/api/graph", body)).status).toBe(200);
+  expect(JSON.parse((await s.call("GET", "/api/next")).text).frontier.map((c: { id: string }) => c.id)).toEqual(["a"]);
+  const graded = await s.call("POST", "/api/mastery", JSON.stringify({ concept: "a", grade: "easy" }));
+  expect(JSON.parse(graded.text).mastered).toEqual(["a"]);
+  expect((await s.call("GET", "/api/concept/b")).status).toBe(200);
 });

@@ -169,7 +169,7 @@ export function createReadingStore(options: { log: ChangeLog; now: () => number;
     async correct({ id, blocks, reason }) {
       const before = await get(id);
       if (!before) return null;
-      await write({ kind: "correction", page: before.page, id, box: before.box, blocks: [...blocks], reason });
+      await write({ kind: "correction", page: before.page, id, blocks: [...blocks], reason });
       const after = await get(id);
       if (!after) throw new Error("the reading just corrected is not in the log");
       return { before, after };

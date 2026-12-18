@@ -22,6 +22,13 @@ describe("state", () => {
     expect(await Bun.file(`${path}.tmp`).exists()).toBe(false);
   });
 
+  test("fileStore appends synced lines, making the folder", async () => {
+    const path = join(dir, "job", "calls.jsonl");
+    await fileStore.appendSynced(path, "a\n");
+    await fileStore.appendSynced(path, "b\n");
+    expect(await fileStore.read(path)).toBe("a\nb\n");
+  });
+
   test("a file that is not a state is refused", async () => {
     const store = memoryStore();
     store.files.set("a", "{");

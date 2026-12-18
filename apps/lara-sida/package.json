@@ -13,6 +13,7 @@
     "kvot": "workspace:*",
     "handstil": "workspace:*",
     "blicka": "workspace:*",
-    "lara-delat": "workspace:*"
+    "lara-delat": "workspace:*",
+    "karta": "workspace:*"
   }
 }

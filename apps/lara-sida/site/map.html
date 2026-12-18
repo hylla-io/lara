@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Lära: map</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/assets/map-page.js"></script>
+</head>
+<body class="map-page">
+<header class="bar">
+  <nav aria-label="Lära" class="group">
+    <a href="/">Notebook</a>
+    <a href="/map.html" id="map-home">Map</a>
+  </nav>
+  <div class="group" role="group" aria-label="Show the concepts as" id="map-switch">
+    <button type="button" id="show-map" aria-pressed="true">Map</button>
+    <button type="button" id="show-list" aria-pressed="false">List</button>
+  </div>
+</header>
+<main id="map-main">
+  <h1 id="map-heading">Map of concepts</h1>
+  <p id="map-note" class="note" role="status"></p>
+  <p id="map-legend" class="legend" hidden>
+    <span class="key node-mastered">✓ Mastered</span> rounded, with a tick.
+    <span class="key node-next">→ Next</span> dashed: ready to learn now.
+    <span class="key">Concept</span> square: not yet open. Lines run from what comes first, on the left, to what it opens up.
+  </p>
+  <div id="map-region" role="region" aria-label="Concept map. Drag or scroll to move around; each concept is a button." tabindex="0" hidden>
+    <div id="map-canvas"></div>
+  </div>
+  <section id="map-list" aria-labelledby="list-heading" hidden>
+    <h2 id="list-heading">Concepts in study order</h2>
+    <ol id="study-list"></ol>
+  </section>
+  <article id="concept" aria-labelledby="concept-title" hidden></article>
+</main>
+<p id="announce" class="visually-hidden" role="status"></p>
+</body>
+</html>

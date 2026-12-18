@@ -24,6 +24,7 @@ export {
   dismissRefused,
   emptyOutbox,
   enqueue,
+  isFull,
   isUnreachable,
   type OutboxState,
   type Refused,
@@ -32,10 +33,11 @@ export {
   type SendOutcome,
   type SendResult,
   settle,
+  syncStatus,
   take,
 } from "./outbox.ts";
 export { afterPencilTap, choose, INK_COLOR, INK_TOOLS, type InkTool, palmRuleFor, styleFor, type ToolChoice } from "./tools.ts";
-export { REASON_MAX, refusalReason, refusedExport, refusedNotice } from "./refused.ts";
+export { REASON_MAX, refusalReason, refusedExport, refusedNotice, sendResultFor, serverWords } from "./refused.ts";
 export { describePencil, parsePencilDetail, PENCIL_EVENT, type PencilDetail, type PencilHover } from "./pencil.ts";
 export { distanceToStroke, type Point, strokesHit } from "./erase.ts";
 export { createRateMeter, type RateMeter } from "./meter.ts";
@@ -84,6 +86,16 @@ export { paperHeight, parseRuling, type Ruling, RULING_KEY, RULINGS } from "./ru
 export { createMeasuredGlyphs, fontCss, fontsById, MATH_FONT_FAMILY, markedIds, type Measurer, mathSvgItems, type SvgItem, type SvgPicture, type SvgText, type TextMeasure } from "./math-svg.ts";
 export { handSeed, handText, inHand } from "./hand.ts";
 export {
+  API_CHECK_STEPS, checkStepsBody, checkStepsFailure, markText, mathLines, type StepMark, stepMarks, type StepsCheck, stepsAnnouncement,
+} from "./steps-check.ts";
+export { crossings, layerOf, layoutMap, type LayoutSize, MAP_SIZE, type MapLayout, orderLayers, type PlacedEdge, type PlacedNode, type Prereq, studyOrderOf } from "./graph-layout.ts";
+export { createDragPan, DRAG_THRESHOLD, type DragInput, type DragPan } from "./map-pan.ts";
+export {
+  API_GRAPH, API_MASTERY, API_NEXT, blocksText, conceptHref, conceptPath, type ConceptPage, type ConceptProblem, type ConceptRef, difficultyLabel,
+  EMPTY_GRAPH_NOTE, type Grade, GRADES, type MapGraph, mapFailure, masteryBody, masteryMessage, type MasteryReply, newPageBody, parseConcept,
+  parseGraphReply, parseKartaBlock, parseMastery, parseNext, problemTitle, spanText,
+} from "./map-data.ts";
+export {
   API_HIDE,
   API_SHOW,
   API_STROKES,
@@ -114,6 +126,6 @@ const appDir = join(import.meta.dir, "..");
 
 export const siteLayout: SiteLayout = {
   staticRoot: join(appDir, "site"),
-  entrypoints: [join(appDir, "src", "ink-page.ts"), join(appDir, "src", "paj-page.ts")],
+  entrypoints: [join(appDir, "src", "ink-page.ts"), join(appDir, "src", "paj-page.ts"), join(appDir, "src", "map-page.ts")],
   watch: [join(appDir, "src"), join(appDir, "..", "..", "packages")],
 };

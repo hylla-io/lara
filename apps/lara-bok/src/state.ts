@@ -1,4 +1,4 @@
-import { mkdir, rename } from "node:fs/promises";
+import { mkdir, open, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import { readGraph } from "karta";
 import type { JobState } from "./types.ts";
@@ -8,6 +8,8 @@ export interface StateStore {
   /** The text at path, or null when there is none. */
   read(path: string): Promise<string | null>;
   write(path: string, text: string): Promise<void>;
+  /** Appends text and resolves only once it is on disk (fsync). */
+  appendSynced(path: string, text: string): Promise<void>;
 }
 
 /** Files on disk. A write goes to a temporary file first and is renamed over, so a stop never leaves half a state. */
@@ -22,6 +24,16 @@ export const fileStore: StateStore = {
     await Bun.write(tmp, text);
     await rename(tmp, path);
   },
+  async appendSynced(path, text) {
+    await mkdir(dirname(path), { recursive: true });
+    const handle = await open(path, "a", 0o600);
+    try {
+      await handle.write(text);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  },
 };
 
 export function memoryStore(): StateStore & { files: Map<string, string> } {
@@ -33,6 +45,9 @@ export function memoryStore(): StateStore & { files: Map<string, string> } {
     },
     async write(path, text) {
       files.set(path, text);
+    },
+    async appendSynced(path, text) {
+      files.set(path, (files.get(path) ?? "") + text);
     },
   };
 }

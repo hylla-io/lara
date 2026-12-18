@@ -12,7 +12,7 @@ describe("runBook", () => {
   test("reads the fixture into a checked graph with stable ids, merged spans and problems", async () => {
     const model = fakeModel(goodAnswers.map(answerStep));
     const store = memoryStore();
-    const state = await runBook({ book: calcBook(), model, statePath: "job.json", store });
+    const state = await runBook({ book: calcBook(), model, stateDir: "job", store });
     expect(checkGraph(state.graph)).toEqual([]);
     expect(state.graph.concepts.map((c) => c.id)).toEqual([
       "calc/limit", "calc/one-sided-limit", "calc/step-function", "calc/continuity", "calc/difference-quotient", "calc/derivative",
@@ -28,7 +28,7 @@ describe("runBook", () => {
     expect(state.graph.problems[0]!.solution).toEqual([{ kind: "text", text: "The book gives the answer: right after Exercise 1.1, page 2." }]);
     expect(state.refused).toEqual([]);
     expect(state.windowsDone).toBe(6);
-    expect(JSON.parse(store.files.get("job.json")!).windowsDone).toBe(6);
+    expect(JSON.parse(store.files.get("job/state.json")!).windowsDone).toBe(6);
     expect(text(model.requests[1]!.messages[0]!)).toContain("- Limit (definition)");
     expect(model.requests[0]!.json?.name).toBe("book_window");
   });
@@ -36,7 +36,7 @@ describe("runBook", () => {
   test("a refused answer is asked again once with the faults, and the second answer is kept", async () => {
     const bad: WindowAnswer = { ...goodAnswers[0]!, links: [{ from: "Limit", kind: "uses", to: "Epsilon", sentence: "x" }] };
     const model = fakeModel([answerStep(bad), ...goodAnswers.map(answerStep)]);
-    const state = await runBook({ book: calcBook(), model, statePath: "j", store: memoryStore() });
+    const state = await runBook({ book: calcBook(), model, stateDir: "j", store: memoryStore() });
     expect(model.requests).toHaveLength(7);
     const retry = model.requests[1]!.messages;
     expect(retry.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
@@ -53,7 +53,7 @@ describe("runBook", () => {
     };
     const long: WindowAnswer = { ...goodAnswers[0]!, concepts: [{ ...goodAnswers[0]!.concepts[0]!, one_line: "x ".repeat(60) }] };
     const model = fakeModel([long, ...goodAnswers.slice(0, 5), cyc, cyc].map(answerStep));
-    const state = await runBook({ book: calcBook(), model, statePath: "j", store: memoryStore() });
+    const state = await runBook({ book: calcBook(), model, stateDir: "j", store: memoryStore() });
     expect(text(model.requests[1]!.messages[2]!)).toContain("one_line has 120 characters");
     expect(text(model.requests[7]!.messages[2]!)).toContain("prereq edges form a cycle");
     expect(state.refused.map((r) => r.window)).toEqual([5]);
@@ -64,7 +64,7 @@ describe("runBook", () => {
 
   test("an answer that is not the schema is refused and retried", async () => {
     const model = fakeModel([{ text: "not json" }, ...goodAnswers.map(answerStep)]);
-    const state = await runBook({ book: calcBook(), model, statePath: "j", store: memoryStore() });
+    const state = await runBook({ book: calcBook(), model, stateDir: "j", store: memoryStore() });
     expect(text(model.requests[1]!.messages[2]!)).toContain("expected object");
     expect(state.refused).toEqual([]);
   });
@@ -76,13 +76,13 @@ describe("runBook", () => {
     };
     const priv = calcBook({ licence: "owned-private", redistributable: false });
     const m1 = fakeModel([answerStep(copied), ...goodAnswers.map(answerStep)]);
-    const s1 = await runBook({ book: priv, model: m1, statePath: "j", store: memoryStore() });
+    const s1 = await runBook({ book: priv, model: m1, stateDir: "j", store: memoryStore() });
     expect(text(m1.requests[1]!.messages[2]!)).toContain("copies 10 words in a row");
     expect(s1.graph.concepts[0]!.short).toBe(goodAnswers[0]!.concepts[0]!.short);
     expect(m1.requests[0]!.system).toContain("Never copy more than 8 words in a row");
 
     const m2 = fakeModel([copied, ...goodAnswers.slice(1)].map(answerStep));
-    const s2 = await runBook({ book: calcBook(), model: m2, statePath: "j", store: memoryStore() });
+    const s2 = await runBook({ book: calcBook(), model: m2, stateDir: "j", store: memoryStore() });
     expect(s2.graph.concepts[0]!.short).toBe(copied.concepts[0]!.short);
   });
 
@@ -90,28 +90,28 @@ describe("runBook", () => {
     const store = memoryStore();
     const stop = new ModelError({ kind: "refused-by-limits", message: "maxCalls 2 reached" });
     const first = fakeModel([answerStep(goodAnswers[0]!), answerStep(goodAnswers[1]!), stop]);
-    await expect(runBook({ book: calcBook(), model: first, statePath: "j", store })).rejects.toThrow("maxCalls 2 reached");
-    expect(JSON.parse(store.files.get("j")!).windowsDone).toBe(2);
+    await expect(runBook({ book: calcBook(), model: first, stateDir: "j", store })).rejects.toThrow("maxCalls 2 reached");
+    expect(JSON.parse(store.files.get("j/state.json")!).windowsDone).toBe(2);
 
     const second = fakeModel(goodAnswers.slice(2).map(answerStep));
-    const resumed = await runBook({ book: calcBook(), model: second, statePath: "j", store });
+    const resumed = await runBook({ book: calcBook(), model: second, stateDir: "j", store });
     expect(second.requests).toHaveLength(4);
-    const whole = await runBook({ book: calcBook(), model: fakeModel(goodAnswers.map(answerStep)), statePath: "k", store: memoryStore() });
+    const whole = await runBook({ book: calcBook(), model: fakeModel(goodAnswers.map(answerStep)), stateDir: "k", store: memoryStore() });
     expect(resumed.graph).toEqual(whole.graph);
   });
 
   test("a state of another book or other settings is refused", async () => {
     const store = memoryStore();
-    await runBook({ book: calcBook(), model: fakeModel(goodAnswers.map(answerStep)), statePath: "j", store });
+    await runBook({ book: calcBook(), model: fakeModel(goodAnswers.map(answerStep)), stateDir: "j", store });
     const other = { ...calcBook(), text: "# Other\nText." };
-    await expect(runBook({ book: other, model: fakeModel([]), statePath: "j", store })).rejects.toThrow("another book");
-    await expect(runBook({ book: calcBook(), model: fakeModel([]), statePath: "j", store, maxQuotedWords: 3 })).rejects.toThrow("another book");
+    await expect(runBook({ book: other, model: fakeModel([]), stateDir: "j", store })).rejects.toThrow("another book");
+    await expect(runBook({ book: calcBook(), model: fakeModel([]), stateDir: "j", store, maxQuotedWords: 3 })).rejects.toThrow("another book");
   });
 
   test("a source whose licence forbids what it claims is refused before any call", async () => {
     const model = fakeModel([]);
     const book = calcBook({ licence: "owned-private", redistributable: true });
-    await expect(runBook({ book, model, statePath: "j", store: memoryStore() })).rejects.toThrow("licence");
+    await expect(runBook({ book, model, stateDir: "j", store: memoryStore() })).rejects.toThrow("licence");
     expect(model.requests).toHaveLength(0);
   });
 });

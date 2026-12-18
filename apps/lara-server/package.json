@@ -17,6 +17,7 @@
     "lara-delat": "workspace:*",
     "blicka": "workspace:*",
     "uttag": "workspace:*",
-    "kvot": "workspace:*"
+    "kvot": "workspace:*",
+    "karta": "workspace:*"
   }
 }

@@ -1,6 +1,7 @@
 /**
  * The narration-making API as one request handler, for this program's own page and for a larger server to mount:
- *   GET  /api/voices                  keys present (by variable name), today's spend and cap, voices, prices, scenes
+ *   GET  /api/voices                  keys present (by variable name), today's spend and cap, voices, the recommended
+ *                                     ones, prices, scenes
  *   POST /api/narration/plan          { sentences | scene, speed? } -> every voice priced for these sentences
  *   POST /api/narration/sample        { voice, text, confirm? } -> a short sample, under the same confirm rule
  *   POST /api/narration/make          { voice, sentences | scene, speed?, confirm? } -> 202 { id }, or a refusal
@@ -15,13 +16,14 @@ import { join } from "node:path";
 import { CapError, type SpendingCap } from "./budget.ts";
 import { CACHE_FILE } from "./cache.ts";
 import { rangeResponse } from "./range.ts";
-import { KEY_VARS } from "./catalog.ts";
+import { KEY_VARS, recommendedVoices } from "./catalog.ts";
 import type { Clock } from "./edges.ts";
 import { UnknownVoiceError, type VoiceEngine } from "./engine.ts";
 import { checkMake, cleanSentences, makeNarration, plan, type ClipOutcome, type Made, type MakeRefusal, type NarrationPlan } from "./making.ts";
 import { MissingKeyError } from "./openai.ts";
 import { DEFAULT_PRICES, refreshOpenRouterPrices, type GetFn, type PriceTable } from "./prices.ts";
 import { MEDIA_TYPES, type AudioFormat } from "./types.ts";
+import { MAX_RECOMMENDED } from "./voice-filter.ts";
 
 export const MAX_API_BODY_BYTES = 32_768;
 export const MAX_SAMPLE_TEXT = 300;
@@ -53,6 +55,8 @@ export interface NarrationApiOptions {
   readonly get?: GetFn;
   /** A new narration's id; random unless a test gives one. */
   readonly newId?: () => string;
+  /** The voice the person chose (from the chooser's settings), shown first; null or absent when none is chosen. */
+  readonly chosenVoice?: () => Promise<string | null>;
 }
 
 export interface NarrationJob {
@@ -158,13 +162,19 @@ export function createNarrationApi(options: NarrationApiOptions): (request: Requ
 
     if (request.method === "GET" || request.method === "HEAD") {
       if (path === "/api/voices") {
+        const groups = await engine.catalog();
         return json({
           keys: await keys(),
           spentTodayUsd: cap.spentUsd(),
           capUsd: cap.capUsd,
-          groups: await engine.catalog(),
+          groups,
+          // The reader's ranked voices, which the make page shows first among the others.
+          recommended: recommendedVoices(groups)
+            .slice(0, MAX_RECOMMENDED)
+            .map((r) => r.voice.id),
           prices,
           scenes: scenes.map((s, index) => ({ index, title: s.title, sentences: s.sentences })),
+          chosen: (await options.chosenVoice?.()) ?? null,
         });
       }
       if (path.startsWith("/api/narration/clip/")) {

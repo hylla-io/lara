@@ -26,7 +26,7 @@ describe("extractJson", () => {
 
   test("a clean reply needs no fix", () => {
     const r = extractJson(String.raw`{"kind": "latex", "latex": ["\\frac{1}{2} \\\\ x"]}`);
-    expect(r).toEqual({ ok: true, value: { kind: "latex", latex: [String.raw`\frac{1}{2} \\ x`] }, fixes: [] });
+    expect(r).toEqual({ ok: true, value: { kind: "latex", latex: [String.raw`\frac{1}{2} \\ x`] }, fixes: [], doubts: [] });
   });
 
   test("every good fixture extracts", () => {
@@ -71,7 +71,89 @@ describe("repairValue", () => {
     expect(repairLatexString(String.raw`a \\frac b $\\frac{1}{2}$`, "mixed")).toBe(String.raw`a \\frac b $\frac{1}{2}$`);
   });
 
-  test("plain fields get the control-character rule only", () => {
-    expect(repairLatexString("\frac and " + String.raw`\\pi`, "plain")).toBe(String.raw`\frac and \\pi`);
+  test("plain fields are left exactly as given", () => {
+    expect(repairLatexString("\frac and " + String.raw`\\pi`, "plain")).toBe("\frac and " + String.raw`\\pi`);
+  });
+});
+
+describe("extractJson: a reading is never silently changed", () => {
+  const latexOf = (reply: string) => {
+    const r = extractJson(reply);
+    if (!r.ok) throw new Error(r.fault);
+    return r;
+  };
+
+  test("a row break before a letter in a matrix is kept", () => {
+    const r = latexOf(String.raw`{"latex": ["\\begin{pmatrix} a & b \\\\c & d \\end{pmatrix}"]}`);
+    expect(r.value).toEqual({ latex: [String.raw`\begin{pmatrix} a & b \\c & d \end{pmatrix}`] });
+    expect(r.fixes).toEqual([]);
+    expect(r.doubts).toEqual([]);
+  });
+
+  test("a row break before a letter is kept even where it does not parse", () => {
+    expect(latexOf(String.raw`{"latex": ["a & b \\\\c & d", "a\\\\b"]}`).value).toEqual({ latex: [String.raw`a & b \\c & d`, String.raw`a\\b`] });
+  });
+
+  test("aligned steps and cases keep their row breaks, also before a command name", () => {
+    const aligned = String.raw`\begin{aligned} x &= 1 \\ y &= 2 \\[2pt] z &= 3 \\ \end{aligned}`;
+    const cases = String.raw`\begin{cases} 1 & x > 0 \\\pi & x \le 0 \end{cases}`;
+    const r = repairValue({ latex: [aligned, cases.replace("\\\\\\pi", "\\\\pi")] });
+    expect(r.value).toEqual({ latex: [aligned, cases.replace("\\\\\\pi", "\\\\pi")] });
+    expect(r.fixes).toEqual([]);
+  });
+
+  test("a doubled backslash before a command name is halved only when kvot proves it", () => {
+    const r = latexOf(String.raw`{"latex": ["a\\\\beta"]}`);
+    expect(r.value).toEqual({ latex: [String.raw`a\beta`] });
+    expect(r.fixes).toContain('latex[0] changed by a repair: before "a\\\\\\\\beta", after "a\\\\beta"');
+  });
+
+  test("a doubled row break is never halved", () => {
+    const r = latexOf(String.raw`{"latex": ["\\\\frac{1}{2} \\\\\\\\ x"]}`);
+    expect(r.value).toEqual({ latex: [String.raw`\\frac{1}{2} \\\\ x`] });
+    expect(r.doubts.length).toBe(1);
+  });
+
+  test("a real line break in a latex field stays a line break, with a doubt naming the place", () => {
+    const r = latexOf(String.raw`{"latex": ["x + 1\ne^{x}", "a = 1\nu = 2"]}`);
+    expect(r.value).toEqual({ latex: ["x + 1\ne^{x}", "a = 1\nu = 2"] });
+    expect(r.doubts.map((d) => d.text.slice(0, 9))).toEqual(["latex[0]:", "latex[1]:"]);
+    expect(r.doubts[0]!.alternatives).toEqual([String.raw`x + 1\ne^{x}`]);
+    expect(r.fixes).toEqual([]);
+  });
+
+  test("a tab before tan is kept when both readings parse", () => {
+    const r = repairValue({ latex: ["\tan x"] });
+    expect(r.value).toEqual({ latex: ["\tan x"] });
+    expect(r.doubts).toEqual([{ text: expect.stringContaining("latex[0]: a tab before") as unknown as string, alternatives: [String.raw`\tan x`] }]);
+  });
+
+  test("a control character is made a command when only that reading parses", () => {
+    const r = repairValue({ latex: ["\frac{1}{2} \times \\left( \beta \right)"] });
+    expect(r.value).toEqual({ latex: [String.raw`\frac{1}{2} \times \left( \beta \right)`] });
+    expect(r.doubts).toEqual([]);
+  });
+
+  test("plain fields and text outside $ are left exactly as given", () => {
+    const r = latexOf(String.raw`{"text": "line one\nu = 2 \frac", "note": "a\neq \frac \to"}`);
+    expect(r.value).toEqual({ text: "line one\nu = 2 \frac", note: "a\neq \frac \to" });
+    expect(r.fixes).toEqual([]);
+    expect(r.doubts).toEqual([]);
+  });
+
+  test("two JSON objects in one reply fail as two answers", () => {
+    const one = String.raw`{"kind": "latex", "latex": ["x = 1"]}`;
+    const two = String.raw`{"kind": "latex", "latex": ["x = 2"]}`;
+    const F = "\x60\x60\x60";
+    for (const reply of [one + "\nOops, I meant:\n" + two, F + "json\n" + one + "\n" + F + "\nCorrected:\n" + F + "json\n" + two + "\n" + F, F + "json\n" + one + "\n" + two + "\n" + F]) {
+      const r = extractJson(reply);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.fault).toStartWith("two answers");
+    }
+  });
+
+  test("a restored backslash names the field with the text before and after", () => {
+    const r = latexOf(String.raw`{"latex": ["\alpha"]}`);
+    expect(r.fixes).toContain('latex changed by a repair: before "\\"\\\\alpha\\"", after "\\\\alpha"');
   });
 });

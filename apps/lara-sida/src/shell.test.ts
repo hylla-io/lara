@@ -1,0 +1,86 @@
+import { expect, test } from "bun:test";
+import { cornerAfterKey, cornerWords, FIND_WORDS, hitRows, hitsWords, HITS_SHOWN, searchMode, menuLabel, nearestCorner, parseCorner, parseTheme, PLACES, placeOf, shownPlaces, sideAttr, SYNC_WORDS, trailOf } from "./shell.ts";
+
+test("the six places, in their order, each with its own address", () => {
+  expect(PLACES.map((p) => p.label)).toEqual(["Notebook", "Course", "Tutor", "My hand", "Explainers", "Settings"]);
+  expect(new Set(PLACES.map((p) => p.href)).size).toBe(6);
+  for (const p of PLACES) expect(p.href.startsWith("/")).toBe(true);
+});
+
+test("a place with no page yet is left out of the menu, never linked to nothing", () => {
+  expect(shownPlaces().every((p) => p.built)).toBe(true);
+  expect(shownPlaces().length).toBe(PLACES.filter((p) => p.built).length);
+  expect(placeOf("tutor").href).toBe("/tutor.html");
+  expect(placeOf("settings").href).toBe("/settings.html");
+});
+
+test("the trail: the place alone by default; the last step never links", () => {
+  expect(trailOf("course", undefined)).toEqual([{ label: "Course" }]);
+  expect(trailOf("course", [])).toEqual([{ label: "Course" }]);
+  expect(trailOf("course", [{ label: "Course", href: "/map.html" }, { label: "Sets", href: "/x" }])).toEqual([{ label: "Course", href: "/map.html" }, { label: "Sets" }]);
+});
+
+test("the button's name says the sync state in words when a page drives one", () => {
+  expect(menuLabel(null, false)).toBe("Menu: places and search");
+  expect(menuLabel(SYNC_WORDS.saving, true)).toBe("Menu: tools and places. Saving");
+});
+
+test("the nearest corner of a point", () => {
+  const box = { left: 0, top: 0, width: 1000, height: 800 };
+  const cases: [number, number, string][] = [[10, 10, "top-left"], [990, 10, "top-right"], [10, 790, "bottom-left"], [990, 790, "bottom-right"], [500, 400, "top-right"]];
+  for (const [x, y, want] of cases) expect({ x, y, c: nearestCorner(x, y, box) }).toEqual({ x, y, c: want as never });
+});
+
+test("arrow keys move the button to the neighbouring corner", () => {
+  expect(cornerAfterKey("top-right", "ArrowLeft")).toBe("top-left");
+  expect(cornerAfterKey("top-left", "ArrowDown")).toBe("bottom-left");
+  expect(cornerAfterKey("bottom-left", "ArrowRight")).toBe("bottom-right");
+  expect(cornerAfterKey("bottom-right", "ArrowUp")).toBe("top-right");
+  expect(cornerAfterKey("top-right", "ArrowRight")).toBe("top-right");
+  expect(cornerAfterKey("top-right", "a")).toBe("top-right");
+});
+
+test("a stored corner is read safely, and maps to lara.css's data-side", () => {
+  expect(parseCorner(null)).toBe("top-right");
+  expect(parseCorner("nonsense")).toBe("top-right");
+  expect(parseCorner("bottom-left")).toBe("bottom-left");
+  expect(sideAttr("top-right")).toBeNull();
+  expect(sideAttr("top-left")).toBe("left");
+  expect(sideAttr("bottom-right")).toBe("bottom-right");
+  expect(cornerWords("bottom-left")).toBe("bottom left");
+});
+
+test("a stored theme is read safely", () => {
+  expect(parseTheme("dark")).toBe("dark");
+  expect(parseTheme("light")).toBe("light");
+  expect(parseTheme(null)).toBe("system");
+  expect(parseTheme("blue")).toBe("system");
+});
+
+test("search hits become rows that open the notebook at the page and region", () => {
+  const answer = { hits: [{ page: "p1", region: "r 1", snippet: "odd squared", score: 1, by: "words" }, { page: "p9", snippet: "even", score: 0.5, by: "words" }], meaning: "off" };
+  const pages = { pages: [{ id: "p1", title: "Proofs", created: 0, updated: 0, strokes: 3 }] };
+  expect(hitRows(answer, pages)).toEqual([
+    { title: "odd squared", where: "Proofs", href: "/?page=p1&region=r%201", page: "p1", region: "r 1" },
+    { title: "even", where: "Page p9", href: "/?page=p9", page: "p9" },
+  ]);
+  const byMeaning = { hits: [{ page: "p1", snippet: "odd", score: 0.8, by: "meaning" }, { page: "p1", snippet: "odd", score: 0.9, by: "both" }], meaning: "on" };
+  expect(hitRows(byMeaning, pages).map((r) => r.where)).toEqual(["Proofs · by meaning", "Proofs"]);
+  expect(hitRows({ nonsense: true }, null)).toEqual([]);
+  const many = { hits: Array.from({ length: 20 }, (_, i) => ({ page: "p" + (i + 1), snippet: "s", score: 1, by: "words" })), meaning: "off" };
+  expect(hitRows(many, null).length).toBe(HITS_SHOWN);
+});
+
+test("the count of hits in words", () => {
+  expect(hitsWords(0)).toBe("Nothing found in your notebook.");
+  expect(hitsWords(1)).toBe("1 place found.");
+  expect(hitsWords(3)).toBe("3 places found.");
+});
+
+test("meaning is asked for only when the server has it, and then with words too", () => {
+  expect(searchMode("words", true)).toBe("words");
+  expect(searchMode("meaning", true)).toBe("both");
+  expect(searchMode("meaning", false)).toBe("words");
+  expect(FIND_WORDS.words).toContain("Free");
+  expect(FIND_WORDS.meaning).toContain("sent out");
+});

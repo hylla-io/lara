@@ -12,14 +12,19 @@ import { join } from "node:path";
 import { type Browser, type BrowserContextOptions, webkit } from "playwright";
 import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
 import { handSteps } from "./hand.ts";
+import { handPagesSteps } from "./hand-pages.ts";
 import { canvasMoreSteps } from "./canvas-more.ts";
+import { notebookMenuSteps } from "./notebook-menu.ts";
 import { inkSteps } from "./ink.ts";
 import { checkKeyboard } from "./keyboard.ts";
-import { mapSteps } from "./map.ts";
+import { courseSteps } from "./course.ts";
 import { draw, notebookSteps } from "./notebook.ts";
 import { pajSteps } from "./paj.ts";
+import { plainAndSearchSteps } from "./plain-and-search.ts";
 import { startServer } from "./server.ts";
+import { shellSteps } from "./shell.ts";
 import { penLine } from "./strokes.ts";
+import { voicesSteps } from "./voices.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -56,8 +61,8 @@ async function main(): Promise<number> {
         await page.screenshot({ path: join(shots, "ipad-light-notebook.png") });
         await checkKeyboard(page, "notebook");
         // Open, the panel's controls are reached and named too.
-        await page.click("#menu");
-        await page.locator("#panel .more").waitFor({ state: "visible" });
+        await page.click(".menu-btn");
+        await page.locator("#shell-menu").waitFor({ state: "visible" });
         await page.screenshot({ path: join(shots, "ipad-light-notebook-menu.png") });
         await checkKeyboard(page, "notebook with the menu open");
         await page.keyboard.press("Escape");
@@ -73,16 +78,6 @@ async function main(): Promise<number> {
       await suite.step("hand: screenshot", async () => {
         await page.screenshot({ path: join(shots, "ipad-light-hand.png"), fullPage: true });
       });
-      // The map's first step needs the fresh server's empty graph: nothing before here puts one.
-      await mapSteps(suite, page, server.base, watch);
-      await suite.step("map: screenshot", async () => {
-        await page.goto(server.base + "/map.html");
-        // The page remembers the person's last choice of map or list, and the list step chose List.
-        await page.locator("#map-region:not([hidden]), #map-list:not([hidden])").first().waitFor();
-        if ((await page.getAttribute("#show-map", "aria-pressed")) !== "true") await page.click("#show-map");
-        await page.locator("#map-canvas button.node").first().waitFor();
-        await page.screenshot({ path: join(shots, "ipad-light-map.png"), fullPage: true });
-      });
       await ctx.close();
     }
     // 2. Dark, iPad and phone: the same pages, looked at.
@@ -96,12 +91,12 @@ async function main(): Promise<number> {
           await page.goto(server.base + "/?page=p1");
           await page.locator("#overlay .handle").first().waitFor();
           await page.screenshot({ path: join(shots, name + "-" + scheme + "-notebook.png") });
-          await page.click("#menu");
-          await page.locator("#panel .more").waitFor({ state: "visible" });
+          await page.click(".menu-btn");
+          await page.locator("#shell-menu").waitFor({ state: "visible" });
           await page.screenshot({ path: join(shots, name + "-" + scheme + "-menu.png") });
           if (name === "phone") await checkKeyboard(page, name + " notebook");
           await page.keyboard.press("Escape");
-          await page.goto(server.base + "/paj.html");
+          await page.goto(server.base + "/paj.html#scene-1");
           await page.locator(".paj-player svg").first().waitFor();
           await page.getByLabel("Position in scene").fill("500");
           await page.screenshot({ path: join(shots, name + "-" + scheme + "-paj.png"), fullPage: true });
@@ -140,6 +135,18 @@ async function main(): Promise<number> {
       });
       await ctx.close();
     }
+    // 4. The voice pages (lara-rost, its own server with fake speakers), phone and iPad.
+    await voicesSteps(suite, browser, shots);
+    // 5. The app shell and the Settings page, iPad and phone.
+    await shellSteps(suite, browser, server.base, shots);
+    // 6. The notebook's menu, sheet and card on the shell, every control pressed, iPad and phone.
+    await notebookMenuSteps(suite, browser, server.base, shots);
+    // 6. Plain words on Settings and the convert sheet, and the panel's search with Back and Meaning, light and dark.
+    await plainAndSearchSteps(suite, browser, server.base, shots);
+    // 6. The course and the tutor, on their own server with a course folder the steps fill.
+    await courseSteps(suite, browser, shots);
+    // 6. My hand and Explainers on the shell, iPad and phone: every control pressed.
+    await handPagesSteps(suite, browser, server.base, shots);
   } finally {
     await browser.close();
     await server.stop();

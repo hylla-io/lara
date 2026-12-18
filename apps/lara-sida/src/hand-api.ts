@@ -298,21 +298,21 @@ export function adviseBody(say: string, hand: Hand): string {
 /** A plain sentence for a hand request that failed, with the server's own message when it sent one. */
 export function handFailure(status: number | null, body: unknown, what: "load" | "save" | "trace" | "advise", options: { readonly deviceFull?: boolean } = {}): string {
   const copy = options.deviceFull ? " This device's storage is full too, so the change is kept only in this open page until it saves." : " A copy is kept on this device.";
-  if (status === null) return what === "save" ? "Not saved: the server cannot be reached." + copy : "The server cannot be reached right now.";
+  if (status === null) return what === "save" ? "Not saved: Lära on your Mac cannot be reached." + copy : "Lära on your Mac cannot be reached right now.";
   const code = serverError(body);
   if (status === 404 && what === "advise" && code === "no-hand") return "There is no hand to change yet: write a few letters first.";
   if (status === 404) {
-    if (what === "trace") return "This server cannot read photos of handwriting yet.";
-    if (what === "advise") return "This server cannot propose changes to a hand yet.";
-    return what === "save" ? "This server does not keep a hand yet." + copy : "This server does not keep a hand yet.";
+    if (what === "trace") return "Lära on your Mac cannot read photos of handwriting yet.";
+    if (what === "advise") return "Lära on your Mac cannot propose changes to a hand yet.";
+    return what === "save" ? "Lära on your Mac does not keep a hand yet." + copy : "Lära on your Mac does not keep a hand yet.";
   }
-  if (status === 503) return "No reader is set up on this server, so this cannot be done right now.";
+  if (status === 503) return "The reader is not switched on on your Mac yet, so this cannot be done right now.";
   if (status === 402) return "The spending limit for the reader is reached. Nothing was charged for this.";
   if (status === 502) return "The reader did not give a usable answer. Try again.";
   const said = serverMessage(body);
   const full = options.deviceFull ? copy : "";
-  if (status === 413 && what === "save") return "Not saved: the hand and its samples are too large for the server. Remove some samples, then it saves again." + full;
+  if (status === 413 && what === "save") return "Not saved: the hand and its samples are too large to keep. Remove some samples, then it saves again." + full;
   if (status === 413 && what === "trace") return "The photo is too large to send. Try a smaller photo.";
-  if (status === 422 && what === "save") return "Not saved: the server says the hand is not valid" + (said ? " (" + said + ")." : ".") + full;
-  return (what === "save" ? "Not saved" : "That did not work") + " (the server answered " + status + (said ? ": " + said : "") + ")." + full;
+  if (status === 422 && what === "save") return "Not saved: Lära on your Mac says the hand is not valid" + (said ? " (" + said + ")." : ".") + full;
+  return (what === "save" ? "Not saved" : "That did not work") + (said ? " (Lära on your Mac said: " + said + ")." : ". Try again in a moment.") + full;
 }

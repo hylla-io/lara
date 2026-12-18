@@ -4,6 +4,9 @@
  */
 import { SILENT_WAV_BYTES } from "@hylla-io/paj";
 import { join } from "node:path";
+import { DOCK_CSS, dockHtml } from "./dock.ts";
+import { HOUSE_CSS, houseBar } from "./house.ts";
+import { filterChips, VOICE_LIST_CSS } from "./voice-filter.ts";
 import type { RequestCheck } from "./narration-api.ts";
 
 export const MAKE_PATH = "/make";
@@ -16,71 +19,59 @@ const HEADERS = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-re
 
 export function renderMakePage(): string {
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Make narration</title><link rel="stylesheet" href="/make/app.css"></head>
-<body><a class="skip" href="#main">Skip to the page</a><main id="main">
-<h1>Make narration</h1>
-<p id="keys" class="lead">Reading which keys are present...</p>
-<p id="nokey" class="warn" hidden>No paid voice key is present, so only this Mac's own voices can be used. For the others, start this program in a shell where OPENROUTER_API_KEY (or OPENAI_API_KEY) is set.</p>
-<p>A narrated scene gets its sound from a voice model. Every voice below says where the text goes and what this scene costs with it, before anything is made. This Mac's own voices are free and send nothing anywhere.</p>
-<section aria-labelledby="scene-h"><h2 id="scene-h">1. The scene</h2>
-<div class="row"><label for="scene">Scene</label><select id="scene"></select></div>
-<div id="paste-box" hidden><label for="pasted">Your sentences, one per line</label><textarea id="pasted" rows="5"></textarea></div>
-<div class="row"><button type="button" id="show">Show voices and costs</button>
-<button type="button" id="refresh">Read OpenRouter's current prices (one request to openrouter.ai, no key sent)</button></div>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark">
+<title>Make narration</title><link rel="stylesheet" href="/make/house.css"><link rel="stylesheet" href="/make/app.css"></head>
+<body class="h-app"><a class="h-skip" href="#main">Skip to the page</a>
+${houseBar("make")}
+${dockHtml("sample")}
+<main id="main" class="h-page is-wide">
+<h1 class="h-title">Make narration</h1>
+<p class="h-lede">Pick a scene and a voice; the cost shows before anything is made.</p>
+<p id="keys" class="h-status is-bar keys">Reading which keys are set...</p>
+<section class="h-card step" aria-labelledby="scene-h"><h2 class="h-h2" id="scene-h"><span class="step-n" aria-hidden="true">1</span>The scene</h2>
+<div class="h-inline"><label class="h-label" for="scene">Scene</label><select class="h-select" id="scene"></select></div>
+<div id="paste-box" class="h-field paste" hidden><label for="pasted">Your sentences, one per line</label><textarea class="h-textarea" id="pasted" rows="5"></textarea></div>
+<div class="h-btn-row step-actions"><button type="button" class="h-btn h-btn--primary" id="show">Show voices</button></div>
+<p class="refresh-line"><button type="button" class="h-btn h-btn--quiet" id="refresh">Refresh prices<span class="h-sr"> from openrouter.ai; no key is sent</span></button></p>
 </section>
-<p id="status" role="status" aria-live="polite"></p>
-<section id="plan" aria-labelledby="plan-h" hidden><h2 id="plan-h">2. Choose a voice</h2>
-<p>Prices marked unverified were reported by a reader and not read from the provider's own list by this program. A sample is the scene's first sentence; its button shows its price, and pressing it agrees to that price.</p>
-<audio id="sample" controls preload="none" aria-label="Sample player"></audio>
-<div class="scroll"><table><caption id="table-caption">Voices</caption>
-<thead><tr><th scope="col">Choose</th><th scope="col">Voice</th><th scope="col">Model</th><th scope="col">Where the text goes</th><th scope="col">Characters sent</th><th scope="col">Price basis</th><th scope="col">Cost for this scene</th><th scope="col">Already made</th><th scope="col">Key</th><th scope="col">Sample</th></tr></thead>
-<tbody id="rows"></tbody></table></div>
-<details><summary>This Mac's voices in other languages (<span id="other-count">0</span>)</summary>
-<div class="scroll"><table><caption>Other languages on this Mac</caption>
-<thead><tr><th scope="col">Choose</th><th scope="col">Voice</th><th scope="col">Model</th><th scope="col">Where the text goes</th><th scope="col">Characters sent</th><th scope="col">Price basis</th><th scope="col">Cost for this scene</th><th scope="col">Already made</th><th scope="col">Key</th><th scope="col">Sample</th></tr></thead>
-<tbody id="other-rows"></tbody></table></div></details>
-<h2 id="make-h">3. Make it</h2>
-<button type="button" id="make" class="primary" disabled>Make narration (choose a voice first)</button>
+<section id="plan" class="h-card step" aria-labelledby="plan-h" hidden><h2 class="h-h2" id="plan-h"><span class="step-n" aria-hidden="true">2</span>Voice</h2>
+<p class="h-hint" id="plan-sum"></p>
+<ul class="h-rows v-list v-pin" id="pin" aria-label="The voice to make with"></ul>
+<button type="button" id="make" class="h-btn h-btn--primary h-btn--lg primary" disabled>Choose a voice below</button>
+<details class="h-details others" id="others"><summary>Other voices</summary>
+${filterChips(null)}
+<ul class="h-rows v-list" id="rows" aria-label="Other voices"></ul>
+</details>
 </section>
-<section id="making" aria-labelledby="making-h" hidden><h2 id="making-h">Progress</h2>
-<progress id="progress" value="0" max="1" aria-label="Sentences made"></progress>
-<ol id="progress-list"></ol>
-<div id="player"></div>
-<section id="receipt" aria-labelledby="receipt-h" hidden><h2 id="receipt-h">Receipt</h2><dl id="receipt-list"></dl></section>
+<section id="making" class="step" aria-labelledby="making-h" hidden><h2 class="h-h2" id="making-h">Progress</h2>
+<progress id="progress" class="h-progress" value="0" max="1" aria-label="Sentences made"></progress>
+<ol id="progress-list" class="h-rows progress-list"></ol>
+<figure class="h-stage player-frame"><div id="player" class="h-stage-body is-bare"></div><figcaption><strong>The scene</strong><span>with the narration just made</span></figcaption></figure>
+<section id="receipt" class="h-card receipt" aria-labelledby="receipt-h" hidden><h2 class="h-h2" id="receipt-h">Receipt</h2><dl id="receipt-list" class="h-dl"></dl></section>
 </section>
-<p><a href="/">Back to choosing a voice</a></p>
 </main><script type="module" src="/make/app.js"></script></body></html>`;
 }
 
+/** What only this page needs on top of the house style; served as /make/app.css. */
 export const MAKE_CSS = `
-:root { color-scheme: light dark; --fg: #111; --bg: #fff; --line: #8a8a8a; --accent: #0b4fa8; --warn: #7a2e00; }
-@media (prefers-color-scheme: dark) { :root { --fg: #f2f2f2; --bg: #121212; --line: #777; --accent: #8cc4ff; --warn: #ffb37a; } }
-* { box-sizing: border-box; }
-body { margin: 0; font: 16px/1.5 system-ui, -apple-system, sans-serif; color: var(--fg); background: var(--bg); }
-main { max-width: 80rem; margin: 0 auto; padding: 1rem; }
-a { color: var(--accent); }
-.skip { position: absolute; left: -999px; } .skip:focus { left: 1rem; top: 1rem; background: var(--bg); padding: .5rem; }
-textarea, select, button { font: inherit; color: var(--fg); background: var(--bg); border: 2px solid var(--line); border-radius: 6px; min-height: 44px; }
-textarea { width: 100%; padding: .5rem; display: block; }
-button, select { min-width: 44px; padding: .4rem .8rem; cursor: pointer; }
-button.primary { font-weight: 700; border-color: var(--accent); }
-button[disabled] { cursor: not-allowed; opacity: .75; }
-button[aria-busy="true"] { border-style: dashed; }
-input[type="radio"] { width: 28px; height: 28px; margin: 8px; }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin: .5rem 0; }
-.lead { font-weight: 600; }
-.warn { color: var(--warn); font-weight: 600; }
-.scroll { overflow-x: auto; }
-audio, progress { width: 100%; min-height: 44px; }
-table { border-collapse: collapse; width: 100%; margin: .5rem 0 1.5rem; }
-caption { text-align: left; font-weight: 600; padding: .25rem 0; }
-th, td { border-bottom: 1px solid var(--line); padding: .3rem .5rem; text-align: left; vertical-align: middle; }
-summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
-dt { font-weight: 600; } dd { margin: 0 0 .5rem 0; }
-@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
-`;
+.keys { margin-top: 20px; }
+.step { margin-top: 20px; }
+.step .h-h2 { display: flex; align-items: center; gap: 12px; }
+.step-n { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--sunk); color: var(--ink-2); font: 650 13px/1 var(--sans); flex: none; }
+.step-actions, .paste { margin-top: 14px; }
+.refresh-line { margin: 8px 0 0; }
+#plan-sum { margin-top: 6px; }
+.v-pin:empty { display: none; }
+.v-pin [data-action="use"] { display: none; }
+.primary { margin-top: 14px; max-width: 100%; }
+.others { margin-top: 16px; }
+#making { margin-top: 24px; }
+.progress-list { margin-top: 12px; }
+.progress-list li { display: flex; align-items: center; min-height: 44px; padding: 0 10px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.player-frame { margin-top: 18px; }
+.receipt { margin-top: 18px; }
+${VOICE_LIST_CSS}
+${DOCK_CSS}`;
 
 /** Bundles the page's script from make-client.ts and paj, from files on this Mac. */
 export async function buildMakeScript(): Promise<string> {
@@ -108,6 +99,7 @@ export function createMakePage(options: MakePageOptions): (request: Request) => 
     if (path === MAKE_PATH || path === MAKE_PATH + "/") return reply(renderMakePage(), "text/html; charset=utf-8");
     if (path === "/make/app.js") return reply(options.script, "text/javascript; charset=utf-8");
     if (path === "/make/app.css") return reply(MAKE_CSS, "text/css; charset=utf-8");
+    if (path === "/make/house.css") return reply(HOUSE_CSS, "text/css; charset=utf-8");
     if (path === "/make/silence.wav") return reply(new Uint8Array(SILENT_WAV_BYTES), "audio/wav");
     return reply('{"error":"not found"}', "application/json", 404);
   };

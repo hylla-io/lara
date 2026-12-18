@@ -9,9 +9,14 @@ const page = createMakePage({ check: accessCheck({ host: "127.0.0.1", port: 4557
 
 test("the page names the keys line, the steps, and loads nothing from elsewhere", async () => {
   const html = renderMakePage();
-  for (const want of ['id="keys"', "OPENROUTER_API_KEY", "start this program in a shell where", "Where the text goes", "Cost for this scene", "Make narration (choose a voice first)", 'role="status"', '<html lang="en">']) {
+  for (const want of ['id="keys"', 'id="show"', 'id="plan-sum"', 'id="pin"', "Choose a voice below", '<details class="h-details others" id="others"><summary>Other voices</summary>', 'role="status"', '<html lang="en">']) {
     expect([want, html.includes(want)]).toEqual([want, true]);
   }
+  // No table: one compact row per voice, made by the script. One short sentence under the title.
+  expect(html).not.toContain("<table");
+  expect(/<p class="h-lede">([^<]*)<\/p>/.exec(html)?.[1]?.split(". ").length).toBe(1);
+  // The page's own styles are files from this server.
+  expect(html).not.toMatch(/<style|style="/);
   expect(html).not.toMatch(/(src|href)="https?:/);
   const r = page(get("/make"));
   expect(r?.headers.get("content-security-policy")).toBe(MAKE_CSP);
@@ -29,5 +34,6 @@ test("the page's script bundles from files on this Mac, with paj's player in it"
   const script = await buildMakeScript();
   expect(script.length).toBeGreaterThan(1000);
   expect(script).toContain("/api/narration/make");
-  expect(script).toContain("/make/silence.wav");
+  // The unlock clip is the same-origin /silence.wav, served with byte ranges (iOS needs them to play it).
+  expect(script).toContain('"/silence.wav"');
 });

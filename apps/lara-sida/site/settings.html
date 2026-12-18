@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Settings · Lära</title>
+<link rel="stylesheet" href="/lara.css">
+<script src="/assets/theme-boot.js"></script>
+<script type="module" src="/assets/settings-page.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<div class="app p-settings" id="app">
+<div class="view" id="main" tabindex="-1">
+<main class="page">
+  <div class="head">
+    <h1>What Lära uses and spends</h1>
+    <p class="lede">Writing costs nothing. Reading your ink uses a model, within a daily cap.</p>
+  </div>
+
+  <p class="muted" id="facts-loading" role="status">Looking…</p>
+  <div class="note bad sect" id="facts-failed" role="alert" hidden>
+    <div><p id="facts-failed-words"></p><button class="btn" type="button" id="facts-retry">Ask again</button></div>
+  </div>
+
+  <div id="facts" hidden>
+    <section class="sect" id="spend" aria-labelledby="spend-h" hidden>
+      <h2 class="sect-h" id="spend-h">Spent today</h2>
+      <div class="card">
+        <p class="spend"><span class="h2 num" id="spend-spent"></span> <span class="muted num" id="spend-cap"></span></p>
+        <div class="meter"><span class="track" aria-hidden="true"><span class="fill" id="spend-fill"></span></span><span class="num" id="spend-left"></span></div>
+      </div>
+    </section>
+    <section class="sect" id="work-sect" aria-labelledby="work-h">
+      <h2 class="sect-h" id="work-h">What does the work</h2>
+      <ul class="rows" id="work"></ul>
+    </section>
+    <details class="more sect" id="setup" hidden>
+      <summary>For setting up <span class="muted small">exact names</span></summary>
+      <div class="body"><dl class="dl" id="setup-list"></dl></div>
+    </details>
+  </div>
+
+  <section class="sect" aria-labelledby="look-h">
+    <h2 class="sect-h" id="look-h">Appearance</h2>
+    <div class="set">
+      <span class="t"><b id="theme-label">Light or dark</b><span>System follows this device</span></span>
+      <div class="seg" role="group" aria-labelledby="theme-label" id="theme">
+        <button type="button" data-theme-choice="system" aria-pressed="true">System</button>
+        <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+        <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+      </div>
+    </div>
+  </section>
+</main>
+</div>
+</div>
+</body>
+</html>

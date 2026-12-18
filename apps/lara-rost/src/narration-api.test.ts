@@ -75,6 +75,17 @@ test("voices: keys by name only, today's spend and the cap, and the scenes", asy
     { variable: "OPENROUTER_API_KEY", set: true },
   ]);
   expect([body.capUsd, body.spentTodayUsd, body.scenes.length]).toEqual([1, 0, 1]);
+  expect((body as { chosen?: unknown }).chosen).toBe(null);
+});
+
+test("voices: names the voice chosen on the chooser, so the make page shows it first", async () => {
+  const { api } = await setup(undefined, 1, { chosenVoice: async () => "openrouter:hexgrad/kokoro-82m:af_heart" });
+  const body = JSON.parse(await ((await api(get("/api/voices"))) as Response).text()) as { chosen: unknown; recommended: string[] };
+  expect(body.chosen).toBe("openrouter:hexgrad/kokoro-82m:af_heart");
+  // The reader's ranked voices, for the make page to show first; never more than the page shows on open.
+  expect(body.recommended[0]).toBe("openrouter:hexgrad/kokoro-82m:af_heart");
+  expect(body.recommended.length).toBeGreaterThan(0);
+  expect(body.recommended.length).toBeLessThanOrEqual(9);
 });
 
 test("a Mac voice is made without a confirm: progress per sentence, a joined file served as a clip, and a receipt", async () => {

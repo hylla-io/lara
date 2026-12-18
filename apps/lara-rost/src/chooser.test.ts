@@ -42,15 +42,20 @@ test("the page has the three sentences, every group, unavailable keys by name, a
   const response = await handle(get("/"));
   const html = await response.text();
   expect(html).toContain(SAMPLE_TEXT);
-  expect(html).toContain("On this Mac");
+  expect(html).toContain("This Mac");
   expect(html).toContain("nothing leaves the Mac");
-  expect(html).toContain("the text is sent to OpenAI".replace("the", "The"));
+  expect(html).toContain("send the text to OpenAI or, through OpenRouter, only to Together");
   expect(html).toContain("<code>OPENAI_API_KEY</code>");
   expect(html).toContain("<code>OPENROUTER_API_KEY</code>");
   expect(html).toContain("Eddy (English (UK))");
   expect(html).toContain('data-voice="openai:tts-1:nova" data-name="nova" disabled');
   expect(html).toContain("No voice chosen yet.");
-  expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+  const policy = response.headers.get("content-security-policy") ?? "";
+  expect(policy).toContain("default-src 'none'");
+  // The page's own styles come from /app.css and /house.css: no inline style is needed, so none is allowed.
+  expect(policy).toContain("style-src 'self';");
+  expect(policy).not.toContain("unsafe-inline");
+  expect(html).not.toMatch(/<style|style="/);
   expect(html).not.toMatch(/https?:\/\//);
   expect((await handle(get("/app.js"))).headers.get("content-type")).toContain("javascript");
   expect((await handle(get("/app.css"))).headers.get("content-type")).toContain("css");
@@ -113,15 +118,12 @@ test("choosing writes the settings file and the page shows it", async () => {
   expect((await handle(post("/api/choose", { voice: "mac:Nobody", speed: 1 }))).status).toBe(400);
 });
 
-test("the reader's ranked voices come first, each with its price and what leaves the Mac", async () => {
+test("the reader's ranked voices come first and are what the page opens on, each with its price", async () => {
   const { handle } = await setup({ OPENROUTER_API_KEY: "k" });
   const html = await (await handle(get("/"))).text();
-  const rec = html.indexOf("Recommended voices");
-  expect(rec).toBeGreaterThan(-1);
-  expect(rec).toBeLessThan(html.indexOf("On this Mac"));
-  const section = html.slice(rec, html.indexOf("</section>", rec));
-  const order = [...section.matchAll(/data-action="play" data-voice="([^"]+)"/g)].map((m) => m[1]);
-  expect(order).toEqual([
+  const rows = [...html.matchAll(/<li class="h-row v-row" data-voice="([^"]+)" data-order="(\d+)" data-filter="([^"]*)"( hidden)?>([\s\S]*?)<\/li>/g)];
+  const rec = rows.filter((m) => m[3]!.split(" ").includes("rec"));
+  expect(rec.map((m) => m[1])).toEqual([
     "openrouter:hexgrad/kokoro-82m:af_heart",
     "openrouter:hexgrad/kokoro-82m:bm_george",
     "openai:gpt-4o-mini-tts:marin",
@@ -131,13 +133,17 @@ test("the reader's ranked voices come first, each with its price and what leaves
     "mac:Samantha",
     "mac:Allison (Enhanced)",
   ]);
+  // They come first, and only they are shown when the page opens.
+  expect(rec.map((m) => Number(m[2]))).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+  expect(rows.filter((m) => m[4] === undefined).map((m) => m[1])).toEqual(rec.map((m) => m[1]));
+  const section = rec.map((m) => m[5]).join("\n");
   expect(section).toContain("$0.011");
   expect(section).toContain("$0.054");
   expect(section).toContain("Free");
-  expect(section).toContain("The text goes to OpenRouter and from there only to Together.");
-  expect(section).toContain("Nothing leaves the Mac.");
-  expect(section).toContain("shut down on 6 January 2027");
+  expect(section).toContain("~$0.081<span class=\"h-sr\"> (an estimate)</span>");
+  expect(section).toContain("ends 6 Jan 2027");
   // OpenAI has no key in this setup: its rows say so and their buttons are off.
+  expect(section).toContain("needs OPENAI_API_KEY");
   expect(section).toContain('data-voice="openai:gpt-4o-mini-tts:marin" data-name="marin" disabled');
   expect(recommendedVoices([])).toEqual([]);
 });

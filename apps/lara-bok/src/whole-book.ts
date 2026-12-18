@@ -29,11 +29,18 @@ export const SUBQ_SAVANT = {
 export const WHOLE_TAG = "lara-bok:whole-book";
 
 /** A model for SubQ Savant through uttag. The key is read by readKey at each call, never kept. */
-export function savantModel(o: { readKey: () => string | undefined; fetch?: typeof fetch; baseUrl?: string; model?: string }): Model {
+/**
+ * Streamed: Savant may think for minutes on a whole book before its first word, and a
+ * connection that waits that long with no byte is cut (Bun's own idle limit is 5 minutes).
+ * callTimeoutMs is the most one request may take.
+ */
+export function savantModel(o: { readKey: () => string | undefined; fetch?: typeof fetch; baseUrl?: string; model?: string; callTimeoutMs?: number }): Model {
   return openAiCompatible({
     baseUrl: o.baseUrl ?? SUBQ_SAVANT.baseUrl,
     model: o.model ?? SUBQ_SAVANT.model,
     sendTemperature: SUBQ_SAVANT.sendTemperature,
+    stream: true,
+    ...(o.callTimeoutMs !== undefined ? { callTimeoutMs: o.callTimeoutMs } : {}),
     apiKey: () => {
       const key = o.readKey();
       if (key === undefined || key === "") throw new Error(`set the environment variable ${SUBQ_SAVANT.keyEnv} to the API key`);

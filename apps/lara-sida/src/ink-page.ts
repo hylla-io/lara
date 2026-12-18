@@ -13,31 +13,32 @@
 import { createLiveOutline, type LivePiece, type Sample, type Stroke, type StrokePath, strokePath } from "linje";
 import { createCaptureCore, type PenEvent, type PointerPoint, type PointerRecord } from "linje/pen";
 import {
-  Board, buttonPosition, centreOn, type ChromeEvent, type ChromeState, chromeStep, clampView, EMPTY_TRAIL, type Finger, fingerDown, fingerMove, fingerUp, fitRect, goBack, HOME,
-  type Inertia, INITIAL_CHROME, type Insets, type Jump, type Op, jumpAt, leave, type MakeSurface, NO_GESTURE, type PanSample, panBy, planJump, rasterise, type Rect, startInertia, stepInertia,
-  strokeBox, toCanvas, toScreen, union, type View, visibleRect, zoomAbout, BUTTON_SIZE,
+  Board, centreOn, clampView, EMPTY_TRAIL, type Finger, fingerDown, fingerMove, fingerUp, fitRect, goBack, HOME,
+  type Inertia, type Jump, type Op, jumpAt, leave, type MakeSurface, NO_GESTURE, type PanSample, panBy, planJump, rasterise, type Rect, startInertia, stepInertia,
+  strokeBox, toCanvas, toScreen, union, type View, visibleRect, zoomAbout,
 } from "lara-yta";
-import { API_PAGES, pageLabel, type PageInfo, parsePageList, parsePageReply, renameBody, renamePath } from "./api.ts";
+import { API_CONFIG, API_PAGES, pageLabel, type PageInfo, parsePageList, parsePageReply, renameBody, renamePath } from "./api.ts";
 import {
   API_CANVAS_PORTAL, API_CANVAS_REGION, API_SETTINGS, blobPath, type CanvasSupport, canvasPath, convertBody, convertFailure, convertPath, errorCode,
-  parseCanvas, parsePortalReply, parseRegionReply, parseSearch, parseSettings, type Portal, portalBody, portalDeletePath, type Region, regionBody, regionDeletePath, type RegionResult,
-  resultPath, searchPath, type Settings, settingsBody, type SettingsPatch, supportFor, type Want,
+  parseCanvas, parsePortalReply, parseRegionReply, parseSettings, type Portal, portalBody, portalDeletePath, type Region, regionBody, regionDeletePath, type RegionResult,
+  resultPath, type Settings, settingsBody, type SettingsPatch, supportFor, type Want,
 } from "./canvas-api.ts";
 import { DeviceInk, syncMark } from "./canvas-device.ts";
 import { InkKeeper } from "./canvas-keeper.ts";
 import { DirtyTiles } from "./canvas-tiles.ts";
 import { openIdbStore } from "./canvas-idb.ts";
 import {
-  CANVAS_PALM, type CanvasTool, canvasRecord, canvasStyle, escapeTarget, isCanvasTool, keyAction, type KeyRect, keyRectShape, keyRectStart, keyRectStep, menuClickActivates, type PointerRoute, routePointer, routesOnPenDown,
+  CANVAS_PALM, type CanvasTool, canvasRecord, canvasStyle, escapeTarget, isCanvasTool, keyAction, type KeyRect, keyRectShape, keyRectStart, keyRectStep, type PointerRoute, routePointer, routesOnPenDown,
   sectionShape, viewAfterKey, viewCentre,
 } from "./canvas-input.ts";
 import { layerTransform, pieceEmpty, transformCss, transformFarOff } from "./canvas-layers.ts";
-import { cornerCode, houseVars, inkColour, ytaCorner } from "./canvas-look.ts";
+import { type CanvasColours, canvasColours, INK_CHOICES, inkChoice, inkColour, WIDTH_CHOICES, widthChoice } from "./canvas-look.ts";
+import { canvasIcon, type IconName } from "./canvas-icons.ts";
 import { Measures } from "./canvas-measures.ts";
 import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
-  bytesToBase64, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, inkHidden, leanWords, makePortal, parseAt, parsePendingPortal, parseShowModes,
-  PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, regionName, resultPlace, sectionOf, SHOW_KEY, showChoices, showName, type ShowMode,
+  bytesToBase64, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, KIND_NAMES, leanWords, makePortal, parseAt, parsePendingPortal, parseShowModes,
+  PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, type ReaderSaid, regionName, resultPlace, sectionOf, SHOW_KEY, showChoices, showName, type ShowMode,
   stateChanges, stateWords, stillConverting, strokesInShape, portalEndAt,
 } from "./canvas-regions.ts";
 import type { SenderClock } from "./canvas-sender.ts";
@@ -55,11 +56,13 @@ import { refusedExport, refusedNotice } from "./refused.ts";
 import { canvasSnap, parseSnapSetting, SNAP_KEY, snapSettingText, snapWords } from "./snap-policy.ts";
 import { asksWhy, type CorrectionReason, correctionBody } from "./canvas-correct.ts";
 import { handBox, reasonAsk, stepsList, textBlockContent } from "./canvas-extra-views.ts";
+import { parseOpenness, readerName } from "./settings-data.ts";
+import { CORNER_KEY, mountShell } from "./shell.ts";
 import { AS_READ_KEY, DEFAULT_HAND_CHOICE, forgetAsRead, HAND_CHOICE_KEY, parseAsRead, parseHandChoices, rememberAsRead } from "./canvas-hand.ts";
 import {
-  clearQuestion, FINGER_KEY, fingerDraws, ONE_FINGER_PAN_KEY, PAPER_KEY, paperMarks, paperStep, parseFinger, parseOneFingerPan, parsePaper, parsePenInUse, PEN_IN_USE_KEY, touchPenSeen,
+  clearQuestion, FINGER_KEY, fingerDraws, INK_KEY, ONE_FINGER_PAN_KEY, PAPER_KEY, paperMarks, paperStep, parseFinger, parseOneFingerPan, parsePaper, parsePenInUse, PEN_IN_USE_KEY, touchPenSeen, WIDTH_KEY,
 } from "./canvas-prefs.ts";
-import { canCheckSteps, type CanvasSteps, canvasStepsFailure, checkStepsBody, checkStepsPath, keptSteps, readCheckReply } from "./canvas-steps.ts";
+import { canCheckSteps, type CanvasSteps, canvasStepsFailure, checkStepsBody, checkStepsPath, keptSteps, readCheckReply, stepsSummary } from "./canvas-steps.ts";
 import { backToInk, replaceOp, smoothed } from "./canvas-stroke-tools.ts";
 import { isTextBlock, textBlockRect, textBlockResult, toggleHighlight } from "./canvas-text.ts";
 import { stepsAnnouncement } from "./steps-check.ts";
@@ -76,15 +79,48 @@ const PEN_SEEN_KEY = "lara-pen-seen";
 const BACK_KEY = "lara-portal-back";
 const MEASURES_KEY = "lara-measures";
 
+/**
+ * The app shell (shell.ts): the one floating ≡ button with its sync dot, and the one panel it
+ * opens. Mounted first, so its Escape is handled before the canvas's own keys.
+ */
+seedCorner();
+const shell = mountShell({ place: "notebook", canvas: true, onHit: (hit) => goToHit(hit) });
+
+/**
+ * A search hit pressed in the panel: a section on this page is glided to, leaving Back; another
+ * page opens with Back to here. Anything else opens as the link says.
+ */
+function goToHit(hit: { readonly page: string; readonly region?: string }): boolean {
+  if (hit.page === page) {
+    const r = hit.region ? regions.get(hit.region) : undefined;
+    if (!r) return false;
+    jumpTo(regionView(r), "Went to " + nameOf(r) + ". Back returns.");
+    handles.get(r.id)?.focus({ preventScroll: true });
+    return true;
+  }
+  if (!isPageId(hit.page)) return false;
+  const c = toCanvas(view, { x: size().width / 2, y: size().height / 2 });
+  sessionSet(BACK_KEY, JSON.stringify({ page, x: c.x, y: c.y, zoom: view.scale }));
+  location.assign("?page=" + encodeURIComponent(hit.page) + (hit.region ? "&region=" + encodeURIComponent(hit.region) : "") + "&back=" + encodeURIComponent(page));
+  return true;
+}
+
+/** A device that has not placed the button yet starts with the corner the server kept, from the last settings seen here. */
+function seedCorner(): void {
+  if (localGet(CORNER_KEY) !== null) return;
+  const corner = parseSettings(safeJson(localGet(SETTINGS_KEY))).chrome.corner;
+  const side = corner === "tl" ? "top-left" : corner === "bl" ? "bottom-left" : corner === "br" ? "bottom-right" : null;
+  if (side !== null) localSet(CORNER_KEY, side);
+}
+const menuButton = shell.button;
+
 /** The input surface: it takes every pointer and key and names the canvas; the layers below it are drawn. */
 const canvasEl = must<HTMLCanvasElement>("#ink");
 const overlay = must<HTMLElement>("#overlay");
-const menuButton = must<HTMLButtonElement>("#menu");
-const panel = must<HTMLElement>("#panel");
-const more = must<HTMLElement>("#panel .more");
-const undoButton = must<HTMLButtonElement>("#undo");
-const redoButton = must<HTMLButtonElement>("#redo");
-const toolButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tool]")];
+/** The tool buttons and the undo and redo buttons, in the panel and in the tool pill; filled when the chrome is built. */
+let toolButtons: HTMLButtonElement[] = [];
+const undoButtons: HTMLButtonElement[] = [];
+const redoButtons: HTMLButtonElement[] = [];
 const message = must<HTMLElement>("#message");
 const backChip = must<HTMLButtonElement>("#back-chip");
 const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -162,13 +198,13 @@ function size(): { width: number; height: number } {
   return canvasSize;
 }
 
-// ---- the house colours ------------------------------------------------------------------------
+// ---- the colours: lara.css's tokens, read, never written -----------------------------------------
 
-let colours = { ink: "#1b1a18", muted: "#6c6860", accent: "#2b55c9" };
-function applyHouse(): void {
-  const vars = houseVars(dark.matches);
-  for (const [k, v] of Object.entries(vars)) document.documentElement.style.setProperty(k, v);
-  colours = { ink: vars["--ink"]!, muted: vars["--muted"]!, accent: vars["--accent"]! };
+let colours: CanvasColours = canvasColours(() => "");
+/** Reads the stylesheet's colours again; called at start and when light or dark changes. */
+function readColours(): void {
+  const cs = getComputedStyle(document.documentElement);
+  colours = canvasColours((t) => cs.getPropertyValue(t));
   redraw();
 }
 
@@ -199,6 +235,11 @@ let oneFingerPans = parseOneFingerPan(localGet(ONE_FINGER_PAN_KEY));
 /** Seconds the pen counts as in use after it was last seen. */
 let penInUseS = parsePenInUse(localGet(PEN_IN_USE_KEY));
 let handChoices = parseHandChoices(localGet(HAND_CHOICE_KEY));
+/** The ink colour and width picked in the menu, kept on this device. */
+let inkPick = inkChoice(localGet(INK_KEY));
+let widthPick = widthChoice(localGet(WIDTH_KEY));
+/** The reader as the server described it (GET /api/config), for the line under the convert button. */
+let reader: ReaderSaid = null;
 let asRead = parseAsRead(localGet(AS_READ_KEY));
 /** Checks of steps that came back this session, for a region whose kept pairs have not come round yet. */
 const checkedSteps = new Map<string, { readonly latex: string; readonly steps: CanvasSteps }>();
@@ -384,7 +425,7 @@ function paintInk(r: Rect, hidden: ReadonlySet<string>): void {
     if (dragOffset !== null && selected.has(s.meta.id)) continue;
     const p = pathOf(s);
     paperCtx.globalAlpha = p.opacity;
-    paperCtx.fillStyle = inkColour(s.meta.color, colours.ink);
+    paperCtx.fillStyle = inkColour(s.meta.color, colours);
     paperCtx.fill(p.path);
   }
   paperCtx.globalAlpha = 1;
@@ -462,7 +503,7 @@ function paintRuling(c: CanvasRenderingContext2D, px: number, r: Rect = visibleR
   const marks = paperMarks(paperKind, r, view.scale, step);
   c.save();
   c.globalAlpha = 0.22;
-  c.strokeStyle = c.fillStyle = colours.muted;
+  c.strokeStyle = c.fillStyle = colours.rule;
   c.lineWidth = px;
   c.beginPath();
   for (const [x1, y1, x2, y2] of marks.lines) {
@@ -485,7 +526,7 @@ function stamp(s: Stroke): void {
   toView(paperCtx, paperView);
   const p = pathOf(s);
   paperCtx.globalAlpha = p.opacity;
-  paperCtx.fillStyle = inkColour(s.meta.color, colours.ink);
+  paperCtx.fillStyle = inkColour(s.meta.color, colours);
   paperCtx.fill(p.path);
   paperCtx.globalAlpha = 1;
 }
@@ -507,7 +548,7 @@ function piecePath(piece: LivePiece): Path2D {
   return p;
 }
 
-const liveColour = (l: Live): string => inkColour(l.stroke.meta.color, colours.ink);
+const liveColour = (l: Live): string => inkColour(l.stroke.meta.color, colours);
 
 /** The live layer: only the pieces that came since the last frame, unless it must be drawn again whole. */
 function drawLive(): void {
@@ -576,7 +617,7 @@ function drawMarks(): void {
       if (!s) continue;
       const p = pathOf(s);
       c.globalAlpha = p.opacity;
-      c.fillStyle = inkColour(s.meta.color, colours.ink);
+      c.fillStyle = inkColour(s.meta.color, colours);
       c.fill(p.path);
     }
     c.restore();
@@ -673,8 +714,11 @@ function updateLabel(): void {
   const n = board.strokes.size;
   const m = regions.size;
   canvasEl.setAttribute("aria-label", "Canvas, " + n + (n === 1 ? " stroke" : " strokes") + (m > 0 ? ", " + m + (m === 1 ? " section" : " sections") : ""));
-  undoButton.disabled = !board.history.canUndo;
-  redoButton.disabled = !board.history.canRedo;
+  for (const b of undoButtons) b.disabled = !board.history.canUndo;
+  for (const b of redoButtons) b.disabled = !board.history.canRedo;
+  // A page with no ink has nothing to clear: no button that only says so.
+  const clear = document.getElementById("clear-page");
+  if (clear) clear.hidden = n === 0;
 }
 
 // ---- the view, motion and jumps ----------------------------------------------------------------
@@ -823,17 +867,20 @@ function renderOverlay(): void {
     h.dataset.state = r.state;
     h.setAttribute("aria-label", nameOf(r) + ", " + stateWords(r) + ": options");
     const mode = showOf(r);
-    const place = resultPlace(r, mode);
-    const sig = place === null ? "" : JSON.stringify([r.changed, r.result, r.image, mode, checkedSteps.get(r.id)?.latex ?? null]);
+    const place = cardPlace(r, mode);
+    const sig = place === null ? "" : JSON.stringify([r.changed, r.result, r.image, mode, checkedSteps.get(r.id)?.latex ?? null, checking.has(r.id), support, reader?.ready ?? null, nameOf(r)]);
     const had = cards.get(r.id);
     if (editing === r.id) continue;
     if (place === null) {
       if (had) (had.el.remove(), cards.delete(r.id));
     } else if (!had || had.sig !== sig) {
       const card = resultCard(r);
+      // A control pressed in the card keeps the focus when the card is drawn again.
+      const act = had && had.el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.act : undefined;
       if (had) had.el.replaceWith(card);
       else overlay.prepend(card);
       cards.set(r.id, { el: card, sig });
+      if (act) card.querySelector<HTMLElement>('[data-act="' + act + '"]')?.focus();
     }
   }
   const here = [...portals.values()].filter((p) => p.page === page);
@@ -878,10 +925,13 @@ function placeOverlay(): void {
       card.style.fontSize = clampN(16 * s, 10, 40).toFixed(1) + "px";
       card.style.transform = "translate(" + top.x.toFixed(1) + "px," + top.y.toFixed(1) + "px)";
     } else {
-      card.style.width = clampN(r.rect.w * s, 220, 480) + "px";
+      // Beside the ink; on a phone, under it, where the narrow screen has room for it.
+      const narrow = width < 600;
+      card.style.width = (narrow ? Math.min(width - 16, Math.max(260, r.rect.w * s)) : clampN(r.rect.w * s, 220, 480)) + "px";
       card.style.minHeight = "";
       card.style.fontSize = clampN(16 * s, 12, 22).toFixed(1) + "px";
-      card.style.transform = "translate(" + (at.x + 28).toFixed(1) + "px," + top.y.toFixed(1) + "px)";
+      const under = toScreen(view, { x: r.rect.x, y: r.rect.y + r.rect.h });
+      card.style.transform = narrow ? "translate(" + top.x.toFixed(1) + "px," + (under.y + 12).toFixed(1) + "px)" : "translate(" + (at.x + 28).toFixed(1) + "px," + top.y.toFixed(1) + "px)";
     }
   }
   for (const p of portals.values()) {
@@ -898,12 +948,16 @@ function placeOverlay(): void {
   if (menuEl && menuFor) {
     const h = handles.get(menuFor);
     const r = regions.get(menuFor);
-    if (h && r) {
+    // On a phone the sheet is a bottom sheet (canvas.css); it is placed by the handle only on wider screens.
+    if (width < 600) menuEl.style.transform = "";
+    else if (h && r) {
       const at = toScreen(view, { x: r.rect.x + r.rect.w, y: r.rect.y });
-      const w = menuEl.offsetWidth || 260;
-      const mh = menuEl.offsetHeight || 300;
-      const x = clampN(at.x - w + 22, 8, Math.max(8, width - w - 8));
-      const y = clampN(at.y + 26, 8, Math.max(8, height - mh - 8));
+      const left = toScreen(view, { x: r.rect.x, y: r.rect.y }).x;
+      const w = menuEl.offsetWidth || 380;
+      const mh = menuEl.offsetHeight || 480;
+      // Beside the section, so its ink stays in sight: to the right where there is room, else to the left, else under the handle.
+      const x = at.x + 30 + w <= width - 8 ? at.x + 30 : left - 30 - w >= 8 ? left - 30 - w : clampN(at.x - w + 22, 8, Math.max(8, width - w - 8));
+      const y = clampN(at.y - 8, 8, Math.max(8, height - mh - 8));
       menuEl.style.transform = "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px)";
     }
   }
@@ -912,7 +966,7 @@ function placeOverlay(): void {
 function openRegionMenu(id: string): void {
   closeRegionMenu(false);
   menuFor = id;
-  menuEl = el("div", { class: "region-menu", attrs: { id: "region-menu", role: "group" } });
+  menuEl = el("div", { class: "pop region-sheet", attrs: { id: "region-menu", role: "dialog" } });
   menuEl.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -924,7 +978,7 @@ function openRegionMenu(id: string): void {
   handles.get(id)?.setAttribute("aria-expanded", "true");
   fillRegionMenu(id);
   placeOverlay();
-  menuEl.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
+  (menuEl.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]') ?? menuEl.querySelector<HTMLButtonElement>("button:not([disabled])"))?.focus();
 }
 
 function closeRegionMenu(focusHandle: boolean): void {
@@ -937,68 +991,127 @@ function closeRegionMenu(focusHandle: boolean): void {
   if (focusHandle) h?.focus();
 }
 
-function menuButtonOf(text: string, act: string, onClick: () => void, attrs: Record<string, string> = {}): HTMLButtonElement {
-  const b = el("button", { text, attrs: { type: "button", "data-act": act, ...attrs } });
-  b.addEventListener("click", onClick);
-  return b;
-}
 
-/** Fills the open menu; called again when its region changes, keeping the focus on the same choice. */
+/** The kind picked in each section's convert sheet, until it is converted; LaTeX first, as the design has it. */
+const sheetWant = new Map<string, Want>();
+
+/**
+ * Fills the open convert sheet; called again when its region changes, keeping the focus on the
+ * same choice. One primary button converts to the picked kind; under it, what leaves the device.
+ */
 function fillRegionMenu(id: string): void {
   const r = regions.get(id);
   if (!r || !menuEl) return;
-  const focusedAct = (document.activeElement as HTMLElement | null)?.closest(".region-menu") ? (document.activeElement as HTMLElement).dataset.act : undefined;
+  const focusedAct = (document.activeElement as HTMLElement | null)?.closest(".region-sheet") ? (document.activeElement as HTMLElement).dataset.act : undefined;
   const name = nameOf(r);
-  menuEl.setAttribute("aria-label", name);
-  const parts: HTMLElement[] = [el("h3", { text: name }), el("p", { class: "state", text: stateWords(r) })];
-  if (support === "canvas" && r.strokeIds.length > 0) {
-    const convertRow = el("div", { class: "row", attrs: { role: "group", "aria-label": "Convert to" } });
+  const headId = "region-menu-h";
+  menuEl.setAttribute("aria-labelledby", headId);
+  const close = el("button", { class: "btn icon quiet", attrs: { type: "button", "data-act": "close", "aria-label": "Close" } }, [canvasIcon("close", true)]);
+  close.addEventListener("click", () => closeRegionMenu(true));
+  const n = r.strokeIds.length;
+  const canConvert = support === "canvas" && n > 0;
+  const title = canConvert ? "Turn " + name + " into" : name;
+  const head = el("div", { class: "sheet-head" }, [el("h2", { text: title, attrs: { id: headId } }), close]);
+  const parts: HTMLElement[] = [head];
+  const said = r.state === "ink" ? (canConvert ? "" : n === 0 ? "No ink in it yet." : "Converting waits until Lära on your Mac answers.") : stateWords(r) + ".";
+  if (said) parts.push(el("p", { class: "small muted sheet-state", text: said }));
+  if (canConvert) {
+    const want = sheetWant.get(r.id) ?? (r.result?.kind ?? "latex");
+    const pick = CONVERT_CHOICES.find((c) => c.want === want) ?? CONVERT_CHOICES[1]!;
+    const list = el("ul", { class: "choice", attrs: { role: "radiogroup", "aria-label": "Kind" } });
+    const radios: HTMLButtonElement[] = [];
     for (const c of CONVERT_CHOICES) {
-      const b = menuButtonOf(c.label, "convert-" + c.want, () => void convert(r.id, c.want), { "aria-label": c.want === "auto" ? "Convert: you choose" : "Convert to " + c.label.replace("Keep as image", "an image, kept as it is") });
-      if (r.state === "converting") b.disabled = true;
-      convertRow.append(b);
+      const on = c.want === pick.want;
+      const b = el("button", { attrs: { type: "button", role: "radio", "aria-checked": String(on), tabindex: on ? "0" : "-1", "data-want": c.want, "data-act": "want-" + c.want } }, [
+        el("span", { class: "radio" }),
+        el("span", { class: "t" }, [el("b", { text: c.label }), el("span", { text: c.note })]),
+      ]);
+      b.addEventListener("click", () => {
+        sheetWant.set(r.id, c.want);
+        fillRegionMenu(r.id);
+        menuEl?.querySelector<HTMLButtonElement>('[data-want="' + c.want + '"]')?.focus();
+      });
+      // A radio group is one Tab stop; the arrow keys move the choice.
+      b.addEventListener("keydown", (e) => {
+        const step = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
+        if (step === 0) return;
+        e.preventDefault();
+        const at = radios.indexOf(b);
+        radios[(at + step + radios.length) % radios.length]?.click();
+      });
+      radios.push(b);
+      list.append(el("li", {}, [b]));
     }
-    parts.push(el("p", { class: "state", text: "Convert to" }), convertRow);
+    const busy = r.state === "converting";
+    const noReader = pick.want !== "image" && reader !== null && !reader.ready;
+    const go = el("button", { class: "btn primary lg wide", text: busy ? "Converting…" : pick.action, attrs: { type: "button", "data-act": "convert", "aria-describedby": "region-menu-goes" } });
+    if (busy || noReader) go.setAttribute("aria-disabled", "true");
+    go.addEventListener("click", () => {
+      if (busy) return;
+      // The reason is already written under the button; a screen reader hears it again.
+      if (noReader) return announce(goesLine(pick.want, reader));
+      closeRegionMenu(false);
+      void convert(r.id, pick.want);
+    });
+    parts.push(list, go, el("p", { class: "goes", text: goesLine(pick.want, reader), attrs: { id: "region-menu-goes" } }));
   }
-  if (r.state === "converted") {
-    const show = el("div", { class: "row", attrs: { role: "group", "aria-label": "Show" } });
-    const choices = showChoices(r);
-    for (const m of choices.length > 1 ? choices : []) {
-      show.append(
-        menuButtonOf(showName(m, r.result?.kind), "show-" + m, () => {
-          showModes = { ...showModes, [r.id]: m };
-          localSet(SHOW_KEY, JSON.stringify(showModes));
-          renderOverlay();
-          announce(name + ": " + (m === "ink" ? "your ink." : m === "result" ? "the result in place of your ink." : m === "hand" ? "written in your hand." : "your ink and the result side by side."));
-        }, { "aria-pressed": String(showOf(r) === m) }),
-      );
-    }
-    if (choices.length > 1) parts.push(el("p", { class: "state", text: "Show" }), show);
-    if (support === "canvas" && canCheckSteps(r)) {
-      const busy = checking.has(r.id);
-      parts.push(menuButtonOf(busy ? "Checking…" : "Check my steps", "check-steps", () => void checkSteps(r.id), { "aria-disabled": String(busy), "aria-describedby": "steps-hint" }));
-    }
-  }
-  parts.push(
-    r.strokeIds.length === 0
-      ? menuButtonOf("Remove", "remove", () => void removeRegion(r.id), { "aria-label": "Remove " + name })
-      : menuButtonOf("Remove section", "remove", () => void removeRegion(r.id), { "aria-label": "Remove " + name + ", keeping its ink" }),
-    menuButtonOf("Close", "close", () => closeRegionMenu(true)),
-  );
+  const remove =
+    n === 0
+      ? el("button", { class: "btn quiet", text: "Remove", attrs: { type: "button", "data-act": "remove", "aria-label": "Remove " + name } })
+      : el("button", { class: "btn quiet", text: "Remove the section", attrs: { type: "button", "data-act": "remove", "aria-label": "Remove " + name + ", keeping its ink" } });
+  remove.addEventListener("click", () => void removeRegion(r.id));
+  parts.push(el("div", { class: "btns sheet-foot" }, [remove]));
   menuEl.replaceChildren(...parts);
-  if (focusedAct) menuEl.querySelector<HTMLButtonElement>('[data-act="' + focusedAct + '"]:not([disabled])')?.focus();
+  if (focusedAct) menuEl.querySelector<HTMLButtonElement>('[data-act="' + focusedAct + '"]')?.focus();
 }
 
 // ---- result cards ------------------------------------------------------------------------------
 
+/** Where a converted section's card goes: over or beside the ink as its show choice says; only its head, beside, while the ink shows alone. */
+function cardPlace(r: Region, mode: ShowMode): "over" | "beside" | null {
+  return resultPlace(r, mode) ?? (r.state === "converted" && r.result ? "beside" : null);
+}
+
+/** Cards whose closed "More" row the person opened, so a redraw keeps it open. */
+const moreOpen = new Set<string>();
+
+/**
+ * A converted section as one card: its name and kind with the Ink | Result | Both switch, the
+ * result, one line that sums it up with the one primary action, and a closed "More" row with the
+ * source and who checked. Showing only the ink, the card is just its head.
+ */
 function resultCard(r: Region): HTMLElement {
   const name = nameOf(r);
-  const card = el("div", { class: "result", attrs: { role: "group", "aria-label": name + ", result" } });
+  const mode = showOf(r);
+  const card = el("section", { class: "result canvas-card", attrs: { "aria-label": name + ", result", "data-region": r.id, "data-show": mode } });
   const res = r.result;
   if (!res) return card;
-  if (res.kind === "text" && showOf(r) === "hand") {
+  const kind = isTextBlock(r) ? "typed text" : res.kind === "image" ? "a picture" : KIND_NAMES[res.kind];
+  const head = el("div", { class: "result-head" }, [el("span", { class: "k", text: name + " · " + kind })]);
+  const choices = showChoices(r);
+  if (choices.length > 1) {
+    const seg = el("div", { class: "seg", attrs: { role: "group", "aria-label": "Show" } });
+    for (const m of choices) {
+      const b = el("button", { text: showName(m, res.kind), attrs: { type: "button", "aria-pressed": String(mode === m), "data-act": "show-" + m } });
+      b.addEventListener("click", () => {
+        showModes = { ...showModes, [r.id]: m };
+        localSet(SHOW_KEY, JSON.stringify(showModes));
+        renderOverlay();
+        cards.get(r.id)?.el.querySelector<HTMLButtonElement>('[data-act="show-' + m + '"]')?.focus();
+        announce(name + ": " + (m === "ink" ? "your ink." : m === "result" ? "the result in place of your ink." : m === "hand" ? "written in your hand." : "your ink and the result side by side."));
+      });
+      seg.append(b);
+    }
+    head.append(seg);
+  }
+  card.append(head);
+  if (mode === "ink") return card;
+
+  const body = el("div", { class: "result-body" });
+  const steps = res.kind === "latex" ? stepsOf(r) : null;
+  if (res.kind === "text" && mode === "hand") {
     card.classList.add("in-hand");
-    card.append(
+    body.append(
       handBox({
         id: r.id,
         name,
@@ -1012,47 +1125,78 @@ function resultCard(r: Region): HTMLElement {
         },
       }),
     );
-    return card;
-  }
-  switch (res.kind) {
-    case "text":
-      card.append(isTextBlock(r) ? textBlockContent(res.text ?? "", 16) : textWithDoubts(r, res.text ?? ""));
-      break;
-    case "latex": {
-      const steps = stepsOf(r);
-      const svg = steps ? null : res.latex !== undefined ? mathSvg({ latex: res.latex, em: 18 }) : null;
-      card.append(steps ? stepsList(steps, 18) : (svg ?? el("pre", { text: res.latex ?? "" })));
-      break;
+  } else {
+    switch (res.kind) {
+      case "text":
+        body.append(isTextBlock(r) ? textBlockContent(res.text ?? "", 16) : textWithDoubts(r, res.text ?? ""));
+        break;
+      case "latex": {
+        const svg = steps ? null : res.latex !== undefined ? mathSvg({ latex: res.latex, em: 18 }) : null;
+        body.append(steps ? stepsList(steps, 18) : (svg ?? el("pre", { text: res.latex ?? "" })));
+        break;
+      }
+      case "lean":
+        body.append(res.lean ? el("pre", { text: res.lean.statement }) : el("pre", { text: res.latex ?? "" }));
+        break;
+      case "graph":
+        body.append(res.graph ? graphSvg(res.graph) : el("p", { class: "meta", text: "The graph came back empty." }));
+        break;
+      case "image":
+        body.append(
+          r.image ? el("img", { attrs: { src: blobPath(r.image.blob), alt: name + ", your writing kept as a picture", width: String(r.image.width), height: String(r.image.height) } }) : el("p", { class: "meta", text: "Kept as a picture." }),
+        );
+        break;
     }
-    case "lean": {
-      if (res.lean) {
-        card.append(el("pre", { text: res.lean.statement }), el("p", { class: "check " + res.lean.checked, text: leanWords(res.lean) }));
-        if (res.lean.errors && res.lean.errors.length > 0) card.append(el("ul", {}, res.lean.errors.slice(0, 20).map((e) => el("li", { text: e }))));
-      } else if (res.latex !== undefined) card.append(el("pre", { text: res.latex }));
-      break;
+    const field = editableText(res);
+    const doubts = res.doubts ?? [];
+    const listed = res.kind === "text" ? doubtSegments(field ?? "", doubts).unplaced : doubts.map((_, i) => i);
+    if (listed.length > 0) {
+      const row = el("div", { class: "btns doubts", attrs: { role: "group", "aria-label": "Unsure parts" } });
+      for (const i of listed) row.append(doubtButton(r, i, "Unsure: " + doubts[i]!.text));
+      body.append(row);
     }
-    case "graph":
-      card.append(res.graph ? graphSvg(res.graph) : el("p", { class: "meta", text: "The graph came back empty." }));
-      break;
-    case "image":
-      card.append(
-        r.image ? el("img", { attrs: { src: blobPath(r.image.blob), alt: name + ", your writing kept as an image", width: String(r.image.width), height: String(r.image.height) } }) : el("p", { class: "meta", text: "Kept as an image." }),
-      );
-      break;
   }
-  if (res.note) card.append(el("p", { class: "meta", text: res.note }));
+  card.append(body);
+
+  // The foot: one line that sums it up, and the one primary action.
   const field = editableText(res);
-  const doubts = res.doubts ?? [];
-  const listed = res.kind === "text" ? doubtSegments(field ?? "", doubts).unplaced : doubts.map((_, i) => i);
-  if (listed.length > 0) {
-    const row = el("div", { class: "row", attrs: { role: "group", "aria-label": "Unsure parts" } });
-    for (const i of listed) row.append(doubtButton(r, i, "Unsure: " + doubts[i]!.text));
-    card.append(row);
+  const canEdit = field !== undefined && support === "canvas";
+  const edit = (): HTMLButtonElement => {
+    const b = el("button", { class: "btn", text: "Edit", attrs: { type: "button", "data-act": "edit", "aria-label": "Edit " + name + "'s result" } });
+    b.addEventListener("click", () => openEditor(r, card, field ?? "", null));
+    return b;
+  };
+  let primary: HTMLButtonElement | null = null;
+  const checks = support === "canvas" && canCheckSteps(r);
+  if (checks) {
+    const busy = checking.has(r.id);
+    primary = el("button", { class: "btn primary", text: busy ? "Checking…" : steps ? "Check again" : "Check my steps", attrs: { type: "button", "data-act": "check-steps", "aria-disabled": String(busy), "aria-describedby": "steps-hint" } });
+    primary.addEventListener("click", () => void checkSteps(r.id));
+  } else if (canEdit) {
+    primary = edit();
+    primary.classList.add("primary");
   }
-  if (field !== undefined && support === "canvas") {
-    const edit = el("button", { text: "Edit", attrs: { type: "button", "aria-label": "Edit " + name + "'s result" } });
-    edit.addEventListener("click", () => openEditor(r, card, field, null));
-    card.append(el("div", { class: "row" }, [edit]));
+  const sum = steps ? stepsSummary(steps.check) : res.kind === "lean" && res.lean ? leanWords(res.lean) : "";
+  if (primary || sum) card.append(el("div", { class: "result-foot" }, [el("span", { class: "k", text: sum }), ...(primary ? [primary] : [])]));
+
+  // More, closed: the source, a second action, and who checked.
+  const extra: HTMLElement[] = [];
+  const source = res.kind === "latex" ? res.latex : res.kind === "lean" ? res.lean?.statement : undefined;
+  if (source !== undefined && !(res.kind === "latex" && !steps && mathSvg({ latex: source, em: 18 }) === null)) extra.push(el("pre", { class: "source", text: source, attrs: { "aria-label": res.kind === "lean" ? "Lean source" : "LaTeX source" } }));
+  if (res.kind === "lean" && res.lean?.errors && res.lean.errors.length > 0) extra.push(el("ul", { class: "small errors" }, res.lean.errors.slice(0, 20).map((e) => el("li", { text: e }))));
+  if (checks && canEdit) extra.push(el("div", { class: "btns" }, [edit()]));
+  const who: string[] = [];
+  if (r.strokeIds.length > 0 && res.kind !== "image" && reader?.ready) who.push("Read by " + reader.name + ".");
+  if (steps) who.push("Steps checked by the math service on your Mac. It says only whether each line follows.");
+  if (res.kind === "image") who.push("Kept on your Mac as a picture; no model read it.");
+  if (who.length > 0) extra.push(el("p", { class: "small muted", text: who.join(" ") }));
+  if (res.note) extra.push(el("p", { class: "small muted", text: res.note }));
+  if (extra.length > 0) {
+    const what = [source !== undefined ? (res.kind === "lean" ? "Lean source" : "LaTeX source") : "", checks && canEdit ? "edit" : "", who.length > 0 || res.note ? "who read it" : ""].filter((s) => s !== "");
+    const more = el("details", { class: "more" }, [el("summary", {}, ["More ", el("span", { class: "muted small", text: what.join(", ") })]), el("div", { class: "body" }, extra)]);
+    more.open = moreOpen.has(r.id);
+    more.addEventListener("toggle", () => (more.open ? moreOpen.add(r.id) : moreOpen.delete(r.id)));
+    card.append(more);
   }
   return card;
 }
@@ -1180,7 +1324,7 @@ async function saveResult(id: string, result: RegionResult, reason: CorrectionRe
     regions.set(id, { ...before, result });
     renderOverlay();
     await d.queueCanvas({ method: "POST", path: resultPath(id), body: correctionBody(page, result, reason), key: "result:" + id + ":" + randomId() });
-    const away = d.sender.failure !== null ? " It goes to the server when it can be reached." : "";
+    const away = d.sender.failure !== null ? " It goes to your Mac when it answers again." : "";
     announce((reason === null ? "Saved." : "Saved, with your reason.") + away);
     return;
   }
@@ -1230,7 +1374,7 @@ function closeNewText(focusCanvas: boolean): void {
 }
 
 function openTextAt(at: { x: number; y: number }): void {
-  if (!canKeepSections()) return say("This server keeps strokes only, so text blocks wait for a newer server.");
+  if (!canKeepSections()) return say("Text blocks need a newer Lära on your Mac.");
   closeNewText(false);
   closeRegionMenu(false);
   const input = el("textarea", { attrs: { id: "new-text", rows: "3", maxlength: "20000", autocomplete: "off" } });
@@ -1343,7 +1487,7 @@ async function putRegion(r: Region): Promise<boolean> {
 async function makeRegion(shape: { rect: Region["rect"]; lasso?: Region["lasso"] }, strokeIds: readonly string[], words: boolean): Promise<Region | null> {
   // Out of reach is not "strokes only": the section is kept here and waits in the outbox.
   if (!canKeepSections()) {
-    say("This server keeps strokes only, so sections wait for a newer server.");
+    say("Sections need a newer Lära on your Mac.");
     return null;
   }
   const now = Date.now();
@@ -1353,10 +1497,14 @@ async function makeRegion(shape: { rect: Region["rect"]; lasso?: Region["lasso"]
   if (!(await putRegion(r))) {
     regions.delete(r.id);
     renderOverlay();
-    say("The section was not kept by the server. Try again.");
+    say("The section was not kept. Try again.");
     return null;
   }
-  if (words) announce(nameOf(r) + " made around " + strokeIds.length + (strokeIds.length === 1 ? " stroke" : " strokes") + ". Its handle is at its top right.");
+  if (words) {
+    // Marking a section opens its convert sheet at once.
+    announce(nameOf(r) + " made around " + strokeIds.length + (strokeIds.length === 1 ? " stroke" : " strokes") + ". Its handle is at its top right.");
+    if (regions.has(r.id)) openRegionMenu(r.id);
+  }
   return regions.get(r.id) ?? r;
 }
 
@@ -1514,7 +1662,8 @@ async function convertView(): Promise<void> {
   const strokes = board.strokes.inRect(visibleRect(view, size())).filter((s) => !hidden.has(s.meta.id));
   const box = strokesBox(strokes, 8);
   if (!box || strokes.length === 0) return say("There is no ink on screen to convert.");
-  applyChrome({ type: "escape" });
+  if (reader !== null && !reader.ready) return say(goesLine("auto", reader));
+  shell.close();
   const r = await makeRegion({ rect: box }, strokes.map((s) => s.meta.id), false);
   if (r) await convert(r.id, "auto");
 }
@@ -1530,7 +1679,7 @@ function paintPortalBar(): void {
 }
 
 async function portalTap(at: { x: number; y: number }): Promise<void> {
-  if (support !== "canvas") return say("This server keeps strokes only, so portals wait for a newer server.");
+  if (support !== "canvas") return say("Portals need a newer Lära on your Mac.");
   const end = portalEndAt(at, regions.values());
   if (pending === null) {
     pending = { page, from: end };
@@ -1547,7 +1696,7 @@ async function portalTap(at: { x: number; y: number }): Promise<void> {
   const p = makePortal({ id: randomId(), page: from.page, from: from.from, toPage: page, to: end, created: Date.now() });
   const answer = await sendJson("PUT", API_CANVAS_PORTAL, portalBody(from.page, p));
   const got = ok(answer) ? parsePortalReply(answer.body) : undefined;
-  if (!got) return say("The portal was not kept by the server. Try again.");
+  if (!got) return say("The portal was not kept. Try again.");
   if (got.page === page) portals.set(got.id, got);
   renderOverlay();
   announce(from.page === page ? "Portal made. Its arrow is where it starts." : "Portal made from page " + from.page + ".");
@@ -1569,7 +1718,7 @@ function renderPortalList(): void {
     ...here.map((p) => {
       const go = el("button", { text: "Go", attrs: { type: "button", "aria-label": "Go: " + portalWords(p) } });
       go.addEventListener("click", () => {
-        applyChrome({ type: "escape" });
+        shell.close();
         follow(p);
       });
       const remove = el("button", { text: "Remove", attrs: { type: "button", "aria-label": "Remove " + portalWords(p) } });
@@ -1578,13 +1727,16 @@ function renderPortalList(): void {
         if (!ok(answer)) return say("The portal was not removed. Try again.");
         portals.delete(p.id);
         renderOverlay();
-        menuButton.focus();
+        must<HTMLElement>("#page-more > summary").focus();
         announce("Portal removed.");
       });
-      return el("li", {}, [el("span", { text: portalWords(p) }), go, remove]);
+      go.className = "btn";
+      remove.className = "btn quiet";
+      return el("li", { class: "portal-row" }, [el("span", { class: "t", text: portalWords(p) }), go, remove]);
     }),
   );
-  if (here.length === 0) list.append(el("li", { class: "note", text: "None yet." }));
+  // No portals, no list: nothing is shown that leads nowhere.
+  list.closest("section")?.toggleAttribute("hidden", here.length === 0);
 }
 
 // ---- selection -------------------------------------------------------------------------------------
@@ -1889,7 +2041,7 @@ function finish(l: Live, stroke: Stroke, original: Stroke | undefined): void {
 }
 
 const core = createCaptureCore({
-  style: () => canvasStyle(tool, view.scale, snapOn),
+  style: () => canvasStyle(tool, view.scale, snapOn, { color: inkPick.stroke, widthFactor: widthPick.factor }),
   seed: Math.floor(performance.timeOrigin + performance.now()) >>> 0,
   // Fingers reach the core only when this page routes them there: to draw on a device with no
   // pen, or to shape a snapped line while the Pencil holds it.
@@ -1991,7 +2143,7 @@ function touchTap(e: PointerEvent, kind: "down" | "move" | "up" | "cancel"): voi
 }
 
 canvasEl.addEventListener("pointerdown", (e) => {
-  if (chrome.open && chrome.mode === "zen") applyChrome({ type: "escape" });
+  if (shell.isOpen) shell.close();
   closeRegionMenu(false);
   stopMotion();
   const at = local(e);
@@ -2173,29 +2325,25 @@ function undo(): void {
 function redo(): void {
   if (board.redo()) announce("Redone.");
 }
-undoButton.addEventListener("click", undo);
-redoButton.addEventListener("click", redo);
 
 const inField = (t: EventTarget | null): boolean => t instanceof HTMLElement && t.closest("input, textarea, select, [contenteditable]") !== null;
 const onCanvas = (t: EventTarget | null): boolean => t === canvasEl || t === document.body || t === null;
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    // The shell closes its panel on Escape first; that press is spent.
+    if (e.defaultPrevented) return;
     const t = e.target instanceof Node ? e.target : null;
     const target = escapeTarget({
-      chromeOpen: chrome.open,
-      focusInChrome: t !== null && (menuButton.contains(t) || panel.contains(t)),
+      chromeOpen: shell.isOpen,
+      focusInChrome: t !== null && (menuButton.contains(t) || shell.panel.contains(t)),
       regionMenuOpen: menuFor !== null,
       keyRect: keyRect !== null,
       portalPending: pending !== null,
       selection: selected.size > 0,
     });
     if (target === "region-menu") return closeRegionMenu(true);
-    if (target === "chrome") {
-      applyChrome({ type: "escape" });
-      menuButton.focus();
-      return;
-    }
+    if (target === "chrome") return shell.close();
     if (target === "key-rect") {
       keyRect = null;
       redraw();
@@ -2236,7 +2384,7 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (tool === "portal") return void portalTap(viewCentre(view, size()));
     if (tool === "text") return openTextAt(viewCentre(view, size()));
-    if (!canKeepSections()) return say("This server keeps strokes only, so sections wait for a newer server.");
+    if (!canKeepSections()) return say("Sections need a newer Lära on your Mac.");
     keyRect = keyRectStart(view, size());
     redraw();
     announce("Marking a section at the centre of the view. Arrow keys change its size, Enter makes it, Escape cancels.");
@@ -2270,6 +2418,9 @@ addEventListener("blur", () => (spaceHeld = false));
 
 // ---- tools ---------------------------------------------------------------------------------------------
 
+const TOOL_NAMES: Readonly<Record<CanvasTool, string>> = { pen: "Pen", pencil: "Pencil", eraser: "Eraser", select: "Select", section: "Section", portal: "Portal", text: "Text" };
+const TOOL_ICONS: Readonly<Record<CanvasTool, IconName>> = { pen: "pen", pencil: "pencil", eraser: "eraser", select: "lasso", section: "section", portal: "portal", text: "text" };
+
 function setTool(next: CanvasTool, words = true): void {
   if (next !== tool) previousTool = tool;
   tool = next;
@@ -2279,16 +2430,7 @@ function setTool(next: CanvasTool, words = true): void {
     keyRect = null;
     redraw();
   }
-  if (words) announce(toolButtons.find((b) => b.dataset.tool === tool)?.textContent + ".");
-}
-
-for (const b of toolButtons) {
-  b.addEventListener("click", () => {
-    const t = b.dataset.tool;
-    if (!isCanvasTool(t)) return;
-    if (b.getAttribute("aria-disabled") === "true") return say("This server keeps strokes only, so sections, portals and text blocks wait for a newer server.");
-    setTool(t);
-  });
+  if (words) announce(TOOL_NAMES[tool] + ".");
 }
 
 globalThis.addEventListener(PENCIL_EVENT, (event) => {
@@ -2297,95 +2439,233 @@ globalThis.addEventListener(PENCIL_EVENT, (event) => {
   if (detail.preferred === "switch-eraser") setTool(tool === "eraser" ? previousTool : "eraser");
   else if (detail.preferred === "switch-previous") setTool(previousTool);
 });
+// ---- the menu: what the shell's panel holds for the notebook, and the tool pill -------------------------
+//
+// Zen is the default: the page is the paper and the ≡ button. The panel holds the tools ("Write
+// with"), this notebook's pages and the "tools on the page" switch, and two closed rows: this page
+// (convert all, portals, clear) and pen and paper (the rarer settings). The pill on the page,
+// when switched on, holds the tools used while writing.
 
-// ---- chrome: the menu button and the panel ---------------------------------------------------------
+type SetPart = { readonly row: HTMLElement; readonly titleId: string; readonly noteId: string | null };
 
-let chrome: ChromeState = { ...INITIAL_CHROME, mode: settings.chrome.mode, corner: ytaCorner(settings.chrome.corner) };
-
-function insets(): Insets {
-  const cs = getComputedStyle(document.documentElement);
-  const n = (name: string): number => parseFloat(cs.getPropertyValue(name)) || 0;
-  return { top: n("--sat"), right: n("--sar"), bottom: n("--sab"), left: n("--sal") };
+let setCount = 0;
+/** A settings row: title (and a note) on the left, the control on the right; returns the ids the control is named by. */
+function setRow(title: string, note: string | null, control: (titleId: string, noteId: string | null) => HTMLElement, labelFor = false): SetPart {
+  const n = ++setCount;
+  const titleId = "set-" + n;
+  const noteId = note === null ? null : "set-" + n + "-note";
+  const head = labelFor ? el("label", { attrs: { id: titleId } }, [el("b", { text: title })]) : el("b", { text: title, attrs: { id: titleId } });
+  const t = el("span", { class: "t" }, [head, ...(note !== null && noteId !== null ? [el("span", { text: note, attrs: { id: noteId } })] : [])]);
+  const c = control(titleId, noteId);
+  const target = c.matches("select") ? c : c.querySelector("select");
+  if (labelFor && head instanceof HTMLLabelElement && target?.id) head.htmlFor = target.id;
+  return { row: el("div", { class: "set" }, [t, c]), titleId, noteId };
 }
 
-function applyChrome(e: ChromeEvent | null): void {
-  const before = chrome;
-  if (e) chrome = chromeStep(chrome, e);
-  // One open menu at a time: the panel opening closes a section's menu.
-  if (!before.open && chrome.open) closeRegionMenu(false);
-  if (before.mode !== chrome.mode || before.corner !== chrome.corner) void saveSettings({ chrome: { mode: chrome.mode, corner: cornerCode(chrome.corner) } });
-  document.body.classList.toggle("standard", chrome.mode === "standard");
-  document.body.classList.toggle("zen", chrome.mode === "zen");
-  const vp = { width: innerWidth, height: innerHeight };
-  const pos = buttonPosition(chrome, vp, insets());
-  menuButton.style.left = pos.x + "px";
-  menuButton.style.top = pos.y + "px";
-  menuButton.classList.toggle("dragging", chrome.drag?.moved === true);
-  menuButton.setAttribute("aria-expanded", String(chrome.open));
-  panel.hidden = !(chrome.mode === "standard" || chrome.open);
-  more.hidden = !chrome.open;
-  if (chrome.mode === "zen" && chrome.open) {
-    // The panel opens beside the button, toward the middle of the screen.
-    const right = chrome.corner.endsWith("right");
-    const bottom = chrome.corner.startsWith("bottom");
-    panel.style.left = right ? "" : pos.x + "px";
-    panel.style.right = right ? vp.width - pos.x - BUTTON_SIZE + "px" : "";
-    panel.style.top = bottom ? "" : pos.y + BUTTON_SIZE + 8 + "px";
-    panel.style.bottom = bottom ? vp.height - pos.y + 8 + "px" : "";
-  } else {
-    panel.style.left = panel.style.right = panel.style.top = panel.style.bottom = "";
-  }
-  must<HTMLButtonElement>("#mode").setAttribute("aria-checked", String(chrome.mode === "standard"));
-  must<HTMLSelectElement>("#corner").value = cornerCode(chrome.corner);
+function switchButton(id: string, titleId: string, noteId: string | null): HTMLButtonElement {
+  return el("button", { class: "switch", attrs: { type: "button", id, role: "switch", "aria-checked": "false", "aria-labelledby": titleId, ...(noteId ? { "aria-describedby": noteId } : {}) } });
 }
 
-/** When a pointer was last released on the menu button; its click is then already handled. */
-let releasedAt = -Infinity;
-menuButton.addEventListener("pointerdown", (e) => {
-  try {
-    menuButton.setPointerCapture(e.pointerId);
-  } catch {
-    // The pointer may be gone already; its release still ends the press.
-  }
-  applyChrome({ type: "press", x: e.clientX, y: e.clientY });
+function selectOf(id: string, options: readonly (readonly [string, string])[]): HTMLElement {
+  const s = el("select", { class: "select", attrs: { id } });
+  for (const [value, text] of options) s.append(el("option", { text, attrs: { value } }));
+  return el("span", { class: "select-wrap" }, [s]);
+}
+
+function toolButton(t: CanvasTool, inPill: boolean): HTMLButtonElement {
+  const b = inPill
+    ? el("button", { class: "tool", attrs: { type: "button", "data-tool": t, "aria-pressed": String(tool === t), "aria-label": TOOL_NAMES[t] } }, [canvasIcon(TOOL_ICONS[t])])
+    : t === "text" || t === "portal"
+      ? el("button", { class: "btn", attrs: { type: "button", "data-tool": t, "aria-pressed": String(tool === t) } }, [canvasIcon(TOOL_ICONS[t], true), TOOL_NAMES[t]])
+      : el("button", { class: "tool", attrs: { type: "button", "data-tool": t, "aria-pressed": String(tool === t) } }, [canvasIcon(TOOL_ICONS[t]), TOOL_NAMES[t]]);
+  b.addEventListener("click", () => {
+    if (b.getAttribute("aria-disabled") === "true") return say(t === "portal" && support === "unreachable" ? "Portals wait until Lära on your Mac answers." : "Sections, portals and text blocks need a newer Lära on your Mac.");
+    setTool(t);
+    // A tool picked in the menu goes back to the page at once.
+    if (!inPill) shell.close();
+  });
+  return b;
+}
+
+function undoRedo(kind: "undo" | "redo", inPill: boolean): HTMLButtonElement {
+  const name = kind === "undo" ? "Undo" : "Redo";
+  const keys = kind === "undo" ? "Meta+Z Control+Z" : "Meta+Shift+Z Control+Shift+Z";
+  const b = inPill
+    ? el("button", { class: "tool", attrs: { type: "button", "aria-label": name, "aria-keyshortcuts": keys } }, [canvasIcon(kind)])
+    : el("button", { class: "btn", attrs: { type: "button", id: kind, "aria-keyshortcuts": keys } }, [canvasIcon(kind, true), name]);
+  b.disabled = true;
+  b.addEventListener("click", kind === "undo" ? undo : redo);
+  (kind === "undo" ? undoButtons : redoButtons).push(b);
+  return b;
+}
+
+// "Write with": the tools, the colour and width, then undo, redo, text and portal.
+const toolGrid = el("div", { class: "tools", attrs: { role: "group", "aria-label": "Tool" } }, (["pen", "pencil", "eraser", "select", "section"] as const).map((t) => toolButton(t, false)));
+const swatches = el("div", { class: "swatches", attrs: { role: "group", "aria-label": "Ink colour and line width" } });
+for (const c of INK_CHOICES) {
+  const b = el("button", { class: "sw", attrs: { type: "button", "data-ink": c.id, "aria-pressed": "false", "aria-label": c.label } }, [el("i")]);
+  b.addEventListener("click", () => pickInk(c.id));
+  swatches.append(b);
+}
+for (const w of WIDTH_CHOICES) {
+  const b = el("button", { class: "sw w", attrs: { type: "button", "data-width": w.id, "aria-pressed": "false", "aria-label": w.label } }, [el("i")]);
+  b.addEventListener("click", () => {
+    widthPick = w;
+    localSet(WIDTH_KEY, w.id === "medium" ? null : w.id);
+    if (tool !== "pen" && tool !== "pencil") setTool("pen", false);
+    paintPicks();
+    announce(w.label + ".");
+  });
+  swatches.append(b);
+}
+const editRow = el("div", { class: "btns write-btns" }, [undoRedo("undo", false), undoRedo("redo", false), toolButton("text", false), toolButton("portal", false)]);
+
+function pickInk(id: string): void {
+  inkPick = inkChoice(id);
+  localSet(INK_KEY, inkPick.id === "ink" ? null : inkPick.id);
+  // A colour is for writing: the eraser or a marking tool gives way to the pen.
+  if (tool !== "pen" && tool !== "pencil") setTool("pen", false);
+  paintPicks();
+  announce(inkPick.label + " ink.");
+}
+
+// "This notebook": the pages, the tools-on-the-page switch, and two closed rows.
+const pageList = el("ul", { class: "rows page-list", attrs: { id: "page-list", "aria-label": "Pages" } });
+const pagesNote = el("span", { class: "muted small" });
+const newPage = el("button", { class: "btn", attrs: { type: "button", id: "page-new" } }, [canvasIcon("plus", true), "New page"]);
+const renameButton = el("button", { class: "btn quiet", text: "Rename this page", attrs: { type: "button", id: "page-rename" } });
+const renameInput = el("input", { attrs: { id: "rename-input", type: "text", maxlength: "200", autocomplete: "off", "aria-label": "Page name" } });
+const renameForm = el("form", { class: "field rename", attrs: { id: "rename-form" } }, [
+  renameInput,
+  el("button", { class: "btn primary", text: "Save", attrs: { type: "submit" } }),
+  el("button", { class: "btn quiet", text: "Cancel", attrs: { type: "button", id: "rename-cancel" } }),
+]);
+renameForm.hidden = true;
+const pagesMore = el("details", { class: "more", attrs: { id: "pages" } }, [
+  el("summary", {}, [canvasIcon("pages"), el("span", { class: "t" }, [el("b", { text: "Pages" }), pagesNote])]),
+  el("div", { class: "body" }, [pageList, el("div", { class: "btns" }, [newPage, renameButton]), renameForm]),
+]);
+
+const toolsSwitch = setRow("Tools on the page", "Off is zen: only this button", (t, n) => switchButton("tools-switch", t, n));
+
+const canvasNote = el("p", { class: "small muted", attrs: { id: "canvas-note" } });
+canvasNote.hidden = true;
+const convertViewButton = el("button", { class: "btn", text: "Convert everything in view", attrs: { type: "button", id: "convert-view" } });
+const clearButton = el("button", { class: "btn quiet", text: "Clear this page", attrs: { type: "button", id: "clear-page", "aria-expanded": "false", "aria-controls": "clear-ask" } });
+const clearQuestionLine = el("p", { attrs: { id: "clear-question" } });
+const clearAsk = el("div", { class: "note bad clear-ask", attrs: { id: "clear-ask", role: "group", "aria-labelledby": "clear-question" } }, [
+  el("div", {}, [
+    clearQuestionLine,
+    el("div", { class: "btns" }, [
+      el("button", { class: "btn danger", text: "Clear", attrs: { type: "button", id: "clear-yes" } }),
+      el("button", { class: "btn", text: "Keep the ink", attrs: { type: "button", id: "clear-keep" } }),
+    ]),
+  ]),
+]);
+clearAsk.hidden = true;
+const portalSection = el("section", { class: "portals", attrs: { "aria-labelledby": "portals-heading" } }, [
+  el("h3", { class: "sect-h", text: "Portals from this page", attrs: { id: "portals-heading" } }),
+  el("ul", { class: "rows", attrs: { id: "portal-list", "aria-labelledby": "portals-heading" } }),
+]);
+portalSection.hidden = true;
+const pageMore = el("details", { class: "more", attrs: { id: "page-more" } }, [
+  el("summary", {}, ["This page ", el("span", { class: "muted small", text: "convert all, portals, clear" })]),
+  el("div", { class: "body" }, [canvasNote, el("div", { class: "btns" }, [convertViewButton, clearButton]), clearAsk, portalSection]),
+]);
+
+const paperSeg = (titleId: string): HTMLElement =>
+  el(
+    "div",
+    { class: "seg", attrs: { role: "group", "aria-labelledby": titleId } },
+    (["plain", "dots", "lines", "grid"] as const).map((p) => {
+      const b = el("button", { text: p.charAt(0).toUpperCase() + p.slice(1), attrs: { type: "button", "data-paper": p, "aria-pressed": "false" } });
+      b.addEventListener("click", () => {
+        paperKind = parsePaper(p);
+        localSet(PAPER_KEY, paperKind === "plain" ? null : paperKind);
+        paintMoreSettings();
+        redraw();
+      });
+      return b;
+    }),
+  );
+const measuresList = el("dl", { class: "dl", attrs: { id: "measures-list" } });
+const measuresBox = el("section", { attrs: { id: "measures", "aria-label": "Measures" } }, [measuresList]);
+measuresBox.hidden = true;
+const settingsMore = el("details", { class: "more", attrs: { id: "settings" } }, [
+  el("summary", {}, ["Pen and paper ", el("span", { class: "muted small", text: "paper, fingers, what is kept" })]),
+  el("div", { class: "body sets" }, [
+    setRow("Paper", null, (t) => paperSeg(t)).row,
+    setRow("Finger draws", "Off: fingers move the page", (t, n) => switchButton("finger-draws", t, n)).row,
+    setRow("One finger moves the page while writing", "Off: a resting hand cannot push it; two fingers still move it", (t, n) => switchButton("one-finger-pan", t, n)).row,
+    setRow("The pen counts as in use for", null, () => selectOf("pen-in-use", [["4", "4 seconds"], ["8", "8 seconds"], ["15", "15 seconds"], ["30", "30 seconds"]]), true).row,
+    setRow("Hold to clean up", "Hold the pen still at the end of a line or shape; writing is never changed", (t, n) => switchButton("snap-shapes", t, n)).row,
+    setRow("How much ink is kept", null, () => selectOf("ink-level", [["least", "Less"], ["default", "Default"], ["full", "Everything the pen gives"]]), true).row,
+    setRow("Ink after converting", null, () => selectOf("ink-keep", [["keep", "Keep it"], ["drop-after-convert", "Drop it once converted"], ["never-store", "Never store it"]]), true).row,
+    setRow("Show measures", "How the pen and the saving are doing; sent nowhere", (t, n) => switchButton("measures-switch", t, n)).row,
+    measuresBox,
+  ]),
+]);
+
+shell.tools(
+  [
+    toolGrid,
+    swatches,
+    editRow,
+    el("h2", { text: "This notebook" }),
+    el("ul", { class: "rows nb-rows" }, [el("li", {}, [pagesMore]), el("li", {}, [toolsSwitch.row]), el("li", {}, [pageMore]), el("li", {}, [settingsMore])]),
+  ],
+  "Write with",
+);
+
+// The pill on the page: the tools used while writing, the ink colour, undo and redo.
+const pill = must<HTMLElement>("#toolpill");
+const pillInk = el("button", { class: "tool", attrs: { type: "button", "data-ink-cycle": "" } }, [el("span", { class: "ink-dot" })]);
+pillInk.addEventListener("click", () => {
+  const at = INK_CHOICES.findIndex((c) => c.id === inkPick.id);
+  pickInk(INK_CHOICES[(at + 1) % INK_CHOICES.length]!.id);
 });
-menuButton.addEventListener("pointermove", (e) => {
-  if (chrome.drag) applyChrome({ type: "drag", x: e.clientX, y: e.clientY });
+pill.append(
+  ...(["pen", "pencil", "eraser", "select"] as const).map((t) => toolButton(t, true)),
+  el("span", { class: "sep", attrs: { "aria-hidden": "true" } }),
+  pillInk,
+  el("span", { class: "sep", attrs: { "aria-hidden": "true" } }),
+  undoRedo("undo", true),
+  undoRedo("redo", true),
+);
+toolButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tool]")];
+
+/** Marks the picked colour and width everywhere they show. */
+function paintPicks(): void {
+  for (const b of document.querySelectorAll<HTMLElement>("[data-ink]")) if (b.tagName === "BUTTON") b.setAttribute("aria-pressed", String(b.dataset.ink === inkPick.id));
+  for (const b of document.querySelectorAll<HTMLElement>("[data-width]")) b.setAttribute("aria-pressed", String(b.dataset.width === widthPick.id));
+  const next = INK_CHOICES[(INK_CHOICES.findIndex((c) => c.id === inkPick.id) + 1) % INK_CHOICES.length]!;
+  pillInk.setAttribute("aria-label", "Ink colour: " + inkPick.label + ". Press for " + next.label.toLowerCase());
+  pillInk.firstElementChild?.setAttribute("data-ink", inkPick.id);
+}
+
+/** Zen (only the button) or the tools on the page too; kept by the server with the other settings. */
+let pageTools = settings.chrome.mode === "standard";
+function applyMode(): void {
+  pill.hidden = !pageTools;
+  must<HTMLElement>("#app").classList.toggle("pill-on", pageTools);
+  toolsSwitch.row.querySelector("button")?.setAttribute("aria-checked", String(pageTools));
+}
+must<HTMLButtonElement>("#tools-switch").addEventListener("click", () => {
+  pageTools = !pageTools;
+  applyMode();
+  void saveSettings({ chrome: { mode: pageTools ? "standard" : "zen", corner: settings.chrome.corner } });
+  announce(pageTools ? "The tools are on the page." : "Zen: only the menu button is on the page.");
 });
-menuButton.addEventListener("pointerup", (e) => {
-  if (!chrome.drag) return;
-  releasedAt = performance.now();
-  const moved = chrome.drag.moved;
-  if (moved) {
-    // The button glides the last bit into its corner; at any other time it is simply there.
-    menuButton.classList.add("settling");
-    setTimeout(() => menuButton.classList.remove("settling"), 300);
-  }
-  applyChrome({ type: "release", x: e.clientX, y: e.clientY, viewport: { width: innerWidth, height: innerHeight } });
-  if (moved) announce("Menu button moved to the " + chrome.corner.replace("-", " ") + " corner.");
-});
-menuButton.addEventListener("pointercancel", () => applyChrome({ type: "cancel" }));
-menuButton.addEventListener("click", (e) => {
-  // A pointer tap was handled on release; Enter or Space (detail 0) always acts.
-  if (!menuClickActivates(e.detail, performance.now() - releasedAt)) return;
-  releasedAt = -Infinity;
-  applyChrome({ type: "activate" });
-});
-must<HTMLButtonElement>("#mode").addEventListener("click", () => {
-  applyChrome({ type: "mode", mode: chrome.mode === "zen" ? "standard" : "zen" });
-  announce(chrome.mode === "zen" ? "Whole-screen canvas; the menu button opens the tools." : "Toolbar kept on screen.");
-  menuButton.focus();
-});
-must<HTMLSelectElement>("#corner").addEventListener("change", (e) => {
-  const v = (e.target as HTMLSelectElement).value;
-  if (v !== "tl" && v !== "tr" && v !== "bl" && v !== "br") return;
-  chrome = { ...chrome, corner: ytaCorner(v) };
-  void saveSettings({ chrome: { mode: chrome.mode, corner: v } });
-  applyChrome(null);
-});
+
+// The shell keeps the button's corner on this device; the server keeps it too, for the next device.
+const SIDE_CORNERS: Readonly<Record<string, "tl" | "bl" | "br">> = { left: "tl", "bottom-left": "bl", "bottom-right": "br" };
+new MutationObserver(() => {
+  const corner = SIDE_CORNERS[menuButton.dataset.side ?? ""] ?? "tr";
+  if (corner !== settings.chrome.corner) void saveSettings({ chrome: { mode: settings.chrome.mode, corner } });
+}).observe(menuButton, { attributes: true, attributeFilter: ["data-side"] });
+
 addEventListener("resize", () => {
   measureCanvas();
-  applyChrome(null);
   overlayDirty = true;
   paperDirty = true;
   requestFrame();
@@ -2414,7 +2694,7 @@ async function saveSettings(patch: SettingsPatch): Promise<void> {
   if (!settingsOnServer) return;
   const answer = await sendJson("PUT", API_SETTINGS, settingsBody(patch));
   if (ok(answer)) settings = parseSettings(answer.body);
-  else say("The setting holds on this device; the server did not keep it.");
+  else say("The setting holds on this device; your Mac did not keep it.");
 }
 
 levelSelect.addEventListener("change", () => {
@@ -2433,10 +2713,6 @@ snapButton.addEventListener("click", () => {
 });
 
 const fingerButton = must<HTMLButtonElement>("#finger-draws");
-const paperSelect = must<HTMLSelectElement>("#paper");
-const clearButton = must<HTMLButtonElement>("#clear-page");
-const clearAsk = must<HTMLElement>("#clear-ask");
-
 const oneFingerButton = must<HTMLButtonElement>("#one-finger-pan");
 const penInUseSelect = must<HTMLSelectElement>("#pen-in-use");
 
@@ -2444,7 +2720,7 @@ function paintMoreSettings(): void {
   fingerButton.setAttribute("aria-checked", String(fingerDraws(fingerSetting, penSeen)));
   oneFingerButton.setAttribute("aria-checked", String(oneFingerPans));
   penInUseSelect.value = String(penInUseS);
-  paperSelect.value = paperKind;
+  for (const b of document.querySelectorAll<HTMLElement>("[data-paper]")) b.setAttribute("aria-pressed", String(b.dataset.paper === paperKind));
 }
 
 fingerButton.addEventListener("click", () => {
@@ -2463,15 +2739,10 @@ penInUseSelect.addEventListener("change", () => {
   penInUseS = parsePenInUse(penInUseSelect.value);
   localSet(PEN_IN_USE_KEY, penInUseS === 8 ? null : String(penInUseS));
 });
-paperSelect.addEventListener("change", () => {
-  paperKind = parsePaper(paperSelect.value);
-  localSet(PAPER_KEY, paperKind === "plain" ? null : paperKind);
-  redraw();
-});
 clearButton.addEventListener("click", () => {
   const n = board.strokes.size;
   if (n === 0) return announce("This page has no ink to clear.");
-  must<HTMLElement>("#clear-question").textContent = clearQuestion(n);
+  clearQuestionLine.textContent = clearQuestion(n);
   clearAsk.hidden = false;
   clearButton.setAttribute("aria-expanded", "true");
   must<HTMLButtonElement>("#clear-keep").focus();
@@ -2491,17 +2762,14 @@ must<HTMLButtonElement>("#clear-yes").addEventListener("click", () => {
   announce("Page cleared: " + ids.length + (ids.length === 1 ? " stroke" : " strokes") + ". Undo brings them back.");
 });
 
-
 // ---- measures: numbers for the person on the page, sent nowhere ---------------------------------
 
 const measuresButton = must<HTMLButtonElement>("#measures-switch");
-const measuresBox = must<HTMLElement>("#measures");
-const measuresList = must<HTMLElement>("#measures-list");
 let measuresOn = localGet(MEASURES_KEY) === "on";
 let measuresTimer: ReturnType<typeof setInterval> | null = null;
 let measuresFrame = 0;
 
-/** While the panel shows, every frame is timed, so long frames can be counted. */
+/** While the measures show, every frame is timed, so long frames can be counted. */
 function timeFrames(now: number): void {
   measures.frame(now);
   measuresFrame = measuresOn ? requestAnimationFrame(timeFrames) : 0;
@@ -2522,7 +2790,7 @@ function paintMeasures(): void {
     ["Could not keep", String(keeper.failed)],
     ["Lost lifts, ink kept", String(c.orphaned + c.stale)],
     ["Shape checks at a rest", String(c.shapeChecks)],
-    ["Held by the server", String(device?.counts.acked ?? 0)],
+    ["Held on your Mac", String(device?.counts.acked ?? 0)],
     ["Waiting to send", String(device?.depth ?? 0)],
     ["Pen to screen, middle", ms(l.p50)],
     ["Pen to screen, slowest 1 in 100", ms(l.p99)],
@@ -2557,20 +2825,20 @@ measuresButton.addEventListener("click", () => {
   applyMeasures();
 });
 
-// ---- pages and search ---------------------------------------------------------------------------------
+// ---- pages ----------------------------------------------------------------------------------------------
 
 let pages: PageInfo[] = [{ id: page, title: "", created: 0, updated: 0, strokes: 0 }];
-const pageList = must<HTMLUListElement>("#page-list");
 const current = (): PageInfo => pages.find((p) => p.id === page) ?? { id: page, title: "", created: 0, updated: 0, strokes: 0 };
 
 function paintPages(): void {
   pageList.replaceChildren(
     ...pages.map((p) => {
-      const a = el("a", { text: pageLabel(p), attrs: { href: "?page=" + encodeURIComponent(p.id) } });
+      const a = el("a", { class: "row", attrs: { href: "?page=" + encodeURIComponent(p.id) } }, [el("span", { class: "t" }, [el("b", { text: pageLabel(p) })])]);
       if (p.id === page) a.setAttribute("aria-current", "page");
       return el("li", {}, [a]);
     }),
   );
+  pagesNote.textContent = pageLabel(current()) + " · " + pages.length + (pages.length === 1 ? " page" : " pages");
   document.title = "Lära: " + pageLabel(current());
 }
 
@@ -2583,19 +2851,15 @@ async function loadPages(): Promise<void> {
   paintPages();
 }
 
-const newPage = must<HTMLButtonElement>("#page-new");
 newPage.addEventListener("click", async () => {
   newPage.disabled = true;
   const answer = await postJson(API_PAGES, "{}");
   const made = ok(answer) ? parsePageReply(answer.body) : undefined;
   newPage.disabled = false;
   if (made) return location.assign("?page=" + encodeURIComponent(made.id));
-  say(answer.status === 404 ? "This server cannot make new pages yet." : "The new page was not made. Try again.");
+  say(answer.status === 404 ? "Lära on your Mac cannot make new pages yet." : "The new page was not made. Try again.");
 });
 
-const renameButton = must<HTMLButtonElement>("#page-rename");
-const renameForm = must<HTMLFormElement>("#rename-form");
-const renameInput = must<HTMLInputElement>("#rename-input");
 renameButton.addEventListener("click", () => {
   renameForm.hidden = false;
   renameButton.hidden = true;
@@ -2624,55 +2888,24 @@ renameForm.addEventListener("submit", async (e) => {
     pages = pages.map((p) => (p.id === renamed.id ? renamed : p));
     paintPages();
     announce("Renamed to " + pageLabel(renamed) + ".");
-  } else say(answer.status === 404 ? "This server cannot rename pages yet." : "The page was not renamed. Try again.");
+  } else say(answer.status === 404 ? "Lära on your Mac cannot rename pages yet." : "The page was not renamed. Try again.");
   endRename();
 });
 
-const searchInput = must<HTMLInputElement>("#search-input");
-const searchMode = must<HTMLSelectElement>("#search-mode");
-const searchNote = must<HTMLElement>("#search-note");
-const searchHits = must<HTMLUListElement>("#search-hits");
-
-must<HTMLFormElement>("#search-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const q = searchInput.value.trim();
-  if (q === "") return;
-  const mode = searchMode.hidden ? "words" : searchMode.value === "meaning" || searchMode.value === "both" ? searchMode.value : "words";
-  searchNote.textContent = "Searching…";
-  const answer = await getJson(searchPath(q, mode));
-  if (!ok(answer)) {
-    searchNote.textContent = answer.status === 404 ? "This server cannot search yet." : "The search did not answer. Try again.";
-    return;
-  }
-  const found = parseSearch(answer.body);
-  // Meaning is offered only when the server has an embedder for it.
-  searchMode.hidden = found.meaning !== "on";
-  must<HTMLElement>("#search-mode-label").hidden = found.meaning !== "on";
-  searchHits.replaceChildren(
-    ...found.hits.map((h) => {
-      const where = h.page === page ? (h.region && regions.get(h.region) ? nameOf(regions.get(h.region)!) : "This page") : "Page " + (pages.find((p) => p.id === h.page) ? pageLabel(pages.find((p) => p.id === h.page)!) : h.page);
-      const b = el("button", { attrs: { type: "button" } }, [el("span", { text: where }), el("span", { class: "snippet", text: h.snippet })]);
-      b.addEventListener("click", () => {
-        const r = h.page === page && h.region ? regions.get(h.region) : undefined;
-        if (r) {
-          applyChrome({ type: "escape" });
-          jumpTo(regionView(r), "Went to " + nameOf(r) + ".");
-          handles.get(r.id)?.focus();
-          return;
-        }
-        if (h.page !== page) {
-          const c = toCanvas(view, { x: size().width / 2, y: size().height / 2 });
-          sessionSet(BACK_KEY, JSON.stringify({ page, x: c.x, y: c.y, zoom: view.scale }));
-        }
-        location.assign("?page=" + encodeURIComponent(h.page) + (h.region ? "&region=" + encodeURIComponent(h.region) : "") + (h.page !== page ? "&back=" + encodeURIComponent(page) : ""));
-      });
-      return el("li", {}, [b]);
-    }),
-  );
-  searchNote.textContent = found.hits.length === 0 ? "Nothing found." : found.hits.length + (found.hits.length === 1 ? " place found." : " places found.");
+convertViewButton.addEventListener("click", () => {
+  if (convertViewButton.getAttribute("aria-disabled") === "true") return say("Converting waits until Lära on your Mac answers.");
+  void convertView();
 });
 
-must<HTMLButtonElement>("#convert-view").addEventListener("click", () => void convertView());
+/** The reader, as GET /api/config tells it: named under the convert button, so a person knows where a picture goes. */
+async function loadReader(): Promise<void> {
+  const answer = await getJson(API_CONFIG);
+  if (!ok(answer)) return;
+  const r = parseOpenness(answer.body).reader;
+  reader = r === null ? null : r.ready ? { ready: true, name: readerName(r) } : { ready: false, why: r.why };
+  if (menuFor !== null) fillRegionMenu(menuFor);
+  renderOverlay();
+}
 
 // ---- the device keeps the ink; the server hears in the background -------------------------------
 
@@ -2770,11 +3003,17 @@ function leavePage(): void {
   keeper.leave();
 }
 
+let syncSaid = "";
+/** The dot on the ≡ button and its words in the panel: saved, saving, or kept on this device while the server is away. */
 function showSync(): void {
   const d = device;
-  const text = d ? syncMark({ depth: d.depth + keeper.unhanded, failure: d.sender.failure, lasting: (deviceStore?.lasting ?? false) && !d.storeFailed, device: deviceWord, memoryOnly: inkMemoryOnly, notKept: keeper.failed }) : "";
-  const line = must<HTMLElement>("#sync-status");
-  if (line.textContent !== text) line.textContent = text;
+  if (!d) return;
+  const depth = d.depth + keeper.unhanded;
+  const text = syncMark({ depth, failure: d.sender.failure, lasting: (deviceStore?.lasting ?? false) && !d.storeFailed, device: deviceWord, memoryOnly: inkMemoryOnly, notKept: keeper.failed });
+  if (text === syncSaid) return;
+  syncSaid = text;
+  const state = text === "all saved" ? "saved" : inkMemoryOnly || keeper.failed > 0 || d.sender.failure !== null ? "offline" : "saving";
+  shell.sync(state, text.charAt(0).toUpperCase() + text.slice(1));
 }
 
 const refusedBox = must<HTMLElement>("#refused");
@@ -2797,7 +3036,9 @@ function showRefused(): void {
   const list = refusedList();
   const text = refusedNotice(list);
   const any = text !== "";
-  refusedBox.classList.toggle("visually-hidden", !any);
+  refusedBox.classList.toggle("sr", !any);
+  refusedBox.classList.toggle("note", any);
+  refusedBox.classList.toggle("bad", any);
   refusedActions.hidden = !any;
   if (refusedText.textContent !== text) refusedText.textContent = text;
   if (!any) {
@@ -2885,11 +3126,11 @@ async function openDevice(): Promise<void> {
       conflict: (_page, ids) => {
         if (conflictSaid) return;
         conflictSaid = true;
-        say(ids.length + (ids.length === 1 ? " stroke differs" : " strokes differ") + " from the server's copy. Yours stay on " + deviceWord + ".");
+        say(ids.length + (ids.length === 1 ? " stroke differs" : " strokes differ") + " from the copy on your Mac. Yours stay on " + deviceWord + ".");
       },
       notStored: (_page, ids) => {
         // The server keeps no ink: from now on it lives only on this screen. Said once.
-        if (!inkMemoryOnly) announce("This server does not store ink. Your strokes stay on this screen until you leave the page.");
+        if (!inkMemoryOnly) announce("Lära on your Mac is set to keep no ink. Your strokes stay on this screen until you leave the page.");
         inkMemoryOnly = true;
         void device?.forget(ids);
         showSync();
@@ -2969,22 +3210,21 @@ function initialView(state: { view?: { x: number; y: number; zoom: number } } | 
 async function start(): Promise<void> {
   // The device's ink paints first, with no network; the server is asked only after.
   await openDevice();
-  const [settingsAnswer, canvasAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(canvasPath(page)), pullInk(), loadPages()]);
+  const [settingsAnswer, canvasAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(canvasPath(page)), pullInk(), loadPages(), loadReader()]);
   if (ok(settingsAnswer)) {
     settingsOnServer = true;
     settings = parseSettings(settingsAnswer.body);
     localSet(SETTINGS_KEY, JSON.stringify(settings));
-    chrome = { ...chrome, mode: settings.chrome.mode, corner: ytaCorner(settings.chrome.corner) };
-    applyChrome(null);
+    pageTools = settings.chrome.mode === "standard";
+    applyMode();
   }
   paintSettings();
   support = supportFor(canvasAnswer.status);
   const state = support === "canvas" ? parseCanvas(canvasAnswer.body, page) : undefined;
   for (const r of state?.regions ?? []) regions.set(r.id, r);
   for (const p of state?.portals ?? []) portals.set(p.id, p);
-  const note = must<HTMLElement>("#canvas-note");
-  note.hidden = support === "canvas";
-  note.textContent = support === "strokes-only" ? "This server keeps strokes only: sections, portals and converting wait for a newer server." : support === "unreachable" ? "The server cannot be reached: sections made now wait on this device; portals and converting wait for the server." : "";
+  canvasNote.hidden = support === "canvas";
+  canvasNote.textContent = support === "strokes-only" ? "Sections, portals and converting need a newer Lära on your Mac." : support === "unreachable" ? "Lära on your Mac is not answering: sections made now wait on this device; portals and converting wait until it answers." : "";
   for (const b of toolButtons) if (b.dataset.tool === "section" || b.dataset.tool === "text") b.setAttribute("aria-disabled", String(!canKeepSections()));
   for (const b of toolButtons) if (b.dataset.tool === "portal") b.setAttribute("aria-disabled", String(support !== "canvas"));
   must<HTMLButtonElement>("#convert-view").setAttribute("aria-disabled", String(support !== "canvas"));
@@ -2994,12 +3234,16 @@ async function start(): Promise<void> {
 }
 
 canvasEl.dataset.view = "0.00,0.00,1.0000";
+must<HTMLButtonElement>("#select-done").append(canvasIcon("close", true));
 measureCanvas();
 applyMeasures();
-applyHouse();
-dark.addEventListener("change", applyHouse);
+readColours();
+// Light or dark, by the system or by Settings: the canvas reads the stylesheet's colours again.
+dark.addEventListener("change", () => requestAnimationFrame(readColours));
+new MutationObserver(readColours).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 paintSettings();
-applyChrome(null);
+paintPicks();
+applyMode();
 paintBack();
 paintPortalBar();
 updateLabel();

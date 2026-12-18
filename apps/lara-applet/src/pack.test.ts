@@ -56,3 +56,17 @@ test("a link in the bundle folder fails verify, and in a site folder fails pack"
   await writeFile(join(root, "x.txt"), "x");
   await expect(pack({ siteDir: join(root, "out"), name: "lara", out: join(root, "o2") })).rejects.toThrow(/not plain files/);
 });
+
+test("an unchecked network call fails the pack unless it is listed as reviewed", async () => {
+  const root = await temp();
+  const risky = async (): Promise<Map<string, Uint8Array>> =>
+    new Map([
+      ["index.html", enc('<script type="module" src="assets/page.js"></script>')],
+      ["assets/page.js", enc('fetch("/api/x");\nwindow["fetch"](u);\nfetch(url)')],
+    ]);
+  await expect(pack({ build: risky, name: "lara", out: join(root, "a") })).rejects.toThrow(/assets\/page\.js:2 a network call the scan cannot judge[\s\S]*assets\/page\.js:3/);
+  await expect(pack({ build: risky, name: "lara", out: join(root, "b"), reviewed: ["assets/page.js:2"] })).rejects.toThrow(/assets\/page\.js:3/);
+  await expect(pack({ build: risky, name: "lara", out: join(root, "c"), reviewed: ["assets/page.js:2", "assets/page.js:3", "assets/page.js:9"] })).rejects.toThrow(/reviewed assets\/page\.js:9 names no unchecked/);
+  const ok = await pack({ build: risky, name: "lara", out: join(root, "d"), reviewed: ["assets/page.js:2", "assets/page.js:3"] });
+  expect(ok.unchecked.length).toBe(2);
+});

@@ -1,15 +1,16 @@
 /**
- * The "My hand" page: it opens with no error; three writings of one letter, as synthesised pen
- * events in the trainer's writing box, give a fitted ideal and twelve variations; the per-letter
- * variation slider redraws them; every control is reached by keyboard with a name; and the hand is
- * saved to the server.
+ * The "My hand" page: it opens on its calm start with no error; in the Train step five writings of
+ * one letter, as synthesised pen events in the writing box (the box to write in, of five), give a
+ * fitted shape, and the Variations step shows six fresh writings; the per-letter variation slider
+ * redraws them; every control is reached by keyboard with a name; and the hand is saved to the server.
+ * (hand-pages.ts presses every control of the page at iPad and phone sizes.)
  */
 import type { Page } from "playwright";
 import { assert, eventually, noErrors, type Suite } from "./harness.ts";
 import { checkKeyboard } from "./keyboard.ts";
 import { type PenPoint, penLine, playStroke } from "./strokes.ts";
 
-const PAD = ".hs-pad";
+const PAD = ".box.now .hs-pad";
 let nextPointer = 500;
 
 /** Runs in the page: the writing box's x-line and baseline, from the guide lines it draws. */
@@ -27,9 +28,9 @@ function padGuides(selector: string): { xLine: number; baseline: number; width: 
  * One small "o"-like loop with a short stem, sitting between the x-line and the baseline; `k`
  * moves it a little, so three writings are alike but not the same.
  */
-export function letterStrokes(guides: { xLine: number; baseline: number }, k: number): PenPoint[][] {
+export function letterStrokes(guides: { xLine: number; baseline: number; width?: number }, k: number): PenPoint[][] {
   const h = guides.baseline - guides.xLine;
-  const cx = 120 + k * 6;
+  const cx = (guides.width ?? 240) / 2 - h / 6 + k * 2;
   const cy = guides.xLine + h / 2;
   const loop: PenPoint[] = [];
   for (let i = 0; i <= 24; i++) {
@@ -40,41 +41,51 @@ export function letterStrokes(guides: { xLine: number; baseline: number }, k: nu
   return [loop, stem];
 }
 
-async function writeOnce(page: Page, k: number): Promise<void> {
+export async function writeOnce(page: Page, k: number): Promise<void> {
   const guides = await page.evaluate(padGuides, PAD);
   for (const points of letterStrokes(guides, k)) {
     await page.evaluate(playStroke, { selector: PAD, points, pointerType: "pen" as const, pointerId: nextPointer++ });
   }
-  await page.getByRole("button", { name: "Add sample", exact: true }).click();
+  await page.getByRole("button", { name: /^Keep box \d+$/ }).click();
   // A writing far from the others is held as a slip; these three are meant alike, so keep it.
   const keep = page.getByRole("button", { name: "Keep anyway" });
   if (await keep.isVisible()) await keep.click();
 }
 
-const variations = (page: Page) => page.locator(".hs-variations svg");
+const variations = (page: Page) => page.locator(".hand-vary-row svg");
+
+/** Writes the current letter until its five boxes are full. */
+export async function writeAll(page: Page): Promise<void> {
+  for (let k = 0; k < 8 && (await page.getByRole("button", { name: /^Keep box \d+$/ }).isVisible()); k++) await writeOnce(page, k % 3);
+}
 
 export async function handSteps(suite: Suite, page: Page, base: string, watch: { take(): string[] }): Promise<void> {
-  await suite.step("hand: /hand.html opens with no error", async () => {
+  await suite.step("hand: /hand.html opens on its start with no error", async () => {
     await page.goto(base + "/hand.html");
-    await page.locator(PAD).waitFor();
+    await page.locator("#start-train").waitFor();
     await page.waitForLoadState("networkidle");
+    assert(await page.locator("#steps").isHidden(), "the steps show before one is asked for");
     noErrors(watch, "opening /hand.html");
   });
 
-  await suite.step("hand: three writings of one letter give a fitted ideal and twelve variations", async () => {
-    const char = await page.locator(".hs-trainer select").first().inputValue();
-    for (let k = 0; k < 3; k++) await writeOnce(page, k);
-    await page.locator('.hs-compare svg[aria-label^="Fitted ideal of"]').waitFor();
-    await eventually("twelve variations", async () => (await variations(page).count()) === 12);
-    const name = await page.locator(".hs-variations").getAttribute("aria-label");
-    assert(name !== null && name !== "" && !name.startsWith("No writings"), "the variations have no name: " + String(name));
-    assert(char !== "", "no current letter");
-    noErrors(watch, "writing three samples");
+  await suite.step("hand: five writings of one letter fill its boxes, give a fitted shape and six variations", async () => {
+    await page.click("#start-train");
+    await page.locator(PAD).waitFor();
+    const heading = (await page.textContent("#step-h")) ?? "";
+    assert(/^Write the letter [a-z], five times$/.test(heading), "the first letter asked for is not a small letter: " + heading);
+    await writeAll(page);
+    assert((await page.locator(".hand-boxes .box.filled").count()) === 5, "five boxes are not filled");
+    await page.locator('.hs-compare svg[aria-label^="Fitted ideal of"]').waitFor({ state: "attached" });
+    await page.click('[data-step-link="variations"]');
+    await eventually("six variations", async () => (await variations(page).count()) === 6);
+    const name = await page.locator(".hand-vary-row").getAttribute("aria-label");
+    assert(name !== null && /fresh writings of/.test(name), "the variations have no name: " + String(name));
+    noErrors(watch, "writing five samples");
   });
 
   await suite.step("hand: the per-letter variation slider redraws the variations", async () => {
-    const before = await page.locator(".hs-variations").innerHTML();
-    const slider = page.getByLabel("How much this letter varies (times the hand)");
+    const before = await page.locator(".hand-vary-row").innerHTML();
+    const slider = page.getByLabel(/^How much .+ varies$/);
     assert(!(await slider.isDisabled()), "the variation slider is off after a fit");
     const now = Number(await slider.inputValue());
     const next = now >= 2 ? 0.5 : now + 1;
@@ -83,8 +94,8 @@ export async function handSteps(suite: Suite, page: Page, base: string, watch: {
       input.value = String(v);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     }, next);
-    await eventually("the variations redrawn", async () => (await page.locator(".hs-variations").innerHTML()) !== before);
-    assert((await variations(page).count()) === 12, "the redraw lost variations");
+    await eventually("the variations redrawn", async () => (await page.locator(".hand-vary-row").innerHTML()) !== before);
+    assert((await variations(page).count()) === 6, "the redraw lost variations");
     noErrors(watch, "moving the variation slider");
   });
 
@@ -94,7 +105,7 @@ export async function handSteps(suite: Suite, page: Page, base: string, watch: {
       const body = (await res.json()) as { hand?: unknown; progress?: unknown };
       return res.ok() && body.hand !== null && body.hand !== undefined && body.progress !== null;
     }, 10_000);
-    await page.locator("#save-state").filter({ hasText: "Saved." }).waitFor();
+    await eventually("the sync dot says saved", async () => /All saved/.test((await page.getAttribute(".menu-btn", "aria-label")) ?? ""));
     noErrors(watch, "saving the hand");
   });
 

@@ -1,0 +1,472 @@
+/**
+ * The course page's pure parts: its addresses (one page, the level in the hash), reading the
+ * server's answers (CONTRACT.md, "Course and tutor"), the words for mastery and progress, and the
+ * map model every level of the course can be drawn as. No DOM here; course-page.ts and
+ * content-views.ts draw from these.
+ */
+import type { AnswerReply, ConceptBody, ConceptView, CourseView, GameBody, GameView, GraphView, HintReply, MasteryView, NextThing, ProblemBody, ProblemView, TrackView } from "lara-delat";
+
+export const COURSE_PAGE = "/course.html";
+export const TUTOR_PAGE = "/tutor.html";
+export const API_COURSE = "/api/course";
+export const API_COURSE_GRAPH = "/api/course/graph";
+export const API_COURSE_ANSWER = "/api/course/answer";
+export const API_COURSE_HINT = "/api/course/hint";
+export const API_TUTOR = "/api/tutor";
+
+// ---- addresses -----------------------------------------------------------------------------------
+
+export type Route =
+  | { readonly kind: "today"; readonly map?: true }
+  | { readonly kind: "track"; readonly id: string; readonly unit?: number }
+  | { readonly kind: "concept" | "problem" | "game"; readonly id: string };
+
+const LEVELS = ["track", "concept", "problem", "game"] as const;
+
+/**
+ * The level a hash names: "#/concept/c%2Flimit" is the concept "c/limit"; "#/track/t/3" is the
+ * fourth unit of track "t"; "#/map" is today drawn as a map; anything else is today.
+ */
+export function parseRoute(hash: string): Route {
+  const parts = hash.replace(/^#\/?/, "").split("/");
+  if (parts.length === 1 && parts[0] === "map") return { kind: "today", map: true };
+  if (parts.length === 3 && parts[0] === "track" && /^(0|[1-9]\d{0,3})$/.test(parts[2] ?? "")) {
+    const base = parseRoute("#/track/" + parts[1]);
+    return base.kind === "track" ? { ...base, unit: Number(parts[2]) } : base;
+  }
+  const [kind, raw] = parts;
+  if (parts.length !== 2 || raw === undefined || raw === "" || !(LEVELS as readonly string[]).includes(kind ?? "")) return { kind: "today" };
+  try {
+    return { kind: kind as (typeof LEVELS)[number], id: decodeURIComponent(raw) };
+  } catch {
+    return { kind: "today" };
+  }
+}
+
+/** The hash of a level, the id encoded so a slash in it stays one part. */
+export function routeHash(r: Route): string {
+  if (r.kind === "today") return r.map ? "#/map" : "#/";
+  const unit = r.kind === "track" && r.unit !== undefined ? "/" + r.unit : "";
+  return "#/" + r.kind + "/" + encodeURIComponent(r.id) + unit;
+}
+
+export const courseHref = (r: Route): string => COURSE_PAGE + routeHash(r);
+
+/** The one GET a level reads; today also reads the graph, for its map. */
+export function routePath(r: Route): string {
+  return r.kind === "today" ? API_COURSE : API_COURSE + "/" + r.kind + "/" + encodeURIComponent(r.id);
+}
+
+/** The tutor, asked about a concept or a problem. */
+export const tutorHref = (about?: { readonly concept?: string; readonly problem?: string }): string =>
+  TUTOR_PAGE + (about?.concept ? "#concept=" + encodeURIComponent(about.concept) : about?.problem ? "#problem=" + encodeURIComponent(about.problem) : "");
+
+// ---- the views of one content --------------------------------------------------------------------
+
+export const VIEW_KEY = "lara-course-view";
+export type ViewId = "read" | "map";
+export const parseView = (v: string | null | undefined): ViewId => (v === "map" ? "map" : "read");
+
+export type Depth = "line" | "short" | "deep";
+export const DEPTHS: readonly { readonly id: Depth; readonly label: string }[] = [
+  { id: "line", label: "One line" },
+  { id: "short", label: "Short" },
+  { id: "deep", label: "Deep" },
+];
+
+// ---- reading answers -----------------------------------------------------------------------------
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const head = (v: unknown): v is Record<string, unknown> & { v: 1; ready: boolean; reason: string | null } =>
+  isObj(v) && v.v === 1 && typeof v.ready === "boolean" && (v.reason === null || typeof v.reason === "string");
+
+export function asCourse(v: unknown): CourseView | null {
+  if (!head(v) || !Array.isArray(v.books) || !Array.isArray(v.tracks) || !isObj(v.today) || !Array.isArray(v.games)) return null;
+  const today = v.today as Record<string, unknown>;
+  if (!Array.isArray(today.reviews) || (today.next !== null && !isObj(today.next))) return null;
+  return v as unknown as CourseView;
+}
+export function asGraph(v: unknown): GraphView | null {
+  return head(v) && Array.isArray(v.nodes) && Array.isArray(v.edges) ? (v as unknown as GraphView) : null;
+}
+export function asTrack(v: unknown): TrackView | null {
+  return head(v) && (v.track === null || (isObj(v.track) && Array.isArray(v.track.units))) ? (v as unknown as TrackView) : null;
+}
+export function asConcept(v: unknown): ConceptView | null {
+  return head(v) && (v.concept === null || (isObj(v.concept) && typeof v.concept.gist === "string" && Array.isArray(v.concept.deep))) ? (v as unknown as ConceptView) : null;
+}
+export function asProblem(v: unknown): ProblemView | null {
+  return head(v) && (v.problem === null || (isObj(v.problem) && Array.isArray(v.problem.statement) && isObj(v.problem.answer))) ? (v as unknown as ProblemView) : null;
+}
+export function asGame(v: unknown): GameView | null {
+  return head(v) && (v.game === null || (isObj(v.game) && typeof v.game.form === "string")) ? (v as unknown as GameView) : null;
+}
+export function asAnswer(v: unknown): AnswerReply | null {
+  return isObj(v) && (v.verdict === "right" || v.verdict === "wrong" || v.verdict === "cannot-check") && isObj(v.mastery) ? (v as unknown as AnswerReply) : null;
+}
+export function asHint(v: unknown): HintReply | null {
+  return isObj(v) && typeof v.n === "number" && Array.isArray(v.hint) && typeof v.hintCount === "number" ? (v as unknown as HintReply) : null;
+}
+
+/** What a failed read says, in one plain line a learner can act on. */
+export function failureWords(status: number | null, what: string): string {
+  if (status === null) return "Lära on your Mac cannot be reached, so the " + what + " cannot be shown. Try again in a moment.";
+  if (status === 404) return "There is no such " + what + " in your course.";
+  return "The " + what + " could not be shown just now. Try again in a moment.";
+}
+
+/** What a failed write says: nothing technical, and whether it was kept. */
+export function sendFailure(status: number | null): string {
+  if (status === null) return "Lära on your Mac cannot be reached; nothing was saved.";
+  if (status === 409) return "The course is still being built; try again soon.";
+  return "That did not go through; nothing was saved. Try again in a moment.";
+}
+
+// ---- words ---------------------------------------------------------------------------------------
+
+const DAY = 86_400_000;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const shortDate = (ms: number): string => {
+  const d = new Date(ms);
+  return d.getDate() + " " + MONTHS[d.getMonth()];
+};
+
+/** The dot a concept gets: learned, due for review, or plain. */
+export function stateClass(m: MasteryView, now: number): "learned" | "due" | "" {
+  if (m.due !== null && m.due <= now) return "due";
+  return m.state === "mastered" ? "learned" : "";
+}
+
+/** One short line on how well a concept is known. */
+export function masteryWords(m: MasteryView, now: number): string {
+  const when = m.due === null ? "" : m.due <= now ? "review due" : m.due - now < DAY ? "review tomorrow" : "review " + shortDate(m.due);
+  // A concept not met yet says nothing: "new" on every row would repeat and lead nowhere.
+  if (m.state === "new" && when === "") return "";
+  const state = m.state === "mastered" ? "learned" : m.state === "learning" ? "learning" : "new";
+  return when === "" ? state : state + " · " + when;
+}
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** A day as a learner says it: today, tomorrow, a weekday within the week, else a date. */
+export function dayWords(at: number, now: number): string {
+  const start = (ms: number): number => {
+    const d = new Date(ms);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  };
+  const days = Math.round((start(at) - start(now)) / DAY);
+  if (days <= 0) return "today";
+  if (days === 1) return "tomorrow";
+  if (days < 7) return WEEKDAYS[new Date(at).getDay()]!;
+  return shortDate(at);
+}
+
+/** How well a concept is known, in a learner's words; no numbers (those are in recallNumbers). */
+export function knowWords(m: MasteryView, now: number): string {
+  if (m.due === null) return "Not reviewed yet";
+  if (m.due <= now) return "Review due now";
+  const first = m.state === "mastered" ? "You know this well" : "Still learning";
+  return first + ". Review due " + dayWords(m.due, now);
+}
+
+/** The numbers behind knowWords, for a closed "More" row only. */
+export function recallNumbers(m: MasteryView): string {
+  return "Recall strength " + m.strength.toFixed(2) + "; 0.80 or more counts as known.";
+}
+
+/** A place in a book as the plan names it, made calm: "CHAPTER 2. Logic / 2.1 Statements" reads "Chapter 2. Logic · 2.1 Statements". */
+export function bookPlace(section: string | null): string {
+  if (section === null) return "";
+  return section.split(" / ").map((p) => p.trim().replace(/^CHAPTER\b/, "Chapter")).filter((p) => p !== "").join(" · ");
+}
+
+/** The quiet line for the tracks of the plan that have nothing in them yet; null when none wait. */
+export function waitingWords(n: number): string | null {
+  if (n <= 0) return null;
+  return n === 1 ? "One more track comes when its book is read." : n + " more tracks come when their books are read.";
+}
+
+/** Course text split into plain words and LaTeX between $…$, $$…$$, \(…\) or \[…\]; text without them is one plain part. */
+export function splitMath(text: string): { readonly math: boolean; readonly text: string }[] {
+  const out: { math: boolean; text: string }[] = [];
+  const re = /\$\$([^$]+)\$\$|\$([^$\n]+)\$|\\\(([\s\S]+?)\\\)|\\\[([\s\S]+?)\\\]/g;
+  let at = 0;
+  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+    const latex = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").trim();
+    // "$5 and $6" is money, not math: a part must hold more than a number.
+    if (m[2] !== undefined && (/^\s|\s$/.test(m[2]) || /^[\d.,\s]+$/.test(m[2]))) continue;
+    if (m.index > at) out.push({ math: false, text: text.slice(at, m.index) });
+    if (latex !== "") out.push({ math: true, text: latex });
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) out.push({ math: false, text: text.slice(at) });
+  return out;
+}
+
+export const percent = (x: number): number => Math.max(0, Math.min(100, Math.round(x * 100)));
+
+/** Today's one sentence: what there is to do, without repeating the list below it; null when the next thing says it all. */
+export function todayLede(course: CourseView): string | null {
+  const n = course.today.reviews.length;
+  const next = course.today.next;
+  const reviews = n === 0 ? "" : n === 1 ? "one review" : n + " reviews";
+  if (next === null) return n === 0 ? "Nothing is waiting. Pick a track to go on." : "Start with " + reviews + ".";
+  if (n === 0 || (next.kind === "review" && n === 1)) return null;
+  const first = next.kind === "review" ? "One review first" : next.kind === "problem" ? "One problem next" : "One idea next";
+  const rest = next.kind === "review" ? n - 1 : n;
+  return rest <= 0 ? first + "." : first + ", then " + (rest === 1 ? "one review" : rest + " reviews") + ".";
+}
+
+/** A reason from the server as one sentence. */
+export const sentence = (s: string): string => (/[.!?]$/.test(s.trim()) ? s.trim() : s.trim() + ".");
+
+/** The summary without the gist it may begin with, so Short adds to One line and never repeats it. */
+export function summaryAfterGist(gist: string, summary: string): string {
+  const g = gist.trim();
+  const s = summary.trim();
+  return g !== "" && s.startsWith(g) ? s.slice(g.length).trim() : s;
+}
+
+/** The label of the next thing's one button. */
+export function nextAction(next: NextThing): string {
+  return next.kind === "review" ? "Review it" : next.kind === "problem" ? "Try the problem" : "Start";
+}
+
+export function nextRoute(next: NextThing): Route {
+  return next.kind === "problem" ? { kind: "problem", id: next.id } : { kind: "concept", id: next.id };
+}
+
+/** A track's line under its name: how far, in numbers. */
+export function trackWords(t: { readonly group: string; readonly concepts: number; readonly mastered: number; readonly progress: number }): string {
+  if (t.group === "fun") return percent(t.progress) + "% of the problems done";
+  if (t.concepts === 0) return "No ideas yet";
+  return t.mastered + " of " + t.concepts + " learned";
+}
+
+export const GAME_WORDS: Readonly<Record<GameBody["form"], string>> = {
+  "what-does-this-need": "What does it need?",
+  "match-statement-to-name": "Match each statement to its name",
+  "spot-the-wrong-step": "Spot the wrong step",
+  "daily-puzzle": "Puzzle of the day",
+  "olympiad-of-the-week": "Problem of the week",
+};
+
+export function verdictWords(reply: AnswerReply): string {
+  const why = reply.why ? " " + reply.why : "";
+  if (reply.verdict === "right") return "Right." + why;
+  if (reply.verdict === "wrong") return "Not yet." + why;
+  return "This answer cannot be checked here." + why;
+}
+
+export function hintsLeft(count: number, shown: number): string {
+  const left = count - shown;
+  return left <= 0 ? "no more" : left === 1 ? "1 left" : left + " left";
+}
+
+/** The problem whose button the concept offers: the first not done, else none. */
+export function practiseTarget(c: ConceptBody): { id: string; title: string } | null {
+  return c.problems.find((p) => !p.done) ?? null;
+}
+
+/** The answer kinds the page can send for checking. */
+export function answerInput(p: ProblemBody): "number" | "choice" | "expression" | "none" {
+  const k = p.answer.kind;
+  if (k === "choice" && (p.answer.options?.length ?? 0) > 0) return "choice";
+  if (k === "number") return "number";
+  if (k === "expression") return "expression";
+  return "none";
+}
+
+// ---- the map model: every level as a few nodes and lines -----------------------------------------
+
+export interface MapNode {
+  readonly id: string;
+  readonly title: string;
+  /** The one line its card shows. */
+  readonly gist: string;
+  readonly state: "learned" | "due" | "now" | "";
+  /** Where its card's "More" goes; null for the node the level is about (More opens it to read). */
+  readonly route: Route | null;
+}
+
+/** One band of the map, top to bottom: a heading and its nodes in order. */
+export interface MapBand {
+  readonly label: string;
+  readonly ids: readonly string[];
+}
+
+export interface MapModel {
+  readonly nodes: readonly MapNode[];
+  /** Lines: from is learned, or comes, before to. */
+  readonly edges: readonly (readonly [from: string, to: string])[];
+  readonly bands: readonly MapBand[];
+  /** The node whose card shows first. */
+  readonly focus: string | null;
+}
+
+type TrackBody = NonNullable<TrackView["track"]>;
+type UnitBody = TrackBody["units"][number];
+
+const unitGist = (u: UnitBody): string =>
+  [u.concepts.length === 1 ? "1 idea" : u.concepts.length + " ideas", u.problems.length === 0 ? "" : u.problems.length === 1 ? "1 problem" : u.problems.length + " problems"].filter((x) => x).join(" · ");
+
+function unitState(u: UnitBody, now: number, isNow: boolean): MapNode["state"] {
+  if (u.concepts.some((c) => stateClass(c.mastery, now) === "due")) return "due";
+  if (u.concepts.length > 0 && u.concepts.every((c) => c.mastery.state === "mastered")) return "learned";
+  return isNow ? "now" : "";
+}
+
+/** The unit a learner is at: the first with a concept not yet known. */
+function currentUnit(t: TrackBody): number {
+  const i = t.units.findIndex((u) => u.concepts.some((c) => c.mastery.state !== "mastered"));
+  return i < 0 ? 0 : i;
+}
+
+/** A track as a map, started high: its units as a few big nodes in order, tap one to go in. */
+export function mapOfUnits(t: TrackBody, now: number, label = ""): MapModel {
+  const at = currentUnit(t);
+  const nodes = t.units.map((u, i): MapNode => ({
+    id: u.id, title: u.title, gist: unitGist(u), state: unitState(u, now, i === at), route: { kind: "track", id: t.id, unit: i },
+  }));
+  return {
+    nodes,
+    edges: nodes.slice(1).map((n, i) => [nodes[i]!.id, n.id] as const),
+    bands: [{ label, ids: nodes.map((n) => n.id) }],
+    focus: nodes[at]?.id ?? null,
+  };
+}
+
+/** One unit as a map: the unit before above, its ideas in order, the unit after below. */
+export function mapOfUnit(t: TrackBody, index: number, now: number): MapModel {
+  const u = t.units[index];
+  if (u === undefined) return mapOfUnits(t, now);
+  const side = (i: number): MapNode | null => {
+    const o = t.units[i];
+    return o === undefined ? null : { id: o.id, title: o.title, gist: unitGist(o), state: unitState(o, now, false), route: { kind: "track", id: t.id, unit: i } };
+  };
+  const before = side(index - 1);
+  const after = side(index + 1);
+  let focus: string | null = null;
+  const ideas = u.concepts.map((c): MapNode => {
+    const s = stateClass(c.mastery, now);
+    const isNow = focus === null && c.mastery.state !== "mastered";
+    if (isNow) focus = c.id;
+    return { id: c.id, title: c.title, gist: c.gist, state: isNow && s === "" ? "now" : s, route: { kind: "concept", id: c.id } };
+  });
+  const edges: [string, string][] = ideas.slice(1).map((n, i) => [ideas[i]!.id, n.id]);
+  if (before && ideas[0]) edges.unshift([before.id, ideas[0].id]);
+  if (after && ideas.length > 0) edges.push([ideas[ideas.length - 1]!.id, after.id]);
+  const bands: MapBand[] = [];
+  if (before) bands.push({ label: "Before", ids: [before.id] });
+  bands.push({ label: "Unit " + (index + 1) + " of " + t.units.length + ": " + u.title, ids: ideas.map((n) => n.id) });
+  if (after) bands.push({ label: "After", ids: [after.id] });
+  return { nodes: [...(before ? [before] : []), ...ideas, ...(after ? [after] : [])], edges, bands, focus: focus ?? ideas[0]?.id ?? null };
+}
+
+const GROUP_LABEL: Readonly<Record<string, string>> = { relearn: "Relearn", new: "New", fun: "For fun" };
+
+/**
+ * The whole course as a map, started high: its tracks as a few big nodes, banded by group; with
+ * one track only, that track's units (a map of one node would lead nowhere). Never every concept.
+ */
+export function mapOfCourse(course: CourseView, only: TrackBody | null, now: number): MapModel {
+  if (course.tracks.length === 1 && only !== null && only.id === course.tracks[0]!.id) return mapOfUnits(only, now);
+  const nodes = course.tracks.map((t): MapNode => ({
+    id: t.id, title: t.name, gist: trackWords(t), state: t.progress >= 1 ? "learned" : course.today.next?.track === t.id ? "now" : "", route: { kind: "track", id: t.id },
+  }));
+  const bands = (["relearn", "new", "fun"] as const)
+    .map((g) => ({ label: GROUP_LABEL[g]!, ids: course.tracks.filter((t) => t.group === g).map((t) => t.id) }))
+    .filter((b) => b.ids.length > 0);
+  return { nodes, edges: [], bands, focus: nodes.find((n) => n.state === "now")?.id ?? nodes[0]?.id ?? null };
+}
+
+/** One concept as a map: what it needs above, it in the middle, what it opens below. */
+export function mapOfConcept(c: ConceptBody, now: number): MapModel {
+  const side = (list: readonly { id: string; title: string }[], words: string): MapNode[] =>
+    list.filter((n) => n.id !== c.id).map((n) => ({ id: n.id, title: n.title, gist: words, state: "", route: { kind: "concept", id: n.id } }));
+  const needs = side(c.needs, "Needed before " + c.title + ".");
+  const opens = side(c.opens, "Opens after " + c.title + ".").filter((o) => !needs.some((n) => n.id === o.id));
+  const here: MapNode = { id: c.id, title: c.title, gist: c.gist, state: stateClass(c.mastery, now) || "now", route: null };
+  const bands: MapBand[] = [];
+  if (needs.length > 0) bands.push({ label: "Needs first", ids: needs.map((n) => n.id) });
+  bands.push({ label: "This idea", ids: [c.id] });
+  if (opens.length > 0) bands.push({ label: "Opens next", ids: opens.map((n) => n.id) });
+  return {
+    nodes: [...needs, here, ...opens],
+    edges: [...needs.map((n) => [n.id, c.id] as const), ...opens.map((o) => [c.id, o.id] as const)],
+    bands,
+    focus: c.id,
+  };
+}
+
+export interface Placed {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface MapFit {
+  readonly nodes: readonly Placed[];
+  readonly labels: readonly { readonly text: string; readonly y: number }[];
+  readonly nodeW: number;
+  readonly nodeH: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface FitSize {
+  readonly minW: number;
+  readonly maxW: number;
+  readonly nodeH: number;
+  readonly gap: number;
+  readonly pad: number;
+  readonly labelH: number;
+}
+
+export const FIT_SIZE: FitSize = { minW: 136, maxW: 240, nodeH: 76, gap: 14, pad: 14, labelH: 30 };
+
+/**
+ * Places a map's bands top to bottom inside a width, so it always fits: as many nodes a row as
+ * fit at their least width, every node as wide as the row allows (up to maxW), each row centred.
+ * Nothing is ever placed past the width; a long band wraps onto more rows.
+ */
+export function fitMap(model: MapModel, width: number, size: FitSize = FIT_SIZE): MapFit {
+  const inner = Math.max(size.minW, width - 2 * size.pad);
+  const longest = Math.max(1, ...model.bands.map((b) => b.ids.length));
+  const perRow = Math.max(1, Math.min(longest, Math.floor((inner + size.gap) / (size.minW + size.gap))));
+  const nodeW = Math.min(size.maxW, Math.floor((inner - (perRow - 1) * size.gap) / perRow));
+  const nodes: Placed[] = [];
+  const labels: { text: string; y: number }[] = [];
+  let y = size.pad;
+  for (const band of model.bands) {
+    if (band.label !== "") {
+      labels.push({ text: band.label, y });
+      y += size.labelH;
+    }
+    for (let i = 0; i < band.ids.length; i += perRow) {
+      const row = band.ids.slice(i, i + perRow);
+      const rowW = row.length * nodeW + (row.length - 1) * size.gap;
+      const x0 = size.pad + Math.max(0, (inner - rowW) / 2);
+      row.forEach((id, j) => nodes.push({ id, x: Math.round(x0 + j * (nodeW + size.gap)), y }));
+      y += size.nodeH + size.gap;
+    }
+    y += size.gap;
+  }
+  return { nodes, labels, nodeW, nodeH: size.nodeH, width: Math.max(width, inner + 2 * size.pad), height: Math.max(0, y - 2 * size.gap + size.pad) };
+}
+
+/** A line between two placed boxes: down from bottom to top across rows, else side to side. */
+export function linePath(a: Placed, b: Placed, w: number, h: number): string {
+  if (Math.abs(a.y - b.y) < 1) {
+    const [x1, x2] = b.x >= a.x ? [a.x + w, b.x] : [a.x, b.x + w];
+    const y = a.y + h / 2;
+    return "M" + x1 + " " + y + " L" + x2 + " " + y;
+  }
+  const down = b.y > a.y;
+  const x1 = a.x + w / 2;
+  const y1 = down ? a.y + h : a.y;
+  const x2 = b.x + w / 2;
+  const y2 = down ? b.y : b.y + h;
+  const mid = (y1 + y2) / 2;
+  return "M" + x1 + " " + y1 + " C" + x1 + " " + mid + " " + x2 + " " + mid + " " + x2 + " " + y2;
+}

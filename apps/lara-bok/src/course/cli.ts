@@ -1,9 +1,13 @@
 import { join } from "node:path";
 import { type Model, type Request, withLimits } from "uttag";
 import { type CliDeps, type Flags, amount, need, printSpend, recordLost, UsageError, whole } from "../cli-common.ts";
+import { DEFAULT_RETRIES, DEFAULT_RETRY_PAUSE_MS, retryUnreachable } from "../retry.ts";
 import { type CourseResult, courseFiles, loadCourse, runCourse } from "./course.ts";
 import { DEFAULT_MAX_CHAPTERS, OutlineRefused } from "./outline.ts";
 import { type CoursePrices, coursePlan, DEFAULT_SONNET_NOTIONAL_CAP, formatCoursePlan, planTotals } from "./plan.ts";
+
+/** The most one Savant request may take: a reasoning model reading half a million tokens took over five minutes. */
+export const DEFAULT_CALL_TIMEOUT_SECONDS = 1200;
 
 export const COURSE_USAGE = [
   "  lara-bok course plan --library <course folder> [--savant-usd-in <per million> --savant-usd-cached-in <per million> --savant-usd-out <per million>]",
@@ -11,11 +15,14 @@ export const COURSE_USAGE = [
   "      Lists every call the course run would make, per stage and model, with token and cost guesses and the caps. Sends nothing.",
   "      The chapter count is only estimated from headings; the run asks Savant for the book's outline and uses its chapters.",
   "  lara-bok course run --library <course folder> --yes-spend-up-to <usd> [all five price flags] [--sonnet-notional-cap <usd>] [--max-chapters <n>]",
-  "      [--sonnet-model sonnet|opus|haiku] [--retry-lost]",
+  "      [--sonnet-model sonnet|opus|haiku] [--call-timeout-seconds <n>] [--retry-lost]",
   "      Runs stages A to E. Savant's key is read from SUBQ_API_KEY at call time; Sonnet is the stripped Claude Code harness.",
   "      Savant's dollars are real: --yes-spend-up-to caps them. Sonnet runs on a Claude Code subscription, so its dollars are notional:",
   "      --sonnet-notional-cap caps them (default $" + DEFAULT_SONNET_NOTIONAL_CAP + "). A worst case over either cap sends nothing.",
   "      A book whose outline lists more than --max-chapters chapters (default " + DEFAULT_MAX_CHAPTERS + ") stops the run.",
+  "      Savant's answer is streamed; one request may take at most --call-timeout-seconds (default " + DEFAULT_CALL_TIMEOUT_SECONDS + ").",
+  "      A Savant call that cannot reach the endpoint is sent again up to " + DEFAULT_RETRIES + " times, " + DEFAULT_RETRY_PAUSE_MS / 1000 + " seconds apart, each attempt in the ledger;",
+  "      if it still fails, that book stops with its finished answers kept, the run goes on with the next book, says so at the end and exits 1.",
   "      The folder holds course.json (books and problem sets); answers are kept in its call logs, so a second run pays for nothing done.",
 ];
 
@@ -85,7 +92,10 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
   if (deps.makeCourseModels === undefined) throw new Error("this build makes no course models");
   const sonnetModel = f["sonnet-model"] ?? "sonnet";
   if (sonnetModel !== "sonnet" && sonnetModel !== "opus" && sonnetModel !== "haiku") throw new UsageError("--sonnet-model must be sonnet, opus or haiku");
-  const made = deps.makeCourseModels({ sonnet: sonnetModel });
+  const callTimeoutSeconds = f["call-timeout-seconds"] !== undefined ? whole(f["call-timeout-seconds"], "--call-timeout-seconds") : DEFAULT_CALL_TIMEOUT_SECONDS;
+  if (callTimeoutSeconds < 1) throw new UsageError("--call-timeout-seconds must be at least 1");
+  const made = deps.makeCourseModels({ sonnet: sonnetModel, callTimeoutMs: callTimeoutSeconds * 1000 });
+  const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
   const files = courseFiles(dir);
   const ledger = deps.ledger(files.ledger);
   const sonnetLedger = deps.ledger(files.sonnetLedger);
@@ -99,7 +109,11 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
   try {
     result = await runCourse({
       dir, course, store: deps.store, maxChapters,
-      savant: limit(made.savant, ledger, { calls: bound.savant.worstCalls, usd: maxUsd }, savantPrices.input, savantPrices.output),
+      // The retries sit outside the limits, so each attempt is capped and written to the ledger.
+      savant: retryUnreachable(limit(made.savant, ledger, { calls: bound.savant.worstCalls, usd: maxUsd }, savantPrices.input, savantPrices.output), {
+        retries: DEFAULT_RETRIES, pauseMs: DEFAULT_RETRY_PAUSE_MS, sleep,
+        onRetry: (failed, of) => deps.print("lara-bok: a Savant call could not reach the endpoint (attempt " + failed + " of " + of + "); trying again in " + DEFAULT_RETRY_PAUSE_MS / 1000 + " seconds."),
+      }),
       sonnet: limit(made.sonnet, sonnetLedger, { calls: bound.sonnet.worstCalls, usd: sonnetNotionalUsd }, sonnetPrices.input, sonnetPrices.output),
       estimateSavantUsd: (r) => costAt(r, savantPrices.input, savantPrices.output),
       estimateSonnetUsd: (r) => costAt(r, sonnetPrices.input, sonnetPrices.output),
@@ -119,5 +133,10 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
   if (result.held.length > 0) deps.print(result.held.length + " held for a person: see " + join(dir, "held.json") + ".");
   await printSpend(deps, "Savant, this course so far (real dollars)", files.ledger);
   await printSpend(deps, "Sonnet, this course so far (notional dollars)", files.sonnetLedger);
+  if (result.stopped.length > 0) {
+    deps.print(result.stopped.length + " book" + (result.stopped.length === 1 ? "" : "s") + " stopped on a Savant call that could not reach the endpoint after " + (DEFAULT_RETRIES + 1) + " attempts: "
+      + result.stopped.map((s) => s.title).join(", ") + ". Their finished answers are kept; the course above is without them. Run again with --retry-lost to ask those calls again.");
+    return 1;
+  }
   return 0;
 }

@@ -3,7 +3,7 @@ import type { Stroke } from "linje";
 import { rasterise, type Surface2D } from "lara-yta";
 import type { Region, RegionResult } from "./canvas-api.ts";
 import {
-  bytesToBase64, CONVERT_CHOICES, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanWords, makePortal, parseAt, parsePendingPortal, parseShowModes, placeQuery,
+  bytesToBase64, CONVERT_CHOICES, goesLine, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanWords, makePortal, parseAt, parsePendingPortal, parseShowModes, placeQuery,
   pngFits, pollDelay, rasterScale, regionName, resultPlace, sectionOf, showChoices, showName, stateChanges, stateWords, strokesInShape, portalEndAt,
   stillConverting,
 } from "./canvas-regions.ts";
@@ -69,6 +69,7 @@ test("text can also be shown in the person's hand, in place of the ink; a typed 
 
 test("the menu offers the six conversions, and each state has its words", () => {
   expect(CONVERT_CHOICES.map((c) => c.want)).toEqual(["text", "latex", "lean", "graph", "image", "auto"]);
+  for (const c of CONVERT_CHOICES) expect(c.note.length > 0 && c.action.length > 0).toBe(true);
   expect(stateWords(region({ state: "converting" }))).toBe("Converting");
   expect(stateWords(region({ state: "converted", result: { kind: "latex", latex: "x" } }))).toBe("Converted to LaTeX");
   expect(stateWords(region({ state: "failed", error: "no picture" }))).toBe("Could not convert: no picture");
@@ -120,4 +121,12 @@ test("the page polls only while a region converts; a failed or converted one end
   expect(stillConverting([region({ state: "converting" }), region({ id: "r2", state: "failed" })])).toBe(true);
   expect(stillConverting([region({ state: "failed" }), region({ id: "r2", state: "converted" })])).toBe(false);
   expect(stillConverting([])).toBe(false);
+});
+
+test("the convert sheet says what leaves the device: a picture goes to no model; other kinds name the reader, or why none reads", () => {
+  expect(goesLine("image", { ready: true, name: "M" })).toContain("No model reads it");
+  expect(goesLine("latex", { ready: true, name: "Gemini through OpenRouter" })).toContain("goes to Gemini through OpenRouter");
+  expect(goesLine("text", { ready: false, why: "OPENROUTER_API_KEY is not set" })).toBe("Reading handwriting is not set up on your Mac yet. Picture still works.");
+  expect(goesLine("text", { ready: false, why: "" })).not.toMatch(/server|OPENROUTER|_KEY/);
+  expect(goesLine("auto", null)).toContain("the reader set up on your Mac");
 });

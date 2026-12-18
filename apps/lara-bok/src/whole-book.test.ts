@@ -122,4 +122,19 @@ describe("savantModel", () => {
     await savantModel({ readKey: () => "k", fetch: fake }).complete({ messages: [{ role: "user", parts: [{ type: "text", text: "hi" }] }], temperature: 0 });
     expect("temperature" in bodies[0]!).toBe(false);
   });
+
+  test("streams the answer and holds each request to the limit given, in place of Bun's 5-minute idle cut", async () => {
+    const seen: { body: Record<string, unknown>; timeout: unknown }[] = [];
+    const fake = (async (_url: string, init: RequestInit & { timeout?: number }) => {
+      seen.push({ body: JSON.parse(String(init.body)) as Record<string, unknown>, timeout: init.timeout });
+      const events = ": keep-alive\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"o\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"k\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n";
+      return new Response(events, { headers: { "content-type": "text/event-stream" } });
+    }) as unknown as typeof fetch;
+    const r = await savantModel({ readKey: () => "k", fetch: fake, callTimeoutMs: 1_200_000 }).complete({ messages: [{ role: "user", parts: [{ type: "text", text: "hi" }] }] });
+    expect(seen[0]?.body.stream).toBe(true);
+    expect(seen[0]?.body.stream_options).toEqual({ include_usage: true });
+    expect(seen[0]?.timeout).toBe(1_200_000);
+    expect(r.text).toBe("ok");
+    expect(r.usage).toEqual({ inputTokens: 7, outputTokens: 2 });
+  });
 });

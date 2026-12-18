@@ -17,6 +17,12 @@ export interface PlanOptions {
   readonly version?: string;
   readonly entry?: string;
   readonly maxBytes?: number;
+  /**
+   * Network call sites the scan could not judge (a computed target, a bracket reach to fetch, an
+   * address joined at run time) that a person has read and passed, each as "file:line". Any
+   * other unchecked site fails the pack.
+   */
+  readonly reviewed?: readonly string[];
 }
 
 export interface Plan {
@@ -61,7 +67,16 @@ export async function planBundle(files: ReadonlyMap<string, Uint8Array>, options
   }
   if (!files.has(entry)) problems.push("the entry " + entry + " is not among the files");
   const scan = scanBundle(files);
-  if (problems.length > 0 || scan.refs.length > 0) throw new PackError(problems, scan.refs);
+  const reviewed = new Set(options.reviewed ?? []);
+  const sites = new Set(scan.unchecked.map((u) => u.file + ":" + u.line));
+  for (const u of scan.unchecked) {
+    const at = u.file + ":" + u.line;
+    if (!reviewed.has(at)) problems.push(at + " a network call the scan cannot judge: " + u.text.replace(/\s+/g, " ") + " (read it, then pass it as reviewed)");
+  }
+  for (const r of reviewed) {
+    if (!sites.has(r)) problems.push("reviewed " + r + " names no unchecked network call");
+  }
+  if (problems.length > 0 || scan.refs.length > 0) throw new PackError([...new Set(problems)], scan.refs);
 
   const sorted = [...files.keys()].sort();
   const list: BundleFile[] = await Promise.all(

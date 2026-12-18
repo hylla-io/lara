@@ -32,7 +32,7 @@ describe("unknown input degrades to visible, marked text", () => {
     expect(glyphs).toContain("\\foo");
     expect(glyphs).toContain("x+1=2");
     expect(toMathML(tree)).toContain("<merror><mtext>\\foo</mtext></merror>");
-    expect(toSpeech(tree)).toBe("error, unknown command \\foo x plus one equals two");
+    expect(toSpeech(tree)).toBe("error, unknown command foo x plus one equals two");
   });
 
   test("an unknown environment keeps its whole source as one error", () => {

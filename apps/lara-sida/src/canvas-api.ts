@@ -437,10 +437,10 @@ export function supportFor(status: number | null): CanvasSupport {
 
 /** The plain sentence for a failed conversion request. */
 export function convertFailure(status: number | null, error: string | undefined): string {
-  if (status === null) return "The server cannot be reached. Your ink is safe; try again.";
-  if (status === 503 && error === "no-reader") return "No reader is set up on the server, so only Keep as image works.";
+  if (status === null) return "Lära on your Mac is not answering. Your ink is safe; try again.";
+  if (status === 503 && error === "no-reader") return "Reading handwriting is not set up on your Mac yet, so only Picture works.";
   if (status === 413) return "This section is too large to send. Make it smaller.";
-  if (status === 404) return "This server cannot convert sections yet.";
+  if (status === 404) return "Lära on your Mac cannot convert sections yet.";
   return "The section was not converted. Your ink is safe; try again.";
 }
 

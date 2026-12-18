@@ -39,7 +39,7 @@ export { normaliseLatex, normaliseText } from "./normalise.ts";
 export { editDistance } from "./diff.ts";
 export { LOOK_ALIKES, looksAlike, type MarkScore, score, type Score, type SetScore, summarise, type Truth } from "./score.ts";
 export { blockLines, type LineUnit, pageLines, sameLabel, splitLabel } from "./lines.ts";
-export { type Extraction, extractJson, type FieldMode, repairLatexString, repairValue } from "./extract.ts";
+export { type ExtractDoubt, type Extraction, extractJson, type FieldMode, repairLatexString, repairValue } from "./extract.ts";
 export { LATEX_COMMANDS } from "./latex-commands.ts";
 export {
   formatLine,

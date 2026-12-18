@@ -1,0 +1,290 @@
+/**
+ * The notebook on the app shell, pressed control by control, at iPad and phone sizes: zen shows
+ * only the ≡ button; every tool, colour and width in the panel; undo and redo; the pages row
+ * (rename, cancel, a page link); "tools on the page" and every control of the pill; the closed
+ * "This page" row (clear, keep, convert all) and "Pen and paper" row (paper, each switch, each
+ * select); the selection bar; the portal bar and Back; marking a section, which opens the convert
+ * sheet (kinds by press and by arrow key, the refusal said when no reader is set, a picture kept
+ * with no model); the converted card's Ink | Result | Both and its closed More row; a LaTeX card's
+ * check my steps by keyboard, with its marks, its summary and the focus kept; and nothing scrolls
+ * sideways. Each press is checked for what it changed; the page must log no error.
+ */
+import { join } from "node:path";
+import type { Browser, Page } from "playwright";
+import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { chooseTool, closeMenu, draw, MENU, openMenu, openRow, PANEL } from "./notebook.ts";
+import { penLine } from "./strokes.ts";
+
+const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
+const LATEX = "\\begin{aligned} 2x + 2 &= 2(x + 1) \\\\ &= 2x + 1 \\\\ &= 3 \\end{aligned}";
+
+const count = async (page: Page): Promise<number> => Number(/Canvas, (\d+) stroke/.exec((await page.getAttribute("#ink", "aria-label")) ?? "")?.[1] ?? -1);
+const pressed = async (page: Page, selector: string): Promise<boolean> => (await page.getAttribute(selector, "aria-pressed")) === "true";
+const tapAt = (page: Page, x: number, y: number): Promise<void> => draw(page, [{ x, y, pressure: 0.4 }, { x, y, pressure: 0.4 }]);
+const noSideways = async (page: Page, where: string): Promise<void> => {
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  assert(over === 0, where + ": the page scrolls sideways by " + over + " px");
+};
+
+async function stored(page: Page, base: string, pageId: string): Promise<{ id: string; color?: string; baseWidth?: number }[]> {
+  return ((await (await page.request.get(base + "/api/strokes?page=" + pageId)).json()) as { strokes: { id: string; color?: string; baseWidth?: number }[] }).strokes;
+}
+
+async function fresh(page: Page, base: string, pageId: string): Promise<void> {
+  await page.goto(base + "/?page=" + pageId);
+  await page.waitForLoadState("networkidle");
+  await page.locator("#ink").waitFor();
+}
+
+export async function notebookMenuSteps(suite: Suite, browser: Browser, base: string, shots: string): Promise<void> {
+  for (const [name, viewport] of SIZES) {
+    const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2 });
+    const page = await ctx.newPage();
+    const watch = watchPage(page);
+    const pg = "menu-" + name;
+
+    await suite.step("notebook menu (" + name + "): every tool, colour and width does its work, and undo and redo", async () => {
+      await fresh(page, base, pg);
+      for (let i = 0; i < 3; i++) await draw(page, penLine([60, 160 + i * 60], [300, 170 + i * 60]));
+      await eventually("three strokes", async () => (await count(page)) === 3);
+      for (const t of ["pencil", "eraser", "select", "section", "text", "portal", "pen"]) {
+        await chooseTool(page, t);
+        assert(await pressed(page, PANEL + ' [data-tool="' + t + '"]'), t + " is not marked as the tool");
+      }
+      await openMenu(page);
+      await page.click(PANEL + ' [data-ink="red"]');
+      await page.click(PANEL + ' [data-width="bold"]');
+      assert((await pressed(page, PANEL + ' [data-ink="red"]')) && (await pressed(page, PANEL + ' [data-width="bold"]')), "red and bold are not marked");
+      await closeMenu(page);
+      await draw(page, penLine([60, 420], [300, 430]));
+      await eventually("a red, bold stroke is stored", async () => {
+        const last = (await stored(page, base, pg)).at(-1);
+        return last?.color === "var(--pen-red)" && (last.baseWidth ?? 0) > 4;
+      });
+      await openMenu(page);
+      await page.click(PANEL + ' [data-ink="ink"]');
+      await page.click(PANEL + ' [data-width="medium"]');
+      await page.click("#undo");
+      await eventually("undo", async () => (await count(page)) === 3);
+      await page.click("#redo");
+      await eventually("redo", async () => (await count(page)) === 4);
+      await closeMenu(page);
+      noErrors(watch, "tools " + name);
+    });
+
+    await suite.step("notebook menu (" + name + "): pages, the tool pill, and the two closed rows", async () => {
+      await openRow(page, "pages");
+      await page.click("#page-rename");
+      await page.fill("#rename-input", "Menu " + name);
+      await page.press("#rename-input", "Enter");
+      await eventually("renamed in the title and the row", async () => (await page.title()) === "Lära: Menu " + name && ((await page.textContent("#pages > summary")) ?? "").includes("Menu " + name));
+      await page.click("#page-rename");
+      await page.click("#rename-cancel");
+      assert(!(await page.locator("#rename-form").isVisible()), "Cancel left the rename form open");
+      await page.screenshot({ path: join(shots, name + "-notebook-menu.png") });
+      // Tools on the page: the pill shows, and each of its controls works.
+      await page.click("#tools-switch");
+      await closeMenu(page);
+      await page.locator("#toolpill").waitFor({ state: "visible" });
+      for (const t of ["pencil", "eraser", "select", "pen"]) {
+        await page.click('#toolpill [data-tool="' + t + '"]');
+        assert(await pressed(page, '#toolpill [data-tool="' + t + '"]'), "the pill did not pick " + t);
+      }
+      const ink = await page.getAttribute("#toolpill [data-ink-cycle]", "aria-label");
+      await page.click("#toolpill [data-ink-cycle]");
+      assert((await page.getAttribute("#toolpill [data-ink-cycle]", "aria-label")) !== ink, "the pill's colour did not change");
+      await page.click("#toolpill [data-ink-cycle]");
+      await page.click("#toolpill [data-ink-cycle]");
+      await page.click("#toolpill [data-ink-cycle]");
+      await page.click('#toolpill [aria-label="Undo"]');
+      await eventually("pill undo", async () => (await count(page)) === 3);
+      await page.click('#toolpill [aria-label="Redo"]');
+      await eventually("pill redo", async () => (await count(page)) === 4);
+      await page.screenshot({ path: join(shots, name + "-notebook-pill.png") });
+      await noSideways(page, "pill");
+      await openMenu(page);
+      await page.click("#tools-switch");
+      await closeMenu(page);
+      assert(!(await page.locator("#toolpill").isVisible()), "zen did not take the pill away");
+      // This page: clear asks first; keep keeps; clear clears; undo brings it back.
+      await openRow(page, "page-more");
+      await page.click("#clear-page");
+      await page.click("#clear-keep");
+      assert((await count(page)) === 4, "Keep cleared the page");
+      await page.click("#clear-page");
+      await page.click("#clear-yes");
+      await eventually("cleared", async () => (await count(page)) === 0);
+      await page.click("#undo");
+      await eventually("undo brings the page back", async () => (await count(page)) === 4);
+      await page.click("#convert-view");
+      await eventually("convert all says why it cannot, with no reader", async () => ((await page.textContent("#message")) ?? "").includes("Reading handwriting is not set up on your Mac yet"));
+      // Pen and paper: each paper, each switch, each select.
+      await openRow(page, "settings");
+      for (const k of ["grid", "dots", "lines", "plain"]) {
+        await page.click('[data-paper="' + k + '"]');
+        assert(await pressed(page, '[data-paper="' + k + '"]'), "paper " + k + " is not marked");
+      }
+      for (const id of ["finger-draws", "one-finger-pan", "snap-shapes", "measures-switch"]) {
+        const was = await page.getAttribute("#" + id, "aria-checked");
+        await page.click("#" + id);
+        assert((await page.getAttribute("#" + id, "aria-checked")) !== was, id + " did not switch");
+        await page.click("#" + id);
+      }
+      await page.click("#measures-switch");
+      await page.locator("#measures dd").first().waitFor();
+      await page.click("#measures-switch");
+      await page.selectOption("#pen-in-use", "15");
+      assert((await page.evaluate(() => localStorage.getItem("lara-pen-in-use-s"))) === "15", "the pen's time was not kept");
+      await page.selectOption("#ink-level", "full");
+      await page.selectOption("#ink-keep", "drop-after-convert");
+      await eventually("the ink settings are kept by the server", async () => {
+        const s = (await (await page.request.get(base + "/api/settings")).json()) as { ink?: { level?: string; keep?: string } };
+        return s.ink?.level === "full" && s.ink.keep === "drop-after-convert";
+      });
+      await page.selectOption("#ink-level", "default");
+      await page.selectOption("#ink-keep", "keep");
+      await page.selectOption("#pen-in-use", "8");
+      await page.screenshot({ path: join(shots, name + "-notebook-settings.png") });
+      await noSideways(page, "settings");
+      await closeMenu(page);
+      noErrors(watch, "rows " + name);
+    });
+
+    await suite.step("notebook menu (" + name + "): the selection bar, a portal and Back", async () => {
+      await chooseTool(page, "select");
+      await tapAt(page, 180, 165);
+      await page.locator("#select-bar").waitFor({ state: "visible" });
+      await page.click("#select-smooth");
+      await page.locator("#select-back").waitFor({ state: "visible" });
+      await page.click("#select-back");
+      await page.click("#select-done");
+      assert(!(await page.locator("#select-bar").isVisible()), "Done left the selection bar");
+      await tapAt(page, 180, 285);
+      await page.locator("#select-bar").waitFor({ state: "visible" });
+      await page.click("#select-delete");
+      await eventually("deleted", async () => (await count(page)) === 3);
+      await page.focus("#ink");
+      await page.keyboard.press("Control+z");
+      await eventually("back", async () => (await count(page)) === 4);
+      await chooseTool(page, "portal");
+      await tapAt(page, 300, 600);
+      await page.locator("#portal-bar").waitFor({ state: "visible" });
+      await page.click("#portal-cancel");
+      assert(!(await page.locator("#portal-bar").isVisible()), "Cancel left the portal bar");
+      await tapAt(page, 300, 600);
+      await page.focus("#ink");
+      for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowDown");
+      await tapAt(page, 200, 300);
+      await page.locator("#overlay .chip.portal").waitFor();
+      for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowUp");
+      await page.click("#overlay .chip.portal");
+      await page.locator("#back-chip").waitFor({ state: "visible" });
+      await page.click("#back-chip");
+      await page.locator("#back-chip").waitFor({ state: "hidden" });
+      await openRow(page, "page-more");
+      await page.locator("#portal-list").getByRole("button", { name: /^Remove/ }).click();
+      await eventually("the portal is gone, and so is its list", async () => (await page.locator("#overlay .chip.portal").count()) === 0 && !(await page.locator("#portal-list").isVisible()));
+      await closeMenu(page);
+      await chooseTool(page, "pen");
+      noErrors(watch, "selection and portal " + name);
+    });
+
+    await suite.step("notebook menu (" + name + "): marking a section opens the convert sheet; a picture is kept, and its card switches views", async () => {
+      await chooseTool(page, "select");
+      await draw(page, [{ x: 40, y: 140, pressure: 0.4 }, { x: 330, y: 140, pressure: 0.4 }, { x: 330, y: 250, pressure: 0.4 }, { x: 40, y: 250, pressure: 0.4 }, { x: 40, y: 140, pressure: 0.4 }]);
+      await page.locator("#select-bar").waitFor({ state: "visible" });
+      await page.click("#select-section");
+      await page.locator("#region-menu").waitFor();
+      await page.click('#region-menu [data-want="text"]');
+      assert((await page.textContent('#region-menu [data-act="convert"]')) === "Convert to text", "the button does not follow the kind");
+      await page.keyboard.press("ArrowDown");
+      assert((await page.getAttribute('#region-menu [data-want="latex"]', "aria-checked")) === "true", "the arrow key did not move the kind");
+      // No reader here: the button is off, the line under it says why, and a press sends nothing.
+      assert((await page.getAttribute('#region-menu [data-act="convert"]', "aria-disabled")) === "true", "the convert button is on with no reader");
+      assert(((await page.textContent("#region-menu-goes")) ?? "").includes("Reading handwriting is not set up on your Mac yet"), "the sheet does not say why");
+      const sent: string[] = [];
+      const seen = (r: { url(): string }): void => {
+        if (r.url().includes("/convert")) sent.push(r.url());
+      };
+      page.on("request", seen);
+      await page.locator('#region-menu [data-act="convert"]').dispatchEvent("click");
+      await page.waitForTimeout(200);
+      page.off("request", seen);
+      assert(sent.length === 0, "a convert was sent with no reader");
+      await page.screenshot({ path: join(shots, name + "-notebook-sheet.png") });
+      await noSideways(page, "sheet");
+      await page.click('#region-menu [data-want="image"]');
+      await page.click('#region-menu [data-act="convert"]');
+      const card = page.locator("#overlay .result", { has: page.locator('[data-act="show-both"]') }).first();
+      await card.locator("img").waitFor({ timeout: 15_000 });
+      for (const m of ["ink", "result", "both"]) {
+        await card.locator('[data-act="show-' + m + '"]').click();
+        await eventually("show " + m, async () => (await card.locator('[data-act="show-' + m + '"]').getAttribute("aria-pressed")) === "true");
+      }
+      await card.locator("details.more > summary").click();
+      assert(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open), "More did not open");
+      await page.screenshot({ path: join(shots, name + "-notebook-picture.png") });
+      await page.locator("#overlay .handle").first().click();
+      await page.locator("#region-menu").waitFor();
+      await page.click('#region-menu [data-act="close"]');
+      assert((await page.locator("#region-menu").count()) === 0, "the sheet did not close");
+      await chooseTool(page, "pen");
+      noErrors(watch, "convert sheet " + name);
+    });
+
+    await suite.step("notebook menu (" + name + "): a LaTeX card checks its steps by keyboard, marks each line with a reason, and keeps the focus", async () => {
+      const id = "lx-" + name;
+      const lp = "latex-" + name;
+      await page.request.put(base + "/api/canvas/region", { data: { page: lp, region: { id, rect: { x: 60, y: 120, w: 300, h: 140 }, strokeIds: ["ink-" + id] } } });
+      await page.request.post(base + "/api/canvas/region/" + id + "/result", { data: { page: lp, result: { kind: "latex", latex: LATEX } } });
+      const region = ((await (await page.request.get(base + "/api/canvas?page=" + lp)).json()) as { regions: Record<string, unknown>[] }).regions[0]!;
+      const pairs = [{ from: 0, to: 1, verdict: "equal" }, { from: 1, to: 2, verdict: "not-equal" }];
+      // No math service runs here: its verdicts are given; the page's part is what is checked.
+      await page.route("**/region/" + id + "/check-steps", (route) =>
+        route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ pairs, lines: ["2x + 2 = 2(x + 1)", "2x + 2 = 2x + 1", "2x + 2 = 3"], region: { ...region, result: { ...(region.result as object), steps: pairs } } }) }),
+      );
+      await fresh(page, base, lp);
+      await page.focus('#overlay .result [data-act="check-steps"]');
+      await page.keyboard.press("Enter");
+      await page.locator("#overlay .lines .between").nth(1).waitFor();
+      const labels = await page.locator("#overlay .lines .between").evaluateAll((l) => l.map((m) => m.getAttribute("aria-label")));
+      assert(labels.join("|") === "Line 2 follows from line 1|Line 3 does not follow from line 2", "marks: " + labels.join("|"));
+      assert(((await page.textContent("#overlay .lines li.bad .why")) ?? "").includes("line 2"), "the line that does not follow has no reason");
+      assert((await page.textContent("#overlay .result-foot .k")) === "1 of 2 steps follow. Line 3 does not.", "the summary is wrong");
+      await eventually("the focus stays on the primary", async () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.act === "check-steps"));
+      await page.click("#overlay .result details.more > summary");
+      await page.locator("#overlay pre.source").waitFor();
+      await page.click('#overlay .result details.more [data-act="edit"]');
+      await page.locator("#overlay .fix textarea").waitFor();
+      await page.locator("#overlay .fix").getByRole("button", { name: "Cancel" }).click();
+      await page.screenshot({ path: join(shots, name + "-notebook-checked.png") });
+      await noSideways(page, "checked card");
+      await page.unroute("**/region/" + id + "/check-steps");
+      noErrors(watch, "check my steps " + name);
+    });
+
+    await suite.step("notebook menu (" + name + "): the button's corner is kept, and the panel's search finds a typed block", async () => {
+      await chooseTool(page, "text");
+      await tapAt(page, 200, 500);
+      await page.locator("#new-text").fill("Pythagoras with $a^2 + b^2 = c^2$");
+      await page.locator(".new-text").getByRole("button", { name: "Save" }).click();
+      await page.locator("#overlay .result", { hasText: "Pythagoras" }).waitFor();
+      await openMenu(page);
+      await page.fill(PANEL + ' input[type="search"]', "Pythagoras");
+      await page.press(PANEL + ' input[type="search"]', "Enter");
+      await page.locator(PANEL + " .menu-hits a").first().waitFor();
+      await closeMenu(page);
+      // Left then up reaches the top left from any corner; right then takes it back to the top right.
+      const corner = async (): Promise<string | undefined> => ((await (await page.request.get(base + "/api/settings")).json()) as { chrome?: { corner?: string } }).chrome?.corner;
+      await page.focus(MENU);
+      await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press("ArrowUp");
+      await eventually("the corner goes to the server", async () => (await corner()) === "tl");
+      await page.keyboard.press("ArrowRight");
+      await eventually("and back to the top right", async () => (await corner()) === "tr");
+      await chooseTool(page, "pen");
+      noErrors(watch, "search and corner " + name);
+    });
+    await ctx.close();
+  }
+}

@@ -1,66 +1,89 @@
 /**
- * Browser entry of the animation page: paj's player with every demo scene, its narrator, and a
- * small theme picker. Sound comes from paj's narrator chain (prepared audio, else silent captions
- * with a visible note; never the browser's speech); the player starts it only inside its own Play button's click, and its
- * Sound button turns it off and on. The picker follows the colour scheme until a theme is chosen.
+ * Browser entry of Explainers: a short list of the scenes, each with a short title and one line;
+ * one opens on the dark stage in paj's player (captions, one play button, the scrubber, sound). The
+ * address's hash says which (#scene-<n>), so Back and the trail go up to the list in the page.
+ * Sound comes from paj's narrator chain (prepared audio, else silent captions with a visible note;
+ * never the browser's speech); the player starts it only inside its own Play button's click.
  */
 import { type MountedPlayer, mountPlayer } from "@hylla-io/paj";
 import { demoScenes } from "@hylla-io/paj/demo";
-import { must } from "./dom.ts";
+import { el, must } from "./dom.ts";
+import { explainerRows, explainerTrail, sceneOfHash } from "./explainer-list.ts";
 import { singleFrameScheduler } from "./frames.ts";
-import { pageNarrator, parseThemeChoice, THEME_CHOICES, THEME_KEY, THEME_NAMES, type ThemeChoice, themeOptions } from "./paj-choice.ts";
+import { pageNarrator, stageOptions } from "./paj-choice.ts";
+import { mountShell } from "./shell.ts";
 
+const shell = mountShell({ place: "explainers" });
+const app = must<HTMLElement>("#app");
+const view = must<HTMLElement>("#main");
+const listView = must<HTMLElement>("#list-view");
+const listHeading = must<HTMLElement>("#list-h");
+const list = must<HTMLUListElement>("#explainer-list");
+const stageView = must<HTMLElement>("#stage-view");
 const host = must<HTMLElement>("#player");
-const picker = must<HTMLSelectElement>("#paj-theme");
+const stageHeading = must<HTMLElement>("#stage-h");
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const chevron = (): SVGSVGElement => {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "i");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(SVG_NS, "path");
+  p.setAttribute("d", "M9 5l7 7-7 7");
+  svg.append(p);
+  return svg;
+};
+
+list.replaceChildren(
+  ...explainerRows(demoScenes).map((r) =>
+    el("li", {}, [el("a", { class: "row", attrs: { href: r.href, "data-scene-link": String(r.index) } }, [el("span", { class: "t" }, [el("b", { text: r.title }), ...(r.gist ? [el("span", { text: r.gist })] : [])]), chevron()])]),
+  ),
+);
 
 const scheduler = singleFrameScheduler({
   request: (cb) => globalThis.requestAnimationFrame(cb),
   cancel: (id) => globalThis.cancelAnimationFrame(id),
 });
 // One narrator for the page's life: iPadOS lets an audio element a tap once started play again,
-// and refuses a fresh one, so a theme change must not make a new one.
+// and refuses a fresh one, so opening another scene must not make a new one.
 const narrator = pageNarrator({});
-
-function stored(): ThemeChoice {
-  try {
-    return parseThemeChoice(localStorage.getItem(THEME_KEY));
-  } catch {
-    return "system";
-  }
-}
-
 let mounted: MountedPlayer | null = null;
+let muted = false;
 
-function mount(choice: ThemeChoice): void {
-  const before = mounted?.player.view();
+function close(): void {
+  if (mounted) muted = mounted.player.view().muted;
   mounted?.destroy();
-  // "system" makes the player follow prefers-reduced-motion, and its changes, in code.
-  mounted = mountPlayer(host, {
-    scenes: demoScenes,
-    narrator,
-    ...themeOptions(choice),
-    reducedMotion: "system",
-    label: "Demo scenes",
-    scheduler,
-    ...(before ? { muted: before.muted } : {}),
-  });
-  if (before) mounted.player.goTo(before.sceneIndex);
+  mounted = null;
 }
 
-for (const c of THEME_CHOICES) {
-  const o = document.createElement("option");
-  o.value = c;
-  o.textContent = THEME_NAMES[c];
-  picker.append(o);
-}
-picker.value = stored();
-picker.addEventListener("change", () => {
-  const choice = parseThemeChoice(picker.value);
-  try {
-    localStorage.setItem(THEME_KEY, choice);
-  } catch {
-    // The choice lasts until the page closes.
+function show(moved: boolean): void {
+  const index = sceneOfHash(location.hash, demoScenes.length);
+  close();
+  if (index === null) {
+    app.classList.remove("stage-app");
+    stageView.hidden = true;
+    listView.hidden = false;
+    shell.trail(explainerTrail(null));
+    document.title = "Explainers · Lära";
+    if (moved) listHeading.focus({ preventScroll: true });
+    return;
   }
-  mount(choice);
-});
-mount(stored());
+  const scene = demoScenes[index]!;
+  listView.hidden = true;
+  stageView.hidden = false;
+  stageView.setAttribute("aria-label", "Explainer: " + scene.title);
+  app.classList.add("stage-app");
+  // One scene a player: its chips and previous and next would lead nowhere, so the page hides them.
+  mounted = mountPlayer(host, { scenes: [scene], narrator, ...stageOptions(), reducedMotion: "system", label: scene.title, scheduler, muted });
+  shell.trail(explainerTrail(scene.title));
+  // A phone cuts a long name in the trail; the stage says it in full, and the cut crumb carries it too.
+  stageHeading.textContent = scene.title;
+  document.querySelector(".bar .crumbs [aria-current]")?.setAttribute("title", scene.title);
+  document.title = scene.title + " · Explainers · Lära";
+  view.scrollTop = 0;
+  if (moved) host.querySelector<HTMLButtonElement>(".paj-play")?.focus({ preventScroll: true });
+}
+
+addEventListener("hashchange", () => show(true));
+show(false);

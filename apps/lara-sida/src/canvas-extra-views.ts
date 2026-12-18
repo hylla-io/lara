@@ -6,7 +6,7 @@
  */
 import { type Hand, write } from "handstil";
 import { el } from "./dom.ts";
-import { type CanvasSteps, betweenMarks } from "./canvas-steps.ts";
+import { type CanvasSteps, stepRows } from "./canvas-steps.ts";
 import { type CorrectionReason, pickReason, REASON_CHOICES } from "./canvas-correct.ts";
 import { cleanSettings, cleanWords, type HandChoice, handSource, type Spelling, spellingOffered, spellingWords, writableText } from "./canvas-hand.ts";
 import { textRuns } from "./canvas-text.ts";
@@ -14,21 +14,23 @@ import { handSeed } from "./hand.ts";
 import { strokesSvg } from "./hand-svg.ts";
 import { mathSvg } from "./math-view.ts";
 
-/** The lines of a checked section, each drawn by kvot, with the quiet mark between each two. */
+/**
+ * The lines of a checked section, each drawn by kvot, with its mark beside it (a symbol and short
+ * words, never colour alone) and, under a line that does not follow, one line of why.
+ */
 export function stepsList(steps: CanvasSteps, em: number): HTMLElement {
-  const marks = new Map(betweenMarks(steps.check).map((m) => [m.line, m]));
-  const list = el("ol", { class: "steps", attrs: { "aria-label": "Your steps, checked" } });
-  steps.lines.forEach((line, i) => {
-    const item = el("li");
-    const m = marks.get(i + 1);
-    if (m) {
-      // The symbol and short words are seen; the full sentence is what a screen reader says.
-      const seen = m.mark === "follows" ? m.symbol : m.mark === "does-not-follow" ? m.symbol + " line " + m.line + " does not follow" : m.symbol + " could not tell";
-      item.append(el("p", { class: "between " + m.mark, attrs: { role: "img", "aria-label": m.words } }, [el("span", { text: seen, attrs: { "aria-hidden": "true" } })]));
+  const list = el("ol", { class: "lines", attrs: { "aria-label": "Your steps, checked" } });
+  for (const row of stepRows(steps)) {
+    const item = el("li", row.tone ? { class: row.tone } : {});
+    item.append(el("span", { class: "tex" }, [mathSvg({ latex: row.line, em }) ?? el("code", { text: row.line })]));
+    if (row.tone) {
+      // The words are seen; the full sentence is what a screen reader says.
+      const symbol = row.tone === "ok" ? "=" : row.tone === "bad" ? "≠" : "?";
+      item.append(el("span", { class: "mark between " + row.tone, attrs: { role: "img", "aria-label": row.label } }, [el("span", { text: symbol + " " + row.markText, attrs: { "aria-hidden": "true" } })]));
     }
-    item.append(mathSvg({ latex: line, em }) ?? el("pre", { text: line }));
+    if (row.why) item.append(el("span", { class: "why", text: row.why }));
     list.append(item);
-  });
+  }
   return list;
 }
 
@@ -85,7 +87,7 @@ export function handBox(o: HandBoxOptions): HTMLElement {
   const box = el("div", { class: "hand-box" }, [el("p", { class: "note", text: "Finding your hand…" })]);
   void o.hand.then((hand) => {
     if (!hand) {
-      box.replaceChildren(el("p", { class: "note" }, ["No hand is stored yet. ", el("a", { text: "Make yours on the My hand page", attrs: { href: "/hand.html" } }), "."]));
+      box.replaceChildren(el("p", { class: "note", text: "No hand is stored yet." }), el("a", { text: "Make yours in My hand", attrs: { href: "/hand.html" } }));
       return;
     }
     const picture = el("div", { class: "hand-picture" });

@@ -1,7 +1,7 @@
 # lara-browser-tests
 
 A headless WebKit suite for the notebook page (`/`), the animation demo (`/paj.html`), "My hand"
-(`/hand.html`) and the map (`/map.html`).
+(`/hand.html`), the course (`/course.html`, which `/map.html` now leads to) and the tutor (`/tutor.html`).
 It is not part of `bun test`; run it on purpose:
 
 ```sh
@@ -32,10 +32,13 @@ What it does:
 - on `/hand.html`, writes three samples of one letter as synthesised pen events in the trainer's
   writing box, sees the fitted ideal and twelve variations, moves the per-letter variation slider
   and sees them redrawn, and sees the hand saved to the server;
-- on `/map.html`, sees the plain explanation of an empty graph, PUTs a small fixture graph
-  through the API, sees its nodes, the list alternative, a concept's view and a grade that saves;
-  "check my steps" is asked only when `/api/config` says the math service is ready, which it is
-  not here, since the math secret is left out;
+- on `/course.html` (its own server; `src/course.ts`), sees one calm sentence for an empty course,
+  then fills the course folder with lara-server's fixture and presses every control: the next thing,
+  the Read and Map views of today, a track and a concept (a node's gist card, Close, Escape, More),
+  One line, Short and Deep, a grade that saves, a problem's answers and hints, each game, and
+  `/map.html` leading to the map; on `/tutor.html`, the tutor off with its reason, and on (from a
+  route, no model) with a pointer that opens the concept and a bigger hint; "check my steps" is
+  asked only when `/api/config` says the math service is ready, which it is not here;
 - tabs through every control (Option-Tab, as Safari reaches links) and checks each has a name;
 - runs at iPad and phone sizes, light and dark, and once with reduced motion, saving
   screenshots for a person to look at.

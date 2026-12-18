@@ -1,0 +1,45 @@
+import { expect, test } from "bun:test";
+import type { Scene } from "@hylla-io/paj";
+import { demoScenes } from "@hylla-io/paj/demo";
+import { EXPLAINER_WORDS, explainerRows, explainerTrail, LIST_HASH, sceneHash, sceneOfHash } from "./explainer-list.ts";
+
+const scene = (title: string, narration?: readonly string[]): Scene => ({ title, ...(narration ? { narration } : {}), draw: () => {} });
+
+test("each scene is one row: its short title, its own line, and its own address", () => {
+  const rows = explainerRows([scene("Completing the square", ["We want to solve x squared plus six x equals seven."]), scene("Quiet")]);
+  expect(rows).toEqual([
+    { index: 0, title: "Completing the square", gist: EXPLAINER_WORDS["Completing the square"]!.gist, href: "#scene-1" },
+    { index: 1, title: "Quiet", gist: "", href: "#scene-2" },
+  ]);
+});
+
+test("a scene that tells what another tells is left off the list, and keeps its address", () => {
+  const rows = explainerRows([scene("The unit circle draws a sine wave"), scene("Completing the square"), scene("Sine from the unit circle")]);
+  expect(rows.map((r) => r.href)).toEqual(["#scene-2", "#scene-3"]);
+  // Alone, it is listed.
+  expect(explainerRows([scene("The unit circle draws a sine wave")]).length).toBe(1);
+  expect(sceneOfHash("#scene-1", 3)).toBe(0);
+});
+
+test("every demo scene listed has a line of its own: no two alike, none spelled for the ear", () => {
+  const rows = explainerRows(demoScenes);
+  expect(rows.length).toBeGreaterThanOrEqual(2);
+  for (const r of rows) {
+    expect(r.gist.length).toBeGreaterThan(0);
+    expect(r.gist).not.toMatch(/numerator|denominator|end fraction|squared/);
+  }
+  expect(new Set(rows.map((r) => r.gist)).size).toBe(rows.length);
+  expect(new Set(rows.map((r) => r.title)).size).toBe(rows.length);
+});
+
+test("the hash opens one scene, counted from 1; anything else is the list", () => {
+  const cases: [string, number | null][] = [["", null], [LIST_HASH, null], ["#scene-1", 0], ["#scene-3", 2], ["#scene-4", null], ["#scene-0", null], ["#scene-x", null], ["#scene-1x", null]];
+  for (const [hash, want] of cases) expect([hash, sceneOfHash(hash, 3)]).toEqual([hash, want]);
+  expect(sceneOfHash(sceneHash(2), 3)).toBe(2);
+});
+
+test("the trail goes up to the list in the page; the scene is the last step and does not link", () => {
+  expect(explainerTrail(null)).toEqual([{ label: "Explainers" }]);
+  expect(explainerTrail("Circle")).toEqual([{ label: "Explainers", href: LIST_HASH }, { label: "Circle" }]);
+  expect(sceneOfHash(LIST_HASH, 5)).toBeNull();
+});

@@ -91,11 +91,20 @@ export type SpecResult<T> = { readonly ok: true; readonly value: T } | { readonl
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Depth of nesting, counting lists and objects. */
-function depthOf(v: unknown): number {
-  if (Array.isArray(v)) return 1 + Math.max(0, ...v.map(depthOf));
-  if (isRecord(v)) return 1 + Math.max(0, ...Object.values(v).map(depthOf));
-  return 0;
+/**
+ * True when lists and objects nest more than limit deep. Walks with its own stack and stops at the
+ * first value past the limit, so no input, however deep, can overflow the call stack.
+ */
+function deeperThan(v: unknown, limit: number): boolean {
+  const stack: [unknown, number][] = [[v, 0]];
+  while (stack.length > 0) {
+    const [x, d] = stack.pop()!;
+    const kids = Array.isArray(x) ? x : isRecord(x) ? Object.values(x) : undefined;
+    if (kids === undefined) continue;
+    if (d + 1 > limit) return true;
+    for (const k of kids) stack.push([k, d + 1]);
+  }
+  return false;
 }
 
 /** The scene spec's top fields, checked, leaving data, narration and roles to the maker. */
@@ -133,7 +142,7 @@ function makeAll(spec: Pick<ExplainSpec, "scenes" | "theme">, skip: ReadonlySet<
 
 /** Checks a spec value from JSON: its shape, ids, sizes, and that every scene's maker accepts its data. */
 export function validateSpec(value: unknown): SpecResult<ExplainSpec> {
-  if (depthOf(value) > SPEC_LIMITS.depth) return { ok: false, errors: [{ path: "", message: "is nested more than " + SPEC_LIMITS.depth + " deep" }] };
+  if (deeperThan(value, SPEC_LIMITS.depth)) return { ok: false, errors: [{ path: "", message: "is nested more than " + SPEC_LIMITS.depth + " deep" }] };
   const top = isRecord(value) && Array.isArray(value["scenes"]) ? { ...value, scenes: [] } : value;
   const errors = issuesOf(SPEC, top, "").filter((e) => e.path !== "scenes" || !(isRecord(value) && Array.isArray(value["scenes"])));
   const scenes = isRecord(value) && Array.isArray(value["scenes"]) ? value["scenes"] : [];

@@ -1,5 +1,5 @@
 /**
- * bun apps/lara-applet/src/cli.ts pack --out <folder> [--name lara] [--version <v>] [--site <folder>] [--max-bytes <n>]
+ * bun apps/lara-applet/src/cli.ts pack --out <folder> [--name lara] [--version <v>] [--site <folder>] [--max-bytes <n>] [--reviewed <file:line,...>]
  * bun apps/lara-applet/src/cli.ts verify <folder> [--name <paired name>] [--max-bytes <n>]
  *
  * pack builds Lära's page (or takes a built --site folder), packs it into --out and prints the
@@ -12,7 +12,7 @@ import { verify } from "./verify.ts";
 
 export const USAGE = [
   "usage:",
-  "  bun apps/lara-applet/src/cli.ts pack --out <folder> [--name lara] [--version <v>] [--site <folder>] [--max-bytes <n>]",
+  "  bun apps/lara-applet/src/cli.ts pack --out <folder> [--name lara] [--version <v>] [--site <folder>] [--max-bytes <n>] [--reviewed <file:line,...>]",
   "  bun apps/lara-applet/src/cli.ts verify <folder> [--name <paired name>] [--max-bytes <n>]",
 ].join("\n");
 
@@ -54,7 +54,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
   const [command, ...rest] = argv;
   let flags: Flags;
   try {
-    if (command === "pack") flags = parseFlags(rest, ["--out", "--name", "--version", "--site", "--max-bytes"]);
+    if (command === "pack") flags = parseFlags(rest, ["--out", "--name", "--version", "--site", "--max-bytes", "--reviewed"]);
     else if (command === "verify") flags = parseFlags(rest, ["--name", "--max-bytes"]);
     else throw new Error(command === undefined ? "no command" : "unknown command " + command);
     byteCap(flags.values.get("--max-bytes"));
@@ -94,16 +94,18 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
   }
   const site = flags.values.get("--site");
   const version = flags.values.get("--version");
+  const reviewedText = flags.values.get("--reviewed");
+  const reviewed = reviewedText === undefined ? {} : { reviewed: reviewedText.split(",").map((s) => s.trim()).filter((s) => s !== "") };
   try {
     const source = site !== undefined ? { siteDir: site } : { build: await deps.build() };
-    const r = await pack({ ...source, ...cap, out: place.path, name: flags.values.get("--name") ?? "lara", ...(version === undefined ? {} : { version }) });
+    const r = await pack({ ...source, ...cap, out: place.path, name: flags.values.get("--name") ?? "lara", ...(version === undefined ? {} : { version }), ...reviewed });
     deps.out("packed " + r.manifest.files.length + " files into " + r.out);
     deps.out("manifest head:");
     for (const line of r.manifestText.split("\n").slice(0, 12)) deps.out("  " + line);
     deps.out("total: " + r.totalBytes + " bytes (" + (r.totalBytes / 1024).toFixed(1) + " KiB)");
     deps.out("network references: none");
     if (r.unchecked.length > 0) {
-      deps.out("loads computed at run time, not judged by the scan: " + r.unchecked.length);
+      deps.out("network calls the scan cannot judge, passed as reviewed: " + r.unchecked.length);
       for (const u of r.unchecked.slice(0, 20)) deps.out("  " + u.file + ":" + u.line + " " + u.text.replace(/\s+/g, " "));
     }
     return 0;

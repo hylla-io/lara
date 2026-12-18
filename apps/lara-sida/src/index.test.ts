@@ -11,6 +11,6 @@ test("the entry loads by package name and holds no DOM code", () => {
 
 test("the site layout names files that exist", () => {
   const { staticRoot, entrypoints } = entry.siteLayout;
-  for (const f of ["index.html", "paj.html", "map.html", "hand.html", "style.css"]) expect({ f, ok: existsSync(join(staticRoot, f)) }).toEqual({ f, ok: true });
+  for (const f of ["index.html", "paj.html", "map.html", "course.html", "tutor.html", "hand.html", "settings.html", "style.css", "lara.css"]) expect({ f, ok: existsSync(join(staticRoot, f)) }).toEqual({ f, ok: true });
   for (const e of entrypoints) expect({ e, ok: existsSync(e) }).toEqual({ e, ok: true });
 });

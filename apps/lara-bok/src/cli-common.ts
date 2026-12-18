@@ -19,12 +19,14 @@ export interface CliDeps {
   /** The JSONL ledger at path, inside the job's state folder. */
   ledger(path: string): Ledger;
   now(): number;
+  /** The pause between attempts of a call that could not reach its endpoint; a real timer when absent. */
+  sleep?(ms: number): Promise<void>;
   fetch: PutDeps["fetch"];
   /**
    * The course's two models: Savant (the whole book, its key read from the environment at call
    * time) and the stripped Sonnet harness. Absent where no real model may be made.
    */
-  makeCourseModels?(o: { sonnet: "sonnet" | "opus" | "haiku" }): { savant: Model; sonnet: Model };
+  makeCourseModels?(o: { sonnet: "sonnet" | "opus" | "haiku"; /** The most one Savant request may take. */ callTimeoutMs: number }): { savant: Model; sonnet: Model };
 }
 
 export const OPTIONS = {
@@ -40,7 +42,7 @@ export const OPTIONS = {
   "yes-spend-up-to": { type: "string" }, "savant-usd-in": { type: "string" }, "savant-usd-cached-in": { type: "string" },
   "savant-usd-out": { type: "string" }, "sonnet-usd-in": { type: "string" }, "sonnet-usd-out": { type: "string" },
   "sonnet-model": { type: "string" }, "max-rounds": { type: "string" }, "max-chapters": { type: "string" }, "sonnet-notional-cap": { type: "string" }, "max-questions": { type: "string" }, weeks: { type: "string" },
-  "concepts-per-chapter": { type: "string" },
+  "concepts-per-chapter": { type: "string" }, "call-timeout-seconds": { type: "string" },
 } as const;
 
 export type Flags = ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>["values"];

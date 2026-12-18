@@ -109,19 +109,19 @@ test("every advise request carries the hand the page holds now", () => {
 
 test("every failure is a plain sentence; the server's message is shown when it sent one", () => {
   const cases: Array<[number | null, unknown, "load" | "save" | "trace" | "advise", string]> = [
-    [null, null, "save", "Not saved: the server cannot be reached. A copy is kept on this device."],
-    [404, null, "trace", "This server cannot read photos of handwriting yet."],
+    [null, null, "save", "Not saved: Lära on your Mac cannot be reached. A copy is kept on this device."],
+    [404, null, "trace", "Lära on your Mac cannot read photos of handwriting yet."],
     [404, { error: "no-hand", message: "no hand is stored yet; save one first" }, "advise", "There is no hand to change yet: write a few letters first."],
-    [404, { error: "not-found" }, "advise", "This server cannot propose changes to a hand yet."],
-    [413, { error: "too-large", message: "the body is too large" }, "save", "Not saved: the hand and its samples are too large for the server. Remove some samples, then it saves again."],
+    [404, { error: "not-found" }, "advise", "Lära on your Mac cannot propose changes to a hand yet."],
+    [413, { error: "too-large", message: "the body is too large" }, "save", "Not saved: the hand and its samples are too large to keep. Remove some samples, then it saves again."],
     [413, { error: "too-large" }, "trace", "The photo is too large to send. Try a smaller photo."],
-    [503, { error: "no-reader" }, "trace", "No reader is set up on this server, so this cannot be done right now."],
+    [503, { error: "no-reader" }, "trace", "The reader is not switched on on your Mac yet, so this cannot be done right now."],
     [402, { error: "limit" }, "advise", "The spending limit for the reader is reached. Nothing was charged for this."],
     [502, { error: "reader-failed" }, "trace", "The reader did not give a usable answer. Try again."],
-    [422, { error: "bad-hand", message: "glyphs.a[0].advance: must be a number" }, "save", "Not saved: the server says the hand is not valid (glyphs.a[0].advance: must be a number)."],
-    [500, { error: "store", message: "disk\nfull" }, "load", "That did not work (the server answered 500: disk full)."],
+    [422, { error: "bad-hand", message: "glyphs.a[0].advance: must be a number" }, "save", "Not saved: Lära on your Mac says the hand is not valid (glyphs.a[0].advance: must be a number)."],
+    [500, { error: "store", message: "disk\nfull" }, "load", "That did not work (Lära on your Mac said: disk full)."],
   ];
-  expect(handFailure(null, null, "save", { deviceFull: true })).toBe("Not saved: the server cannot be reached. This device's storage is full too, so the change is kept only in this open page until it saves.");
+  expect(handFailure(null, null, "save", { deviceFull: true })).toBe("Not saved: Lära on your Mac cannot be reached. This device's storage is full too, so the change is kept only in this open page until it saves.");
   expect(handFailure(413, null, "save", { deviceFull: true })).toContain("kept only in this open page");
   for (const [status, body, what, want] of cases) expect({ status, what, got: handFailure(status, body, what) }).toEqual({ status, what, got: want });
   expect(serverMessage({ message: "x".repeat(300) }).length).toBe(200);

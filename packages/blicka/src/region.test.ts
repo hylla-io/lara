@@ -38,7 +38,10 @@ describe("readRegion: delivery", () => {
     expect(model.requests[0]!.json?.schema).toBe(REGION_SCHEMA);
     expect(promptOf(model.requests[0]).endsWith(formatLine("json-schema"))).toBe(true);
     expect(out.result.latex).toBe(String.raw`\frac{1}{2}`);
-    expect(out.meta.fixes.length).toBe(1);
+    expect(out.meta.fixes).toEqual([
+      "a form feed before \"rac\" (\\frac) made a LaTeX backslash again: the text as given does not parse",
+      'latex[0] changed by a repair: before "\\frac{1}{2}", after "\\\\frac{1}{2}"',
+    ]);
   });
 
   test("json-schema with no parsed json falls back to the extractor", async () => {
@@ -232,4 +235,13 @@ describe("region prompts", () => {
       });
     }
   }
+});
+
+describe("readRegion: an unsettled repair is a doubt", () => {
+  test("a line break before a command name is kept and shown as a doubt with the other reading", async () => {
+    const model = scriptedModel([{ text: String.raw`{"kind": "latex", "latex": ["a = 1\nu = 2"]}` }]);
+    const out = await readRegion(model, { ...fenced, want: "latex" });
+    expect(out.result.latex).toBe("a = 1\nu = 2");
+    expect(out.result.doubts[0]).toMatchObject({ alternatives: [String.raw`a = 1\nu = 2`] });
+  });
 });

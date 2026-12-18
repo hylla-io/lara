@@ -20,7 +20,8 @@ async function storedCount(page: Page, base: string, pageId: string): Promise<nu
   return (((await res.json()) as { strokes?: unknown[] }).strokes ?? []).length;
 }
 
-const syncText = async (page: Page): Promise<string> => (await page.textContent("#sync-status")) ?? "";
+/** The sync words the shell's panel shows beside its dot, as syncMark gives them (the shell starts them with a capital). */
+const syncText = async (page: Page): Promise<string> => ((await page.textContent("#shell-menu .menu-sync")) ?? "").toLowerCase();
 
 async function fresh(page: Page, base: string, pageId: string): Promise<void> {
   await page.goto(base + "/?page=" + pageId);

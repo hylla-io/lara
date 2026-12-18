@@ -60,6 +60,7 @@ export function initPhoto(target: PhotoTarget): void {
   const overlay = must<SVGSVGElement>("#photo-overlay");
   const expect = must<HTMLInputElement>("#photo-expect");
   const traceBtn = must<HTMLButtonElement>("#photo-trace");
+  const next = must<HTMLElement>("#photo-next");
   const status = must<HTMLElement>("#photo-status");
   const summary = must<HTMLElement>("#photo-summary");
   const list = must<HTMLUListElement>("#photo-letters");
@@ -73,7 +74,11 @@ export function initPhoto(target: PhotoTarget): void {
   let busy = false;
 
   const size = (): { width: number; height: number } => ({ width: photo?.width ?? 1, height: photo?.height ?? 1 });
-  const paintTraceButton = (): void => traceBtn.setAttribute("aria-disabled", String(photo === null || busy));
+  // The characters and the trace button show only once there is a photo to trace.
+  const paintTraceButton = (): void => {
+    next.hidden = photo === null;
+    traceBtn.setAttribute("aria-disabled", String(busy));
+  };
 
   function drawOverlay(): void {
     const s = size();
@@ -122,11 +127,10 @@ export function initPhoto(target: PhotoTarget): void {
   function render(focusKey?: string): void {
     drawOverlay();
     list.replaceChildren(...items.map((it, n) => {
-      const choice = (label: string, d: Decision, disabled: boolean): HTMLButtonElement => {
-        const b = el("button", { text: label, attrs: { type: "button", "aria-pressed": String(it.decision === d), "data-focus": it.id + ":" + d } });
-        if (disabled) b.setAttribute("aria-disabled", "true");
+      const choice = (label: string, d: Decision, disabled: boolean): HTMLButtonElement | null => {
+        if (disabled) return null;
+        const b = el("button", { class: "btn", text: label, attrs: { type: "button", "aria-pressed": String(it.decision === d), "data-focus": it.id + ":" + d } });
         b.addEventListener("click", () => {
-          if (disabled) return;
           items = decide(items, it.id, it.decision === d ? "undecided" : d);
           render(it.id + ":" + d);
         });
@@ -134,10 +138,12 @@ export function initPhoto(target: PhotoTarget): void {
       };
       const noKey = it.key === undefined;
       const words = "Letter " + (n + 1) + ": “" + it.char + "”" + (noKey ? ". The trainer does not ask for this character." : "");
-      return el("li", { class: "traced-item traced-" + it.decision }, [
+      // A character the trainer does not ask for cannot be accepted, so it offers only Reject.
+      const choices = [choice("Accept", "accepted", noKey), choice("Reject", "rejected", false)].filter((b): b is HTMLButtonElement => b !== null);
+      return el("li", { class: "row traced-item traced-" + it.decision }, [
         letterPicture(it),
-        el("span", { text: words }),
-        el("div", { class: "hand-row", attrs: { role: "group", "aria-label": "Letter " + (n + 1) } }, [choice("Accept", "accepted", noKey), choice("Reject", "rejected", false)]),
+        el("span", { class: "t", text: words }),
+        el("div", { class: "btns", attrs: { role: "group", "aria-label": "Letter " + (n + 1) } }, choices),
       ]);
     }));
     addBtn.hidden = items.length === 0;

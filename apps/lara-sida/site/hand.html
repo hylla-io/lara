@@ -4,68 +4,80 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>Lära: my hand</title>
-<link rel="stylesheet" href="/style.css">
+<title>My hand · Lära</title>
+<link rel="stylesheet" href="/lara.css">
+<script src="/assets/theme-boot.js"></script>
 <script type="module" src="/assets/hand-page.js"></script>
 </head>
-<body class="hand-page">
-<header class="bar">
-  <nav aria-label="Lära" class="group">
-    <a href="/">Notebook</a>
-    <a href="/map.html">Map</a>
-    <a href="/hand.html" aria-current="page">My hand</a>
-  </nav>
-  <p id="save-state" class="save-state"></p>
-</header>
-<main id="hand-main">
-  <h1>My hand</h1>
-  <p class="intro">Write each letter a few times, with Pencil or from a photo of your writing. The page fits your letters and draws them back with a little variation, the way a hand varies. Ask the agent to change what you do not like. Nothing here is a learning model: your hand is a set of letter shapes and settings you can see and change.</p>
-  <p id="hand-note" class="note" role="status"></p>
-  <section id="trainer-part" aria-label="Train your letters">
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<div class="app p-hand" id="app">
+<div class="view" id="main" tabindex="-1">
+<main class="page hand">
+  <section id="start" aria-labelledby="start-h">
+    <div class="head">
+      <p class="eyebrow"><span class="dot"></span><span id="start-gist">Loading your hand…</span></p>
+      <h1 id="start-h" tabindex="-1">My hand</h1>
+      <p class="lede">Lära learns how you write each letter, then writes back in your hand.</p>
+    </div>
+    <div class="btns sect"><a class="btn primary lg" id="start-train" href="#train">Start with a</a></div>
+    <ul class="rows sect" aria-label="Your hand">
+      <li><a class="row" href="#variations"><span class="t"><b>Variations</b><span>How your hand looks, drawn back</span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a></li>
+      <li><a class="row" href="#tune"><span class="t"><b>Tune in words</b><span>Say what looks wrong; keep each change or not</span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a></li>
+    </ul>
+    <p id="hand-note" class="small muted"></p>
+  </section>
+
+  <section id="steps" aria-labelledby="step-h" hidden>
+    <div class="head">
+      <nav class="seg" aria-label="My hand"><a href="#train" data-step-link="train">Train</a><a href="#variations" data-step-link="variations">Variations</a><a href="#tune" data-step-link="tune">Tune in words</a></nav>
+      <p class="eyebrow hand-eyebrow" id="step-eyebrow"></p>
+      <h1 id="step-h" tabindex="-1"></h1>
+      <p class="lede" id="step-lede"></p>
+    </div>
+
     <div id="trainer"></div>
-  </section>
 
-  <section id="photo-part" aria-labelledby="photo-heading">
-    <h2 id="photo-heading">From a photo</h2>
-    <p class="note">Take a photo of a page of your writing, or choose one. Type the characters on it in order, so the reader knows what to look for. Then accept or reject each letter it finds.</p>
-    <div class="hand-row">
-      <label for="photo-file" class="file-label">Take or choose a photo</label>
-      <input type="file" id="photo-file" accept="image/*" capture="environment">
-    </div>
-    <div id="photo-stage" class="photo-stage" hidden>
-      <img id="photo-img" alt="Your photo">
-      <svg id="photo-overlay" aria-hidden="true"></svg>
-    </div>
-    <div class="hand-row">
-      <label for="photo-expect">The characters on the photo, in order</label>
-      <input type="text" id="photo-expect" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2000">
-    </div>
-    <button type="button" id="photo-trace" aria-disabled="true">Trace the letters</button>
-    <p id="photo-status" class="note" role="status"></p>
-    <p id="photo-summary" class="note"></p>
-    <ul id="photo-letters" class="hand-list" aria-label="Letters found on the photo"></ul>
-    <div id="photo-left-out-part" hidden>
-      <h3 id="photo-left-out-heading">Left out</h3>
-      <ul id="photo-left-out" class="hand-list" aria-labelledby="photo-left-out-heading"></ul>
-    </div>
-    <div class="hand-row">
-      <button type="button" id="photo-add" hidden>Add the accepted letters to the trainer</button>
-    </div>
-  </section>
+    <details class="more" id="photo-part" data-part="train">
+      <summary><svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></svg>From a photo instead <span class="muted small">a page you wrote by hand</span></summary>
+      <div class="body">
+        <p class="muted">Lära finds the letters on the photo and you accept or reject each one. Lära on your Mac sends the photo to a model that reads handwriting.</p>
+        <div class="btns"><label class="btn file-btn"><input type="file" id="photo-file" class="sr" accept="image/*" capture="environment"><svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></svg>Take or choose a photo</label></div>
+        <div id="photo-stage" class="photo-stage" hidden>
+          <img id="photo-img" alt="Your photo">
+          <svg id="photo-overlay" aria-hidden="true"></svg>
+        </div>
+        <div id="photo-next" hidden>
+          <label class="hand-label" for="photo-expect">The characters on the photo, in order</label>
+          <div class="field"><input type="text" id="photo-expect" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2000"><button type="button" class="btn" id="photo-trace">Trace the letters</button></div>
+        </div>
+        <p id="photo-status" class="small muted" role="status"></p>
+        <p id="photo-summary" class="small muted"></p>
+        <ul id="photo-letters" class="rows hand-list" aria-label="Letters found on the photo"></ul>
+        <div id="photo-left-out-part" hidden>
+          <h3 id="photo-left-out-heading" class="sect-h">Left out</h3>
+          <ul id="photo-left-out" class="hand-list small muted" aria-labelledby="photo-left-out-heading"></ul>
+        </div>
+        <div class="btns"><button type="button" class="btn" id="photo-add" hidden>Add the accepted letters to the trainer</button></div>
+      </div>
+    </details>
 
-  <section id="advise-part" aria-labelledby="advise-heading">
-    <h2 id="advise-heading">Ask the agent</h2>
-    <form id="advise-form">
-      <label for="advise-say">What should change in your hand?</label>
-      <textarea id="advise-say" rows="3" maxlength="2000" placeholder="the tail of y is too long, and my a varies too much"></textarea>
-      <button type="submit" id="advise-ask">Ask</button>
-    </form>
-    <p id="advise-status" class="note" role="status"></p>
-    <p id="advise-explain" class="advise-explain"></p>
-    <ul id="advise-list" class="hand-list" aria-label="Proposed changes"></ul>
-    <button type="button" id="advise-undo" aria-disabled="true">Undo the last accepted change</button>
+    <section id="advise-part" data-part="tune" aria-label="Ask the agent">
+      <form id="advise-form" class="sect">
+        <label class="sr" for="advise-say">What should change in your hand?</label>
+        <div class="field"><textarea id="advise-say" rows="3" maxlength="2000" placeholder="the tail of y is too long, and my a varies too much"></textarea><button type="submit" class="btn primary" id="advise-ask">Ask</button></div>
+        <p class="goes small muted">Your words and your letter shapes go to the agent, through Lära on your Mac.</p>
+      </form>
+      <p id="advise-status" class="muted" role="status"></p>
+      <p id="advise-explain" class="advise-explain"></p>
+      <ol id="advise-list" class="hand-list advise-list" aria-label="Proposed changes"></ol>
+      <div class="btns"><button type="button" class="btn quiet" id="advise-undo" hidden>Undo the last change</button></div>
+      <p class="small muted">The shapes you wrote are never changed.</p>
+    </section>
   </section>
 </main>
-<p id="announce" class="visually-hidden" role="status"></p>
+</div>
+</div>
+<p id="announce" class="sr" role="status"></p>
 </body>
 </html>

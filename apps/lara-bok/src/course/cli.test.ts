@@ -4,13 +4,15 @@ import { runCli } from "../cli.ts";
 import { COURSE_USAGE } from "./cli.ts";
 import type { CliDeps } from "../cli-common.ts";
 import { memoryStore } from "../state.ts";
-import { courseFolder, fakeSavant, fakeSonnet } from "./course.test-support.ts";
+import { courseFolder, fakeSavant, fakeSonnet, savantCutOn } from "./course.test-support.ts";
 
 function deps(models?: () => { savant: Model; sonnet: Model }) {
   const files = courseFolder("lib");
   const lines: string[] = [];
   const ledgers = new Map<string, Ledger>();
   let made = 0;
+  const asked: { sonnet: string; callTimeoutMs: number }[] = [];
+  const slept: number[] = [];
   const store = memoryStore();
   const d: CliDeps = {
     readText: async (p) => files.get(p) ?? Promise.reject(new Error("no file " + p)),
@@ -22,10 +24,11 @@ function deps(models?: () => { savant: Model; sonnet: Model }) {
     store,
     ledger: (path) => ledgers.get(path) ?? (ledgers.set(path, memoryLedger()), ledgers.get(path)!),
     now: () => 0,
+    sleep: async (ms) => void slept.push(ms),
     fetch: async () => ({ status: 200, text: async () => "" }),
-    ...(models ? { makeCourseModels: () => (made++, models()) } : {}),
+    ...(models ? { makeCourseModels: (o: { sonnet: string; callTimeoutMs: number }) => (made++, asked.push(o), models()) } : {}),
   };
-  return { d, lines, ledgers, store, made: () => made };
+  return { d, lines, ledgers, store, made: () => made, asked, slept };
 }
 
 const prices = ["--savant-usd-in", "2", "--savant-usd-cached-in", "0.2", "--savant-usd-out", "8", "--sonnet-usd-in", "3", "--sonnet-usd-out", "15"];
@@ -107,5 +110,39 @@ describe("course plan and course run", () => {
     expect(await t.store.read("lib/curriculum.json")).not.toBeNull();
     expect(await runCli(args, t.d)).toBe(0);
     expect(savant.requests.length + sonnet.requests.length).toBe(calls);
+  });
+
+  test("run gives Savant a per-call limit: --call-timeout-seconds, 1200 by default", async () => {
+    const t = deps(() => ({ savant: fakeSavant(), sonnet: fakeSonnet() }));
+    expect(await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", ...prices], t.d)).toBe(0);
+    expect(t.asked.map((o) => o.callTimeoutMs)).toEqual([1_200_000]);
+    expect(await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", "--call-timeout-seconds", "1800", ...prices], t.d)).toBe(0);
+    expect(t.asked.map((o) => o.callTimeoutMs)).toEqual([1_200_000, 1_800_000]);
+    expect(await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", "--call-timeout-seconds", "0", ...prices], t.d)).not.toBe(0);
+    expect(t.asked).toHaveLength(2);
+    expect(COURSE_USAGE.join("\n")).toContain("--call-timeout-seconds");
+  });
+
+  test("an unreachable Savant call is tried three times, 30 seconds apart, each in the ledger; then its book stops and the run goes on", async () => {
+    const savant = savantCutOn("Angles and Circles");
+    const t = deps(() => ({ savant, sonnet: fakeSonnet() }));
+    expect(await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", ...prices], t.d)).toBe(1);
+    expect(t.slept).toEqual([30_000, 30_000]);
+    const failed = (await t.ledgers.get("lib/course-ledger.jsonl")!.entries()).filter((e) => e.outcome === "unreachable");
+    expect(failed).toHaveLength(3);
+    expect(new Set(failed.map((e) => e.tag)).size).toBe(1);
+    expect(failed.every((e) => (e.costEstimateUsd ?? 0) > 0)).toBe(true);
+    const out = t.lines.join("\n");
+    expect(out).toContain("lara-bok: a Savant call could not reach the endpoint (attempt 1 of 3); trying again in 30 seconds.");
+    expect(out).toContain("lara-bok: a Savant call could not reach the endpoint (attempt 2 of 3); trying again in 30 seconds.");
+    expect(out).toContain("Stages A and B: First Proofs");
+    expect(out).toMatch(/Wrote \d+ concepts/u);
+    expect(t.lines.at(-1)).toBe("1 book stopped on a Savant call that could not reach the endpoint after 3 attempts: Angles and Circles. Their finished answers are kept; the course above is without them. Run again with --retry-lost to ask those calls again.");
+    // The failed call is not sent again without --retry-lost; with it, it is.
+    const before = savant.requests.length;
+    await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", ...prices], t.d).catch(() => 1);
+    expect(savant.requests.length).toBe(before);
+    expect(await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", "--retry-lost", ...prices], t.d)).toBe(1);
+    expect(savant.requests.length).toBeGreaterThan(before);
   });
 });

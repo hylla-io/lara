@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { type Graph, LICENCES, type Source, toJson } from "karta";
-import type { Model, Request } from "uttag";
+import { isModelError, type Model, type Request } from "uttag";
 import { addUsage, type Usage } from "../call-log.ts";
 import type { LostCall } from "../calls.ts";
 import { joinLibrary } from "../library-join.ts";
@@ -147,6 +147,8 @@ export interface CourseResult {
   games: Games;
   held: Held[];
   untagged: { source: string; name: string }[];
+  /** Books stopped by a call that could not reach its endpoint; their finished answers stay in their call logs. */
+  stopped: { id: string; title: string; reason: string }[];
   usage: { savant: Usage; sonnet: Usage };
 }
 
@@ -171,21 +173,34 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
   const sonnetCost = o.estimateSonnetUsd ? { estimateUsd: o.estimateSonnetUsd } : {};
   const held: Held[] = [];
   const books: CourseResult["books"] = [];
+  const stopped: CourseResult["stopped"] = [];
   let library = await loadLibrary(o.store, o.dir);
   for (const book of o.course.books) {
     say("Stages A and B: " + book.source.title);
-    const r = await buildBookGraph({
-      ...common, book, savant: o.savant, sonnet: o.sonnet, savantCalls: files.savantCalls(book.source.id), sonnetCalls: files.sonnetCalls(book.source.id),
-      ...(o.maxRounds !== undefined ? { maxRounds: o.maxRounds } : {}), ...(o.maxQuestions !== undefined ? { maxQuestions: o.maxQuestions } : {}),
-      ...(o.maxChapters !== undefined ? { maxChapters: o.maxChapters } : {}),
-      ...(o.estimateSavantUsd ? { estimateSavantUsd: o.estimateSavantUsd } : {}), ...(o.estimateSonnetUsd ? { estimateSonnetUsd: o.estimateSonnetUsd } : {}),
-    });
+    let r: Awaited<ReturnType<typeof buildBookGraph>>;
+    try {
+      r = await buildBookGraph({
+        ...common, book, savant: o.savant, sonnet: o.sonnet, savantCalls: files.savantCalls(book.source.id), sonnetCalls: files.sonnetCalls(book.source.id),
+        ...(o.maxRounds !== undefined ? { maxRounds: o.maxRounds } : {}), ...(o.maxQuestions !== undefined ? { maxQuestions: o.maxQuestions } : {}),
+        ...(o.maxChapters !== undefined ? { maxChapters: o.maxChapters } : {}),
+        ...(o.estimateSavantUsd ? { estimateSavantUsd: o.estimateSavantUsd } : {}), ...(o.estimateSonnetUsd ? { estimateSonnetUsd: o.estimateSonnetUsd } : {}),
+      });
+    } catch (e) {
+      // One call that could not be reached, after its retries, stops only its book: the answers it has are kept.
+      if (!isModelError(e, "unreachable")) throw e;
+      stopped.push({ id: book.source.id, title: book.source.title, reason: e.message });
+      say("Stopped " + book.source.title + ": " + e.message + ". Its finished answers are kept; going on to the next book.");
+      continue;
+    }
     add(savantUsage, r.usage.savant);
     add(sonnetUsage, r.usage.sonnet);
     held.push(...r.held);
     await o.store.write(files.bookGraph(book.source.id), toJson(r.graph));
     books.push({ id: book.source.id, graph: r.graph, questions: r.questions });
     library = addBook(library, r.graph, { replace: true });
+  }
+  if (books.length === 0 && stopped.length > 0) {
+    throw new Error("lara-bok: every book stopped on a call that could not reach its endpoint (" + stopped.map((s) => s.title).join(", ") + "); their finished answers are kept. Run again with --retry-lost to ask those calls again.");
   }
   if (books.length === 0) throw new Error("lara-bok: the course lists no book");
   await saveLibrary(o.store, o.dir, library);
@@ -224,7 +239,7 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
   await o.store.write(files.games, JSON.stringify(games.games, null, 2) + "\n");
   await o.store.write(files.held, JSON.stringify({ held, untagged: sets.untagged }, null, 2) + "\n");
   return {
-    books, graph: sets.graph, courseGraph, curriculum: cur.curriculum, games: games.games, held, untagged: sets.untagged,
+    books, graph: sets.graph, courseGraph, curriculum: cur.curriculum, games: games.games, held, untagged: sets.untagged, stopped,
     usage: { savant: savantUsage, sonnet: sonnetUsage },
   };
 }

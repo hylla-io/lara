@@ -649,3 +649,137 @@ by meaning (`--embed`) is apart from the reader, with its own cap (see "Search")
 
 FUNDERA_URL (default `http://127.0.0.1:8791`) must be http on 127.0.0.1, localhost or [::1], or
 the server does not start. With `--allow-remote-math` it may instead be any https address.
+
+## Course and tutor
+
+The course is what lara-bok's course pipeline wrote, read from the course folder
+`<data>/course/` (`--data`, default `data`): `course.json` (the books it is built from),
+`books/<id>.json` (one per book done), `course-graph.json` (karta's graph with the
+curriculum's lessons and tours), `curriculum.json` and `games.json`. The server only reads
+them, again on each request when they changed. It never writes there and never invents content.
+
+**One content shape, many views.** Each answer below is compact JSON sent once. It holds
+everything the views of that screen need, so a page switches view (list, cards, outline, map,
+and so on, from its ≡ menu) by drawing the same data again, with no second request. Each
+level holds the level below only as ids and titles: the course has tracks, a track has units
+with concept titles and gists, a concept has its summary and deep parts. Start high, open on
+request.
+
+**Not built yet.** Every GET answers 200 with `ready` and `reason`. When `course-graph.json`
+is absent, or does not read or check, `ready` is false, `reason` is `"The course is still
+being built from your books"`, and every list is empty; a by-id route answers the same empty
+shape (its object `null`), not 404. When the graph is there but `curriculum.json` is not,
+`ready` is true, `tracks` is empty and `reason` is `"The course plan is still being made"`.
+When ready and nothing is wrong, `reason` is `null`. Text from the course (titles, gists,
+blocks) is model output: a page puts it in as text, never as HTML.
+
+Shared pieces:
+- `Mastery` = `{ state: "new" | "learning" | "mastered", strength, due }`: `strength` 0 to 1
+  now (karta's scheduler over the stored reviews), `due` epoch ms of the next review or
+  `null` for a concept never reviewed; mastered at strength 0.8 or more, as in "Study", unless
+  its latest review was "again" (then `learning`).
+- `BookRef` = `{ book, section, title }`: `book` the source id, `section` the chapter and
+  section as one line (`"2 Limits / 2.1 One-sided limits"`, or the chapter alone, or `null`),
+  `title` the book's title.
+- `ProblemRef` = `{ id, title, done }`: `title` the start of the statement's text (at most
+  80 characters, `…` where cut), `done` true once an answer to it was right.
+- `Block` is karta's block (`text`, `list`, `table`, `steps`, `math`, `quote`, `scene`).
+
+### Reading
+
+- `GET /api/course` → 200 `{ v: 1, ready, reason, books: [{ id, title, built }], tracks: [{ id,
+  group, name, units, concepts, mastered, progress }], waiting, today: { next, reviews }, games: [{ id,
+  form, title }] }`. `waiting` counts the tracks of the plan with nothing in them yet (their
+  books are not read), so a page says so in one line instead of listing empty tracks. `books` from `course.json` (`built` true when `books/<id>.json`
+  exists); `group` is `relearn`, `new` or `fun`; `units` and `concepts` are counts,
+  `mastered` the count mastered, `progress` 0 to 1 (mastered concepts, or for a fun track
+  problems done, over all). A track with no units is left out. `today.next` is the one next
+  thing or `null`: `{ kind: "review" | "concept" | "problem", id, title, track, unit, why }`
+  (`why` one plain line, such as "Due for review" or "Next in Calculus 1"); the first due review
+  wins; else, walking the tracks begun first and then the rest, each unit in order, its first
+  concept not mastered, else its first problem not done. Without a plan, the first concept of
+  karta's frontier. `today.reviews` = `[{ id, title, due }]`, concepts due
+  now, soonest first, at most 20. `games` lists every game a page can play; `title` is a plain
+  line by form. Games are read only through lara-bok's `publicGame`, so no answer, wrong step or
+  reason ever reaches the server's memory; a `spot-the-wrong-step` game is left out, since
+  without its wrong step nothing here can check it.
+- `GET /api/course/track/<id>` → 200 `{ v: 1, ready, reason, track }`, `track` = `{ id,
+  group, name, progress, units: [{ id, title, concepts: [{ id, title, gist, mastery }], problems:
+  ProblemRef[], readings: BookRef[] }] }`, or `null` when not ready; 404 `not-found` for an
+  unknown track when ready.
+- `GET /api/course/concept/<id>` (the id URI-encoded) → 200 `{ v: 1, ready, reason, concept }`,
+  `concept` = `{ id, title, kind, gist, summary, deep: Block[], books: BookRef[], needs:
+  [{ id, title }], opens: [{ id, title }], problems: ProblemRef[], mastery, track }`: `gist`
+  karta's one line, `summary` its short text, `deep` its ordered parts; `needs` the direct
+  prerequisites, `opens` the concepts that directly need it; `track` = `{ id, unit }` of the
+  first unit that teaches it, or `null`. 404 `not-found` when ready and no such concept.
+- `GET /api/course/graph` → 200 `{ v: 1, ready, reason, nodes: [{ id, title, gist, state,
+  track }], edges: [{ from, to, kind }] }`: every concept, `state` its mastery state, `track`
+  the id of the first track teaching it or `null`; edges of kinds `prereq`, `uses`,
+  `encompasses`, `example-of`, `next-step`, `contrasts` (never `same-as`), read "from
+  kind to" as in karta.
+- `GET /api/course/problem/<id>` → 200 `{ v: 1, ready, reason, problem }`, `problem` = `{ id,
+  title, statement: Block[], concepts: [{ id, title }], difficulty, answer: { kind, options? },
+  hintCount, book: BookRef | null, done, tries }`. No answer value, hint or solution (as
+  `publicProblem` in "Study"). 404 `not-found` when ready and no such problem.
+- `GET /api/course/game/<id>` → 200 `{ v: 1, ready, reason, game }`, the game as a page may see
+  it: `what-does-this-need` `{ form, id, concept: { id, title }, options: [{ id, title }] }`;
+  `match-statement-to-name` `{ form, id, statements: string[], names: string[] }` (two lists in
+  a fixed shuffled order); `spot-the-wrong-step` `{ form, id, concept, claim, steps }`;
+  `daily-puzzle` `{ form, id, day, problem: ProblemRef }`; `olympiad-of-the-week` `{ form, id,
+  week, problem: ProblemRef, hintCount }`. No answer, wrong step, reason or hint is in it. 404
+  `not-found` when ready and no such game (a `spot-the-wrong-step` game too).
+
+### Writing
+
+Progress is kept in `<data>/course-progress.json` (`{ v: 1, reviews: { <concept>: [{ at,
+grade, credit }] }, attempts: [{ at, problem, right }], hints: { <problem>: n } }`), replaced
+whole and atomically; at most 8 MiB, else 507 `full`. The writes follow "Writes to /api/".
+
+- `POST /api/course/answer` takes one of:
+  - `{ problem, answer }`: graded as `POST /api/problem/<id>/check` grades (karta for a number
+    or a choice, the math service's `/equal` for an expression; a proof or free answer is
+    `cannot-check`). A right or wrong verdict is kept as an attempt and is a review of the
+    problem's concepts (right: good, wrong: again).
+  - `{ concept, grade: "again" | "hard" | "good" | "easy" }`: a review, credit flowing as in
+    `POST /api/mastery`.
+  - `{ game, answer }`: `what-does-this-need` an id list, right when it is exactly the
+    options that are the concept's direct prerequisites in the graph; `match-statement-to-name` a
+    list of `[statement index, name index]` pairs into the lists the page was sent, right when
+    each statement is the one line of the concept with that name and no name is used twice.
+    Graded from the graph, never from a stored answer. Not kept.
+
+  → 200 `{ verdict: "right" | "wrong" | "cannot-check", why?, mastery: { <concept>: Mastery },
+  done?, next }`: `mastery` for the concepts this touched; `done` for a problem; `next` the
+  same as `today.next`. A game's `right`/`wrong` adds `checked: "rule"`. 400 `bad-request`; 404
+  `not-found`; 409 `not-ready` when the course is not built.
+- `POST /api/course/hint` `{ problem, n }` → 200 `{ n, hint: Block[], hintCount }`, the nth
+  stored hint (from 0), one at a time; kept in `hints`. For an olympiad game, `{ game, n }`
+  gives its nth hint (0 to 2) as `[{ kind: "text", text }]`. 404 `not-found` for no hint n.
+
+### The tutor
+
+- `GET /api/tutor` → 200 `{ v: 1, on, reason, turns }`: whether the tutor can be asked, said
+  before anything is asked, so a page shows no question box and no "Ask the tutor" while it is
+  off. `reason` is `null` when on, else one plain sentence for a learner (never a setting's
+  name): off, `"The tutor is not switched on on your Mac yet"`; a tutor choice it cannot use,
+  `"The tutor cannot start on your Mac just now"` (the why goes to the server's log); course not
+  built, `"The course is still being built from your books"`. `turns` is the kept
+  conversation, oldest first, at most 20: `[{ question, about: { concept } | { problem } | null,
+  blocks: TutorBlock[], hintLevel, gaveAnswer }]`, so leaving the page and coming back loses
+  nothing.
+- `POST /api/tutor/ask` `{ question, concept?, problem? }` (`question` 1 to 2000
+  characters; at most one of `concept` and `problem`, ids of the course graph) → 200 `{ on:
+  true, blocks: TutorBlock[], hintLevel, gaveAnswer }` or `{ on: false, reason }`.
+  `TutorBlock` is lara-larare's (`text`, `math`, `concept` pointer `{ conceptId, text? }`,
+  `section` pointer `{ source, chapter?, section?, text? }`, `hint` `{ level 1 to 3, text }`,
+  `answer`, `next`, `check`, `unsure`, `remember`). On a problem the tutor gives hints
+  before answers: the next hint level only, and the answer only when he asks for it plainly.
+  Every pointer names a concept or a source of the course graph; one that does not is dropped.
+- The tutor is on only when the server starts with `LARA_TUTOR` set (lara-larare's choice:
+  `claude-code:opus`, or `openrouter:<model id>` with `LARA_TUTOR_PROVIDERS` and its key), at
+  most 50 calls a day over `data/ledger-tutor.jsonl`. Off, or a choice it cannot use, or the
+  course not built: `{ on: false, reason }` with the reason `GET /api/tutor` gives. The body is checked first (400), and an id the
+  course graph does not hold is 404 `not-found`. A model failure is 503 `tutor` with a plain
+  message. One question is answered at a time. The conversation is kept in
+  `data/tutor/session.json` and the tutor's notes in `data/tutor/me.notes.json`.

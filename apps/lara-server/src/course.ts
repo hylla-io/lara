@@ -1,0 +1,724 @@
+/**
+ * The course, read from what lara-bok's course pipeline wrote into <data>/course/, and the
+ * learner's progress through it, kept in <data>/course-progress.json. CONTRACT.md, "Course and
+ * tutor", is the contract. Each answer is one compact shape a page draws in several views.
+ *
+ * Nothing is invented: while the course graph is absent or does not check, every answer is the
+ * same empty shape with a plain reason. Answers, hints and solutions never leave here but one
+ * hint at a time; a game's answer never leaves at all.
+ */
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  type Block, checkGraph, frontier, type Graph, type Grade, type Problem, readGraph, type ReviewEvent, reviewEvents, type Scheduler, type Span,
+} from "karta";
+import { courseFiles, publicGame, type PublicGame } from "lara-bok";
+import {
+  type AnswerReply, type BookRef, type ConceptView, COURSE_NO_PLAN, COURSE_NOT_BUILT, type CourseBlock, type CourseHead, type CourseView,
+  type GameBody, type GameForm, type GameView, type GraphView, type HintReply, isRecord, MAP_EDGE_KINDS, type MapEdgeKind, type MasteryView, type Named,
+  type NextThing, type ProblemRef, type ProblemView, TRACK_GROUPS, type TrackGroup, type TrackView, type UnitView,
+} from "lara-delat";
+import { privateTextFile, type TextFile } from "./files.ts";
+import type { MathDoor } from "./math.ts";
+import { checkAnswer } from "./study-api.ts";
+import { GRADES, type GradeName, isGradeName } from "./study.ts";
+
+export const API_COURSE = "/api/course";
+export const API_COURSE_TRACK = "/api/course/track/";
+export const API_COURSE_CONCEPT = "/api/course/concept/";
+export const API_COURSE_GRAPH = "/api/course/graph";
+export const API_COURSE_PROBLEM = "/api/course/problem/";
+export const API_COURSE_GAME = "/api/course/game/";
+export const API_COURSE_ANSWER = "/api/course/answer";
+export const API_COURSE_HINT = "/api/course/hint";
+
+export const PROGRESS_VERSION = 1;
+export const MAX_PROGRESS_BYTES = 8 * 1024 * 1024;
+const MASTERED_AT = 0.8;
+const MAX_REVIEWS_LISTED = 20;
+const MAX_TITLE = 80;
+const MAX_ANSWER = 2000;
+const MAX_LIST = 64;
+
+/** The course folder's files, read by name ("course.json", "books/<id>.json"). */
+export interface CourseFiles {
+  /** The text, or null when the file does not exist. */
+  read(name: string): Promise<string | null>;
+  /** Changes whenever the file changes; null when it does not exist. */
+  stamp(name: string): Promise<string | null>;
+}
+
+export function nodeCourseFiles(dir: string): CourseFiles {
+  return {
+    read: (name) => privateTextFile(join(dir, name)).read(),
+    async stamp(name) {
+      try {
+        const s = await stat(join(dir, name));
+        return s.mtimeMs + ":" + s.size;
+      } catch (e) {
+        if ((e as { code?: string }).code === "ENOENT" || (e as { code?: string }).code === "ENOTDIR") return null;
+        throw e;
+      }
+    },
+  };
+}
+
+/** The progress file does not read; the server answers 500 store and leaves it as it is. */
+export class CourseStoreError extends Error {
+  override name = "CourseStoreError";
+}
+
+/** The progress file would pass its cap; 507 full. */
+export class CourseFullError extends Error {
+  override name = "CourseFullError";
+}
+
+// ---- What lara-bok wrote, read and checked ----
+
+interface Reading {
+  source: string;
+  chapter: string | null;
+  section: string | null;
+}
+
+interface Unit {
+  id: string;
+  title: string;
+  concepts: string[];
+  readings: Reading[];
+  problems: string[];
+}
+
+interface Track {
+  id: string;
+  group: TrackGroup;
+  name: string;
+  units: Unit[];
+}
+
+/**
+ * A game as a page may see it, from lara-bok's publicGame: no answer ever reaches this server's
+ * memory. A spot-the-wrong-step game is left out: without its wrong step nothing here can check
+ * it, and a game that cannot say right or wrong leads nowhere.
+ */
+type PlayGame = Exclude<PublicGame, { form: "spot-the-wrong-step" }>;
+
+/** The course folder's file names, as lara-bok writes them. */
+const NAMED = courseFiles("");
+
+/** The course as built: null graph when it is not built yet. */
+export interface Built {
+  books: { id: string; title: string; built: boolean }[];
+  graph: Graph | null;
+  /** null when the plan (curriculum.json) is not there. */
+  tracks: Track[] | null;
+  /** Tracks of the plan with nothing in them yet: their books are not read. */
+  waiting: number;
+  games: PlayGame[];
+}
+
+const isString = (v: unknown): v is string => typeof v === "string";
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
+const parseJson = (text: string | null): unknown => {
+  if (text === null) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+};
+const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+function readBooks(value: unknown): { id: string; title: string }[] {
+  if (!isRecord(value) || !Array.isArray(value.books)) return [];
+  return value.books.flatMap((b) => {
+    const s = isRecord(b) && isRecord(b.source) ? b.source : null;
+    return s !== null && isString(s.id) && isString(s.title) ? [{ id: s.id, title: s.title }] : [];
+  });
+}
+
+/** The plan's tracks, each id kept only when the graph has it; a track with no unit left is dropped and counted as waiting. */
+function readTracks(value: unknown, graph: Graph): { tracks: Track[]; waiting: number } | null {
+  if (!isRecord(value) || value.format !== "lara-bok-curriculum" || !Array.isArray(value.tracks)) return null;
+  const planned = value.tracks.filter((t) => isRecord(t) && isString(t.id)).length;
+  const concepts = new Set(graph.concepts.map((c) => c.id));
+  const problems = new Set(graph.problems.map((p) => p.id));
+  const sources = new Set(graph.sources.map((s) => s.id));
+  const nullable = (v: unknown): string | null => (isString(v) ? v : null);
+  const tracks = value.tracks.flatMap((t): Track[] => {
+    if (!isRecord(t) || !isString(t.id) || !isString(t.name) || !(TRACK_GROUPS as readonly unknown[]).includes(t.group) || !Array.isArray(t.units)) return [];
+    const units = t.units.flatMap((u): Unit[] => {
+      if (!isRecord(u) || !isString(u.id) || !isString(u.title)) return [];
+      const unit: Unit = {
+        id: u.id,
+        title: u.title,
+        concepts: isStrings(u.concepts) ? u.concepts.filter((c) => concepts.has(c)) : [],
+        problems: isStrings(u.problems) ? u.problems.filter((p) => problems.has(p)) : [],
+        readings: Array.isArray(u.readings)
+          ? u.readings.flatMap((r) => (isRecord(r) && isString(r.source) && sources.has(r.source) ? [{ source: r.source, chapter: nullable(r.chapter), section: nullable(r.section) }] : []))
+          : [],
+      };
+      return unit.concepts.length + unit.problems.length > 0 ? [unit] : [];
+    });
+    return units.length > 0 ? [{ id: t.id, group: t.group as TrackGroup, name: t.name, units }] : [];
+  });
+  return { tracks, waiting: Math.max(0, planned - tracks.length) };
+}
+
+/**
+ * The games whose every id the graph holds, each through lara-bok's publicGame, so its answer is
+ * dropped as it is read; one that does not read is left out, and so is a spot-the-wrong-step game.
+ */
+function readGames(value: unknown, graph: Graph): PlayGame[] {
+  if (!isRecord(value) || !Array.isArray(value.games)) return [];
+  const concepts = new Set(graph.concepts.map((c) => c.id));
+  const problems = new Set(graph.problems.map((p) => p.id));
+  const seen = new Set<string>();
+  return value.games.flatMap((g): PlayGame[] => {
+    if (!isRecord(g) || !isString(g.id) || seen.has(g.id)) return [];
+    const fits =
+      (g.form === "what-does-this-need" && isString(g.concept) && concepts.has(g.concept) && isStrings(g.options) && g.options.length > 1 && g.options.every((o) => concepts.has(o)))
+      || (g.form === "match-statement-to-name" && Array.isArray(g.pairs) && g.pairs.length > 1 && g.pairs.every((p) => isRecord(p) && isString(p.statement) && isString(p.name)))
+      || (g.form === "daily-puzzle" && Number.isSafeInteger(g.day) && isString(g.problem) && problems.has(g.problem))
+      || (g.form === "olympiad-of-the-week" && Number.isSafeInteger(g.week) && isString(g.problem) && problems.has(g.problem) && isStrings(g.hints));
+    if (!fits) return [];
+    const shown = publicGame(g as unknown as Parameters<typeof publicGame>[0]);
+    if (shown.form === "spot-the-wrong-step") return [];
+    seen.add(shown.id);
+    return [shown];
+  });
+}
+
+/** Reads the course folder again only when one of its files changed. */
+export function courseReader(files: CourseFiles): () => Promise<Built> {
+  const NAMES = ["course.json", NAMED.graph, NAMED.curriculum, NAMED.games] as const;
+  let key: string | null = null;
+  let cached: Omit<Built, "books"> & { books: { id: string; title: string }[] } = { books: [], graph: null, tracks: null, waiting: 0, games: [] };
+  return async () => {
+    const stamps = await Promise.all(NAMES.map((n) => files.stamp(n)));
+    const now = JSON.stringify(stamps);
+    if (now !== key) {
+      const [course, graphText, curriculum, games] = await Promise.all(NAMES.map((n) => files.read(n)));
+      const books = readBooks(parseJson(course ?? null));
+      const read = readGraph(parseJson(graphText ?? null));
+      const graph = read.ok && read.value.concepts.length > 0 && checkGraph(read.value).length === 0 ? read.value : null;
+      const plan = graph === null ? null : readTracks(parseJson(curriculum ?? null), graph);
+      cached = {
+        books,
+        graph,
+        tracks: plan?.tracks ?? null,
+        waiting: plan?.waiting ?? 0,
+        games: graph === null ? [] : readGames(parseJson(games ?? null), graph),
+      };
+      key = now;
+    }
+    const built = await Promise.all(cached.books.map(async (b) => SAFE_NAME.test(b.id) && (await files.stamp(NAMED.bookGraph(b.id))) !== null));
+    return { ...cached, books: cached.books.map((b, i) => ({ ...b, built: built[i]! })) };
+  };
+}
+
+// ---- Progress ----
+
+interface Attempt {
+  at: number;
+  problem: string;
+  right: boolean;
+}
+
+export interface Progress {
+  reviews: Map<string, ReviewEvent[]>;
+  attempts: Attempt[];
+  hints: Record<string, number>;
+}
+
+const isEvent = (v: unknown): v is ReviewEvent =>
+  isRecord(v) && Number.isFinite(v.at) && [1, 2, 3, 4].includes(v.grade as number) && typeof v.credit === "number" && Number.isFinite(v.credit);
+
+export function parseProgress(text: string | null): Progress {
+  const out: Progress = { reviews: new Map(), attempts: [], hints: {} };
+  if (text === null) return out;
+  const doc = parseJson(text);
+  if (!isRecord(doc) || doc.v !== PROGRESS_VERSION || !isRecord(doc.reviews) || !Array.isArray(doc.attempts) || !isRecord(doc.hints))
+    throw new CourseStoreError("course-progress.json is not of version " + PROGRESS_VERSION);
+  for (const [id, events] of Object.entries(doc.reviews)) {
+    if (!Array.isArray(events) || !events.every(isEvent)) throw new CourseStoreError("course-progress.json holds a review that does not read");
+    out.reviews.set(id, events.map((e) => ({ at: e.at, grade: e.grade, credit: e.credit })));
+  }
+  for (const a of doc.attempts) {
+    if (!isRecord(a) || !Number.isFinite(a.at) || !isString(a.problem) || typeof a.right !== "boolean") throw new CourseStoreError("course-progress.json holds an attempt that does not read");
+    out.attempts.push({ at: a.at as number, problem: a.problem, right: a.right });
+  }
+  for (const [id, n] of Object.entries(doc.hints)) {
+    if (!Number.isSafeInteger(n) || (n as number) < 0) throw new CourseStoreError("course-progress.json holds a hint count that does not read");
+    out.hints[id] = n as number;
+  }
+  return out;
+}
+
+export function progressText(p: Progress): string {
+  return JSON.stringify({ v: PROGRESS_VERSION, reviews: Object.fromEntries(p.reviews), attempts: p.attempts, hints: p.hints }) + "\n";
+}
+
+// ---- Views ----
+
+/** The start of a problem's statement as one plain line. */
+export function problemTitle(statement: readonly Block[]): string {
+  const parts = statement.map((b) => {
+    switch (b.kind) {
+      case "text": case "quote": return b.text;
+      case "math": return b.latex;
+      case "list": return b.items.join("; ");
+      case "steps": return b.steps.join("; ");
+      case "table": return b.header.join(", ");
+      case "scene": return b.caption ?? "";
+    }
+  });
+  const line = parts.join(" ").replace(/\s+/g, " ").trim();
+  return line.length <= MAX_TITLE ? line : line.slice(0, MAX_TITLE - 1).trimEnd() + "…";
+}
+
+const sectionLine = (chapter: string | null | undefined, section: string | null | undefined): string | null => {
+  const parts = [chapter, section].filter((p): p is string => typeof p === "string" && p !== "");
+  return parts.length > 0 ? parts.join(" / ") : null;
+};
+
+/** A block as sent: karta's block without a quote's span. */
+function sentBlock(b: Block): CourseBlock {
+  if (b.kind === "quote") return { kind: "quote", text: b.text, ...(b.by !== undefined ? { by: b.by } : {}) };
+  return b;
+}
+
+export interface CourseDeps {
+  readonly built: () => Promise<Built>;
+  readonly progressFile: TextFile;
+  readonly scheduler: Scheduler;
+  /** Epoch milliseconds. */
+  readonly now: () => number;
+  readonly math?: MathDoor | null;
+  readonly maxProgressBytes?: number;
+}
+
+export type AnswerInput =
+  | { problem: string; answer: unknown }
+  | { concept: string; grade: GradeName }
+  | { game: string; answer: unknown };
+
+/** What a write found: a reply, or why not. */
+export type WriteResult<T> = { ok: true; value: T } | { ok: false; status: 400 | 404 | 409; error: string; message: string };
+
+export interface Course {
+  built(): Promise<Built>;
+  overview(): Promise<CourseView>;
+  track(id: string): Promise<TrackView | null>;
+  concept(id: string): Promise<ConceptView | null>;
+  graph(): Promise<GraphView>;
+  problem(id: string): Promise<ProblemView | null>;
+  game(id: string): Promise<GameView | null>;
+  answer(input: AnswerInput): Promise<WriteResult<AnswerReply>>;
+  hint(input: { problem: string; n: number } | { game: string; n: number }): Promise<WriteResult<HintReply>>;
+  /** Recall strength now per concept, for the tutor. */
+  strengths(): Promise<Record<string, number>>;
+}
+
+export function createCourse(deps: CourseDeps): Course {
+  const maxBytes = deps.maxProgressBytes ?? MAX_PROGRESS_BYTES;
+  let cache: Progress | null = null;
+  let turn: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const run = turn.then(work);
+    turn = run.catch(() => undefined);
+    return run;
+  };
+  const progress = async (): Promise<Progress> => (cache ??= parseProgress(await deps.progressFile.read()));
+  const keep = async (p: Progress): Promise<void> => {
+    const text = progressText(p);
+    if (new TextEncoder().encode(text).length > maxBytes) throw new CourseFullError("the course progress is full (" + maxBytes + " bytes)");
+    await deps.progressFile.write(text);
+    cache = p;
+  };
+
+  const head = (b: Built): CourseHead => ({
+    v: 1,
+    ready: b.graph !== null,
+    reason: b.graph === null ? COURSE_NOT_BUILT : b.tracks === null ? COURSE_NO_PLAN : null,
+  });
+
+  const masteryOf = (p: Progress, id: string, now: number): MasteryView => {
+    const history = p.reviews.get(id) ?? [];
+    if (history.length === 0) return { state: "new", strength: 0, due: null };
+    const s = deps.scheduler.state({ history, now });
+    // Right after a miss the placeholder scheduler still says strength 1; a miss is not mastery.
+    const missed = history.reduce((a, b) => (b.at >= a.at ? b : a)).grade === 1;
+    return { state: s.strength >= MASTERED_AT && !missed ? "mastered" : "learning", strength: Math.round(s.strength * 1000) / 1000, due: s.due };
+  };
+
+  /** Everything a view needs to look up, built once per answer. */
+  const lookups = (b: Built, graph: Graph, p: Progress) => {
+    const now = deps.now();
+    const concepts = new Map(graph.concepts.map((c) => [c.id, c]));
+    const problems = new Map(graph.problems.map((x) => [x.id, x]));
+    const sources = new Map(graph.sources.map((s) => [s.id, s]));
+    const done = new Set(p.attempts.filter((a) => a.right).map((a) => a.problem));
+    const named = (id: string): Named => ({ id, title: concepts.get(id)?.title ?? id });
+    const mastery = (id: string) => masteryOf(p, id, now);
+    const ref = (id: string): ProblemRef => ({ id, title: problemTitle(problems.get(id)?.statement ?? []), done: done.has(id) });
+    const bookRef = (source: string, chapter: string | null | undefined, section: string | null | undefined): BookRef => ({
+      book: source, section: sectionLine(chapter, section), title: sources.get(source)?.title ?? source,
+    });
+    const placeOf = (id: string): { track: Track; unit: Unit } | null => {
+      for (const track of b.tracks ?? []) for (const unit of track.units) if (unit.concepts.includes(id)) return { track, unit };
+      return null;
+    };
+    return { now, concepts, problems, done, named, mastery, ref, bookRef, placeOf };
+  };
+  type Look = ReturnType<typeof lookups>;
+
+  const trackConcepts = (t: Track): string[] => [...new Set(t.units.flatMap((u) => u.concepts))];
+  const trackProgress = (t: Track, look: Look): { concepts: number; mastered: number; progress: number } => {
+    const cs = trackConcepts(t);
+    const mastered = cs.filter((c) => look.mastery(c).state === "mastered").length;
+    if (cs.length > 0) return { concepts: cs.length, mastered, progress: mastered / cs.length };
+    const ps = [...new Set(t.units.flatMap((u) => u.problems))];
+    return { concepts: 0, mastered: 0, progress: ps.length === 0 ? 0 : ps.filter((x) => look.done.has(x)).length / ps.length };
+  };
+
+  const dueReviews = (graph: Graph, p: Progress, look: Look) =>
+    [...p.reviews]
+      .filter(([id, h]) => look.concepts.has(id) && h.length > 0)
+      .map(([id]) => ({ id, title: look.named(id).title, due: look.mastery(id).due! }))
+      .filter((r) => r.due <= look.now)
+      .sort((a, b) => a.due - b.due || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+  const nextThing = (b: Built, graph: Graph, p: Progress, look: Look): NextThing | null => {
+    const due = dueReviews(graph, p, look)[0];
+    if (due !== undefined) {
+      const at = look.placeOf(due.id);
+      return { kind: "review", id: due.id, title: due.title, track: at?.track.id ?? null, unit: at?.unit.id ?? null, why: "Due for review" };
+    }
+    if (b.tracks === null) {
+      const mastered = graph.concepts.map((c) => c.id).filter((id) => look.mastery(id).state === "mastered");
+      const first = frontier(graph, mastered)[0];
+      return first === undefined ? null : { kind: "concept", id: first, title: look.named(first).title, track: null, unit: null, why: "Next in the course" };
+    }
+    const begun = (t: Track) => t.units.some((u) => u.concepts.some((c) => p.reviews.has(c)) || u.problems.some((x) => p.attempts.some((a) => a.problem === x)));
+    const order = [...b.tracks.filter(begun), ...b.tracks.filter((t) => !begun(t))];
+    for (const t of order)
+      for (const u of t.units) {
+        const c = u.concepts.find((id) => look.mastery(id).state !== "mastered");
+        if (c !== undefined) return { kind: "concept", id: c, title: look.named(c).title, track: t.id, unit: u.id, why: "Next in " + t.name };
+        const x = u.problems.find((id) => !look.done.has(id));
+        if (x !== undefined) return { kind: "problem", id: x, title: look.ref(x).title, track: t.id, unit: u.id, why: "Next in " + t.name };
+      }
+    return null;
+  };
+
+  const gameTitle = (g: PlayGame, look: Look): string => {
+    switch (g.form) {
+      case "what-does-this-need": return "What does " + look.named(g.concept).title + " need?";
+      case "match-statement-to-name": return "Match each statement to its name";
+      case "daily-puzzle": return "Puzzle of day " + g.day;
+      case "olympiad-of-the-week": return "Olympiad problem of week " + g.week;
+    }
+  };
+
+  const ready = async (): Promise<{ b: Built; graph: Graph; p: Progress; look: Look } | { b: Built; graph: null }> => {
+    const b = await deps.built();
+    if (b.graph === null) return { b, graph: null };
+    const p = await progress();
+    return { b, graph: b.graph, p, look: lookups(b, b.graph, p) };
+  };
+
+  const answerProblem = async (graph: Graph, problem: Problem, answer: unknown, b: Built): Promise<AnswerReply> => {
+    const verdict = await checkAnswer(problem, answer, deps.math ?? null);
+    return inTurn(async () => {
+      const before = await progress();
+      const at = deps.now();
+      let p = before;
+      if (verdict.verdict !== "cannot-check") {
+        const right = verdict.verdict === "right";
+        const reviews = new Map([...before.reviews].map(([k, v]) => [k, [...v]]));
+        for (const c of problem.concepts)
+          for (const { conceptId, event } of reviewEvents(graph, { reviewed: c, grade: right ? 3 : 1, at })) reviews.set(conceptId, [...(reviews.get(conceptId) ?? []), event]);
+        p = { reviews, attempts: [...before.attempts, { at, problem: problem.id, right }], hints: before.hints };
+        await keep(p);
+      }
+      const look = lookups(b, graph, p);
+      return {
+        ...verdict,
+        mastery: Object.fromEntries(problem.concepts.map((c) => [c, look.mastery(c)])),
+        done: look.done.has(problem.id),
+        next: nextThing(b, graph, p, look),
+      };
+    });
+  };
+
+  const review = (graph: Graph, concept: string, grade: GradeName, b: Built): Promise<AnswerReply> =>
+    inTurn(async () => {
+      const before = await progress();
+      const reviews = new Map([...before.reviews].map(([k, v]) => [k, [...v]]));
+      for (const { conceptId, event } of reviewEvents(graph, { reviewed: concept, grade: GRADES[grade] as Grade, at: deps.now() }))
+        reviews.set(conceptId, [...(reviews.get(conceptId) ?? []), event]);
+      const p: Progress = { ...before, reviews };
+      await keep(p);
+      const look = lookups(b, graph, p);
+      return { verdict: grade === "again" ? "wrong" : "right", mastery: { [concept]: look.mastery(concept) }, next: nextThing(b, graph, p, look) };
+    });
+
+  /**
+   * A game's answer graded by rule from the graph, never from a stored answer: what a concept
+   * needs is its direct prerequisites, and a statement belongs to the concept whose one line it
+   * is. Not kept.
+   */
+  const gradeGame = (graph: Graph, g: PlayGame, answer: unknown): { verdict: "right" | "wrong"; checked: "rule" } | null => {
+    if (g.form === "what-does-this-need") {
+      if (!isStrings(answer) || answer.length > MAX_LIST) return null;
+      const given = new Set(answer);
+      const needed = new Set(graph.edges.filter((e) => e.kind === "prereq" && e.to === g.concept && g.options.includes(e.from)).map((e) => e.from));
+      return { verdict: given.size === needed.size && [...needed].every((a) => given.has(a)) ? "right" : "wrong", checked: "rule" };
+    }
+    if (g.form === "match-statement-to-name") {
+      const n = g.statements.length;
+      if (!Array.isArray(answer) || answer.length > MAX_LIST || !answer.every((x) => Array.isArray(x) && x.length === 2 && x.every((i) => Number.isSafeInteger(i) && i >= 0 && i < n))) return null;
+      const pairs = answer as [number, number][];
+      const belongs = (s: number, m: number): boolean => graph.concepts.some((c) => c.one_line === g.statements[s] && c.title === g.names[m]);
+      const right = pairs.length === n && new Set(pairs.map((x) => x[0])).size === n && new Set(pairs.map((x) => x[1])).size === n && pairs.every(([s, m]) => belongs(s, m));
+      return { verdict: right ? "right" : "wrong", checked: "rule" };
+    }
+    return null;
+  };
+
+  const notReady = { ok: false as const, status: 409 as const, error: "not-ready", message: COURSE_NOT_BUILT };
+  const notFound = (what: string) => ({ ok: false as const, status: 404 as const, error: "not-found", message: "no " + what + " has this id" });
+  const bad = (message: string) => ({ ok: false as const, status: 400 as const, error: "bad-request", message });
+
+  return {
+    built: () => deps.built(),
+    async overview() {
+      const r = await ready();
+      const empty: CourseView = { ...head(r.b), books: r.b.books, tracks: [], waiting: 0, today: { next: null, reviews: [] }, games: [] };
+      if (r.graph === null) return empty;
+      const { b, graph, p, look } = r;
+      return {
+        ...empty,
+        tracks: (b.tracks ?? []).map((t) => ({ id: t.id, group: t.group, name: t.name, units: t.units.length, ...trackProgress(t, look) })),
+        today: { next: nextThing(b, graph, p, look), reviews: dueReviews(graph, p, look).slice(0, MAX_REVIEWS_LISTED) },
+        waiting: b.waiting,
+        games: b.games.map((g) => ({ id: g.id, form: g.form as GameForm, title: gameTitle(g, look) })),
+      };
+    },
+    async track(id) {
+      const r = await ready();
+      if (r.graph === null) return { ...head(r.b), track: null };
+      const t = (r.b.tracks ?? []).find((x) => x.id === id);
+      if (t === undefined) return null;
+      const look = r.look;
+      const units: UnitView[] = t.units.map((u) => ({
+        id: u.id,
+        title: u.title,
+        concepts: u.concepts.map((c) => ({ id: c, title: look.named(c).title, gist: look.concepts.get(c)!.one_line, mastery: look.mastery(c) })),
+        problems: u.problems.map(look.ref),
+        readings: u.readings.map((x) => look.bookRef(x.source, x.chapter, x.section)),
+      }));
+      return { ...head(r.b), track: { id: t.id, group: t.group, name: t.name, progress: trackProgress(t, look).progress, units } };
+    },
+    async concept(id) {
+      const r = await ready();
+      if (r.graph === null) return { ...head(r.b), concept: null };
+      const c = r.look.concepts.get(id);
+      if (c === undefined) return null;
+      const { graph, look } = r;
+      const books = [...new Map(c.spans.map((s: Span) => { const x = look.bookRef(s.source, s.chapter, s.section); return [JSON.stringify(x), x] as const; })).values()];
+      const at = look.placeOf(id);
+      const edges = (dir: "from" | "to") => [...new Set(graph.edges.filter((e) => e.kind === "prereq" && e[dir === "from" ? "to" : "from"] === id).map((e) => e[dir]))].map(look.named);
+      return {
+        ...head(r.b),
+        concept: {
+          id, title: c.title, kind: c.kind, gist: c.one_line, summary: c.short, deep: c.deep.map(sentBlock), books,
+          needs: edges("from"), opens: edges("to"),
+          problems: graph.problems.filter((x) => x.concepts.includes(id)).map((x) => look.ref(x.id)),
+          mastery: look.mastery(id),
+          track: at === null ? null : { id: at.track.id, unit: at.unit.id },
+        },
+      };
+    },
+    async graph() {
+      const r = await ready();
+      if (r.graph === null) return { ...head(r.b), nodes: [], edges: [] };
+      const { graph, look } = r;
+      const ids = new Set(graph.concepts.map((c) => c.id));
+      return {
+        ...head(r.b),
+        nodes: graph.concepts.map((c) => ({ id: c.id, title: c.title, gist: c.one_line, state: look.mastery(c.id).state, track: look.placeOf(c.id)?.track.id ?? null })),
+        edges: graph.edges
+          .filter((e) => (MAP_EDGE_KINDS as readonly string[]).includes(e.kind) && ids.has(e.from) && ids.has(e.to))
+          .map((e) => ({ from: e.from, to: e.to, kind: e.kind as MapEdgeKind })),
+      };
+    },
+    async problem(id) {
+      const r = await ready();
+      if (r.graph === null) return { ...head(r.b), problem: null };
+      const x = r.look.problems.get(id);
+      if (x === undefined) return null;
+      const a = x.answer;
+      return {
+        ...head(r.b),
+        problem: {
+          id, title: problemTitle(x.statement), statement: x.statement.map(sentBlock), concepts: x.concepts.map(r.look.named), difficulty: x.difficulty,
+          answer: a.kind === "choice" ? { kind: a.kind, options: a.options.map((o) => ({ id: o.id, blocks: o.blocks.map(sentBlock) })) } : { kind: a.kind },
+          hintCount: x.hints.length,
+          book: x.span === undefined ? null : r.look.bookRef(x.span.source, x.span.chapter, x.span.section),
+          done: r.look.done.has(id),
+          tries: r.p.attempts.filter((t) => t.problem === id).length,
+        },
+      };
+    },
+    async game(id) {
+      const r = await ready();
+      if (r.graph === null) return { ...head(r.b), game: null };
+      const g = r.b.games.find((x) => x.id === id);
+      if (g === undefined) return null;
+      const look = r.look;
+      let game: GameBody;
+      switch (g.form) {
+        case "what-does-this-need": game = { form: g.form, id: g.id, concept: look.named(g.concept), options: g.options.map(look.named) }; break;
+        case "match-statement-to-name": game = { form: g.form, id: g.id, statements: [...g.statements], names: [...g.names] }; break;
+        case "daily-puzzle": game = { form: g.form, id: g.id, day: g.day, problem: look.ref(g.problem) }; break;
+        case "olympiad-of-the-week": game = { form: g.form, id: g.id, week: g.week, problem: look.ref(g.problem), hintCount: g.hints.length }; break;
+      }
+      return { ...head(r.b), game };
+    },
+    async answer(input) {
+      const b = await deps.built();
+      const graph = b.graph;
+      if (graph === null) return notReady;
+      if ("grade" in input) {
+        if (!graph.concepts.some((c) => c.id === input.concept)) return notFound("concept");
+        return { ok: true, value: await review(graph, input.concept, input.grade, b) };
+      }
+      if ("problem" in input) {
+        const x = graph.problems.find((q) => q.id === input.problem);
+        if (x === undefined) return notFound("problem");
+        if (typeof input.answer === "string" && input.answer.length > MAX_ANSWER) return bad("an answer is at most " + MAX_ANSWER + " characters");
+        return { ok: true, value: await answerProblem(graph, x, input.answer, b) };
+      }
+      const g = b.games.find((x) => x.id === input.game);
+      if (g === undefined) return notFound("game");
+      if (g.form === "daily-puzzle" || g.form === "olympiad-of-the-week") return bad("answer this game's problem with { problem, answer }");
+      const graded = gradeGame(graph, g, input.answer);
+      if (graded === null) return bad("this answer does not fit the game");
+      const p = await progress();
+      return { ok: true, value: { ...graded, mastery: {}, next: nextThing(b, graph, p, lookups(b, graph, p)) } };
+    },
+    async hint(input) {
+      const b = await deps.built();
+      if (b.graph === null) return notReady;
+      if ("game" in input) {
+        const g = b.games.find((x) => x.id === input.game);
+        if (g === undefined) return notFound("game");
+        if (g.form !== "olympiad-of-the-week") return bad("only an olympiad game has hints");
+        const h = g.hints[input.n];
+        if (h === undefined) return { ok: false, status: 404, error: "not-found", message: "this game has " + g.hints.length + " hint(s)" };
+        return { ok: true, value: { n: input.n, hint: [{ kind: "text", text: h }], hintCount: g.hints.length } };
+      }
+      const x = b.graph.problems.find((q) => q.id === input.problem);
+      if (x === undefined) return notFound("problem");
+      const h = x.hints[input.n];
+      if (h === undefined) return { ok: false, status: 404, error: "not-found", message: "this problem has " + x.hints.length + " hint(s)" };
+      await inTurn(async () => {
+        const before = await progress();
+        if ((before.hints[x.id] ?? 0) >= input.n + 1) return;
+        await keep({ ...before, hints: { ...before.hints, [x.id]: input.n + 1 } });
+      });
+      return { ok: true, value: { n: input.n, hint: h.map(sentBlock), hintCount: x.hints.length } };
+    },
+    async strengths() {
+      const p = await progress();
+      const now = deps.now();
+      return Object.fromEntries([...p.reviews.keys()].map((id) => [id, masteryOf(p, id, now).strength]));
+    },
+  };
+}
+
+// ---- The routes ----
+
+export function isCoursePath(path: string): boolean {
+  return path === API_COURSE || path.startsWith(API_COURSE + "/");
+}
+
+/** The methods a course path takes. */
+export function courseMethods(path: string): readonly string[] {
+  return path === API_COURSE_ANSWER || path === API_COURSE_HINT ? ["POST"] : ["GET"];
+}
+
+export interface CourseApi {
+  /** null when the path is not one of these. */
+  get(path: string): Promise<Response | null>;
+  post(path: string, raw: string): Promise<Response | null>;
+}
+
+const json = (status: number, value: unknown): Response =>
+  new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+const refuse = (status: number, error: string, message: string): Response => json(status, { error, message });
+
+/** The id after a prefix, URI-decoded; null when empty, nested or not decodable. */
+function idAfter(path: string, prefix: string): string | null {
+  const rest = path.slice(prefix.length);
+  if (rest === "" || rest.includes("/")) return null;
+  try {
+    return decodeURIComponent(rest);
+  } catch {
+    return null;
+  }
+}
+
+export function createCourseApi(course: Course): CourseApi {
+  const guarded = async (work: () => Promise<Response | null>): Promise<Response | null> => {
+    try {
+      return await work();
+    } catch (e) {
+      if (e instanceof CourseStoreError) return refuse(500, "store", e.message);
+      if (e instanceof CourseFullError) return refuse(507, "full", e.message);
+      throw e;
+    }
+  };
+  const byId = async <T>(path: string, prefix: string, what: string, read: (id: string) => Promise<T | null>): Promise<Response> => {
+    const id = idAfter(path, prefix);
+    const found = id === null ? null : await read(id);
+    return found === null ? refuse(404, "not-found", "no " + what + " has this id") : json(200, found);
+  };
+  const written = <T>(r: WriteResult<T>): Response => (r.ok ? json(200, r.value) : refuse(r.status, r.error, r.message));
+  const n0 = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+
+  return {
+    get: (path) =>
+      guarded(async () => {
+        if (!isCoursePath(path) || courseMethods(path)[0] !== "GET") return null;
+        if (path === API_COURSE) return json(200, await course.overview());
+        if (path === API_COURSE_GRAPH) return json(200, await course.graph());
+        if (path.startsWith(API_COURSE_TRACK)) return byId(path, API_COURSE_TRACK, "track", (id) => course.track(id));
+        if (path.startsWith(API_COURSE_CONCEPT)) return byId(path, API_COURSE_CONCEPT, "concept", (id) => course.concept(id));
+        if (path.startsWith(API_COURSE_PROBLEM)) return byId(path, API_COURSE_PROBLEM, "problem", (id) => course.problem(id));
+        if (path.startsWith(API_COURSE_GAME)) return byId(path, API_COURSE_GAME, "game", (id) => course.game(id));
+        return refuse(404, "not-found", "not found");
+      }),
+    post: (path, raw) =>
+      guarded(async () => {
+        if (path !== API_COURSE_ANSWER && path !== API_COURSE_HINT) return null;
+        const body = parseJson(raw);
+        if (!isRecord(body)) return refuse(400, "bad-request", "send a JSON object");
+        const keys = ["problem", "concept", "game"].filter((k) => k in body);
+        if (keys.length !== 1 || !isString(body[keys[0]!]) || (body[keys[0]!] as string) === "") return refuse(400, "bad-request", "name exactly one of problem, concept or game");
+        if (path === API_COURSE_HINT) {
+          if (keys[0] === "concept") return refuse(400, "bad-request", "a hint is for a problem or a game");
+          if (!n0(body.n)) return refuse(400, "bad-request", "n must be a whole number from 0");
+          return written(await course.hint(keys[0] === "game" ? { game: body.game as string, n: body.n } : { problem: body.problem as string, n: body.n }));
+        }
+        if (keys[0] === "concept") {
+          if (!isGradeName(body.grade)) return refuse(400, "bad-request", 'grade must be "again", "hard", "good" or "easy"');
+          return written(await course.answer({ concept: body.concept as string, grade: body.grade }));
+        }
+        if (!("answer" in body)) return refuse(400, "bad-request", "send the answer");
+        return written(await course.answer(keys[0] === "game" ? { game: body.game as string, answer: body.answer } : { problem: body.problem as string, answer: body.answer }));
+      }),
+  };
+}

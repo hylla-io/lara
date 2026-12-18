@@ -5,7 +5,7 @@ import { JOIN_SYSTEM } from "../library-join.ts";
 import { memoryStore } from "../state.ts";
 import { ANSWER_NOT_IN_BOOK } from "../answer-check.ts";
 import { loadCourse, runCourse } from "./course.ts";
-import { courseFolder, fakeSavant, fakeSonnet } from "./course.test-support.ts";
+import { courseFolder, fakeSavant, fakeSonnet, savantCutOn } from "./course.test-support.ts";
 import { GRAPH_BUILDER_SYSTEM_LINES } from "./prompts.ts";
 
 async function setUp() {
@@ -96,5 +96,26 @@ describe("the course pipeline, end to end with fake Savant and fake Sonnet", () 
 
   test("the graph builder's system prompt is ten lines", () => {
     expect(GRAPH_BUILDER_SYSTEM_LINES).toHaveLength(10);
+  });
+  test("a call that cannot reach the endpoint stops only its book: the next book and the later stages still run", async () => {
+    const { course, store } = await setUp();
+    const stages: string[] = [];
+    const r = await runCourse({ dir: "c", course, savant: savantCutOn("Angles and Circles"), sonnet: fakeSonnet(), store, onStage: (l) => stages.push(l) });
+    expect(r.stopped).toEqual([{ id: "trig", title: "Angles and Circles", reason: "could not reach https://savant.test/v1/chat/completions" }]);
+    expect(r.books.map((b) => b.id)).toEqual(["proofs"]);
+    expect(stages).toContain("Stopped Angles and Circles: could not reach https://savant.test/v1/chat/completions. Its finished answers are kept; going on to the next book.");
+    expect(stages).toContain("Stage E: the games");
+    expect(await store.read("c/books/trig.json")).toBeNull();
+    expect(await store.read("c/books/proofs.json")).not.toBeNull();
+    expect(await store.read("c/course-graph.json")).not.toBeNull();
+    // The outline that was answered is kept in the book's call log, so a later run does not pay for it again.
+    expect(await store.read("c/jobs/trig/savant-calls.jsonl")).toContain('"outcome":"ok"');
+  });
+
+  test("when every book stops, the run ends saying so", async () => {
+    const { course, store } = await setUp();
+    const one = { ...course, books: course.books.slice(0, 1) };
+    await expect(runCourse({ dir: "c", course: one, savant: savantCutOn("Angles and Circles"), sonnet: fakeSonnet(), store }))
+      .rejects.toThrow("every book stopped on a call that could not reach its endpoint (Angles and Circles)");
   });
 });

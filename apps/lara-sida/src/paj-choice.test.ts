@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type AudioElementLike, DEFAULT_THEMES, SILENT_WAV_BYTES, type SpeechSynthesisLike, themes } from "@hylla-io/paj";
+import { type AudioElementLike, contrastRatio, SILENT_WAV_BYTES, type SpeechSynthesisLike, themes } from "@hylla-io/paj";
 import { siteLayout } from "./index.ts";
-import { pageNarrator, parseThemeChoice, themeOptions, UNLOCK_SRC } from "./paj-choice.ts";
+import { pageNarrator, stageOptions, UNLOCK_SRC } from "./paj-choice.ts";
 
 class FakeAudio implements AudioElementLike {
   src = "";
@@ -56,12 +56,10 @@ test("sound unlocks with the page's own silent file, never a data: URL the serve
   expect([...bytes]).toEqual([...SILENT_WAV_BYTES]);
 });
 
-test("the theme follows the colour scheme by default; a chosen theme is fixed with its own scheme", () => {
-  expect(parseThemeChoice(null)).toBe("system");
-  expect(parseThemeChoice("chalk")).toBe("chalk");
-  expect(parseThemeChoice("neon")).toBe("system");
-  expect(themeOptions("system")).toEqual({ theme: DEFAULT_THEMES, colorScheme: "system" });
-  expect(themeOptions("paper")).toEqual({ theme: themes.paper, colorScheme: "light" });
-  expect(themeOptions("stage")).toEqual({ theme: themes.stage, colorScheme: "dark" });
-  expect(themeOptions("chalk").colorScheme).toBe(themes.chalk.scheme);
+test("the player always plays on the dark stage, and its words read on it", () => {
+  expect(stageOptions()).toEqual({ theme: themes.stage, colorScheme: "dark" });
+  const t = stageOptions().theme;
+  expect(t.scheme).toBe("dark");
+  expect(contrastRatio(t.chrome.ink, t.background)).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(t.chrome.muted, t.background)).toBeGreaterThanOrEqual(4.5);
 });

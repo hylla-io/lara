@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createCaptureCore, type PointerRecord } from "linje/pen";
 import {
-  CANVAS_PALM, canvasRecord, canvasStyle, escapeTarget, keyAction, keyRectShape, keyRectStart, keyRectStep, menuClickActivates, PAN_STEP, routePointer, routesOnPenDown, sectionShape, TAP_CLICK_MS, viewAfterKey, viewCentre,
+  CANVAS_PALM, canvasRecord, canvasStyle, escapeTarget, keyAction, keyRectShape, keyRectStart, keyRectStep, PAN_STEP, routePointer, routesOnPenDown, sectionShape, viewAfterKey, viewCentre,
 } from "./canvas-input.ts";
 
 const route = (pointerType: string, o: Partial<{ penSeen: boolean; panKey: boolean; drawing: boolean; fingers: number }> = {}) =>
@@ -43,6 +43,16 @@ test("a stroke's width is screen pixels at the zoom it is drawn at; only the pen
   expect(canvasStyle("pen", 1, true).cancel).toBeUndefined();
   for (const t of ["select", "section", "portal"] as const) expect(canvasStyle(t, 1, true).cancel).toBe("discard");
   expect(canvasStyle("pen", 1e-9, true).baseWidth).toBeLessThanOrEqual(1000);
+});
+
+test("the picked ink colour and width go to the pen and pencil; the eraser and the marks keep their own", () => {
+  const pick = { color: "var(--pen-red)", widthFactor: 2 };
+  expect(canvasStyle("pen", 2, true, pick)).toEqual({ tool: "pen", color: "var(--pen-red)", baseWidth: 2.6, snap: true });
+  expect(canvasStyle("pencil", 1, true, pick).color).toBe("var(--pen-red)");
+  expect(canvasStyle("eraser", 1, true, pick)).toEqual(canvasStyle("eraser", 1, true));
+  for (const t of ["select", "section", "portal", "text"] as const) expect(canvasStyle(t, 1, true, pick)).toEqual(canvasStyle(t, 1, true));
+  // A width factor that is not a positive number is taken as 1.
+  expect(canvasStyle("pen", 1, true, { color: "currentColor", widthFactor: Number.NaN }).baseWidth).toBe(canvasStyle("pen", 1, true).baseWidth);
 });
 
 const key = (k: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) =>
@@ -100,15 +110,6 @@ test("one Escape closes one thing: the panel when the focus is in it, else the s
     [{}, null],
   ];
   for (const [o, want] of cases) expect({ o, got: escapeTarget({ ...base, ...o }) }).toEqual({ o, got: want as never });
-});
-
-test("a keyboard click on the menu button always acts; a pointer's own click right after its release does not", () => {
-  expect(menuClickActivates(0, 10)).toBe(true);
-  expect(menuClickActivates(1, 10)).toBe(false);
-  expect(menuClickActivates(1, TAP_CLICK_MS + 1)).toBe(true);
-  // A drag whose release had no click after it cannot swallow a later Enter or Space.
-  expect(menuClickActivates(0, 5)).toBe(true);
-  expect(menuClickActivates(1, Infinity)).toBe(true);
 });
 
 test("when the Pencil goes down, fingers already resting stop panning until they lift", () => {

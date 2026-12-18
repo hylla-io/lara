@@ -222,4 +222,87 @@ describe("openAiCompatible", () => {
     expect((error as Error).cause).toBeUndefined();
     expect(isModelError(error) ? error.detail : "").toContain(secret);
   });
+test("stream: asks for events with usage and puts the text together, skipping keep-alive comments", async () => {
+    const events = [
+      ": keep-alive",
+      "",
+      'data: {"model":"vendor/m-1","provider":"SomeHost","choices":[{"delta":{"role":"assistant","content":""}}]}',
+      ": keep-alive",
+      'data: {"choices":[{"delta":{"content":"hel"}}]}',
+      "",
+      'data: {"choices":[{"delta":{"content":"lo"}}]}',
+      'data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3,"cost":0.0004}}',
+      "data: [DONE]",
+      "",
+    ].join("\n");
+    const f = fakeFetch([{ status: 200, body: events }]);
+    const model = openAiCompatible({ baseUrl: "u", model: "m", apiKey: () => "k", fetch: f.fetch, stream: true });
+    const res = await model.complete(hello);
+    expect(f.seen[0]?.body.stream).toBe(true);
+    expect(f.seen[0]?.body.stream_options).toEqual({ include_usage: true });
+    expect(res.text).toBe("hello");
+    expect(res.usage).toEqual({ inputTokens: 12, outputTokens: 3, costUsd: 0.0004 });
+    expect(res.model).toBe("vendor/m-1");
+    expect(res.provider).toBe("SomeHost");
+  });
+
+  test("stream: structured output is read from the assembled text; streamUsage false leaves stream_options out", async () => {
+    const events = ['data: {"choices":[{"delta":{"content":"{\\"n\\": "}}]}', 'data: {"choices":[{"delta":{"content":"4}"}}]}', "data: [DONE]"].join("\r\n");
+    const f = fakeFetch([{ status: 200, body: events }]);
+    const model = openAiCompatible({ baseUrl: "u", model: "m", apiKey: () => "k", fetch: f.fetch, stream: true, streamUsage: false });
+    const res = await model.complete({ ...hello, json: { schema } });
+    expect(res.json).toEqual({ n: 4 });
+    expect("stream_options" in (f.seen[0]?.body ?? {})).toBe(false);
+    expect(res.usage).toEqual({ inputTokens: 0, outputTokens: 0 });
+  });
+
+  test("stream: an endpoint that ignores it and answers one JSON body is read as before; without stream nothing is asked", async () => {
+    const f = fakeFetch([ok("plain"), ok("again")]);
+    const res = await openAiCompatible({ baseUrl: "u", model: "m", apiKey: () => "k", fetch: f.fetch, stream: true }).complete(hello);
+    expect(res.text).toBe("plain");
+    await openAiCompatible({ baseUrl: "u", model: "m", apiKey: () => "k", fetch: f.fetch }).complete(hello);
+    expect("stream" in (f.seen[1]?.body ?? {})).toBe(false);
+  });
+
+  test("stream: an error event, a chunk that is not JSON, or no chunk at all is a typed failure", async () => {
+    const cases: { name: string; body: string; kind: string }[] = [
+      { name: "error event", body: 'data: {"choices":[{"delta":{"content":"a"}}]}\ndata: {"error":{"message":"overloaded"}}\n', kind: "provider-error" },
+      { name: "not json", body: "data: {nope\n", kind: "bad-response" },
+      { name: "only done", body: "data: [DONE]\n", kind: "bad-response" },
+    ];
+    for (const c of cases) {
+      const model = openAiCompatible({ baseUrl: "u", model: "m", apiKey: () => "k", fetch: fakeFetch([{ status: 200, body: c.body }]).fetch, stream: true });
+      const error = await model.complete(hello).catch((e: unknown) => e);
+      expect(isModelError(error) ? error.kind : "not typed", c.name).toBe(c.kind);
+    }
+  });
+
+  test("callTimeoutMs ends a call that takes too long as unreachable and replaces Bun's idle limit", async () => {
+    const inits: (RequestInit & { timeout?: number | boolean })[] = [];
+    // A server that never answers: the fetch settles only when its signal aborts.
+    const silent = (async (_url: unknown, init?: RequestInit & { timeout?: number | boolean }) => {
+      inits.push(init ?? {});
+      return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+    }) as unknown as typeof fetch;
+    const model = openAiCompatible({ baseUrl: "https://example.test/v1", model: "m", apiKey: () => "k", fetch: silent, callTimeoutMs: 20 });
+    const error = await model.complete(hello).catch((e: unknown) => e);
+    expect(isModelError(error, "unreachable")).toBe(true);
+    expect(isModelError(error) ? error.message : "").toBe("the call to https://example.test/v1/chat/completions ran past its limit of 0.02 seconds");
+    expect(inits[0]?.timeout).toBe(20);
+    // The caller's own abort is still an abort, not a time-out.
+    const controller = new AbortController();
+    const pending = model.complete({ ...hello, signal: controller.signal }).catch((e: unknown) => e);
+    controller.abort();
+    expect(isModelError(await pending, "aborted")).toBe(true);
+    expect(() => openAiCompatible({ baseUrl: "u", model: "m", apiKey: () => "k", callTimeoutMs: 0 })).toThrow("callTimeoutMs");
+  });
+
+  test("without callTimeoutMs no limit of the client's own is set", async () => {
+    const inits: (RequestInit & { timeout?: number | boolean })[] = [];
+    const f = fakeFetch([ok("x")]);
+    const spy = (async (u: unknown, init?: RequestInit & { timeout?: number | boolean }) => (inits.push(init ?? {}), f.fetch(u as string, init))) as unknown as typeof fetch;
+    await openAiCompatible({ baseUrl: "u", model: "m", apiKey: () => "k", fetch: spy }).complete(hello);
+    expect(inits[0]?.timeout).toBeUndefined();
+    expect(inits[0]?.signal).toBeUndefined();
+  });
 });

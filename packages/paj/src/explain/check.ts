@@ -42,6 +42,8 @@ const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> => typeof 
 
 /** C0 and C1 control characters and the two Unicode line separators. */
 const CONTROL = /[\x00-\x1f\x7f-\x9f\u{2028}\u{2029}]/u;
+/** Unicode format characters (general category Cf): bidirectional overrides and isolates, zero-width marks, the BOM. */
+const FORMAT = /\p{Cf}/u;
 
 /**
  * Why a string is refused, or null. Control characters never belong in a label or a sentence, and a doubled
@@ -49,6 +51,8 @@ const CONTROL = /[\x00-\x1f\x7f-\x9f\u{2028}\u{2029}]/u;
  */
 export function badString(s: string): string | null {
   if (CONTROL.test(s)) return "control characters are not allowed";
+  const f = FORMAT.exec(s);
+  if (f !== null) return "invisible format and direction characters are not allowed (U+" + f[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0") + ")";
   if (s.includes("\\\\")) return "a doubled backslash is not allowed; write one backslash, as in \\frac";
   return null;
 }

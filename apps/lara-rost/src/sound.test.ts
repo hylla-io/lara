@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createTapPlayer, type PlayerElement } from "./sound.ts";
+import { BLOCKED, createTapPlayer, type PlayerElement } from "./sound.ts";
 
 class FakeAudio implements PlayerElement {
   src = "";
@@ -63,15 +63,17 @@ test("the silent clip playing says nothing; only the made clip's playing event s
   await done;
 });
 
-test("a play the browser still refuses shows the player's controls, says so, and moves focus to it", async () => {
+test("a play the browser still refuses says so in plain words and leaves focus and the native controls alone", async () => {
   const audio = new FakeAudio();
   audio.refuse = (src) => (src === "/audio/a.mp3" ? named("NotAllowedError") : null);
   const said: string[] = [];
   const player = createTapPlayer(audio, { silentSrc: "/silence.wav", say: (t) => said.push(t) });
   await player.play("Nova", async () => "/audio/a.mp3");
-  expect(audio.controls).toBe(true);
-  expect(audio.focused).toBe(1);
-  expect(said.at(-1)).toBe("This browser blocked sound. Tap play on the player to hear it.");
+  // Moving focus to the player scrolled the phone's page up to it; the pressed button keeps focus now.
+  expect(audio.focused).toBe(0);
+  expect(audio.controls).toBe(false);
+  expect(said.at(-1)).toBe(BLOCKED);
+  expect(BLOCKED).toBe("This browser blocked sound. Tap play.");
 });
 
 test("a clip that does not load says why, with the server's status", async () => {

@@ -4,167 +4,56 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>Lära: notebook</title>
+<title>Notebook · Lära</title>
+<link rel="stylesheet" href="/lara.css">
 <link rel="stylesheet" href="/canvas.css">
+<script src="/assets/theme-boot.js"></script>
 <script type="module" src="/assets/ink-page.js"></script>
 </head>
-<body class="canvas zen">
-<canvas id="ink-paper" class="layer" aria-hidden="true"></canvas>
-<canvas id="ink-live" class="layer" aria-hidden="true"></canvas>
-<canvas id="ink-marks" class="layer" aria-hidden="true"></canvas>
-<canvas id="ink" tabindex="0" role="application" aria-roledescription="endless canvas" aria-label="Canvas, 0 strokes" aria-describedby="canvas-help"></canvas>
-<p id="canvas-help" class="visually-hidden">The Pencil writes. One finger moves the canvas, two fingers zoom; while you write, two fingers move it. Arrow keys move, plus and minus zoom, 0 shows everything. With the section tool, Enter marks a section at the centre of the view; with the portal tool, Enter places a portal end there.</p>
-<div id="overlay"></div>
+<body class="notebook">
+<a class="skip" href="#ink">Skip to the page</a>
+<div class="app p-notebook" id="app">
+<main class="canvas" id="main" aria-label="Notebook">
+  <canvas id="ink-paper" class="layer" aria-hidden="true"></canvas>
+  <canvas id="ink-live" class="layer" aria-hidden="true"></canvas>
+  <canvas id="ink-marks" class="layer" aria-hidden="true"></canvas>
+  <canvas id="ink" tabindex="0" role="application" aria-roledescription="endless canvas" aria-label="Canvas, 0 strokes" aria-describedby="canvas-help"></canvas>
+  <p id="canvas-help" class="sr">The Pencil writes. One finger moves the canvas, two fingers zoom; while you write, two fingers move it. Arrow keys move, plus and minus zoom, 0 shows everything. With the section tool, Enter marks a section at the centre of the view; with the portal or text tool, Enter places it there. The menu button holds the tools.</p>
+  <div id="overlay"></div>
+</main>
 
-<button type="button" id="menu" class="menu" aria-label="Menu" aria-expanded="false" aria-controls="panel" title="Menu: tap to open, drag to another corner">
-  <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
-</button>
+<div id="toolpill" class="toolpill" role="toolbar" aria-label="Tools on the page" hidden></div>
 
-<div id="panel" class="panel" role="region" aria-label="Tools and pages" hidden>
-  <div class="tools">
-    <div class="row" role="group" aria-label="Tool">
-      <button type="button" data-tool="pen" aria-pressed="true">Pen</button>
-      <button type="button" data-tool="pencil" aria-pressed="false">Pencil</button>
-      <button type="button" data-tool="eraser" aria-pressed="false">Eraser</button>
-      <button type="button" data-tool="select" aria-pressed="false">Select</button>
-      <button type="button" data-tool="section" aria-pressed="false" aria-describedby="section-help">Section</button>
-      <button type="button" data-tool="portal" aria-pressed="false" aria-describedby="portal-help">Portal</button>
-      <button type="button" data-tool="text" aria-pressed="false" aria-describedby="text-help">Text</button>
-    </div>
-    <div class="row" role="group" aria-label="Edit">
-      <button type="button" id="undo" aria-keyshortcuts="Meta+Z Control+Z" disabled>Undo</button>
-      <button type="button" id="redo" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z" disabled>Redo</button>
-    </div>
-  </div>
-  <div class="more">
-    <p id="section-help" class="note">Section: drag a box or draw a loop round some writing, then use its handle to convert it. By keyboard: Enter on the canvas, arrows to size it, Enter again.</p>
-    <p id="portal-help" class="note">Portal: tap where it starts, go where it leads, tap there. By keyboard: Enter on the canvas places an end at the centre of the view.</p>
-    <p id="text-help" class="note">Text: tap where it goes and type. Select words and press Highlight; math goes between dollar signs. By keyboard: Enter on the canvas.</p>
-    <button type="button" id="convert-view">Convert everything in view</button>
-    <p id="canvas-note" class="note" hidden></p>
-    <p class="note sync">Ink: <span id="sync-status"></span></p>
-    <h2 id="pages-heading">Pages</h2>
-    <ul id="page-list" aria-labelledby="pages-heading"></ul>
-    <div class="row">
-      <button type="button" id="page-new">New page</button>
-      <button type="button" id="page-rename">Rename this page</button>
-    </div>
-    <form id="rename-form" class="row" hidden>
-      <label for="rename-input">Page name</label>
-      <input id="rename-input" type="text" maxlength="200" autocomplete="off">
-      <button type="submit">Save</button>
-      <button type="button" id="rename-cancel">Cancel</button>
-    </form>
-    <form id="search-form" role="search" aria-label="Search notes" class="row">
-      <label for="search-input">Search</label>
-      <input id="search-input" type="search" maxlength="200" autocomplete="off">
-      <label id="search-mode-label" for="search-mode" hidden>By</label>
-      <select id="search-mode" hidden>
-        <option value="words">Words</option>
-        <option value="meaning">Meaning</option>
-        <option value="both">Both</option>
-      </select>
-      <button type="submit">Search</button>
-    </form>
-    <p id="search-note" class="note" role="status"></p>
-    <ul id="search-hits" aria-label="Search results"></ul>
-    <details id="settings">
-      <summary>Settings</summary>
-      <div class="fields">
-        <label for="ink-level">How much ink is kept</label>
-        <select id="ink-level">
-          <option value="least">Less</option>
-          <option value="default">Default</option>
-          <option value="full">Everything the pen gives</option>
-        </select>
-        <label for="ink-keep">Ink after converting</label>
-        <select id="ink-keep">
-          <option value="keep">Keep it</option>
-          <option value="drop-after-convert">Drop it once converted</option>
-          <option value="never-store">Never store it</option>
-        </select>
-        <label for="paper">Paper</label>
-        <select id="paper">
-          <option value="plain">Plain</option>
-          <option value="dots">Dots</option>
-          <option value="lines">Lines</option>
-          <option value="grid">Grid</option>
-        </select>
-        <button type="button" id="finger-draws" role="switch" aria-checked="false">Finger draws</button>
-        <button type="button" id="one-finger-pan" role="switch" aria-checked="false" aria-describedby="one-finger-hint">One finger moves the page while writing</button>
-        <p id="one-finger-hint" class="note">Off: while the pen is in use, one finger does not move the page, so a resting hand cannot push it; two fingers move and zoom. A large touch, the side of a hand, never moves it. Once the pen has rested for the time below, one finger moves the page again.</p>
-        <label for="pen-in-use">The pen is in use for</label>
-        <select id="pen-in-use">
-          <option value="4">4 seconds after it was last near the glass</option>
-          <option value="8">8 seconds after it was last near the glass</option>
-          <option value="15">15 seconds after it was last near the glass</option>
-          <option value="30">30 seconds after it was last near the glass</option>
-        </select>
-        <button type="button" id="snap-shapes" role="switch" aria-checked="true" aria-describedby="snap-hint">Hold to clean up</button>
-        <p id="snap-hint" class="note">Hold the pen still at the end of a line or shape to make it clean. Writing is never changed.</p>
-        <button type="button" id="clear-page" aria-expanded="false" aria-controls="clear-ask">Clear this page</button>
-        <div id="clear-ask" role="group" aria-labelledby="clear-question" hidden>
-          <p id="clear-question" class="note"></p>
-          <div class="row">
-            <button type="button" id="clear-yes">Clear</button>
-            <button type="button" id="clear-keep">Keep the ink</button>
-          </div>
-        </div>
-        <label for="corner">Menu button corner</label>
-        <select id="corner">
-          <option value="tr">Top right</option>
-          <option value="tl">Top left</option>
-          <option value="br">Bottom right</option>
-          <option value="bl">Bottom left</option>
-        </select>
-        <button type="button" id="mode" role="switch" aria-checked="false">Keep a toolbar</button>
-        <button type="button" id="measures-switch" role="switch" aria-checked="false" aria-describedby="measures-hint">Show measures</button>
-        <p id="measures-hint" class="note">How the pen and the saving are doing, as numbers. They stay on this page and are sent nowhere.</p>
-        <section id="measures" aria-labelledby="measures-heading" hidden>
-          <h2 id="measures-heading">Measures</h2>
-          <dl id="measures-list"></dl>
-        </section>
-      </div>
-    </details>
-    <nav aria-label="Other pages" class="row">
-      <a href="/map.html">Map</a>
-      <a href="/hand.html">My hand</a>
-      <a href="/paj.html">Animation</a>
-    </nav>
-    <h2 id="portals-heading">Portals from this page</h2>
-    <ul id="portal-list" aria-labelledby="portals-heading"></ul>
-  </div>
+<div id="select-bar" class="selbar float-bar" role="toolbar" aria-label="Selection" hidden>
+  <span id="select-count" class="bar-words"></span>
+  <button type="button" class="btn primary" id="select-section">Convert…</button>
+  <button type="button" class="btn quiet" id="select-smooth" hidden>Smooth</button>
+  <button type="button" class="btn quiet" id="select-back" hidden>Back to my ink</button>
+  <button type="button" class="btn quiet" id="select-delete">Delete</button>
+  <button type="button" class="btn icon quiet" id="select-done" aria-label="Done: clear the selection"></button>
 </div>
-
-<div id="select-bar" role="toolbar" aria-label="Selection" hidden>
-  <span id="select-count"></span>
-  <button type="button" id="select-section">Make a section</button>
-  <button type="button" id="select-smooth" hidden>Smooth this stroke</button>
-  <button type="button" id="select-back" hidden>Back to my ink</button>
-  <button type="button" id="select-delete">Delete</button>
-  <button type="button" id="select-done">Done</button>
+<div id="portal-bar" class="selbar float-bar" role="group" aria-label="Making a portal" hidden>
+  <span id="portal-text" class="bar-words"></span>
+  <button type="button" class="btn quiet" id="portal-cancel">Cancel</button>
 </div>
-<div id="portal-bar" hidden>
-  <span id="portal-text"></span>
-  <button type="button" id="portal-cancel">Cancel</button>
-</div>
-<button type="button" id="back-chip" class="chip" hidden>Back</button>
-<p id="message" role="status" hidden></p>
+<button type="button" id="back-chip" class="chip float-bar" hidden>Back</button>
+<p id="message" class="float-bar toast" role="status" hidden></p>
 
-<section id="refused" class="visually-hidden" aria-label="Changes not saved">
+<section id="refused" class="sr" aria-label="Changes not saved">
   <p id="refused-text" role="alert"></p>
   <div id="refused-actions" hidden>
-    <div class="row">
-      <button type="button" id="refused-copy">Copy stroke data</button>
-      <button type="button" id="refused-dismiss">Dismiss</button>
+    <div class="btns">
+      <button type="button" class="btn" id="refused-copy">Copy stroke data</button>
+      <button type="button" class="btn quiet" id="refused-dismiss">Dismiss</button>
     </div>
-    <p id="refused-copy-status" role="status"></p>
-    <label id="refused-data-label" for="refused-data" hidden>Stroke data that was not saved</label>
+    <p id="refused-copy-status" class="small muted" role="status"></p>
+    <label id="refused-data-label" for="refused-data" class="small" hidden>Stroke data that was not saved</label>
     <textarea id="refused-data" readonly rows="6" hidden></textarea>
   </div>
 </section>
-<p id="announce" class="visually-hidden" role="status"></p>
-<p id="steps-hint" class="visually-hidden">Marks each line as following from the line above, or not, or could not tell. It never says what the line should be.</p>
-<p id="highlight-hint" class="visually-hidden">Select words in the text first.</p>
+<p id="announce" class="sr" role="status"></p>
+<p id="steps-hint" class="sr">Marks each line as following from the line above, or not, or could not tell. It never says what the line should be.</p>
+<p id="highlight-hint" class="sr">Select words in the text first.</p>
+</div>
 </body>
 </html>

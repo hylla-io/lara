@@ -119,14 +119,14 @@ test("a full device store and a server that cannot be reached: the change is kep
   f.saver.change(BUILTIN_HAND, null);
   await f.fire();
   expect(f.saver.state().kind).toBe("failed");
-  expect(saveStateText(f.saver.state())).toBe("Not saved: the server cannot be reached. This device's storage is full too, so the change is kept only in this open page until it saves.");
+  expect(saveStateText(f.saver.state())).toBe("Not saved: Lära on your Mac cannot be reached. This device's storage is full too, so the change is kept only in this open page until it saves.");
 });
 
 test("a body too large for the server gets its own plain message", async () => {
   const f = fakes([{ status: 413, body: { error: "too-large", message: "the body is larger than 8388608 bytes" } }]);
   f.saver.change(BUILTIN_HAND, null);
   await f.fire();
-  expect(saveStateText(f.saver.state())).toBe("Not saved: the hand and its samples are too large for the server. Remove some samples, then it saves again.");
+  expect(saveStateText(f.saver.state())).toBe("Not saved: the hand and its samples are too large to keep. Remove some samples, then it saves again.");
 });
 
 test("the device copy keeps the hand once and gives the whole progress back", () => {

@@ -71,6 +71,14 @@ export function canvasRecord(view: View, r: PointerRecord): PointerRecord {
   };
 }
 
+/** The ink colour and width the person picked in the menu, for the pen and the pencil. */
+export interface InkPick {
+  /** What the stroke stores: "currentColor" or a lara.css token (canvas-look.ts INK_CHOICES). */
+  readonly color: string;
+  /** Times the tool's own width. */
+  readonly widthFactor: number;
+}
+
 /** The thin line a marking tool (select, section, portal) is captured with; it is never stored. */
 const MARK_WIDTH = 1.2;
 
@@ -79,10 +87,15 @@ const MARK_WIDTH = 1.2;
  * the pen feels the same at every zoom, as in Procreate and GoodNotes; linje takes a width above 0
  * and at most 1000.
  */
-export function canvasStyle(tool: CanvasTool, scale: number, snapOn: boolean): StrokeStyle {
+export function canvasStyle(tool: CanvasTool, scale: number, snapOn: boolean, ink?: InkPick): StrokeStyle {
   const k = Number.isFinite(scale) && scale > 0 ? scale : 1;
   const width = (w: number): number => Math.min(1000, Math.max(0.01, w / k));
-  if (tool === "pen" || tool === "pencil" || tool === "eraser") {
+  if (tool === "pen" || tool === "pencil") {
+    const s = styleFor(tool);
+    const factor = ink && Number.isFinite(ink.widthFactor) && ink.widthFactor > 0 ? ink.widthFactor : 1;
+    return { ...s, ...(ink ? { color: ink.color } : {}), baseWidth: width(s.baseWidth * factor), snap: snapFor({ place: "notebook", tool, on: snapOn }) };
+  }
+  if (tool === "eraser") {
     const s = styleFor(tool);
     return { ...s, baseWidth: width(s.baseWidth), snap: snapFor({ place: "notebook", tool, on: snapOn }) };
   }
@@ -203,19 +216,6 @@ export function escapeTarget(o: {
   if (o.portalPending) return "portal";
   if (o.selection) return "selection";
   return null;
-}
-
-/** How long after a pointer release on the menu button its click is still that release's own. */
-export const TAP_CLICK_MS = 600;
-
-/**
- * Whether a click on the menu button opens or closes the panel. A pointer press is handled on its
- * release, so the click that follows it is not; a keyboard click (Enter or Space) has detail 0 and
- * always acts, and so does any click long after the last release, so a release with no click after
- * it (a drag) can never swallow the next key.
- */
-export function menuClickActivates(detail: number, msSinceRelease: number): boolean {
-  return detail === 0 || !(msSinceRelease >= 0 && msSinceRelease <= TAP_CLICK_MS);
 }
 
 // ---- marking by keyboard --------------------------------------------------------------------

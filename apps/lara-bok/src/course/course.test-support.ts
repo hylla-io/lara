@@ -1,7 +1,7 @@
 // Fake Savant and fake Sonnet for the course tests, and the fixture course. Not part of the public surface.
 import { join } from "node:path";
 import type { Source } from "karta";
-import type { Model, Request, Response } from "uttag";
+import { type Model, ModelError, type Request, type Response } from "uttag";
 import type { CourseFile } from "./course.ts";
 
 const dir = new URL("../../fixtures/course/", import.meta.url);
@@ -63,6 +63,24 @@ const NOTES: Record<string, string> = {
   "Chapter 1. Statements": "Implication (1.1): if P then Q, false only when P holds and Q fails. Direct proof (1.2): assume P and reason to Q; needs Implication. Function (1.3): a rule giving each element one output.",
   "Chapter 2. Induction": "Mathematical induction (2.1, page 3): base case then step; needs Direct proof. Exercises 2: exercise 2.1 and exercise 2.2, no answers printed.",
 };
+
+/**
+ * A Savant that answers the outline of every book, but whose chapter questions about one book
+ * never reach the endpoint: the failure of a long call on a large book.
+ */
+export function savantCutOn(title: string): Model & { requests: Request[] } {
+  const inner = fakeSavant();
+  const requests: Request[] = [];
+  return {
+    id: "fake-savant", requests,
+    async complete(r) {
+      requests.push(r);
+      if (texts(r).includes('The book "' + title + '"') && !last(r).startsWith("Give the outline"))
+        throw new ModelError({ kind: "unreachable", message: "could not reach https://savant.test/v1/chat/completions" });
+      return inner.complete(r);
+    },
+  };
+}
 
 /** The fake Savant: the outline, each chapter's notes, and an answer to a follow-up. */
 export function fakeSavant(): Model & { requests: Request[] } {

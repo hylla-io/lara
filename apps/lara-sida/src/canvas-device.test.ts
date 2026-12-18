@@ -197,7 +197,7 @@ describe("the sync mark", () => {
     expect(m({})).toBe("all saved");
     expect(m({ depth: 3 })).toBe("saving 3");
     expect(m({ depth: 12, failure: "unreachable" })).toBe("offline: 12 kept on this iPad");
-    expect(m({ depth: 2, failure: "full" })).toBe("server full: 2 kept on this iPad");
+    expect(m({ depth: 2, failure: "full" })).toBe("your Mac is full: 2 kept on this iPad");
     expect(m({ depth: 2, failure: "unreachable", lasting: false })).toBe("offline: 2 waiting; keep this page open");
   });
 });
@@ -294,5 +294,41 @@ describe("the work of keeping one change does not grow with the ink on the devic
     const known = { has: (_id: string) => (asked++, false) };
     wireOpsOf({ kind: "batch", ops: [add(stroke("a")), add(stroke("b"))] }, known);
     expect(asked).toBe(2);
+  });
+});
+
+describe("order while thinning", () => {
+  test("a change made while strokes are being thinned waits behind them: the server never hears a hide before its add", async () => {
+    const store = new MemoryDeviceStore();
+    // The thinning's write (the one that replaces outbox entries) is held until released, as a slow IndexedDB would.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const write = store.write.bind(store);
+    store.write = async (change) => {
+      if ((change.replaceOutbox?.length ?? 0) > 0) await gate;
+      return write(change);
+    };
+    const server = new FakeServer();
+    const clock = new FakeClock();
+    const d = device(store, server, clock);
+    await d.open();
+    const board = new Board();
+    const s = stroke("a");
+    board.apply(add(s));
+    await d.keepNow(add(s));
+    const thinning = d.thinKept("default");
+    await settle();
+    // Undo while the thinning's write is still on its way.
+    await d.keepNow(board.removal(["a"]));
+    await settle();
+    release();
+    await thinning;
+    await settle();
+    // The hide waited behind the add; a second pass sends it.
+    if (d.waitingToThin) await d.thinKept("default");
+    await settle();
+    expect(server.log.map((e) => e.kind + ":" + e.id)).toEqual(["add:a", "hide:a"]);
+    expect(server.hidden.has("a")).toBe(true);
+    expect(d.depth).toBe(0);
   });
 });

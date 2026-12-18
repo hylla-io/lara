@@ -2,17 +2,16 @@
  * Plays a clip that is still being made, on a phone. iOS lets an audio element make sound only when play() is called
  * inside a person's tap; a play() after an awaited request is outside it and refused. So the tap first plays a
  * silent clip from this server on the element, at once, then the same element plays the made clip when it arrives.
- * The person is told the truth: "Playing", a refusal (with the player's own controls shown), or why it did not load.
+ * The person is told the truth: "Playing", a refusal (the page's own play button then plays it, inside that tap), or
+ * why it did not load. Nothing here moves focus or the scroll position: the pressed button keeps both.
  */
 
 /** The parts of an HTMLAudioElement this uses, so tests pass a fake. */
 export interface PlayerElement {
   src: string;
-  controls: boolean;
   readonly error: { readonly code: number } | null;
   play(): Promise<void> | undefined;
   pause(): void;
-  focus(): void;
   addEventListener(type: string, listener: () => void): void;
 }
 
@@ -29,6 +28,9 @@ export interface TapPlayer {
   /** Call straight from the click handler, before any await. clip gives the made clip's URL. */
   play(label: string, clip: () => Promise<string> | string): Promise<void>;
 }
+
+/** What a refused play says; the dock's play button is the "play" it names. */
+export const BLOCKED = "This browser blocked sound. Tap play.";
 
 const nameOf = (error: unknown): string => (typeof error === "object" && error !== null ? String((error as { name?: unknown }).name) : "");
 
@@ -89,9 +91,8 @@ export function createTapPlayer(audio: PlayerElement, options: TapPlayerOptions)
       } catch (error) {
         if (mine !== press) return;
         if (nameOf(error) === "NotAllowedError") {
-          audio.controls = true;
-          options.say("This browser blocked sound. Tap play on the player to hear it.");
-          audio.focus();
+          // Focus stays on the pressed button: moving it to the player would scroll the page to the player.
+          options.say(BLOCKED);
           return;
         }
         // AbortError: a newer load replaced this one; anything else is a clip that did not load.

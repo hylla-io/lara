@@ -13,6 +13,8 @@ import { isSectionsPath, sectionMethods, type SectionsApi } from "./sections-api
 import { originAllowed } from "./rules.ts";
 import { MAX_OPS, StoreInputError, type StrokeStore } from "./store.ts";
 import { API_GRAPH, isStudyPath, type StudyApi } from "./study-api.ts";
+import { type CourseApi, courseMethods, isCoursePath } from "./course.ts";
+import { isTutorPath, tutorMethods, type TutorRoute } from "./tutor-route.ts";
 
 /** A stroke of 100,000 samples is about 3 MB as JSON; a picture to read is at most about 6 MB. */
 export const MAX_BODY = 8 * 1024 * 1024;
@@ -31,6 +33,9 @@ export interface ApiDeps {
   readonly exporter: Exporter | null;
   /** The canvas, its pictures and the settings; absent in a server built before them. */
   readonly canvas?: CanvasApi;
+  /** The course and the tutor (CONTRACT.md, "Course and tutor"); absent in a server built before them. */
+  readonly course?: CourseApi;
+  readonly tutor?: TutorRoute;
   /** Told after a write that changed searchable text (sections, readings), so search can index it. */
   readonly textChanged?: () => void;
   readonly log: (line: string) => void;
@@ -39,7 +44,7 @@ export interface ApiDeps {
 const isStrokePath = (path: string): boolean => path === API_STROKES || path.startsWith(API_STROKES + "/");
 
 export function isApiPath(path: string): boolean {
-  return isStrokePath(path) || path === API_OPS || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || isSectionsPath(path) || isCanvasPath(path) || path === API_EXPORT;
+  return isStrokePath(path) || path === API_OPS || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || isSectionsPath(path) || isCanvasPath(path) || path === API_EXPORT || isCoursePath(path) || isTutorPath(path);
 }
 
 const json = (status: number, value: unknown): Response =>
@@ -62,6 +67,8 @@ const tooLarge = (limit: number): Response => refuse(413, "too-large", "the requ
 function methodsOf(path: string): readonly string[] {
   if (path === API_EXPORT) return ["GET"];
   if (path === API_OPS) return ["POST"];
+  if (isTutorPath(path)) return tutorMethods(path);
+  if (isCoursePath(path)) return courseMethods(path);
   if (isSectionsPath(path)) return sectionMethods(path);
   if (isCanvasPath(path)) return canvasMethods(path);
   if (path === API_GRAPH || path === API_HAND) return ["GET", "PUT"];
@@ -88,6 +95,8 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
         return await deps.exporter.get(query);
       }
       return (
+        (await deps.course?.get(path)) ??
+        (await deps.tutor?.get(path)) ??
         (await deps.study.get(path)) ??
         (await deps.hand.get(path)) ??
         (await deps.sections.get(path, query)) ??
@@ -146,6 +155,8 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
     if (path === API_HIDE) return json(200, { hidden: await deps.store.hide(page, body) });
     if (path === API_SHOW) return json(200, { shown: await deps.store.show(page, body) });
     return (
+      (await deps.course?.post(path, body)) ??
+      (await deps.tutor?.post(path, body)) ??
       (await deps.study.post(path, body)) ??
       (await deps.hand.post(path, body)) ??
       (await deps.sections.post(path, body)) ??

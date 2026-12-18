@@ -402,18 +402,24 @@ function readingLines(checked: CheckedRegion): string[] {
 function understand(reply: ModelReply, want: RegionWant): { ok: true; checked: CheckedRegion; fixes: string[] } | { ok: false; faults: string[] } {
   let value: unknown;
   let fixes: string[];
+  let doubts: readonly RegionDoubt[];
   if (reply.json !== undefined) {
     const r = repairValue(reply.json);
     value = r.value;
     fixes = r.fixes;
+    doubts = r.doubts;
   } else {
     const r = extractJson(reply.text);
     if (!r.ok) return { ok: false, faults: [r.fault] };
     value = r.value;
     fixes = [...r.fixes];
+    doubts = r.doubts;
   }
   const c = checkRegionValue(value, want);
-  return c.ok ? { ok: true, checked: c.checked, fixes: [...fixes, ...c.fixes] } : c;
+  if (!c.ok) return c;
+  // A repair the rules could not settle stays a doubt on the reading, ahead of the model's own.
+  const checked = doubts.length > 0 ? { ...c.checked, doubts: [...doubts, ...c.checked.doubts] } : c.checked;
+  return { ok: true, checked, fixes: [...fixes, ...c.fixes] };
 }
 
 /**

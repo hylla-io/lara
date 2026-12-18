@@ -1,0 +1,576 @@
+/**
+ * The app shell: one module every page mounts. It owns the ≡ button (at the left of a thin bar
+ * with the trail, or floating on a canvas and draggable to any corner), the sync dot on it, and the
+ * one panel the button opens: search, a "View" slot, a tools slot and the six places. SHELL.md says
+ * how a page mounts it. The pure parts (places, corners, theme, words) are exported for tests.
+ */
+import { pageLabel, parsePageList } from "./api.ts";
+import { parseSearch, searchPath } from "./canvas-api.ts";
+import { getJson } from "./dom.ts";
+import { applyTheme, store, stored, THEME_KEY } from "./theme.ts";
+
+export { applyTheme, parseTheme, setTheme, THEME_KEY, type ThemeChoice, themeChoice, THEMES } from "./theme.ts";
+
+// ---- places --------------------------------------------------------------------------------------
+
+export type PlaceId = "notebook" | "course" | "tutor" | "hand" | "explainers" | "settings";
+
+export interface Place {
+  readonly id: PlaceId;
+  readonly label: string;
+  /** The address of the place's first page, on this server. */
+  readonly href: string;
+  /** The class that sets the place colour (--a) in lara.css. */
+  readonly tone: string;
+  /** False while the place has no page yet: the menu leaves it out rather than link to nothing. */
+  readonly built: boolean;
+}
+
+/** The six places, always in this order. Flip built to true in the change that adds the page. */
+export const PLACES: readonly Place[] = [
+  { id: "notebook", label: "Notebook", href: "/", tone: "p-notebook", built: true },
+  { id: "course", label: "Course", href: "/course.html", tone: "p-course", built: true },
+  { id: "tutor", label: "Tutor", href: "/tutor.html", tone: "p-tutor", built: true },
+  { id: "hand", label: "My hand", href: "/hand.html", tone: "p-hand", built: true },
+  { id: "explainers", label: "Explainers", href: "/paj.html", tone: "p-explain", built: true },
+  { id: "settings", label: "Settings", href: "/settings.html", tone: "p-settings", built: true },
+];
+
+export const placeOf = (id: PlaceId): Place => PLACES.find((p) => p.id === id) ?? PLACES[0]!;
+export const shownPlaces = (): readonly Place[] => PLACES.filter((p) => p.built);
+
+// ---- the trail -----------------------------------------------------------------------------------
+
+export interface TrailStep {
+  readonly label: string;
+  /** Every step but the last has an address; the last is the page you are on. */
+  readonly href?: string;
+}
+
+/** The trail as drawn: the place alone when the page gives none; the last step never links. */
+export function trailOf(place: PlaceId, given: readonly TrailStep[] | undefined): readonly TrailStep[] {
+  const steps = given && given.length > 0 ? given : [{ label: placeOf(place).label }];
+  return steps.map((s, i) => (i === steps.length - 1 ? { label: s.label } : s));
+}
+
+// ---- the sync dot --------------------------------------------------------------------------------
+
+export type SyncState = "saved" | "saving" | "offline";
+
+export const SYNC_WORDS: Readonly<Record<SyncState, string>> = {
+  saved: "All saved",
+  saving: "Saving",
+  offline: "Offline: kept on this device",
+};
+
+/** The button's name: what it does, then the sync state when a page drives one. */
+export function menuLabel(sync: string | null, canvas: boolean): string {
+  const base = canvas ? "Menu: tools and places" : "Menu: places and search";
+  return sync ? base + ". " + sync : base;
+}
+
+// ---- the floating button's corner ----------------------------------------------------------------
+
+export type Corner = "top-right" | "top-left" | "bottom-left" | "bottom-right";
+export const CORNER_KEY = "lara-menu-side";
+const CORNERS: readonly Corner[] = ["top-right", "top-left", "bottom-left", "bottom-right"];
+
+export const parseCorner = (v: string | null | undefined): Corner => (CORNERS as readonly string[]).includes(v ?? "") ? (v as Corner) : "top-right";
+
+/** The corner nearest a point inside a box. */
+export function nearestCorner(x: number, y: number, box: { readonly left: number; readonly top: number; readonly width: number; readonly height: number }): Corner {
+  const left = x < box.left + box.width / 2;
+  const bottom = y > box.top + box.height / 2;
+  return bottom ? (left ? "bottom-left" : "bottom-right") : left ? "top-left" : "top-right";
+}
+
+/** An arrow key moves the button to the neighbouring corner on that side; other keys leave it. */
+export function cornerAfterKey(corner: Corner, key: string): Corner {
+  const left = corner.endsWith("left");
+  const bottom = corner.startsWith("bottom");
+  const make = (b: boolean, l: boolean): Corner => ((b ? "bottom-" : "top-") + (l ? "left" : "right")) as Corner;
+  switch (key) {
+    case "ArrowLeft":
+      return make(bottom, true);
+    case "ArrowRight":
+      return make(bottom, false);
+    case "ArrowUp":
+      return make(false, left);
+    case "ArrowDown":
+      return make(true, left);
+    default:
+      return corner;
+  }
+}
+
+/** lara.css's data-side for a corner; top right is the default and has none. */
+export const sideAttr = (c: Corner): string | null => (c === "top-right" ? null : c === "top-left" ? "left" : c);
+
+export const cornerWords = (c: Corner): string => c.replace("-", " ");
+
+// ---- search hits ---------------------------------------------------------------------------------
+
+export interface HitRow {
+  readonly title: string;
+  readonly where: string;
+  readonly href: string;
+  /** The page and section the row opens, for a page that goes there itself (onHit). */
+  readonly page: string;
+  readonly region?: string;
+}
+
+export const HITS_SHOWN = 8;
+
+/** The rows the panel lists for a search answer, each a link into the notebook. */
+export function hitRows(answer: unknown, pages: unknown): readonly HitRow[] {
+  const names = new Map(parsePageList(pages).map((p) => [p.id, pageLabel(p)] as const));
+  return parseSearch(answer)
+    .hits.slice(0, HITS_SHOWN)
+    .map((h) => ({
+      title: h.snippet,
+      // Found by meaning alone, the words may not be in it: the row says so.
+      where: (names.get(h.page) ?? "Page " + h.page) + (h.by === "meaning" ? " · by meaning" : ""),
+      href: "/?page=" + encodeURIComponent(h.page) + (h.region ? "&region=" + encodeURIComponent(h.region) : ""),
+      page: h.page,
+      ...(h.region ? { region: h.region } : {}),
+    }));
+}
+
+/** How the panel searches: by words (on this Mac, free) or by meaning (offered only when the server has an embedder). */
+export type FindBy = "words" | "meaning";
+
+/** The search mode for a choice: meaning asks for both, so a word hit is never lost. */
+export const searchMode = (by: FindBy, meaningOn: boolean): "words" | "both" => (by === "meaning" && meaningOn ? "both" : "words");
+
+/** What the panel says under the choice. */
+export const FIND_WORDS: Readonly<Record<FindBy, string>> = {
+  words: "On this Mac. Free.",
+  meaning: "Your search words are sent out to be matched by meaning, within a small daily cap.",
+};
+
+/** Whether the server can search by meaning, as its last answer said; kept for the tab. */
+export const MEANING_KEY = "lara-search-meaning";
+
+export const hitsWords = (n: number): string => (n === 0 ? "Nothing found in your notebook." : n === 1 ? "1 place found." : n + " places found.");
+
+// ---- icons (the design's sprite, drawn as DOM) ----------------------------------------------------
+
+type Shape = readonly [tag: "path" | "rect" | "circle", attrs: Readonly<Record<string, string>>];
+const ICONS: Readonly<Record<string, readonly Shape[]>> = {
+  menu: [["path", { d: "M4 7h16M4 12h16M4 17h16" }]],
+  search: [["circle", { cx: "11", cy: "11", r: "6.5" }], ["path", { d: "M20 20l-4.2-4.2" }]],
+  notebook: [["rect", { x: "5", y: "3.5", width: "14", height: "17", rx: "2" }], ["path", { d: "M9 3.5v17M12 8h4M12 11.5h4" }]],
+  course: [["path", { d: "M3 9l9-4.5L21 9l-9 4.5z" }], ["path", { d: "M7 11v4.5c0 1.4 2.2 2.5 5 2.5s5-1.1 5-2.5V11" }], ["path", { d: "M21 9v5" }]],
+  tutor: [["path", { d: "M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z" }], ["path", { d: "M8.5 11h.01M12 11h.01M15.5 11h.01" }]],
+  hand: [["path", { d: "M3.5 16c2.5 0 3-9 5.5-9 2.2 0 .2 8 2.6 8 1.9 0 2-4.5 3.9-4.5 1.6 0 1.4 3 3 3 .9 0 1.6-.6 2-1.2" }], ["path", { d: "M3.5 20h17" }]],
+  explainers: [["rect", { x: "3", y: "4.5", width: "18", height: "13", rx: "2" }], ["path", { d: "M10 8.5v5l4.3-2.5z" }], ["path", { d: "M8 20.5h8" }]],
+  settings: [["path", { d: "M4 7h9M17 7h3M4 17h3M11 17h9" }], ["circle", { cx: "15", cy: "7", r: "2" }], ["circle", { cx: "9", cy: "17", r: "2" }]],
+};
+
+const SVG = "http://www.w3.org/2000/svg";
+
+export function icon(name: string, small = false): SVGSVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("class", small ? "i sm" : "i");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  for (const [tag, attrs] of ICONS[name] ?? []) {
+    const shape = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs)) shape.setAttribute(k, v);
+    svg.append(shape);
+  }
+  return svg;
+}
+
+/** sessionStorage, read and written safely: a private window keeps nothing. */
+function sessionStore(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function sessionKeep(key: string, value: string): void {
+  try {
+    sessionStorage.setItem(key, value);
+  } catch {
+    // Kept for this page only.
+  }
+}
+
+function make<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Readonly<Record<string, string>> = {}, children: readonly (Node | string)[] = []): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  node.append(...children);
+  return node;
+}
+
+// ---- mounting ------------------------------------------------------------------------------------
+
+export interface ShellOptions {
+  /** Which of the six places this page belongs to. */
+  readonly place: PlaceId;
+  /** Bar pages: the way back up, ending with this page. Defaults to the place alone. */
+  readonly trail?: readonly TrailStep[];
+  /** A canvas page: no bar; the button floats and can be dragged to any corner. */
+  readonly canvas?: boolean;
+  /** The element the shell is put into; defaults to #app. */
+  readonly root?: HTMLElement;
+  /**
+   * A search hit was pressed: the page may go there itself (the notebook glides to a section on
+   * the same page, leaving Back) and returns true; false lets the link open as usual.
+   */
+  readonly onHit?: (hit: { readonly page: string; readonly region?: string }) => boolean;
+}
+
+export interface ViewChoice {
+  readonly id: string;
+  readonly label: string;
+}
+
+export interface ViewsSpec {
+  readonly items: readonly ViewChoice[];
+  readonly current: string;
+  /** Called with the id the person picked; the page then shows that view of its content. */
+  readonly pick: (id: string) => void;
+}
+
+export interface Shell {
+  /** Sets the sync dot and the words that go with it; null takes the dot away. */
+  sync(state: SyncState | null, words?: string): void;
+  /** Puts the page's own tools in the panel under a heading; no nodes takes the section away. */
+  tools(nodes: readonly Node[], heading?: string): void;
+  /** Lists the views of the page's content in the panel's "View" slot; null takes it away. */
+  views(spec: ViewsSpec | null): void;
+  /** Draws the trail again, for a page that moves between levels without loading (a bar page only). */
+  trail(steps: readonly TrailStep[]): void;
+  open(): void;
+  close(): void;
+  readonly isOpen: boolean;
+  readonly button: HTMLButtonElement;
+  readonly panel: HTMLElement;
+}
+
+let mounted = false;
+
+export function mountShell(options: ShellOptions): Shell {
+  if (mounted) throw new Error("lara-sida: the shell is mounted once per page");
+  mounted = true;
+  applyTheme();
+  const root = options.root ?? document.getElementById("app");
+  if (!root) throw new Error("lara-sida: the page has no #app for the shell");
+  const canvas = options.canvas === true;
+  const here = placeOf(options.place);
+  root.classList.add("app", here.tone);
+
+  // the button
+  const syncDot = make("span", { class: "sync", "aria-hidden": "true" });
+  syncDot.hidden = true;
+  const button = make("button", { type: "button", class: canvas ? "menu-btn float" : "menu-btn", "aria-expanded": "false", "aria-controls": "shell-menu" }, [icon("menu"), syncDot]);
+  let syncWords: string | null = null;
+  const label = (): void => button.setAttribute("aria-label", menuLabel(syncWords, canvas));
+  label();
+
+  // the panel
+  const scrim = make("div", { class: "scrim" });
+  scrim.hidden = true;
+  const panel = make("nav", { class: "menu", id: "shell-menu", "aria-label": "Menu", tabindex: "-1" });
+  panel.hidden = true;
+
+  const syncLine = make("p", { class: "menu-sync small" });
+  syncLine.hidden = true;
+
+  const query = make("input", { type: "search", name: "q", "aria-label": "Search your notebook", placeholder: "Search your notebook", enterkeyhint: "search", autocomplete: "off", maxlength: "200" });
+  const form = make("form", { class: "field menu-search", role: "search" }, [icon("search"), query]);
+  const hitNote = make("p", { class: "small muted menu-note", role: "status" });
+  // Words or meaning: shown only when the server says it can search by meaning.
+  const findButtons = (["words", "meaning"] as const).map((by) => make("button", { type: "button", "aria-pressed": String(by === "words"), "data-find": by }, [by === "words" ? "Words" : "Meaning"]));
+  const findSeg = make("div", { class: "seg", role: "group", "aria-label": "Find by" }, findButtons);
+  const findNote = make("span", { class: "small muted" }, [FIND_WORDS.words]);
+  const findBox = make("div", { class: "btns menu-find" }, [findSeg, findNote]);
+  findBox.hidden = true;
+  const hitCount = make("span", { class: "count" });
+  const hitHead = make("h3", { class: "sect-h", id: "shell-hits-h" }, ["In your notebook", hitCount]);
+  const hitRowsList = make("ul", { class: "rows", "aria-labelledby": "shell-hits-h" });
+  const hitList = make("section", { class: "menu-hits" }, [hitHead, hitRowsList]);
+  hitList.hidden = true;
+
+  const viewHead = make("h2", { id: "shell-view-h" }, ["View"]);
+  const viewSeg = make("div", { class: "seg", role: "group", "aria-labelledby": "shell-view-h" });
+  const viewBox = make("section", { class: "menu-views" }, [viewHead, viewSeg]);
+  viewBox.hidden = true;
+
+  const toolsHead = make("h2", { id: "shell-tools-h" }, ["Tools"]);
+  const toolsSlot = make("div", { class: "menu-tools" });
+  const toolsBox = make("section", { class: "menu-tools-box", "aria-labelledby": "shell-tools-h" }, [toolsHead, toolsSlot]);
+  toolsBox.hidden = true;
+
+  const places = make(
+    "ul",
+    { class: "places", "aria-labelledby": "shell-go-h" },
+    shownPlaces().map((p) => {
+      const a = make("a", { href: p.href }, [icon(p.id), make("span", {}, [p.label])]);
+      if (p.id === here.id) a.setAttribute("aria-current", "page");
+      return make("li", { class: p.tone }, [a]);
+    }),
+  );
+  panel.append(syncLine, form, findBox, hitNote, hitList, viewBox, toolsBox, make("h2", { id: "shell-go-h" }, ["Go to"]), places);
+
+  // the live words for corner moves
+  const said = make("p", { class: "sr", role: "status" });
+
+  const ol = make("ol");
+  const drawTrail = (given: readonly TrailStep[] | undefined): void => {
+    const trail = trailOf(options.place, given);
+    ol.replaceChildren(
+      ...trail.map((s, i) => {
+        const last = i === trail.length - 1;
+        return last || !s.href ? make("li", last ? { "aria-current": "page" } : {}, [s.label]) : make("li", {}, [make("a", { href: s.href }, [s.label])]);
+      }),
+    );
+  };
+  if (canvas) {
+    root.append(button, scrim, panel, said);
+  } else {
+    drawTrail(options.trail);
+    const bar = make("header", { class: "bar" }, [button, make("nav", { class: "crumbs", "aria-label": "Where you are" }, [ol])]);
+    root.prepend(bar, scrim, panel, said);
+  }
+
+  // A choice made in another tab shows here too.
+  window.addEventListener("storage", (e) => {
+    if (e.key === THEME_KEY || e.key === null) applyTheme();
+  });
+
+  // open and close
+  let corner: Corner = parseCorner(stored(CORNER_KEY));
+  const placeButton = (): void => {
+    const side = sideAttr(corner);
+    if (side === null) delete button.dataset.side;
+    else button.dataset.side = side;
+  };
+  if (canvas) {
+    placeButton();
+    button.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown ArrowLeft ArrowRight");
+  }
+
+  /** Set by the search below: asks once whether the server can search by meaning. */
+  let probeMeaning = (): void => {};
+  const open = (): void => {
+    if (!panel.hidden) return;
+    probeMeaning();
+    panel.classList.toggle("right", canvas && corner.endsWith("right"));
+    panel.classList.toggle("low", canvas && corner.startsWith("bottom"));
+    panel.hidden = false;
+    scrim.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    const first = panel.querySelector<HTMLElement>("a[aria-current]") ?? panel;
+    first.focus({ preventScroll: true });
+  };
+  const close = (returnFocus = true): void => {
+    if (panel.hidden) return;
+    panel.hidden = true;
+    scrim.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    if (returnFocus) button.focus({ preventScroll: true });
+  };
+
+  let dragged = false;
+  button.addEventListener("click", () => {
+    if (dragged) {
+      dragged = false;
+      return;
+    }
+    if (panel.hidden) open();
+    else close();
+  });
+  scrim.addEventListener("click", () => close());
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !panel.hidden) {
+      e.preventDefault();
+      close();
+    }
+  });
+  // Tabbing out of the panel closes it, as a disclosure does.
+  panel.addEventListener("focusout", (e) => {
+    const to = e.relatedTarget;
+    if (to instanceof Node && !panel.contains(to) && to !== button) close(false);
+  });
+
+  // the floating button: drag to a corner, or arrow keys
+  if (canvas) {
+    const moveTo = (next: Corner): void => {
+      if (next === corner) return;
+      corner = next;
+      store(CORNER_KEY, corner === "top-right" ? null : corner);
+      placeButton();
+      said.textContent = "Menu button moved to the " + cornerWords(corner) + ".";
+    };
+    let start: { x: number; y: number; id: number } | null = null;
+    button.addEventListener("pointerdown", (e) => {
+      start = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      dragged = false;
+      try {
+        button.setPointerCapture(e.pointerId);
+      } catch {
+        // a pointer already gone
+      }
+    });
+    button.addEventListener("pointermove", (e) => {
+      if (!start || e.pointerId !== start.id) return;
+      const dx = e.clientX - start.x;
+      const dy = e.clientY - start.y;
+      if (!dragged && Math.abs(dx) + Math.abs(dy) < 8) return;
+      dragged = true;
+      button.classList.add("dragging");
+      button.style.translate = dx + "px " + dy + "px";
+    });
+    const end = (e: PointerEvent): void => {
+      if (!start || e.pointerId !== start.id) return;
+      start = null;
+      button.classList.remove("dragging");
+      button.style.translate = "";
+      if (dragged) {
+        if (!panel.hidden) close(false);
+        moveTo(nearestCorner(e.clientX, e.clientY, root.getBoundingClientRect()));
+        // The click that follows this pointerup is the drag's, not a press; one that never comes must not eat the next press.
+        setTimeout(() => {
+          dragged = false;
+        }, 0);
+      }
+    };
+    button.addEventListener("pointerup", end);
+    button.addEventListener("pointercancel", end);
+    button.addEventListener("keydown", (e) => {
+      const next = cornerAfterKey(corner, e.key);
+      if (e.key.startsWith("Arrow")) {
+        e.preventDefault();
+        moveTo(next);
+      }
+    });
+  }
+
+  // search
+  let pages: unknown = null;
+  let asked = 0;
+  let meaningOn = sessionStore(MEANING_KEY) === "on";
+  let findBy: FindBy = "words";
+  const showFind = (): void => {
+    findBox.hidden = !meaningOn;
+    if (!meaningOn) findBy = "words";
+    for (const b of findButtons) b.setAttribute("aria-pressed", String(b.dataset.find === findBy));
+    findNote.textContent = FIND_WORDS[findBy];
+  };
+  const learnMeaning = (answer: unknown): void => {
+    meaningOn = parseSearch(answer).meaning === "on";
+    sessionKeep(MEANING_KEY, meaningOn ? "on" : "off");
+    showFind();
+  };
+  showFind();
+  let probed = sessionStore(MEANING_KEY) !== null;
+  /** Asked once, on the first open: a search by words for one letter sends nothing anywhere, and its answer says whether meaning is on. */
+  probeMeaning = (): void => {
+    if (probed) return;
+    probed = true;
+    void getJson(searchPath("a", "words")).then((a) => {
+      if (a.status === 200) learnMeaning(a.body);
+    });
+  };
+  const search = async (): Promise<void> => {
+    const q = query.value.trim();
+    if (q === "") return;
+    const mine = ++asked;
+    hitNote.textContent = "Searching…";
+    const [answer, list] = await Promise.all([getJson(searchPath(q, searchMode(findBy, meaningOn))), pages === null ? getJson("/api/pages") : Promise.resolve({ status: 200, body: pages })]);
+    if (mine !== asked) return;
+    if (list.status === 200) pages = list.body;
+    if (answer.status !== 200) {
+      hitList.hidden = true;
+      hitNote.textContent =
+        answer.status === null ? "Lära on your Mac is not answering. Try again when it is back." : answer.status === 400 ? "Search needs a word of letters or digits." : "The search did not answer. Try again.";
+      return;
+    }
+    learnMeaning(answer.body);
+    const rows = hitRows(answer.body, pages);
+    const total = parseSearch(answer.body).hits.length;
+    hitRowsList.replaceChildren(
+      ...rows.map((r) => {
+        const a = make("a", { class: "row", href: r.href }, [make("span", { class: "t" }, [make("b", {}, [r.title]), make("span", {}, [r.where])])]);
+        a.addEventListener("click", (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !options.onHit) return;
+          if (!options.onHit(r.region !== undefined ? { page: r.page, region: r.region } : { page: r.page })) return;
+          e.preventDefault();
+          close(false);
+        });
+        return make("li", {}, [a]);
+      }),
+    );
+    hitCount.textContent = String(total);
+    hitList.hidden = rows.length === 0;
+    // The count is in the heading; the note speaks only when there is nothing, or more than is shown.
+    hitNote.textContent = rows.length === 0 ? hitsWords(0) : total > rows.length ? "The best " + rows.length + " of " + total + " are shown." : "";
+    said.textContent = hitsWords(total);
+  };
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    void search();
+  });
+  for (const b of findButtons)
+    b.addEventListener("click", () => {
+      findBy = b.dataset.find === "meaning" ? "meaning" : "words";
+      showFind();
+      void search();
+    });
+
+  return {
+    sync(state, words) {
+      if (state === null) {
+        delete root.dataset.sync;
+        syncDot.hidden = true;
+        syncLine.hidden = true;
+        syncWords = null;
+      } else {
+        root.dataset.sync = state;
+        syncDot.hidden = false;
+        syncWords = words ?? SYNC_WORDS[state];
+        syncLine.replaceChildren(make("span", { class: "sync-dot", "aria-hidden": "true" }), syncWords);
+        syncLine.hidden = false;
+      }
+      label();
+    },
+    tools(nodes, heading = "Tools") {
+      toolsHead.textContent = heading;
+      toolsSlot.replaceChildren(...nodes);
+      toolsBox.hidden = nodes.length === 0;
+    },
+    views(spec) {
+      if (spec === null || spec.items.length < 2) {
+        viewSeg.replaceChildren();
+        viewBox.hidden = true;
+        return;
+      }
+      const buttons = spec.items.map((v) => {
+        const b = make("button", { type: "button", "aria-pressed": String(v.id === spec.current), "data-view": v.id }, [v.label]);
+        b.addEventListener("click", () => {
+          for (const x of buttons) x.setAttribute("aria-pressed", String(x === b));
+          spec.pick(v.id);
+        });
+        return b;
+      });
+      viewSeg.replaceChildren(...buttons);
+      viewBox.hidden = false;
+    },
+    trail(steps) {
+      if (!canvas) drawTrail(steps);
+    },
+    open,
+    close: () => close(),
+    get isOpen() {
+      return !panel.hidden;
+    },
+    button,
+    panel,
+  };
+}

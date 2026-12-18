@@ -1,34 +1,15 @@
 /**
- * The animation page's choices as plain data: which of paj's themes it shows (following the
- * colour scheme by default) and the narrator it mounts the player with. The narrator is paj's
- * own chain: a scene's prepared audio (made by voice models through an API), else silent captions
- * on the clock with a visible note. The browser's own speech is never used: the developer decided
- * narration comes from voice models, and paj keeps that speech opt-in, so this page never opts in.
- * The player starts sound only inside its Play button's click, never by itself.
+ * The explainer player's choices as plain data: the dark stage it always plays on, and the narrator
+ * it mounts with. The narrator is paj's own chain: a scene's prepared audio (made by voice models
+ * through an API), else silent captions on the clock with a visible note. The browser's own speech
+ * is never used: the developer decided narration comes from voice models, and paj keeps that speech
+ * opt-in, so this page never opts in. The player starts sound only inside its Play button's click.
  */
-import {
-  type AudioElementLike, type ColorSchemeChoice, createAutoNarrator, DEFAULT_THEMES, type Narrator, type SpeechSynthesisLike, type Theme, type ThemePair, themes,
-} from "@hylla-io/paj";
+import { type AudioElementLike, type ColorSchemeChoice, createAutoNarrator, type Narrator, type SpeechSynthesisLike, type Theme, themes } from "@hylla-io/paj";
 
-export const THEME_KEY = "lara-paj-theme";
-export const THEME_CHOICES = ["system", "paper", "stage", "chalk"] as const;
-export type ThemeChoice = (typeof THEME_CHOICES)[number];
-export const THEME_NAMES: Readonly<Record<ThemeChoice, string>> = {
-  system: "Follow the colour scheme",
-  paper: "Paper (light)",
-  stage: "Stage (dark)",
-  chalk: "Chalk (dark)",
-};
-
-export function parseThemeChoice(value: string | null): ThemeChoice {
-  return (THEME_CHOICES as readonly (string | null)[]).includes(value) ? (value as ThemeChoice) : "system";
-}
-
-/** The theme options for paj's mountPlayer: the light and dark pair that follows the scheme, or one fixed theme. */
-export function themeOptions(choice: ThemeChoice): { readonly theme: Theme | ThemePair; readonly colorScheme: ColorSchemeChoice } {
-  if (choice === "system") return { theme: DEFAULT_THEMES, colorScheme: "system" };
-  const t = themes[choice];
-  return { theme: t, colorScheme: t.scheme };
+/** The stage is dark in both light and dark pages, as the design's explainer is; a colour theme is not a view. */
+export function stageOptions(): { readonly theme: Theme; readonly colorScheme: ColorSchemeChoice } {
+  return { theme: themes.stage, colorScheme: "dark" };
 }
 
 /** What this page can sound with; tests pass fakes, the page passes what the browser has. */

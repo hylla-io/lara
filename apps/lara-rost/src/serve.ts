@@ -14,12 +14,49 @@ import { buildMakeScript, createMakePage } from "./make-page.ts";
 import { accessCheck, createNarrationApi } from "./narration-api.ts";
 import { numberFlag, parseFlags, portFlag, requireFlag } from "./args.ts";
 import { createChooser } from "./chooser.ts";
-import { bunFetch, bunRunner, processEnv, systemClock } from "./edges.ts";
-import { createVoiceEngine } from "./engine.ts";
+import { bunFetch, bunRunner, processEnv, systemClock, type Clock } from "./edges.ts";
+import { createVoiceEngine, type VoiceEngine } from "./engine.ts";
+import type { GetFn } from "./prices.ts";
+import { readChoice } from "./settings.ts";
 import { refuseTrackedPath } from "./tracked.ts";
 
 export function rostDir(dataDir: string): string {
   return join(resolve(dataDir), "rost");
+}
+
+export interface RostHandlerOptions {
+  readonly engine: VoiceEngine;
+  readonly host: string;
+  readonly port: number;
+  readonly allowHosts?: readonly string[];
+  readonly behindHttps?: boolean;
+  /** Holds voice.json and the narrations. */
+  readonly dir: string;
+  readonly clock: Clock;
+  /** The plain GET behind "Refresh prices"; a test gives a fake. */
+  readonly get: GetFn;
+}
+
+/** The two pages and their API as one request handler: the server below, and the browser tests with fake speakers. */
+export async function createRostHandler(options: RostHandlerOptions): Promise<(request: Request) => Promise<Response>> {
+  const allowHosts = options.allowHosts ?? [];
+  const behindHttps = options.behindHttps ?? false;
+  const { engine, host, port, clock } = options;
+  const settingsPath = join(options.dir, "voice.json");
+  const handle = createChooser({ engine, host, port, allowHosts, behindHttps, settingsPath, clock });
+  const check = accessCheck({ host, port, allowHosts, behindHttps });
+  const api = createNarrationApi({
+    engine,
+    dataDir: options.dir,
+    check,
+    clock,
+    scenes: demoScenes.map((s) => ({ title: s.title, sentences: sentencesOf(s.narration) })),
+    // The voice chosen on the chooser page, shown first with a "Your voice" mark.
+    chosenVoice: async () => (await readChoice(settingsPath))?.voice ?? null,
+    get: options.get,
+  });
+  const page = createMakePage({ check, script: await buildMakeScript() });
+  return async (request) => (await api(request)) ?? page(request) ?? handle(request);
 }
 
 async function main(argv: readonly string[]): Promise<void> {
@@ -41,27 +78,18 @@ async function main(argv: readonly string[]): Promise<void> {
     onLedgerFault: (error) => console.error(error.message),
     ...(capUsd === undefined ? {} : { capUsd }),
   });
-  const handle = createChooser({
+  const fetchHandler = await createRostHandler({
     engine,
     host,
     port,
     allowHosts: access.allowHosts,
     behindHttps: access.behindHttps,
-    settingsPath: join(dir, "voice.json"),
+    dir,
     clock: systemClock,
-  });
-  const check = accessCheck({ host, port, allowHosts: access.allowHosts, behindHttps: access.behindHttps });
-  const api = createNarrationApi({
-    engine,
-    dataDir: dir,
-    check,
-    clock: systemClock,
-    scenes: demoScenes.map((s) => ({ title: s.title, sentences: sentencesOf(s.narration) })),
-    // Used only when a person presses the page's "Read OpenRouter's current prices"; it sends no key.
+    // Used only when a person presses the page's "Refresh prices"; it sends no key.
     get: (url) => fetch(url, { method: "GET" }),
   });
-  const page = createMakePage({ check, script: await buildMakeScript() });
-  const server = Bun.serve({ hostname: host, port, fetch: async (request) => (await api(request)) ?? page(request) ?? handle(request) });
+  const server = Bun.serve({ hostname: host, port, fetch: fetchHandler });
   const cap = `cap $${engine.cap.capUsd.toFixed(2)} a day, $${engine.cap.spentUsd().toFixed(4)} spent today`;
   const origin = `http://${host.includes(":") ? `[${host}]` : host}:${server.port}`;
   console.log(`lara-rost chooser on ${origin}/ and Make narration on ${origin}/make (${cap})`);

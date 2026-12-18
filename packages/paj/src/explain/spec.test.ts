@@ -113,3 +113,19 @@ test("the maker list an agent reads has every maker, its data shape and a workin
     expect(JSON.parse(JSON.stringify(m.data))).toEqual(m.data);
   }
 });
+
+test("a deeply nested value is refused with an error, never a stack overflow", () => {
+  let deep: unknown = [];
+  for (let i = 0; i < 15_000; i += 1) deep = [deep];
+  const r = validateSpec(deep);
+  expect(r.ok).toBe(false);
+  expect(messages(r)).toContain("nested more than " + SPEC_LIMITS.depth + " deep");
+  const text = parseSpec("[".repeat(15_000) + "]".repeat(15_000));
+  expect(text.ok).toBe(false);
+});
+
+test("nesting at the limit passes the depth check and one more level is refused", () => {
+  const nest = (n: number): unknown => (n === 0 ? 1 : [nest(n - 1)]);
+  expect(messages(validateSpec(nest(SPEC_LIMITS.depth)))).not.toContain("nested more than");
+  expect(messages(validateSpec(nest(SPEC_LIMITS.depth + 1)))).toContain("nested more than");
+});

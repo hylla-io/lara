@@ -300,7 +300,7 @@ export class OutboxSender {
           // Halving finds the change at fault, and lets every other one through.
           this.#limit = Math.max(1, Math.floor(entries.length / 2));
         } else {
-          const reason = answer.kind === "refused" ? answer.reason : "the change is larger than the server takes";
+          const reason = answer.kind === "refused" ? answer.reason : "the change is larger than Lära on your Mac takes";
           await this.#refuse(entries, [reason]);
           this.#failures = 0;
           this.#failure = null;

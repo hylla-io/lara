@@ -1,5 +1,6 @@
 /**
- * A fake appletHost for tests, keeping the stated rules: it refuses a request outside /api/,
+ * A fake appletHost for tests, keeping the stated rules: it refuses a request outside /api/ or
+ * with a method other than GET, POST, PUT or DELETE,
  * drops headers other than content-type and accept, and hands back a redirect without following
  * it. The server is a function the test gives; nothing reaches a network.
  */
@@ -9,6 +10,7 @@ import {
   APPLET_SYNC_EVENT,
   type AppletHost,
   type AppletJson,
+  type AppletMethod,
   type AppletLogEntry,
   type AppletRequestInit,
   type AppletSyncStatus,
@@ -38,9 +40,21 @@ export interface FakeHost extends AppletHost {
   setSync(status: AppletSyncStatus): void;
 }
 
-/** Why a path may not be requested, or null when it stays under /api/. */
+/** The only methods a request may use. */
+export const ALLOWED_METHODS: readonly AppletMethod[] = ["GET", "POST", "PUT", "DELETE"];
+
+/** C0 controls, DEL and the C1 controls. */
+const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
+
+/**
+ * Why a path may not be requested, or null when it stays under /api/. The path part is decoded
+ * once; neither the path as written nor its decoded form may hold a control character (NUL and
+ * line breaks included), a backslash, a fragment, an empty part or a . or .. part, and the decoded
+ * form may hold no percent escape, so no second decoding by a server can make one.
+ */
 export function requestPathProblem(path: string): string | null {
   if (!path.startsWith(APPLET_API_PREFIX)) return "a request must go to a path under /api/ (it was " + JSON.stringify(path) + ")";
+  if (CONTROL.test(path)) return "a request path may not hold a control character";
   if (/[\\#]/.test(path)) return "a request path may not hold a backslash or a fragment";
   const pathname = path.replace(/\?.*$/, "");
   let decoded: string;
@@ -49,10 +63,19 @@ export function requestPathProblem(path: string): string | null {
   } catch {
     return "a request path must be properly percent-encoded";
   }
+  if (CONTROL.test(decoded)) return "a request path may not hold a control character, encoded or not";
+  if (decoded.includes("\\")) return "a request path may not hold a backslash, encoded or not";
+  if (/%[0-9A-Fa-f]{2}/.test(decoded)) return "a request path may not be encoded twice";
   // A dot part, encoded or not, could climb out of /api/ once the server resolves it.
   if (decoded.split("/").some((p) => p === "." || p === "..")) return "a request path may not hold . or .. parts";
-  if (pathname.includes("//")) return "a request path may not hold an empty part";
+  if (pathname.includes("//") || decoded.includes("//")) return "a request path may not hold an empty part";
+  if (!decoded.startsWith(APPLET_API_PREFIX)) return "a request must go to a path under /api/, decoded too";
   return null;
+}
+
+/** Why a method may not be used, or null for GET, POST, PUT and DELETE. */
+export function requestMethodProblem(method: string): string | null {
+  return (ALLOWED_METHODS as readonly string[]).includes(method) ? null : "a request may use only GET, POST, PUT or DELETE (it was " + JSON.stringify(method) + ")";
 }
 
 export function createFakeHost(options: { server: FakeServer; events?: EventTarget; sync?: AppletSyncStatus }): FakeHost {
@@ -70,6 +93,9 @@ export function createFakeHost(options: { server: FakeServer; events?: EventTarg
     async request(path: string, init: AppletRequestInit = {}): Promise<Response> {
       const why = requestPathProblem(path);
       if (why !== null) throw new AppletRuleError(why);
+      const method = init.method ?? "GET";
+      const badMethod = requestMethodProblem(method);
+      if (badMethod !== null) throw new AppletRuleError(badMethod);
       const headers: Record<string, string> = {};
       for (const [name, value] of Object.entries(init.headers ?? {})) {
         const lower = name.toLowerCase();
@@ -77,7 +103,7 @@ export function createFakeHost(options: { server: FakeServer; events?: EventTarg
         else dropped.push(lower);
       }
       const body = init.body === undefined ? null : typeof init.body === "string" ? new TextEncoder().encode(init.body) : new Uint8Array(init.body);
-      const req: PassedRequest = { method: init.method ?? "GET", path, headers, body };
+      const req: PassedRequest = { method, path, headers, body };
       passed.push(req);
       // One call to the server, whatever it answers: a 3xx goes back to the page as it is.
       return options.server(req);

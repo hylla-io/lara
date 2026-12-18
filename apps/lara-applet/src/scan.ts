@@ -9,7 +9,7 @@
  */
 import { API_PREFIX } from "./host-format.ts";
 
-export type RefKind = "absolute-url" | "protocol-relative" | "load-outside";
+export type RefKind = "absolute-url" | "protocol-relative" | "load-outside" | "script-data";
 
 export interface NetworkRef {
   readonly file: string;
@@ -37,13 +37,33 @@ export const NAMESPACE_NAMES: readonly string[] = [
   "http://www.w3.org/XML/1998/namespace",
 ];
 
-const ABSOLUTE = /\b(?:https?|wss?):\/\/[^\s"'`<>()\\]*/gi;
+/** Absolute addresses of every network scheme; a scheme the host cannot serve is still a reach outside. */
+const ABSOLUTE = /\b(?:https?|wss?|ftps?|sftp|file|gopher|ssh|telnet|smb|rtmp|rtsp):\/\/[^\s"'`<>()\\]*/gi;
+const ABSOLUTE_SCHEMES = new Set(["http", "https", "ws", "wss", "ftp", "ftps", "sftp", "file", "gopher", "ssh", "telnet", "smb", "rtmp", "rtsp"]);
+/** A slash written as a JS or JSON escape (a backslash before a slash, or the u002f and x2f escapes), read as a slash before the address scans. */
+const ESCAPED_SLASH = /\\(?:\/|u002[fF]|x2[fF])/g;
+/** <meta http-equiv="refresh" content="0; url=..."> navigates on its own. */
+const META_REFRESH = /<meta\b[^>]*\bhttp-equiv\s*=\s*["']?refresh\b[^>]*>/gi;
+const META_CONTENT = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+/** A script element and its src: data: there is code from outside the bundle's files. */
+const SCRIPT_SRC = /<script\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi;
+/** XMLHttpRequest's open(method, url): the second argument is a load. */
+const XHR_OPEN = /\.open\s*\(\s*(["'`])[A-Za-z]+\1\s*,\s*([^)]{0,200})/g;
+/** fetch and its kin reached by a bracket, as window["fetch"]: the scan cannot follow it. */
+const BRACKET_LOAD = /\[\s*(["'`])(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|Worker|SharedWorker)\1\s*\]/g;
+/** String pieces joined into "//host" or "scheme://host" at run time. */
+const JOINED_ADDRESS = [
+  /(["'`])[^"'`\n]*\/\1\s*\+\s*(["'`])\//g,
+  /(["'`])(?:[A-Za-z][A-Za-z0-9+.-]*:)?\/\/\1\s*\+/g,
+  /(["'`])[A-Za-z][A-Za-z0-9+.-]*:\/?\1\s*\+/g,
+  /\+\s*(["'`])\/\/(?:\1|[^"'`\s]*\1)/g,
+];
 const HTML_ATTR = /(?<![\w-])(src|href|action|formaction|poster|data)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi;
 const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/gi;
 const CSS_IMPORT = /@import\s+(?:"([^"]*)"|'([^']*)')/gi;
 const JS_PROTOCOL_RELATIVE = /(["'`])\/\/(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}[^"'`\s]*/g;
 /** A call that loads its first argument; the argument is a literal (judged) or not (unchecked). */
-const JS_LOAD = /(?<![\w$.])(?:fetch|import|importScripts|navigator\.sendBeacon|new\s+(?:WebSocket|EventSource|Worker|SharedWorker))\s*\(\s*([^)]{0,200})/g;
+const JS_LOAD = /(?<![\w$.])(?:(?:window|self|globalThis|top|parent)\s*\.\s*)?(?:fetch|import|importScripts|navigator\.sendBeacon|new\s+(?:WebSocket|EventSource|Worker|SharedWorker))\s*\(\s*([^)]{0,200})/g;
 const JS_STATIC_IMPORT = /(?<![\w$.])(?:import|export)\s*(?:[\w$*{}\s,]+?\s*from\s*)?(["'])([^"'\n]+)\1/g;
 
 export type Has = (path: string) => boolean;
@@ -63,24 +83,42 @@ export function scanFile(path: string, text: string, has: Has): ScanResult {
     if (why !== null) add(index, why, raw);
   };
 
-  for (const m of text.matchAll(ABSOLUTE)) {
+  const unsure = (index: number, t: string): void => {
+    unchecked.push({ file: path, line: lineAt(index), text: t.slice(0, 120) });
+  };
+  // Escaped slashes are read as slashes; the replacement keeps every line where it was.
+  const plain = kind === "css" ? text : text.replace(ESCAPED_SLASH, "/");
+  for (const m of plain.matchAll(ABSOLUTE)) {
     const url = m[0].replace(/[.,;:]+$/, "");
     if (!NAMESPACE_NAMES.includes(url)) add(m.index, "absolute-url", url);
   }
   if (kind === "html") {
     for (const m of text.matchAll(HTML_ATTR)) target(m.index, m[2] ?? m[3] ?? m[4] ?? "");
+    for (const m of text.matchAll(META_REFRESH)) {
+      const content = META_CONTENT.exec(m[0]);
+      const url = /\burl\s*=\s*["']?([^"';]*)/i.exec(content?.[1] ?? content?.[2] ?? "");
+      if (url !== null) target(m.index, url[1] ?? "");
+    }
+    for (const m of text.matchAll(SCRIPT_SRC)) {
+      const src = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+      if (/^data:/i.test(src)) add(m.index, "script-data", src);
+    }
   }
   if (kind === "html" || kind === "css") {
     for (const m of text.matchAll(CSS_URL)) target(m.index, m[1] ?? m[2] ?? m[3] ?? "");
     for (const m of text.matchAll(CSS_IMPORT)) target(m.index, m[1] ?? m[2] ?? "");
   }
   if (kind === "html" || kind === "js") {
-    for (const m of text.matchAll(JS_PROTOCOL_RELATIVE)) add(m.index, "protocol-relative", m[0].slice(1));
-    for (const m of text.matchAll(JS_LOAD)) {
-      const arg = (m[1] ?? "").trimStart();
+    for (const m of plain.matchAll(JS_PROTOCOL_RELATIVE)) add(m.index, "protocol-relative", m[0].slice(1));
+    for (const m of text.matchAll(BRACKET_LOAD)) unsure(m.index, m[0]);
+    for (const re of JOINED_ADDRESS) for (const m of plain.matchAll(re)) unsure(m.index, m[0]);
+    const loads = [...text.matchAll(JS_LOAD)].map((m) => ({ index: m.index, whole: m[0], arg: m[1] ?? "", code: /\b(?:import|importScripts|Worker|SharedWorker)\b/.test(m[0].slice(0, m[0].indexOf("("))) }));
+    for (const m of text.matchAll(XHR_OPEN)) loads.push({ index: m.index, whole: m[0], arg: m[2] ?? "", code: false });
+    for (const m of loads) {
+      const arg = m.arg.trimStart();
       const literal = /^(["'`])/.exec(arg);
       if (literal === null) {
-        unchecked.push({ file: path, line: lineAt(m.index), text: m[0].slice(0, 120) });
+        unsure(m.index, m.whole);
         continue;
       }
       const q = literal[1]!;
@@ -88,15 +126,20 @@ export function scanFile(path: string, text: string, has: Has): ScanResult {
       const body = end < 0 ? arg.slice(1) : arg.slice(1, end);
       const hole = q === "`" ? body.indexOf("${") : -1;
       if (hole < 0) {
-        target(m.index, body);
+        if (m.code && /^data:/i.test(body.trim())) add(m.index, "script-data", body);
+        else target(m.index, body.replace(ESCAPED_SLASH, "/"));
         continue;
       }
       // A template with a computed part: only its fixed start can be judged.
       const start = body.slice(0, hole);
-      if (start === "") unchecked.push({ file: path, line: lineAt(m.index), text: m[0].slice(0, 120) });
+      if (start === "") unsure(m.index, m.whole);
       else if (!start.startsWith(API_PREFIX)) add(m.index, "load-outside", start + "${...}");
     }
-    for (const m of text.matchAll(JS_STATIC_IMPORT)) target(m.index, m[2] ?? "");
+    for (const m of text.matchAll(JS_STATIC_IMPORT)) {
+      const t = m[2] ?? "";
+      if (/^data:/i.test(t.trim())) add(m.index, "script-data", t);
+      else target(m.index, t);
+    }
   }
   // In HTML an attribute value can be found by both the attribute and the script patterns.
   const seen = new Set<string>();
@@ -106,7 +149,14 @@ export function scanFile(path: string, text: string, has: Has): ScanResult {
     seen.add(key);
     return true;
   });
-  return { refs: unique, unchecked };
+  const seenU = new Set<string>();
+  const uniqueU = unchecked.filter((u) => {
+    const key = u.line + " " + u.text;
+    if (seenU.has(key)) return false;
+    seenU.add(key);
+    return true;
+  });
+  return { refs: unique, unchecked: uniqueU.sort((a, b) => a.line - b.line) };
 }
 
 /** Scans every file of a bundle, in path order. */
@@ -144,7 +194,8 @@ export function targetProblem(raw: string, from: string, has: Has): RefKind | nu
   if (scheme !== null) {
     const s = scheme[1]!.toLowerCase();
     if (s === "data" || s === "blob" || s === "mailto" || s === "tel" || s === "javascript") return null;
-    return s === "http" || s === "https" || s === "ws" || s === "wss" ? null : "load-outside";
+    // An address the address scan reports is not reported twice.
+    return ABSOLUTE_SCHEMES.has(s) && /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(t) ? null : "load-outside";
   }
   if (t.startsWith(API_PREFIX)) return null;
   const resolved = resolvePath(t.replace(/[?#].*$/, ""), from);

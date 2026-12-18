@@ -16,7 +16,8 @@ export const PASSED_HEADERS: readonly string[] = ["content-type", "accept"];
 /** The event the host dispatches on window when the sync state changes. */
 export const APPLET_SYNC_EVENT = "applet-sync";
 
-export type AppletMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
+/** The only methods request takes: GET, POST, PUT and DELETE. Any other is refused. */
+export type AppletMethod = "GET" | "POST" | "PUT" | "DELETE";
 
 export interface AppletRequestInit {
   readonly method?: AppletMethod;

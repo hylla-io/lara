@@ -12,7 +12,7 @@ import { handFailure, handOf, handPutBody, progressApart, progressJoined, type S
 
 export const SAVE_DELAY_MS = 1200;
 export const LOCAL_KEY = "lara-hand";
-export const DEVICE_FULL = "This device's storage is full, so it keeps no copy; the server's copy is the one used.";
+export const DEVICE_FULL = "This device's storage is full, so it keeps no copy; the copy on your Mac is the one used.";
 
 export type SaveState =
   | { readonly kind: "idle" }

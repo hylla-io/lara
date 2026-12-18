@@ -65,6 +65,40 @@ export function betweenMarks(check: StepsCheck): BetweenMark[] {
   return out;
 }
 
+/** One line of a checked section as the card shows it: its mark, the mark's words, and one line saying why. */
+export interface StepRow {
+  readonly line: string;
+  /** The design's mark class; null on the first line, which the others follow from. */
+  readonly tone: "ok" | "bad" | "unsure" | null;
+  /** The short word on the mark. */
+  readonly markText: string;
+  /** What a screen reader says for the mark, as betweenMarks says it. */
+  readonly label: string;
+  /** One line under a line that does not follow, or could not be told; never what it should be. */
+  readonly why: string;
+}
+
+export function stepRows(steps: CanvasSteps): StepRow[] {
+  const marks = new Map(betweenMarks(steps.check).map((m) => [m.line, m]));
+  return steps.lines.map((line, i) => {
+    const m = marks.get(i + 1);
+    if (!m) return { line, tone: null, markText: "", label: "", why: "" };
+    if (m.mark === "follows") return { line, tone: "ok", markText: "follows", label: m.words, why: "" };
+    if (m.mark === "does-not-follow") return { line, tone: "bad", markText: "does not follow", label: m.words, why: "It is not equal to line " + i + ". Look at what changed between them." };
+    return { line, tone: "unsure", markText: "not sure", label: m.words, why: "The math service could not compare it with line " + i + "." };
+  });
+}
+
+/** The one-sentence summary in the card's foot: how many steps follow, and the first that does not. */
+export function stepsSummary(check: StepsCheck): string {
+  const steps = check.marks.length - 1;
+  const follow = check.marks.filter((m) => m === "follows").length;
+  const head = follow + " of " + steps + (steps === 1 ? " step follows." : " steps follow.");
+  if (check.firstFailure === null) return head;
+  const first = check.firstFailure + 1;
+  return head + (check.marks[check.firstFailure] === "does-not-follow" ? " Line " + first + " does not." : " Line " + first + " could not be told.");
+}
+
 /** A plain sentence for a check that did not come back, the canvas route's own refusals first. */
 export function canvasStepsFailure(status: number | null, code: string | undefined): string {
   if (status === 409 && code === "no-latex") return "Check my steps needs two or more lines of LaTeX in this section.";

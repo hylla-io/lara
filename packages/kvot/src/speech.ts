@@ -99,8 +99,13 @@ function speak(node: MathNode, c: Ctx): string {
       return join("in " + name + ":", speak(node.body, c) + ", end " + name);
     }
     case "tag": return node.starred ? "labelled " + textWords(node.text) : "equation " + textWords(node.text);
-    case "error": return "error, " + node.message;
+    case "error": return "error, " + errorWords(node.message);
   }
+}
+
+/** A parse error in words: a command is said by its name, as "unknown command foo", never with its backslash. */
+function errorWords(message: string): string {
+  return message.replace(/\\([A-Za-z]+)/g, "$1").replace(/\\/g, "backslash ");
 }
 
 /** Text as words; math written inside it between dollar signs is spoken as math. */
@@ -168,7 +173,9 @@ function items(list: readonly MathNode[], outer: Ctx): string {
     } else if (isFunc(item) && isOperand(list[i + 1])) {
       const next = list[i + 1];
       const arg = next?.kind === "fenced" && next.left === "(" && isSimple(next.body) ? speak(next.body, c) : speak(next as MathNode, c);
-      out.push(join(speak(item, c), "of", arg));
+      // \det before a grid that already says "the determinant of" is said once.
+      const saidTwice = item.kind === "func" && item.name === "det" && arg.startsWith("the determinant of ");
+      out.push(saidTwice ? arg : join(speak(item, c), "of", arg));
       i++;
     } else {
       out.push(speak(item, c));
@@ -425,7 +432,9 @@ function stack(node: StackNode, c: Ctx): string {
   const over = node.over ? speak(node.over, c) : "";
   const under = node.under ? speak(node.under, { ...c, bound: node.base.kind === "func" || node.base.kind === "bigop" }) : "";
   const arrow = STACK_WORDS[node.command];
-  if (arrow !== undefined) return join(arrow, over === "" ? "" : "labelled " + over, under === "" ? "" : (over === "" ? "labelled " : "and ") + under + " below");
+  // The label under the arrow is said as "with ... under it", so a label that is itself a place word
+  // ("below") is never doubled, as "below below" was.
+  if (arrow !== undefined) return join(arrow, over === "" ? "" : "labelled " + over + (under === "" ? "" : ","), under === "" ? "" : "with " + under + " under it,");
   const base = speak(node.base, c);
   const plainOver = node.over ? solid(node.over) : [];
   const def = plainOver.length === 1 && plainOver[0]?.kind === "text" && /^def/.test(plainOver[0].text.trim());

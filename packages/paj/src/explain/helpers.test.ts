@@ -1,10 +1,10 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { render } from "../scene.ts";
 import { mapper } from "../vec.ts";
 import { deltaFor } from "./calculus.ts";
 import { badString, checked, ExplainError, issuesOf, S } from "./check.ts";
 import { groupOf } from "./group.ts";
-import { clipLine, clipSegment, fitView, fmt, niceStep, plane } from "./kit.ts";
+import { clipLine, clipSegment, fitView, fmt, niceStep, plane, sampleRuns } from "./kit.ts";
 import { eigen2 } from "./linear.ts";
 import { intervalTex } from "./line.ts";
 import { solve } from "./ode.ts";
@@ -116,4 +116,58 @@ test("a sequence plays each part while its sentences are spoken, and fades betwe
     expect(k.some((x) => x.startsWith("s0:")) && k.some((x) => x.startsWith("s1:"))).toBe(false);
   }
   expect(() => sequence([])).toThrow(ExplainError);
+});
+
+describe("plotted curves stay inside the axes", () => {
+  const within = (runs: readonly (readonly (readonly [number, number])[])[], x: readonly [number, number], y: readonly [number, number]): boolean =>
+    runs.every((r) => r.every((p) => p[0] >= x[0] - 1e-9 && p[0] <= x[1] + 1e-9 && p[1] >= y[0] - 1e-9 && p[1] <= y[1] + 1e-9));
+  const straddles = (runs: readonly (readonly (readonly [number, number])[])[], at: number): boolean =>
+    runs.some((r) => r.some((p) => p[0] < at) && r.some((p) => p[0] > at));
+
+  test("tan is clipped and never drawn across its asymptotes", () => {
+    const x = [-3, 3] as const;
+    const y = [-4, 4] as const;
+    const runs = sampleRuns(Math.tan, x, y);
+    expect(within(runs, x, y)).toBe(true);
+    expect(straddles(runs, Math.PI / 2)).toBe(false);
+    expect(straddles(runs, -Math.PI / 2)).toBe(false);
+    expect(runs.length).toBe(3);
+  });
+
+  test("tan with a wide y range still breaks at the asymptote", () => {
+    const runs = sampleRuns(Math.tan, [-3, 3], [-100, 100], 60);
+    expect(straddles(runs, Math.PI / 2)).toBe(false);
+  });
+
+  test("1/x is split at zero and clipped", () => {
+    const x = [-2, 2] as const;
+    const y = [-3, 3] as const;
+    const runs = sampleRuns((t) => 1 / t, x, y);
+    expect(within(runs, x, y)).toBe(true);
+    expect(straddles(runs, 0)).toBe(false);
+    expect(runs.length).toBe(2);
+  });
+
+  test("e^x ends on the top edge instead of leaving the frame", () => {
+    const x = [-1, 5] as const;
+    const y = [-1, 10] as const;
+    const runs = sampleRuns(Math.exp, x, y);
+    expect(runs.length).toBe(1);
+    expect(within(runs, x, y)).toBe(true);
+    const last = runs[0]![runs[0]!.length - 1]!;
+    expect(last[1]).toBeCloseTo(10, 9);
+  });
+
+  test("a steep continuous curve is not cut", () => {
+    expect(sampleRuns((t) => t * t * t, [-3, 3], [-30, 30], 12).length).toBe(1);
+  });
+});
+
+test("format and bidirectional control characters are refused in every string", () => {
+  for (const cp of [0x202e, 0x202a, 0x2066, 0x2067, 0x2068, 0x2069, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0xfeff]) {
+    const s = "abc" + String.fromCodePoint(cp) + "def";
+    expect(badString(s)).toContain("U+" + cp.toString(16).toUpperCase());
+    expect(issuesOf(S.str(40), s, "data.label")).toEqual([{ path: "data.label", message: badString(s)! }]);
+  }
+  expect(badString("plain words, π and ∫")).toBeNull();
 });

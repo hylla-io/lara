@@ -1,197 +1,164 @@
 /*
- * The notebook as an endless canvas. The canvas is the whole screen on a soft paper ground; in
- * zen mode the only thing over it is the round menu button. The colours are paj's house chrome
- * (the page sets them from paj at start; these are the same values, for the first paint).
+ * The notebook on lara.css. The page is the paper: the canvas and its drawn layers fill the app,
+ * and lara.css draws everything else (the shell's button and panel, the tool pill, sheets, the
+ * result card, marks). This file only places the canvas's own parts and fits lara.css's
+ * components onto the canvas. Every colour is a lara.css token; the page writes none of its own.
  */
-:root {
-  color-scheme: light dark;
-  --bg: #faf9f6;
-  --panel: #ffffff;
-  --ink: #1b1a18;
-  --muted: #6c6860;
-  --line: #e6e2da;
-  --accent: #2b55c9;
-  --on-accent: #ffffff;
-  --danger: #b4233a;
-  --ok: #1d7a3c;
-  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 8px 28px rgba(0,0,0,.09);
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-  --serif: ui-serif, "New York", "Iowan Old Style", Charter, Georgia, serif;
-  --target: 44px;
-  --sat: env(safe-area-inset-top, 0px);
-  --sar: env(safe-area-inset-right, 0px);
-  --sab: env(safe-area-inset-bottom, 0px);
-  --sal: env(safe-area-inset-left, 0px);
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #111214;
-    --panel: #1a1b1e;
-    --ink: #edebe6;
-    --muted: #9c988f;
-    --line: #2a2c30;
-    --accent: #8fb0ff;
-    --on-accent: #111214;
-    --danger: #ff8597;
-    --ok: #73d394;
-    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 28px rgba(0,0,0,.45);
-  }
-}
-* { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); font: 1rem/1.45 var(--sans); }
+
 /* A long press must reach the pen as a hold: no text selection, no callout, no page bounce. */
-body.canvas { position: fixed; inset: 0; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-#ink { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; touch-action: none; outline: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-#ink:focus-visible { box-shadow: inset 0 0 0 3px var(--accent); }
+body.notebook { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.notebook .canvas { overflow: hidden; }
+#ink { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#ink:focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--focus); border-radius: 0; }
 /* The drawn layers under the input surface: the committed paper, the live stroke, the marks. They
    take no pointers; the paper moves by transform while the view moves and is redrawn at rest. */
-.layer { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; pointer-events: none; }
+.layer { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 #ink-paper { transform-origin: 0 0; will-change: transform; }
 #ink-live { will-change: opacity; }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-a { color: var(--accent); }
 
-button, a, summary, select, input {
-  font: inherit; color: var(--ink); min-height: var(--target); min-width: var(--target);
-  border-radius: 12px;
-}
-button, a, summary { display: inline-flex; align-items: center; justify-content: center; padding: 0 14px; }
-button { background: transparent; border: 0; cursor: pointer; }
-button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
-button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
-button:disabled, button[aria-disabled="true"] { opacity: 0.45; }
-select, input { background: var(--bg); border: 1px solid var(--line); padding: 0 10px; }
-a { text-decoration: none; }
-a:hover { text-decoration: underline; }
-.visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-[hidden] { display: none !important; }
-.note { margin: 2px 0; color: var(--muted); font-size: 0.9rem; }
-
-/* The menu button: small, round, the three-line sign; dragged to any corner. */
-.menu {
-  position: fixed; left: 0; top: 0; z-index: 30; width: 44px; height: 44px; padding: 0; border-radius: 50%;
-  display: grid; place-items: center; background: var(--panel); color: var(--ink);
-  box-shadow: var(--shadow); touch-action: none; cursor: grab;
-}
-.menu:hover { background: var(--panel); }
-.menu.dragging { cursor: grabbing; }
-
-.panel {
-  position: fixed; z-index: 25; width: min(400px, calc(100vw - var(--sal) - var(--sar) - 24px));
-  max-height: calc(100dvh - var(--sat) - var(--sab) - 88px); overflow: auto;
-  padding: 10px; border-radius: 18px; background: var(--panel); box-shadow: var(--shadow);
-  display: flex; flex-direction: column; gap: 10px;
-}
-.row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.tools { display: flex; flex-direction: column; gap: 4px; }
-.more { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
-.more h2 { margin: 6px 0 0; font: 600 0.85rem/1.2 var(--sans); color: var(--muted); }
-#page-list, #search-hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-#page-list a, #search-hits button { justify-content: flex-start; width: 100%; text-align: left; color: var(--ink); }
-#page-list a[aria-current="page"] { font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
-#search-hits .snippet { display: block; color: var(--muted); font-size: 0.85rem; }
-#search-hits button { flex-direction: column; align-items: flex-start; padding: 6px 12px; }
-.fields { display: flex; flex-direction: column; gap: 6px; padding: 6px 4px; }
-.fields label { color: var(--muted); font-size: 0.9rem; }
-#measures h2 { margin: 6px 0 4px; font: 600 0.85rem/1.2 var(--sans); color: var(--muted); }
-#measures dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin: 0; font-size: 0.9rem; }
-#measures dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
-.sync { font-variant-numeric: tabular-nums; }
-button[role="switch"] { justify-content: flex-start; }
-button[role="switch"]::before { content: ""; width: 18px; height: 18px; margin-right: 10px; border: 2px solid var(--muted); border-radius: 6px; flex: none; }
-button[role="switch"][aria-checked="true"]::before { background: var(--accent); border-color: var(--accent); }
-
-/* Standard mode: the tools stay along the top as a slim bar; the rest opens from the button. */
-body.standard .panel {
-  left: 0; right: 0; top: 0; width: auto; max-height: 70dvh; border-radius: 0 0 18px 18px;
-  padding: calc(4px + var(--sat)) calc(64px + var(--sar)) 4px calc(10px + var(--sal));
-}
-body.standard .tools { flex-direction: row; flex-wrap: wrap; }
-
-/* Over the canvas: section handles, results, portal chips. Only they take pointers. */
-#overlay { position: fixed; inset: 0; pointer-events: none; z-index: 10; overflow: hidden; }
+/* ---- over the canvas: handles, portal arrows, the convert sheet, result cards ---- */
+#overlay { position: absolute; inset: 0; pointer-events: none; z-index: 10; overflow: hidden; }
 #overlay > * { pointer-events: auto; position: absolute; left: 0; top: 0; }
-.handle {
-  width: 44px; height: 44px; padding: 0; border-radius: 50%; background: transparent;
-  display: grid; place-items: center;
-}
-.handle::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: var(--panel); border: 2px solid var(--muted); }
+.handle { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: transparent; display: grid; place-items: center; }
+.handle::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); border: 2px solid var(--ink-3); box-shadow: var(--shadow); }
 .handle[data-state="converted"]::before { border-color: var(--accent); background: var(--accent); }
-.handle[data-state="failed"]::before { border-color: var(--danger); }
+.handle[data-state="failed"]::before { border-color: var(--bad); }
 .handle[data-state="converting"]::before { border-color: var(--accent); border-right-color: transparent; }
+.handle[aria-expanded="true"]::before { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent); }
 @media (prefers-reduced-motion: no-preference) {
   .handle[data-state="converting"]::before { animation: turn 1.4s linear infinite; }
   @keyframes turn { to { transform: rotate(1turn); } }
-  /* Only the settle after a drag glides; placing the button at load or by a setting does not. */
-  .menu.settling { transition: left 160ms ease-out, top 160ms ease-out; }
-  .region-menu, .panel { animation: rise 140ms ease-out; }
-  @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
 }
-.region-menu {
-  z-index: 20; width: 260px; padding: 8px; border-radius: 16px; background: var(--panel); box-shadow: var(--shadow);
-  display: flex; flex-direction: column; gap: 4px;
+#overlay .chip.portal { width: 44px; height: 44px; min-height: 44px; padding: 0; margin: 0; justify-content: center; border-radius: 50%; border-style: dashed; color: var(--accent); font-weight: 600; box-shadow: var(--shadow); }
+
+/* The convert sheet: a popover by the section's handle; a bottom sheet on a phone. */
+#overlay > .region-sheet { width: min(380px, calc(100% - 16px)); margin: 0; max-height: calc(100% - 16px); overflow: auto; z-index: 20; }
+.region-sheet .sheet-head { display: flex; align-items: center; gap: 8px; }
+.region-sheet .sheet-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 19px; }
+.region-sheet .sheet-state { margin: 4px 0 0; }
+.region-sheet .choice { margin: 10px 0 12px; }
+.region-sheet .choice button { color: var(--ink); }
+.region-sheet .goes { margin: 8px 2px 0; }
+.region-sheet .sheet-foot { margin-top: 6px; }
+@container app (max-width: 599px) {
+  #overlay > .region-sheet { position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: 85%; transform: none; border-radius: var(--r-l) var(--r-l) 0 0; padding-bottom: calc(16px + var(--sab)); }
 }
-.region-menu h3 { margin: 4px 8px; font: 600 0.9rem/1.3 var(--sans); }
-.region-menu .state { margin: 0 8px 4px; color: var(--muted); font-size: 0.85rem; }
-.region-menu .row button { flex: 1 1 auto; }
-.result {
-  transform-origin: 0 0; padding: 10px 12px; border-radius: 14px; background: color-mix(in srgb, var(--panel) 92%, transparent);
-  box-shadow: var(--shadow); color: var(--ink); overflow: auto; max-height: 80vh;
-  -webkit-user-select: text; user-select: text;
-}
-.result .text { margin: 0; font: 1.1em/1.5 var(--serif); white-space: pre-wrap; }
-.result pre { margin: 0; font: 0.9em/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; }
-.result svg.math { display: block; max-width: 100%; height: auto; fill: currentColor; color: var(--ink); }
-.result svg.graph { display: block; max-width: 100%; height: auto; }
-.result svg.graph rect { fill: var(--bg); stroke: var(--accent); stroke-width: 1.5; }
-.result svg.graph text { fill: var(--ink); font: 13px var(--sans); }
-.result svg.graph path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
-.result img { display: block; max-width: 100%; height: auto; background: #fff; border-radius: 8px; }
-.result .check { margin: 6px 0 0; font-size: 0.9em; }
-.result .check.yes { color: var(--ok); }
-.result .check.no { color: var(--danger); }
-.result .meta { margin: 4px 0 0; color: var(--muted); font-size: 0.85em; }
-.result .row { margin-top: 6px; }
-button.doubt { display: inline; position: relative; min-width: 0; min-height: 0; padding: 0 2px; border-radius: 4px; font: inherit; color: inherit; text-decoration: underline wavy var(--accent); text-underline-offset: 3px; }
+
+/* The result card of a converted section, beside or over its ink. */
+#overlay > .canvas-card { margin: 0; overflow: auto; max-height: 80%; transform-origin: 0 0; -webkit-user-select: text; user-select: text; }
+.canvas-card[data-show="ink"] .result-head { border-bottom: 0; }
+.canvas-card .result-head .seg { display: flex; flex-wrap: wrap; width: 100%; overflow: visible; }
+.canvas-card .result-head .seg button { flex: 1 1 auto; justify-content: center; min-height: 44px; padding: 0 10px; }
+.canvas-card .result-body { padding: 12px 16px; }
+.canvas-card .result-body > .lines { margin: -6px -16px; }
+.canvas-card .text { margin: 0; font: 1.1em/1.5 var(--serif); white-space: pre-wrap; }
+.canvas-card pre { margin: 0; font: 0.9em/1.5 var(--mono); white-space: pre-wrap; }
+.canvas-card pre.source { margin: 0 0 12px; padding: 12px 14px; border-radius: var(--r-s); background: var(--sunk); }
+.canvas-card svg.math { display: block; max-width: 100%; height: auto; fill: currentColor; color: var(--ink); }
+.canvas-card svg.math.inline { display: inline-block; vertical-align: middle; }
+.canvas-card svg.graph { display: block; max-width: 100%; height: auto; }
+.canvas-card svg.graph rect { fill: var(--bg); stroke: var(--accent); stroke-width: 1.5; }
+.canvas-card svg.graph text { fill: var(--ink); font: 13px var(--sans); }
+.canvas-card svg.graph path { fill: none; stroke: var(--ink-3); stroke-width: 1.5; }
+/* A kept picture is dark ink on white in both themes, as the reader saw it. */
+.canvas-card img { display: block; max-width: 100%; height: auto; background: white; border-radius: var(--r-s); }
+.canvas-card .meta { margin: 4px 0 0; color: var(--ink-3); font-size: 0.85em; }
+.canvas-card .doubts { margin-top: 10px; }
+.canvas-card .doubts button { min-height: 44px; padding: 0 12px; border-radius: 12px; border: 1px dashed var(--line-2); background: var(--surface); }
+.canvas-card .lines .why { --mc: var(--line-2); }
+.canvas-card .lines li.bad .why { --mc: var(--bad); }
+.canvas-card .lines li.unsure .why { --mc: var(--unsure); }
+.canvas-card .more { margin: 0 16px; }
+.canvas-card .more .errors { margin: 0 0 10px; padding-left: 18px; }
+.canvas-card .text.typed { margin: 0; max-width: none; }
+.canvas-card .text.typed mark { background: var(--hl); color: inherit; border-radius: 3px; padding: 0 1px; }
+button.doubt { display: inline; position: relative; min-width: 0; min-height: 0; padding: 0 2px; border: 0; border-radius: 4px; background: none; font: inherit; color: inherit; text-decoration: underline wavy var(--accent); text-underline-offset: 3px; }
 /* The unsure word stays in the line of text, but its target reaches 44 by 44 points round it. */
 button.doubt::after { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
-.fix { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-.fix textarea, .fix input { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
-/* Check my steps: a quiet mark between two lines, a symbol and short words, never colour alone. */
-.result ol.steps { list-style: none; margin: 0; padding: 0; }
-.result ol.steps li { margin: 0; }
-.result .between { margin: 2px 0 2px 4px; font-size: 0.8em; color: var(--muted); }
-.result .between.does-not-follow { color: var(--danger); font-weight: 600; }
-/* The optional reason beside a correction. */
-.fix .why { display: flex; flex-direction: column; gap: 2px; }
+
+/* Correcting a result, and a new text block: lara.css's buttons and fields. */
+.fix { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 12px 16px 16px; border-top: 1px solid var(--line); }
+.fix label { font-weight: 560; }
+.fix textarea, .fix input { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-s); padding: 10px; min-height: 44px; }
+.fix .row { display: flex; flex-wrap: wrap; gap: 8px; min-height: 0; padding: 0; width: auto; }
+.fix button, .hand-box a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); font-weight: 560; font-size: 15px; }
+.fix button[type="submit"], .fix button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.hand-box .note + a { margin-top: 8px; }
+.fix .note, .hand-box .note { display: block; margin: 0; padding: 0; border: 0; background: none; font-size: 14px; color: var(--ink-3); }
+.fix .why { display: flex; flex-direction: column; gap: 6px; }
+#overlay > .new-text { z-index: 20; width: min(380px, calc(100% - 16px)); border: 1px solid var(--line); border-radius: var(--r-l); background: var(--bg); box-shadow: var(--shadow-lift); }
+
 /* In my hand: the picture, then the two sliders with their words. */
-.result.in-hand .hand-picture svg { display: block; max-width: 100%; height: auto; color: var(--ink); }
-.hand-sliders { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: center; margin-top: 6px; font-size: 0.85em; }
-.hand-sliders input[type="range"] { min-height: 44px; width: 100%; padding: 0; border: 0; background: transparent; }
-.hand-sliders output { grid-column: 2; color: var(--muted); }
-/* A typed block: highlights marked, math in the line. */
-.result .text.typed mark { background: color-mix(in srgb, #f5d04c 55%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
-@media (prefers-color-scheme: dark) { .result .text.typed mark { background: color-mix(in srgb, #b08a00 45%, transparent); } }
-.result svg.math.inline { display: inline-block; vertical-align: middle; max-width: 100%; }
-.new-text { z-index: 20; width: min(360px, calc(100vw - 16px)); padding: 10px; margin: 0; border-radius: 14px; background: var(--panel); box-shadow: var(--shadow); }
-#clear-ask { display: flex; flex-direction: column; gap: 4px; }
-#clear-yes { color: var(--danger); }
-.chip {
-  min-width: 44px; min-height: 44px; border-radius: 22px; padding: 0 12px; background: var(--panel); color: var(--accent);
-  box-shadow: var(--shadow); font-weight: 600;
+.canvas-card.in-hand .hand-picture svg { display: block; max-width: 100%; height: auto; color: var(--pen); }
+.hand-sliders { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: center; margin-top: 8px; font-size: 14px; }
+.hand-sliders input[type="range"] { min-height: 44px; width: 100%; accent-color: var(--accent); }
+.hand-sliders output { grid-column: 2; color: var(--ink-3); }
+
+/* ---- the panel's notebook part ---- */
+.menu .tools .tool { color: var(--ink-2); }
+.menu .tools .tool[aria-pressed="true"] { color: var(--bg); }
+.menu .tools .tool[aria-disabled="true"], .btn[aria-disabled="true"] { opacity: 0.45; }
+.menu .swatches { gap: 2px; justify-content: space-between; padding: 8px 0; }
+.btn[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn.danger { background: var(--bad); color: var(--bg); border-color: var(--bad); }
+.write-btns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.write-btns .btn { min-width: 0; gap: 6px; padding: 0 6px; font-size: 14px; }
+.sw[data-ink="ink"] i { background: var(--pen); }
+.sw[data-ink="blue"] i { background: var(--pen-blue); }
+.sw[data-ink="red"] i { background: var(--pen-red); }
+.sw[data-ink="green"] i { background: var(--pen-green); }
+.toolpill .ink-dot { --c: var(--pen); }
+.toolpill .ink-dot[data-ink="blue"] { --c: var(--pen-blue); }
+.toolpill .ink-dot[data-ink="red"] { --c: var(--pen-red); }
+.toolpill .ink-dot[data-ink="green"] { --c: var(--pen-green); }
+.sw[data-width="fine"] i { height: 2px; }
+.sw[data-width="medium"] i { height: 4px; }
+.sw[data-width="bold"] i { height: 7px; }
+.sw.w i { border-radius: 4px; }
+.nb-rows .more { border-top: 0; }
+.nb-rows .more > summary { padding: 0 6px; min-height: 56px; }
+.nb-rows .more > summary .t { flex: 1; min-width: 0; }
+.nb-rows .more > summary .t b { display: block; font-weight: 580; }
+.nb-rows .more > summary .t span { display: block; }
+.nb-rows .more > .body { padding: 0 6px 14px; display: flex; flex-direction: column; gap: 10px; }
+.nb-rows .set { border-bottom: 0; padding: 4px 6px; }
+.menu .sets .set { flex-wrap: wrap; gap: 8px 16px; padding: 6px 0; }
+.menu .sets .set .seg { width: 100%; }
+.menu .sets .set .seg button { flex: 1; justify-content: center; padding: 0 8px; }
+.menu .sets .set label b { font-weight: 560; }
+/* A select drawn by the page, so it can be 44 points tall in WebKit; the wrapper draws its chevron. */
+.select-wrap { position: relative; display: inline-flex; max-width: 100%; }
+.select-wrap::after { content: ""; position: absolute; right: 14px; top: 50%; width: 8px; height: 8px; margin-top: -6px; border-right: 2px solid var(--ink-3); border-bottom: 2px solid var(--ink-3); transform: rotate(45deg); pointer-events: none; }
+.select { -webkit-appearance: none; appearance: none; min-height: 44px; max-width: 100%; padding: 0 38px 0 12px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); color: var(--ink); font-size: 15px; }
+/* lara.css's switch is 32 points tall; its target reaches 44. */
+.menu .switch::before { content: ""; position: absolute; inset: -6px -2px; }
+.page-list { border-top: 0; }
+.page-list .row { min-height: 48px; }
+.page-list .row[aria-current="page"] { font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.rename { align-items: center; }
+.rename input { min-width: 0; }
+.clear-ask .btns { margin-top: 8px; }
+.clear-ask p { margin: 0; }
+.portals .sect-h { margin: 6px 0 4px; }
+.portal-row { display: flex; align-items: center; gap: 6px; padding: 6px 0; }
+.portal-row .t { flex: 1; min-width: 0; font-size: 14.5px; }
+#measures .dl { font-size: 14px; }
+#measures dd { text-align: right; }
+
+/* ---- the tool pill: a column at the left, on a phone too, clear of the ≡ button in its corner ---- */
+.toolpill .tool[aria-disabled="true"] { opacity: 0.45; }
+.toolpill .tool:disabled { opacity: 0.35; }
+@container app (max-width: 599px) {
+  .app .toolpill, .app .toolpill[data-side=right] { top: 50%; bottom: auto; left: calc(8px + var(--sal)); right: auto; transform: translateY(-50%); flex-direction: column; }
+  .app .toolpill .sep { width: auto; height: 1px; margin: 3px 8px; }
 }
-#back-chip { position: fixed; z-index: 15; left: 50%; transform: translateX(-50%); bottom: calc(12px + var(--sab)); }
-#portal-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-#portal-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-#message { bottom: calc(68px + var(--sab)); padding: 10px 16px; margin: 0; max-width: min(34rem, calc(100vw - 16px)); }
-#select-bar, #portal-bar, #message {
-  position: fixed; z-index: 15; left: 50%; transform: translateX(-50%); bottom: calc(12px + var(--sab));
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: calc(100vw - 16px);
-  padding: 4px 4px 4px 14px; border-radius: 22px; background: var(--panel); box-shadow: var(--shadow);
-}
-#refused:not(.visually-hidden) {
-  position: fixed; z-index: 35; left: max(8px, var(--sal)); bottom: calc(68px + var(--sab)); max-width: min(34rem, calc(100vw - 16px));
-  padding: 10px 14px; border-radius: 14px; background: var(--panel); box-shadow: var(--shadow); border-left: 4px solid var(--danger);
-}
+
+/* ---- bars along the foot of the page: the selection, a portal being made, Back, a message ---- */
+.float-bar { position: absolute; z-index: 15; left: 50%; transform: translateX(-50%); bottom: calc(14px + var(--sab)); max-width: calc(100% - 24px); }
+.selbar.float-bar { margin: 0; flex-wrap: wrap; justify-content: center; }
+.bar-words { padding: 0 8px 0 12px; font-size: 14.5px; color: var(--ink-2); }
+#back-chip { color: var(--accent); font-weight: 600; box-shadow: var(--shadow); }
+.toast { width: max-content; max-width: min(34rem, calc(100% - 24px)); margin: 0; padding: 12px 16px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-lift); font-size: 15px; bottom: calc(78px + var(--sab)); }
+#refused.note { position: absolute; z-index: 35; display: block; left: calc(12px + var(--sal)); bottom: calc(78px + var(--sab)); max-width: min(34rem, calc(100% - 24px)); }
 #refused p { margin: 0 0 8px; }
-#refused textarea { width: 100%; font: 0.75rem/1.4 ui-monospace, monospace; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+#refused textarea { width: 100%; font: 12px/1.4 var(--mono); color: var(--ink); background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-s); }

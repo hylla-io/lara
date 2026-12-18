@@ -52,7 +52,12 @@ const CASES: readonly [string, string][] = [
   ["\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}", "the determinant of the two by two matrix: row one: a, b; row two: c, d; end matrix"],
   ["\\begin{cases} x & x \\ge 0 \\\\ -x & \\text{otherwise} \\end{cases}", "cases: case one, x, x is greater than or equal to zero; case two, negative x, otherwise; end cases"],
   ["\\forall x \\exists y", "for all x there exists y"],
-  ["\\foo + 1", "error, unknown command \\foo plus one"],
+  ["\\foo + 1", "error, unknown command foo plus one"],
+  ["\\det\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}", "the determinant of the two by two matrix: row one: a, b; row two: c, d; end matrix"],
+  ["\\det A", "the determinant of capital A"],
+  ["a \\xrightarrow[\\text{below}]{\\text{above}} b", "a right arrow labelled above, with below under it, b"],
+  ["a \\xrightarrow{f} b", "a right arrow labelled f b"],
+  ["a \\xrightarrow[g]{} b", "a right arrow with g under it, b"],
 ];
 
 describe("toSpeech: English", () => {
@@ -79,6 +84,15 @@ describe("toSpeech: English", () => {
     for (const source of ["{".repeat(20000), "\\frac{".repeat(20000), "x^{".repeat(20000), "|".repeat(20000), "\\left(".repeat(5000)]) {
       expect(typeof toSpeech(parseTolerant(source).tree)).toBe("string");
     }
+  });
+
+  test("no spoken words read a backslash aloud, an error's included", () => {
+    for (const source of ["\\foo", "\\c + \\undefinedthing", "\\"]) {
+      const words = toSpeech(parseTolerant(source).tree);
+      expect(words).not.toContain("\\");
+      expect(words).toContain("error");
+    }
+    expect(toSpeech(parseTolerant("\\foo").tree)).toBe("error, unknown command foo");
   });
 
   test("the words carry no LaTeX markup for a well-formed formula", () => {

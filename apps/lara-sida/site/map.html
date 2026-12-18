@@ -4,57 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>Lära: map</title>
-<link rel="stylesheet" href="/style.css">
-<script type="module" src="/assets/map-page.js"></script>
+<meta http-equiv="refresh" content="0; url=/course.html#/map">
+<title>Course map · Lära</title>
+<link rel="stylesheet" href="/lara.css">
 </head>
-<body class="map-page">
-<header class="bar">
-  <nav aria-label="Lära" class="group">
-    <a href="/">Notebook</a>
-    <a href="/map.html" id="map-home">Map</a>
-    <a href="/hand.html">My hand</a>
-  </nav>
-  <div class="group" role="group" aria-label="Show the concepts as" id="map-switch">
-    <button type="button" id="show-map" aria-pressed="true">Map</button>
-    <button type="button" id="show-list" aria-pressed="false">List</button>
-  </div>
-</header>
-<main id="map-main">
-  <h1 id="map-heading">Map of concepts</h1>
-  <p id="map-note" class="note" role="status"></p>
-  <p id="map-legend" class="legend" hidden>
-    <span class="key node-mastered">✓ Mastered</span> rounded, with a tick.
-    <span class="key node-next">→ Next</span> dashed: ready to learn now.
-    <span class="key">Concept</span> square: not yet open. Lines run from what comes first, on the left, to what it opens up.
-  </p>
-  <div id="map-region" role="region" aria-label="Concept map. Drag or scroll to move around; each concept is a button." tabindex="0" hidden>
-    <div id="map-canvas"></div>
-  </div>
-  <section id="map-list" aria-labelledby="list-heading" hidden>
-    <h2 id="list-heading">Concepts in study order</h2>
-    <ol id="study-list"></ol>
-  </section>
-  <section id="plan" aria-labelledby="plan-heading" hidden>
-    <h2 id="plan-heading">Make a study plan</h2>
-    <form id="plan-form">
-      <fieldset>
-        <legend>Concepts to reach</legend>
-        <ul id="plan-goals" class="plan-goals"></ul>
-      </fieldset>
-      <div class="plan-numbers">
-        <label for="plan-minutes">Minutes per day</label>
-        <input id="plan-minutes" type="number" inputmode="numeric" min="1" max="1440" step="1" value="30">
-        <label for="plan-days">Days</label>
-        <input id="plan-days" type="number" inputmode="numeric" min="1" max="366" step="1" value="7">
-      </div>
-      <button type="submit" id="plan-make">Make the plan</button>
-    </form>
-    <p id="plan-status" class="note" role="status"></p>
-    <div id="plan-out"></div>
-  </section>
-  <article id="concept" aria-labelledby="concept-title" hidden></article>
-</main>
-<p id="announce" class="visually-hidden" role="status"></p>
+<body>
+<div class="app p-course">
+<div class="view"><main class="page"><p class="lede">The map is now part of the course: <a href="/course.html#/map">open the course map</a>.</p></main></div>
+</div>
 </body>
 </html>

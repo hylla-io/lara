@@ -106,7 +106,7 @@ export function keepaliveBodies(entries: readonly NewEntry[], limit: number): { 
  * memory only, so the words do not promise the ink outlives a reload.
  */
 export function syncMark(o: { readonly depth: number; readonly failure: "unreachable" | "full" | null; readonly lasting: boolean; readonly device: string; readonly memoryOnly?: boolean; readonly notKept?: number }): string {
-  if (o.memoryOnly) return "not stored: this server keeps no ink";
+  if (o.memoryOnly) return "not stored: Lära on your Mac is set to keep no ink";
   const lost = o.notKept ?? 0;
   if (lost > 0) {
     // Said plainly, beside the rest: one change that could not be kept never hides the others.
@@ -116,7 +116,7 @@ export function syncMark(o: { readonly depth: number; readonly failure: "unreach
   if (o.depth === 0) return "all saved";
   const kept = o.lasting ? o.depth + " kept on " + o.device : o.depth + " waiting; keep this page open";
   if (o.failure === "unreachable") return "offline: " + kept;
-  if (o.failure === "full") return "server full: " + kept;
+  if (o.failure === "full") return "your Mac is full: " + kept;
   return "saving " + o.depth;
 }
 
@@ -152,6 +152,11 @@ export class DeviceInk {
    * Once anything waits, every later entry waits behind it, so the server sees them in order.
    */
   #held: OutboxEntry[] = [];
+  /**
+   * Set while a thinning pass is writing: entries it has taken from #held are not with the sender
+   * yet, so any entry written meanwhile waits in #held behind them (the next pass sends it).
+   */
+  #thinning = false;
   /** Writes started and not finished, with the changes they carry, for a last send. */
   readonly #writing = new Set<{ readonly entries: readonly NewEntry[]; readonly done: Promise<unknown> }>();
   /** The view kept on this device and not sent yet; it goes with the next real change, or as the page goes away. */
@@ -230,7 +235,7 @@ export class DeviceInk {
 
   /** Whether strokes kept as drawn, or changes behind them, wait for thinning. */
   get waitingToThin(): boolean {
-    return this.#toThin.size > 0 || this.#held.length > 0 || this.#writing.size > 0;
+    return this.#toThin.size > 0 || this.#held.length > 0 || this.#writing.size > 0 || this.#thinning;
   }
 
   /**
@@ -240,6 +245,15 @@ export class DeviceInk {
    */
   async thinKept(level: ThinLevel): Promise<void> {
     while (this.#writing.size > 0) await Promise.all([...this.#writing].map((w) => w.done));
+    this.#thinning = true;
+    try {
+      await this.#thinHeld(level);
+    } finally {
+      this.#thinning = false;
+    }
+  }
+
+  async #thinHeld(level: ThinLevel): Promise<void> {
     const held = this.#held.splice(0);
     const put: KeptInk[] = [];
     const replace: OutboxEntry[] = [];
@@ -407,7 +421,7 @@ export class DeviceInk {
       this.#writing.delete(writing);
       const kept = outbox.map((e, i): OutboxEntry => ({ ...e, key: keys[i]! }));
       const toThin = hold && kept.some((e) => e.op.op === "add" && this.#toThin.has(e.op.stroke.id));
-      if (toThin || this.#held.length > 0) this.#held.push(...kept);
+      if (toThin || this.#held.length > 0 || this.#thinning) this.#held.push(...kept);
       else this.sender.accept(kept);
     });
   }

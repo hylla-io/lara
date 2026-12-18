@@ -6,7 +6,7 @@
  */
 import type { Page } from "playwright";
 import { assert, eventually, noErrors, type Suite } from "./harness.ts";
-import { draw } from "./notebook.ts";
+import { chooseTool, closeMenu, draw, openRow } from "./notebook.ts";
 import { penLine, type PenPoint } from "./strokes.ts";
 
 const STEPS_LATEX = "\\begin{aligned} 2x + 2 &= 2(x + 1) \\\\ &= 2x + 1 \\\\ &= 3 \\end{aligned}";
@@ -52,29 +52,8 @@ async function drawnCount(page: Page): Promise<number> {
   return m ? Number(m[1]) : -1;
 }
 
-async function openMenu(page: Page): Promise<void> {
-  if ((await page.getAttribute("#menu", "aria-expanded")) !== "true") await page.click("#menu");
-  await page.locator("#panel .more").waitFor({ state: "visible" });
-}
-
-async function closeMenu(page: Page): Promise<void> {
-  if ((await page.getAttribute("#menu", "aria-expanded")) === "true") {
-    await page.focus("#menu");
-    await page.keyboard.press("Escape");
-  }
-  await page.locator("#panel .more").waitFor({ state: "hidden" });
-}
-
-async function chooseTool(page: Page, tool: string): Promise<void> {
-  await openMenu(page);
-  await page.click('[data-tool="' + tool + '"]');
-  await closeMenu(page);
-}
-
-async function openSettings(page: Page): Promise<void> {
-  await openMenu(page);
-  if (!(await page.locator("#settings").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#settings > summary");
-}
+/** The rarer settings sit in the panel's closed "Pen and paper" row. */
+const openSettings = (page: Page): Promise<void> => openRow(page, "settings");
 
 /** Runs in the page: the largest alpha of the paper layer in a small square round a point on screen. */
 function paperAlpha(args: { x: number; y: number }): number {
@@ -114,16 +93,15 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
       }),
     );
     await fresh(page, base, "more-steps");
-    await page.locator("#overlay .handle").first().click();
-    await page.click('#region-menu [data-act="check-steps"]');
+    // "Check my steps" is the converted card's one primary action.
+    await page.click('#overlay .result [data-act="check-steps"]');
     const marks = page.locator("#overlay .result .between");
     await eventually("two marks between three lines", async () => (await marks.count()) === 2);
     const labels = await marks.evaluateAll((list) => list.map((m) => m.getAttribute("aria-label")));
     assert(labels[0] === "Line 2 follows from line 1" && labels[1] === "Line 3 does not follow from line 2", "marks: " + labels.join(" | "));
     await page.unroute("**/api/canvas/region/steps1/check-steps");
     // The real route, with no math service: a plain sentence, never a crash.
-    if (!(await page.locator("#region-menu").isVisible())) await page.locator("#overlay .handle").first().click();
-    await page.click('#region-menu [data-act="check-steps"]');
+    await page.click('#overlay .result [data-act="check-steps"]');
     await eventually("the refusal is said plainly", async () => ((await page.textContent("#message")) ?? "").includes("math service is not running"));
     watch.take();
     noErrors(watch, "check my steps");
@@ -152,10 +130,10 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
   });
 
   await suite.step("canvas: a text section shows as my ink, typed or in my hand; with no hand stored, a link to the My hand page", async () => {
-    await page.locator("#overlay .handle").first().click();
-    const names = await page.locator('#region-menu [role="group"][aria-label="Show"] button').allTextContents();
+    // The show choices are the switch in the card's head.
+    const names = await page.locator('#overlay .result [role="group"][aria-label="Show"] button').allTextContents();
     assert(names.join("|") === "My ink|Typed|In my hand|Both", "show choices: " + names.join("|"));
-    await page.click('#region-menu [data-act="show-hand"]');
+    await page.click('#overlay .result [data-act="show-hand"]');
     await page.locator('#overlay .result.in-hand a[href="/hand.html"]').waitFor();
     await page.unroute("**/api/hand");
     noErrors(watch, "in my hand");
@@ -214,7 +192,7 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
     for (let i = 0; i < 2; i++) await draw(page, penLine([500, 200 + i * 60], [700, 210 + i * 60]));
     await eventually("two strokes", async () => (await drawnCount(page)) === 2);
     await openSettings(page);
-    await page.selectOption("#paper", "grid");
+    await page.click('[data-paper="grid"]');
     await closeMenu(page);
     // Grid lines fall every 32 canvas units: x = 320 is one, wherever the view is.
     const lineAt = async (): Promise<number> => {
@@ -226,7 +204,7 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
     await page.keyboard.press("ArrowRight");
     await eventually("the line moved with the canvas", async () => (await viewOf(page)).x > 5 && (await lineAt()) > 0);
     await openSettings(page);
-    await page.selectOption("#paper", "plain");
+    await page.click('[data-paper="plain"]');
     await closeMenu(page);
     await eventually("plain paper has no line", async () => (await lineAt()) === 0);
 
@@ -241,6 +219,7 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
     await openSettings(page);
     await page.click("#finger-draws");
 
+    await openRow(page, "page-more");
     await page.click("#clear-page");
     assert(((await page.textContent("#clear-question")) ?? "").includes("3 strokes"), "the question does not say how many");
     await page.click("#clear-keep");

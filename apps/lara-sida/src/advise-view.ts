@@ -2,7 +2,8 @@
  * "Ask the agent": the person says what to change; POST /api/hand/advise proposes adjustments.
  * Each is listed in plain words with the agent's reason and a before and after preview drawn by
  * handstil, and is applied only when the person accepts it. The request carries the hand the page
- * holds, so the agent judges the letters as they are now, not a copy still waiting to be saved. The last accepted change can be undone once.
+ * holds, so the agent judges the letters as they are now, not a copy still waiting to be saved. The last
+ * applied change can be undone once, also one kept in an earlier visit; the Undo button shows only then.
  */
 import type { Adjustment, Hand } from "handstil";
 import { accepted, type AdviceState, adviceState, previewPair, refusedOnApply, rejected, undone } from "./advice.ts";
@@ -16,6 +17,8 @@ export interface AdviseTarget {
   apply(a: Adjustment): void;
   /** Takes the last applied adjustment back. */
   undo(): void;
+  /** Whether there is an applied adjustment to take back. */
+  canUndo(): boolean;
 }
 
 const PREVIEW_SEED = 20_261;
@@ -34,14 +37,14 @@ export function initAdvise(target: AdviseTarget): void {
   function preview(a: Adjustment): HTMLElement {
     const pair = previewPair(target.hand(), a, PREVIEW_SEED);
     if ("problem" in pair) return el("p", { class: "note", text: "No preview: " + pair.problem });
-    return el("div", { class: "advise-preview" }, [
-      el("figure", {}, [strokesSvg({ strokes: pair.before.strokes, profile: pair.before.widthProfile, label: pair.names.before, className: "hand" }), el("figcaption", { text: "Before" })]),
-      el("figure", {}, [strokesSvg({ strokes: pair.after.strokes, profile: pair.after.widthProfile, label: pair.names.after, className: "hand" }), el("figcaption", { text: "After" })]),
+    return el("div", { class: "compare advise-preview" }, [
+      el("figure", {}, [el("figcaption", { text: "Before" }), strokesSvg({ strokes: pair.before.strokes, profile: pair.before.widthProfile, label: pair.names.before, className: "hand" })]),
+      el("figure", {}, [el("figcaption", { text: "After" }), strokesSvg({ strokes: pair.after.strokes, profile: pair.after.widthProfile, label: pair.names.after, className: "hand" })]),
     ]);
   }
 
   function render(focusKey?: string): void {
-    undoBtn.setAttribute("aria-disabled", String(state?.lastAccepted === null || state === null));
+    undoBtn.hidden = !target.canUndo();
     if (!state) {
       list.replaceChildren();
       explain.textContent = "";
@@ -51,16 +54,16 @@ export function initAdvise(target: AdviseTarget): void {
     const s = state;
     list.replaceChildren(...s.items.map((it, i) => {
       const parts: (Node | string)[] = [el("p", { class: "advise-words", text: it.words })];
-      if (it.why !== "") parts.push(el("p", { class: "note advise-why", text: "Why: " + it.why }));
+      if (it.why !== "") parts.push(el("p", { class: "small muted advise-why", text: "Why: " + it.why }));
       if (it.status === "proposed") {
         parts.push(preview(it.adjustment));
-        const yes = el("button", { text: "Accept", attrs: { type: "button", "data-focus": "a" + i + ":yes" } });
-        const no = el("button", { text: "Reject", attrs: { type: "button", "data-focus": "a" + i + ":no" } });
+        const yes = el("button", { class: "btn", text: "Keep", attrs: { type: "button", "data-focus": "a" + i + ":yes", "aria-label": "Keep: " + it.words } });
+        const no = el("button", { class: "btn quiet", text: "Drop", attrs: { type: "button", "data-focus": "a" + i + ":no", "aria-label": "Drop: " + it.words } });
         yes.addEventListener("click", () => {
           try {
             target.apply(it.adjustment);
             state = accepted(s, i);
-            announce("Accepted: " + it.words);
+            announce("Kept: " + it.words);
           } catch (e) {
             state = refusedOnApply(s, i, e instanceof Error ? e.message.replace(/^handstil: /, "") : "it cannot apply");
             announce("This change cannot be applied to your hand.");
@@ -71,10 +74,10 @@ export function initAdvise(target: AdviseTarget): void {
           state = rejected(s, i);
           render("a" + i);
         });
-        parts.push(el("div", { class: "hand-row", attrs: { role: "group", "aria-label": "Change " + (i + 1) } }, [yes, no]));
+        parts.push(el("div", { class: "btns", attrs: { role: "group", "aria-label": "Change " + (i + 1) } }, [yes, no]));
       } else {
-        const words = it.status === "accepted" ? "Accepted." : it.status === "rejected" ? "Rejected." : "Cannot be applied: " + (it.problem ?? "") + ".";
-        parts.push(el("p", { class: "note advise-state", text: words }));
+        const words = it.status === "accepted" ? "Kept." : it.status === "rejected" ? "Dropped." : "Cannot be applied: " + (it.problem ?? "") + ".";
+        parts.push(el("p", { class: "small muted advise-state", text: words }));
       }
       return el("li", { class: "advise-item advise-" + it.status, attrs: { tabindex: "-1", "data-focus": "a" + i } }, parts);
     }));
@@ -104,17 +107,24 @@ export function initAdvise(target: AdviseTarget): void {
     }
     state = adviceState({ proposals: advice.proposals, explain: advice.explain, hand: target.hand() });
     const n = state.items.length;
-    status.textContent = n === 0 ? "The agent proposed no changes." : "The agent proposed " + n + (n === 1 ? " change" : " changes") + ". Each is listed below with a before and after.";
+    status.textContent = n === 0 ? "The agent proposed no changes." : "The agent proposed " + n + (n === 1 ? " change" : " changes") + ". Keep or drop each one.";
     render();
   });
 
   undoBtn.addEventListener("click", () => {
-    if (!state || state.lastAccepted === null) return;
-    const i = state.lastAccepted;
+    if (!target.canUndo()) return;
     target.undo();
-    state = undone(state);
-    announce("Undone: " + state.items[i]!.words);
-    render("a" + i + ":yes");
+    const i = state?.lastAccepted ?? null;
+    if (state && i !== null) {
+      state = undone(state);
+      announce("Undone: " + state.items[i]!.words);
+      render("a" + i + ":yes");
+      return;
+    }
+    // A change kept in an earlier visit: nothing in the list names it.
+    announce("The last change is undone.");
+    render();
+    say.focus();
   });
   render();
 }

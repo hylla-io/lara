@@ -3,6 +3,7 @@
  * pan and zoom by keyboard, the menu button (by keyboard, and dragged to another corner), zen
  * showing nothing but the button, a section kept as an image with no model, a portal and its
  * jump, a held straight line that snaps and a slow letter that does not, a new page and a rename.
+ * The ≡ button and its panel are the app shell's (shell.ts): `.menu-btn` and `#shell-menu`.
  */
 import type { Page } from "playwright";
 import { assert, eventually, noErrors, type Suite } from "./harness.ts";
@@ -68,34 +69,47 @@ async function canvasOf(page: Page, base: string, pageId: string): Promise<Canva
   return (await res.json()) as CanvasAnswer;
 }
 
-async function openMenu(page: Page): Promise<void> {
-  if ((await page.getAttribute("#menu", "aria-expanded")) !== "true") await page.click("#menu");
-  await page.locator("#panel .more").waitFor({ state: "visible" });
+/** The shell's ≡ button and its panel. */
+export const MENU = ".menu-btn";
+export const PANEL = "#shell-menu";
+
+export async function openMenu(page: Page): Promise<void> {
+  if ((await page.getAttribute(MENU, "aria-expanded")) !== "true") await page.click(MENU);
+  await page.locator(PANEL).waitFor({ state: "visible" });
 }
 
-async function closeMenu(page: Page): Promise<void> {
-  if ((await page.getAttribute("#menu", "aria-expanded")) === "true") {
-    await page.focus("#menu");
+export async function closeMenu(page: Page): Promise<void> {
+  if ((await page.getAttribute(MENU, "aria-expanded")) === "true") {
+    await page.focus(MENU);
     await page.keyboard.press("Escape");
   }
-  await page.locator("#panel .more").waitFor({ state: "hidden" });
+  await page.locator(PANEL).waitFor({ state: "hidden" });
 }
 
-async function chooseTool(page: Page, tool: string): Promise<void> {
+/** Picks a tool in the panel; picking one closes the panel. */
+export async function chooseTool(page: Page, tool: string): Promise<void> {
   await openMenu(page);
-  await page.click('[data-tool="' + tool + '"]');
+  await page.click(PANEL + ' [data-tool="' + tool + '"]');
   await closeMenu(page);
 }
 
-/** Runs in the page: the ids of what can be seen besides the canvas and its overlay layer. */
+/** Opens one of the panel's closed rows (pages, page-more, settings). */
+export async function openRow(page: Page, id: string): Promise<void> {
+  await openMenu(page);
+  if (!(await page.locator("#" + id).evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#" + id + " > summary");
+}
+
+/** Runs in the page: what can be seen in the app besides the canvas (its layers and overlay). */
 function visibleChrome(): string[] {
   const out: string[] = [];
-  for (const e of document.body.querySelectorAll<HTMLElement>("body > *")) {
-    if (e.id === "ink" || e.id === "overlay" || e.tagName === "SCRIPT" || e.classList.contains("layer")) continue;
+  for (const e of document.querySelectorAll<HTMLElement>("#app > *, body > *")) {
+    if (e.id === "app" || e.id === "main" || e.tagName === "SCRIPT") continue;
     const r = e.getBoundingClientRect();
     const s = getComputedStyle(e);
-    if (r.width <= 1 || r.height <= 1 || s.display === "none" || s.visibility === "hidden" || e.classList.contains("visually-hidden")) continue;
-    out.push(e.id || e.tagName.toLowerCase());
+    if (r.width <= 1 || r.height <= 1 || s.display === "none" || s.visibility === "hidden" || e.classList.contains("sr")) continue;
+    // The skip link is placed off screen until it is focused.
+    if (r.bottom <= 0) continue;
+    out.push(e.id || e.className || e.tagName.toLowerCase());
   }
   if (document.querySelector("#overlay")!.children.length > 0) out.push("overlay items");
   return out;
@@ -110,7 +124,7 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
     await page.waitForLoadState("networkidle");
     await page.locator("#ink").waitFor();
     const seen = await page.evaluate(visibleChrome);
-    assert(seen.length === 1 && seen[0] === "menu", "visible besides the canvas: " + seen.join(", "));
+    assert(seen.length === 1 && seen[0]!.includes("menu-btn"), "visible besides the canvas: " + seen.join(", "));
     const box = await page.locator("#ink").boundingBox();
     const size = page.viewportSize();
     assert(box !== null && size !== null && box.width === size.width && box.height === size.height, "the canvas does not fill the screen");
@@ -161,14 +175,14 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
   });
 
   await suite.step("the menu button opens by keyboard, closes with Escape, and drags to another corner", async () => {
-    await page.focus("#menu");
+    await page.focus(MENU);
     await page.keyboard.press("Enter");
-    await page.locator("#panel .more").waitFor({ state: "visible" });
-    assert((await page.getAttribute("#menu", "aria-expanded")) === "true", "aria-expanded is not true");
+    await page.locator(PANEL).waitFor({ state: "visible" });
+    assert((await page.getAttribute(MENU, "aria-expanded")) === "true", "aria-expanded is not true");
     await page.keyboard.press("Escape");
-    await page.locator("#panel .more").waitFor({ state: "hidden" });
-    assert((await page.evaluate(() => document.activeElement?.id)) === "menu", "the focus did not come back to the menu button");
-    const b = (await page.locator("#menu").boundingBox())!;
+    await page.locator(PANEL).waitFor({ state: "hidden" });
+    assert(await page.evaluate(() => document.activeElement?.classList.contains("menu-btn") === true), "the focus did not come back to the menu button");
+    const b = (await page.locator(MENU).boundingBox())!;
     const size = page.viewportSize()!;
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     await page.mouse.down();
@@ -176,10 +190,10 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
     await page.mouse.move(40, size.height - 40, { steps: 8 });
     await page.mouse.up();
     await eventually("the button sits bottom left", async () => {
-      const a = await page.locator("#menu").boundingBox();
+      const a = await page.locator(MENU).boundingBox();
       return a !== null && a.x < size.width / 2 && a.y > size.height / 2;
     });
-    assert((await page.getAttribute("#menu", "aria-expanded")) === "false", "a drag opened the panel");
+    assert((await page.getAttribute(MENU, "aria-expanded")) === "false", "a drag opened the panel");
     await eventually("the corner is kept by the server", async () => {
       const res = await page.request.get(base + "/api/settings");
       return ((await res.json()) as { chrome?: { corner?: string } }).chrome?.corner === "bl";
@@ -187,7 +201,7 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
     await page.reload();
     await page.locator("#ink").waitFor();
     await eventually("still bottom left after a reload", async () => {
-      const a = await page.locator("#menu").boundingBox();
+      const a = await page.locator(MENU).boundingBox();
       return a !== null && a.x < size.width / 2 && a.y > size.height / 2;
     });
     noErrors(watch, "menu button");
@@ -198,9 +212,10 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
     // A drag from corner to corner round the three strokes, wherever the reload left the view.
     await draw(page, await onScreen(page, penLine([40, 160], [300, 360], 16)));
     await page.locator("#overlay .handle").first().waitFor();
-    await page.locator("#overlay .handle").first().click();
+    // Marking a section opens its convert sheet: a kind is picked, then the one button converts.
     await page.locator("#region-menu").waitFor();
-    await page.click('#region-menu [data-act="convert-image"]');
+    await page.click('#region-menu [data-want="image"]');
+    await page.click('#region-menu [data-act="convert"]');
     await eventually("the section is converted on the server", async () => {
       const c = await canvasOf(page, base, "p1");
       return c.regions.length === 1 && c.regions[0]!.state === "converted" && c.regions[0]!.result?.kind === "image";
@@ -279,10 +294,11 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
   });
 
   await suite.step("a new page is made from the panel and renamed", async () => {
-    await openMenu(page);
+    await openRow(page, "pages");
     await Promise.all([page.waitForURL(/\?page=/), page.click("#page-new")]);
+    await page.waitForLoadState("networkidle");
     await page.locator("#ink").waitFor();
-    await openMenu(page);
+    await openRow(page, "pages");
     await page.click("#page-rename");
     await page.fill("#rename-input", "Algebra practice");
     await page.press("#rename-input", "Enter");

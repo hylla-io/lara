@@ -1,0 +1,322 @@
+import { describe, expect, test } from "bun:test";
+import { simpleScheduler, toJson } from "karta";
+import { COURSE_NO_PLAN, COURSE_NOT_BUILT } from "lara-delat";
+import { API_COURSE, API_COURSE_ANSWER, API_COURSE_HINT, courseReader, createCourse, createCourseApi, problemTitle } from "./course.ts";
+import { builtCourse, courseGraph, courseJson, curriculum, memoryCourseFiles } from "./course-fixture.ts";
+import { courseFiles } from "lara-bok";
+import { memoryTextFile } from "./test-fakes.ts";
+
+const DAY = 86_400_000;
+
+function setup(files = builtCourse(), progress = memoryTextFile()) {
+  let clock = 1_000_000;
+  const course = createCourse({ built: courseReader(files), progressFile: progress, scheduler: simpleScheduler(), now: () => clock, math: null });
+  const api = createCourseApi(course);
+  const get = async (path: string) => {
+    const r = (await api.get(path))!;
+    return { status: r.status, body: (await r.json()) as any };
+  };
+  const post = async (path: string, body: unknown) => {
+    const r = (await api.post(path, typeof body === "string" ? body : JSON.stringify(body)))!;
+    return { status: r.status, body: (await r.json()) as any };
+  };
+  return { course, api, get, post, files, progress, later: (ms: number) => (clock += ms) };
+}
+
+describe("a course not built yet", () => {
+  test("every GET answers the empty shape with the plain reason, never invented content", async () => {
+    const { get } = setup(memoryCourseFiles());
+    const head = { v: 1, ready: false, reason: COURSE_NOT_BUILT };
+    expect((await get(API_COURSE)).body).toEqual({ ...head, books: [], tracks: [], waiting: 0, today: { next: null, reviews: [] }, games: [] });
+    expect((await get("/api/course/graph")).body).toEqual({ ...head, nodes: [], edges: [] });
+    expect((await get("/api/course/track/calculus-1")).body).toEqual({ ...head, track: null });
+    expect((await get("/api/course/concept/c%2Flimit")).body).toEqual({ ...head, concept: null });
+    expect((await get("/api/course/problem/p%2Flimit-1")).body).toEqual({ ...head, problem: null });
+    expect((await get("/api/course/game/x")).body).toEqual({ ...head, game: null });
+  });
+
+  test("one half-built book is listed as built, and the course is still not ready", async () => {
+    const files = memoryCourseFiles({ "course.json": courseJson(["calc", "algebra"]), "books/calc.json": "{}" });
+    const { get } = setup(files);
+    const r = (await get(API_COURSE)).body;
+    expect(r.ready).toBe(false);
+    expect(r.reason).toBe(COURSE_NOT_BUILT);
+    expect(r.books).toEqual([{ id: "calc", title: "Book calc", built: true }, { id: "algebra", title: "Book algebra", built: false }]);
+  });
+
+  test("a graph that does not check counts as not built", async () => {
+    const g = courseGraph();
+    g.edges.push({ from: "c/limit", to: "c/nowhere", kind: "prereq", assertedBy: [{ by: "source", id: "calc" }] });
+    const { get } = setup(memoryCourseFiles({ "course-graph.json": toJson(g) }));
+    expect((await get(API_COURSE)).body.ready).toBe(false);
+  });
+
+  test("a write is refused as not ready", async () => {
+    const { post } = setup(memoryCourseFiles());
+    expect(await post(API_COURSE_ANSWER, { problem: "p/limit-1", answer: 6 })).toEqual({ status: 409, body: { error: "not-ready", message: COURSE_NOT_BUILT } });
+  });
+});
+
+describe("a graph without its plan", () => {
+  test("is ready with no tracks, says the plan is still being made, and offers the first concept of the frontier", async () => {
+    const { get } = setup(memoryCourseFiles({ "course-graph.json": toJson(courseGraph()) }));
+    const r = (await get(API_COURSE)).body;
+    expect(r).toMatchObject({ ready: true, reason: COURSE_NO_PLAN, tracks: [] });
+    expect(r.today.next).toEqual({ kind: "concept", id: "c/function", title: "Function", track: null, unit: null, why: "Next in the course" });
+    expect((await get("/api/course/concept/c%2Flimit")).body.concept.track).toBeNull();
+  });
+});
+
+describe("the course", () => {
+  test("lists tracks with progress, the one next thing and the games; an empty track and an unknown id are left out", async () => {
+    const r = (await setup().get(API_COURSE)).body;
+    expect(r).toMatchObject({ v: 1, ready: true, reason: null });
+    expect(r.tracks).toEqual([
+      { id: "calculus-1", group: "relearn", name: "Calculus 1", units: 2, concepts: 3, mastered: 0, progress: 0 },
+      { id: "puzzles", group: "fun", name: "Puzzles", units: 1, concepts: 0, mastered: 0, progress: 0 },
+    ]);
+    expect(r.today).toEqual({ next: { kind: "concept", id: "c/function", title: "Function", track: "calculus-1", unit: "unit/calculus-1/1", why: "Next in Calculus 1" }, reviews: [] });
+    // The wrong-step game is left out: its wrong step never reaches the server, so nothing can check it.
+    expect(r.games.map((g: { id: string }) => g.id)).toEqual(["game/need/c/limit", "game/match/1", "game/daily/1", "game/olympiad/1"]);
+    expect(r.waiting).toBe(1);
+    expect(r.games[0].title).toBe("What does Limit need?");
+  });
+
+  test("a track gives its units with concept gists, problems and readings as book references", async () => {
+    const r = (await setup().get("/api/course/track/calculus-1")).body;
+    const unit = r.track.units[0];
+    expect(unit.concepts[1]).toEqual({ id: "c/limit", title: "Limit", gist: "The value a function approaches near a point.", mastery: { state: "new", strength: 0, due: null } });
+    expect(unit.problems).toEqual([{ id: "p/limit-1", title: "Find the limit of 2x as x goes to 3.", done: false }]);
+    expect(unit.readings).toEqual([{ book: "calc", section: "1 Limits / 1.2 Limits", title: "A Calculus Book" }]);
+    expect(r.track.units[1].concepts.map((c: { id: string }) => c.id)).toEqual(["c/derivative"]);
+  });
+
+  test("a concept gives gist, summary, deep parts, books, what it needs and opens, and its problems", async () => {
+    const c = (await setup().get("/api/course/concept/" + encodeURIComponent("c/limit"))).body.concept;
+    expect(c).toMatchObject({
+      id: "c/limit", title: "Limit", gist: "The value a function approaches near a point.",
+      summary: "The value a function approaches near a point. It is the first idea of its section.",
+      books: [{ book: "calc", section: "1 Limits / 1.2 Limits", title: "A Calculus Book" }],
+      needs: [{ id: "c/function", title: "Function" }], opens: [{ id: "c/derivative", title: "Derivative" }],
+      problems: [{ id: "p/limit-1", title: "Find the limit of 2x as x goes to 3.", done: false }],
+      track: { id: "calculus-1", unit: "unit/calculus-1/1" },
+    });
+    expect(c.deep.map((b: { kind: string }) => b.kind)).toEqual(["text", "math"]);
+  });
+
+  test("the map has every concept and the edges of the kinds a map draws", async () => {
+    const r = (await setup().get("/api/course/graph")).body;
+    expect(r.nodes.map((n: { id: string }) => n.id)).toEqual(["c/function", "c/limit", "c/derivative"]);
+    expect(r.nodes[0]).toEqual({ id: "c/function", title: "Function", gist: "A rule giving one output for each input.", state: "new", track: "calculus-1" });
+    expect(r.edges).toContainEqual({ from: "c/derivative", to: "c/limit", kind: "uses" });
+    expect(r.edges).toHaveLength(3);
+  });
+
+  test("a problem carries no answer value, hint or solution", async () => {
+    const { get } = setup();
+    const r = (await get("/api/course/problem/" + encodeURIComponent("p/deriv-1"))).body;
+    expect(r.problem).toMatchObject({ id: "p/deriv-1", hintCount: 0, done: false, tries: 0, book: null, concepts: [{ id: "c/derivative", title: "Derivative" }] });
+    expect(r.problem.answer).toEqual({ kind: "choice", options: [{ id: "a", blocks: [{ kind: "math", latex: "x" }] }, { id: "b", blocks: [{ kind: "math", latex: "2x" }] }] });
+    const text = JSON.stringify(r);
+    expect(text).not.toContain("Bring the power down");
+    expect(text).not.toContain('"value"');
+    const one = JSON.stringify((await get("/api/course/problem/p%2Flimit-1")).body);
+    expect(one).not.toContain("Put x = 3");
+    expect(one).not.toContain("It is six");
+  });
+
+  test("unknown ids are 404", async () => {
+    const { get } = setup();
+    for (const p of ["/api/course/track/none", "/api/course/concept/none", "/api/course/problem/none", "/api/course/game/none", "/api/course/concept/%E0", "/api/course/track/a/b"])
+      expect((await get(p)).status).toBe(404);
+  });
+
+  test("a changed file is read again; an unchanged one is not", async () => {
+    const { get, files } = setup();
+    await get(API_COURSE);
+    const reads = files.reads;
+    await get(API_COURSE);
+    expect(files.reads).toBe(reads);
+    const c = curriculum();
+    c.tracks = c.tracks.filter((t) => t.id !== "puzzles");
+    files.set("curriculum.json", JSON.stringify(c));
+    expect((await get(API_COURSE)).body.tracks.map((t: { id: string }) => t.id)).toEqual(["calculus-1"]);
+  });
+});
+
+describe("answers and progress", () => {
+  test("a right answer is kept, marks the problem done, masters its concepts and moves the next thing", async () => {
+    const { post, get, progress } = setup();
+    const r = await post(API_COURSE_ANSWER, { problem: "p/limit-1", answer: 6 });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ verdict: "right", done: true, mastery: { "c/limit": { state: "mastered", strength: 1 } } });
+    expect(JSON.parse(progress.text!)).toMatchObject({ v: 1, attempts: [{ problem: "p/limit-1", right: true }] });
+    expect((await get("/api/course/problem/p%2Flimit-1")).body.problem).toMatchObject({ done: true, tries: 1 });
+    expect((await get(API_COURSE)).body.tracks[0].mastered).toBe(1);
+  });
+
+  test("a wrong answer is kept as a try and is not done", async () => {
+    const { post } = setup();
+    const r = await post(API_COURSE_ANSWER, { problem: "p/deriv-1", answer: ["a"] });
+    expect(r.body).toMatchObject({ verdict: "wrong", done: false, mastery: { "c/derivative": { state: "learning" } } });
+  });
+
+  test("an answer only a person can check is not kept", async () => {
+    const { post, progress } = setup();
+    const r = await post(API_COURSE_ANSWER, { problem: "p/puzzle-1", answer: "eight" });
+    expect(r.body).toMatchObject({ verdict: "cannot-check", why: "this kind of answer is checked by a person", done: false });
+    expect(progress.text).toBeNull();
+  });
+
+  test("a review is kept; once due it is the next thing and listed among today's reviews", async () => {
+    const { post, get, later } = setup();
+    const r = await post(API_COURSE_ANSWER, { concept: "c/function", grade: "good" });
+    expect(r.body.verdict).toBe("right");
+    expect(r.body.mastery["c/function"].state).toBe("mastered");
+    expect(r.body.next).toMatchObject({ kind: "concept", id: "c/limit" });
+    later(30 * DAY);
+    const t = (await get(API_COURSE)).body.today;
+    expect(t.next).toMatchObject({ kind: "review", id: "c/function", track: "calculus-1", why: "Due for review" });
+    expect(t.reviews.map((x: { id: string }) => x.id)).toEqual(["c/function"]);
+  });
+
+  test("bad bodies are 400, unknown ids 404", async () => {
+    const { post } = setup();
+    expect((await post(API_COURSE_ANSWER, "not json")).status).toBe(400);
+    expect((await post(API_COURSE_ANSWER, { answer: 1 })).status).toBe(400);
+    expect((await post(API_COURSE_ANSWER, { problem: "p/limit-1", concept: "c/limit", answer: 1 })).status).toBe(400);
+    expect((await post(API_COURSE_ANSWER, { problem: "p/limit-1" })).status).toBe(400);
+    expect((await post(API_COURSE_ANSWER, { concept: "c/limit", grade: "great" })).status).toBe(400);
+    expect((await post(API_COURSE_ANSWER, { problem: "p/limit-1", answer: "x".repeat(2001) })).status).toBe(400);
+    expect((await post(API_COURSE_ANSWER, { problem: "none", answer: 1 })).status).toBe(404);
+    expect((await post(API_COURSE_ANSWER, { concept: "none", grade: "good" })).status).toBe(404);
+  });
+
+  test("a progress file that does not read is 500 store and left as it is", async () => {
+    const progress = memoryTextFile("{ nope");
+    const { get } = setup(builtCourse(), progress);
+    expect((await get(API_COURSE)).body.error).toBe("store");
+    expect(progress.text).toBe("{ nope");
+  });
+
+  test("a progress file past its cap is 507 full", async () => {
+    const files = builtCourse();
+    const course = createCourse({ built: courseReader(files), progressFile: memoryTextFile(), scheduler: simpleScheduler(), now: () => 1, maxProgressBytes: 50 });
+    const r = (await createCourseApi(course).post(API_COURSE_ANSWER, JSON.stringify({ problem: "p/limit-1", answer: 6 })))!;
+    expect(r.status).toBe(507);
+  });
+});
+
+describe("hints", () => {
+  test("come one at a time, and n past the last is 404", async () => {
+    const { post, progress } = setup();
+    expect((await post(API_COURSE_HINT, { problem: "p/limit-1", n: 0 })).body).toEqual({ n: 0, hint: [{ kind: "text", text: "Put x = 3 in." }], hintCount: 2 });
+    expect(JSON.parse(progress.text!).hints).toEqual({ "p/limit-1": 1 });
+    expect((await post(API_COURSE_HINT, { problem: "p/limit-1", n: 2 })).status).toBe(404);
+    expect((await post(API_COURSE_HINT, { problem: "p/limit-1", n: -1 })).status).toBe(400);
+    expect((await post(API_COURSE_HINT, { concept: "c/limit", n: 0 })).status).toBe(400);
+  });
+
+  test("an olympiad game gives its hints one at a time", async () => {
+    const { post } = setup();
+    expect((await post(API_COURSE_HINT, { game: "game/olympiad/1", n: 1 })).body).toEqual({ n: 1, hint: [{ kind: "text", text: "Bring the power down." }], hintCount: 3 });
+    expect((await post(API_COURSE_HINT, { game: "game/need/c/limit", n: 0 })).status).toBe(400);
+  });
+});
+
+describe("games", () => {
+  test("a game is sent without its answer; one naming a problem not in the graph is left out", async () => {
+    const { get } = setup();
+    const need = (await get("/api/course/game/" + encodeURIComponent("game/need/c/limit"))).body.game;
+    expect(need).toEqual({ form: "what-does-this-need", id: "game/need/c/limit", concept: { id: "c/limit", title: "Limit" }, options: [{ id: "c/derivative", title: "Derivative" }, { id: "c/function", title: "Function" }] });
+    expect((await get("/api/course/game/" + encodeURIComponent("game/wrong/c/limit"))).status).toBe(404);
+    const oly = (await get("/api/course/game/" + encodeURIComponent("game/olympiad/1"))).body.game;
+    expect(oly).toEqual({ form: "olympiad-of-the-week", id: "game/olympiad/1", week: 1, problem: { id: "p/deriv-1", title: "Which is the derivative of x squared?", done: false }, hintCount: 3 });
+    expect((await get("/api/course/game/" + encodeURIComponent("game/daily/2"))).status).toBe(404);
+  });
+
+  test("what does this need is graded by rule", async () => {
+    const { post } = setup();
+    expect((await post(API_COURSE_ANSWER, { game: "game/need/c/limit", answer: ["c/function"] })).body).toMatchObject({ verdict: "right", checked: "rule" });
+    expect((await post(API_COURSE_ANSWER, { game: "game/need/c/limit", answer: ["c/derivative"] })).body).toMatchObject({ verdict: "wrong" });
+    expect((await post(API_COURSE_ANSWER, { game: "game/need/c/limit", answer: "c/function" })).status).toBe(400);
+  });
+
+  test("a match is graded against the shuffled lists the page was sent", async () => {
+    const { get, post } = setup();
+    const g = (await get("/api/course/game/" + encodeURIComponent("game/match/1"))).body.game;
+    const nameOf: Record<string, string> = {
+      "A rule giving one output for each input.": "Function",
+      "The value a function approaches near a point.": "Limit",
+      "The rate of change of a function at a point.": "Derivative",
+    };
+    const right = g.statements.map((s: string, i: number) => [i, g.names.indexOf(nameOf[s])]);
+    expect((await post(API_COURSE_ANSWER, { game: "game/match/1", answer: right })).body.verdict).toBe("right");
+    const swapped = right.map(([s, n]: number[]) => [s, (n! + 1) % 3]);
+    expect((await post(API_COURSE_ANSWER, { game: "game/match/1", answer: swapped })).body.verdict).toBe("wrong");
+    expect((await post(API_COURSE_ANSWER, { game: "game/match/1", answer: [[0, 9]] })).status).toBe(400);
+  });
+
+  test("a wrong-step game cannot be answered: its wrong step is never read here", async () => {
+    const { post } = setup();
+    expect((await post(API_COURSE_ANSWER, { game: "game/wrong/c/limit", answer: 1 })).status).toBe(404);
+  });
+
+  test("no stored answer is used: what a concept needs comes from the graph", async () => {
+    const lying = { format: "lara-bok-games", version: 1, games: [{ form: "what-does-this-need", id: "g/n", concept: "c/limit", options: ["c/derivative", "c/function"], answer: ["c/derivative"], check: "rule" }] };
+    const files = builtCourse();
+    files.set(courseFiles("").games, JSON.stringify(lying));
+    const { post } = setup(files);
+    expect((await post(API_COURSE_ANSWER, { game: "g/n", answer: ["c/function"] })).body.verdict).toBe("right");
+    expect((await post(API_COURSE_ANSWER, { game: "g/n", answer: ["c/derivative"] })).body.verdict).toBe("wrong");
+  });
+
+  test("a puzzle game is answered through its problem", async () => {
+    const { post } = setup();
+    expect((await post(API_COURSE_ANSWER, { game: "game/daily/1", answer: "x" })).status).toBe(400);
+  });
+});
+
+describe("the real course's shape", () => {
+  // A slice shaped as data/course is: course.json names three books by file, one is read;
+  // the plan names every track, most of them empty with no units.
+  const realShaped = () => {
+    const files = builtCourse();
+    files.set("course.json", JSON.stringify({
+      format: "lara-bok-course", version: 1, problemSets: [],
+      books: ["calc", "pre", "ode"].map((id) => ({ file: "../books/" + id + ".txt", format: "text", source: { id, title: "Book " + id, authors: ["A"], licence: "cc-by", redistributable: false } })),
+    }));
+    const plan = curriculum();
+    plan.tracks.push(
+      { id: "trigonometry", group: "relearn", name: "Trigonometry", placement: [], empty: true, units: [] },
+      { id: "olympiad", group: "fun", name: "Olympiad problems", placement: [], empty: true, units: [] },
+    );
+    files.set("curriculum.json", JSON.stringify(plan));
+    return files;
+  };
+
+  test("counts the tracks still waiting for their books, and says which books are read", async () => {
+    const r = (await setup(realShaped()).get(API_COURSE)).body;
+    expect(r.tracks.map((t: { id: string }) => t.id)).toEqual(["calculus-1", "puzzles"]);
+    expect(r.waiting).toBe(3);
+    expect(r.books.map((b: { id: string; built: boolean }) => [b.id, b.built])).toEqual([["calc", true], ["pre", false], ["ode", false]]);
+  });
+
+  test("a match whose statements and names come from the graph is graded from the graph", async () => {
+    const { get, post } = setup(realShaped());
+    const g = (await get("/api/course/game/" + encodeURIComponent("game/match/1"))).body.game;
+    const pairs = g.statements.map((s: string, i: number) => [i, g.names.indexOf(courseGraph().concepts.find((c) => c.one_line === s)!.title)]);
+    expect((await post(API_COURSE_ANSWER, { game: "game/match/1", answer: pairs })).body.verdict).toBe("right");
+    // One name given twice is wrong, even where each statement's own name is among them.
+    expect((await post(API_COURSE_ANSWER, { game: "game/match/1", answer: pairs.map(([s]: number[]) => [s, pairs[0][1]]) })).body.verdict).toBe("wrong");
+  });
+});
+
+describe("problemTitle", () => {
+  test("is the statement's text on one line, cut at 80 characters", () => {
+    expect(problemTitle([{ kind: "text", text: "Find\n  the  limit" }, { kind: "math", latex: "x" }])).toBe("Find the limit x");
+    const long = problemTitle([{ kind: "text", text: "word ".repeat(40) }]);
+    expect(long.length).toBeLessThanOrEqual(80);
+    expect(long.endsWith("…")).toBe(true);
+  });
+});

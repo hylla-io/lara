@@ -51,9 +51,10 @@ export const realDeps: CliDeps = {
   store: fileStore,
   ledger: (path) => folderLedger(path),
   now: () => Date.now(),
+  sleep: (ms) => Bun.sleep(ms),
   fetch: (url, init) => fetch(url, init),
-  makeCourseModels: ({ sonnet }) => ({
-    savant: savantModel({ readKey: () => process.env[SUBQ_SAVANT.keyEnv] }),
+  makeCourseModels: ({ sonnet, callTimeoutMs }) => ({
+    savant: savantModel({ readKey: () => process.env[SUBQ_SAVANT.keyEnv], callTimeoutMs }),
     sonnet: claudeCodeStripped({ model: sonnet, systemPrompt: GRAPH_BUILDER_SYSTEM }),
   }),
 };

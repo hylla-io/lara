@@ -115,17 +115,36 @@ export const KIND_NAMES: Readonly<Record<ResultKind, string>> = { text: "text", 
 export interface ConvertChoice {
   readonly want: Want;
   readonly label: string;
+  /** One line under the kind in the convert sheet: what it gives. */
+  readonly note: string;
+  /** The sheet's one button when this kind is chosen. */
+  readonly action: string;
 }
 
-/** The handle menu's conversions, in the order the developer named them. */
+/** The convert sheet's kinds, in the order the developer named them. */
 export const CONVERT_CHOICES: readonly ConvertChoice[] = [
-  { want: "text", label: "Text" },
-  { want: "latex", label: "LaTeX" },
-  { want: "lean", label: "Lean" },
-  { want: "graph", label: "Graph" },
-  { want: "image", label: "Keep as image" },
-  { want: "auto", label: "You choose" },
+  { want: "text", label: "Text", note: "Plain words you can search and edit", action: "Convert to text" },
+  { want: "latex", label: "LaTeX", note: "Typeset lines; then check each step", action: "Convert to LaTeX" },
+  { want: "lean", label: "Lean", note: "A Lean 4 statement, checked by Lean", action: "Convert to Lean" },
+  { want: "graph", label: "Graph", note: "Boxes and arrows from a sketched diagram", action: "Convert to a graph" },
+  { want: "image", label: "Picture", note: "A tidy image; no model reads it", action: "Keep as a picture" },
+  { want: "auto", label: "Let the reader choose", note: "Text, LaTeX or a graph, as the writing looks", action: "Convert" },
 ];
+
+/** What the reader is, as far as the server said (GET /api/config); null when it did not say. */
+export type ReaderSaid = { readonly ready: true; readonly name: string } | { readonly ready: false; readonly why: string } | null;
+
+/**
+ * The line under the convert button: what leaves this device and where it goes. A picture is
+ * kept by the server and read by no model; any other kind sends a picture of the section only.
+ */
+export function goesLine(want: Want, reader: ReaderSaid): string {
+  if (want === "image") return "A picture of this section is kept on your Mac. No model reads it.";
+  if (reader === null) return "A picture of this section, and nothing else on the page, goes to the reader set up on your Mac. Your ink stays.";
+  // The exact reason names settings; it waits in Settings, under "For setting up".
+  if (!reader.ready) return "Reading handwriting is not set up on your Mac yet. Picture still works.";
+  return "A picture of this section, and nothing else on the page, goes to " + reader.name + ". Your ink stays.";
+}
 
 export function regionName(region: Pick<Region, "title">, n: number): string {
   const t = region.title?.trim();

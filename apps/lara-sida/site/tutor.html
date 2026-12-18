@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Tutor · Lära</title>
+<link rel="stylesheet" href="/lara.css">
+<script src="/assets/theme-boot.js"></script>
+<script type="module" src="/assets/tutor-page.js"></script>
+</head>
+<body>
+<a class="skip" href="#q">Skip to the question</a>
+<div class="app p-tutor" id="app">
+<div class="view" id="main" tabindex="-1">
+<main class="page tutor-page">
+  <div class="head">
+    <h1>Tutor</h1>
+    <p class="lede" id="lede">Ask about anything in your course. On a problem it gives hints before answers.</p>
+    <p class="about" id="about" hidden>About <a id="about-name" href="/course.html"></a> <button class="btn quiet" type="button" id="about-drop">Ask about anything</button></p>
+  </div>
+  <div class="note off sect" id="off" role="status" hidden><p id="off-words"></p></div>
+  <ol class="thread" id="thread" hidden></ol>
+</main>
+</div>
+<form class="composer" id="ask-form" hidden><div class="inner">
+  <div class="field"><textarea id="q" name="q" rows="2" maxlength="2000" aria-label="Your question" placeholder="Your question"></textarea><button class="btn primary" type="submit" id="ask">Ask</button></div>
+  <span class="goes">Your question, and the idea it is about, go to the tutor's model. At most 50 questions a day.</span>
+</div></form>
+<p class="sr" id="announce" role="status"></p>
+</div>
+</body>
+</html>

@@ -1,40 +1,78 @@
 import { expect, test } from "bun:test";
-import { contrastRatio, houseDark, houseLight } from "@hylla-io/paj";
-import { cornerCode, houseVars, inkColour, ytaCorner } from "./canvas-look.ts";
+import { contrastRatio } from "@hylla-io/paj";
+import { CANVAS_TOKENS, canvasColours, cornerCode, INK_CHOICES, inkChoice, inkColour, WIDTH_CHOICES, widthChoice, ytaCorner } from "./canvas-look.ts";
 
-test("the page's colours are paj's house chrome for the scheme, and ink reads on the ground in both", () => {
-  expect(houseVars(false)["--bg"]).toBe(houseLight.bg);
-  expect(houseVars(true)["--accent"]).toBe(houseDark.accent);
-  for (const dark of [false, true]) {
-    const v = houseVars(dark);
-    expect(contrastRatio(v["--ink"]!, v["--bg"]!)).toBeGreaterThan(7);
-    expect(contrastRatio(v["--muted"]!, v["--bg"]!)).toBeGreaterThan(4.5);
-    expect(contrastRatio(v["--accent"]!, v["--bg"]!)).toBeGreaterThan(3);
+const strip = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, "");
+const laraCss = strip(await Bun.file(new URL("../site/lara.css", import.meta.url)).text());
+const canvasCss = strip(await Bun.file(new URL("../site/canvas.css", import.meta.url)).text());
+
+/** The custom properties of the first rule with exactly this selector. */
+function tokens(selector: string): Record<string, string> {
+  const m = [...laraCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((r) => r[1]!.trim() === selector);
+  const out: Record<string, string> = {};
+  for (const [, k, v] of (m?.[2] ?? "").matchAll(/(--[\w-]+)\s*:\s*([^;]+)/g)) out[k!] = v!.trim();
+  return out;
+}
+
+test("the canvas paints with lara.css's tokens, and its ink reads on the paper in light and dark", () => {
+  const light = tokens(":root");
+  const dark = { ...light, ...tokens(":root[data-theme=dark]") };
+  for (const t of [light, dark]) {
+    for (const name of CANVAS_TOKENS) expect(t[name]).toBeDefined();
+    const c = canvasColours((name) => t[name] ?? "");
+    const paper = t["--paper"]!;
+    expect(contrastRatio(c.ink, paper)).toBeGreaterThan(7);
+    expect(contrastRatio(c.muted, paper)).toBeGreaterThan(4.5);
+    expect(contrastRatio(c.accent, paper)).toBeGreaterThan(3);
+    for (const ink of INK_CHOICES) expect(contrastRatio(c.inks[ink.stroke]!, paper)).toBeGreaterThan(4.5);
   }
+  expect(canvasColours((name) => tokens(":root[data-theme=dark]")[name] ?? "").ink).toBe("#e8ecf6");
 });
 
-test("corners translate both ways, and stored ink in currentColor follows the page's ink", () => {
+test("a token the stylesheet does not answer keeps the light value", () => {
+  const c = canvasColours(() => "");
+  expect(c.ink).toBe("#1d2a4a");
+  expect(c.rule).toContain("rgba");
+});
+
+test("the page writes no colour of its own: canvas.css uses tokens, and has no :root block", () => {
+  expect(canvasCss).not.toMatch(/:root\s*\{/);
+  expect(canvasCss).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+});
+
+test("corners translate both ways; stored ink follows the theme, and other colours paint as stored", () => {
   for (const c of ["tl", "tr", "bl", "br"] as const) expect(cornerCode(ytaCorner(c))).toBe(c);
   expect(ytaCorner("tr")).toBe("top-right");
-  expect(inkColour("currentColor", "#111")).toBe("#111");
-  expect(inkColour("#ff0000", "#111")).toBe("#ff0000");
+  const colours = { ink: "#111", inks: { currentColor: "#111", "var(--pen-red)": "#f00" } };
+  expect(inkColour("currentColor", colours)).toBe("#111");
+  expect(inkColour("var(--pen-red)", colours)).toBe("#f00");
+  expect(inkColour("var(--nothing)", colours)).toBe("#111");
+  expect(inkColour("#00ff00", colours)).toBe("#00ff00");
 });
 
-// The page's style sheet, read as text: what no function decides, but the page must hold.
-const canvasCss = (await Bun.file(new URL("../site/canvas.css", import.meta.url)).text()).replace(/\/\*[\s\S]*?\*\//g, "");
-/** The declarations of every rule whose selector is exactly this one, media queries included. */
-const ruleOf = (selector: string): string =>
-  [...canvasCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1]!.trim() === selector).map((m) => m[2]!).join(";");
+test("ink and width choices: unknown ids fall back to the page's ink and the medium line; every stored colour fits linje's 64", () => {
+  expect(inkChoice("red").stroke).toBe("var(--pen-red)");
+  expect(inkChoice("nope").id).toBe("ink");
+  expect(inkChoice(null).stroke).toBe("currentColor");
+  expect(widthChoice("bold").factor).toBeGreaterThan(1);
+  expect(widthChoice(undefined).factor).toBe(1);
+  for (const c of INK_CHOICES) expect(c.stroke.length).toBeLessThanOrEqual(64);
+  expect(new Set(WIDTH_CHOICES.map((w) => w.id)).size).toBe(WIDTH_CHOICES.length);
+});
 
-test("the menu button glides only as it settles after a drag, never when it is placed at load", () => {
+/** The declarations of every rule whose selector is exactly this one, media queries included. */
+const ruleOf = (css: string, selector: string): string =>
+  [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1]!.trim() === selector).map((m) => m[2]!).join(";");
+
+test("the floating menu button never glides when it is placed at load", () => {
   // A glide at load put the button somewhere between two corners when a press came.
-  expect(ruleOf(".menu")).not.toContain("transition");
-  expect(ruleOf(".menu.settling")).toContain("transition");
+  expect(ruleOf(laraCss, ".float")).not.toContain("transition");
+  expect(canvasCss).not.toMatch(/menu-btn[^{]*\{[^}]*transition/);
 });
 
 test("an unsure word keeps its place in the text, and its target is at least 44 by 44 points", () => {
-  const after = ruleOf("button.doubt::after");
+  const after = ruleOf(canvasCss, "button.doubt::after");
   expect(after).toContain("width: max(100%, 44px)");
   expect(after).toContain("height: max(100%, 44px)");
-  expect(ruleOf("button.doubt")).toContain("position: relative");
+  expect(ruleOf(canvasCss, "button.doubt")).toContain("position: relative");
 });

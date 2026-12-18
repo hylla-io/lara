@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Give the scene a voice · Lära</title>
+<link rel="stylesheet" href="lara.css">
+<script src="lara.js" defer></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol><symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1.2-4.6L15.6 5a2 2 0 0 1 2.8 0l.6.6a2 2 0 0 1 0 2.8L8.6 18.8z"/><path d="M13.5 7l3.5 3.5"/></symbol><symbol id="i-pencil" viewBox="0 0 24 24"><path d="M5 19l1-4L16 5l3 3L9 18z"/><path d="M5 19l2.6-.6"/><path d="M14 7l3 3"/></symbol><symbol id="i-hl" viewBox="0 0 24 24"><path d="M9 15l-3 3h5l1-1"/><path d="M9 15l7-9 3 3-9 7z"/><path d="M4 21h16"/></symbol><symbol id="i-eraser" viewBox="0 0 24 24"><path d="M8 20h12"/><path d="M4.5 15.5l9-9a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L11 19H8z"/><path d="M9 11l5 5"/></symbol><symbol id="i-lasso" viewBox="0 0 24 24"><path d="M12 5c4.4 0 8 2 8 4.6S16.4 14 12 14 4 12.3 4 9.6 7.6 5 12 5z" stroke-dasharray="3 3"/><path d="M8 13.5c-1 1.6-.6 3.6 1.4 4.3 1.6.6 2-1 .6-1.8"/></symbol><symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol><symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol><symbol id="i-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol><symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></symbol><symbol id="i-cc" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10.5 10.2a2.4 2.4 0 1 0 0 3.6M17 10.2a2.4 2.4 0 1 0 0 3.6"/></symbol><symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></symbol><symbol id="i-q" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 1 1 3.6 2.4c-.7.3-1.1.9-1.1 1.6v.5"/><path d="M12 17.2v.1"/></symbol><symbol id="i-notebook" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 3.5v17M12 8h4M12 11.5h4"/></symbol><symbol id="i-course" viewBox="0 0 24 24"><path d="M3 9l9-4.5L21 9l-9 4.5z"/><path d="M7 11v4.5c0 1.4 2.2 2.5 5 2.5s5-1.1 5-2.5V11"/><path d="M21 9v5"/></symbol><symbol id="i-tutor" viewBox="0 0 24 24"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></symbol><symbol id="i-hand" viewBox="0 0 24 24"><path d="M3.5 16c2.5 0 3-9 5.5-9 2.2 0 .2 8 2.6 8 1.9 0 2-4.5 3.9-4.5 1.6 0 1.4 3 3 3 .9 0 1.6-.6 2-1.2"/><path d="M3.5 20h17"/></symbol><symbol id="i-explain" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="13" rx="2"/><path d="M10 8.5v5l4.3-2.5z"/><path d="M8 20.5h8"/></symbol><symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol><symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6V4.5h14V6M12 4.5v15M9 19.5h6"/></symbol><symbol id="i-portal" viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></symbol><symbol id="i-pages" viewBox="0 0 24 24"><rect x="7" y="7" width="12" height="14" rx="1.5"/><path d="M5 17V4.5A1.5 1.5 0 0 1 6.5 3H15"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></symbol><symbol id="i-mac" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2.5 19h19"/></symbol><symbol id="i-cloudoff" viewBox="0 0 24 24"><path d="M7 18h10.5a3.5 3.5 0 0 0 .7-6.9A6 6 0 0 0 7.2 9.4 4.3 4.3 0 0 0 7 18z"/><path d="M4 4l16 16"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z"/></symbol><symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="14" r="4"/><path d="M11 11l8-8M16 6l2.5 2.5M14 8l2 2"/></symbol><symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 17.5h6M10 20.5h4"/><path d="M12 3.5a5.5 5.5 0 0 0-3.2 10c.6.5 1 1.2 1 2v.5h4.4v-.5c0-.8.4-1.5 1-2A5.5 5.5 0 0 0 12 3.5z"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/></symbol><symbol id="i-game" viewBox="0 0 24 24"><rect x="4" y="6" width="11" height="14" rx="1.5" transform="rotate(-8 9.5 13)"/><rect x="9" y="4" width="11" height="14" rx="1.5"/></symbol><symbol id="i-back10" viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2-5"/><path d="M7 3v4h4"/><text x="12" y="15.5" font-size="7" text-anchor="middle" fill="currentColor" stroke="none" font-family="system-ui">10</text></symbol></defs></svg>
+<a class="skip" href="#main">Skip to the page</a>
+<div class="app p-explain" data-sync="saved">
+<header class="bar">
+  <button class="menu-btn" type="button" aria-label="Menu: places and search" aria-expanded="false" aria-controls="menu"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg><span class="sync" aria-hidden="true"></span><span class="sr">All saved</span></button>
+  <nav class="crumbs" aria-label="Where you are"><ol><li><a href="explainer.html">Explainers</a></li><li><a href="explainer.html">Why the derivative of sin is cos</a></li><li aria-current="page">Voice</li></ol></nav>
+  <div class="acts"></div>
+</header>
+<div class="view" id="main" tabindex="-1">
+<main class="page">
+  <div class="head">
+    <ol class="steps" aria-label="Steps"><li class="done"><span class="n">✓</span>Scene</li><li class="on" aria-current="step"><span class="n">2</span>Voice</li><li><span class="n">3</span>Make</li></ol>
+    <h1 style="margin-top:20px">Give the scene a voice</h1>
+    <p class="lede">Tap a voice to hear it. You see where the text goes and the price before anything is made.</p>
+    <p class="small muted" style="margin-top:10px">Why the derivative of sin is cos · 14 sentences · 1,862 characters</p>
+  </div>
+  <div class="nowplaying" role="status" aria-live="polite">
+    <button class="btn icon primary" type="button" data-play aria-label="Pause"><svg class="i" aria-hidden="true"><use data-play-icon href="#i-pause"/></svg></button>
+    <span class="t"><b id="np-name">af_heart</b><span id="np-note">af_heart · Kokoro, sample under $0.0001</span></span>
+    <span class="wave" aria-hidden="true"><i style="--h:12px"></i><i style="--h:22px"></i><i style="--h:16px"></i><i style="--h:26px"></i><i style="--h:10px"></i><i style="--h:20px"></i><i style="--h:14px"></i></span>
+  </div>
+  <p class="small muted" style="margin:0 0 4px">“A point goes round a circle of radius one.”</p>
+  <ul class="choice" role="radiogroup" aria-label="Voice" data-go="go-make">
+  <li role="presentation"><span class="group">On this Mac · free · nothing is sent</span></li>
+  <li><button type="button" role="radio" aria-checked="false" data-label="Make narration with Karen" data-cost="" data-name="Karen" data-note="Karen · on this Mac"><span class="radio"></span><span class="t"><b>Karen</b><span>Australian English · Apple voice</span></span><span class="end">free</span></button></li>
+  <li><button type="button" role="radio" aria-checked="false" data-label="Make narration with Serena" data-cost="" data-name="Serena (Premium)" data-note="Serena · on this Mac"><span class="radio"></span><span class="t"><b>Serena (Premium)</b><span>British English · Apple voice</span></span><span class="end">free</span></button></li>
+  <li><button type="button" role="radio" aria-checked="false" data-label="Play with Daniel" data-cost="" data-name="Daniel" data-note="Daniel · on this Mac"><span class="radio"></span><span class="t"><b>Daniel</b><span>British English · Apple voice · made 12 Dec</span></span><span class="end">free</span></button></li>
+  <li role="presentation"><span class="group">Kokoro 82M, through OpenRouter · the text is sent</span></li>
+  <li><button type="button" role="radio" aria-checked="true" data-label="Make narration with af_heart" data-cost="$0.0015" data-name="af_heart" data-note="af_heart · Kokoro, sample under $0.0001"><span class="radio"></span><span class="t"><b>af_heart</b><span>American English · smooth · your pick</span></span><span class="end">$0.0015</span></button></li>
+  <li><button type="button" role="radio" aria-checked="false" data-label="Make narration with bf_emma" data-cost="$0.0015" data-name="bf_emma" data-note="bf_emma · Kokoro, sample under $0.0001"><span class="radio"></span><span class="t"><b>bf_emma</b><span>British English</span></span><span class="end">$0.0015</span></button></li>
+  <li><button type="button" role="radio" aria-checked="false" data-label="Make narration with bf_isabella" data-cost="$0.0015" data-name="bf_isabella" data-note="bf_isabella · Kokoro, sample under $0.0001"><span class="radio"></span><span class="t"><b>bf_isabella</b><span>British English</span></span><span class="end">$0.0015</span></button></li>
+</ul>
+  <details class="more" style="margin-bottom:18px"><summary>This Mac’s voices in other languages <span class="muted small">31, all free</span></summary><div class="body"><p class="muted small">Swedish: Alva, Klara, Oskar · German: Anna, Helena · French: Amélie, Thomas · and 24 more.</p></div></details>
+  <section class="sect" aria-labelledby="go-h">
+    <h2 class="sect-h" id="go-h">Where the text goes, with af_heart</h2>
+    <div class="flow">
+      <div class="node here"><b>This Mac</b>14 sentences, 1,862 characters</div><span class="wire" aria-hidden="true"></span>
+      <div class="node away"><b>openrouter.ai</b>passes them to Kokoro’s host</div><span class="wire" aria-hidden="true"></span>
+      <div class="node here"><b>Back to this Mac</b>14 clips, kept; replays are free</div>
+    </div>
+    <p class="small muted" style="margin-top:10px">Not sent: your notebook, your name, anything else. Key used: OPENROUTER_API_KEY.</p>
+  </section>
+  <div class="card sunk">
+    <dl class="dl" style="margin-bottom:14px"><dt>Price</dt><dd>$0.0015 · $0.80 per million characters, read from openrouter.ai today at 09:12</dd><dt>Today</dt><dd>$0.06 of your $2.00 cap</dd></dl>
+    <a class="btn primary lg wide" id="go-make" href="narration-making.html">Make narration with af_heart <span class="cost">$0.0015</span></a>
+    <span class="goes">You can stop at any time and pay only for the clips made.</span>
+  </div>
+</main>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<nav class="menu" id="menu" aria-label="Menu" hidden>
+  <div class="menu-head"><div class="t"><b>Give the scene a voice</b><span class="s">Saved on this Mac</span></div><a class="btn icon quiet" href="search.html" aria-label="Search everything"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg></a></div>
+
+  <h2>Go to</h2>
+  <ul class="places"><li class="p-notebook"><a href="notebook-zen.html"><svg class="i" aria-hidden="true"><use href="#i-notebook"/></svg><span>Notebook</span></a></li><li class="p-course"><a href="today.html"><svg class="i" aria-hidden="true"><use href="#i-course"/></svg><span>Course</span></a></li><li class="p-tutor"><a href="tutor.html"><svg class="i" aria-hidden="true"><use href="#i-tutor"/></svg><span>Tutor</span></a></li><li class="p-hand"><a href="hand-train.html"><svg class="i" aria-hidden="true"><use href="#i-hand"/></svg><span>My hand</span></a></li><li class="p-explain"><a href="explainer.html" aria-current="page"><svg class="i" aria-hidden="true"><use href="#i-explain"/></svg><span>Explainers</span></a></li><li class="p-settings"><a href="settings.html"><svg class="i" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a></li></ul>
+</nav>
+</div>
+</body>
+</html>

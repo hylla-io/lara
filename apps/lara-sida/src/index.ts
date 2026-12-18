@@ -1,5 +1,5 @@
 /**
- * lara-sida: the iPad page. The browser entries are `ink-page.ts` (the notebook, an endless canvas), `paj-page.ts`, `map-page.ts` and `hand-page.ts`;
+ * lara-sida: the iPad page. The browser entries are `ink-page.ts` (the notebook, an endless canvas), `paj-page.ts`, `map-page.ts`, `hand-page.ts` and `settings-page.ts` (each mounts the shell, shell.ts; see SHELL.md), and `theme-boot.ts`;
  * this entry holds the pure parts and the layout lara-server bundles and serves.
  */
 import { join } from "node:path";
@@ -101,20 +101,17 @@ export {
   accepted, adjustmentWords, type AdviceItem, type AdviceState, adviceState, type AdviceStatus, previewNames, previewPair, previewText, refusedOnApply, rejected, undone,
 } from "./advice.ts";
 export { dataUrlParts, PHOTO_MAX_SIDE, photoSize } from "./photo.ts";
-export {
-  API_PLAN, notReachedText, parsePlan, planBody, type PlanDay, planDayTitle, type PlanItem, planItemText, type PlanRequest, planRequest, type StudyPlan,
-} from "./plan-data.ts";
 export { serverError, serverMessage } from "./server-words.ts";
+export {
+  asConcept, asCourse, asGame, asGraph, asProblem, asTrack, courseHref, fitMap, knowWords, type MapModel, type MapNode, mapOfConcept, mapOfCourse, mapOfUnit, mapOfUnits,
+  masteryWords, parseRoute, parseView, type Route, routeHash, routePath, splitMath, todayLede,
+} from "./course-data.ts";
+export { askBody, asTutorReply, asTutorState, followUps, parseAbout } from "./tutor-data.ts";
 export {
   API_CHECK_STEPS, checkStepsBody, checkStepsFailure, markText, mathLines, type StepMark, stepMarkAttrs, stepMarks, type StepsCheck, stepsAnnouncement,
 } from "./steps-check.ts";
 export { crossings, layerOf, layoutMap, type LayoutSize, MAP_SIZE, mapSizeFor, type MapLayout, orderLayers, type PlacedEdge, type PlacedNode, type Prereq, studyOrderOf } from "./graph-layout.ts";
 export { createDragPan, DRAG_THRESHOLD, type DragInput, type DragPan } from "./map-pan.ts";
-export {
-  API_GRAPH, API_MASTERY, API_NEXT, blocksText, conceptHref, conceptPath, type ConceptPage, type ConceptProblem, type ConceptRef, difficultyLabel,
-  EMPTY_GRAPH_NOTE, type Grade, GRADES, type MapGraph, mapFailure, masteryBody, masteryMessage, type MasteryReply, needsText, newPageBody, parseConcept,
-  parseGraphReply, parseKartaBlock, parseMastery, parseNext, problemTitle, spanText,
-} from "./map-data.ts";
 export {
   API_HIDE,
   API_SHOW,
@@ -149,6 +146,6 @@ const appDir = join(import.meta.dir, "..");
 
 export const siteLayout: SiteLayout = {
   staticRoot: join(appDir, "site"),
-  entrypoints: [join(appDir, "src", "ink-page.ts"), join(appDir, "src", "paj-page.ts"), join(appDir, "src", "map-page.ts"), join(appDir, "src", "hand-page.ts")],
+  entrypoints: [join(appDir, "src", "ink-page.ts"), join(appDir, "src", "paj-page.ts"), join(appDir, "src", "course-page.ts"), join(appDir, "src", "tutor-page.ts"), join(appDir, "src", "hand-page.ts"), join(appDir, "src", "settings-page.ts"), join(appDir, "src", "theme-boot.ts")],
   watch: [join(appDir, "src"), join(appDir, "..", "..", "packages")],
 };

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AppletRuleError, createFakeHost, requestPathProblem } from "./fake-host.ts";
+import { AppletRuleError, createFakeHost, requestMethodProblem, requestPathProblem } from "./fake-host.ts";
 import { APPLET_SYNC_EVENT, type AppletSyncEvent, findAppletHost } from "./host.ts";
 
 test("a request outside /api/ is refused before the server sees it", async () => {
@@ -71,4 +71,25 @@ test("findAppletHost finds the host on a scope, or gives null", () => {
   expect(findAppletHost({ appletHost: host })).toBe(host);
   expect(findAppletHost({})).toBeNull();
   expect(findAppletHost(null)).toBeNull();
+});
+
+test("NUL, control characters, backslashes and dot parts are refused in any encoding", async () => {
+  const host = createFakeHost({ server: () => new Response("ok") });
+  const bad = ["/api/x%00", "/api/x\0y", "/api/x\ny", "/api/x%0Ay", "/api/x%0d", "/api/x\u{85}", "/api/..%5Cx", "/api/a%5cb", "/api/%2e%2e%2fsync", "/api/%252e%252e/sync", "/api/a%2F%2Fb", "/api/x?q=1\n"];
+  for (const p of bad) {
+    expect({ p, ok: requestPathProblem(p) === null }).toEqual({ p, ok: false });
+    await expect(host.request(p)).rejects.toThrow(AppletRuleError);
+  }
+  expect(host.passed).toEqual([]);
+  expect(requestPathProblem("/api/pages/caf%C3%A9?limit=2")).toBeNull();
+});
+
+test("only GET, POST, PUT and DELETE are allowed, and the refusal says so", async () => {
+  const host = createFakeHost({ server: () => new Response("ok") });
+  for (const m of ["HEAD", "PATCH", "OPTIONS", "TRACE", "CONNECT", "get"]) {
+    expect(requestMethodProblem(m)).toContain("only GET, POST, PUT or DELETE");
+    await expect(host.request("/api/x", { method: m as "GET" })).rejects.toThrow(/only GET, POST, PUT or DELETE/);
+  }
+  for (const m of ["GET", "POST", "PUT", "DELETE"] as const) await host.request("/api/x", { method: m });
+  expect(host.passed.map((r) => r.method)).toEqual(["GET", "POST", "PUT", "DELETE"]);
 });

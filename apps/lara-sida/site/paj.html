@@ -4,21 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>Lära: animation demo</title>
-<link rel="stylesheet" href="/style.css">
+<title>Explainers · Lära</title>
+<link rel="stylesheet" href="/lara.css">
+<script src="/assets/theme-boot.js"></script>
 <script type="module" src="/assets/paj-page.js"></script>
 </head>
-<body class="demo">
-<header class="top">
-  <a href="/">Ink page</a>
-</header>
-<main>
-  <h1>Animation demo</h1>
-  <p class="note">Press Play to hear the narration. The Sound button turns it off and on; captions always follow the picture.</p>
-  <label class="paj-theme">Theme
-    <select id="paj-theme"></select>
-  </label>
-  <div id="player"></div>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<div class="app p-explain" id="app">
+<div class="view" id="main" tabindex="-1">
+<main class="page" id="list-view">
+  <div class="head">
+    <h1 id="list-h" tabindex="-1">Explainers</h1>
+    <p class="lede">Short animated scenes with captions. Pick one to watch.</p>
+  </div>
+  <ul class="rows" id="explainer-list" aria-labelledby="list-h"></ul>
 </main>
+<main class="stage explainer" id="stage-view" hidden>
+  <h1 class="explainer-h" id="stage-h" tabindex="-1"></h1>
+  <div class="explainer-player" id="player"></div>
+</main>
+</div>
+</div>
 </body>
 </html>

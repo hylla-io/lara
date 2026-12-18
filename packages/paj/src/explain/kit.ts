@@ -443,24 +443,77 @@ export function slopeAt(f: (x: number) => number, x: number, span: number): numb
   return (f(x + h) - f(x - h)) / (2 * h);
 }
 
-/** Samples of y = f(x) cut where f leaves the y range: runs of points, gaps at asymptotes. */
+/**
+ * True when f jumps between a and b (an asymptote or a step): halving toward the larger change, the
+ * change does not shrink away as the interval does. A steep but continuous stretch shrinks and passes;
+ * a change below a hundredth of the box height is too small to see and passes at once.
+ */
+function jumpsBetween(f: (x: number) => number, a: number, b: number, height: number): boolean {
+  let lo = a;
+  let hi = b;
+  let flo = f(lo);
+  let fhi = f(hi);
+  if (Math.abs(fhi - flo) <= height / 100) return false;
+  const small = height * 1e-6;
+  for (let k = 0; k < 80; k += 1) {
+    if (!Number.isFinite(flo) || !Number.isFinite(fhi)) return true;
+    if (Math.abs(fhi - flo) <= small) return false;
+    const mid = (lo + hi) / 2;
+    if (mid <= lo || mid >= hi) break;
+    const fm = f(mid);
+    if (!Number.isFinite(fm)) return true;
+    if (Math.abs(fm - flo) >= Math.abs(fhi - fm)) {
+      hi = mid;
+      fhi = fm;
+    } else {
+      lo = mid;
+      flo = fm;
+    }
+  }
+  return Math.abs(fhi - flo) > small;
+}
+
+/**
+ * Samples of y = f(x) clipped to the box x by y: runs of points that never leave it. A run ends
+ * where the curve leaves the box (its last point on the edge) and where f jumps, so the vertical
+ * jump across an asymptote is never drawn.
+ */
 export function sampleRuns(f: (x: number) => number, x: readonly [number, number], y: readonly [number, number], n = 240): Vec2[][] {
   const runs: Vec2[][] = [];
   let run: Vec2[] = [];
-  const pad = (y[1] - y[0]) * 0.5;
+  const end = (): void => {
+    if (run.length > 1) runs.push(run);
+    run = [];
+  };
+  const same = (p: Vec2, q: Vec2): boolean => Math.abs(p[0] - q[0]) < 1e-12 && Math.abs(p[1] - q[1]) < 1e-12;
+  const height = y[1] - y[0];
+  let prev: Vec2 | null = null;
   for (let i = 0; i <= n; i += 1) {
     const xi = x[0] + ((x[1] - x[0]) * i) / n;
     const v = f(xi);
-    if (Number.isFinite(v) && v >= y[0] - pad && v <= y[1] + pad) run.push([xi, clamp(v, y[0] - pad, y[1] + pad)]);
-    else {
-      if (run.length > 1) runs.push(run);
-      run = [];
+    const here: Vec2 | null = Number.isFinite(v) ? [xi, v] : null;
+    if (prev === null || here === null || jumpsBetween(f, prev[0], xi, height)) {
+      end();
+      prev = here;
+      continue;
     }
+    const seg = clipSegment(prev, here, x, y);
+    if (seg === null) {
+      end();
+    } else {
+      const last = run[run.length - 1];
+      if (last === undefined || !same(last, seg[0])) {
+        end();
+        run.push(seg[0]);
+      }
+      run.push(seg[1]);
+      if (!same(seg[1], here)) end();
+    }
+    prev = here;
   }
-  if (run.length > 1) runs.push(run);
+  end();
   return runs;
 }
-
 /** The first fraction of runs by x, each run with its own key, so frames update in place. */
 export function drawRuns<P extends string>(c: Frame<P>, runs: readonly (readonly Vec2[])[], key: string, f: number, x: readonly [number, number], style: { readonly color: string; readonly width?: number; readonly opacity?: number }): void {
   const cut = x[0] + (x[1] - x[0]) * clamp(f);

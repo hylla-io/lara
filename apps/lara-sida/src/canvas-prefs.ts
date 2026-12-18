@@ -8,6 +8,9 @@ export const PAPERS = ["plain", "dots", "lines", "grid"] as const;
 export type Paper = (typeof PAPERS)[number];
 export const PAPER_NAMES: Readonly<Record<Paper, string>> = { plain: "Plain", dots: "Dots", lines: "Lines", grid: "Grid" };
 export const PAPER_KEY = "lara-canvas-paper";
+/** The ink colour and line width picked in the menu (canvas-look.ts INK_CHOICES, WIDTH_CHOICES), by id. */
+export const INK_KEY = "lara-canvas-ink";
+export const WIDTH_KEY = "lara-canvas-width";
 
 export function parsePaper(v: string | null): Paper {
   return (PAPERS as readonly (string | null)[]).includes(v) ? (v as Paper) : "plain";

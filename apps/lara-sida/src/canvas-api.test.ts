@@ -84,8 +84,8 @@ test("a 404 from GET /api/canvas means strokes only; conversion failures are pla
   expect(supportFor(404)).toBe("strokes-only");
   expect(supportFor(null)).toBe("unreachable");
   expect(supportFor(500)).toBe("unreachable");
-  expect(convertFailure(503, "no-reader")).toContain("Keep as image");
-  expect(convertFailure(null, undefined)).toContain("cannot be reached");
+  expect(convertFailure(503, "no-reader")).toContain("only Picture works");
+  expect(convertFailure(null, undefined)).toContain("not answering");
   expect(errorCode({ error: "no-reader", message: "m" })).toBe("no-reader");
   expect(errorCode("x")).toBeUndefined();
 });

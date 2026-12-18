@@ -72,6 +72,11 @@ import { makeEmbedder, meaningSearcher, nodeIndexFiles, type Searcher, wordSearc
 import type { Embedder } from "uttag";
 import { nodeLauncherEdges, runUp, startMath } from "./launcher.ts";
 import { type Scheduler, simpleScheduler } from "karta";
+import { createCourse, createCourseApi, courseReader, nodeCourseFiles } from "./course.ts";
+import { createTutorRoute, larareTutorMaker, TUTOR_MAX_CALLS_PER_DAY, tutorSessionFile } from "./tutor-route.ts";
+import { tutorModel } from "lara-larare";
+import { ENV_KEYS, type Model } from "uttag";
+import { TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
 import { handleSync, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps } from "./sync.ts";
 
 export {
@@ -353,6 +358,11 @@ export interface StartOptions {
   readonly embedder?: Embedder;
   /** How long one canvas conversion may take (--convert-timeout); DEFAULT_CONVERT_TIMEOUT_MS when left out. */
   readonly convertTimeoutMs?: number;
+  /**
+   * The tutor's model; given in tests. Left out, the tutor is on only when LARA_TUTOR is set
+   * (lara-larare's tutorModel, capped at TUTOR_MAX_CALLS_PER_DAY calls a day). null: off.
+   */
+  readonly tutorModel?: Model | null;
 }
 
 export interface RunningServer {
@@ -553,6 +563,41 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     spentToday: async () => spent(await ledger.entries()),
     log,
   });
+  const scheduler = options.scheduler ?? simpleScheduler();
+  const course = createCourse({
+    built: courseReader(nodeCourseFiles(join(options.dataDir, "course"))),
+    progressFile: privateTextFile(join(options.dataDir, "course-progress.json")),
+    scheduler,
+    now,
+    math,
+  });
+  let tutorOff: string = TUTOR_OFF;
+  let tutorAt: Model | null = options.tutorModel ?? null;
+  if (options.tutorModel === undefined && (env("LARA_TUTOR") ?? "").trim() !== "") {
+    try {
+      const vars: Record<string, string | undefined> = { LARA_TUTOR: env("LARA_TUTOR"), LARA_TUTOR_PROVIDERS: env("LARA_TUTOR_PROVIDERS") };
+      for (const k of ENV_KEYS) vars[k] = env(k);
+      tutorAt = tutorModel(vars, {
+        ledger: todayLedger({ ledger: jsonlLedger({ path: join(options.dataDir, "ledger-tutor.jsonl") }), now }),
+        now,
+        maxCalls: TUTOR_MAX_CALLS_PER_DAY,
+        onLedgerError: () => log("lara-server: the tutor ledger could not be written"),
+      });
+    } catch (e) {
+      // The learner is told it cannot start; the why, which names settings, is for the log.
+      tutorOff = TUTOR_BROKEN;
+      log("lara-server: the tutor is off: " + (e as Error).message);
+    }
+  }
+  log("lara-server: tutor " + (tutorAt !== null ? "on" : "off"));
+  const tutor = createTutorRoute({
+    make: tutorAt === null ? null : larareTutorMaker({ model: tutorAt, dataDir: options.dataDir, now }),
+    offReason: tutorOff,
+    graph: async () => (await course.built()).graph,
+    strengths: () => course.strengths(),
+    sessionFile: tutorSessionFile(options.dataDir),
+    log,
+  });
   const floor = await openReplayFloor({ files: privateTextFile(join(options.dataDir, "replay.json")) });
   const listeners: ReturnType<typeof Bun.serve>[] = [];
   const watchers: FSWatcher[] = [];
@@ -566,11 +611,13 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         createStudy({
           graphFile: privateTextFile(join(options.dataDir, "graph.json")),
           masteryFile: privateTextFile(join(options.dataDir, "mastery.json")),
-          scheduler: options.scheduler ?? simpleScheduler(),
+          scheduler,
           now,
         }),
         { math },
       ),
+      course: createCourseApi(course),
+      tutor,
       hand: createHandApi({
         store: createHandStore({
           handFile: privateTextFile(join(options.dataDir, "hand.json")),

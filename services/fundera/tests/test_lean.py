@@ -1,0 +1,206 @@
+import json
+from pathlib import Path
+
+import pytest
+from conftest import FakeRunner
+
+from fundera.errors import InputError
+from fundera.lean import (
+    SANDBOX_EXEC,
+    SANDBOX_PROFILE,
+    LeanConfig,
+    LeanService,
+    LeanUnavailable,
+    RunResult,
+    code_words,
+    parse_messages,
+)
+
+SOURCE = "theorem t : 1 + 1 = 2 := by rfl\n"
+
+
+def json_line(severity: str, line: int, column: int, text: str) -> str:
+    return json.dumps({"severity": severity, "pos": {"line": line, "column": column}, "data": text})
+
+
+def service(runner: FakeRunner, work_root: Path, project: Path | None = None, **config: object) -> LeanService:
+    defaults: dict[str, object] = {"unsandboxed": True, "memory_mb": None}
+    defaults.update(config)
+    return LeanService(
+        runner=runner, config=LeanConfig(project_dir=project, work_root=work_root, timeout_seconds=7, **defaults)  # type: ignore[arg-type]
+    )
+
+
+def sandboxed(**programs: str) -> FakeRunner:
+    return FakeRunner(programs={"lean": "/bin/lean", SANDBOX_EXEC: SANDBOX_EXEC, **programs}, prefix="/tc")
+
+
+def lean_runs(runner: FakeRunner) -> list[dict]:
+    return [run for run in runner.runs if "source" in run]
+
+
+def test_absent_lean_raises_with_install_help(work_root: Path) -> None:
+    with pytest.raises(LeanUnavailable, match="elan"):
+        service(FakeRunner(), work_root).check(SOURCE)
+
+
+def test_source_goes_to_a_file_never_the_command_line(work_root: Path) -> None:
+    runner = FakeRunner(programs={"lean": "/bin/lean"})
+    result = service(runner, work_root).check(SOURCE)
+    run = lean_runs(runner)[0]
+    assert run["source"] == SOURCE
+    assert all(SOURCE.strip() not in arg for arg in run["argv"])
+    assert run["argv"][:2] == ["/bin/lean", "--json"]
+    assert run["timeout"] == 7
+    assert result["checked"] is True
+    assert list(work_root.iterdir()) == []  # the temporary folder is removed
+
+
+def test_project_runs_through_lake_env(work_root: Path, tmp_path: Path) -> None:
+    runner = FakeRunner(programs={"lean": "/bin/lean", "lake": "/bin/lake"})
+    service(runner, work_root, project=tmp_path).check(SOURCE)
+    run = lean_runs(runner)[0]
+    assert run["argv"][:4] == ["/bin/lake", "env", "/bin/lean", "--json"]
+    assert run["cwd"] == tmp_path
+
+
+def test_project_without_lake_is_unavailable(work_root: Path, tmp_path: Path) -> None:
+    with pytest.raises(LeanUnavailable, match="lake"):
+        service(FakeRunner(programs={"lean": "/bin/lean"}), work_root, project=tmp_path).check(SOURCE)
+
+
+def test_check_runs_under_the_deny_default_profile(work_root: Path) -> None:
+    runner = sandboxed()
+    result = service(runner, work_root, unsandboxed=False).check(SOURCE)
+    argv = lean_runs(runner)[0]["argv"]
+    assert argv[:3] == [SANDBOX_EXEC, "-f", str(SANDBOX_PROFILE)]
+    assert argv[3:5] == ["-D", "TOOLCHAIN=/tc"]
+    assert argv[5] == "-D" and argv[6].startswith("WORK=")
+    work = Path(argv[6].removeprefix("WORK="))
+    # The toolchain's own lean runs, not the elan proxy on PATH; the file is inside WORK.
+    assert argv[7:9] == ["/tc/bin/lean", "--json"]
+    assert Path(argv[-1]).parent == work
+    assert lean_runs(runner)[0]["env"]["TMPDIR"] == str(work)
+    assert (result["sandboxed"], result["network_denied"]) == (True, True)
+
+
+def test_project_runs_lake_inside_the_sandbox(work_root: Path, tmp_path: Path) -> None:
+    runner = sandboxed(lake="/bin/lake")
+    service(runner, work_root, project=tmp_path, unsandboxed=False).check(SOURCE)
+    argv = lean_runs(runner)[0]["argv"]
+    assert argv[7:9] == ["-D", f"PROJECT={tmp_path.resolve()}"]
+    assert argv[9:13] == ["/tc/bin/lake", "env", "/tc/bin/lean", "--json"]
+    # The toolchain is the project's: --print-prefix ran in the project folder.
+    prefix_run = next(run for run in runner.runs if run["argv"][-1] == "--print-prefix")
+    assert prefix_run["cwd"] == tmp_path
+
+
+def test_no_sandbox_is_501_unless_unsandboxed(work_root: Path) -> None:
+    runner = FakeRunner(programs={"lean": "/bin/lean"})
+    with pytest.raises(LeanUnavailable, match="--lean-unsandboxed"):
+        service(runner, work_root, unsandboxed=False).check(SOURCE)
+    assert lean_runs(runner) == []
+    result = service(runner, work_root, unsandboxed=True).check(SOURCE)
+    assert result["sandboxed"] is False
+
+
+def test_sandbox_without_toolchain_folder_is_501(work_root: Path) -> None:
+    runner = FakeRunner(programs={"lean": "/bin/lean", SANDBOX_EXEC: SANDBOX_EXEC}, prefix=None)
+    with pytest.raises(LeanUnavailable, match="toolchain"):
+        service(runner, work_root, unsandboxed=False).check(SOURCE)
+    assert lean_runs(runner) == []
+
+
+def test_profile_starts_from_deny_default() -> None:
+    rules = [line.strip() for line in SANDBOX_PROFILE.read_text().splitlines() if line.strip() and not line.strip().startswith(";")]
+    assert rules[:2] == ["(version 1)", "(deny default)"]
+    text = "\n".join(rules)
+    assert "(allow default)" not in text
+    assert "network" not in text
+    assert "process-exec" in text and "/bin/lean" in text
+
+
+CODE_SOURCES = [
+    '#eval IO.FS.writeFile "/tmp/x" "y"',
+    "#eval! 1",
+    "run_cmd pure ()",
+    "run_elab pure ()",
+    "run_meta pure ()",
+    "initialize foo : IO.Ref Nat ← IO.mkRef 0",
+    "builtin_initialize pure ()",
+    'def f : IO Unit := do let _ ← IO.Process.output { cmd := "ls" }',
+    'def g : IO String := IO.FS.readFile "/etc/passwd"',
+    "unsafe def h : Nat := 1",
+    '@[extern "system"] opaque sys : Unit',
+    "@[implemented_by h] def k : Nat := 0",
+    "#exit",
+]
+
+
+@pytest.mark.parametrize("source", CODE_SOURCES)
+def test_code_words_are_refused_by_default(work_root: Path, source: str) -> None:
+    runner = sandboxed()
+    with pytest.raises(InputError, match="allow_eval"):
+        service(runner, work_root, unsandboxed=False, allow_eval=True).check(source)
+    with pytest.raises(InputError, match="lean-allow-eval"):
+        service(runner, work_root, unsandboxed=False, allow_eval=False).check(source, allow_eval=True)
+    assert lean_runs(runner) == []
+
+
+def test_code_words_pass_with_both_switches(work_root: Path) -> None:
+    runner = sandboxed()
+    service(runner, work_root, unsandboxed=False, allow_eval=True).check("#eval 1 + 1", allow_eval=True)
+    assert len(lean_runs(runner)) == 1
+
+
+def test_plain_proofs_pass_the_filter() -> None:
+    assert code_words("theorem t (n : Nat) : n + 0 = n := by simp\nexample : True := trivial") == []
+    assert code_words("#eval 1 #eval 2 run_cmd x") == ["#eval", "run_cmd"]
+
+
+def test_memory_limit_goes_to_lean(work_root: Path) -> None:
+    runner = sandboxed()
+    service(runner, work_root, unsandboxed=False, memory_mb=1024).check(SOURCE)
+    assert "--memory=1024" in lean_runs(runner)[0]["argv"]
+
+
+def test_secret_env_is_not_passed(work_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FUNDERA_SECRET", "hidden")
+    runner = FakeRunner(programs={"lean": "/bin/lean"})
+    service(runner, work_root).check(SOURCE)
+    assert "FUNDERA_SECRET" not in lean_runs(runner)[0]["env"]
+
+
+def test_errors_and_sorry_are_reported(work_root: Path) -> None:
+    out = "\n".join([json_line("error", 3, 4, "type mismatch"), json_line("warning", 5, 0, "declaration uses 'sorry'")])
+    runner = FakeRunner(programs={"lean": "/bin/lean"}, lean_result=RunResult(1, out, "", False))
+    result = service(runner, work_root).check(SOURCE)
+    assert result["checked"] is False
+    assert result["uses_sorry"] is True
+    assert result["messages"][0] == {"severity": "error", "line": 3, "column": 4, "message": "type mismatch"}
+
+
+def test_timeout_is_not_checked(work_root: Path) -> None:
+    runner = FakeRunner(programs={"lean": "/bin/lean"}, lean_result=RunResult(None, "", "", True))
+    result = service(runner, work_root).check(SOURCE)
+    assert (result["checked"], result["timed_out"]) == (False, True)
+
+
+def test_bad_source_is_input_error(work_root: Path) -> None:
+    runner = FakeRunner(programs={"lean": "/bin/lean"})
+    for bad in ("", "  ", None, "x" * 300_000):
+        with pytest.raises(InputError):
+            service(runner, work_root).check(bad)
+
+
+def test_text_messages_fallback() -> None:
+    out = "/tmp/a/Check.lean:2:6: error: unknown identifier 'foo'\n  more detail\n"
+    messages = parse_messages(out, "/tmp/a/Check.lean")
+    assert messages == [{"severity": "error", "line": 2, "column": 6, "message": "unknown identifier 'foo'\n  more detail"}]
+
+
+def test_tools_reports_versions() -> None:
+    runner = FakeRunner(programs={"lean": "/bin/lean"}, versions={"/bin/lean": "Lean (version 4.20.0)"})
+    info = LeanService(runner=runner, config=LeanConfig()).tools()
+    assert info["lean"] == {"found": True, "version": "Lean (version 4.20.0)"}
+    assert info["lake"] == {"found": False, "version": None}

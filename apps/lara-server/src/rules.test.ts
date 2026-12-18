@@ -3,7 +3,9 @@ import {
   cacheControl,
   contentType,
   DEFAULT_MAX_BYTES,
+  DEFAULT_ESTIMATE_USD_PER_CALL,
   DEFAULT_MAX_PAGES,
+  DEFAULT_MAX_USD_PER_DAY,
   DEFAULT_PORT,
   hostAllowed,
   type NetIface,
@@ -27,6 +29,10 @@ test("flags, case by case", () => {
     tlsKey: null,
     maxPages: DEFAULT_MAX_PAGES,
     maxBytes: DEFAULT_MAX_BYTES,
+    readModel: null,
+    providers: [],
+    maxUsdPerDay: DEFAULT_MAX_USD_PER_DAY,
+    estimateUsdPerCall: DEFAULT_ESTIMATE_USD_PER_CALL,
   };
   const cases: Array<[string[], unknown]> = [
     [[], base],
@@ -45,6 +51,13 @@ test("flags, case by case", () => {
     [["--max-pages", "50", "--max-bytes", "500m"], { ...base, maxPages: 50, maxBytes: 500 * 1024 * 1024 }],
     [["--max-pages", "0"], "error"],
     [["--max-bytes", "lots"], "error"],
+    [["--read-model", "google/gemini-2.5-flash", "--provider", "Google-Vertex", "--provider", "google-vertex", "--provider", "openai"], { ...base, readModel: "google/gemini-2.5-flash", providers: ["google-vertex", "openai"] }],
+    [["--max-usd-per-day", "0.25", "--estimate-usd-per-call", "0.01"], { ...base, maxUsdPerDay: 0.25, estimateUsdPerCall: 0.01 }],
+    [["--read-model"], "error"],
+    [["--read-model", "bad model"], "error"],
+    [["--provider", "a b"], "error"],
+    [["--max-usd-per-day", "-1"], "error"],
+    [["--max-usd-per-day", "lots"], "error"],
   ];
   for (const [args, want] of cases) {
     let got: unknown;

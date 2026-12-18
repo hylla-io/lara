@@ -1,0 +1,202 @@
+/** Scoring readings against the truth: per item and contestant, then folded per condition. Pure. */
+import { type Block, editDistance, normaliseLatex, normaliseText, type Score, score, summarise, type Truth } from "blicka";
+import type { Condition, ResultLine } from "./results.ts";
+import type { TestItem, TruthFile } from "./testset.ts";
+
+export interface Line {
+  readonly kind: "text" | "math";
+  /** Text as written, or LaTeX. */
+  readonly content: string;
+}
+
+export interface Misreading {
+  readonly itemId: string;
+  readonly truth: string;
+  /** The closest line read, or "" when nothing was read there. */
+  readonly reading: string;
+  readonly distance: number;
+}
+
+export interface ItemScore {
+  readonly key: string;
+  readonly condition: Condition;
+  readonly contestant: string;
+  readonly itemId: string;
+  readonly outcome: ResultLine["outcome"];
+  readonly truthLines: number;
+  readonly linesRight: number;
+  readonly mathLines: number;
+  /** Math lines of the truth matched by an equivalent LaTeX line, after normalisation. */
+  readonly mathRight: number;
+  /** blicka's score of the page: distance, CER and the doubt marks. */
+  readonly page: Score;
+  readonly costUsd: number;
+  readonly ms: number;
+  readonly misreadings: readonly Misreading[];
+}
+
+export function truthLines(truth: Pick<TruthFile, "lines">): Line[] {
+  return truth.lines.map((l) => (l.kind === "math" ? { kind: "math", content: l.latex ?? "" } : { kind: "text", content: l.text ?? "" }));
+}
+
+/** Text and math blocks as lines; figures and crossed-out work are not in the truth, so they are left out. */
+export function readingLines(blocks: readonly Block[]): Line[] {
+  return blocks.flatMap((b): Line[] => {
+    if (b.kind === "math") return [{ kind: "math", content: b.latex ?? b.text ?? "" }];
+    if (b.kind === "text") return (b.text ?? "").split("\n").filter((t) => t.trim() !== "").map((t) => ({ kind: "text", content: t }));
+    return [];
+  });
+}
+
+const bare = (s: string): string => normaliseText(s).replace(/^\$+|\$+$/g, "").replace(/\s+/g, "");
+
+export function normaliseLine(line: Line): string {
+  return line.kind === "math" ? normaliseLatex(line.content) : normaliseText(line.content);
+}
+
+/** Same kind: equal normal forms. Different kinds: equal once spaces and outer dollar signs go. */
+export function sameLine(a: Line, b: Line): boolean {
+  if (a.kind === b.kind) return normaliseLine(a) === normaliseLine(b);
+  return bare(a.content) === bare(b.content) || normaliseLatex(bare(a.content)) === normaliseLatex(bare(b.content));
+}
+
+/** Pairs of equal lines, in order: a longest common subsequence. Returns [truth index, read index]. */
+export function alignLines(truth: readonly Line[], read: readonly Line[]): Array<readonly [number, number]> {
+  const n = truth.length;
+  const m = read.length;
+  const table: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      table[i]![j] = sameLine(truth[i]!, read[j]!) ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!);
+    }
+  }
+  const pairs: Array<readonly [number, number]> = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (sameLine(truth[i]!, read[j]!)) {
+      pairs.push([i, j]);
+      i++;
+      j++;
+    } else if (table[i + 1]![j]! >= table[i]![j + 1]!) i++;
+    else j++;
+  }
+  return pairs;
+}
+
+/**
+ * The truth as blicka's score wants it. A truth line matched by an equal reading line takes the
+ * reading's own spelling, so that doubt marks, which blicka places on the raw text, are not
+ * judged against differences of typing (x^{2} against x^2) that the normal forms ignore.
+ */
+function toTruth(lines: readonly Line[], read: readonly Line[], pairs: ReadonlyArray<readonly [number, number]>): Truth {
+  const spelt = new Map(pairs.filter(([t, r]) => lines[t]!.kind === read[r]!.kind).map(([t, r]) => [t, read[r]!.content]));
+  return { blocks: lines.map((l, i) => (l.kind === "math" ? { latex: spelt.get(i) ?? l.content } : { text: spelt.get(i) ?? l.content })) };
+}
+
+export function scoreResult(options: { item: TestItem; result: ResultLine }): ItemScore {
+  const { item, result } = options;
+  const truth = truthLines(item.truth);
+  const blocks = result.outcome === "ok" ? (result.blocks ?? []).filter((b) => b.kind === "text" || b.kind === "math") : [];
+  const read = readingLines(blocks);
+  const pairs = alignLines(truth, read);
+  const matchedT = new Set(pairs.map(([t]) => t));
+  const matchedR = new Set(pairs.map(([, r]) => r));
+  // Unmatched lines pair up closest first, each reading line once; a truth line left over was not read.
+  const openT = truth.map((_, i) => i).filter((i) => !matchedT.has(i));
+  const openR = read.map((_, i) => i).filter((i) => !matchedR.has(i));
+  const candidates = openT
+    .flatMap((t) => openR.map((r) => ({ t, r, d: editDistance(normaliseLine(read[r]!), normaliseLine(truth[t]!)) })))
+    .filter((c) => c.d <= normaliseLine(truth[c.t]!).length)
+    .sort((a, b) => a.d - b.d || a.t - b.t || a.r - b.r);
+  const paired = new Map<number, { r: number; d: number }>();
+  const usedR = new Set<number>();
+  for (const c of candidates) {
+    if (paired.has(c.t) || usedR.has(c.r)) continue;
+    paired.set(c.t, { r: c.r, d: c.d });
+    usedR.add(c.r);
+  }
+  const misreadings: Misreading[] = openT.map((t) => {
+    const p = paired.get(t);
+    const content = truth[t]!.content;
+    return p ? { itemId: item.id, truth: content, reading: read[p.r]!.content, distance: p.d } : { itemId: item.id, truth: content, reading: "", distance: normaliseLine(truth[t]!).length };
+  });
+  return {
+    key: result.key,
+    condition: result.condition,
+    contestant: result.contestant,
+    itemId: item.id,
+    outcome: result.outcome,
+    truthLines: truth.length,
+    linesRight: pairs.length,
+    mathLines: truth.filter((l) => l.kind === "math").length,
+    mathRight: pairs.filter(([t, r]) => truth[t]!.kind === "math" && read[r]!.kind === "math").length,
+    page: score({ reading: { blocks }, truth: toTruth(truth, read, pairs) }),
+    costUsd: result.costUsd,
+    ms: result.ms,
+    misreadings,
+  };
+}
+
+/** Scores every result whose item is in the set; results for other items are left out. */
+export function scoreRun(options: { items: readonly TestItem[]; results: readonly ResultLine[] }): ItemScore[] {
+  const byId = new Map(options.items.map((i) => [i.id, i]));
+  return options.results.flatMap((result) => {
+    const item = byId.get(result.itemId);
+    return item ? [scoreResult({ item, result })] : [];
+  });
+}
+
+export interface ContestantSummary {
+  readonly condition: Condition;
+  readonly contestant: string;
+  readonly pages: number;
+  readonly failed: number;
+  /** Lines right over all truth lines. */
+  readonly linesRight: number;
+  /** Total distance over total truth length. */
+  readonly cer: number;
+  /** Math lines right over all math lines; undefined when the truth has none. */
+  readonly mathRight: number | undefined;
+  /** Of the wrongly read characters, the share under a doubt mark (mean over pages). */
+  readonly doubtsCaught: number | undefined;
+  /** Of the doubt marks, the share that sat on an error. */
+  readonly doubtsRight: number | undefined;
+  readonly costPerPageUsd: number;
+  readonly secondsPerPage: number;
+}
+
+export function summariseScores(scores: readonly ItemScore[]): ContestantSummary[] {
+  const groups = new Map<string, ItemScore[]>();
+  for (const s of scores) {
+    const k = `${s.condition}|${s.contestant}`;
+    groups.set(k, [...(groups.get(k) ?? []), s]);
+  }
+  return [...groups.values()].map((group) => {
+    const first = group[0]!;
+    const set = summarise(group.map((s) => s.page));
+    const sum = (f: (s: ItemScore) => number): number => group.reduce((n, s) => n + f(s), 0);
+    const mathLines = sum((s) => s.mathLines);
+    return {
+      condition: first.condition,
+      contestant: first.contestant,
+      pages: group.length,
+      failed: group.filter((s) => s.outcome !== "ok").length,
+      linesRight: sum((s) => s.linesRight) / Math.max(1, sum((s) => s.truthLines)),
+      cer: set.cer,
+      mathRight: mathLines === 0 ? undefined : sum((s) => s.mathRight) / mathLines,
+      doubtsCaught: set.errorRecall,
+      doubtsRight: set.markPrecision,
+      costPerPageUsd: sum((s) => s.costUsd) / group.length,
+      secondsPerPage: sum((s) => s.ms) / group.length / 1000,
+    };
+  });
+}
+
+/** The worst misreadings of one contestant in one condition, by edit distance. */
+export function worstMisreadings(scores: readonly ItemScore[], count = 3): Misreading[] {
+  return scores
+    .flatMap((s) => s.misreadings)
+    .sort((a, b) => b.distance - a.distance || (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0))
+    .slice(0, count);
+}

@@ -8,14 +8,19 @@ export { type StrokesInput, strokesToSvg } from "./strokes.ts";
 export {
   type Confusable,
   type Correction,
+  type CorrectionKind,
+  type CorrectionReason,
   corrections,
   emptyStyle,
+  LEARNING,
+  type LearningRules,
   learnFrom,
   STYLE_SECTION_LIMIT,
   STYLE_VERSION,
   styleSection,
   type StyleSheet,
 } from "./style.ts";
+export { MARKED_DOUBT_FLOOR, settleDoubt } from "./doubt.ts";
 export { agree, alignBlocks, likeness } from "./agree.ts";
 export { normaliseLatex, normaliseText } from "./normalise.ts";
 export { editDistance } from "./diff.ts";

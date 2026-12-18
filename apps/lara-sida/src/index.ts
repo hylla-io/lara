@@ -39,6 +39,47 @@ export { REASON_MAX, refusalReason, refusedExport, refusedNotice } from "./refus
 export { describePencil, parsePencilDetail, PENCIL_EVENT, type PencilDetail, type PencilHover } from "./pencil.ts";
 export { distanceToStroke, type Point, strokesHit } from "./erase.ts";
 export { createRateMeter, type RateMeter } from "./meter.ts";
+export { type Rect, lassoSelect, type LassoOptions, pointInPolygon, rectContains, strokesBox } from "./lasso.ts";
+export { createPanRecogniser, type PanInput, type PanRecogniser } from "./pan.ts";
+export { type MoveStep, moveStrokes } from "./history.ts";
+export {
+  API_CONFIG,
+  API_PAGES,
+  API_READ,
+  API_READINGS,
+  configForStatus,
+  correctBody,
+  correctPath,
+  type CorrectReason,
+  type NotebookConfig,
+  pageLabel,
+  type PageInfo,
+  parseBlock,
+  parseConfig,
+  parsePage,
+  parsePageList,
+  parsePageReply,
+  parseReading,
+  parseReadings,
+  parseRecord,
+  readBody,
+  readFailure,
+  type ReaderState,
+  type ReadingRecord,
+  type ReadRequest,
+  recordFromReply,
+  renameBody,
+  renamePath,
+  shownBlocks,
+  TITLE_MAX,
+  unreadIds,
+} from "./api.ts";
+export { type Field, resolveDoubt, type Segment, shownDoubts, splitDoubts } from "./doubts.ts";
+export { inkTops, type Placed, stackTops } from "./placement.ts";
+export { pngBase64, RASTER_MAX_SIDE, RASTER_PAD, RASTER_SCALE, type RasterPlan, rasterPlan } from "./raster.ts";
+export { paperHeight, parseRuling, type Ruling, RULING_KEY, RULINGS } from "./ruling.ts";
+export { createMeasuredGlyphs, fontCss, fontsById, MATH_FONT_FAMILY, markedIds, type Measurer, mathSvgItems, type SvgItem, type SvgPicture, type SvgText, type TextMeasure } from "./math-svg.ts";
+export { handSeed, handText, inHand } from "./hand.ts";
 export {
   API_HIDE,
   API_SHOW,

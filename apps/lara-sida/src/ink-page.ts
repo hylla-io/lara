@@ -1,12 +1,21 @@
 /**
- * Browser entry of the ink page. Wires the pure parts (history, outbox, gestures, tools) to
- * the DOM: Pencil capture through linje/pen, an SVG of outlined strokes, the tool bar, the
- * server sync and the "what the page receives" panel.
+ * Browser entry of the notebook page. Wires the pure parts (history, outbox, gestures, tools,
+ * lasso, pan) to the DOM: Pencil capture through linje/pen on a tall sheet of paper, an SVG of
+ * outlined strokes, the tool bar, selection, reading, the server sync and the "what the page
+ * receives" panel. Pages and the reading panel live in their own modules.
  */
 import { type Stroke, strokePath } from "linje";
 import { attachPen, type PenAttachment } from "linje/pen";
+import { API_CONFIG, configForStatus, type NotebookConfig, parseConfig, unreadIds } from "./api.ts";
+import { announce, getJson, must, ok, reducedMotion } from "./dom.ts";
 import { createTapRecogniser, type TapInput } from "./gestures.ts";
-import { addStroke, applyOp, clearAll, emptyInk, eraseStrokes, type InkState, type InkStep, redo, undo, visibleStrokes } from "./history.ts";
+import { addStroke, applyOp, clearAll, emptyInk, eraseStrokes, type InkState, type InkStep, moveStrokes, redo, undo, visibleStrokes } from "./history.ts";
+import { lassoSelect, rectContains, strokesBox } from "./lasso.ts";
+import { createPanRecogniser } from "./pan.ts";
+import { initPages } from "./pages-view.ts";
+import { readStrokes } from "./read-action.ts";
+import { initReading } from "./reading-view.ts";
+import { paperHeight, parseRuling, RULING_KEY, RULINGS } from "./ruling.ts";
 import { createRateMeter } from "./meter.ts";
 import { dismissRefused, emptyOutbox, enqueue, isUnreachable, type OutboxState, type SendResult, settle, take } from "./outbox.ts";
 import { refusalReason, refusedExport, refusedNotice } from "./refused.ts";
@@ -19,19 +28,13 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const ERASER_RADIUS = 10;
 const LOG_LIMIT = 50;
 
-function must<T extends Element>(selector: string): T {
-  const el = document.querySelector<T>(selector);
-  if (!el) throw new Error("lara-sida: the page has no " + selector);
-  return el;
-}
-
-const reducedMotion = (): boolean => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-
 const query = new URLSearchParams(location.search).get("page") ?? "p1";
 const page = isPageId(query) ? query : "p1";
 const queueKey = "lara-unsent:" + page;
 
+const paper = must<HTMLElement>("#paper");
 const surface = must<HTMLElement>("#surface");
+const selectionLayer = must<SVGGElement>("#selection");
 const strokesLayer = must<SVGGElement>("#strokes");
 const liveLayer = must<SVGGElement>("#live");
 const status = must<HTMLElement>("#status");
@@ -55,6 +58,11 @@ let outbox: OutboxState<WireOp> = emptyOutbox(parseSavedOutbox(readQueue()));
 let fingerDraws = false;
 let loaded = false;
 let serverDown = false;
+/** Ids of the selected strokes, all visible. */
+let selected: ReadonlySet<string> = new Set();
+
+const reading = initReading({ page });
+initPages({ page });
 
 /** A random stroke id. crypto.randomUUID needs a secure context, which plain http over Tailscale is not. */
 function randomId(): string {
@@ -101,7 +109,68 @@ function render(): void {
   undoButton.disabled = ink.undo.length === 0;
   redoButton.disabled = ink.redo.length === 0;
   clearButton.disabled = visible.length === 0;
+  const box = strokesBox(visible);
+  surface.style.height = paperHeight({ inkBottom: box ? box.y + box.h : 0, viewport: paper.clientHeight || 800 }) + "px";
+  setSelection([...selected].filter((id) => keep.has(id)));
+  reading.place();
 }
+
+// ---- selection -------------------------------------------------------------------------------
+
+const selectBar = must<HTMLElement>("#select-bar");
+const selectCount = must<HTMLElement>("#select-count");
+const selectRead = must<HTMLButtonElement>("#select-read");
+const selectDelete = must<HTMLButtonElement>("#select-delete");
+const selectDone = must<HTMLButtonElement>("#select-done");
+const MOVE_STEP = 8;
+
+const selectedStrokes = (): Stroke[] => visibleStrokes(ink).filter((s) => selected.has(s.meta.id));
+
+function selectionBox(): ReturnType<typeof strokesBox> {
+  return strokesBox(selectedStrokes(), 6);
+}
+
+function setSelection(ids: readonly string[]): void {
+  const had = selected.size;
+  selected = new Set(ids);
+  for (const [id, path] of drawn) path.classList.toggle("selected", selected.has(id));
+  selectionLayer.replaceChildren();
+  const box = selectionBox();
+  if (box) {
+    const rect = document.createElementNS(SVG_NS, "rect");
+    rect.setAttribute("x", box.x.toFixed(1));
+    rect.setAttribute("y", box.y.toFixed(1));
+    rect.setAttribute("width", box.w.toFixed(1));
+    rect.setAttribute("height", box.h.toFixed(1));
+    rect.setAttribute("class", "select-box");
+    selectionLayer.appendChild(rect);
+  }
+  selectBar.hidden = selected.size === 0;
+  const n = selected.size;
+  selectCount.textContent = n + (n === 1 ? " stroke selected" : " strokes selected");
+  if (n !== had && n > 0) announce(selectCount.textContent);
+}
+
+function moveSelection(dx: number, dy: number): void {
+  const moved = moveStrokes(ink, { ids: [...selected], dx, dy, makeId: randomId });
+  if (moved.ops.length === 0) return;
+  step(moved);
+  setSelection(moved.ids);
+}
+
+function deleteSelection(): void {
+  const ids = [...selected];
+  setSelection([]);
+  step(eraseStrokes(ink, ids));
+  announce(ids.length + (ids.length === 1 ? " stroke deleted. Undo brings it back." : " strokes deleted. Undo brings them back."));
+}
+
+selectDelete.addEventListener("click", deleteSelection);
+selectDone.addEventListener("click", () => {
+  setSelection([]);
+  (toolButtons.find((b) => b.getAttribute("aria-pressed") === "true") ?? undoButton).focus();
+});
+selectRead.addEventListener("click", () => void readNow(selectedStrokes()));
 
 function step(next: InkStep): void {
   if (next.ops.length === 0) return;
@@ -116,6 +185,19 @@ function step(next: InkStep): void {
 
 const live = new Map<string, { el: SVGPathElement; d: string }>();
 const erasing = new Set<string>();
+/** Strokes captured with the select tool: a lasso path, or a drag that moves the selection. */
+const selecting = new Map<string, { mode: "lasso"; points: { x: number; y: number }[] } | { mode: "move"; from: { x: number; y: number }; dx: number; dy: number }>();
+
+function dragSelection(dx: number, dy: number): void {
+  const t = "translate(" + dx.toFixed(1) + " " + dy.toFixed(1) + ")";
+  for (const id of selected) drawn.get(id)?.setAttribute("transform", t);
+  selectionLayer.setAttribute("transform", t);
+}
+
+function endDrag(): void {
+  for (const id of selected) drawn.get(id)?.removeAttribute("transform");
+  selectionLayer.removeAttribute("transform");
+}
 let frame: number | null = null;
 
 function paintLive(): void {
@@ -149,6 +231,21 @@ function endErase(commit: boolean): void {
 const penCallbacks = {
   makeId: randomId,
   onStart(stroke: Stroke) {
+    if (tools.current === "select") {
+      const at = stroke.samples[0] ?? { x: 0, y: 0 };
+      const box = selectionBox();
+      if (box && rectContains(box, at)) {
+        selecting.set(stroke.meta.id, { mode: "move", from: at, dx: 0, dy: 0 });
+        return;
+      }
+      selecting.set(stroke.meta.id, { mode: "lasso", points: [...stroke.samples] });
+      const el = document.createElementNS(SVG_NS, "path");
+      el.setAttribute("class", "lasso");
+      liveLayer.appendChild(el);
+      live.set(stroke.meta.id, { el, d: "" });
+      addLivePoints(stroke.meta.id, stroke.samples);
+      return;
+    }
     if (stroke.meta.tool === "eraser") {
       eraseAt(stroke.samples);
       return;
@@ -161,16 +258,53 @@ const penCallbacks = {
     addLivePoints(stroke.meta.id, stroke.samples);
   },
   onPoint(stroke: Stroke, added: readonly { x: number; y: number }[]) {
+    const sel = selecting.get(stroke.meta.id);
+    if (sel?.mode === "move") {
+      const last = added[added.length - 1];
+      if (last) {
+        sel.dx = last.x - sel.from.x;
+        sel.dy = last.y - sel.from.y;
+        dragSelection(sel.dx, sel.dy);
+      }
+      return;
+    }
+    if (sel) {
+      sel.points.push(...added);
+      addLivePoints(stroke.meta.id, added);
+      return;
+    }
     if (stroke.meta.tool === "eraser") eraseAt(added);
     else addLivePoints(stroke.meta.id, added);
   },
   onEnd(stroke: Stroke) {
+    const sel = selecting.get(stroke.meta.id);
+    if (sel) {
+      selecting.delete(stroke.meta.id);
+      live.get(stroke.meta.id)?.el.remove();
+      live.delete(stroke.meta.id);
+      if (sel.mode === "move") {
+        endDrag();
+        moveSelection(sel.dx, sel.dy);
+      } else {
+        setSelection(lassoSelect({ strokes: visibleStrokes(ink), path: sel.points }));
+        if (selected.size === 0) announce("Nothing selected.");
+      }
+      return;
+    }
     if (stroke.meta.tool === "eraser") return endErase(true);
     live.get(stroke.meta.id)?.el.remove();
     live.delete(stroke.meta.id);
     step(addStroke(ink, stroke));
   },
   onCancel(stroke: Stroke) {
+    const sel = selecting.get(stroke.meta.id);
+    if (sel) {
+      selecting.delete(stroke.meta.id);
+      if (sel.mode === "move") endDrag();
+      live.get(stroke.meta.id)?.el.remove();
+      live.delete(stroke.meta.id);
+      return;
+    }
     if (stroke.meta.tool === "eraser") return endErase(false);
     live.get(stroke.meta.id)?.el.remove();
     live.delete(stroke.meta.id);
@@ -204,7 +338,35 @@ undoButton.addEventListener("click", () => step(undo(ink)));
 redoButton.addEventListener("click", () => step(redo(ink)));
 clearButton.addEventListener("click", () => step(clearAll(ink)));
 
+const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+/** Keys that act on the selection, when the focus is not in a control that needs them. */
+function selectionKey(e: KeyboardEvent): boolean {
+  if (selected.size === 0 || e.metaKey || e.ctrlKey || e.altKey) return false;
+  const t = e.target as HTMLElement | null;
+  if (t && (t.closest("input, textarea, select, #reading, #pages, details") !== null)) return false;
+  const arrow = ARROWS[e.key];
+  if (arrow) {
+    const n = e.shiftKey ? MOVE_STEP * 4 : MOVE_STEP;
+    moveSelection(arrow[0] * n, arrow[1] * n);
+    return true;
+  }
+  if (e.key === "Delete" || e.key === "Backspace") {
+    deleteSelection();
+    return true;
+  }
+  if (e.key === "Escape") {
+    setSelection([]);
+    return true;
+  }
+  return false;
+}
+
 document.addEventListener("keydown", (e) => {
+  if (selectionKey(e)) {
+    e.preventDefault();
+    return;
+  }
   if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
   const key = e.key.toLowerCase();
   if (key === "z") step(e.shiftKey ? redo(ink) : undo(ink));
@@ -214,14 +376,111 @@ document.addEventListener("keydown", (e) => {
 });
 
 const taps = createTapRecogniser();
+const pan = createPanRecogniser();
 const tapInput = (e: PointerEvent, kind: TapInput["kind"]): void => {
-  const result = taps.handle({ kind, pointerId: e.pointerId, pointerType: e.pointerType, x: e.clientX, y: e.clientY, time: e.timeStamp });
+  const input = { kind, pointerId: e.pointerId, pointerType: e.pointerType, x: e.clientX, y: e.clientY };
+  // Two fingers scroll the paper: the surface takes every pointer, so the page scrolls itself.
+  const moved = pan.handle(input);
+  if (moved) paper.scrollBy({ left: moved.dx, top: moved.dy, behavior: "auto" });
+  const result = taps.handle({ ...input, time: e.timeStamp });
   if (result) step(result.action === "undo" ? undo(ink) : redo(ink));
 };
 surface.addEventListener("pointerdown", (e) => tapInput(e, "down"));
 surface.addEventListener("pointermove", (e) => tapInput(e, "move"));
 surface.addEventListener("pointerup", (e) => tapInput(e, "up"));
 surface.addEventListener("pointercancel", (e) => tapInput(e, "cancel"));
+
+// ---- ruling ----------------------------------------------------------------------------------
+
+const rulingSelect = must<HTMLSelectElement>("#ruling");
+function setRuling(value: string | null): void {
+  const ruling = parseRuling(value);
+  rulingSelect.value = ruling;
+  for (const r of RULINGS) surface.classList.toggle("ruling-" + r, r === ruling);
+}
+setRuling((() => {
+  try {
+    return localStorage.getItem(RULING_KEY);
+  } catch {
+    return null;
+  }
+})());
+rulingSelect.addEventListener("change", () => {
+  setRuling(rulingSelect.value);
+  try {
+    localStorage.setItem(RULING_KEY, rulingSelect.value);
+  } catch {
+    // The choice lasts until the page closes.
+  }
+});
+
+// ---- reading ---------------------------------------------------------------------------------
+
+const readPage = must<HTMLButtonElement>("#read-page");
+const readerNote = must<HTMLElement>("#reader-note");
+const readProgress = must<HTMLElement>("#read-progress");
+const readProgressText = must<HTMLElement>("#read-progress-text");
+const readMessage = must<HTMLElement>("#read-message");
+/** Until the config answers, reading may be tried; the server's answer then says why not. */
+let config: NotebookConfig | null = null;
+let readBusy = false;
+
+function paintReader(): void {
+  const why = config && !config.reader.ready ? config.reader.why : "";
+  readerNote.textContent = why;
+  readerNote.hidden = why === "";
+  for (const b of [readPage, selectRead]) b.setAttribute("aria-disabled", String(why !== "" || readBusy));
+}
+
+function say(text: string): void {
+  // The alert is re-filled so the same message is announced again.
+  readMessage.textContent = "";
+  requestAnimationFrame(() => (readMessage.textContent = text));
+}
+
+async function readNow(strokes: readonly Stroke[]): Promise<void> {
+  if (readBusy) return;
+  if (config && !config.reader.ready) return say(config.reader.why);
+  if (strokes.length === 0) return say("There is no ink here to read.");
+  readBusy = true;
+  paintReader();
+  readMessage.textContent = "";
+  readProgress.hidden = false;
+  readProgressText.textContent = "Reading " + strokes.length + (strokes.length === 1 ? " stroke…" : " strokes…");
+  try {
+    const outcome = await readStrokes({ page, strokes });
+    if (outcome.ok) {
+      reading.add(outcome.record);
+      const n = outcome.record.reading.blocks.length;
+      announce("Read. " + n + (n === 1 ? " block" : " blocks") + " in the reading.");
+    } else {
+      say(outcome.message);
+    }
+  } finally {
+    readBusy = false;
+    readProgress.hidden = true;
+    readProgressText.textContent = "";
+    paintReader();
+  }
+}
+
+readPage.addEventListener("click", () => {
+  const visible = visibleStrokes(ink);
+  const unread = new Set(unreadIds(visible.map((s) => s.meta.id), reading.records()));
+  if (unread.size === 0 && visible.length > 0) return say("Every stroke on this page has been read.");
+  void readNow(visible.filter((s) => unread.has(s.meta.id)));
+});
+
+async function loadConfig(): Promise<void> {
+  const answer = await getJson(API_CONFIG);
+  config = ok(answer) ? parseConfig(answer.body) : answer.status === null ? null : configForStatus(answer.status);
+  paintReader();
+}
+
+paintReader();
+void loadConfig();
+void reading.load();
+globalThis.addEventListener("resize", () => render());
 
 // ---- the server -----------------------------------------------------------------------------
 

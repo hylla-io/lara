@@ -64,7 +64,7 @@ export function firstMessage(options: { image: ImageInput; style?: StyleSheet; h
   if (options.hints && options.hints.length > 0) lines.push("", PROMPTS.hintsHeading, ...options.hints.map((h) => `- ${h}`));
   if (options.style) {
     const section = styleSection(options.styleChars === undefined ? { style: options.style } : { style: options.style, maxChars: options.styleChars });
-    if (section) lines.push("", PROMPTS.styleHeading, section);
+    if (section) lines.push("", section);
   }
   const parts: Part[] = [
     { type: "image", mediaType: options.image.mediaType, data: options.image.data },

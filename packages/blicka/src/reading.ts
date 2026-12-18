@@ -34,9 +34,13 @@ export interface Block {
   /** LaTeX as written; multi-line working keeps its lines, in an aligned environment. */
   readonly latex?: string;
   readonly box?: Box;
-  /** 0 sure .. 1 unreadable. */
+  /** 0 sure .. 1 unreadable. Above 0 only with a mark in `doubts` or a `why`. */
   readonly doubt: number;
   readonly doubts: readonly DoubtMark[];
+  /** Why the block as a whole is unsure, when no single span says it. */
+  readonly why?: string;
+  /** What blicka's own checks changed in this block, for example a doubt it lowered. */
+  readonly notes?: readonly string[];
 }
 
 export interface Reading {

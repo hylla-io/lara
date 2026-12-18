@@ -7,7 +7,7 @@ import type { Vec2 } from "./vec.ts";
 export type TextAnchor = "start" | "middle" | "end";
 
 /** What a text record is for; renderers may style the roles differently. */
-export type TextRole = "text" | "label" | "equation";
+export type TextRole = "text" | "label" | "equation" | "math";
 
 interface ShapeBase {
   /** Stable identity between frames; the DOM renderer updates the element with this key in place. */
@@ -54,6 +54,8 @@ export interface TextShape extends ShapeBase {
   readonly color: string;
   readonly size: number;
   readonly anchor: TextAnchor;
+  /** Absent means italic; math records set "normal" for digits, operators and function names. */
+  readonly fontStyle?: "italic" | "normal";
 }
 
 export interface ArcShape extends ShapeBase {

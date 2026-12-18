@@ -14,6 +14,12 @@ describe("normaliseLatex", () => {
     ["\\displaystyle \\sum_{i} i", "\\sum_i i"],
     ["{a+b}", "a+b"],
     ["{x}^2", "x^2"],
+    ["\\frac12", "\\frac{1}{2}"],
+    ["\\frac ab", "\\frac{a}{b}"],
+    ["\\sqrt2", "\\sqrt{2}"],
+    ["\\sqrt[3]8", "\\sqrt[3]{8}"],
+    ["\\hat x", "\\hat{x}"],
+    ["\\frac\\alpha2", "\\frac{\\alpha}{2}"],
   ];
   for (const [a, b] of same) test(`${a} equals ${b}`, () => expect(normaliseLatex(a)).toBe(normaliseLatex(b)));
 
@@ -23,6 +29,8 @@ describe("normaliseLatex", () => {
     ["{a+b}^2", "a+b^2"],
     ["a \\\\ b", "ab"],
     ["x=1", "x=7"],
+    ["\\frac123", "\\frac{12}{3}"],
+    ["\\sqrt23", "\\sqrt{23}"],
   ];
   for (const [a, b] of differ) test(`${a} differs from ${b}`, () => expect(normaliseLatex(a)).not.toBe(normaliseLatex(b)));
 

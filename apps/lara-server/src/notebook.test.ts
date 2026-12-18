@@ -1,0 +1,240 @@
+import { expect, test } from "bun:test";
+import { emptyStyle, type StyleSheet } from "blicka";
+import { memoryLedger } from "uttag";
+import { openChangeLog } from "./changelog.ts";
+import { mathDoor } from "./math.ts";
+import { createNotebook } from "./notebook.ts";
+import { createPageStore } from "./pages.ts";
+import { makeReader, type Reader, spent, todayLedger } from "./reader.ts";
+import { createReadingStore } from "./readings.ts";
+import { counterIds, memoryLogFiles, memoryTextFile } from "./test-fakes.ts";
+
+const KEY = "sk-or-test-key-never-shown";
+const REPLY_BLOCKS = [{ kind: "math", text: null, latex: "2+z=4", box: null, doubt: 0, doubts: [], why: null }];
+
+/** A fake OpenRouter: answers every call with the given text, and records what it was sent. */
+function fakeOpenRouter(content: string, cost = 0.001) {
+  const sent: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = [];
+  const fetch = (async (url: string, init: RequestInit) => {
+    sent.push({ url, auth: new Headers(init.headers).get("authorization"), body: JSON.parse(String(init.body)) });
+    return new Response(JSON.stringify({ model: "vendor/reader-1", choices: [{ message: { content } }], usage: { prompt_tokens: 100, completion_tokens: 20, cost } }), { status: 200 });
+  }) as unknown as typeof globalThis.fetch;
+  return { fetch, sent };
+}
+
+async function setup(options: { env?: Record<string, string>; content?: string; readModel?: string | null; maxUsdPerDay?: number; mathFetch?: (url: string, init: RequestInit) => Promise<Response> } = {}) {
+  const env = options.env ?? { OPENROUTER_API_KEY: KEY };
+  let clock = Date.UTC(2026, 5, 1, 12);
+  const files = memoryLogFiles();
+  const log = await openChangeLog({ dir: "/data", files });
+  const newId = counterIds();
+  const lines: string[] = [];
+  const inner = memoryLedger();
+  const ledger = todayLedger({ ledger: inner, now: () => clock, dayOf: (ms) => String(Math.floor(ms / 86_400_000)) });
+  const openRouter = fakeOpenRouter(options.content ?? JSON.stringify({ blocks: REPLY_BLOCKS }));
+  const reader: Reader = makeReader({
+    env: (n) => env[n],
+    readModel: options.readModel === undefined ? "vendor/reader-1" : options.readModel,
+    providers: ["google-vertex"],
+    maxUsdPerDay: options.maxUsdPerDay ?? 1,
+    estimateUsdPerCall: 0.05,
+    ledger,
+    now: () => clock,
+    onLedgerError: () => lines.push("ledger"),
+    fetch: openRouter.fetch,
+  });
+  const aborts: AbortController[] = [];
+  const style = memoryTextFile();
+  const pages = createPageStore({ log, now: () => clock, newId });
+  await pages.ensureFirst();
+  const notebook = createNotebook({
+    pages,
+    readings: createReadingStore({ log, now: () => clock, newId }),
+    reader,
+    math: mathDoor({
+      url: "http://127.0.0.1:8791/",
+      env: (n) => env[n],
+      fetch: options.mathFetch ?? (async () => new Response('{"sympy":"1","latex":"1"}', { status: 200 })),
+      timeout: () => {
+        const c = new AbortController();
+        aborts.push(c);
+        return c.signal;
+      },
+    }),
+    style,
+    maxUsdPerDay: options.maxUsdPerDay ?? 1,
+    spentToday: async () => spent(await ledger.entries()),
+    log: (l) => lines.push(l),
+  });
+  const get = async (path: string) => {
+    const url = new URL("http://127.0.0.1" + path);
+    const r = (await notebook.get(url.pathname, url.searchParams))!;
+    return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+  };
+  const post = async (path: string, value: unknown) => {
+    const r = (await notebook.post(path, typeof value === "string" ? value : JSON.stringify(value)))!;
+    return { status: r.status, text: await r.text() };
+  };
+  return { get, post, style, lines, openRouter, aborts, inner, tick: (ms: number) => (clock += ms) };
+}
+
+const READ = { page: "p1", strokeIds: ["s1", "s2"], image: { mediaType: "image/png", data: "iVBORw0KGgo=" }, box: { x: 10, y: 20, w: 300, h: 80 } };
+
+test("config without a key: the reader is not ready and says why; never a key", async () => {
+  const s = await setup({ env: {} });
+  const c = await s.get("/api/config");
+  expect(c.body).toEqual({
+    reader: { ready: false, why: "OPENROUTER_API_KEY is not set in the server's environment" },
+    math: { ready: false, why: "FUNDERA_SECRET is not set in the server's environment" },
+    limits: { maxUsdPerDay: 1, spentUsdToday: 0 },
+  });
+  const r = await s.post("/api/read", READ);
+  expect(r.status).toBe(503);
+  expect(JSON.parse(r.text).error).toBe("no-reader");
+});
+
+test("config with a key but no model: not ready, no model invented", async () => {
+  const s = await setup({ readModel: null });
+  expect((await s.get("/api/config")).body.reader).toEqual({ ready: false, why: "no model is named: start the server with --read-model <OpenRouter model id>" });
+});
+
+test("a reading is made, stored and listed; the key goes only in the model call", async () => {
+  const s = await setup();
+  const c = await s.get("/api/config");
+  expect(c.body.reader).toEqual({ ready: true, model: "vendor/reader-1", providers: ["google-vertex"] });
+  expect(JSON.stringify(c.body)).not.toContain(KEY);
+  const r = await s.post("/api/read", READ);
+  expect(r.status).toBe(200);
+  const made = JSON.parse(r.text) as { id: string; reading: { blocks: Array<{ latex: string }>; model: string } };
+  expect(made.reading.blocks[0]!.latex).toBe("2+z=4");
+  expect(s.openRouter.sent[0]!.url).toBe("https://openrouter.ai/api/v1/chat/completions");
+  expect(s.openRouter.sent[0]!.auth).toBe("Bearer " + KEY);
+  expect(s.openRouter.sent[0]!.body.provider).toEqual({ only: ["google-vertex"], allow_fallbacks: false });
+  const list = await s.get("/api/readings?page=p1");
+  expect(list.body.readings).toEqual([{ id: made.id, page: "p1", strokeIds: ["s1", "s2"], box: READ.box, reading: made.reading, time: Date.UTC(2026, 5, 1, 12) }]);
+  expect((await s.get("/api/config")).body.limits).toEqual({ maxUsdPerDay: 1, spentUsdToday: 0.001 });
+  expect((await s.get("/api/readings?page=p2")).body.readings).toEqual([]);
+});
+
+test("the spending cap answers 402 before any call; a new day starts again", async () => {
+  const s = await setup({ maxUsdPerDay: 0.04 });
+  const r = await s.post("/api/read", READ);
+  expect(r.status).toBe(402);
+  expect(JSON.parse(r.text).error).toBe("limit");
+  expect(s.openRouter.sent.length).toBe(0);
+  const big = await setup({ maxUsdPerDay: 0.06 });
+  big.openRouter.sent.length = 0;
+  expect((await big.post("/api/read", READ)).status).toBe(200);
+  await big.inner.record({ at: Date.UTC(2026, 5, 1, 13), model: "m", inputTokens: 0, outputTokens: 0, costUsd: 0.06, outcome: "ok" });
+  expect((await big.post("/api/read", READ)).status).toBe(402);
+  big.tick(86_400_000);
+  expect((await big.post("/api/read", READ)).status).toBe(200);
+});
+
+test("a reader that fails answers 502 with a fixed message, never the model's words", async () => {
+  const s = await setup({ content: "SECRET MODEL WORDS not json" });
+  const r = await s.post("/api/read", READ);
+  expect(r.status).toBe(502);
+  expect(JSON.parse(r.text)).toEqual({ error: "reader-failed", message: "the reader could not read this; try again" });
+  expect(r.text + s.lines.join("\n")).not.toContain("SECRET MODEL WORDS");
+});
+
+test("read refuses bad input with 400", async () => {
+  const s = await setup();
+  const bad: Array<[string, unknown]> = [
+    ["page", { ...READ, page: "Bad Page" }],
+    ["media type", { ...READ, image: { mediaType: "image/jpeg", data: "AAAA" } }],
+    ["base64", { ...READ, image: { mediaType: "image/png", data: "not base64!" } }],
+    ["box", { ...READ, box: { x: 0, y: 0, w: -1, h: 1 } }],
+    ["stroke ids", { ...READ, strokeIds: [1] }],
+    ["not json", "{"],
+  ];
+  for (const [name, body] of bad) expect({ name, status: (await s.post("/api/read", body)).status }).toEqual({ name, status: 400 });
+});
+
+test("a misread correction teaches the style sheet; my own change does not", async () => {
+  const s = await setup();
+  const { id } = JSON.parse((await s.post("/api/read", READ)).text) as { id: string };
+  const fixed = [{ kind: "math", latex: "2+2=4", doubt: 0, doubts: [] }];
+  const misread = await s.post("/api/readings/" + id + "/correct", { blocks: fixed, reason: "misread" });
+  expect(misread.status).toBe(200);
+  expect(JSON.parse(misread.text).reading.corrected).toEqual({ blocks: fixed });
+  expect(s.style.writes).toBe(1);
+  const sheet = JSON.parse(s.style.text!) as StyleSheet;
+  expect(sheet.corrections.map((c) => [c.read, c.was])).toEqual([["z", "2"]]);
+
+  // The person then changes their own result: kept, but it teaches nothing.
+  const mineBlocks = [{ kind: "math", latex: "2+2=5", doubt: 0, doubts: [] }];
+  const mine = await s.post("/api/readings/" + id + "/correct", { blocks: mineBlocks, reason: "my-change" });
+  expect(mine.status).toBe(200);
+  expect(s.style.writes).toBe(1);
+  expect(JSON.parse(s.style.text!)).toEqual(sheet);
+  const list = (await s.get("/api/readings?page=p1")).body.readings as Array<{ corrected: unknown }>;
+  expect(list[0]!.corrected).toEqual({ blocks: mineBlocks });
+
+  // The style sheet goes to the model with the next reading.
+  await s.post("/api/read", READ);
+  const before = JSON.stringify(s.openRouter.sent[0]!.body);
+  const after = JSON.stringify(s.openRouter.sent.at(-1)!.body);
+  expect(before).not.toContain('\\"z\\"');
+  expect(after).toContain('\\"z\\"');
+
+  expect((await s.post("/api/readings/nope/correct", { blocks: fixed, reason: "misread" })).status).toBe(404);
+  expect((await s.post("/api/readings/" + id + "/correct", { blocks: fixed, reason: "other" })).status).toBe(400);
+  expect((await s.post("/api/readings/" + id + "/correct", { blocks: [{ kind: "poem", doubt: 0, doubts: [] }], reason: "misread" })).status).toBe(400);
+});
+
+test("a style sheet that does not read is not overwritten by a lesson", async () => {
+  const s = await setup();
+  s.style.text = "{broken";
+  const { id } = JSON.parse((await s.post("/api/read", READ)).text) as { id: string };
+  expect((await s.post("/api/readings/" + id + "/correct", { blocks: [{ kind: "math", latex: "2+2=4", doubt: 0, doubts: [] }], reason: "misread" })).status).toBe(200);
+  expect(s.style.text).toBe("{broken");
+  expect(emptyStyle().corrections).toEqual([]);
+});
+
+test("pages: list, make, rename", async () => {
+  const s = await setup();
+  const made = await s.post("/api/pages", { title: "Algebra" });
+  const page = JSON.parse(made.text).page as { id: string };
+  expect((await s.post("/api/pages/" + page.id + "/rename", { title: "Algebra 2" })).status).toBe(200);
+  expect((await s.post("/api/pages/zzz/rename", { title: "x" })).status).toBe(404);
+  expect((await s.post("/api/pages/" + page.id + "/rename", {})).status).toBe(400);
+  const list = (await s.get("/api/pages")).body.pages as Array<{ id: string; title: string }>;
+  expect(list.map((p) => p.title).sort()).toEqual(["Algebra 2", "Page 1"]);
+});
+
+test("the math door: listed ops only, the secret in a header, 503 when absent or silent", async () => {
+  const seen: Array<{ url: string; secret: string | null; body: string }> = [];
+  let mode: "answer" | "hang" | "refuse" = "answer";
+  const s = await setup({
+    env: { FUNDERA_SECRET: "f".repeat(40) },
+    mathFetch: (url, init) => {
+      seen.push({ url, secret: new Headers(init.headers).get("x-fundera-secret"), body: String(init.body) });
+      if (mode === "refuse") return Promise.resolve(new Response('{"error":"secret"}', { status: 401 }));
+      if (mode === "answer") return Promise.resolve(new Response('{"verdict":"equal"}', { status: 200 }));
+      return new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
+    },
+  });
+  const ok = await s.post("/api/math/equal", { a: "x", b: "x" });
+  expect(ok).toEqual({ status: 200, text: '{"verdict":"equal"}' });
+  expect(seen[0]).toEqual({ url: "http://127.0.0.1:8791/equal", secret: "f".repeat(40), body: '{"a":"x","b":"x"}' });
+  expect((await s.post("/api/math/plot-data", {})).status).toBe(404);
+  expect((await s.post("/api/math/lean/check", {})).status).toBe(404);
+  expect((await s.post("/api/math/simplify", "x".repeat(256 * 1024 + 1))).status).toBe(413);
+  mode = "hang";
+  const pending = s.post("/api/math/simplify", { expr: "x" });
+  await Promise.resolve();
+  s.aborts.at(-1)!.abort();
+  const silent = await pending;
+  expect(silent.status).toBe(503);
+  expect(JSON.parse(silent.text).error).toBe("no-math");
+  mode = "refuse";
+  expect((await s.post("/api/math/simplify", { expr: "x" })).status).toBe(503);
+  expect((await s.get("/api/config")).body.math).toEqual({ ready: true });
+
+  const none = await setup({ env: {} });
+  const r = await none.post("/api/math/simplify", { expr: "x" });
+  expect(r.status).toBe(503);
+  expect(JSON.parse(r.text).error).toBe("no-math");
+});

@@ -4,8 +4,8 @@
 import type { Tool } from "linje";
 import type { PalmRule } from "linje/pen";
 
-export type InkTool = "pen" | "pencil" | "eraser";
-export const INK_TOOLS: readonly InkTool[] = ["pen", "pencil", "eraser"];
+export type InkTool = "pen" | "pencil" | "eraser" | "select";
+export const INK_TOOLS: readonly InkTool[] = ["pen", "pencil", "eraser", "select"];
 
 export interface ToolChoice {
   readonly current: InkTool;
@@ -24,6 +24,9 @@ export function styleFor(tool: InkTool): { tool: Tool; color: string; baseWidth:
       return { tool: "pencil", color: INK_COLOR, baseWidth: 3 };
     case "eraser":
       return { tool: "eraser", color: INK_COLOR, baseWidth: 16 };
+    case "select":
+      // The lasso is captured as a thin pen line; the page reads it as a path, never stores it.
+      return { tool: "pen", color: INK_COLOR, baseWidth: 1 };
   }
 }
 

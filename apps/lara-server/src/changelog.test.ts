@@ -96,3 +96,56 @@ test("two devices renaming one page are both kept, and reported as a conflict", 
   expect((await log.all()).length).toBe(3);
   expect(await log.conflicts()).toEqual([{ target: "page:p1", a: a.id, b: b.id }]);
 });
+
+
+test("an append that fails halfway leaves the index true to the file", async () => {
+  const files = memoryLogFiles();
+  const log = await openChangeLog({ dir: "/data", files });
+  const a = entry("ipad", 1);
+  await log.append([a]);
+  const b = entry("ipad", 2, { v: 1, page: "p1", title: "half" });
+  const c = entry("ipad", 3, { v: 1, page: "p1", title: "whole" });
+  // The first line of the batch and part of the second reach the file.
+  const firstLine = JSON.stringify({ at: 2, entry: b }).length + 1;
+  files.failNextAfter = firstLine + 10;
+  await expect(log.append([b, c])).rejects.toThrow("no space");
+  const d = entry("ipad", 4, { v: 1, page: "p1", title: "after" });
+  const r = await log.append([c, d]);
+  expect(r.added.map((x) => x.entry.id)).toEqual([c.id, d.id]);
+  expect((await log.all()).map((x) => [x.at, x.entry.id])).toEqual([
+    [1, a.id],
+    [2, b.id],
+    [3, c.id],
+    [4, d.id],
+  ]);
+  const reopened = await openChangeLog({ dir: "/data", files });
+  expect(reopened.skipped).toBe(1);
+  expect((await reopened.all()).map((x) => x.entry.id)).toEqual([a.id, b.id, c.id, d.id]);
+});
+
+test("when the file cannot be read again after a failed append, the next write reads it first", async () => {
+  const files = memoryLogFiles();
+  const log = await openChangeLog({ dir: "/data", files });
+  await log.append([entry("ipad", 1)]);
+  files.failNextAfter = 5;
+  files.failReads = true;
+  const b = entry("ipad", 2);
+  await expect(log.append([b])).rejects.toThrow("no space");
+  await expect(log.append([b])).rejects.toThrow("does not answer");
+  files.failReads = false;
+  const r = await log.append([b]);
+  expect(r.added.length).toBe(1);
+  expect((await log.all()).map((x) => x.entry.id).at(-1)).toBe(b.id);
+});
+
+test("rows and select read the index without reading every entry", async () => {
+  const log = await openChangeLog({ dir: "/data", files: memoryLogFiles() });
+  const a = entry("ipad", 1, { v: 1, page: "p1", title: "a" });
+  const b = entry("ipad", 2, { v: 1, page: "p2", title: "b" });
+  await log.append([a, b]);
+  expect(log.rows().map((r) => [r.page, r.kind, r.time])).toEqual([
+    ["p1", "page.rename", 1],
+    ["p2", "page.rename", 1],
+  ]);
+  expect((await log.select((r) => r.page === "p2")).map((x) => x.entry.id)).toEqual([b.id]);
+});

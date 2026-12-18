@@ -6,9 +6,8 @@
  * The file is read on every lookup, so a device paired or revoked from the command line counts
  * at once in a running server.
  */
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 import { buildPairLink, isDeviceId, isRecord, newPairing } from "lara-delat";
+import { privateTextFile } from "./files.ts";
 
 export interface DeviceFiles {
   read(): Promise<string | null>;
@@ -17,23 +16,7 @@ export interface DeviceFiles {
 }
 
 export function nodeDeviceFiles(path: string): DeviceFiles {
-  return {
-    async read() {
-      try {
-        return await readFile(path, "utf8");
-      } catch (e) {
-        if ((e as { code?: string }).code === "ENOENT") return null;
-        throw e;
-      }
-    },
-    async write(text) {
-      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-      const tmp = path + ".tmp-" + process.pid;
-      await writeFile(tmp, text, { mode: 0o600 });
-      await chmod(tmp, 0o600);
-      await rename(tmp, path);
-    },
-  };
+  return privateTextFile(path);
 }
 
 export interface Device {

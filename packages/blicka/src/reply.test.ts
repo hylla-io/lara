@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { replyJson } from "./fake-model.ts";
 import { MARK_CLOSE as C, MARK_OPEN as O } from "./prompts.ts";
+import { NOTE_LOWERED, NOTE_RAISED } from "./doubt.ts";
 import { checkReply, MARKED_DOUBT_FLOOR, stripMarks } from "./reply.ts";
 
 describe("stripMarks", () => {
@@ -29,9 +30,24 @@ describe("checkReply", () => {
           latex: "x=7",
           doubt: MARKED_DOUBT_FLOOR,
           doubts: [{ in: "latex", at: [2, 3], read: "7", alternatives: ["1"], why: "flag or bar" }],
+          notes: [NOTE_RAISED],
         },
       ],
     });
+  });
+
+  test("lowers doubt that has no mark and no reason, and notes it", () => {
+    const r = checkReply({ text: replyJson([{ latex: "x=1", doubt: 0.6 }]) });
+    expect(r.ok && r.blocks[0]).toMatchObject({ doubt: 0, notes: [NOTE_LOWERED] });
+  });
+
+  test("keeps doubt that has a block-level reason", () => {
+    const r = checkReply({ text: replyJson([{ latex: "x=1", doubt: 0.6, why: " smudged " }]) });
+    expect(r.ok && r.blocks[0]).toEqual({ kind: "math", latex: "x=1", doubt: 0.6, doubts: [], why: "smudged" });
+  });
+
+  test("refuses a reason that is not a string", () => {
+    expect(checkReply({ text: replyJson([{ latex: "x", why: 3 }]) }).ok).toBe(false);
   });
 
   test("accepts code fences and a parsed json value", () => {

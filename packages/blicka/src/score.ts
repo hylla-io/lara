@@ -1,5 +1,5 @@
 /** Scoring a reading against the truth, for a test set of pages. Pure. */
-import { editDistance, type Hunk, hunks, widen } from "./diff.ts";
+import { editDistance, type Hunk, MEANINGLESS, significantHunks, widen } from "./diff.ts";
 import { normaliseLatex, normaliseText } from "./normalise.ts";
 import { type Block, blockContent, type Reading } from "./reading.ts";
 
@@ -37,6 +37,10 @@ export interface Score {
   readonly alternativeHit: number | undefined;
   /** Doubt marks in a field other than the block's content field, which are not scored. */
   readonly unplacedMarks: number;
+  /** Characters of the reading that were misread; the denominator of errorRecall. */
+  readonly wrongChars: number;
+  /** Of those, how many sat inside a mark. */
+  readonly wrongCovered: number;
 }
 
 const normBlock = (b: Pick<Block, "text" | "latex">): string =>
@@ -67,39 +71,68 @@ function mapEnd(hs: readonly Hunk[], p: number): number {
 
 const ratio = (n: number, d: number): number | undefined => (d === 0 ? undefined : n / d);
 
+/**
+ * Scores a reading. `exact`, `distance` and `cer` compare the normalised pages in reading
+ * order, so a block in the wrong place costs. Marks are judged on misreading only: a block whose
+ * normalised content equals a truth block (in any place) holds no wrong character, and among the
+ * rest, differences of spacing and braces alone are not wrong.
+ */
 export function score(options: { reading: Pick<Reading, "blocks">; truth: Truth }): Score {
   const { reading, truth } = options;
-  const readNorm = reading.blocks.map(normBlock).join("\n");
-  const truthNorm = truth.blocks.map(normBlock).join("\n");
+  const readNorms = reading.blocks.map(normBlock);
+  const truthNorms = truth.blocks.map(normBlock);
+  const readNorm = readNorms.join("\n");
+  const truthNorm = truthNorms.join("\n");
   const distance = editDistance(readNorm, truthNorm);
 
-  // Marks are placed on the raw content, where their offsets point.
+  // Blocks read exactly right, wherever they sit, are set aside; the rest are compared as one page.
+  const usedTruth = new Set<number>();
+  const exactBlock = readNorms.map((n) => {
+    const j = truthNorms.findIndex((t, k) => !usedTruth.has(k) && t === n);
+    if (j < 0) return false;
+    usedTruth.add(j);
+    return true;
+  });
   const readRaw = reading.blocks.map(blockContent);
-  const truthRaw = truth.blocks.map(blockContent);
-  const page = readRaw.join("\n");
-  const truthPage = truthRaw.join("\n");
-  const hs = hunks(page, truthPage);
-  const wrongAt = new Uint8Array(page.length);
-  for (const raw of hs) {
-    const h = widen(raw, page, truthPage);
-    wrongAt.fill(1, h.aStart, h.aEnd);
+  const rest = readRaw.map((_, i) => i).filter((i) => !exactBlock[i]);
+  const start = new Map<number, number>();
+  let at = 0;
+  for (const i of rest) {
+    start.set(i, at);
+    at += readRaw[i]!.length + 1;
   }
+  const page = rest.map((i) => readRaw[i]!).join("\n");
+  const truthPage = truth.blocks.filter((_, j) => !usedTruth.has(j)).map(blockContent).join("\n");
+  const hs = significantHunks(page, truthPage, MEANINGLESS).map((h) => widen(h, page, truthPage));
+  const wrongAt = new Uint8Array(page.length);
+  for (const h of hs) wrongAt.fill(1, h.aStart, h.aEnd);
+
   const covered = new Uint8Array(page.length);
   const marks: MarkScore[] = [];
   let unplaced = 0;
-  let offset = 0;
   reading.blocks.forEach((b, i) => {
     const field = b.latex !== undefined ? "latex" : "text";
+    const length = readRaw[i]!.length;
     for (const m of b.doubts) {
       if (m.in !== field) {
         unplaced++;
         continue;
       }
-      const s = offset + m.at[0];
-      const e = offset + m.at[1];
-      covered.fill(1, s, e);
-      const t = truthPage.slice(mapStart(hs, s), Math.max(mapStart(hs, s), mapEnd(hs, e)));
-      const wrong = wrongAt.subarray(s, e).some((x) => x === 1);
+      const from = Math.max(0, Math.min(length, m.at[0]));
+      const to = Math.max(from, Math.min(length, m.at[1]));
+      const offset = start.get(i);
+      let t: string;
+      let wrong: boolean;
+      if (offset === undefined) {
+        t = readRaw[i]!.slice(from, to);
+        wrong = false;
+      } else {
+        const s = offset + from;
+        const e = offset + to;
+        covered.fill(1, s, e);
+        t = truthPage.slice(mapStart(hs, s), Math.max(mapStart(hs, s), mapEnd(hs, e)));
+        wrong = wrongAt.subarray(s, e).some((x) => x === 1);
+      }
       marks.push({
         block: i,
         at: m.at,
@@ -109,7 +142,6 @@ export function score(options: { reading: Pick<Reading, "blocks">; truth: Truth 
         truthInAlternatives: m.alternatives.some((a) => same(a, t, field === "latex")),
       });
     }
-    offset += readRaw[i]!.length + 1;
   });
   let wrongChars = 0;
   let wrongCovered = 0;
@@ -130,6 +162,8 @@ export function score(options: { reading: Pick<Reading, "blocks">; truth: Truth 
     errorRecall: ratio(wrongCovered, wrongChars),
     alternativeHit: ratio(onError.filter((m) => m.truthInAlternatives).length, onError.length),
     unplacedMarks: unplaced,
+    wrongChars,
+    wrongCovered,
   };
 }
 
@@ -148,13 +182,15 @@ export interface SetScore {
 export function summarise(scores: readonly Score[]): SetScore {
   const marks = scores.flatMap((s) => s.marks);
   const onError = marks.filter((m) => m.wrong);
-  const recall = scores.filter((s) => s.errorRecall !== undefined);
   return {
     pages: scores.length,
     exactRate: scores.length === 0 ? 0 : scores.filter((s) => s.exact).length / scores.length,
     cer: scores.reduce((n, s) => n + s.distance, 0) / Math.max(1, scores.reduce((n, s) => n + s.truthLength, 0)),
     markPrecision: ratio(onError.length, marks.length),
-    errorRecall: recall.length === 0 ? undefined : recall.reduce((n, s) => n + s.errorRecall!, 0) / recall.length,
+    errorRecall: ratio(
+      scores.reduce((n, s) => n + s.wrongCovered, 0),
+      scores.reduce((n, s) => n + s.wrongChars, 0),
+    ),
     alternativeHit: ratio(onError.filter((m) => m.truthInAlternatives).length, onError.length),
   };
 }

@@ -30,6 +30,8 @@ describe("read", () => {
     const prompt = parts[1]!.type === "text" ? parts[1]!.text : "";
     expect(prompt).toContain("algebra homework");
     expect(prompt).toContain("his z is crossed");
+    expect(prompt).toContain(PROMPTS.styleHeading);
+    expect(prompt.trimEnd().endsWith(PROMPTS.styleClosing)).toBe(true);
   });
 
   test("asks once more on a malformed reply, naming the problem, and sums the usage", async () => {
@@ -83,6 +85,11 @@ describe("read", () => {
 });
 
 describe("prompts", () => {
+  test("ask for a block-level reason when doubt has no mark", () => {
+    expect(PROMPTS.system).toContain("doubt above 0 has a marked span, or a why");
+    expect(REPLY_SCHEMA.properties.blocks.items.required).toContain("why");
+  });
+
   test("hold the reading rules", () => {
     for (const rule of ["Never fix the mathematics", "Never complete a thought", "Do not guess", "crossed-out", "aligned", "figure"]) {
       expect(PROMPTS.system).toContain(rule);

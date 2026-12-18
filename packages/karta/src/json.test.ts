@@ -1,0 +1,48 @@
+import { describe, expect, test } from "bun:test";
+import { parseGraph, toJson } from "./json.ts";
+import { linearAlgebra } from "./test-fixture.ts";
+
+describe("versioned JSON", () => {
+  test("a graph survives a round trip", () => {
+    const g = linearAlgebra();
+    const back = parseGraph(toJson(g));
+    expect(back).toEqual({ ok: true, value: g });
+  });
+
+  const cases: { name: string; text: string; message: string }[] = [
+    { name: "not JSON", text: "{", message: "the text is not JSON" },
+    { name: "wrong format", text: '{"format":"other","version":1}', message: '(root): format is "other", expected "karta"' },
+    { name: "newer version", text: '{"format":"karta","version":2}', message: "(root): version 2 is not supported; this reader knows version 1" },
+  ];
+  for (const c of cases) {
+    test(`refuses: ${c.name}`, () => {
+      const r = parseGraph(c.text);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.faults[0]!.message).toContain(c.message);
+    });
+  }
+
+  test("names the item and field of a bad shape", () => {
+    const g = JSON.parse(toJson(linearAlgebra())) as Record<string, unknown>;
+    const concepts = g.concepts as Record<string, unknown>[];
+    concepts[1]!.kind = "lemma-ish";
+    (concepts[2]!.deep as Record<string, unknown>[]).push({ kind: "video" });
+    delete (g.edges as Record<string, unknown>[])[0]!.assertedBy;
+    const r = parseGraph(JSON.stringify(g));
+    expect(r.ok).toBe(false);
+    if (!r.ok)
+      expect(r.faults.map((f) => f.message)).toEqual([
+        'lin/span: "kind" is "lemma-ish"; allowed: definition, theorem, technique, example, notation',
+        'lin/basis deep[1]: "kind" is "video"; allowed: text, list, table, steps, math, quote, scene',
+        'edges[0]: "assertedBy" must be a non-empty list of asserters',
+      ]);
+  });
+
+  test("checks the answer shape by its kind", () => {
+    const g = JSON.parse(toJson(linearAlgebra())) as { problems: { answer: unknown }[] };
+    g.problems[0]!.answer = { kind: "number", value: "3", check: { method: "tolerance" } };
+    const r = parseGraph(JSON.stringify({ ...g }));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.faults.map((f) => f.message)).toEqual(['lin/p1: "value" must be a number']);
+  });
+});

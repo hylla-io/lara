@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { addStroke, applyOp, clearAll, emptyInk, eraseStrokes, type InkState, redo, UNDO_LIMIT, undo, visibleStrokes } from "./history.ts";
+import { addStroke, applyOp, clearAll, emptyInk, eraseStrokes, type InkState, moveStrokes, redo, UNDO_LIMIT, undo, visibleStrokes } from "./history.ts";
 import { line } from "./test-strokes.ts";
 
 const a = line({ id: "a", from: [0, 0], to: [10, 0] });
@@ -60,5 +60,43 @@ describe("history", () => {
     let s = emptyInk();
     for (let i = 0; i < UNDO_LIMIT + 5; i++) s = addStroke(s, line({ id: "s" + i, from: [0, i], to: [5, i] })).state;
     expect(s.undo.length).toBe(UNDO_LIMIT);
+  });
+});
+
+describe("moving a selection", () => {
+  const counter = (): (() => string) => {
+    let n = 0;
+    return () => "m" + ++n;
+  };
+
+  test("a move adds moved copies, hides the originals, and undo and redo swap them back", () => {
+    let s = addStroke(addStroke(emptyInk(), a).state, b).state;
+    const moved = moveStrokes(s, { ids: ["a", "zzz"], dx: 5, dy: -2, makeId: counter() });
+    s = moved.state;
+    expect(moved.ids).toEqual(["m1"]);
+    expect(ids(s)).toEqual(["b", "m1"]);
+    const copy = s.strokes.find((x) => x.meta.id === "m1")!;
+    expect(copy.samples.map((p) => [p.x, p.y])).toEqual([[5, -2], [10, -2], [15, -2]]);
+    expect(copy.meta.seed).toBe(a.meta.seed);
+    expect(moved.ops).toEqual([{ kind: "add", stroke: copy }, { kind: "hide", ids: ["a"] }]);
+
+    const back = undo(s);
+    expect([ids(back.state), back.ops]).toEqual([["a", "b"], [{ kind: "hide", ids: ["m1"] }, { kind: "show", ids: ["a"] }]]);
+    const again = redo(back.state);
+    expect([ids(again.state), again.ops]).toEqual([["b", "m1"], [{ kind: "hide", ids: ["a"] }, { kind: "show", ids: ["m1"] }]]);
+  });
+
+  test("a move of nothing, or by nothing, sends nothing and keeps undo as it was", () => {
+    const s = addStroke(emptyInk(), a).state;
+    const cases: Array<[string, Parameters<typeof moveStrokes>[1]]> = [
+      ["no ids", { ids: [], dx: 1, dy: 1, makeId: counter() }],
+      ["a hidden stroke", { ids: ["gone"], dx: 1, dy: 1, makeId: counter() }],
+      ["zero distance", { ids: ["a"], dx: 0, dy: 0, makeId: counter() }],
+      ["not a number", { ids: ["a"], dx: Number.NaN, dy: 1, makeId: counter() }],
+    ];
+    for (const [name, opts] of cases) {
+      const step = moveStrokes(s, opts);
+      expect({ name, ops: step.ops, undo: step.state.undo.length }).toEqual({ name, ops: [], undo: 1 });
+    }
   });
 });

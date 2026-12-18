@@ -2,13 +2,17 @@
   "name": "lara-sida",
   "version": "0.0.0",
   "private": true,
-  "description": "The study page for the iPad: an ink page and a paj demo page.",
+  "description": "The study page for the iPad: a notebook of ink pages that can be read, and a paj demo page.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "dependencies": {
     "linje": "workspace:*",
-    "@hylla-io/paj": "workspace:*"
+    "@hylla-io/paj": "workspace:*",
+    "kvot": "workspace:*",
+    "handstil": "workspace:*",
+    "blicka": "workspace:*",
+    "lara-delat": "workspace:*"
   }
 }

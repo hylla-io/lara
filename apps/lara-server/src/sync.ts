@@ -1,8 +1,13 @@
 /**
- * The /sync/ endpoints a paired host (Zephium) calls. Every request is signed by its device and
- * every answer is signed back (method word REPLY). The order of checks: a known, unrevoked
- * device; a fresh timestamp; a well-formed nonce; the signature; then the nonce is remembered,
- * so a bad signature cannot use up a nonce. Clock, nonce source and stores are passed in.
+ * The /sync/ endpoints a paired host (Zephium) calls. Every request is signed by its device.
+ *
+ * Before the signature is verified, every refusal is one unsigned 401 with one body, whatever
+ * failed: an unknown or revoked device, a bad timestamp, a bad nonce or a bad signature. An
+ * unknown device is checked against a throwaway secret, so it costs the same work as a known
+ * one; an outsider cannot tell which device ids exist. Only a reply to a verified request is
+ * signed back (method word REPLY). After the signature, the timestamp floor and then the nonce
+ * memory refuse a replay, so a bad signature cannot use up a nonce. Clock, nonce source and
+ * stores are passed in.
  */
 import { strokeFromJson } from "linje";
 import {
@@ -18,6 +23,7 @@ import {
   isNonce,
   isSha256Hex,
   MAX_BLOB_BYTES,
+  toBase64url,
   parseJson,
   parsePullQuery,
   readChange,
@@ -30,7 +36,7 @@ import {
 import { type BlobStore, BlobInputError } from "./blobs.ts";
 import { CapError, type ChangeLog, type SeqGap } from "./changelog.ts";
 import type { DeviceRegistry } from "./devices.ts";
-import type { NonceMemory } from "./replay.ts";
+import type { NonceMemory, ReplayFloor } from "./replay.ts";
 
 export const SYNC_PREFIX = "/sync/";
 /** Largest body of a push or a missing-blobs call. */
@@ -41,6 +47,7 @@ export interface SyncDeps {
   readonly blobs: BlobStore;
   readonly devices: DeviceRegistry;
   readonly nonces: NonceMemory;
+  readonly floor: ReplayFloor;
   /** Epoch milliseconds. */
   readonly now: () => number;
   /** A fresh nonce for a signed reply. */
@@ -74,6 +81,12 @@ export function checkEntry(entry: Entry): void {
 const plain = (status: number, message: string): Response =>
   new Response(message + "\n", { status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
 
+/** The one answer to every request whose signature did not verify. */
+export const UNAUTHORISED_BODY = "refused: an unknown or revoked device, a bad signature, a bad nonce, or a timestamp not within 120 seconds of this server's clock";
+
+// Checked against when the device is unknown, so that path does the same work as a known one.
+const THROWAWAY_SECRET = toBase64url(crypto.getRandomValues(new Uint8Array(32)));
+
 export async function handleSync(deps: SyncDeps, request: Request): Promise<Response> {
   const target = pathWithQuery(request.url);
   const path = new URL(request.url).pathname;
@@ -82,29 +95,38 @@ export async function handleSync(deps: SyncDeps, request: Request): Promise<Resp
   const nonce = request.headers.get(HEADER_NONCE) ?? "";
   const sig = request.headers.get(HEADER_SIG) ?? "";
 
-  const secret = isDeviceId(device) ? await deps.devices.secretFor(device) : null;
-  if (secret === null) return plain(401, "unknown or revoked device");
+  // Every request reads the registry once, known device or not.
+  const known = await deps.devices.secretFor(device);
+  const secret = known ?? THROWAWAY_SECRET;
 
-  const reply = async (status: number, body: Uint8Array, type: string): Promise<Response> => {
-    const headers = await signedHeaders({ secret, device, method: REPLY_METHOD, pathWithQuery: target, nowSeconds: deps.now() / 1000, nonce: deps.newNonce(), body });
-    return new Response(new Uint8Array(body), { status, headers: { ...headers, "Content-Type": type, "Cache-Control": "no-store" } });
+  // Size refusals come before verifying and are the same for every device, so they say nothing.
+  const blobPut = request.method === "PUT" && path.startsWith("/sync/blob/");
+  const limit = blobPut ? MAX_BLOB_BYTES : MAX_SYNC_BODY;
+  if (Number(request.headers.get("content-length") ?? "0") > limit) return plain(413, "too large");
+  const body = new Uint8Array(await request.arrayBuffer());
+  if (body.length > limit) return plain(413, "too large");
+
+  const signed = await verify({ secret, method: request.method, pathWithQuery: target, ts, nonce, body, sig });
+  const fresh = freshTimestamp({ ts, nowSeconds: Math.floor(deps.now() / 1000) });
+  if (known === null || !signed || !fresh || !isNonce(nonce)) return plain(401, UNAUTHORISED_BODY);
+
+  const reply = async (status: number, bytes: Uint8Array, type: string): Promise<Response> => {
+    const headers = await signedHeaders({ secret: known, device, method: REPLY_METHOD, pathWithQuery: target, nowSeconds: deps.now() / 1000, nonce: deps.newNonce(), body: bytes });
+    return new Response(new Uint8Array(bytes), { status, headers: { ...headers, "Content-Type": type, "Cache-Control": "no-store" } });
   };
   const json = (status: number, value: unknown): Promise<Response> => reply(status, encoder.encode(JSON.stringify(value)), "application/json");
   const text = (status: number, message: string): Promise<Response> => reply(status, encoder.encode(message + "\n"), "text/plain; charset=utf-8");
 
-  if (!freshTimestamp({ ts, nowSeconds: Math.floor(deps.now() / 1000) })) return text(401, "the timestamp is not within 120 seconds of this server's clock");
-  if (!isNonce(nonce)) return text(400, "the nonce must be 8 to 128 base64url characters");
-
-  const blobPut = request.method === "PUT" && path.startsWith("/sync/blob/");
-  const limit = blobPut ? MAX_BLOB_BYTES : MAX_SYNC_BODY;
-  if (Number(request.headers.get("content-length") ?? "0") > limit) return text(413, "too large");
-  const body = new Uint8Array(await request.arrayBuffer());
-  if (body.length > limit) return text(413, "too large");
-
-  if (!(await verify({ secret, method: request.method, pathWithQuery: target, ts, nonce, body, sig }))) return text(401, "the signature does not match");
-  const verdict = deps.nonces.remember(device + " " + nonce, deps.now());
+  const tsNumber = Number(ts);
+  if (!deps.floor.admits({ device, ts: tsNumber })) return text(401, "this request is not newer than one taken before the server restarted: a replay is refused");
+  const verdict = deps.nonces.remember({ device, nonce, nowMs: deps.now() });
   if (verdict === "replay") return text(401, "this nonce was used already: a replay is refused");
-  if (verdict === "full") return text(503, "too many requests in the last minutes; try again later");
+  if (verdict === "full") return text(503, "too many requests from this device in the last minutes; try again later");
+  try {
+    await deps.floor.accept({ device, ts: tsNumber });
+  } catch {
+    return text(503, "this server cannot record the request; try again later");
+  }
 
   try {
     if (path === "/sync/push") {

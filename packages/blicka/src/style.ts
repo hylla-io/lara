@@ -1,9 +1,10 @@
-/** What blicka has learnt about how one person writes, as plain data. */
-import { hunks, widen } from "./diff.ts";
-import { normaliseLatex, normaliseText } from "./normalise.ts";
+/** What blicka has learnt about how one person shapes their marks, as plain data. */
+import { type Hunk, MEANINGLESS, significantHunks } from "./diff.ts";
+import { latexTokenSpans, normaliseLatex, normaliseText } from "./normalise.ts";
+import { PROMPTS } from "./prompts.ts";
 import { type Block, blockContent, type Reading } from "./reading.ts";
 
-export const STYLE_VERSION = 1;
+export const STYLE_VERSION = 2;
 
 /** Marks this person writes alike, and how they tell them apart. */
 export interface Confusable {
@@ -13,21 +14,31 @@ export interface Confusable {
   readonly how: string;
 }
 
-/** A reading that was wrong: `read` was put where the person wrote `was`. */
+/**
+ * "glyph": one shape mistaken for another. "value": a change of a number or a relation in a
+ * line that holds a relation, which could as well be the person fixing their own result, so
+ * it reaches the prompt only once repeated or once the reader had doubted that place.
+ */
+export type CorrectionKind = "glyph" | "value";
+
+/** A misreading: `read` was put where the person wrote `was`. */
 export interface Correction {
   readonly read: string;
   readonly was: string;
-  /** A few characters around the place, as corrected. */
+  /** A few characters around the place, as written, never across a relation sign. */
   readonly context?: string;
   /** How many times it was seen. */
   readonly count: number;
+  readonly kind: CorrectionKind;
+  /** The reader had marked this place as a doubt at least once. */
+  readonly doubted?: boolean;
 }
 
 export interface StyleSheet {
   readonly version: typeof STYLE_VERSION;
   readonly confusables: readonly Confusable[];
   readonly corrections: readonly Correction[];
-  /** Free notes, for example "writes x as two back-to-back curves". */
+  /** Free notes about shapes, for example "writes x as two back-to-back curves". */
   readonly notes?: readonly string[];
 }
 
@@ -35,91 +46,242 @@ export function emptyStyle(): StyleSheet {
   return { version: STYLE_VERSION, confusables: [], corrections: [] };
 }
 
-/** The default size of the prompt section, in characters. */
-export const STYLE_SECTION_LIMIT = 1200;
+/** What makes a correction worth learning, and when it may reach the prompt. */
+export interface LearningRules {
+  /** The longest side of a correction, in characters; a single LaTeX command may be longer. */
+  readonly maxSpan: number;
+  /** A block with more changes than this was rewritten, not misread: nothing is learnt from it. */
+  readonly maxChangesPerBlock: number;
+  /** Characters of context kept on each side. */
+  readonly context: number;
+  /** A "value" correction reaches the prompt once seen this many times (or once doubted). */
+  readonly promoteAfter: number;
+  readonly maxCorrections: number;
+  /** Relation signs, as characters and LaTeX commands. */
+  readonly relations: readonly string[];
+}
 
-/**
- * The style sheet as a short prompt section: notes, then confusables, then corrections most
- * seen first. Whole lines only, stopping before `maxChars`; empty when there is nothing to say.
- */
-export function styleSection(options: { style: StyleSheet; maxChars?: number }): string {
-  const max = options.maxChars ?? STYLE_SECTION_LIMIT;
-  const { style } = options;
-  const lines: string[] = [
-    ...(style.notes ?? []).map((n) => `- ${n}`),
-    ...style.confusables.map((c) => `- ${c.marks.map((m) => JSON.stringify(m)).join(" / ")}: ${c.how}`),
-    ...[...style.corrections]
-      .sort((a, b) => b.count - a.count)
-      .map((c) => {
-        const where = c.context ? ` (in ${JSON.stringify(c.context)})` : "";
-        return `- once read as ${JSON.stringify(c.read)} but written ${JSON.stringify(c.was)}${where}${c.count > 1 ? `, ${c.count} times` : ""}`;
-      }),
-  ];
-  let out = "";
-  for (const line of lines) {
-    const next = out.length === 0 ? line : `${out}\n${line}`;
-    if (next.length > max) break;
-    out = next;
+export const LEARNING: LearningRules = {
+  maxSpan: 4,
+  maxChangesPerBlock: 3,
+  context: 3,
+  promoteAfter: 2,
+  maxCorrections: 60,
+  relations: [
+    "=", "<", ">", "≤", "≥", "≠", "≈", "≡",
+    "\\le", "\\leq", "\\ge", "\\geq", "\\ne", "\\neq", "\\approx", "\\equiv", "\\lt", "\\gt", "\\sim",
+  ],
+};
+
+/** Why the person changed a reading: only a misreading teaches anything about their hand. */
+export type CorrectionReason = "misread" | "my-change";
+
+const rules = (r: Partial<LearningRules> | undefined): LearningRules => ({ ...LEARNING, ...r });
+
+/** Where relation signs sit in s, as [start, end) ranges; a command must not run on into a letter. */
+function relationRanges(s: string, relations: readonly string[]): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < s.length; i++) {
+    let best = 0;
+    for (const r of relations) {
+      if (r.length > best && s.startsWith(r, i) && !(r.startsWith("\\") && /[a-zA-Z]/.test(s[i + r.length] ?? ""))) best = r.length;
+    }
+    if (best > 0) {
+      out.push([i, i + best]);
+      i += best - 1;
+    }
   }
   return out;
 }
 
-/** The longest change kept as a correction; longer changes are rewrites, not misreadings. */
-export const MAX_CORRECTION_LENGTH = 4;
-export const MAX_CORRECTIONS = 60;
-const CONTEXT = 3;
+const hasRelation = (s: string, relations: readonly string[]) => relationRanges(s, relations).length > 0;
+const NUMBER = /^[0-9.,+\-−]+$/;
+const COMMAND = /^\\[a-zA-Z]+$/;
 
-/** The misreadings between one reading's content and its corrected form. */
-export function corrections(options: { read: string; corrected: string }): Correction[] {
+/** Short enough to be one misread shape: a few characters, or one LaTeX command. */
+const short = (s: string, max: number) => s.length <= max || COMMAND.test(s);
+
+/** Context around [start, end) of s, cut at the nearest relation sign on each side. */
+function contextAround(s: string, start: number, end: number, r: LearningRules): string {
+  const rel = relationRanges(s, r.relations);
+  let from = Math.max(0, start - r.context);
+  let to = Math.min(s.length, end + r.context);
+  for (const [a, b] of rel) {
+    if (b <= start) from = Math.max(from, b);
+    if (a >= end) to = Math.min(to, a);
+  }
+  return s.slice(from, to);
+}
+
+/** Hunks between two LaTeX strings found token by token, so a command is never cut, as character offsets. */
+function latexHunks(a: string, b: string): Hunk[] {
+  const ta = latexTokenSpans(a);
+  const tb = latexTokenSpans(b);
+  const at = (ts: typeof ta, s: string, from: number, to: number): [number, number] =>
+    to > from ? [ts[from]!.start, ts[to - 1]!.end] : [ts[from]?.start ?? s.length, ts[from]?.start ?? s.length];
+  return significantHunks(
+    ta.map((t) => t.token),
+    tb.map((t) => t.token),
+    MEANINGLESS,
+  ).map((h) => {
+    const [aStart, aEnd] = at(ta, a, h.aStart, h.aEnd);
+    const [bStart, bEnd] = at(tb, b, h.bStart, h.bEnd);
+    return { aStart, aEnd, bStart, bEnd };
+  });
+}
+
+/**
+ * The plausible misreadings between a reading's content and its corrected form: each side
+ * short and non-empty, at most `maxChangesPerBlock` changes. `marked` are the reader's doubt
+ * spans in `read`; a correction that overlaps one is "doubted".
+ */
+export function corrections(options: {
+  read: string;
+  corrected: string;
+  latex?: boolean;
+  marked?: ReadonlyArray<readonly [number, number]>;
+  rules?: Partial<LearningRules>;
+}): Correction[] {
+  const r = rules(options.rules);
   const a = options.read;
   const b = options.corrected;
+  const norm = options.latex === false ? normaliseText : normaliseLatex;
+  if (norm(a) === norm(b)) return [];
+  const hs = options.latex === false ? significantHunks(a, b, MEANINGLESS) : latexHunks(a, b);
+  if (hs.length > r.maxChangesPerBlock) return [];
+  const equation = hasRelation(a, r.relations) || hasRelation(b, r.relations);
   const out: Correction[] = [];
-  for (const raw of hunks(a, b)) {
-    const h = widen(raw, a, b);
+  for (const h of hs) {
     const read = a.slice(h.aStart, h.aEnd);
     const was = b.slice(h.bStart, h.bEnd);
-    if (read.length > MAX_CORRECTION_LENGTH || was.length > MAX_CORRECTION_LENGTH) continue;
     if (read.trim() === "" || was.trim() === "") continue;
-    const context = b.slice(Math.max(0, h.bStart - CONTEXT), Math.min(b.length, h.bEnd + CONTEXT));
-    out.push({ read, was, context, count: 1 });
+    if (!short(read, r.maxSpan) || !short(was, r.maxSpan)) continue;
+    const relational = hasRelation(read, r.relations) || hasRelation(was, r.relations);
+    const value = relational || (equation && NUMBER.test(read) && NUMBER.test(was));
+    const doubted = (options.marked ?? []).some(([s, e]) => s < h.aEnd && h.aStart < e);
+    const context = relational ? "" : contextAround(b, h.bStart, h.bEnd, r);
+    out.push({
+      read,
+      was,
+      ...(context.length > was.length ? { context } : {}),
+      count: 1,
+      kind: value ? "value" : "glyph",
+      ...(doubted ? { doubted } : {}),
+    });
   }
   return out;
 }
 
-const comparable = (block: Pick<Block, "text" | "latex">): string =>
-  block.latex !== undefined ? normaliseLatex(block.latex) : normaliseText(blockContent(block));
+/** Two sightings of one confusion: counts add, glyph evidence and doubt stick, newest context wins. */
+function merge(old: Correction, next: Correction): Correction {
+  const doubted = old.doubted === true || next.doubted === true;
+  const context = next.context ?? old.context;
+  return {
+    read: next.read,
+    was: next.was,
+    ...(context !== undefined ? { context } : {}),
+    count: old.count + next.count,
+    kind: old.kind === "glyph" || next.kind === "glyph" ? "glyph" : "value",
+    ...(doubted ? { doubted } : {}),
+  };
+}
 
 /**
- * The style sheet updated with what a correction taught: blocks are paired by position, and
- * each short change between the reading and the corrected blocks adds or counts a correction.
- * Content is compared after normalisation, so spacing edits teach nothing. Pure.
+ * The style sheet updated with what a correction taught. Only a "misread" teaches: a
+ * "my-change" is the person changing their own work and returns the sheet unchanged. Blocks
+ * are paired by position. Pure.
  */
 export function learnFrom(options: {
   style: StyleSheet;
   reading: Pick<Reading, "blocks">;
   corrected: { readonly blocks: readonly Pick<Block, "text" | "latex">[] };
-  maxCorrections?: number;
+  reason: CorrectionReason;
+  rules?: Partial<LearningRules>;
 }): StyleSheet {
+  if (options.reason !== "misread" && options.reason !== "my-change") {
+    throw new RangeError('blicka learnFrom: reason must be "misread" or "my-change"');
+  }
+  if (options.reason === "my-change") return options.style;
+  const r = rules(options.rules);
   const merged = new Map<string, Correction>();
   const key = (c: Pick<Correction, "read" | "was">) => JSON.stringify([c.read, c.was]);
   for (const c of options.style.corrections) merged.set(key(c), c);
   const n = Math.min(options.reading.blocks.length, options.corrected.blocks.length);
   for (let i = 0; i < n; i++) {
-    const read = comparable(options.reading.blocks[i]!);
-    const corrected = comparable(options.corrected.blocks[i]!);
-    for (const c of corrections({ read, corrected })) {
+    const block = options.reading.blocks[i]!;
+    const latex = block.latex !== undefined;
+    const field = latex ? "latex" : "text";
+    const fixed = options.corrected.blocks[i]!;
+    const found = corrections({
+      read: blockContent(block),
+      corrected: latex ? (fixed.latex ?? fixed.text ?? "") : (fixed.text ?? fixed.latex ?? ""),
+      latex,
+      marked: block.doubts.filter((m) => m.in === field).map((m) => m.at),
+      rules: r,
+    });
+    for (const c of found) {
       const old = merged.get(key(c));
       merged.delete(key(c)); // re-inserted last, so the newest sorts after older ties
-      merged.set(key(c), old ? { ...c, count: old.count + 1 } : c);
+      merged.set(key(c), old ? merge(old, c) : c);
     }
   }
-  const limit = options.maxCorrections ?? MAX_CORRECTIONS;
   const all = [...merged.values()];
   const kept = all
     .map((c, i) => ({ c, i }))
     .sort((x, y) => y.c.count - x.c.count || y.i - x.i)
-    .slice(0, limit)
+    .slice(0, r.maxCorrections)
     .sort((x, y) => x.i - y.i)
     .map((x) => x.c);
   return { ...options.style, corrections: kept };
+}
+
+/** The default size of the section's lines, in characters, heading and closing line apart. */
+export const STYLE_SECTION_LIMIT = 1200;
+
+export const STYLE_HEADING = PROMPTS.styleHeading;
+export const STYLE_CLOSING = PROMPTS.styleClosing;
+
+/** A whole relation between two things, such as 2+2=4 or x<1: never sent in the style section. */
+function holdsEquation(s: string, relations: readonly string[]): boolean {
+  return relationRanges(s, relations).some(([a, b]) => /[\p{L}\p{N})}\]]\s?$/u.test(s.slice(0, a)) && /^\s?[\p{L}\p{N}({\\[-]/u.test(s.slice(b)));
+}
+
+/** A correction the prompt may carry: glyph-level, and a value change only once confirmed. */
+function sendable(c: Correction, r: LearningRules): boolean {
+  if (!short(c.read, r.maxSpan) || !short(c.was, r.maxSpan) || c.read.trim() === "" || c.was.trim() === "") return false;
+  return c.kind === "glyph" || c.count >= r.promoteAfter || c.doubted === true;
+}
+
+/**
+ * The style sheet as a prompt section about shapes: a heading, then notes, confusables and
+ * corrections most seen first, then a line that says the mathematics is never corrected.
+ * Whole lines only, the lines together under `maxChars`; empty when there is nothing to say.
+ * No line carries a whole equation: contexts are cut at relation signs, and a note or
+ * confusable that holds one is left out.
+ */
+export function styleSection(options: { style: StyleSheet; maxChars?: number; rules?: Partial<LearningRules> }): string {
+  const r = rules(options.rules);
+  const max = options.maxChars ?? STYLE_SECTION_LIMIT;
+  const { style } = options;
+  const q = (s: string) => JSON.stringify(s);
+  const lines: string[] = [
+    ...(style.notes ?? []).map((n) => `- ${n}`),
+    ...style.confusables.filter((c) => c.marks.every((m) => short(m, r.maxSpan))).map((c) => `- ${c.marks.map(q).join(" / ")}: ${c.how}`),
+    ...[...style.corrections]
+      .filter((c) => sendable(c, r))
+      .sort((a, b) => b.count - a.count)
+      .map((c) => {
+        const context = c.context ?? "";
+        const safe = context.length <= c.was.length + 2 * r.context && !hasRelation(context, r.relations) ? context : "";
+        const where = safe.length > c.was.length ? ` (in ${q(safe)})` : "";
+        return `- a shape read as ${q(c.read)} was this person's ${q(c.was)}${where}${c.count > 1 ? `, ${c.count} times` : ""}`;
+      }),
+  ].filter((line) => !holdsEquation(line, r.relations));
+  let body = "";
+  for (const line of lines) {
+    const next = body.length === 0 ? line : `${body}\n${line}`;
+    if (next.length > max) break;
+    body = next;
+  }
+  return body.length === 0 ? "" : [STYLE_HEADING, body, STYLE_CLOSING].join("\n");
 }

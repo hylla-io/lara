@@ -1,0 +1,72 @@
+export type ModelErrorKind =
+  | "refused-by-limits"
+  | "provider-not-allowed"
+  | "unreachable"
+  | "bad-response"
+  | "aborted"
+  | "provider-error"
+  | "unsupported";
+
+export interface ModelErrorOptions {
+  readonly kind: ModelErrorKind;
+  /** A short fixed text. Never put prompt text, model output, a reply body or stderr here. */
+  readonly message: string;
+  readonly status?: number;
+  /** Raw provider text (a reply body, stderr, model output). Kept out of every printed form. */
+  readonly detail?: string;
+  /** How many requests reached the provider before this failure; 1 when absent. */
+  readonly requests?: number;
+  /** Only a cause that holds no prompt text or model output. */
+  readonly cause?: unknown;
+}
+
+/**
+ * Every failure of a Model is one of these. The message is short and fixed: it never
+ * carries secrets, prompt text, model output, a reply body or stderr text. Raw provider
+ * text, when there is any, is on `detail`, which is not enumerable: toString, message,
+ * JSON.stringify and Bun.inspect do not show it. Read it only when you mean to.
+ */
+export class ModelError extends Error {
+  readonly kind: ModelErrorKind;
+  /** The HTTP status, for a provider-error from an HTTP endpoint. */
+  declare readonly status?: number;
+  /** Requests that reached the provider before the failure; 1 when absent. */
+  declare readonly requests?: number;
+  /** Raw provider text. Not enumerable, so it is never printed by default. */
+  declare readonly detail?: string;
+
+  constructor(options: ModelErrorOptions) {
+    super(options.message, options.cause === undefined ? undefined : { cause: options.cause });
+    this.name = "ModelError";
+    this.kind = options.kind;
+    if (options.status !== undefined) Object.defineProperty(this, "status", { value: options.status, enumerable: true });
+    if (options.requests !== undefined) {
+      Object.defineProperty(this, "requests", { value: options.requests, enumerable: true });
+    }
+    if (options.detail !== undefined) {
+      Object.defineProperty(this, "detail", { value: options.detail, enumerable: false, writable: false });
+    }
+  }
+}
+
+export function isModelError(value: unknown, kind?: ModelErrorKind): value is ModelError {
+  return value instanceof ModelError && (kind === undefined || value.kind === kind);
+}
+
+export function abortedError(): ModelError {
+  return new ModelError({ kind: "aborted", message: "the call was aborted" });
+}
+
+/** The same error, noting how many requests reached the provider. */
+export function withRequests(error: ModelError, requests: number): ModelError {
+  if (error.requests !== undefined || requests <= 1) return error;
+  const copy = new ModelError({
+    kind: error.kind,
+    message: error.message,
+    requests,
+    ...(error.status !== undefined ? { status: error.status } : {}),
+    ...(error.detail !== undefined ? { detail: error.detail } : {}),
+    ...(error.cause !== undefined ? { cause: error.cause } : {}),
+  });
+  return copy;
+}

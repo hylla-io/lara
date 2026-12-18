@@ -1,0 +1,266 @@
+"""The door to the Lean 4 proof assistant.
+
+Lean source is written to a file in a fresh folder and checked by the toolchain's
+lean, or by "lake env lean" inside a configured Lake project with mathlib.
+User text only ever goes into that file, never onto a command line.
+
+Lean source can run code (#eval, run_cmd, initialize, ...) with full IO. Two layers
+stand against that:
+- the wall: on macOS every check runs under sandbox-exec with lean_sandbox.sb, which
+  starts from "deny everything" (no network, no files outside the request folder, no
+  program but lean and lake). With no sandbox-exec the endpoint is off (501) unless
+  the server was started with --lean-unsandboxed.
+- a seat belt: a text filter refuses source with the words that run code, unless the
+  request sets "allow_eval": true and the server was started with --lean-allow-eval.
+  It is easy to get around and is never the protection on its own.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from .errors import InputError
+from .limits import Gate
+
+MAX_SOURCE_BYTES = 200_000
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+# The readable sandbox profile; see the comments in the file.
+SANDBOX_PROFILE = Path(__file__).with_name("lean_sandbox.sb")
+# The seat belt. Words that make Lean run code or reach the system at check time.
+_CODE_WORDS = re.compile(
+    r"#eval|#exit|\brun_cmd\b|\brun_elab\b|\brun_meta\b|\bbuiltin_initialize\b|\binitialize\b"
+    r"|\bIO\.Process\b|\bIO\.FS\b|\bunsafe\b|\bextern\b|\bimplemented_by\b"
+)
+INSTALL_HELP = (
+    "Lean 4 is not installed on this machine. Install the toolchain manager elan "
+    "(https://github.com/leanprover/elan; on macOS: brew install elan-init, then elan default stable). "
+    "For mathlib, make a Lake project with mathlib as a dependency, run 'lake exe cache get' in it, "
+    "and set FUNDERA_LEAN_PROJECT to its folder. Mathlib and its prebuilt files are a download of "
+    "several gigabytes."
+)
+_PASSED_ENV = ("PATH", "HOME", "ELAN_HOME", "LANG", "TMPDIR")
+_TEXT_MESSAGE = re.compile(r"^(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): (?P<sev>error|warning|info|information): ?(?P<msg>.*)$")
+
+
+@dataclass(frozen=True)
+class RunResult:
+    returncode: int | None
+    stdout: str
+    stderr: str
+    timed_out: bool
+
+
+class ProcessRunner(Protocol):
+    """The edge to real programs; tests use a hand-written fake."""
+
+    def which(self, name: str) -> str | None: ...
+
+    def run(self, argv: Sequence[str], *, cwd: Path, timeout: float, env: Mapping[str, str]) -> RunResult: ...
+
+
+class SubprocessRunner:
+    def which(self, name: str) -> str | None:
+        return shutil.which(name)
+
+    def run(self, argv: Sequence[str], *, cwd: Path, timeout: float, env: Mapping[str, str]) -> RunResult:
+        try:
+            done = subprocess.run(
+                list(argv), cwd=cwd, env=dict(env), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL
+            )
+        except subprocess.TimeoutExpired as err:
+            return RunResult(None, _text(err.stdout), _text(err.stderr), True)
+        return RunResult(done.returncode, done.stdout, done.stderr, False)
+
+
+def _text(data: bytes | str | None) -> str:
+    if data is None:
+        return ""
+    return data.decode(errors="replace") if isinstance(data, bytes) else data
+
+
+class LeanUnavailable(RuntimeError):
+    """Lean is not on PATH, or no sandbox is there (HTTP 501)."""
+
+
+@dataclass(frozen=True)
+class LeanConfig:
+    project_dir: Path | None = None
+    work_root: Path | None = None
+    timeout_seconds: float = 60.0
+    # Run lean with no sandbox when sandbox-exec is missing (--lean-unsandboxed).
+    unsandboxed: bool = False
+    # Let a request with "allow_eval": true past the text filter (--lean-allow-eval).
+    allow_eval: bool = False
+    # Lean's own memory limit (lean --memory, in MB). Lean checks it itself; the OS does not.
+    memory_mb: int | None = 4096
+    # One check at a time; at most queue_limit wait, each at most wait_seconds.
+    queue_limit: int = 4
+    wait_seconds: float = 120.0
+
+
+def code_words(source: str) -> list[str]:
+    """The words of the seat-belt filter found in the source, each once, in order."""
+    found: list[str] = []
+    for match in _CODE_WORDS.finditer(source):
+        if match.group(0) not in found:
+            found.append(match.group(0))
+    return found
+
+
+class LeanService:
+    def __init__(self, *, runner: ProcessRunner, config: LeanConfig) -> None:
+        self._runner = runner
+        self._config = config
+        self._gate = Gate(slots=1, queue_limit=config.queue_limit, wait_seconds=config.wait_seconds, name="Lean")
+        self._toolchain: Path | None = None
+
+    def tools(self) -> dict[str, Any]:
+        info: dict[str, Any] = {"project": str(self._config.project_dir) if self._config.project_dir else None}
+        for name in ("lean", "lake"):
+            path = self._runner.which(name)
+            version = None
+            if path is not None:
+                result = self._runner.run([path, "--version"], cwd=Path(tempfile.gettempdir()), timeout=10, env=_env())
+                if result.returncode == 0:
+                    version = result.stdout.strip().splitlines()[0] if result.stdout.strip() else None
+            info[name] = {"found": path is not None, "version": version}
+        sandboxed = self._runner.which(SANDBOX_EXEC) is not None
+        info["sandbox"] = "sandbox-exec" if sandboxed else ("none" if self._config.unsandboxed else "missing")
+        info["allow_eval"] = self._config.allow_eval
+        return info
+
+    def check(self, source: object, *, allow_eval: bool = False) -> dict[str, Any]:
+        if not isinstance(source, str) or not source.strip():
+            raise InputError("source must be a non-empty string")
+        if len(source.encode()) > MAX_SOURCE_BYTES:
+            raise InputError(f"source is larger than {MAX_SOURCE_BYTES} bytes")
+        words = code_words(source)
+        if words and not (allow_eval and self._config.allow_eval):
+            raise InputError(
+                "the source uses " + ", ".join(words) + ", which can run code; this needs \"allow_eval\": true "
+                "in the request and a server started with --lean-allow-eval"
+            )
+        lean = self._runner.which("lean")
+        if lean is None:
+            raise LeanUnavailable(INSTALL_HELP)
+        project = self._config.project_dir
+        lake = self._runner.which("lake") if project is not None else None
+        if project is not None and lake is None:
+            raise LeanUnavailable("FUNDERA_LEAN_PROJECT is set but lake is not on PATH. " + INSTALL_HELP)
+        sandbox = self._runner.which(SANDBOX_EXEC)
+        if sandbox is None and not self._config.unsandboxed:
+            raise LeanUnavailable(
+                "Lean checks run only inside the macOS sandbox (sandbox-exec), and it is not on this machine. "
+                "Start fundera with --lean-unsandboxed to run them without one."
+            )
+        with self._gate.enter():
+            return self._run(source, lean=lean, lake=lake, project=project, sandbox=sandbox)
+
+    def _run(self, source: str, *, lean: str, lake: str | None, project: Path | None, sandbox: str | None) -> dict[str, Any]:
+        toolchain = self._find_toolchain(lean, project)
+        if toolchain is not None:
+            lean = str(toolchain / "bin" / "lean")
+            lake = str(toolchain / "bin" / "lake") if lake else None
+        elif sandbox is not None:
+            raise LeanUnavailable("could not find the Lean toolchain folder (lean --print-prefix failed). " + INSTALL_HELP)
+        root = self._config.work_root or Path(tempfile.gettempdir()) / "fundera-lean"
+        root.mkdir(parents=True, exist_ok=True)
+        folder = Path(os.path.realpath(tempfile.mkdtemp(prefix="check-", dir=root)))
+        try:
+            path = folder / "Check.lean"
+            path.write_text(source, encoding="utf-8")
+            flags = ["--json"] + ([f"--memory={self._config.memory_mb}"] if self._config.memory_mb else [])
+            argv = [lake, "env", lean, *flags, str(path)] if lake and project else [lean, *flags, str(path)]
+            if sandbox is not None:
+                assert toolchain is not None
+                params = ["-D", f"TOOLCHAIN={toolchain}", "-D", f"WORK={folder}"]
+                if project is not None:
+                    params += ["-D", f"PROJECT={os.path.realpath(project)}"]
+                argv = [sandbox, "-f", str(SANDBOX_PROFILE), *params, *argv]
+            env = {**_env(), "TMPDIR": str(folder)}
+            result = self._runner.run(argv, cwd=project or folder, timeout=self._config.timeout_seconds, env=env)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        messages = parse_messages(result.stdout, str(path)) + parse_messages(result.stderr, str(path))
+        errors = [m for m in messages if m["severity"] == "error"]
+        return {
+            "checked": result.returncode == 0 and not result.timed_out and not errors,
+            "timed_out": result.timed_out,
+            "uses_sorry": any("sorry" in m["message"] for m in messages if m["severity"] == "warning"),
+            "messages": messages,
+            "sandboxed": sandbox is not None,
+            "network_denied": sandbox is not None,
+        }
+
+    def _find_toolchain(self, lean: str, project: Path | None) -> Path | None:
+        """The real toolchain folder, from "lean --print-prefix" run outside the sandbox.
+
+        The lean on PATH is often elan's proxy, which reads elan's own files; the
+        sandbox runs the toolchain's lean directly instead.
+        """
+        if self._toolchain is not None:
+            return self._toolchain
+        result = self._runner.run(
+            [lean, "--print-prefix"], cwd=project or Path(tempfile.gettempdir()), timeout=30, env=_env()
+        )
+        prefix = result.stdout.strip().splitlines()[-1] if result.returncode == 0 and result.stdout.strip() else ""
+        if not prefix or not os.path.isabs(prefix):
+            return None
+        self._toolchain = Path(os.path.realpath(prefix))
+        return self._toolchain
+
+
+def _env() -> dict[str, str]:
+    return {key: os.environ[key] for key in _PASSED_ENV if key in os.environ}
+
+
+def parse_messages(output: str, source_path: str) -> list[dict[str, Any]]:
+    """Reads Lean's --json lines, and plain "file:line:col: severity: text" lines as a fallback.
+
+    Lines are 1-based and columns 0-based, as Lean reports them.
+    """
+    messages: list[dict[str, Any]] = []
+    for raw in output.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("{"):
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                item = None
+            if isinstance(item, dict) and "severity" in item:
+                pos = item.get("pos") or {}
+                messages.append({
+                    "severity": _severity(str(item.get("severity"))),
+                    "line": pos.get("line"),
+                    "column": pos.get("column"),
+                    "message": str(item.get("data", "")).replace(source_path, "Check.lean"),
+                })
+                continue
+        match = _TEXT_MESSAGE.match(line)
+        if match:
+            messages.append({
+                "severity": _severity(match["sev"]),
+                "line": int(match["line"]),
+                "column": int(match["col"]),
+                "message": match["msg"].replace(source_path, "Check.lean"),
+            })
+        elif messages:
+            messages[-1]["message"] += "\n" + raw
+        else:
+            messages.append({"severity": "info", "line": None, "column": None, "message": raw})
+    return messages
+
+
+def _severity(value: str) -> str:
+    return "info" if value == "information" else value

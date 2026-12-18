@@ -4,60 +4,111 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>Lära: ink</title>
+<title>Lära: notebook</title>
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/assets/ink-page.js"></script>
 </head>
 <body class="ink">
-<main>
-  <h1 class="visually-hidden">Ink page</h1>
-  <div id="surface" role="img" aria-label="Writing surface, 0 strokes">
-    <svg aria-hidden="true"><g id="strokes"></g><g id="live"></g></svg>
+<header class="bar">
+  <button type="button" id="pages-toggle" aria-controls="pages" aria-expanded="true">Pages</button>
+  <div class="group" role="group" aria-label="Tool">
+    <button type="button" data-tool="pen" aria-pressed="true">Pen</button>
+    <button type="button" data-tool="pencil" aria-pressed="false">Pencil</button>
+    <button type="button" data-tool="eraser" aria-pressed="false">Eraser</button>
+    <button type="button" data-tool="select" aria-pressed="false">Select</button>
   </div>
-  <div class="bar">
-    <div class="group" role="group" aria-label="Tool">
-      <button type="button" data-tool="pen" aria-pressed="true">Pen</button>
-      <button type="button" data-tool="pencil" aria-pressed="false">Pencil</button>
-      <button type="button" data-tool="eraser" aria-pressed="false">Eraser</button>
-    </div>
-    <div class="group" role="group" aria-label="Edit">
-      <button type="button" id="undo" aria-keyshortcuts="Meta+Z Control+Z" disabled>Undo</button>
-      <button type="button" id="redo" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z" disabled>Redo</button>
-      <button type="button" id="clear" disabled>Clear</button>
-    </div>
-    <div class="group" role="group" aria-label="Input">
-      <button type="button" id="finger-draws" role="switch" aria-checked="false">Finger draws</button>
-    </div>
-    <a href="/paj.html">Animation demo</a>
+  <div class="group" role="group" aria-label="Edit">
+    <button type="button" id="undo" aria-keyshortcuts="Meta+Z Control+Z" disabled>Undo</button>
+    <button type="button" id="redo" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z" disabled>Redo</button>
+    <button type="button" id="clear" disabled>Clear</button>
   </div>
-  <p id="status" role="status" hidden></p>
-  <section id="refused" class="visually-hidden" aria-label="Changes not saved">
-    <p id="refused-text" role="alert"></p>
-    <div id="refused-actions" hidden>
-      <div class="actions">
-        <button type="button" id="refused-copy">Copy stroke data</button>
-        <button type="button" id="refused-dismiss">Dismiss</button>
+  <div class="group" role="group" aria-label="Read">
+    <button type="button" id="read-page" aria-describedby="reader-note">Read page</button>
+  </div>
+  <div class="group" role="group" aria-label="Input">
+    <button type="button" id="finger-draws" role="switch" aria-checked="false">Finger draws</button>
+  </div>
+  <label class="ruling">Ruling
+    <select id="ruling">
+      <option value="none">None</option>
+      <option value="lines">Lines</option>
+      <option value="grid">Grid</option>
+      <option value="dots">Dots</option>
+    </select>
+  </label>
+  <a href="/paj.html">Animation demo</a>
+</header>
+<div class="notebook">
+  <nav id="pages" aria-labelledby="pages-heading">
+    <div class="pages-head">
+      <h2 id="pages-heading">Pages</h2>
+      <button type="button" id="pages-close" class="drawer-only">Close</button>
+    </div>
+    <button type="button" id="page-new">New page</button>
+    <ul id="page-list"></ul>
+    <p id="pages-note" class="note" role="status"></p>
+  </nav>
+  <main id="paper" tabindex="-1">
+    <div class="page-head">
+      <h1 id="page-title">Page</h1>
+      <button type="button" id="page-rename">Rename</button>
+      <form id="rename-form" hidden>
+        <label for="rename-input">Page name</label>
+        <input id="rename-input" type="text" maxlength="200" autocomplete="off">
+        <button type="submit">Save</button>
+        <button type="button" id="rename-cancel">Cancel</button>
+      </form>
+    </div>
+    <p id="reader-note" class="note"></p>
+    <div class="sheet">
+      <div id="surface" class="ruling-lines" role="img" aria-label="Writing surface, 0 strokes">
+        <svg aria-hidden="true"><g id="strokes"></g><g id="selection"></g><g id="live"></g></svg>
       </div>
-      <p id="refused-copy-status" role="status"></p>
-      <label id="refused-data-label" for="refused-data" hidden>Stroke data that was not saved</label>
-      <textarea id="refused-data" readonly rows="6" hidden></textarea>
+      <section id="reading" aria-labelledby="reading-heading">
+        <h2 id="reading-heading" class="visually-hidden">Reading</h2>
+        <p id="reading-empty" class="note">Nothing read on this page yet.</p>
+        <div id="reading-blocks"></div>
+      </section>
     </div>
-  </section>
-  <details id="inspector">
-    <summary>What the page receives</summary>
-    <dl>
-      <dt>pointerType</dt><dd data-out="type">n/a</dd>
-      <dt>pressure</dt><dd data-out="pressure">n/a</dd>
-      <dt>tiltX, tiltY</dt><dd data-out="tilt">n/a</dd>
-      <dt>altitude, azimuth</dt><dd data-out="angles">n/a</dd>
-      <dt>events per second</dt><dd data-out="rate">n/a</dd>
-      <dt>coalesced in last move</dt><dd data-out="coalesced">n/a</dd>
-      <dt>window.appletHost</dt><dd data-out="host">n/a</dd>
-    </dl>
-    <p id="pencil-note">Pencil taps and squeezes reach this page only inside Zephium or Hylla.</p>
-    <h2>applet-pencil events</h2>
-    <ol id="pencil-log" aria-label="applet-pencil events, newest first"></ol>
-  </details>
-</main>
+  </main>
+</div>
+<div id="select-bar" role="toolbar" aria-label="Selection" hidden>
+  <span id="select-count"></span>
+  <button type="button" id="select-read" aria-describedby="reader-note">Read this</button>
+  <button type="button" id="select-delete">Delete</button>
+  <button type="button" id="select-done">Done</button>
+  <span class="hint">Drag inside the box, or use the arrow keys, to move.</span>
+</div>
+<div id="read-progress" role="status" hidden><progress aria-label="Reading"></progress><span id="read-progress-text"></span></div>
+<p id="read-message" role="alert"></p>
+<p id="status" role="status" hidden></p>
+<p id="announce" class="visually-hidden" role="status"></p>
+<section id="refused" class="visually-hidden" aria-label="Changes not saved">
+  <p id="refused-text" role="alert"></p>
+  <div id="refused-actions" hidden>
+    <div class="actions">
+      <button type="button" id="refused-copy">Copy stroke data</button>
+      <button type="button" id="refused-dismiss">Dismiss</button>
+    </div>
+    <p id="refused-copy-status" role="status"></p>
+    <label id="refused-data-label" for="refused-data" hidden>Stroke data that was not saved</label>
+    <textarea id="refused-data" readonly rows="6" hidden></textarea>
+  </div>
+</section>
+<details id="inspector">
+  <summary>What the page receives</summary>
+  <dl>
+    <dt>pointerType</dt><dd data-out="type">n/a</dd>
+    <dt>pressure</dt><dd data-out="pressure">n/a</dd>
+    <dt>tiltX, tiltY</dt><dd data-out="tilt">n/a</dd>
+    <dt>altitude, azimuth</dt><dd data-out="angles">n/a</dd>
+    <dt>events per second</dt><dd data-out="rate">n/a</dd>
+    <dt>coalesced in last move</dt><dd data-out="coalesced">n/a</dd>
+    <dt>window.appletHost</dt><dd data-out="host">n/a</dd>
+  </dl>
+  <p id="pencil-note">Pencil taps and squeezes reach this page only inside Zephium or Hylla.</p>
+  <h2>applet-pencil events</h2>
+  <ol id="pencil-log" aria-label="applet-pencil events, newest first"></ol>
+</details>
 </body>
 </html>

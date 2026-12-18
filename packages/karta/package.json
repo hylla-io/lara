@@ -1,0 +1,10 @@
+{
+  "name": "karta",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The concept graph and lessons as checked data: types, a checker, pure graph operations, cross-book merge and review scheduling.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

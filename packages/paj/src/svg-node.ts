@@ -82,7 +82,7 @@ export function shapeToNode(shape: Shape): SvgNode {
           opacity: op(shape.opacity),
           "font-size": String(shape.size),
           "font-family": MATH_FONT,
-          "font-style": "italic",
+          "font-style": shape.fontStyle ?? "italic",
           "text-anchor": shape.anchor,
           "dominant-baseline": "middle",
           class: "paj-" + shape.role,

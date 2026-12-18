@@ -48,35 +48,180 @@ button:disabled { opacity: 0.45; }
   clip-path: inset(50%); white-space: nowrap;
 }
 
-/* The ink page: the surface fills the screen; the bar and the panel float over it. */
-body.ink { position: fixed; inset: 0; overflow: hidden; }
-#surface {
+/* The notebook: a bar on top, the page list beside a sheet of paper that scrolls. */
+body.ink {
   position: fixed;
   inset: 0;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.bar .group { display: flex; gap: 6px; padding: 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
+.bar a { background: var(--bg); border-radius: 10px; }
+.bar .ruling { display: inline-flex; align-items: center; gap: 6px; }
+select, input[type="text"] {
+  min-height: var(--target);
+  padding: 0 10px;
+  font: inherit;
   color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.notebook { display: flex; min-height: 0; }
+#pages {
+  flex: 0 0 15rem;
+  overflow: auto;
+  padding: 8px 12px;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+#pages[hidden] { display: none; }
+#pages .pages-head { display: flex; align-items: center; justify-content: space-between; }
+#pages h2 { font-size: 1.1rem; margin: 8px 0; }
+#page-list { list-style: none; margin: 8px 0; padding: 0; }
+#page-list a { justify-content: flex-start; width: 100%; border-radius: 8px; text-decoration: none; color: var(--ink); }
+#page-list a[aria-current="page"] { box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
+.drawer-only { display: none; }
+.note { color: var(--muted); margin: 4px 0; }
+.note:empty, .note[hidden] { display: none; }
+#paper { flex: 1 1 auto; min-width: 0; overflow-y: auto; overflow-x: hidden; outline: none; }
+.page-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 4px 16px; }
+.page-head h1 { font-size: 1.4rem; margin: 6px 0; }
+#rename-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#rename-form[hidden] { display: none; }
+#reader-note { padding: 0 16px; }
+.sheet { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem); align-items: start; }
+
+/* The writing surface: paper with a faint optional ruling. */
+#surface {
+  position: relative;
+  min-height: 200vh;
+  color: var(--ink);
+  background-color: var(--bg);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
+  --rule: color-mix(in srgb, var(--line) 80%, transparent);
 }
-#surface svg { width: 100%; height: 100%; display: block; }
+#surface.ruling-lines { background-image: linear-gradient(to bottom, transparent 31px, var(--rule) 31px, var(--rule) 32px); background-size: 100% 32px; }
+#surface.ruling-grid {
+  background-image: linear-gradient(to bottom, transparent 31px, var(--rule) 31px, var(--rule) 32px), linear-gradient(to right, transparent 31px, var(--rule) 31px, var(--rule) 32px);
+  background-size: 32px 32px;
+}
+#surface.ruling-dots { background-image: radial-gradient(circle at 16px 16px, var(--line) 1.5px, transparent 2px); background-size: 32px 32px; }
+#surface svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; }
 #surface .live { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; opacity: 0.85; }
+#surface .lasso { fill: color-mix(in srgb, var(--accent) 8%, transparent); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 6 5; }
 #surface .erasing { opacity: 0.25; }
-.bar {
+#surface path.selected { stroke: var(--accent); stroke-width: 1; }
+#surface .select-box { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; }
+
+/* The reading, beside the ink: each group sits at the height of its ink. */
+#reading { position: relative; padding: 0 12px 24px; border-left: 1px solid var(--line); min-height: 100%; }
+#reading-empty { position: sticky; top: 8px; }
+#reading-blocks { position: relative; }
+.reading-group { position: absolute; left: 0; right: 0; display: grid; gap: 8px; }
+.block { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.block-head { display: flex; gap: 8px; align-items: baseline; font-size: 0.8rem; color: var(--muted); }
+.block-head .count { color: var(--accent); font-weight: 600; }
+.block-body { overflow-x: auto; }
+.block-body .text { margin: 4px 0; font-family: var(--serif); font-size: 1.1rem; }
+.block-body .latex { display: block; margin: 4px 0; font: 0.95rem/2 ui-monospace, monospace; white-space: pre-wrap; }
+.block-body svg.math { display: block; margin: 6px 0; fill: currentColor; color: var(--ink); }
+svg.math .radical { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linejoin: round; }
+svg.math .mark { fill: var(--accent); }
+.doubt-line { margin: 4px 0; font-size: 0.9rem; color: var(--muted); }
+.doubt-wrap { position: relative; display: inline-block; }
+button.doubt {
+  min-width: var(--target);
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline 2px var(--accent);
+  text-underline-offset: 4px;
+}
+button.doubt sup { margin-left: 2px; color: var(--accent); font-weight: 700; font-family: var(--sans); font-size: 0.7rem; }
+.doubt-pop {
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  top: 100%;
+  min-width: 12rem;
+  padding: 6px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--panel);
+  font-family: var(--sans);
+  font-size: 1rem;
+}
+.doubt-pop ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.doubt-pop button { width: 100%; justify-content: flex-start; }
+.doubt-pop .typed { display: flex; gap: 4px; }
+.block-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.block svg.hand { display: block; max-width: 100%; height: auto; margin-top: 6px; fill: currentColor; color: var(--ink); }
+.correct-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+
+/* The selection's tools and the reading's progress float over the paper's foot. */
+#select-bar, #read-progress {
   position: fixed;
-  top: max(8px, env(safe-area-inset-top));
-  left: max(8px, env(safe-area-inset-left));
-  right: max(8px, env(safe-area-inset-right));
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(max(8px, env(safe-area-inset-bottom)) + 56px);
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
   align-items: center;
-  pointer-events: none;
+  gap: 8px;
+  max-width: calc(100vw - 16px);
+  padding: 6px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 14px;
+  background: var(--panel);
 }
-.bar > * { pointer-events: auto; }
-.bar .group { display: flex; gap: 6px; padding: 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
-.bar a { background: var(--bg); border-radius: 10px; }
+#select-bar[hidden], #read-progress[hidden] { display: none; }
+#select-bar .hint { color: var(--muted); font-size: 0.85rem; }
+#read-progress { bottom: calc(max(8px, env(safe-area-inset-bottom)) + 120px); }
+button[aria-disabled="true"] { opacity: 0.55; }
+#read-message:empty { display: none; }
+#read-message {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  top: calc(env(safe-area-inset-top) + 72px);
+  max-width: min(34rem, calc(100vw - 16px));
+  margin: 0;
+  padding: 10px 14px;
+  border: 2px solid var(--accent);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+@media (max-width: 760px) {
+  .sheet { grid-template-columns: minmax(0, 1fr); }
+  #reading { border-left: 0; border-top: 1px solid var(--line); padding-top: 8px; }
+  .reading-group { position: static; margin-bottom: 12px; }
+  #pages { position: fixed; z-index: 20; top: 0; bottom: 0; left: 0; width: min(20rem, 85vw); box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.3); }
+  .drawer-only { display: inline-flex; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .doubt-pop { animation: pop-in 120ms ease-out; }
+  @keyframes pop-in { from { opacity: 0; transform: translateY(-4px); } }
+}
 #status {
   position: fixed;
   left: max(8px, env(safe-area-inset-left));

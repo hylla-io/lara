@@ -6,8 +6,12 @@
  *
  * Nothing is overwritten: an entry id already held is not stored again, and two entries that
  * touch the same thing are both kept (see conflicts()). The file system is behind LogFiles.
+ *
+ * An append that fails may leave part of its bytes in the file. The index is then read again
+ * from the file before the next write, so later entries are indexed at their true offsets; a
+ * line cut short is skipped as at start, and a whole line the failed write left is held.
  */
-import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   type Conflict,
@@ -33,9 +37,21 @@ export interface LogFiles {
 }
 
 export const nodeLogFiles: LogFiles = {
+  // fsync (FileHandle.sync, which Bun implements) before the write counts as done.
   async append(path, bytes) {
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    await appendFile(path, bytes, { mode: 0o600 });
+    const handle = await open(path, "a", 0o600);
+    try {
+      let done = 0;
+      while (done < bytes.length) {
+        const { bytesWritten } = await handle.write(bytes, done, bytes.length - done);
+        if (bytesWritten <= 0) throw new Error("the change log could not be written");
+        done += bytesWritten;
+      }
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
   },
   async readAll(path) {
     try {
@@ -69,14 +85,20 @@ export interface SeqGap {
   readonly missing: readonly (readonly [number, number])[];
 }
 
-interface Row {
+/** What the index knows of an entry without reading it from the file. */
+export interface IndexRow {
   readonly at: number;
   readonly id: string;
   readonly device: string;
   readonly seq: number;
+  /** The entry's own time, epoch milliseconds as its device gave it. */
+  readonly time: number;
   readonly kind: string;
   readonly page: string | null;
   readonly targets: readonly string[];
+}
+
+interface Row extends IndexRow {
   readonly offset: number;
   readonly length: number;
 }
@@ -115,6 +137,10 @@ export interface ChangeLog {
   pull(options: { device: string; after: string; limit: number }): Promise<PullReply>;
   /** Entries naming a page, in arrival order. */
   entriesOfPage(page: string): Promise<LoggedEntry[]>;
+  /** The index rows, in arrival order; nothing is read from the file. */
+  rows(): readonly IndexRow[];
+  /** The entries whose index rows pass the test, in arrival order. */
+  select(test: (row: IndexRow) => boolean): Promise<LoggedEntry[]>;
   all(): Promise<LoggedEntry[]>;
   conflicts(): Promise<Conflict[]>;
   gaps(): SeqGap[];
@@ -149,17 +175,19 @@ function rangesMissing(seqs: ReadonlySet<number>): [number, number][] {
 export async function openChangeLog(options: { dir: string; files?: LogFiles; caps?: Caps }): Promise<ChangeLog> {
   const files = options.files ?? nodeLogFiles;
   const path = join(options.dir, "log", "changes.jsonl");
-  const rows: Row[] = [];
-  const byId = new Map<string, Row>();
-  const seqs = new Map<string, Set<number>>();
-  const targets = new Set<string>();
-  const pages = new Set<string>();
+  let rows: Row[] = [];
+  let byId = new Map<string, Row>();
+  let seqs = new Map<string, Set<number>>();
+  let targets = new Set<string>();
+  let pages = new Set<string>();
   let size = 0;
   let skipped = 0;
   let needsNewline = false;
+  /** Set when an append failed and the index may no longer match the file. */
+  let stale = false;
 
   const index = (entry: Entry, at: number, offset: number, length: number): Row => {
-    const row: Row = { at, id: entry.id, device: entry.device, seq: entry.seq, kind: entry.kind, page: pageOf(entry), targets: entryTargets(entry), offset, length };
+    const row: Row = { at, id: entry.id, device: entry.device, seq: entry.seq, time: entry.time, kind: entry.kind, page: pageOf(entry), targets: entryTargets(entry), offset, length };
     rows.push(row);
     byId.set(row.id, row);
     let s = seqs.get(row.device);
@@ -170,33 +198,47 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
     return row;
   };
 
-  const raw = (await files.readAll(path)) ?? new Uint8Array();
-  size = raw.length;
-  let start = 0;
-  for (let i = 0; i <= raw.length; i++) {
-    if (i < raw.length && raw[i] !== 10) continue;
-    if (i === raw.length) {
-      if (start < raw.length) {
-        skipped += 1;
-        needsNewline = true;
+  /** Reads the whole file into a fresh index. */
+  const load = async (): Promise<void> => {
+    const raw = (await files.readAll(path)) ?? new Uint8Array();
+    rows = [];
+    byId = new Map();
+    seqs = new Map();
+    targets = new Set();
+    pages = new Set();
+    size = raw.length;
+    skipped = 0;
+    needsNewline = false;
+    let start = 0;
+    for (let i = 0; i <= raw.length; i++) {
+      if (i < raw.length && raw[i] !== 10) continue;
+      if (i === raw.length) {
+        if (start < raw.length) {
+          skipped += 1;
+          needsNewline = true;
+        }
+        break;
       }
-      break;
+      const line = raw.subarray(start, i);
+      const offset = start;
+      start = i + 1;
+      if (line.length === 0) continue;
+      try {
+        const value = JSON.parse(decoder.decode(line)) as { at?: unknown; entry?: unknown };
+        const entry = validateEntry(value.entry);
+        const at = value.at;
+        const last = rows.at(-1)?.at ?? 0;
+        if (typeof at !== "number" || !Number.isSafeInteger(at) || at <= last || byId.has(entry.id)) throw new Error("out of order");
+        index(entry, at, offset, line.length);
+      } catch {
+        skipped += 1;
+      }
     }
-    const line = raw.subarray(start, i);
-    const offset = start;
-    start = i + 1;
-    if (line.length === 0) continue;
-    try {
-      const value = JSON.parse(decoder.decode(line)) as { at?: unknown; entry?: unknown };
-      const entry = validateEntry(value.entry);
-      const at = value.at;
-      const last = rows.at(-1)?.at ?? 0;
-      if (typeof at !== "number" || !Number.isSafeInteger(at) || at <= last || byId.has(entry.id)) throw new Error("out of order");
-      index(entry, at, offset, line.length);
-    } catch {
-      skipped += 1;
-    }
-  }
+    stale = false;
+  };
+
+  await load();
+  const skippedAtStart = skipped;
 
   let queue: Promise<unknown> = Promise.resolve();
   const serial = <T>(work: () => Promise<T>): Promise<T> => {
@@ -221,6 +263,7 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
   };
 
   const store = async (entries: readonly Entry[]): Promise<AppendResult> => {
+    if (stale) await load();
     const fresh: Entry[] = [];
     const ids = new Set<string>();
     for (const e of entries) {
@@ -245,7 +288,14 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
         all.set(l, o);
         o += l.length;
       }
-      await files.append(path, all);
+      try {
+        await files.append(path, all);
+      } catch (e) {
+        stale = true;
+        // Read the file again now; if that fails too, the next write tries before it appends.
+        await load().catch(() => undefined);
+        throw e;
+      }
       needsNewline = false;
     }
     const added: LoggedEntry[] = [];
@@ -277,10 +327,11 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
   const all = (): Promise<LoggedEntry[]> => serial(() => Promise.all(rows.map(read)));
 
   return {
-    skipped,
+    skipped: skippedAtStart,
     append: (entries) => serial(() => store(entries)),
     appendLocal: (build) =>
-      serial(() => {
+      serial(async () => {
+        if (stale) await load();
         const local = new Map<string, number>();
         const turn: LocalTurn = {
           head: rows.at(-1)?.at ?? 0,
@@ -312,6 +363,8 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
       return { v: 1, entries, cursor: cursorAt(last), more: i < rows.length };
     },
     entriesOfPage: (page) => serial(() => Promise.all(rows.filter((r) => r.page === page).map(read))),
+    rows: () => rows,
+    select: (test) => serial(() => Promise.all(rows.filter(test).map(read))),
     all,
     conflicts: async () => findConflicts(await all()),
     gaps,

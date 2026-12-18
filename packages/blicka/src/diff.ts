@@ -11,7 +11,10 @@ export interface Hunk {
 /** Above this many cells the alignment is refused, bounding the work a hostile input can cause. */
 export const MAX_CELLS = 4_000_000;
 
-function table(a: string, b: string): Uint32Array {
+/** A string, or a list of tokens: anything compared item by item. */
+export type Sequence = ArrayLike<string>;
+
+function table(a: Sequence, b: Sequence): Uint32Array {
   if ((a.length + 1) * (b.length + 1) > MAX_CELLS) {
     throw new RangeError(`blicka diff: inputs too long (${a.length} x ${b.length})`);
   }
@@ -46,7 +49,7 @@ export function editDistance(a: string, b: string): number {
 }
 
 /** The regions where a and b differ, in order, from one minimal alignment. */
-export function hunks(a: string, b: string): Hunk[] {
+export function hunks(a: Sequence, b: Sequence): Hunk[] {
   if (a === b) return [];
   const d = table(a, b);
   const w = b.length + 1;
@@ -80,6 +83,28 @@ export function hunks(a: string, b: string): Hunk[] {
   }
   return out;
 }
+
+/**
+ * The hunks of a and b with characters that carry no meaning trimmed from both ends of each
+ * side; a hunk left empty on both sides is dropped. For LaTeX pass MEANINGLESS, so spacing and
+ * brace changes are not counted as differences.
+ */
+export function significantHunks(a: Sequence, b: Sequence, ignore: RegExp): Hunk[] {
+  const out: Hunk[] = [];
+  for (const h of hunks(a, b)) {
+    let { aStart, aEnd, bStart, bEnd } = h;
+    while (aStart < aEnd && ignore.test(a[aStart]!)) aStart++;
+    while (aEnd > aStart && ignore.test(a[aEnd - 1]!)) aEnd--;
+    while (bStart < bEnd && ignore.test(b[bStart]!)) bStart++;
+    while (bEnd > bStart && ignore.test(b[bEnd - 1]!)) bEnd--;
+    if (aStart === aEnd && bStart === bEnd) continue;
+    out.push({ aStart, aEnd, bStart, bEnd });
+  }
+  return out;
+}
+
+/** Characters (or tokens) that never change what LaTeX or text says. */
+export const MEANINGLESS = /^[\s{}]$/;
 
 /** Widens an empty side by one neighbouring character, so a mark always covers something. */
 export function widen(h: Hunk, a: string, b: string): Hunk {

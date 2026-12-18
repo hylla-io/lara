@@ -17,9 +17,12 @@
       "name": "lara-server",
       "version": "0.0.0",
       "dependencies": {
+        "blicka": "workspace:*",
+        "kvot": "workspace:*",
         "lara-delat": "workspace:*",
         "lara-sida": "workspace:*",
         "linje": "workspace:*",
+        "uttag": "workspace:*",
       },
     },
     "apps/lara-sida": {
@@ -27,12 +30,24 @@
       "version": "0.0.0",
       "dependencies": {
         "@hylla-io/paj": "workspace:*",
+        "blicka": "workspace:*",
+        "handstil": "workspace:*",
+        "kvot": "workspace:*",
+        "lara-delat": "workspace:*",
         "linje": "workspace:*",
       },
     },
     "experiments/former": {
       "name": "lara-former",
       "version": "0.0.0",
+    },
+    "experiments/lastest": {
+      "name": "lara-lastest",
+      "version": "0.0.0",
+      "dependencies": {
+        "blicka": "workspace:*",
+        "uttag": "workspace:*",
+      },
     },
     "packages/blicka": {
       "name": "blicka",
@@ -63,6 +78,9 @@
     "packages/paj": {
       "name": "@hylla-io/paj",
       "version": "0.0.0",
+      "dependencies": {
+        "kvot": "workspace:*",
+      },
     },
     "packages/uttag": {
       "name": "uttag",
@@ -129,6 +147,8 @@
     "lara-delat": ["lara-delat@workspace:apps/lara-delat"],
 
     "lara-former": ["lara-former@workspace:experiments/former"],
+
+    "lara-lastest": ["lara-lastest@workspace:experiments/lastest"],
 
     "lara-server": ["lara-server@workspace:apps/lara-server"],
 

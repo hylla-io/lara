@@ -8,6 +8,9 @@
  * Binds 127.0.0.1, and with --tailscale also the first address in 100.64.0.0/10, one listener
  * each; never 0.0.0.0. Every request's Host must name the listener (DNS rebinding); every write
  * to /api/ must come from the page's own origin; every /sync/ request must be signed.
+ *
+ * The notebook endpoints (pages, the reader, readings, the math door) are in notebook.ts; the
+ * reader is set up once at start from OPENROUTER_API_KEY and --read-model (reader.ts).
  */
 import { type FSWatcher, watch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
@@ -19,12 +22,21 @@ import { type Applet, appletFile, buildApplet, readTree } from "./applet.ts";
 import { nodeBlobFiles, openBlobStore } from "./blobs.ts";
 import { type ChangeLog, nodeLogFiles, openChangeLog } from "./changelog.ts";
 import { deviceRegistryAt, parseCommand, runDeviceCommand } from "./cli.ts";
-import { createNonceMemory } from "./replay.ts";
+import { privateTextFile } from "./files.ts";
+import { DEFAULT_MATH_URL, mathDoor } from "./math.ts";
+import { createNotebook, isNotebookPath, type Notebook } from "./notebook.ts";
+import { createPageStore } from "./pages.ts";
+import { makeReader, type Reader, spent, todayLedger } from "./reader.ts";
+import { createReadingStore } from "./readings.ts";
+import { createNonceMemory, openReplayFloor } from "./replay.ts";
+import { jsonlLedger } from "uttag";
 import {
   cacheControl,
   contentType,
+  DEFAULT_ESTIMATE_USD_PER_CALL,
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_PAGES,
+  DEFAULT_MAX_USD_PER_DAY,
   hostAllowed,
   type NetIface,
   originAllowed,
@@ -59,8 +71,14 @@ export { createStrokeStore, foldEntries, importLegacy, MAC_PAGE_DEVICE, type Pag
 export { type AppendResult, CapError, type ChangeLog, type LogFiles, nodeLogFiles, openChangeLog, type SeqGap } from "./changelog.ts";
 export { type BlobFiles, BlobInputError, type BlobStore, nodeBlobFiles, openBlobStore } from "./blobs.ts";
 export { createDeviceRegistry, type Device, type DeviceFiles, type DeviceRegistry, nodeDeviceFiles } from "./devices.ts";
-export { createNonceMemory, type NonceMemory, type NonceVerdict } from "./replay.ts";
-export { checkEntry, handleSync, pathWithQuery, type SyncDeps } from "./sync.ts";
+export { createNonceMemory, DEFAULT_NONCES_PER_DEVICE, type FloorFiles, type NonceMemory, type NonceVerdict, openReplayFloor, type ReplayFloor } from "./replay.ts";
+export { checkEntry, handleSync, pathWithQuery, type SyncDeps, UNAUTHORISED_BODY } from "./sync.ts";
+export { privateTextFile, type TextFile } from "./files.ts";
+export { checkTitle, createPageStore, DEFAULT_TITLE, FIRST_PAGE, foldPages, PageInputError, type PageStore, type PageSummary } from "./pages.ts";
+export { type CorrectionReason, createReadingStore, foldReadings, type PageBox, parseBlocks, ReadingInputError, type ReadingRecord, type ReadingStore } from "./readings.ts";
+export { KEY_VARIABLE, localDay, makeReader, OPENROUTER_BASE_URL, type Reader, type ReaderSetup, spent, todayLedger } from "./reader.ts";
+export { DEFAULT_MATH_URL, isMathOp, MATH_OPS, type MathAnswer, type MathDoor, mathDoor, type MathOp, type MathSetup, SECRET_VARIABLE } from "./math.ts";
+export { API_CONFIG, API_MATH, API_PAGES, API_READ, API_READINGS, createNotebook, isNotebookPath, loadStyle, type Notebook, type NotebookDeps } from "./notebook.ts";
 export { type Applet, appletFile, buildApplet } from "./applet.ts";
 export { type Command, parseCommand, runDeviceCommand } from "./cli.ts";
 
@@ -122,6 +140,17 @@ export interface StartOptions {
   /** Epoch milliseconds; defaults to Date.now. */
   readonly now?: () => number;
   readonly randomBytes?: (n: number) => Uint8Array;
+  /** The reader's model id (--read-model); without it the reader is not ready. */
+  readonly readModel?: string | null;
+  readonly providers?: readonly string[];
+  readonly maxUsdPerDay?: number;
+  readonly estimateUsdPerCall?: number;
+  /** Reads an environment variable when called; defaults to process.env. */
+  readonly env?: (name: string) => string | undefined;
+  /** The network edge for the model and the math service; defaults to the global fetch. */
+  readonly fetch?: typeof fetch;
+  /** Replaces the reader made from the environment; given in tests. */
+  readonly reader?: Reader;
 }
 
 export interface RunningServer {
@@ -133,6 +162,7 @@ export interface RunningServer {
 interface Context {
   readonly options: StartOptions;
   readonly store: StrokeStore;
+  readonly notebook: Notebook;
   readonly sync: SyncDeps;
   readonly staticRoot: string;
   readonly bundles: () => Bundles;
@@ -170,12 +200,16 @@ function serveApplet(ctx: Context, path: string, head: boolean): Response {
 }
 
 async function serveApi(ctx: Context, request: Request, path: string, host: string, secure: boolean): Promise<Response> {
-  const page = new URL(request.url).searchParams.get("page") ?? "";
+  const query = new URL(request.url).searchParams;
+  const page = query.get("page") ?? "";
   try {
-    if (request.method === "GET" && path === API_STROKES) {
-      const { strokes, skipped } = await ctx.store.list(page);
-      if (skipped > 0) ctx.options.log("lara-server: page " + page + ": " + skipped + " unreadable entries skipped");
-      return json(200, { page, strokes });
+    if (request.method === "GET") {
+      if (path === API_STROKES) {
+        const { strokes, skipped } = await ctx.store.list(page);
+        if (skipped > 0) ctx.options.log("lara-server: page " + page + ": " + skipped + " unreadable entries skipped");
+        return json(200, { page, strokes });
+      }
+      return (await ctx.notebook.get(path, query)) ?? text(404, "not found");
     }
     if (request.method !== "POST") return text(405, "GET or POST only");
     if (!originAllowed({ origin: request.headers.get("origin"), host, secure })) return text(403, "this Origin may not write");
@@ -190,7 +224,7 @@ async function serveApi(ctx: Context, request: Request, path: string, host: stri
     if (path === API_STROKES) return json(200, await ctx.store.add(page, body));
     if (path === API_HIDE) return json(200, { hidden: await ctx.store.hide(page, body) });
     if (path === API_SHOW) return json(200, { shown: await ctx.store.show(page, body) });
-    return text(404, "not found");
+    return (await ctx.notebook.post(path, body)) ?? text(404, "not found");
   } catch (e) {
     if (e instanceof StoreInputError) return text(400, e.message);
     if ((e as Error).name === "CapError") return text(507, (e as Error).message);
@@ -205,7 +239,7 @@ async function handle(ctx: Context, request: Request, boundAddress: string, secu
   }
   const path = new URL(request.url).pathname;
   if (path.startsWith(SYNC_PREFIX)) return handleSync(ctx.sync, request);
-  if (path === API_STROKES || path.startsWith(API_STROKES + "/")) return serveApi(ctx, request, path, host, secure);
+  if (path === API_STROKES || path.startsWith(API_STROKES + "/") || isNotebookPath(path)) return serveApi(ctx, request, path, host, secure);
   if (request.method !== "GET" && request.method !== "HEAD") return text(405, "GET and HEAD only");
   if (path.startsWith("/applet/")) return serveApplet(ctx, path, request.method === "HEAD");
   return serveStatic(ctx, path, request.method === "HEAD");
@@ -216,7 +250,7 @@ function defaultRandomBytes(n: number): Uint8Array {
 }
 
 /** Opens the change log and blobs with the byte cap shared between them. */
-async function openStores(options: StartOptions, now: () => number): Promise<{ log: ChangeLog; sync: Omit<SyncDeps, "devices" | "nonces" | "newNonce" | "now">; store: StrokeStore }> {
+async function openStores(options: StartOptions, now: () => number): Promise<{ log: ChangeLog; sync: Pick<SyncDeps, "log" | "blobs">; store: StrokeStore }> {
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   let logBytes = (): number => 0;
   const blobs = await openBlobStore({ files: nodeBlobFiles(join(options.dataDir, "blobs")), caps: { maxBytes, otherBytes: () => logBytes() } });
@@ -241,16 +275,49 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const statics = await readTree(staticRoot);
   let applet = await buildApplet({ statics, bundles });
   const stores = await openStores(options, now);
+  const env = options.env ?? ((name: string) => process.env[name]);
+  const netFetch = options.fetch ?? fetch;
+  const pages = createPageStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
+  await pages.ensureFirst();
+  const ledger = todayLedger({ ledger: jsonlLedger({ path: join(options.dataDir, "ledger.jsonl") }), now });
+  const maxUsdPerDay = options.maxUsdPerDay ?? DEFAULT_MAX_USD_PER_DAY;
+  const reader =
+    options.reader ??
+    makeReader({
+      env,
+      readModel: options.readModel ?? null,
+      providers: options.providers ?? [],
+      maxUsdPerDay,
+      estimateUsdPerCall: options.estimateUsdPerCall ?? DEFAULT_ESTIMATE_USD_PER_CALL,
+      ledger,
+      now,
+      onLedgerError: () => log("lara-server: the ledger could not be written"),
+      fetch: netFetch,
+    });
+  log("lara-server: reader " + (reader.ready ? "ready, model " + reader.modelName : "not ready: " + reader.why));
+  const notebook = createNotebook({
+    pages,
+    readings: createReadingStore({ log: stores.log, now, newId: () => crypto.randomUUID() }),
+    reader,
+    math: mathDoor({ url: env("FUNDERA_URL") || DEFAULT_MATH_URL, env, fetch: (u, init) => netFetch(u, init), timeout: (ms) => AbortSignal.timeout(ms) }),
+    style: privateTextFile(join(options.dataDir, "style.json")),
+    maxUsdPerDay,
+    spentToday: async () => spent(await ledger.entries()),
+    log,
+  });
+  const floor = await openReplayFloor({ files: privateTextFile(join(options.dataDir, "replay.json")) });
   const listeners: ReturnType<typeof Bun.serve>[] = [];
   const watchers: FSWatcher[] = [];
   let port = options.port;
   const ctx: Context = {
     options,
     store: stores.store,
+    notebook,
     sync: {
       ...stores.sync,
       devices: deviceRegistryAt(options.dataDir),
       nonces: createNonceMemory(),
+      floor,
       now,
       newNonce: () => toBase64url(randomBytes(16)),
       onGaps: (gaps) => {
@@ -365,6 +432,10 @@ if (import.meta.main) {
       log: console.log,
       maxPages: args.maxPages,
       maxBytes: args.maxBytes,
+      readModel: args.readModel,
+      providers: args.providers,
+      maxUsdPerDay: args.maxUsdPerDay,
+      estimateUsdPerCall: args.estimateUsdPerCall,
       ...(args.tlsCert !== null && args.tlsKey !== null ? { tls: { cert: args.tlsCert, key: args.tlsKey } } : {}),
     });
   } catch (e) {

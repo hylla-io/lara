@@ -1,0 +1,42 @@
+;; fundera: the macOS sandbox for one Lean check (sandbox-exec -f this-file -D ...).
+;;
+;; It starts from "deny everything" and opens only what lean needs. Found by
+;; experiment with Lean 4.37.1 (elan toolchain) on macOS: each rule below is one
+;; the check fails without.
+;;
+;; Parameters (sandbox-exec -D NAME=value), all real paths (no symlinks):
+;;   TOOLCHAIN  the Lean toolchain folder (lean --print-prefix), e.g. ~/.elan/toolchains/...
+;;   WORK       the fresh temporary folder of this one request; it holds Check.lean
+;;   PROJECT    optional: the Lake project (with mathlib) the check runs in
+
+(version 1)
+(deny default)
+
+;; Apple's base set for any program: the system libraries, the dyld cache,
+;; /dev/null and /dev/urandom, and a few system services. No user files, no network.
+(import "system.sb")
+
+;; Run only the toolchain's lean.
+(allow process-exec (literal (string-append (param "TOOLCHAIN") "/bin/lean")))
+
+;; Read the toolchain: the lean binary, its libraries and the core .olean files.
+(allow file-read* (subpath (param "TOOLCHAIN")))
+
+;; Read and write only inside this request's own temporary folder.
+(allow file-read* file-write* (subpath (param "WORK")))
+
+;; lean resolves the real path of its own binary and of its input file, which needs
+;; the metadata (not the contents) of each parent folder. Without it lean stops with
+;; "failed to resolve symbolic links when locating application".
+(allow file-read-metadata
+  (path-ancestors (param "TOOLCHAIN"))
+  (path-ancestors (param "WORK")))
+
+;; With a Lake project: read the project (its .lake/packages hold mathlib), and let
+;; "lake env" start lean, which needs fork and the exec of lake.
+(if (param "PROJECT")
+  (begin
+    (allow file-read* (subpath (param "PROJECT")))
+    (allow file-read-metadata (path-ancestors (param "PROJECT")))
+    (allow process-fork)
+    (allow process-exec (literal (string-append (param "TOOLCHAIN") "/bin/lake")))))

@@ -104,6 +104,8 @@ export interface Pen {
   path(points: readonly Vec2[], style?: PathStyle): void;
   /** A row of the equation column; it rises a little as it fades in. */
   equation(row: number, text: string, style?: TextStyle): void;
+  /** Ready-made shape records in screen pixels, such as a formula from paj/math; hidden ones are dropped. */
+  add(shapes: readonly Shape[]): void;
   shapes(): readonly Shape[];
 }
 
@@ -278,6 +280,9 @@ export function createPen(options: PenOptions): Pen {
       const opacity = opacityOf(style.opacity);
       const rise = reducedMotion ? 0 : (1 - Math.max(0, opacity)) * 12;
       screenText([column.x, column.top + row * column.rowHeight + rise], text, { size: 27, anchor: "start", ...style }, "equation");
+    },
+    add(shapes) {
+      for (const s of shapes) if (!hidden(s.opacity)) out.push(s);
     },
     shapes: () => out,
   };

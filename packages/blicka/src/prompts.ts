@@ -25,14 +25,16 @@ export const PROMPTS = {
     "- kind \"text\": words; text holds them, latex is null. Mathematics inside a sentence goes into text as LaTeX between $ signs.",
     "- kind \"math\": mathematics on its own; latex holds it, text is null.",
     "- box: where the block sits, as fractions of the page from the top left (x, y, w, h, each 0 to 1), or null if unsure.",
-    "- doubt: 0 when every mark is plain, up to 1 when the block cannot be read.",
+    "- doubt: 0 when every mark is plain, up to 1 when the block cannot be read. A block with a marked span has doubt above 0. A block with doubt above 0 has a marked span, or a why.",
     "- doubts: one entry per " + MARK_OPEN + "..." + MARK_CLOSE + " span in the block, in the order they appear (text first, then latex). read is exactly the characters inside the span; alternatives are the other readings, most likely first, never including read; why says briefly what makes it unsure, or null.",
+    "- why: when the whole block is unsure and no single span can be marked (a smudge, a strike through everything), say why in a few words; else null.",
     "",
     "Reply with JSON only, fitting the schema you are given.",
   ].join("\n"),
   task: "Read the handwriting in this picture.",
   hintsHeading: "Context from the caller. Use it only to choose between readings the marks allow; never to change what is written:",
-  styleHeading: "How this person writes. Use it to read their marks; it never changes what they wrote:",
+  styleHeading: "How this person shapes their marks. Use it only to tell apart shapes that look alike. It never says what the person meant to write.",
+  styleClosing: "These are shapes only. Never correct the mathematics: copy every character as written, even when it is wrong.",
   repair: (problems: readonly string[]): string =>
     [
       "Your reply could not be used:",
@@ -54,7 +56,7 @@ export const REPLY_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["kind", "text", "latex", "box", "doubt", "doubts"],
+        required: ["kind", "text", "latex", "box", "doubt", "doubts", "why"],
         properties: {
           kind: { type: "string", enum: ["text", "math", "figure", "crossed-out"] },
           text: nullable("string"),
@@ -71,6 +73,7 @@ export const REPLY_SCHEMA = {
             ],
           },
           doubt: { type: "number" },
+          why: nullable("string"),
           doubts: {
             type: "array",
             items: {

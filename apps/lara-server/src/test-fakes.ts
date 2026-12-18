@@ -5,20 +5,31 @@ import type { BlobFiles } from "./blobs.ts";
 import type { LogFiles } from "./changelog.ts";
 import type { DeviceFiles } from "./devices.ts";
 
-export function memoryLogFiles(): LogFiles & { data: Map<string, Uint8Array>; appends: number } {
+/**
+ * Set failNextAfter to n and the next append writes only its first n bytes, then throws, as a
+ * full disk does partway through a write.
+ */
+export function memoryLogFiles(): LogFiles & { data: Map<string, Uint8Array>; appends: number; failNextAfter: number | null; failReads: boolean } {
   const data = new Map<string, Uint8Array>();
   const fake = {
     data,
     appends: 0,
+    failNextAfter: null as number | null,
+    failReads: false,
     async append(path: string, bytes: Uint8Array) {
+      const cut = fake.failNextAfter;
+      fake.failNextAfter = null;
+      const part = cut === null ? bytes : bytes.subarray(0, Math.min(cut, bytes.length));
       const old = data.get(path) ?? new Uint8Array();
-      const next = new Uint8Array(old.length + bytes.length);
+      const next = new Uint8Array(old.length + part.length);
       next.set(old);
-      next.set(bytes, old.length);
+      next.set(part, old.length);
       data.set(path, next);
+      if (cut !== null) throw new Error("no space left on the device");
       fake.appends += 1;
     },
     async readAll(path: string) {
+      if (fake.failReads) throw new Error("the disk does not answer");
       const d = data.get(path);
       return d ? new Uint8Array(d) : null;
     },
@@ -69,3 +80,21 @@ export function counterIds(): () => string {
 }
 
 export const encode = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text) as Uint8Array<ArrayBuffer>;
+
+/** A text file held in memory; set failWrites to make write throw. */
+export function memoryTextFile(text: string | null = null): { text: string | null; failWrites: boolean; writes: number; read(): Promise<string | null>; write(t: string): Promise<void> } {
+  const fake = {
+    text,
+    failWrites: false,
+    writes: 0,
+    async read() {
+      return fake.text;
+    },
+    async write(t: string) {
+      if (fake.failWrites) throw new Error("the disk is full");
+      fake.text = t;
+      fake.writes += 1;
+    },
+  };
+  return fake;
+}

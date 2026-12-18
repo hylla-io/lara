@@ -15,7 +15,9 @@ export type InkOp =
 export type InkAction =
   | { readonly kind: "add"; readonly id: string }
   | { readonly kind: "erase"; readonly ids: readonly string[] }
-  | { readonly kind: "clear"; readonly ids: readonly string[] };
+  | { readonly kind: "clear"; readonly ids: readonly string[] }
+  /** A move adds moved copies under new ids and hides the originals, so the server log stays append-only. */
+  | { readonly kind: "move"; readonly from: readonly string[]; readonly to: readonly string[] };
 
 export interface InkState {
   /** Every stroke added, oldest first, hidden ones included. */
@@ -91,24 +93,76 @@ export function clearAll(state: InkState): InkStep {
   return { state: next, ops: [{ kind: "hide", ids }] };
 }
 
-function idsOf(action: InkAction): readonly string[] {
-  return action.kind === "add" ? [action.id] : action.ids;
+/** The result of a move: the step, and the ids the moved strokes now have, in the order given. */
+export interface MoveStep extends InkStep {
+  readonly ids: readonly string[];
+}
+
+/**
+ * Moves the given visible strokes by (dx, dy) as one undoable action. Each moved stroke is a
+ * copy under a new id from `makeId`; the original is hidden.
+ */
+export function moveStrokes(
+  state: InkState,
+  options: { readonly ids: readonly string[]; readonly dx: number; readonly dy: number; readonly makeId: () => string },
+): MoveStep {
+  const { dx, dy, makeId } = options;
+  const wanted = new Set(options.ids);
+  const picked = visibleStrokes(state).filter((s) => wanted.has(s.meta.id));
+  if (picked.length === 0 || !Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) {
+    return { state, ops: [], ids: picked.map((s) => s.meta.id) };
+  }
+  const copies: Stroke[] = picked.map((s) => ({
+    meta: { ...s.meta, id: makeId() },
+    samples: s.samples.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })),
+  }));
+  const from = picked.map((s) => s.meta.id);
+  const to = copies.map((s) => s.meta.id);
+  const added = { ...state, strokes: [...state.strokes, ...copies] };
+  const next = pushUndo(withHidden(added, from, true), { kind: "move", from, to });
+  const ops: InkOp[] = [...copies.map((stroke): InkOp => ({ kind: "add", stroke })), { kind: "hide", ids: from }];
+  return { state: next, ops, ids: to };
+}
+
+/** The ids an action shows and hides when it is done; undo swaps them. */
+function effect(action: InkAction): { show: readonly string[]; hide: readonly string[] } {
+  switch (action.kind) {
+    case "add":
+      return { show: [action.id], hide: [] };
+    case "erase":
+    case "clear":
+      return { show: [], hide: action.ids };
+    case "move":
+      return { show: action.to, hide: action.from };
+  }
+}
+
+function applyEffect(state: InkState, show: readonly string[], hide: readonly string[]): InkStep {
+  let next = state;
+  const ops: InkOp[] = [];
+  if (hide.length > 0) {
+    next = withHidden(next, hide, true);
+    ops.push({ kind: "hide", ids: hide });
+  }
+  if (show.length > 0) {
+    next = withHidden(next, show, false);
+    ops.push({ kind: "show", ids: show });
+  }
+  return { state: next, ops };
 }
 
 export function undo(state: InkState): InkStep {
   const action = state.undo[state.undo.length - 1];
   if (!action) return { state, ops: [] };
-  const ids = idsOf(action);
-  const hide = action.kind === "add";
+  const { show, hide } = effect(action);
   const moved = { ...state, undo: state.undo.slice(0, -1), redo: [...state.redo, action] };
-  return { state: withHidden(moved, ids, hide), ops: [{ kind: hide ? "hide" : "show", ids }] };
+  return applyEffect(moved, hide, show);
 }
 
 export function redo(state: InkState): InkStep {
   const action = state.redo[state.redo.length - 1];
   if (!action) return { state, ops: [] };
-  const ids = idsOf(action);
-  const hide = action.kind !== "add";
+  const { show, hide } = effect(action);
   const moved = { ...state, redo: state.redo.slice(0, -1), undo: [...state.undo, action] };
-  return { state: withHidden(moved, ids, hide), ops: [{ kind: hide ? "hide" : "show", ids }] };
+  return applyEffect(moved, show, hide);
 }

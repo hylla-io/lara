@@ -5,6 +5,11 @@
   "description": "Animation scenes as a pure function of time.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./math": "./src/math/index.ts",
+    "./demo": "./src/demo/all.ts"
+  },
+  "dependencies": {
+    "kvot": "workspace:*"
   }
 }

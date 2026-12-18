@@ -1,12 +1,12 @@
 /** Checks a model's reply against the reply schema by hand and turns it into blocks. */
 import type { ModelReply } from "./model.ts";
 import { MARK_CLOSE, MARK_OPEN } from "./prompts.ts";
+import { MARKED_DOUBT_FLOOR, settleDoubt } from "./doubt.ts";
 import { BLOCK_KINDS, type Block, type BlockKind, type Box, clamp01, type DoubtMark } from "./reading.ts";
 
 export type ReplyCheck = { readonly ok: true; readonly blocks: Block[] } | { readonly ok: false; readonly problems: string[] };
 
-/** A block with marks has at least this doubt, whatever the model said. */
-export const MARKED_DOUBT_FLOOR = 0.1;
+export { MARKED_DOUBT_FLOOR };
 
 /** How far outside 0..1 a box number may stray and still be clamped rather than refused. */
 const BOX_SLACK = 0.05;
@@ -123,6 +123,7 @@ function checkBlock(raw: unknown, at: string, problems: string[]): Block | undef
   }
   const rawText = optString(raw, "text", at, problems);
   const rawLatex = optString(raw, "latex", at, problems);
+  const why = optString(raw, "why", at, problems)?.trim();
   const box = checkBox(raw.box, at, problems);
   const doubt = raw.doubt;
   if (typeof doubt !== "number" || !Number.isFinite(doubt)) problems.push(`${at}.doubt must be a number from 0 to 1`);
@@ -161,14 +162,14 @@ function checkBlock(raw: unknown, at: string, problems: string[]): Block | undef
   if (k === "math" && clean.latex === undefined) problems.push(`${at} is math but has no latex`);
   if ((k === "text" || k === "figure") && clean.text === undefined) problems.push(`${at} is ${k} but has no text`);
   if (problems.length > before) return undefined;
-  const level = clamp01(doubt as number);
-  return {
+  return settleDoubt({
     kind: k,
     ...clean,
     ...(box ? { box } : {}),
-    doubt: doubts.length > 0 ? Math.max(level, MARKED_DOUBT_FLOOR) : level,
+    doubt: clamp01(doubt as number),
     doubts,
-  };
+    ...(why ? { why } : {}),
+  });
 }
 
 /** Validates a reply; on success the blocks carry clean fields and located doubt marks. */

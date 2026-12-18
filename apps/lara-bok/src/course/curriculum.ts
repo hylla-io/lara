@@ -9,6 +9,7 @@ import type { StateStore } from "../state.ts";
 import type { Held } from "./pieces.ts";
 import type { SetKind } from "./problem-sets.ts";
 import { GRAPH_BUILDER_SYSTEM } from "./prompts.ts";
+import { graphLogKey, setAsideIfLibraryGrew } from "./set-aside.ts";
 
 export const TRACK_GROUPS = ["relearn", "new", "fun"] as const;
 export type TrackGroup = (typeof TRACK_GROUPS)[number];
@@ -275,6 +276,8 @@ export interface CurriculumOptions {
   estimateUsd?: (request: Request) => number;
   retryLost?: boolean;
   onLost?: (lost: readonly LostCall[]) => Promise<void>;
+  /** Told in one line when a call log written for a smaller library is set aside. */
+  onSetAside?: (line: string) => void;
 }
 
 export interface CurriculumResult {
@@ -295,8 +298,11 @@ export async function planCurriculum(o: CurriculumOptions): Promise<CurriculumRe
   const scheduler = o.scheduler ?? simpleScheduler();
   const daysPerUnit = o.daysPerUnit ?? 2;
   const message = curriculumMessage(o.graph, tracks, o.setProblems);
+  const base = "curriculum-" + shortHash(message);
+  const key = graphLogKey(base, o.graph);
+  await setAsideIfLibraryGrew({ store: o.store, path: o.calls, key, base, graph: o.graph, say: o.onSetAside ?? (() => {}), what: "curriculum" });
   const log = await CallLog.open({
-    store: o.store, path: o.calls, key: "curriculum-" + shortHash(message), model: o.model, tag: CURRICULUM_TAG,
+    store: o.store, path: o.calls, key, olderKeys: [base], model: o.model, tag: CURRICULUM_TAG,
     otherJob: "lara-bok: the curriculum call log belongs to another graph; the graph changed since it was written",
     ...(o.estimateUsd ? { estimateUsd: o.estimateUsd } : {}),
   });

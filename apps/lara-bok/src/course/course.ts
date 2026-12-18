@@ -213,7 +213,7 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
   await o.store.write(files.merged, toJson(merged.graph));
 
   say("Problem sets");
-  const sets = await ingestProblemSets({ ...common, ...sonnetCost, graph: merged.graph, sets: o.course.sets, model: o.sonnet, calls: files.setsCalls });
+  const sets = await ingestProblemSets({ ...common, ...sonnetCost, graph: merged.graph, sets: o.course.sets, model: o.sonnet, calls: files.setsCalls, onSetAside: say });
   add(sonnetUsage, sets.usage);
   held.push(...sets.held);
   const setProblems = new Map<string, SetKind>();
@@ -222,12 +222,12 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
   for (const s of o.course.sets) for (const it of s.items) statements.set(setProblemId(s, it), it.statement);
 
   say("Stage D: the curriculum");
-  const cur = await planCurriculum({ ...common, ...sonnetCost, graph: sets.graph, model: o.sonnet, calls: files.curriculumCalls, setProblems, ...(o.tracks ? { tracks: o.tracks } : {}) });
+  const cur = await planCurriculum({ ...common, ...sonnetCost, graph: sets.graph, model: o.sonnet, calls: files.curriculumCalls, setProblems, onSetAside: say, ...(o.tracks ? { tracks: o.tracks } : {}) });
   add(sonnetUsage, cur.usage);
   held.push(...cur.held);
   say("Stage E: the games");
   const games = await generateGames({
-    ...common, ...sonnetCost, graph: sets.graph, model: o.sonnet, calls: files.gamesCalls, setProblems, statements,
+    ...common, ...sonnetCost, graph: sets.graph, model: o.sonnet, calls: files.gamesCalls, setProblems, statements, onSetAside: say,
     ...(o.days !== undefined ? { days: o.days } : {}), ...(o.weeks !== undefined ? { weeks: o.weeks } : {}),
   });
   add(sonnetUsage, games.usage);

@@ -6,6 +6,7 @@ import type { LostCall } from "../calls.ts";
 import type { StateStore } from "../state.ts";
 import type { Held } from "./pieces.ts";
 import { GRAPH_BUILDER_SYSTEM } from "./prompts.ts";
+import { graphLogKey, setAsideIfLibraryGrew } from "./set-aside.ts";
 
 export const SET_KINDS = ["olympiad", "puzzle"] as const;
 export type SetKind = (typeof SET_KINDS)[number];
@@ -191,6 +192,8 @@ export interface IngestOptions {
   estimateUsd?: (request: Request) => number;
   retryLost?: boolean;
   onLost?: (lost: readonly LostCall[]) => Promise<void>;
+  /** Told in one line when a call log written for a smaller library is set aside. */
+  onSetAside?: (line: string) => void;
 }
 
 export interface IngestResult {
@@ -215,9 +218,14 @@ export async function ingestProblemSets(o: IngestOptions): Promise<IngestResult>
   const size = o.batchSize ?? DEFAULT_TAG_BATCH;
   const menu = conceptMenu(o.graph);
   const ids = new Set(o.graph.concepts.map((c) => c.id));
-  const logKey = "sets-" + shortHash(JSON.stringify([menu, o.sets.map((s) => [s.source, s.collection, s.kind, s.items]), size, "course-sets-v1"]));
+  const given = o.sets.map((s) => [s.source, s.collection, s.kind, s.items]);
+  // The sets' own fingerprint stays in the key, so a log for other sets is never set aside as a grown library.
+  const settings = shortHash(JSON.stringify([given, size, "course-sets-v1"]));
+  const base = "sets-" + shortHash(JSON.stringify([menu, given, size, "course-sets-v1"]));
+  const logKey = graphLogKey(base + "-" + settings, o.graph);
+  await setAsideIfLibraryGrew({ store: o.store, path: o.calls, key: logKey, base, graph: o.graph, say: o.onSetAside ?? (() => {}), what: "problem-set", settings });
   const log = await CallLog.open({
-    store: o.store, path: o.calls, key: logKey, model: o.model, tag: SETS_TAG,
+    store: o.store, path: o.calls, key: logKey, olderKeys: [base], model: o.model, tag: SETS_TAG,
     otherJob: "lara-bok: the problem-set call log belongs to other sets or another graph; the sets or the graph changed since it was written",
     ...(o.estimateUsd ? { estimateUsd: o.estimateUsd } : {}),
   });

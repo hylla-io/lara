@@ -65,5 +65,6 @@ export function stopOnce(inner: StateStore, when: (path: string, text: string) =
       check(p, t);
       await inner.appendSynced(p, t);
     },
+    rename: (from, to) => inner.rename(from, to),
   };
 }

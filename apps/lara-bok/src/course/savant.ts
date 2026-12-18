@@ -60,6 +60,11 @@ export interface BookReaderOptions {
 const text = (r: Response): Checked<string> =>
   r.text.trim() === "" ? { ok: false, faults: ["the answer is empty; answer the question in prose or loose JSON"] } : { ok: true, value: r.text };
 
+/** The key of a book's Savant call log: lines under another key belong to another book or other settings. */
+export function savantLogKey(book: Book): string {
+  return `${shortHash(book.text)}-${shortHash(JSON.stringify([book.source, "course-savant-v2"]))}`;
+}
+
 const OTHER_BOOK = "lara-bok: the course's Savant call log belongs to another book or other settings; give another course folder";
 
 /**
@@ -79,7 +84,7 @@ export class BookReader {
   chapters: OutlineChapter[] = [];
 
   static async open(o: BookReaderOptions): Promise<BookReader> {
-    const key = `${shortHash(o.book.text)}-${shortHash(JSON.stringify([o.book.source, "course-savant-v2"]))}`;
+    const key = savantLogKey(o.book);
     const log = await CallLog.open({
       store: o.store, path: o.calls, key, model: o.model, tag: SAVANT_TAG, otherJob: OTHER_BOOK,
       ...(o.estimateUsd ? { estimateUsd: o.estimateUsd } : {}),

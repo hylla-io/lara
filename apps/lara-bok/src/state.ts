@@ -10,6 +10,8 @@ export interface StateStore {
   write(path: string, text: string): Promise<void>;
   /** Appends text and resolves only once it is on disk (fsync). */
   appendSynced(path: string, text: string): Promise<void>;
+  /** Moves the file at from to to; refuses when to exists, so nothing is overwritten. */
+  rename(from: string, to: string): Promise<void>;
 }
 
 /** Files on disk. A write goes to a temporary file first and is renamed over, so a stop never leaves half a state. */
@@ -34,6 +36,11 @@ export const fileStore: StateStore = {
       await handle.close();
     }
   },
+  async rename(from, to) {
+    if (await Bun.file(to).exists()) throw new Error(`lara-bok: ${to} exists; nothing was moved`);
+    await mkdir(dirname(to), { recursive: true });
+    await rename(from, to);
+  },
 };
 
 export function memoryStore(): StateStore & { files: Map<string, string> } {
@@ -48,6 +55,13 @@ export function memoryStore(): StateStore & { files: Map<string, string> } {
     },
     async appendSynced(path, text) {
       files.set(path, (files.get(path) ?? "") + text);
+    },
+    async rename(from, to) {
+      const text = files.get(from);
+      if (text === undefined) throw new Error(`lara-bok: no file ${from}`);
+      if (files.has(to)) throw new Error(`lara-bok: ${to} exists; nothing was moved`);
+      files.set(to, text);
+      files.delete(from);
     },
   };
 }

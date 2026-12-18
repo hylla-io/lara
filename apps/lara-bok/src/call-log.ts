@@ -8,7 +8,11 @@ import {
 import { retryMessage } from "./prompt.ts";
 import type { StateStore } from "./state.ts";
 
-export type Checked<T> = { ok: true; value: T } | { ok: false; faults: string[] };
+/**
+ * A check's verdict. An accepted answer may still carry items the check left out
+ * (itemsAtFault): the call log keeps the count, so a plan can tell a repair is still owed.
+ */
+export type Checked<T> = { ok: true; value: T; itemsAtFault?: number } | { ok: false; faults: string[] };
 
 export interface Asked<T> {
   checked: Checked<T>;
@@ -27,6 +31,8 @@ export interface CallLogOptions {
   estimateUsd?: (request: Request) => number;
   /** The error when the log belongs to another job. */
   otherJob: string;
+  /** Older spellings of this job's key, written by an earlier version: their lines are this job's too. */
+  olderKeys?: readonly string[];
 }
 
 /** Stands in for a refused answer whose text the log does not keep. */
@@ -55,7 +61,7 @@ export class CallLog {
   static async open(o: CallLogOptions): Promise<CallLog> {
     const text = await o.store.read(o.path);
     const lines = readCalls(text);
-    if (lines.some((l) => l.type === "intent" && l.key !== o.key)) throw new Error(o.otherJob);
+    if (lines.some((l) => l.type === "intent" && l.key !== o.key && !(o.olderKeys ?? []).includes(l.key))) throw new Error(o.otherJob);
     return new CallLog(o, lines, text);
   }
 
@@ -93,10 +99,15 @@ export class CallLog {
     const checked = check(response);
     await this.append(
       checked.ok
-        ? { v: 1, type: "result", id, outcome: "ok", text: response.text, json: json ?? null, usage }
+        ? { v: 1, type: "result", id, outcome: "ok", text: response.text, json: json ?? null, usage, ...(checked.itemsAtFault !== undefined && checked.itemsAtFault > 0 ? { itemsAtFault: checked.itemsAtFault } : {}) }
         : { v: 1, type: "result", id, outcome: "refused", hash: shortHash(text), faults: checked.faults, usage },
     );
     return { checked, text, usage };
+  }
+
+  /** What the log holds for a window and attempt, without replaying it: "ok", "refused", or undefined when nothing. */
+  recorded(window: number, attempt: number): "ok" | "refused" | undefined {
+    return this.replay.get(`${window}:${attempt}`)?.outcome;
   }
 
   private async append(line: CallLine): Promise<void> {
@@ -114,17 +125,28 @@ export async function askTwice<T>(
   log: CallLog, window: number, request: Omit<Request, "messages" | "tag">, first: Message, check: (r: Response) => Checked<T>,
   onUsage: (u: CallUsage) => void,
 ): Promise<Checked<T>> {
+  return (await askTwiceAt(log, window, 0, request, first, check, onUsage)).checked;
+}
+
+/**
+ * askTwice at attempts firstAttempt and firstAttempt + 1 of the window, resolving the accepted
+ * answer's text too (null when refused), so a caller can go on with the conversation.
+ */
+export async function askTwiceAt<T>(
+  log: CallLog, window: number, firstAttempt: number, request: Omit<Request, "messages" | "tag">, first: Message, check: (r: Response) => Checked<T>,
+  onUsage: (u: CallUsage) => void,
+): Promise<{ checked: Checked<T>; text: string | null }> {
   const messages: Message[] = [first];
   let faults: string[] = [];
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = firstAttempt; attempt < firstAttempt + 2; attempt++) {
     const asked = await log.ask(window, attempt, { ...request, messages: [...messages] }, check);
     onUsage(asked.usage);
-    if (asked.checked.ok) return asked.checked;
+    if (asked.checked.ok) return { checked: asked.checked, text: asked.text };
     faults = asked.checked.faults;
     messages.push({ role: "assistant", parts: [{ type: "text", text: asked.text ?? WITHHELD }] });
     messages.push(userMessage(retryMessage(faults)));
   }
-  return { ok: false, faults };
+  return { checked: { ok: false, faults }, text: null };
 }
 
 export function userMessage(text: string): Message {

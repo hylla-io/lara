@@ -7,6 +7,7 @@ import type { StateStore } from "../state.ts";
 import type { Held } from "./pieces.ts";
 import type { SetKind } from "./problem-sets.ts";
 import { GRAPH_BUILDER_SYSTEM } from "./prompts.ts";
+import { graphLogKey, setAsideIfLibraryGrew } from "./set-aside.ts";
 
 export const GAME_FORMS = ["what-does-this-need", "spot-the-wrong-step", "match-statement-to-name", "daily-puzzle", "olympiad-of-the-week"] as const;
 export type GameForm = (typeof GAME_FORMS)[number];
@@ -203,6 +204,8 @@ export interface GamesOptions {
   estimateUsd?: (request: Request) => number;
   retryLost?: boolean;
   onLost?: (lost: readonly LostCall[]) => Promise<void>;
+  /** Told in one line when a call log written for a smaller library is set aside. */
+  onSetAside?: (line: string) => void;
 }
 
 export interface GamesResult {
@@ -222,9 +225,11 @@ export async function generateGames(o: GamesOptions): Promise<GamesResult> {
   const puzzles = [...o.setProblems].filter(([, k]) => k === "puzzle").map(([id]) => id);
   const olympiad = [...o.setProblems].filter(([, k]) => k === "olympiad").map(([id]) => id);
   const wrongFor = o.wrongStepConcepts ?? o.graph.concepts.filter((c) => c.kind === "theorem" || c.kind === "technique").slice(0, 3).map((c) => c.id);
-  const key = "games-" + shortHash(JSON.stringify([o.graph.concepts.map((c) => [c.id, c.one_line]), olympiad, wrongFor, weeks, "course-games-v1"]));
+  const base = "games-" + shortHash(JSON.stringify([o.graph.concepts.map((c) => [c.id, c.one_line]), olympiad, wrongFor, weeks, "course-games-v1"]));
+  const key = graphLogKey(base, o.graph);
+  await setAsideIfLibraryGrew({ store: o.store, path: o.calls, key, base, graph: o.graph, say: o.onSetAside ?? (() => {}), what: "games" });
   const log = await CallLog.open({
-    store: o.store, path: o.calls, key, model: o.model, tag: GAMES_TAG,
+    store: o.store, path: o.calls, key, olderKeys: [base], model: o.model, tag: GAMES_TAG,
     otherJob: "lara-bok: the games call log belongs to another graph; the graph changed since it was written",
     ...(o.estimateUsd ? { estimateUsd: o.estimateUsd } : {}),
   });

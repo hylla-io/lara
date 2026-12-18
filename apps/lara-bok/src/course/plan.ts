@@ -1,11 +1,12 @@
 import { JOIN_SYSTEM } from "../library-join.ts";
 import { DEFAULT_TAG_BATCH } from "./problem-sets.ts";
-import { DEFAULT_MAX_QUESTIONS, DEFAULT_MAX_ROUNDS } from "./pieces.ts";
+import { DEFAULT_MAX_QUESTIONS, DEFAULT_MAX_ROUNDS, MAX_REPAIRS } from "./pieces.ts";
 import { GRAPH_BUILDER_SYSTEM, SAVANT_SYSTEM, chapterQuestion, outlineQuestion } from "./prompts.ts";
 import type { LoadedCourse } from "./course.ts";
 import { estimateChapters } from "../split.ts";
 import { DEFAULT_MAX_CHAPTERS } from "./outline.ts";
 import { savantPlan } from "./savant.ts";
+import type { BookProgress, Left } from "./progress.ts";
 
 export type CourseStage = "A" | "B" | "C" | "sets" | "D" | "E";
 export type CourseModel = "savant" | "sonnet";
@@ -28,6 +29,8 @@ export interface PlannedCall {
   worstInputTokens?: number;
   /** What the count rests on, when it is a guess. */
   guess?: string;
+  /** A finished book: its call logs answer every call of stages A and B, so it asks nothing. */
+  done?: boolean;
 }
 
 /** Prices in US dollars per million tokens, given by the person as flags. None is a fact of this code. */
@@ -43,8 +46,10 @@ export interface CoursePlanOptions {
   conceptsPerChapter?: number;
   weeks?: number;
   charsPerToken?: number;
-  /** Count every book as having at least this many chapters: the run's call caps use the chapter bound. */
+  /** Count every book as having at least this many chapters: the run's call caps use the chapter bound. A book whose outline is in its call log keeps its own count. */
   atLeastChapters?: number;
+  /** What each book's call logs already hold (courseProgress); without it every call is counted. */
+  progress?: ReadonlyMap<string, BookProgress>;
 }
 
 /** A chapter label of a typical length, for the token guess of a chapter question. */
@@ -68,28 +73,58 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
   let concepts = 0;
   const bookConcepts: number[] = [];
   for (const book of course.books) {
+    const id = book.source.id;
+    const done = o.progress?.get(id);
+    if (done?.done === true) {
+      out.push({ stage: "A", model: "savant", what: id + ": done, no calls", calls: 0, worstCalls: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, done: true });
+      bookConcepts.push((done.chapters ?? 0) * perChapter);
+      concepts += (done.chapters ?? 0) * perChapter;
+      continue;
+    }
     const plan = savantPlan(book);
     const prefix = tok(SAVANT_SYSTEM.length + plan.prefix.length);
     const estimate = estimateChapters(book.text);
-    const n = Math.max(1, estimate.count, o.atLeastChapters ?? 0);
-    const id = book.source.id;
-    out.push({ stage: "A", model: "savant", what: id + ": the outline", calls: 1, worstCalls: 2, inputTokens: tok(outlineQuestion().length), cachedInputTokens: prefix, outputTokens: OUTPUT_GUESS.outline });
-    out.push({
-      stage: "A", model: "savant", what: id + ": each chapter of the book's own outline (about " + n + " chapter" + (n === 1 ? "" : "s") + ", guessed from headings; the run uses the book's own outline)",
-      calls: n, worstCalls: 2 * n, inputTokens: tok(chapterQuestion(TYPICAL_CHAPTER, []).length) + 200, cachedInputTokens: prefix, outputTokens: OUTPUT_GUESS.chapter,
-      guess: "chapters counted from " + estimate.rule + (o.atLeastChapters !== undefined && o.atLeastChapters > estimate.count ? ", raised to " + o.atLeastChapters : "") + "; each question about 200 tokens of section names",
-    });
-    if (rounds > 0)
+    // Savant's own outline, once in the call log, gives the chapters exactly.
+    const known = done?.chapters;
+    const n = known ?? Math.max(1, estimate.count, o.atLeastChapters ?? 0);
+    const fresh: Record<"outline" | "chapterNotes" | "followUps" | "pieces", Left> = {
+      outline: { calls: 1, worst: 2 }, chapterNotes: { calls: n, worst: 2 * n }, followUps: { calls: 0, worst: n * rounds * qs * 2 }, pieces: { calls: n, worst: n * ((rounds + 1) * 2 + MAX_REPAIRS) },
+    };
+    const left = done !== undefined && known !== undefined ? done : done !== undefined ? { ...fresh, outline: done.outline } : fresh;
+    const asked = known !== undefined ? " (the outline in the call log lists " + n + " chapter" + (n === 1 ? "" : "s") + "; only calls not yet answered are counted)" : "";
+    if (left.outline.worst > 0)
+      out.push({ stage: "A", model: "savant", what: id + ": the outline", calls: left.outline.calls, worstCalls: left.outline.worst, inputTokens: tok(outlineQuestion().length), cachedInputTokens: prefix, outputTokens: OUTPUT_GUESS.outline });
+    if (left.chapterNotes.worst > 0)
       out.push({
-        stage: "A", model: "savant", what: id + ": questions from stage B, up to " + qs + " a round, " + rounds + " rounds a chapter", calls: 0,
-        worstCalls: n * rounds * qs * 2, inputTokens: 100, cachedInputTokens: prefix, outputTokens: OUTPUT_GUESS.followUp, guess: "none if stage B asks nothing",
+        stage: "A", model: "savant",
+        what: id + (known !== undefined ? ": each chapter of the book's own outline" + asked : ": each chapter of the book's own outline (about " + n + " chapter" + (n === 1 ? "" : "s") + ", guessed from headings; the run uses the book's own outline)"),
+        calls: left.chapterNotes.calls, worstCalls: left.chapterNotes.worst, inputTokens: tok(chapterQuestion(TYPICAL_CHAPTER, []).length) + 200, cachedInputTokens: prefix, outputTokens: OUTPUT_GUESS.chapter,
+        ...(known !== undefined ? {} : {
+          guess: "chapters counted from " + estimate.rule + (o.atLeastChapters !== undefined && o.atLeastChapters > estimate.count ? ", raised to " + o.atLeastChapters : "") + "; each question about 200 tokens of section names",
+        }),
+      });
+    if (rounds > 0 && left.followUps.worst > 0)
+      out.push({
+        stage: "A", model: "savant", what: id + ": questions from stage B, up to " + qs + " a round, " + rounds + " rounds a chapter" + asked, calls: left.followUps.calls,
+        worstCalls: left.followUps.worst, inputTokens: 100, cachedInputTokens: prefix, outputTokens: OUTPUT_GUESS.followUp, guess: "none if stage B asks nothing",
       });
     const bIn = sonnetSystem + 400 + OUTPUT_GUESS.outline + OUTPUT_GUESS.chapter;
-    out.push({
-      stage: "B", model: "sonnet", what: id + ": pieces of " + n + " chapter" + (n === 1 ? "" : "s"), calls: n, worstCalls: n * (rounds + 1) * 2,
-      inputTokens: bIn, worstInputTokens: bIn + rounds * qs * OUTPUT_GUESS.followUp + OUTPUT_GUESS.pieces, cachedInputTokens: 0, outputTokens: OUTPUT_GUESS.pieces,
-      guess: "the worst case adds every follow-up answer, and a repair's first answer",
-    });
+    if (left.pieces.worst > 0)
+      out.push({
+        stage: "B", model: "sonnet", what: id + ": pieces of " + n + " chapter" + (n === 1 ? "" : "s") + asked, calls: left.pieces.calls, worstCalls: left.pieces.worst,
+        inputTokens: bIn, worstInputTokens: bIn + rounds * qs * OUTPUT_GUESS.followUp + OUTPUT_GUESS.pieces, cachedInputTokens: 0, outputTokens: OUTPUT_GUESS.pieces,
+        guess: "the worst case adds every follow-up answer, a retry of each reply and " + MAX_REPAIRS + " repairs of single pieces a chapter",
+      });
+    const rework = done?.rework;
+    if (rework !== undefined && rework.left.worst > 0) {
+      const k = rework.chapters.length;
+      out.push({
+        stage: "B", model: "sonnet",
+        what: id + ": " + k + " held chapter" + (k === 1 ? "" : "s") + " worked again under the item rule (" + rework.chapters.join("; ") + "); no Savant call, their notes are in the call log",
+        calls: rework.left.calls, worstCalls: rework.left.worst, inputTokens: bIn, cachedInputTokens: 0, outputTokens: OUTPUT_GUESS.pieces,
+        guess: "each chapter asked once more with no question to the book; the worst case adds a retry and " + MAX_REPAIRS + " repairs of single pieces a chapter",
+      });
+    }
     bookConcepts.push(n * perChapter);
     concepts += n * perChapter;
   }
@@ -199,14 +234,25 @@ export function planTotals(plan: readonly PlannedCall[], prices: CoursePrices, c
   return { calls, worstCalls, usd, worstUsd, prefixFreshUsd: fresh, savant, sonnet };
 }
 
+/** What the course's two ledgers already hold: calls and dollars (reported, else estimated). */
+export interface SpentSoFar {
+  savant: { calls: number; usd: number };
+  sonnet: { calls: number; usd: number };
+}
+
 /** The plan in lines a person reads before saying yes. */
 export function formatCoursePlan(
-  plan: readonly PlannedCall[], prices: CoursePrices, course: LoadedCourse, caps?: { maxUsd?: number; sonnetNotionalUsd?: number; maxChapters?: number; savantCalls?: number; sonnetCalls?: number },
+  plan: readonly PlannedCall[], prices: CoursePrices, course: LoadedCourse,
+  caps?: { maxUsd?: number; sonnetNotionalUsd?: number; maxChapters?: number; savantCalls?: number; sonnetCalls?: number; soFar?: SpentSoFar },
 ): string[] {
   const money = (x: number | undefined): string => (x === undefined ? "unknown (no prices given)" : "$" + x.toFixed(4));
   const n = (x: number): string => x.toLocaleString("en-US");
   const lines = ["Every call the course run would make (tokens at 4 characters a token; outputs guessed: " + Object.entries(OUTPUT_GUESS).map(([k, v]) => k + " " + v).join(", ") + "):"];
   for (const c of plan) {
+    if (c.done === true) {
+      lines.push("  A+B  " + c.what);
+      continue;
+    }
     const cost = lineCost(c, prices);
     lines.push(
       "  " + c.stage.padEnd(4) + " " + c.model.padEnd(6) + " " + c.what + ": " + c.calls + " call" + (c.calls === 1 ? "" : "s") + " (at most " + c.worstCalls + "), each about "
@@ -224,7 +270,14 @@ export function formatCoursePlan(
   lines.push("Chapters: the plan only guesses them from headings; the run asks Savant for the book's outline and asks about each of its chapters. An outline of more than "
     + (caps?.maxChapters ?? DEFAULT_MAX_CHAPTERS) + " chapters (--max-chapters) stops the run.");
   lines.push("Caps of a run: --yes-spend-up-to caps Savant's real dollars (ledger course-ledger.jsonl); --sonnet-notional-cap caps Sonnet's notional dollars (ledger course-sonnet-ledger.jsonl). "
-    + "A run whose worst case above is over either cap sends nothing.");
+    + "A run whose worst case above, added to what the course has spent so far, is over either cap sends nothing.");
+  lines.push("Each cap is on the course's total, not on this run's new spend: what the ledger already holds counts against it, and the calls above are only those not yet answered.");
+  if (caps?.soFar !== undefined) {
+    const s = caps.soFar;
+    lines.push("This course so far: Savant " + s.savant.calls + " call" + (s.savant.calls === 1 ? "" : "s") + ", $" + s.savant.usd.toFixed(4) + " real; Sonnet " + s.sonnet.calls + " call"
+      + (s.sonnet.calls === 1 ? "" : "s") + ", $" + s.sonnet.usd.toFixed(4) + " notional. With the worst case above: Savant at most " + money(t.savant.worstUsd === undefined ? undefined : s.savant.usd + t.savant.worstUsd)
+      + ", Sonnet at most " + money(t.sonnet.worstUsd === undefined ? undefined : s.sonnet.usd + t.sonnet.worstUsd) + ".");
+  }
   if (caps?.maxUsd !== undefined)
     lines.push("This run's caps: Savant $" + caps.maxUsd.toFixed(2) + " real, Sonnet $" + notional.toFixed(2) + " notional"
       + (caps.savantCalls !== undefined && caps.sonnetCalls !== undefined ? "; at most " + caps.savantCalls + " Savant and " + caps.sonnetCalls + " Sonnet calls, the worst case with " + (caps.maxChapters ?? DEFAULT_MAX_CHAPTERS) + " chapters a book" : "") + ".");

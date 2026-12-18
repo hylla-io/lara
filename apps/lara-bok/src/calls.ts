@@ -51,6 +51,8 @@ export interface AnsweredLine {
   text: string;
   json: unknown;
   usage: CallUsage;
+  /** Items the check left out of this accepted answer; absent when none. */
+  itemsAtFault?: number;
 }
 
 /** An answer the checks refused: only its hash and faults, so text copied from the book is not kept. */

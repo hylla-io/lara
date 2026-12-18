@@ -3,10 +3,12 @@ import type { Block, DoubtMark } from "./reading.ts";
 import {
   corrections,
   emptyStyle,
+  holdsEquation,
   LEARNING,
   learnFrom,
   STYLE_CLOSING,
   STYLE_HEADING,
+  mathTokens,
   styleSection,
   type StyleSheet,
 } from "./style.ts";
@@ -76,6 +78,25 @@ describe("styleSection", () => {
     for (const l of bodies) {
       for (const q of l.match(/"(?:[^"\\]|\\.)*"/g) ?? []) expect(JSON.parse(q).length).toBeLessThanOrEqual(LEARNING.maxSpan + 2 * LEARNING.context + 8);
     }
+  });
+
+  test("the reviewer's probes: two spaces around the sign do not let an equation through", () => {
+    expect(styleSection({ style: { ...emptyStyle(), notes: ["x  =  5 always", "his 9 has a tail"] } })).not.toContain("x  =  5");
+    expect(styleSection({ style: { ...emptyStyle(), confusables: [{ marks: ["1", "7"], how: "x  =  7 here" }] } })).toBe("");
+  });
+
+  test("a note or a description with too many math tokens is left out whole", () => {
+    const style: StyleSheet = {
+      ...emptyStyle(),
+      notes: ["1 + 2 + 3", "x is two back-to-back curves"],
+      confusables: [{ marks: ["1", "7"], how: "his 1 has a flag, his 7 has a bar" }, { marks: ["z", "2"], how: "z 2 + 2 + 2" }],
+    };
+    const s = styleSection({ style });
+    expect(s).not.toContain("1 + 2 + 3");
+    expect(s).not.toContain("z 2 + 2");
+    expect(s).toContain("back-to-back");
+    expect(s).toContain("his 7 has a bar");
+    expect(styleSection({ style, rules: { maxMathTokens: 5 } })).toContain("1 + 2 + 3");
   });
 
   test("a value change waits until it is seen twice", () => {
@@ -152,4 +173,53 @@ describe("learnFrom", () => {
     });
     expect(next.corrections).toEqual([{ read: "o", was: "a", context: "e cat s", count: 1, kind: "glyph" }]);
   });
+});
+
+describe("holdsEquation", () => {
+  const cases: Array<[string, boolean]> = [
+    ["x=5", true],
+    ["x = 5", true],
+    ["x  =  5 always", true],
+    ["x\t=\n5", true],
+    ["x\u{A0}=\u{2003}5", true],
+    ["x \\, = \\quad 5", true],
+    ["x~=~5", true],
+    ["a \\to b", true],
+    ["p \\Rightarrow q", true],
+    ["p \\implies q", true],
+    ["a → b", true],
+    ["a -> b", true],
+    ["p => q", true],
+    ["x <= 5", true],
+    ["x \\leq 5", true],
+    ["x \\geqslant 5", true],
+    ["3 ≥ y", true],
+    ["a \\neq b", true],
+    ["x \\in A", true],
+    ["(x+1) > 0", true],
+    ["\\alpha \\to \\beta", true],
+    ["his 1 has a flag", false],
+    ["x is two back-to-back curves", false],
+    ['a shape read as "=" was this person\'s "-"', false],
+    ['a shape read as "\\to" was this person\'s "\\in"', false],
+    ["\\left( x \\right)", false],
+    // Words on each side of a bare sign read as a relation; a note names the sign in quotes instead.
+    ["writes = with long bars", true],
+    ['writes "=" with long bars', false],
+  ];
+  for (const [s, want] of cases) test(JSON.stringify(s), () => expect(holdsEquation(s)).toBe(want));
+});
+
+describe("mathTokens", () => {
+  const cases: Array<[string, number]> = [
+    ["his 1 has a flag, his 7 has a bar", 2],
+    ["x is two back-to-back curves", 0],
+    ["1 + 2 + 3", 5],
+    ["3.14 and 2,5", 2],
+    ["\\frac{1}{2}", 3],
+    ["x -> y", 1],
+    ["a - b", 1],
+    ["x <= 5", 2],
+  ];
+  for (const [s, want] of cases) test(JSON.stringify(s), () => expect(mathTokens(s)).toBe(want));
 });

@@ -17,6 +17,7 @@ describe("read", () => {
     const model = scriptedModel([{ text: good }]);
     const r = await read(page, { model, hints: ["algebra homework"], style: { ...emptyStyle(), notes: ["his z is crossed"] }, tag: "t1" });
     expect(r.version).toBe(1);
+    expect(r.calls).toBe(1);
     expect(r.model).toBe("fake-1");
     expect(r.blocks.map((b) => b.kind)).toEqual(["math", "crossed-out", "figure"]);
     expect(r.blocks[0]!.doubts[0]).toMatchObject({ in: "latex", read: "7", alternatives: ["1"] });
@@ -43,6 +44,24 @@ describe("read", () => {
     expect(JSON.stringify(repair[2])).toContain("not valid JSON");
     expect(r.usage).toEqual({ inputTokens: 200, outputTokens: 40, costUsd: 0.02 });
     expect(r.model).toBe("fake-2");
+    expect(r.calls).toBe(2);
+  });
+
+  test("maxCalls 1 makes no repair round and says one call was made", async () => {
+    const model = scriptedModel([{ text: "not json" }, { text: good }]);
+    const e = await read(page, { model, maxCalls: 1 }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ReadError);
+    expect(e).toMatchObject({ kind: "malformed", calls: 1 });
+    expect(model.requests.length).toBe(1);
+  });
+
+  test("maxCalls other than 1 or 2 is refused before any call", async () => {
+    const model = scriptedModel([{ text: good }]);
+    for (const maxCalls of [0, 3, 1.5]) {
+      // @ts-expect-error a value the type does not allow, as a JavaScript caller could pass
+      await expect(read(page, { model, maxCalls })).rejects.toThrow(RangeError);
+    }
+    expect(model.requests.length).toBe(0);
   });
 
   test("throws a typed error after a second malformed reply", async () => {
@@ -50,6 +69,7 @@ describe("read", () => {
     const e = await read(page, { model }).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ReadError);
     expect((e as ReadError).kind).toBe("malformed");
+    expect((e as ReadError).calls).toBe(2);
     expect(model.requests.length).toBe(2);
   });
 

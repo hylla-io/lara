@@ -3,6 +3,7 @@
  * context in the system math font, and the pure core turns the layout into SVG.
  */
 import { type GlyphSource, layoutMath, parseTolerant } from "kvot";
+import { latexSpeech } from "./latex-speech.ts";
 import { createMeasuredGlyphs, fontCss, fontsById, markedIds, mathSvgItems } from "./math-svg.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -19,7 +20,7 @@ function canvasGlyphs(): GlyphSource | null {
   return glyphs;
 }
 
-/** The formula as an SVG picture named by its LaTeX; null when the page cannot measure text. */
+/** The formula as an SVG picture named by its spoken form; null when the page cannot measure text. */
 export function mathSvg(options: { readonly latex: string; readonly em: number }): SVGSVGElement | null {
   const source = canvasGlyphs();
   if (!source) return null;
@@ -31,7 +32,7 @@ export function mathSvg(options: { readonly latex: string; readonly em: number }
   svg.setAttribute("width", String(pic.width));
   svg.setAttribute("height", String(pic.height));
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "Formula: " + options.latex);
+  svg.setAttribute("aria-label", "Formula: " + latexSpeech(options.latex));
   svg.classList.add("math");
   for (const it of pic.items) {
     if (it.kind === "text") {

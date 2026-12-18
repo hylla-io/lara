@@ -196,4 +196,18 @@ describe("openAiCompatible", () => {
     expect(isModelError(error, "provider-error") ? error.requests : 0).toBe(2);
     expect((await model([ok("x")]).complete(hello)).usage.requests).toBeUndefined();
   });
+
+  test("a fetch failure that quotes the prompt keeps it only on detail, with no cause", async () => {
+    const secret = ["SECRET", "PROMPT"].join("_");
+    const failing = (async () => {
+      throw new Error(`socket closed while sending ${secret}`);
+    }) as unknown as typeof fetch;
+    const error = await openAiCompatible({ baseUrl: "https://example.test/v1", model: "m", apiKey: () => "k", fetch: failing })
+      .complete(hello)
+      .catch((e: unknown) => e);
+    expect(isModelError(error, "unreachable")).toBe(true);
+    for (const form of printedForms(error)) expect(form).not.toContain(secret);
+    expect((error as Error).cause).toBeUndefined();
+    expect(isModelError(error) ? error.detail : "").toContain(secret);
+  });
 });

@@ -3,7 +3,18 @@ export { addUsage, type ImagePart, type Message, type Model, type ModelReply, ty
 export { BLOCK_KINDS, type Block, type BlockKind, blockContent, type Box, type DoubtMark, READING_VERSION, type Reading } from "./reading.ts";
 export { MARK_CLOSE, MARK_OPEN, PROMPTS, REPLY_SCHEMA, REPLY_SCHEMA_NAME } from "./prompts.ts";
 export { checkReply, type ReplyCheck } from "./reply.ts";
-export { firstMessage, type ImageInput, type PageInput, read, ReadError, type ReadErrorKind, type ReadOptions, type Rasterise } from "./read.ts";
+export {
+  firstMessage,
+  type ImageInput,
+  type PageInput,
+  read,
+  READ_MAX_CALLS,
+  ReadError,
+  type ReadErrorKind,
+  type ReadOptions,
+  type ReadResult,
+  type Rasterise,
+} from "./read.ts";
 export { type StrokesInput, strokesToSvg } from "./strokes.ts";
 export {
   type Confusable,
@@ -12,9 +23,11 @@ export {
   type CorrectionReason,
   corrections,
   emptyStyle,
+  holdsEquation,
   LEARNING,
   type LearningRules,
   learnFrom,
+  mathTokens,
   STYLE_SECTION_LIMIT,
   STYLE_VERSION,
   styleSection,

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Entry, Json } from "lara-delat";
-import { CapError, openChangeLog } from "./changelog.ts";
+import { CapError, highestOf, openChangeLog } from "./changelog.ts";
 import { encode, memoryLogFiles } from "./test-fakes.ts";
 
 const PATH = "/data/log/changes.jsonl";
@@ -148,4 +148,12 @@ test("rows and select read the index without reading every entry", async () => {
     ["p2", "page.rename", 1],
   ]);
   expect((await log.select((r) => r.page === "p2")).map((x) => x.entry.id)).toEqual([b.id]);
+});
+
+test("the highest seq of a device with a million entries is found without overflowing the stack", () => {
+  expect(highestOf([])).toBe(0);
+  expect(highestOf(new Set([3, 9, 4]))).toBe(9);
+  const many = new Set<number>();
+  for (let i = 1; i <= 1_000_000; i++) many.add(i);
+  expect(highestOf(many)).toBe(1_000_000);
 });

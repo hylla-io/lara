@@ -97,6 +97,36 @@ describe("agree", () => {
       check: (r) => expect(r.blocks[0]!.doubts).toEqual([{ in: "latex", at: [3, 4], read: "2", alternatives: ["3"], why: "the readings differ here" }]),
     },
     {
+      name: "another reading's marks carry over when its raw field is the same",
+      readings: [[math("x=7")], [math("x=7", { doubt: 0.3, doubts: [{ in: "latex", at: [2, 3], read: "7", alternatives: ["1"] }] })]],
+      out: ["x=7"],
+      check: (r) => expect(r.blocks[0]!.doubts).toEqual([{ in: "latex", at: [2, 3], read: "7", alternatives: ["1"] }]),
+    },
+    {
+      name: "another reading's marks are dropped when only the normal form is the same",
+      readings: [[math("x=7")], [math("x = 7", { doubt: 0.3, doubts: [{ in: "latex", at: [4, 5], read: "7", alternatives: ["1"] }] })]],
+      out: ["x=7"],
+      check: (r) => expect(r.blocks[0]!.doubts).toEqual([]),
+    },
+    {
+      name: "a disagreement keeps the highest doubt a reading gave",
+      readings: [[math("x=7")], [math("x=1", { doubt: 0.95 })]],
+      out: ["x=7"],
+      check: (r) => expect(r.blocks[0]!.doubt).toBe(0.95),
+    },
+    {
+      name: "agreeing readings where one is sure give no doubt",
+      readings: [[math("x=1")], [math("x=1", { doubt: 0 })]],
+      out: ["x=1"],
+      check: (r) => expect(r.blocks[0]!.doubt).toBe(0),
+    },
+    {
+      name: "blocks too unlike to pair stay apart, each missing from one reading",
+      readings: [[math("x=1")], [text("Question seven")]],
+      out: ["Question seven", "x=1"],
+      check: (r) => expect(r.blocks.map((b) => b.doubt)).toEqual([0.5, 0.5]),
+    },
+    {
       name: "a different kind is doubt with a reason",
       readings: [[text("x=1")], [math("x=1")]],
       out: ["x=1"],

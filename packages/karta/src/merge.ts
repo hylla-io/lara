@@ -277,8 +277,9 @@ export function unmerge(graph: Graph, canonical: string): Result<Graph> {
     });
   };
   const problems = carryRefs<Problem, string[]>(graph.problems, record.problems, (p) => p.concepts, (p, concepts) => ({ ...p, concepts }), (cs) => unique(cs.map(rename)));
-  const lessons = carryRefs<Lesson, Lesson["steps"]>(graph.lessons, record.lessons, (l) => l.steps, (l, steps) => ({ ...l, steps }),
-    (steps) => steps.map((s) => (s.kind === "concept" ? { ...s, concept: rename(s.concept) } : s)));
+  // A lesson's concept references are its concept steps alone: a scene, problem or text step
+  // edited after the join is not a reference edit, so it must not keep the originals away.
+  const lessons = carryRefs<Lesson, string[]>(graph.lessons, record.lessons, conceptSteps, withConceptSteps, (ids) => ids.map(rename));
   const tours = carryRefs<Tour, string[]>(graph.tours, record.tours, (t) => t.steps, (t, steps) => ({ ...t, steps }), (steps) => steps.map(rename));
 
   return checked(
@@ -360,6 +361,17 @@ function placeMembers(graph: Graph, record: MergeRecord, members: readonly Conce
     out.splice(at + 1, 0, m);
   });
   return out;
+}
+
+/** The concept ids of a lesson's concept steps, in order. */
+function conceptSteps(lesson: Lesson): string[] {
+  return lesson.steps.flatMap((s) => (s.kind === "concept" ? [s.concept] : []));
+}
+
+/** The lesson with its concept steps, in order, pointing at `ids`; every other step kept as it is. */
+function withConceptSteps(lesson: Lesson, ids: readonly string[]): Lesson {
+  let i = 0;
+  return { ...lesson, steps: lesson.steps.map((s) => (s.kind === "concept" ? { ...s, concept: ids[i++]! } : s)) };
 }
 
 function mentions(m: MergeRecord, id: string): boolean {

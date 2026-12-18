@@ -235,6 +235,28 @@ describe("unmerge keeps edits made after the join", () => {
     expect([t.title, t.steps]).toEqual(["Bases, again", ["lin/span", "str/hamel-basis"]]);
   });
 
+  test("the refuter's case: deleting a lesson's scene step after the join does not lose its references", () => {
+    const joined = joinSameAs(linearAlgebra(), [{ a: "lin/span", b: "lin/basis", assertedBy: by }]);
+    if (!joined.ok) throw new Error(joined.faults.map((f) => f.message).join("; "));
+    const g = joined.value;
+    g.lessons = g.lessons.map((l) => ({ ...l, steps: l.steps.filter((s) => s.kind !== "scene") }));
+    const r = unmerge(g, "lin/span");
+    if (!r.ok) throw new Error(r.faults.map((f) => f.message).join("; "));
+    expect(r.value.lessons[0]!.steps).toEqual([
+      { kind: "concept", concept: "lin/span" }, { kind: "concept", concept: "lin/basis" }, { kind: "problem", problem: "lin/p1" },
+    ]);
+  });
+
+  test("a lesson whose concept steps were edited after the join keeps them", () => {
+    const joined = joinSameAs(linearAlgebra(), [{ a: "lin/span", b: "lin/basis", assertedBy: by }]);
+    if (!joined.ok) throw new Error("join failed");
+    const g = joined.value;
+    g.lessons = g.lessons.map((l) => ({ ...l, steps: l.steps.filter((s, i) => !(s.kind === "concept" && i === 2)) }));
+    const r = unmerge(g, "lin/span");
+    if (!r.ok) throw new Error(r.faults.map((f) => f.message).join("; "));
+    expect(r.value.lessons[0]!.steps.flatMap((s) => (s.kind === "concept" ? [s.concept] : []))).toEqual(["lin/span"]);
+  });
+
   test("a problem whose references were edited after the join keeps them", () => {
     const g = joined();
     g.problems.find((p) => p.id === "str/p1")!.concepts = ["lin/basis", "lin/dimension"];

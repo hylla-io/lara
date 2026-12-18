@@ -33,6 +33,7 @@ test("flags, case by case", () => {
     providers: [],
     maxUsdPerDay: DEFAULT_MAX_USD_PER_DAY,
     estimateUsdPerCall: DEFAULT_ESTIMATE_USD_PER_CALL,
+    allowRemoteMath: false,
   };
   const cases: Array<[string[], unknown]> = [
     [[], base],
@@ -53,6 +54,7 @@ test("flags, case by case", () => {
     [["--max-bytes", "lots"], "error"],
     [["--read-model", "google/gemini-2.5-flash", "--provider", "Google-Vertex", "--provider", "google-vertex", "--provider", "openai"], { ...base, readModel: "google/gemini-2.5-flash", providers: ["google-vertex", "openai"] }],
     [["--max-usd-per-day", "0.25", "--estimate-usd-per-call", "0.01"], { ...base, maxUsdPerDay: 0.25, estimateUsdPerCall: 0.01 }],
+    [["--allow-remote-math"], { ...base, allowRemoteMath: true }],
     [["--read-model"], "error"],
     [["--read-model", "bad model"], "error"],
     [["--provider", "a b"], "error"],

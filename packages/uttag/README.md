@@ -16,13 +16,15 @@ interface Model {
   `json?: { schema, name? }` for structured output, `maxOutputTokens?`, `temperature?`,
   `signal?`, `tag?` (what the call is for, for the ledger).
 - `Response`: `text`, `json?` (parsed and checked against the schema), `usage`
-  (`inputTokens`, `outputTokens`, `costUsd?`), `model`, `provider?`, `raw?`.
+  (`inputTokens`, `outputTokens`, `costUsd?`), `model` (the one that wrote the final answer),
+  `models?` (every model that took part, when the adapter can tell), `provider?`, `providers?`, `raw?`.
 - Every failure is a `ModelError` with a `kind`: `refused-by-limits`, `provider-not-allowed`,
   `unreachable`, `bad-response`, `aborted`, `provider-error` (with `status` for HTTP), or
   `unsupported`. Its message is short and fixed: it never carries prompt text, model output, a
   reply body or stderr. That raw text, when there is any, is on `error.detail`, which is not
   enumerable, so `String(error)`, `JSON.stringify(error)` and `Bun.inspect(error)` never show it.
-  Read it only on purpose. `error.requests` says how many requests reached the provider, when more
+  Read it only on purpose. No `ModelError` has a `cause`: a caught error (from `fetch` or a
+  spawn) can quote prompt text, so its name and message go on `detail` instead. `error.requests` says how many requests reached the provider, when more
   than one did.
 
 ## Your own model in ten lines
@@ -54,6 +56,12 @@ export const echo: Model = {
   with mode 0600 in a fresh private temporary directory (`--system-prompt-file`), removed after the
   call; no prompt text is ever on the command line. Images: JPEG, PNG, GIF and WebP in user turns.
   An earlier conversation is sent as labelled text in one user message.
+  `response.model` is the model on the last assistant line of the stream; `response.models` adds
+  every model in the result's `modelUsage`; `response.provider` is that model's `modelUsage`
+  provider (`firstParty` for a direct login).
+  Both modes also pass `--no-session-persistence` ("Don't save sessions to disk") and
+  `--system-prompt-snapshot off` ("off: never record"; the help says it is on by default except
+  under `--bare`).
   `isolation` is required, because the two modes need different logins (from `claude --help` 2.1.352):
   - `"bare"` (`--bare`): skips hooks from settings and installed plugins, LSP, plugin sync,
     auto-memory and CLAUDE.md discovery. The hooks of an organization's managed plugins still run.
@@ -61,21 +69,32 @@ export const echo: Model = {
     subscription login. The purest mode, but it needs an API key.
   - `"safe-mode"` (`--safe-mode`): turns off CLAUDE.md, skills, installed plugins, hooks, MCP
     servers, custom commands and agents, output styles and workflows. Managed policy settings and
-    managed plugins' hooks still apply. A subscription login works. The help does not say whether
-    auto-memory is off in this mode.
+    managed plugins' hooks still apply. A subscription login works. The help names no switch for
+    auto-memory, so it is not known to be off in this mode. Seen in a real run (2.1.352): the
+    stream's init line lists no tools, MCP servers, skills or slash commands, but it still names
+    the installed plugins, so whether safe mode leaves them out entirely is not shown.
 - `withLimits(model, { ledger, now, maxCostUsd?, maxCalls?, allowedModels?, allowedResponseModels?,
   allowedProviders?, estimateCostUsd?, onLedgerError?, recordContent? })`: refuses a call that would
   pass a cap before it is sent, and records every call once.
   - `maxCalls` counts requests: a structured-output fallback sends, and counts, two. A model's
     `maxRequests(request)` is reserved before sending.
-  - `allowedResponseModels` and `allowedProviders` are checked against `response.model` and
-    `response.provider` after the reply; a reply that fails them throws `provider-not-allowed`
+  - `allowedResponseModels` and `allowedProviders` are checked after the reply against
+    `response.model` and `response.models`, and `response.provider` and `response.providers`:
+    every one must be allowed; a reply that fails them throws `provider-not-allowed`
     and is still recorded with its cost.
   - A cost the provider does not report is recorded as unknown (no `costUsd`, plus the
     `costEstimateUsd`). With `maxCostUsd`, `estimateCostUsd` is required, and an unknown cost
     counts at its estimate.
   - A ledger write that fails never changes the call's outcome: the response is returned and the
     fault goes to `onLedgerError`, which is required for every ledger but `memoryLedger`.
+- `fromEnv({ env, fetch? })`: reads `OPENROUTER_API_KEY`, `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`
+  from `env` and returns `found` (the names that are set, never the values) and a maker for each:
+  `openRouter(model)`, `openAi(model)`, `anthropic(model)`. Each needs a model name from you, and
+  each reads its key from `env` at every call. `anthropic` uses Anthropic's OpenAI-compatible
+  endpoint `https://api.anthropic.com/v1` with a Bearer key, which Anthropic describes as for
+  testing and comparing models. It takes `response_format` only as `json_schema` with
+  `strict: true` (what this package sends), and its replies carry no provider and no cost, so
+  `allowedProviders` refuses them. Newer Claude models refuse a `temperature` below 1 there.
 - `memoryLedger()`, `jsonlLedger({ path })`, `totalByTag(entries)`: local bookkeeping only.
   Prompt text and image bytes are kept only with `recordContent: true`.
 - `fakeModel(script)`: scripted answers and recorded requests, for tests of other packages.

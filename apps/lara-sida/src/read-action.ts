@@ -1,18 +1,17 @@
 /**
  * Reading strokes: draw them at twice the page scale on a white ground with linje's outlines,
- * export a PNG, and send it to POST /api/read. Every failure comes back as a plain sentence.
+ * export a PNG, and send it to POST /api/read. A request over the body budget is drawn again
+ * smaller before it is sent. Every failure comes back as a plain sentence.
  */
 import { type Stroke, strokePath } from "linje";
-import { readBody, readFailure, type ReadingRecord, recordFromReply, API_READ } from "./api.ts";
+import { API_READ, readBody, readFailure, type ReadingRecord, recordFromReply } from "./api.ts";
 import { ok, postJson } from "./dom.ts";
-import { pngBase64, rasterPlan } from "./raster.ts";
+import { pngBase64, type RasterPlan, rasterPlan, READ_BODY_MAX, shrinkPlan } from "./raster.ts";
 
 export type ReadOutcome = { readonly ok: true; readonly record: ReadingRecord } | { readonly ok: false; readonly message: string };
 
-/** The strokes as PNG base64 and the region drawn, or undefined when nothing can be drawn. */
-function rasterise(strokes: readonly Stroke[]): { png: string; box: { x: number; y: number; w: number; h: number } } | undefined {
-  const plan = rasterPlan(strokes);
-  if (!plan) return undefined;
+/** The strokes drawn to plan, as PNG base64, or undefined when the page cannot draw. */
+function draw(strokes: readonly Stroke[], plan: RasterPlan): string | undefined {
   const canvas = document.createElement("canvas");
   canvas.width = plan.width;
   canvas.height = plan.height;
@@ -29,16 +28,25 @@ function rasterise(strokes: readonly Stroke[]): { png: string; box: { x: number;
     ctx.globalAlpha = Math.max(0.35, out.opacity);
     ctx.fill(new Path2D(out.d), "nonzero");
   }
-  const png = pngBase64(canvas.toDataURL("image/png"));
-  return png === undefined ? undefined : { png, box: plan.box };
+  return pngBase64(canvas.toDataURL("image/png"));
 }
 
 export async function readStrokes(options: { readonly page: string; readonly strokes: readonly Stroke[] }): Promise<ReadOutcome> {
-  const picture = rasterise(options.strokes);
-  if (!picture) return { ok: false, message: "There is no ink here to read." };
+  let plan = rasterPlan(options.strokes);
+  if (!plan) return { ok: false, message: "There is no ink here to read." };
   const strokeIds = options.strokes.map((s) => s.meta.id);
-  const answer = await postJson(API_READ, readBody({ page: options.page, strokeIds, png: picture.png, box: picture.box }));
+  let body: string | undefined;
+  for (;;) {
+    const png = draw(options.strokes, plan);
+    if (png === undefined) return { ok: false, message: "This page cannot draw the ink as a picture to read." };
+    body = readBody({ page: options.page, strokeIds, png, box: plan.box });
+    if (body.length <= READ_BODY_MAX) break;
+    const next = shrinkPlan(plan, body.length);
+    if (!next) return { ok: false, message: readFailure(413) };
+    plan = next;
+  }
+  const answer = await postJson(API_READ, body);
   if (!ok(answer)) return { ok: false, message: readFailure(answer.status) };
-  const record = recordFromReply(answer.body, { page: options.page, strokeIds, box: picture.box, time: new Date().toISOString() });
+  const record = recordFromReply(answer.body, { page: options.page, strokeIds, box: plan.box, time: Date.now() });
   return record ? { ok: true, record } : { ok: false, message: "The server's answer could not be read. Your ink is safe." };
 }

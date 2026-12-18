@@ -14,8 +14,9 @@ export const API_READINGS = "/api/readings";
 export interface PageInfo {
   readonly id: string;
   readonly title: string;
-  readonly created: string;
-  readonly updated: string;
+  /** Epoch milliseconds, as the server sends them; 0 when unknown. */
+  readonly created: number;
+  readonly updated: number;
   readonly strokes: number;
 }
 
@@ -23,11 +24,16 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown, fallback = 0): number => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
 const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
+/** A time from the server: epoch milliseconds; an ISO string is read too. 0 when unknown. */
+export const epochMs = (v: unknown): number => {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  const parsed = typeof v === "string" ? Date.parse(v) : NaN;
+  return Number.isFinite(parsed) ? parsed : 0;
+};
 
 export function parsePage(value: unknown): PageInfo | undefined {
   if (!isObj(value) || typeof value.id !== "string" || !isPageId(value.id)) return undefined;
-  const when = (v: unknown): string => (typeof v === "number" && Number.isFinite(v) ? String(v) : str(v));
-  return { id: value.id, title: str(value.title), created: when(value.created), updated: when(value.updated), strokes: num(value.strokes) };
+  return { id: value.id, title: str(value.title), created: epochMs(value.created), updated: epochMs(value.updated), strokes: num(value.strokes) };
 }
 
 /** GET /api/pages: the pages, newest first, as the server sent them. */
@@ -125,8 +131,12 @@ export function readFailure(status: number | null): string {
       return "The reader failed this time. Your ink is safe; try again.";
     case 404:
       return "This server cannot read handwriting yet.";
+    case 400:
+      return "The server could not take this picture of your ink. Your ink is safe; select less and read again.";
     case 413:
       return "This selection is too large to read at once. Select less and read again.";
+    case 507:
+      return "The server's storage is full, so the reading cannot be kept. Your ink is safe; free space on the Mac, then read again.";
     default:
       return "Reading did not work (the server answered " + status + "). Your ink is safe.";
   }
@@ -188,7 +198,8 @@ export interface ReadingRecord {
   readonly box: Box;
   readonly reading: Reading;
   readonly corrected?: { readonly blocks: readonly Block[] };
-  readonly time: string;
+  /** Epoch milliseconds. */
+  readonly time: number;
 }
 
 /** One record of GET /api/readings; also builds the record of a fresh POST /api/read reply. */
@@ -201,7 +212,7 @@ export function parseRecord(v: unknown): ReadingRecord | undefined {
   const fixed = isObj(v.corrected) && Array.isArray(v.corrected.blocks)
     ? { corrected: { blocks: v.corrected.blocks.map(parseBlock).filter((b): b is Block => b !== undefined) } }
     : {};
-  return { id: v.id, page: str(v.page), strokeIds: ids, box, reading, ...fixed, time: str(v.time) };
+  return { id: v.id, page: str(v.page), strokeIds: ids, box, reading, ...fixed, time: epochMs(v.time) };
 }
 
 export function parseReadings(value: unknown): ReadingRecord[] {
@@ -211,7 +222,7 @@ export function parseReadings(value: unknown): ReadingRecord[] {
 }
 
 /** The record for a 200 from POST /api/read: `{ id, reading }` joined with what was sent. */
-export function recordFromReply(value: unknown, sent: { page: string; strokeIds: readonly string[]; box: Box; time: string }): ReadingRecord | undefined {
+export function recordFromReply(value: unknown, sent: { page: string; strokeIds: readonly string[]; box: Box; time: number }): ReadingRecord | undefined {
   if (!isObj(value)) return undefined;
   return parseRecord({ ...sent, id: value.id, reading: value.reading });
 }

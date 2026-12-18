@@ -1,5 +1,6 @@
 import type { Form, FormId } from './forms.ts';
-import { buildPrompt, buildRepairPrompt } from './prompt.ts';
+import { planJobs, trialKey, type Job } from './plan.ts';
+import { joinParts, promptParts, repairParts, type PromptParts } from './prompt.ts';
 import { scoreAnswer } from './score.ts';
 import type { Task } from './tasks.ts';
 
@@ -8,7 +9,8 @@ export interface ModelReply {
   inputTokens: number;
   outputTokens: number;
 }
-export type ModelCall = (prompt: string) => Promise<ModelReply>;
+/** Called with the whole prompt as one text and the same prompt in parts (primer and request). */
+export type ModelCall = (prompt: string, parts: PromptParts) => Promise<ModelReply>;
 export interface Model {
   name: string;
   call: ModelCall;
@@ -33,11 +35,18 @@ export interface TrialRecord {
   corruptionKeys: string[];
   landed: boolean | null;
   outputChars: number;
+  /** Output tokens of the first reply. */
   outputTokens: number;
+  /** Output tokens of every reply, repairs included. */
+  allOutputTokens: number;
+  /** Input tokens of every call, primer included. */
   inputTokens: number;
   primerChars: number;
   primerTokens: number;
 }
+
+/** What to do when a model call throws: leave the trial out and go on, or stop the run. */
+export type TrialErrorChoice = 'skip' | 'stop';
 
 export interface RunOptions {
   models: readonly Model[];
@@ -51,45 +60,74 @@ export interface RunOptions {
   appendLine: (path: string, line: string) => Promise<void>;
   /** Primer size in tokens; defaults to characters / 4. */
   countTokens?: (text: string) => number;
+  /** Shuffles the order of trials, so no model, form or task always goes first. */
+  seed?: number;
+  /** Keys (trialKey) of trials already finished; they are not run again. */
+  done?: ReadonlySet<string>;
+  /** Trials run at once; 1 by default. */
+  concurrency?: number;
+  /** Without it, a failing model call ends the run with that error. */
+  onTrialError?: (error: unknown, job: { model: string; form: FormId; task: string; trial: number }) => TrialErrorChoice;
 }
 
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 4);
 
-/** Runs every model x form x task x trial in a fixed order and appends each record. */
+/** Runs every model x form x task x trial not yet done and appends each record as it finishes. */
 export async function runExperiment(options: RunOptions): Promise<TrialRecord[]> {
   const { models, forms, tasks, trials, outPath, appendLine } = options;
   if (!Number.isInteger(trials) || trials < 1) throw new Error('trials must be a whole number, 1 or more');
   if (!Number.isInteger(options.repairRounds) || options.repairRounds < 0 || options.repairRounds > 2) {
     throw new Error('repairRounds must be 0, 1 or 2');
   }
+  const concurrency = options.concurrency ?? 1;
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('concurrency must be a whole number, 1 or more');
   const count = options.countTokens ?? estimateTokens;
+  const plan = { models: models.length, forms, tasks, trials, ...(options.seed !== undefined ? { seed: options.seed } : {}) };
+  const jobs = planJobs(plan).filter((j) => !options.done?.has(trialKey(models[j.model]!.name, forms[j.form]!.id, tasks[j.task]!.id, j.trial)));
   const out: TrialRecord[] = [];
-  for (const model of models) {
-    for (const form of forms) {
-      for (const task of tasks) {
-        for (let trial = 1; trial <= trials; trial++) {
-          const record = await runTrial({ model, form, task, trial, repairRounds: options.repairRounds, primerTokens: count(form.primer) });
-          await appendLine(outPath, JSON.stringify(record));
-          out.push(record);
-        }
+  let next = 0;
+  let stopped = false;
+  let failure: { error: unknown } | null = null;
+  async function worker(): Promise<void> {
+    while (!stopped && next < jobs.length) {
+      const job: Job = jobs[next++]!;
+      const model = models[job.model]!;
+      const form = forms[job.form]!;
+      const task = tasks[job.task]!;
+      let record: TrialRecord;
+      try {
+        record = await runTrial({ model, form, task, trial: job.trial, repairRounds: options.repairRounds, primerTokens: count(form.primer) });
+      } catch (error) {
+        const choice = options.onTrialError?.(error, { model: model.name, form: form.id, task: task.id, trial: job.trial });
+        if (choice === 'skip') continue;
+        stopped = true;
+        if (choice === undefined) failure ??= { error };
+        return;
       }
+      await appendLine(outPath, JSON.stringify(record));
+      out.push(record);
     }
   }
+  await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(jobs.length, 1)) }, worker));
+  if (failure) throw (failure as { error: unknown }).error;
   return out;
 }
 
 async function runTrial(o: { model: Model; form: Form; task: Task; trial: number; repairRounds: number; primerTokens: number }): Promise<TrialRecord> {
-  const prompt = buildPrompt(o.form, o.task);
-  const first = await o.model.call(prompt);
+  const parts = promptParts(o.form, o.task);
+  const first = await o.model.call(joinParts(parts), parts);
   const firstScore = scoreAnswer({ form: o.form, task: o.task, raw: first.text });
   let score = firstScore;
   let reply = first;
   let rounds = 0;
   let inputTokens = first.inputTokens;
+  let allOutputTokens = first.outputTokens;
   while (!score.pass && rounds < o.repairRounds) {
     rounds++;
-    reply = await o.model.call(buildRepairPrompt(prompt, reply.text, score.error ?? ''));
+    const repair = repairParts(parts, reply.text, score.error ?? '');
+    reply = await o.model.call(joinParts(repair), repair);
     inputTokens += reply.inputTokens;
+    allOutputTokens += reply.outputTokens;
     score = scoreAnswer({ form: o.form, task: o.task, raw: reply.text });
   }
   return {
@@ -110,6 +148,7 @@ async function runTrial(o: { model: Model; form: Form; task: Task; trial: number
     landed: score.landed,
     outputChars: first.text.length,
     outputTokens: first.outputTokens,
+    allOutputTokens,
     inputTokens,
     primerChars: o.form.primer.length,
     primerTokens: o.primerTokens,

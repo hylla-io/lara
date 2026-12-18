@@ -79,7 +79,7 @@ export function createNotebook(deps: NotebookDeps): Notebook {
     }
     return json(200, {
       reader: r.ready ? { ready: true, model: r.modelName, providers: r.providers } : { ready: false, why: r.why },
-      math: deps.math.status(),
+      math: await deps.math.status(),
       limits: { maxUsdPerDay: deps.maxUsdPerDay, spentUsdToday },
     });
   };
@@ -93,7 +93,9 @@ export function createNotebook(deps: NotebookDeps): Notebook {
     const box = parseBox(body.box);
     const image = body.image;
     if (!isRecord(image) || image.mediaType !== "image/png") return problem(400, "bad-request", 'image.mediaType must be "image/png"');
-    if (typeof image.data !== "string" || image.data.length > MAX_IMAGE_BASE64 || !BASE64.test(image.data)) return problem(400, "bad-request", "image.data must be base64 of at most 6 MB");
+    if (typeof image.data !== "string") return problem(400, "bad-request", "image.data must be base64 of at most 6 MB");
+    if (image.data.length > MAX_IMAGE_BASE64) return problem(413, "too-large", "the picture is larger than 6 MB; select less and read again");
+    if (!BASE64.test(image.data)) return problem(400, "bad-request", "image.data must be base64 of at most 6 MB");
     const style = await loadStyle(deps.style);
     if (style === null) deps.log("lara-server: style.json does not read; reading without it");
     let reading;

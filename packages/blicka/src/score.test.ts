@@ -100,6 +100,30 @@ describe("score case table", () => {
       want: { exact: true, wrongChars: 0 },
     },
     {
+      name: "a mark in the other field is unplaced and not scored",
+      reading: [math("x=7", [{ in: "text", at: [0, 1], read: "x", alternatives: [] }])],
+      truth: ["x=1"],
+      want: { unplacedMarks: 1, marks: [], markPrecision: undefined, wrongChars: 1, errorRecall: 0 },
+    },
+    {
+      name: "an empty mark is on no error",
+      reading: [math("x=7", [{ in: "latex", at: [2, 2], read: "", alternatives: [] }])],
+      truth: ["x=1"],
+      want: { markPrecision: 0, wrongChars: 1, wrongCovered: 0 },
+    },
+    {
+      name: "a left-out character is charged to its neighbour, so a mark there catches it",
+      reading: [math("x=", [{ in: "latex", at: [1, 2], read: "=", alternatives: ["=1"] }])],
+      truth: ["x=1"],
+      want: { wrongChars: 1, errorRecall: 1, markPrecision: 1, alternativeHit: 1 },
+    },
+    {
+      name: "a mark on a block read exactly is on no error",
+      reading: [math("x = 1", [{ in: "latex", at: [4, 5], read: "1", alternatives: ["7"] }])],
+      truth: ["x=1"],
+      want: { exact: true, markPrecision: 0, wrongChars: 0, errorRecall: undefined, alternativeHit: undefined },
+    },
+    {
       name: "a mark beyond the content is clamped",
       reading: [math("x=7", mark7([2, 9]))],
       truth: ["x=1"],

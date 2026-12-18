@@ -19,6 +19,7 @@ from .parsing import MAX_EXPR_LENGTH
 SECRET_HEADER = "x-fundera-secret"
 MAX_BODY_BYTES = 256_000
 MAX_STEPS = 50
+LEAN_ROUTES = ("/lean/check", "/lean/goal")
 MATH_ROUTES = {
     "/simplify": "simplify",
     "/expand": "expand",
@@ -95,7 +96,12 @@ class App:
         self._hosts = frozenset(h.lower() for h in allowed_hosts)
         self._origins = allowed_origins
 
-    def handle(self, request: Request) -> Response:
+    def refusal(self, request: Request) -> Response | None:
+        """The answer to a request that fails the Host, Origin, preflight or secret check, else None.
+
+        It reads only the method and headers, so the server can run it before it reads
+        a body or gives the connection a served slot.
+        """
         host = (_header(request.headers, "host") or "").strip().lower()
         if host not in self._hosts:
             return _error(421, "the Host header does not name this service")
@@ -106,17 +112,23 @@ class App:
             return _error(403, "cross-origin requests are not allowed")
         if not self._authorised(request.headers):
             return _error(401, f"missing or wrong {SECRET_HEADER} header")
+        return None
+
+    def handle(self, request: Request) -> Response:
+        refused = self.refusal(request)
+        if refused is not None:
+            return refused
         path = request.path.split("?", 1)[0]
         if path == "/health":
             return self._health() if request.method == "GET" else _error(405, "use GET")
-        if path not in MATH_ROUTES and path != "/lean/check":
+        if path not in MATH_ROUTES and path not in LEAN_ROUTES:
             return _error(404, f"no such endpoint: {path}")
         if request.method != "POST":
             return _error(405, "use POST")
         content_type = (_header(request.headers, "content-type") or "").split(";", 1)[0].strip().lower()
         if content_type != "application/json":
             return _error(415, "Content-Type must be application/json")
-        if path == "/lean/check" and self._lean is None:
+        if path in LEAN_ROUTES and self._lean is None:
             return _error(403, "Lean checks are off: the service runs without a secret")
         if len(request.body) > MAX_BODY_BYTES:
             return _error(413, f"body is larger than {MAX_BODY_BYTES} bytes")
@@ -127,10 +139,11 @@ class App:
         if not isinstance(payload, dict):
             return _error(400, "body must be a JSON object")
         try:
-            if path == "/lean/check":
+            if path in LEAN_ROUTES:
                 assert self._lean is not None
                 allow_eval = payload.get("allow_eval") is True
-                return Response(200, self._lean.check(payload.get("source"), allow_eval=allow_eval))
+                run = self._lean.check if path == "/lean/check" else self._lean.goal
+                return Response(200, run(payload.get("source"), allow_eval=allow_eval))
             _check_sizes(payload)
             return Response(200, self._engine.run(MATH_ROUTES[path], payload))
         except InputError as err:

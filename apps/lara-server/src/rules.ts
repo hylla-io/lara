@@ -12,6 +12,7 @@ export const USAGE = [
   "usage: bun apps/lara-server/src/index.ts [--port 8790] [--tailscale [--tls-cert <file> --tls-key <file>]] [--allow-host <name>]...",
   "         [--dev] [--data <folder>] [--max-pages <n>] [--max-bytes <n>[k|m|g]]",
   "         [--read-model <openrouter model id>] [--provider <slug>]... [--max-usd-per-day 1] [--estimate-usd-per-call 0.05]",
+  "         [--allow-remote-math]   (FUNDERA_URL may then be a remote https address)",
   "       bun apps/lara-server/src/index.ts pair --base https://<mac>.<tailnet>.ts.net[:port] [--label <name>] [--data <folder>]",
   "       bun apps/lara-server/src/index.ts devices [--data <folder>]",
   "       bun apps/lara-server/src/index.ts revoke <device id> [--data <folder>]",
@@ -37,6 +38,8 @@ export interface ServerArgs {
   readonly maxUsdPerDay: number;
   /** The cost a model call counts at before its reply says what it cost. */
   readonly estimateUsdPerCall: number;
+  /** FUNDERA_URL may name a remote https service; without it only loopback http is allowed. */
+  readonly allowRemoteMath: boolean;
 }
 
 export const DEFAULT_MAX_USD_PER_DAY = 1;
@@ -74,6 +77,7 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   let readModel: string | null = null;
   let maxUsdPerDay = DEFAULT_MAX_USD_PER_DAY;
   let estimateUsdPerCall = DEFAULT_ESTIMATE_USD_PER_CALL;
+  let allowRemoteMath = false;
   const providers: string[] = [];
   const allowHosts: string[] = [];
   const value = (i: number, flag: string): string => {
@@ -143,6 +147,9 @@ export function parseArgs(args: readonly string[]): ServerArgs {
       case "--estimate-usd-per-call":
         estimateUsdPerCall = usd("--estimate-usd-per-call", value(++i, "--estimate-usd-per-call"));
         break;
+      case "--allow-remote-math":
+        allowRemoteMath = true;
+        break;
       case "--help":
       case "-h":
         help = true;
@@ -153,7 +160,7 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   }
   if ((tlsCert === null) !== (tlsKey === null)) throw new Error("--tls-cert and --tls-key go together\n" + USAGE);
   if (tlsCert !== null && !tailscale) throw new Error("--tls-cert and --tls-key serve the Tailscale address; give --tailscale too\n" + USAGE);
-  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes, readModel, providers, maxUsdPerDay, estimateUsdPerCall };
+  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes, readModel, providers, maxUsdPerDay, estimateUsdPerCall, allowRemoteMath };
 }
 
 /**

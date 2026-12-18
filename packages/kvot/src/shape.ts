@@ -1,7 +1,8 @@
 /** Structural equality: ids, doubt marks, spacing and redundant braces do not count. */
 import type { MathNode } from "./tree.ts";
 
-const IGNORED_KEYS = new Set(["id", "mark", "start", "end"]);
+/** explicit is how a bar was written, not what it means: serialise may write a plain bar explicitly to keep its reading. */
+const IGNORED_KEYS = new Set(["id", "mark", "start", "end", "explicit"]);
 
 /** The node with groups spliced into their rows, spaces dropped and one-item rows collapsed. */
 function normal(node: MathNode): unknown {

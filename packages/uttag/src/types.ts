@@ -46,9 +46,17 @@ export interface Response {
   /** Parsed and checked against the schema, when the request asked for json. */
   readonly json?: unknown;
   readonly usage: Usage;
-  /** The model that answered, as the provider names it. */
+  /** The model that wrote the final answer, as the provider names it. */
   readonly model: string;
+  /**
+   * Every model that took part in the call, when the adapter can tell (Claude Code may
+   * use a second model inside one call). allowedResponseModels requires all of them.
+   */
+  readonly models?: readonly string[];
+  /** Who served the final answer, as the provider names it. */
   readonly provider?: string;
+  /** Every provider that took part in the call; allowedProviders requires all of them. */
+  readonly providers?: readonly string[];
   /** The provider's own reply, for debugging. */
   readonly raw?: unknown;
 }

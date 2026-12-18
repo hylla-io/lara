@@ -113,12 +113,16 @@ export function withLimits(model: Model, options: LimitsOptions): Model {
     }
   }
 
+  /** Every model and provider that took part must be allowed, not just the final one. */
   function notAllowed(response: Response): boolean {
-    if (options.allowedResponseModels !== undefined && !options.allowedResponseModels.includes(response.model)) return true;
-    return (
-      options.allowedProviders !== undefined &&
-      (response.provider === undefined || !options.allowedProviders.includes(response.provider))
-    );
+    const allowedModels = options.allowedResponseModels;
+    if (allowedModels !== undefined && ![response.model, ...(response.models ?? [])].every((m) => allowedModels.includes(m))) {
+      return true;
+    }
+    const allowedProviders = options.allowedProviders;
+    if (allowedProviders === undefined) return false;
+    if (response.provider === undefined) return true;
+    return ![response.provider, ...(response.providers ?? [])].every((p) => allowedProviders.includes(p));
   }
 
   const wrapped: Model = {

@@ -5,7 +5,8 @@ OpenRouter, with Claude Haiku, and with Mathpix as the yardstick. Each reading i
 the truth you wrote. The readers never see the truth.
 
 The test items are data on your disk. They live under the repository's `data/` folder, which git
-ignores, so they are never committed.
+ignores, so they are never committed. The command refuses a set folder that git would track, and
+prints, before it starts, the set folder it reads and every file it writes.
 
 ## Add a page
 
@@ -56,7 +57,8 @@ bun experiments/lastest/src/cli.ts report --set data/lastest/set --out data/last
 
 - `--cap`: the most it may spend, in US dollars, across every run that shares this results file.
   The default is 10. It is checked before every call against the ledger, and again by uttag's
-  limits on every model call.
+  limits on every model call. A reading through blicka may take two calls (one repair round), so
+  room for both is required before the first is sent.
 - `--seed`: the shuffle of the order and the opaque names. Keep it to resume a run.
 - `--style <file.json>`: a blicka style sheet. With it, the language models read every page a
   second time, given the sheet, as a separate condition. Mathpix runs in the plain condition only.
@@ -77,9 +79,13 @@ Keys come from the environment, read at each call: `OPENROUTER_API_KEY`, `MATHPI
 `"isolation": "bare"`. A run that needs a variable that is not set does not start; it names the
 variable.
 
-Beside the results file it writes `results.ledger.jsonl` (every call and its cost) and
-`results.report.md`. A stopped run resumes: a reading already in the results is not read again,
-and a call the ledger shows as paid but whose result was lost is marked "lost", not paid twice.
+Beside the results file it writes `results.ledger.jsonl` (every call and its cost),
+`results.intents.jsonl` and `results.report.md`. Before every paid call, model or Mathpix, a line
+naming the item, contestant, condition and estimate is written to the intents file and synced to
+disk. A stopped run resumes: a reading already in the results is not read again. A reading with
+an intent or a ledger entry but no result is printed as "possibly paid, result lost", written as
+"lost", and not sent again unless you pass `--retry-lost`. An intent with no ledger entry counts
+at its estimate against the cap. Lost readings are left out of the report's tables.
 
 ## What is sent to whom
 

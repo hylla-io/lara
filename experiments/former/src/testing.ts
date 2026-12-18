@@ -15,9 +15,9 @@ export function perfectAnswer(form: Form, task: Task): string {
   return task.answers.c;
 }
 
-/** Finds the form and task a prompt is about. */
+/** Finds the form and task a prompt is about; the text may be the whole prompt or system and request together. */
 export function identify(prompt: string, tasks: readonly Task[]): { form: Form; task: Task } {
-  const form = FORMS.find((f) => prompt.startsWith(f.primer));
+  const form = FORMS.find((f) => prompt.includes(f.primer));
   const task = tasks.find((t) => prompt.includes(t.kind === 'write' ? t.spec : t.say));
   if (!form || !task) throw new Error('the fake model does not know this prompt');
   return { form, task };
@@ -66,12 +66,12 @@ export function mistakeAnswer(form: Form, task: Task): string {
   }
 }
 
+/** The scripted answer to a prompt: perfect, or one mistake of each kind before a repair. */
+export function scriptedAnswer(kind: 'perfect' | 'mistakes', prompt: string, tasks: readonly Task[]): string {
+  const { form, task } = identify(prompt, tasks);
+  return kind === 'perfect' || prompt.includes(REPAIR_MARK) ? perfectAnswer(form, task) : mistakeAnswer(form, task);
+}
+
 export function mistakeModel(tasks: readonly Task[]): Model {
-  return {
-    name: 'mistakes',
-    call: async (prompt) => {
-      const { form, task } = identify(prompt, tasks);
-      return reply(prompt, prompt.includes(REPAIR_MARK) ? perfectAnswer(form, task) : mistakeAnswer(form, task));
-    },
-  };
+  return { name: 'mistakes', call: async (prompt) => reply(prompt, scriptedAnswer('mistakes', prompt, tasks)) };
 }

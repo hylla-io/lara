@@ -150,6 +150,9 @@ describe("withLimits after the reply", () => {
       { name: "no provider", reply: { model: "m-1" }, refused: true },
       { name: "other model", reply: { provider: "Host", model: "m-2" }, refused: true },
       { name: "allowed", reply: { provider: "Host", model: "m-1" }, refused: false },
+      { name: "a second model not allowed", reply: { provider: "Host", model: "m-1", models: ["m-1", "m-9"] }, refused: true },
+      { name: "a second provider not allowed", reply: { provider: "Host", providers: ["Evil", "Host"], model: "m-1" }, refused: true },
+      { name: "all allowed", reply: { provider: "Host", providers: ["Host"], model: "m-1", models: ["m-1"] }, refused: false },
     ];
     for (const c of cases) {
       const ledger = memoryLedger();

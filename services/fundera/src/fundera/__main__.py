@@ -20,7 +20,7 @@ from types import FrameType
 from .app import MIN_SECRET_LENGTH, App, loopback_hosts
 from .engine import ProcessEngine
 from .lean import LeanConfig, LeanService, SubprocessRunner
-from .server import MAX_CONNECTIONS, SOCKET_TIMEOUT_SECONDS, serve
+from .server import HEAD_SECONDS, MAX_CONNECTIONS, PENDING_CONNECTIONS, REQUEST_SECONDS, Limits, serve
 
 
 class StartupError(ValueError):
@@ -54,8 +54,13 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--workers", type=int, default=int(os.environ.get("FUNDERA_WORKERS", "2")))
     p.add_argument("--timeout", type=float, default=float(os.environ.get("FUNDERA_TIMEOUT", "10")))
     p.add_argument("--wait", type=float, default=5.0, help="seconds a math request waits for a free worker")
-    p.add_argument("--max-connections", type=int, default=MAX_CONNECTIONS)
-    p.add_argument("--socket-timeout", type=float, default=SOCKET_TIMEOUT_SECONDS)
+    p.add_argument("--max-connections", type=int, default=MAX_CONNECTIONS, help="requests with the secret served at once")
+    p.add_argument("--pending-connections", type=int, default=PENDING_CONNECTIONS,
+                   help="connections still sending their headers; when full, the oldest is dropped")
+    p.add_argument("--head-timeout", type=float, default=HEAD_SECONDS,
+                   help="seconds, in total, for the request line and headers")
+    p.add_argument("--request-timeout", "--socket-timeout", dest="request_timeout", type=float, default=REQUEST_SECONDS,
+                   help="seconds, in total, for the body of a request with the secret")
     p.add_argument("--worker-memory-mb", type=int, default=2048, help="address-space cap per math worker (Linux only)")
     p.add_argument("--allow-origin", action="append", default=[], help="a browser origin allowed to call (repeatable)")
     p.add_argument("--allow-non-loopback", action="store_true", help="bind a non-loopback --host (needs a secret)")
@@ -126,6 +131,8 @@ def main(argv: list[str] | None = None) -> None:
                 wait_seconds=lean_timeout * 2,
             ),
         )
+        # Found once: /health shows these and must not start programs on every call.
+        lean.tools()
     engine = ProcessEngine(
         workers=args.workers,
         timeout_seconds=args.timeout,
@@ -142,7 +149,13 @@ def main(argv: list[str] | None = None) -> None:
         allowed_origins=chosen.allowed_origins,
     )
     try:
-        serve(app, host=chosen.host, port=chosen.port, max_connections=args.max_connections, socket_timeout=args.socket_timeout)
+        limits = Limits(
+            head_seconds=args.head_timeout,
+            request_seconds=args.request_timeout,
+            pending=args.pending_connections,
+            max_connections=args.max_connections,
+        )
+        serve(app, host=chosen.host, port=chosen.port, limits=limits)
     except KeyboardInterrupt:
         pass
     finally:

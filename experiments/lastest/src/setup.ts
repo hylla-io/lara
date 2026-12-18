@@ -130,10 +130,12 @@ export interface CliArgs {
   readonly seed: number;
   readonly contestants?: string;
   readonly style?: string;
+  /** Read again the readings found possibly paid with their result lost. */
+  readonly retryLost: boolean;
 }
 
 export const USAGE = [
-  "usage: bun experiments/lastest/src/cli.ts run --set <folder> --out <file.jsonl> [--cap 10] [--seed 1] [--contestants <file.json>] [--style <file.json>]",
+  "usage: bun experiments/lastest/src/cli.ts run --set <folder> --out <file.jsonl> [--cap 10] [--seed 1] [--contestants <file.json>] [--style <file.json>] [--retry-lost]",
   "       bun experiments/lastest/src/cli.ts report --set <folder> --out <file.jsonl> [--cap 10] [--seed 1]",
 ].join("\n");
 
@@ -142,8 +144,14 @@ export function parseArgs(argv: readonly string[], defaults: { set: string; out:
   const [command, ...rest] = argv;
   if (command !== "run" && command !== "report") return { error: USAGE };
   const flags: Record<string, string> = {};
+  let retryLost = false;
   for (let i = 0; i < rest.length; i += 2) {
     const flag = rest[i]!;
+    if (flag === "--retry-lost" && command === "run") {
+      retryLost = true;
+      i--;
+      continue;
+    }
     const value = rest[i + 1];
     if (!["--set", "--out", "--cap", "--seed", "--contestants", "--style"].includes(flag) || value === undefined || value.startsWith("--")) {
       return { error: `lastest: unknown or empty option ${flag}\n${USAGE}` };
@@ -162,11 +170,12 @@ export function parseArgs(argv: readonly string[], defaults: { set: string; out:
     seed,
     ...(flags.contestants !== undefined ? { contestants: flags.contestants } : {}),
     ...(flags.style !== undefined ? { style: flags.style } : {}),
+    retryLost,
   };
 }
 
-/** The ledger and report live beside the results file. */
-export function sidePaths(out: string): { ledger: string; report: string } {
+/** The ledger, the intents and the report live beside the results file. */
+export function sidePaths(out: string): { ledger: string; intents: string; report: string } {
   const stem = out.endsWith(".jsonl") ? out.slice(0, -".jsonl".length) : out;
-  return { ledger: `${stem}.ledger.jsonl`, report: `${stem}.report.md` };
+  return { ledger: `${stem}.ledger.jsonl`, intents: `${stem}.intents.jsonl`, report: `${stem}.report.md` };
 }

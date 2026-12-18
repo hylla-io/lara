@@ -18,7 +18,7 @@ describe('form C: line form', () => {
     }
   });
 
-  test('the last cell runs to the end of the line, so LaTeX and | need no escaping', () => {
+  test('a | without a space on each side is text, so LaTeX and |x| need no escaping', () => {
     const t = table(['table d "D"', 'cols name "Name" | f:tex "F"', String.raw`a | Abs | \left|x\right| = |x|`].join('\n'));
     expect(t.rows[0]!.cells).toEqual({ name: 'Abs', f: String.raw`\left|x\right| = |x|` });
     expect(t.columns[1]!.kind).toBe('tex');
@@ -41,6 +41,34 @@ describe('form C: line form', () => {
   test('a short row and an unknown id are reported by line', () => {
     expect(compileLines('table d "D"\ncols a "A" | b "B"\nx | 1')).toEqual({ ok: false, error: 'line 3: row "x" has 1 cells; it needs 2' });
     expect(compileLines('table d "D"\ncols a "A"\nx | 1\n~ row:y open')).toEqual({ ok: false, error: 'line 4: set row:y: no row "y"' });
+  });
+
+  test('a | with spaces inside a cell shifts the row, and the shift is refused with its line', () => {
+    const src = ['table d "D"', 'cols a "A" | b "B"', 'ok | 1 | 2', 'x | set a | b | 2'].join('\n');
+    const r = compileLines(src);
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error).toStartWith('line 4: row "x" has 3 cells; it needs 2.');
+    expect(!r.ok && r.error).toContain('~ cell:x.FIELD TEXT');
+    expect(applyLineEdits(tableReference, '+ row:z | 1 | 2 | 3 | 4')).toMatchObject({ ok: false });
+  });
+
+  test('a node line counts its cells the same way', () => {
+    expect(compileLines('graph g "G"\na | A | one | two | three')).toMatchObject({ ok: false, error: expect.stringContaining('line 2: row "a" has 4 cells; it needs 3.') });
+  });
+
+  test('text with a spaced | is written on a ~ cell line and round-trips', () => {
+    const t = table(['table d "D"', 'cols a "A" | b "B"', 'x |  | 2', '~ cell:x.a set a | b'].join('\n'));
+    expect(t.rows[0]!.cells).toEqual({ a: 'set a | b', b: '2' });
+    const written = writeLines(t);
+    expect(written).toContain('~ cell:x.a set a | b');
+    const back = compileLines(written);
+    expect(back.ok && sameView(back.value, t)).toBe(true);
+    const g = compileLines('graph g "G"\nn | N |  | short\n~ cell:n.one_line one | two');
+    expect(g.ok).toBe(true);
+    if (g.ok) {
+      const again = compileLines(writeLines(g.value));
+      expect(again.ok && sameView(again.value, g.value)).toBe(true);
+    }
   });
 
   test('every error line is reported, up to eight', () => {

@@ -17,7 +17,10 @@ export interface ResultLine {
   /** When the call started, in milliseconds from the run's clock. */
   readonly at: number;
   readonly ms: number;
-  /** "lost": the call was paid for in an earlier run that stopped before writing its line. */
+  /**
+   * "lost": possibly paid, result lost. An earlier run announced or paid a call for this
+   * reading and stopped before writing its line. costUsd then holds what may have been paid.
+   */
   readonly outcome: "ok" | "failed" | "lost";
   readonly blocks?: readonly Block[];
   readonly model?: string;
@@ -32,6 +35,13 @@ export interface ResultLine {
 
 export function resultKey(options: { condition: Condition; contestant: string; itemId: string }): string {
   return `${options.condition}|${options.contestant}|${options.itemId}`;
+}
+
+/** The newest line of each key: a reading tried again after it was lost replaces the lost line. */
+export function latestResults(lines: readonly ResultLine[]): Map<string, ResultLine> {
+  const out = new Map<string, ResultLine>();
+  for (const l of lines) out.set(l.key, l);
+  return out;
 }
 
 export interface ResultStore {

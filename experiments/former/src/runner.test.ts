@@ -8,6 +8,8 @@ import { runExperiment, type Model, type TrialRecord } from './runner.ts';
 import { appendLineToFile, parseJsonLines } from './sink.ts';
 import { formatSummary, summarise } from './summary.ts';
 import { mistakeModel, perfectModel } from './testing.ts';
+import { trialKey } from './plan.ts';
+import { doneKeys } from './records.ts';
 
 const tasks = referenceTasks();
 
@@ -97,4 +99,71 @@ test('the file sink appends JSON lines that read back', async () => {
   } finally {
     await rm(dir, { recursive: true });
   }
+});
+
+test('a resumed run skips finished trials and runs only the rest', async () => {
+  const first = await run([perfectModel(tasks)], 0, 2);
+  const done = doneKeys(first.records.filter((r) => r.trial === 1));
+  let calls = 0;
+  const counting: Model = { name: 'perfect', call: async (p, parts) => ((calls += 1), perfectModel(tasks).call(p, parts)) };
+  const sink = memorySink();
+  const rest = await runExperiment({ models: [counting], forms: FORMS, tasks, trials: 2, repairRounds: 0, outPath: 'o', appendLine: sink.appendLine, done, seed: 4 });
+  expect(calls).toBe(3 * 33);
+  expect(rest.every((r) => r.trial === 2)).toBe(true);
+  expect(done.has(trialKey('perfect', 'a', 't1', 1))).toBe(true);
+});
+
+test('a seed shuffles the order the trials run in, the same way each time', async () => {
+  const order = async (seed: number) => (await runExperiment({ models: [perfectModel(tasks)], forms: FORMS, tasks, trials: 1, repairRounds: 0, outPath: 'o', appendLine: async () => {}, seed })).map((r) => `${r.form}/${r.task}`);
+  const a = await order(1);
+  expect(await order(1)).toEqual(a);
+  expect(a).not.toEqual(await order(2));
+  expect(new Set(a.slice(0, 9).map((k) => k[0]))).not.toEqual(new Set(['a']));
+});
+
+test('repairs count their output tokens in allOutputTokens; outputTokens is the first reply', async () => {
+  const { records } = await run([mistakeModel(tasks)], 1);
+  const r = records.find((x) => x.form === 'a' && x.task === 't2')!;
+  expect(r.repairRounds).toBe(1);
+  expect(r.allOutputTokens).toBeGreaterThan(r.outputTokens);
+});
+
+test('a failing call is skipped or stops the run, as onTrialError says; without it the error ends the run', async () => {
+  const boom: Model = { name: 'boom', call: async () => { throw new Error('down'); } };
+  const seen: string[] = [];
+  const base = { models: [boom], forms: [FORMS[0]!], tasks: tasks.slice(0, 3), trials: 1, repairRounds: 0, outPath: 'o', appendLine: async () => {} };
+  expect(await runExperiment({ ...base, onTrialError: (_e, j) => (seen.push(j.task), 'skip') })).toEqual([]);
+  expect(seen).toEqual(['t1', 't2', 't3']);
+  seen.length = 0;
+  await runExperiment({ ...base, onTrialError: (_e, j) => (seen.push(j.task), 'stop') });
+  expect(seen).toEqual(['t1']);
+  expect(runExperiment(base)).rejects.toThrow('down');
+});
+
+test('several trials at once still write every record once', async () => {
+  const sink = memorySink();
+  const records = await runExperiment({ models: [perfectModel(tasks)], forms: FORMS, tasks, trials: 2, repairRounds: 0, outPath: 'o', appendLine: sink.appendLine, concurrency: 4, seed: 9 });
+  expect(records).toHaveLength(3 * 33 * 2);
+  expect(new Set(records.map((r) => trialKey(r.model, r.form, r.task, r.trial))).size).toBe(records.length);
+  expect(sink.lines.get('o')).toHaveLength(records.length);
+});
+
+test('the summary gives tokens per successful view and per landed edit, primer and repairs included', () => {
+  const rec = (o: Partial<TrialRecord>): TrialRecord => ({
+    model: 'm', form: 'a', task: 'x', group: 'g', kind: 'write', trial: 1, firstPass: true, firstError: null, firstFidelity: 1,
+    finalPass: true, repairRounds: 0, fidelity: 1, corruptions: 0, corruptionKeys: [], landed: null, outputChars: 0,
+    outputTokens: 10, allOutputTokens: 10, inputTokens: 100, primerChars: 400, primerTokens: 100, ...o,
+  });
+  const writes = [rec({}), rec({ trial: 2, finalPass: false, allOutputTokens: 30, inputTokens: 260 })];
+  const [w] = summarise(writes);
+  expect(w).toMatchObject({ tokensPerView: (110 + 290) / 1, tokensPerEdit: null });
+  const edits = [rec({ group: 'e', kind: 'edit', landed: true }), rec({ group: 'e', kind: 'edit', landed: false, trial: 2 })];
+  expect(summarise(edits)[0]).toMatchObject({ tokensPerView: null, tokensPerEdit: 220 });
+  const none = summarise([rec({ group: 'n', kind: 'edit', landed: false })])[0]!;
+  expect(none.tokensPerEdit).toBe(Number.POSITIVE_INFINITY);
+  const table = formatSummary([w!, none]);
+  expect(table.split('\n')[0]).toContain('tokens/view');
+  expect(table.split('\n')[0]).toContain('tokens/edit');
+  expect(table).toContain('none passed');
+  expect(table).toContain('| 400 ');
 });

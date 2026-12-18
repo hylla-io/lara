@@ -1,117 +1,178 @@
-"""The real HTTP handler, driven through an in-memory connection (no socket)."""
+"""The server's connection handling, driven through scripted fake sockets and a fake clock."""
 
-import io
 import json
 
+import pytest
 from conftest import PORT, SECRET, FakeRunner, InlineEngine
+from fakes_net import FakeClock, ScriptedConn
 
 from fundera.app import App, loopback_hosts
 from fundera.lean import LeanConfig, LeanService
-from fundera.server import LimitedServer, make_handler
+from fundera.server import LISTEN_BACKLOG, Admission, LimitedServer, Limits, serve_connection
+
+LIMITS = Limits(head_seconds=2.0, request_seconds=15.0, pending=2, max_connections=1)
 
 
-class MemoryConnection:
-    def __init__(self, data: bytes) -> None:
-        self._incoming = io.BytesIO(data)
-        self.sent = bytearray()
-        self.timeouts: list[object] = []
-        self.closed = False
-
-    def makefile(self, mode: str, *_: object) -> io.BytesIO:
-        return self._incoming
-
-    def sendall(self, data: bytes) -> None:
-        self.sent.extend(data)
-
-    def settimeout(self, value: object) -> None:
-        self.timeouts.append(value)
-
-    def shutdown(self, _: object) -> None:
-        pass
-
-    def close(self) -> None:
-        self.closed = True
-
-
-def make_app() -> App:
+def make_app(engine: InlineEngine | None = None) -> App:
     lean = LeanService(runner=FakeRunner(), config=LeanConfig())
-    return App(engine=InlineEngine(), lean=lean, secret=SECRET, allowed_hosts=loopback_hosts(PORT))
+    return App(engine=engine or InlineEngine(), lean=lean, secret=SECRET, allowed_hosts=loopback_hosts(PORT))
 
 
-def parse(sent: bytes) -> tuple[int, dict]:
-    head, _, body = sent.partition(b"\r\n\r\n")
-    return int(head.split(b" ")[1]), json.loads(body)
+def request(method: str, path: str, body: bytes = b"", *, secret: str | None = SECRET, content_type: str = "application/json") -> bytes:
+    lines = [f"{method} {path} HTTP/1.1", f"Host: 127.0.0.1:{PORT}", f"Content-Length: {len(body)}", f"Content-Type: {content_type}"]
+    if secret is not None:
+        lines.append(f"X-Fundera-Secret: {secret}")
+    return ("\r\n".join(lines) + "\r\n\r\n").encode() + body
 
 
-def exchange(raw: bytes, *, socket_timeout: float = 15.0) -> tuple[int, dict, MemoryConnection]:
-    connection = MemoryConnection(raw)
-    make_handler(make_app(), socket_timeout=socket_timeout)(connection, ("127.0.0.1", 50000), object())
-    status, body = parse(bytes(connection.sent))
-    return status, body, connection
+def run(script, *, app: App | None = None, admission: Admission | None = None, limits: Limits = LIMITS, hang: bool = False):
+    clock = FakeClock()
+    conn = ScriptedConn(clock, script, hang=hang)
+    admission = admission or Admission(pending=limits.pending, max_connections=limits.max_connections)
+    admission.enter_pending(conn)
+    status = serve_connection(conn, app=app or make_app(), admission=admission, limits=limits, clock=clock)
+    return status, conn, clock, admission
 
 
-def request(method: str, path: str, body: bytes = b"", content_type: str = "application/json") -> bytes:
-    return (
-        f"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nContent-Length: {len(body)}\r\n"
-        f"Content-Type: {content_type}\r\nX-Fundera-Secret: {SECRET}\r\nConnection: close\r\n\r\n"
-    ).encode() + body
+def body_of(conn: ScriptedConn) -> dict:
+    return json.loads(bytes(conn.sent).partition(b"\r\n\r\n")[2])
 
 
-def test_post_through_http() -> None:
-    status, body, _ = exchange(request("POST", "/factor", b'{"expr": "x**2 - 4"}'))
+def test_post_is_served_and_the_connection_closes() -> None:
+    status, conn, _, admission = run([request("POST", "/factor", b'{"expr": "x**2 - 4"}')])
     assert status == 200
-    assert body["result"] == {"sympy": "(x - 2)*(x + 2)", "latex": r"\left(x - 2\right) \left(x + 2\right)"}
+    assert body_of(conn)["result"]["sympy"] == "(x - 2)*(x + 2)"
+    assert b"Connection: close" in bytes(conn.sent)
+    assert admission.counts == (0, 0)
 
 
-def test_get_health_through_http() -> None:
-    status, body, _ = exchange(request("GET", "/health"))
-    assert status == 200
-    assert body["status"] == "ok"
+def test_health_and_the_front_checks_through_http() -> None:
+    assert run([request("GET", "/health")])[0] == 200
+    assert run([request("POST", "/factor", b"{}", content_type="text/plain")])[0] == 415
+    assert run([request("OPTIONS", "/factor")])[0] == 403
 
 
-def test_text_plain_post_through_http_is_refused() -> None:
-    status, _, _ = exchange(request("POST", "/factor", b'{"expr": "x**2 - 4"}', content_type="text/plain"))
-    assert status == 415
+def test_trickled_headers_are_cut_at_the_total_deadline() -> None:
+    # One byte every second: each read is inside any per-read timeout, but not the total.
+    raw = request("GET", "/health")
+    script: list[bytes | float] = []
+    for byte in raw:
+        script += [bytes([byte]), 0.9]
+    status, conn, clock, admission = run(script)
+    assert status == 408
+    assert clock.now - 1000.0 <= LIMITS.head_seconds
+    assert admission.counts == (0, 0)
+    assert max(t for t in conn.timeouts[:-1] if t is not None) <= LIMITS.head_seconds
 
 
-def test_preflight_through_http_is_refused() -> None:
-    status, _, _ = exchange(request("OPTIONS", "/factor"))
-    assert status == 403
+def test_a_silent_connection_is_closed_at_the_head_deadline() -> None:
+    status, _, clock, _ = run([], hang=True)
+    assert status == 408
+    assert clock.now - 1000.0 == pytest.approx(LIMITS.head_seconds)
 
 
-def test_oversized_content_length_is_refused_before_reading() -> None:
-    raw = b"POST /simplify HTTP/1.1\r\nContent-Length: 999999999\r\nConnection: close\r\n\r\n"
-    status, _, _ = exchange(raw)
+def test_no_secret_is_refused_without_a_served_slot() -> None:
+    admission = Admission(pending=2, max_connections=1)
+    assert admission.enter_served()  # the only served slot is taken
+    status, conn, _, _ = run([request("POST", "/factor", b'{"expr": "x"}', secret=None)], admission=admission)
+    assert status == 401  # not 503: it never asked for a served slot
+    assert "secret" in body_of(conn)["error"]
+    assert admission.counts == (0, 1)
+
+
+def test_unauthenticated_body_is_never_read() -> None:
+    engine = InlineEngine()
+    status, conn, _, _ = run([request("POST", "/factor", b"", secret="wrong"), 30.0, b'{"expr": "x"}'], app=make_app(engine))
+    assert status == 401
+    assert engine.calls == []
+    assert SECRET not in bytes(conn.sent).decode()
+
+
+def test_with_the_secret_and_no_served_slot_is_503() -> None:
+    admission = Admission(pending=2, max_connections=1)
+    assert admission.enter_served()
+    status, conn, _, _ = run([request("GET", "/health")], admission=admission)
+    assert status == 503
+    assert b"Retry-After: 1" in bytes(conn.sent)
+
+
+def test_trickled_body_is_cut_at_the_request_deadline_and_frees_the_slot() -> None:
+    head = request("POST", "/factor", b"x" * 40)[:-40]
+    script: list[bytes | float] = [head] + [b"x", 1.0] * 40
+    status, _, clock, admission = run(script)
+    assert status == 408
+    assert clock.now - 1000.0 <= LIMITS.head_seconds + LIMITS.request_seconds
+    assert admission.counts == (0, 0)
+
+
+def test_oversized_body_is_refused_before_reading() -> None:
+    raw = (
+        f"POST /simplify HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nX-Fundera-Secret: {SECRET}\r\n"
+        "Content-Type: application/json\r\nContent-Length: 999999999\r\n\r\n"
+    ).encode()
+    status, conn, _, _ = run([raw], hang=True)
     assert status == 413
+    assert conn.recv_calls == 1
 
 
-def test_socket_timeout_is_set() -> None:
-    _, _, connection = exchange(request("GET", "/health"), socket_timeout=3.5)
-    assert connection.timeouts == [3.5]
+@pytest.mark.parametrize(
+    ("raw", "status"),
+    [
+        (b"GARBAGE\r\n\r\n", 400),
+        (b"GET /health HTTP/1.1\r\n folded: x\r\n\r\n", 400),
+        (b"GET /health HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n", 400),
+        (b"POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", 411),
+        (b"GET /health HTTP/1.1\r\nX-Big: " + b"a" * 20_000 + b"\r\n\r\n", 431),
+    ],
+)
+def test_malformed_heads(raw: bytes, status: int) -> None:
+    assert run([raw])[0] == status
 
 
-def test_connection_over_the_cap_gets_503_and_no_thread() -> None:
-    handled: list[object] = []
+def test_peer_that_closes_early_gets_nothing() -> None:
+    status, conn, _, admission = run([b"GET /hea"])
+    assert status is None and conn.sent == bytearray()
+    assert admission.counts == (0, 0)
 
-    class Recorder:
-        def __init__(self, request: object, *_: object) -> None:
-            handled.append(request)
 
-    server = LimitedServer(("127.0.0.1", 0), Recorder, max_connections=1, bind_and_activate=False)
+def test_full_pending_pool_drops_its_oldest() -> None:
+    clock = FakeClock()
+    admission = Admission(pending=2, max_connections=1)
+    first, second, third = (ScriptedConn(clock, [], hang=True) for _ in range(3))
+    for conn in (first, second, third):
+        admission.enter_pending(conn)
+    assert first.shut_down and not second.shut_down and not third.shut_down
+    assert admission.counts == (2, 0)
+    assert admission.leave_pending(first) is False
+    assert admission.leave_pending(second) is True
+
+
+def test_a_dropped_connection_is_not_served() -> None:
+    clock = FakeClock()
+    admission = Admission(pending=1, max_connections=1)
+    dropped = ScriptedConn(clock, [request("GET", "/health")])
+    admission.enter_pending(dropped)
+    admission.enter_pending(ScriptedConn(clock, [], hang=True))
+    status = serve_connection(dropped, app=make_app(), admission=admission, limits=LIMITS, clock=clock)
+    assert status is None
+    assert admission.counts == (1, 0)
+
+
+def test_listen_backlog_holds_a_burst() -> None:
+    assert LimitedServer.request_queue_size == LISTEN_BACKLOG >= 128
+
+
+def test_server_admits_to_the_pending_pool_and_serves_on_a_worker() -> None:
+    started: list = []
+    server = LimitedServer(("127.0.0.1", 0), make_app(), limits=LIMITS, bind_and_activate=False, start=started.append)
     try:
-        assert server.slots.acquire(blocking=False)  # one connection is being served
-        extra = MemoryConnection(b"")
-        server.process_request(extra, ("127.0.0.1", 50001))
-        status, body = parse(bytes(extra.sent))
-        assert status == 503
-        assert "busy" in body["error"]
-        assert extra.closed
-        assert handled == []
-        server.slots.release()
-        served = MemoryConnection(b"")
-        assert server.slots.acquire(blocking=False)  # what process_request does before the thread
-        server.process_request_thread(served, ("127.0.0.1", 50002))
-        assert handled == [served]
-        assert server.slots.acquire(blocking=False)  # the slot came back after the request
+        conn = ScriptedConn(FakeClock(), [request("GET", "/health")])
+        server.clock = conn.clock
+        server.process_request(conn, ("127.0.0.1", 50000))
+        assert server.admission.counts == (1, 0)
+        assert len(started) == 1
+        started[0]()
+        assert conn.status() == 200
+        assert server.admission.counts == (0, 0)
     finally:
         server.server_close()

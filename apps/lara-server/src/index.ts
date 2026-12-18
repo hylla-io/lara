@@ -9,14 +9,15 @@
  * each; never 0.0.0.0. Every request's Host must name the listener (DNS rebinding); every write
  * to /api/ must come from the page's own origin; every /sync/ request must be signed.
  *
- * The notebook endpoints (pages, the reader, readings, the math door) are in notebook.ts; the
- * reader is set up once at start from OPENROUTER_API_KEY and --read-model (reader.ts).
+ * The /api/ requests are in api.ts (the notebook endpoints in notebook.ts, the export in
+ * export.ts); CONTRACT.md lists them all. The reader is set up once at start from
+ * OPENROUTER_API_KEY and --read-model (reader.ts); FUNDERA_URL is checked first (math-url.ts).
  */
 import { type FSWatcher, watch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
-import { API_HIDE, API_SHOW, API_STROKES, siteLayout } from "lara-sida";
+import { siteLayout } from "lara-sida";
 import { MANIFEST_PATH, toBase64url } from "lara-delat";
 import { type Applet, appletFile, buildApplet, readTree } from "./applet.ts";
 import { nodeBlobFiles, openBlobStore } from "./blobs.ts";
@@ -24,7 +25,8 @@ import { type ChangeLog, nodeLogFiles, openChangeLog } from "./changelog.ts";
 import { deviceRegistryAt, parseCommand, runDeviceCommand } from "./cli.ts";
 import { privateTextFile } from "./files.ts";
 import { DEFAULT_MATH_URL, mathDoor } from "./math.ts";
-import { createNotebook, isNotebookPath, type Notebook } from "./notebook.ts";
+import { checkMathUrl } from "./math-url.ts";
+import { createNotebook } from "./notebook.ts";
 import { createPageStore } from "./pages.ts";
 import { makeReader, type Reader, spent, todayLedger } from "./reader.ts";
 import { createReadingStore } from "./readings.ts";
@@ -39,13 +41,14 @@ import {
   DEFAULT_MAX_USD_PER_DAY,
   hostAllowed,
   type NetIface,
-  originAllowed,
   pickTailscaleAddress,
   secureContextNote,
   staticTarget,
   USAGE,
 } from "./rules.ts";
-import { createStrokeStore, importLegacy, StoreInputError, type StrokeStore } from "./store.ts";
+import { createStrokeStore, importLegacy, type StrokeStore } from "./store.ts";
+import { type ApiDeps, handleApi, isApiPath } from "./api.ts";
+import { createExporter } from "./export.ts";
 import { handleSync, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps } from "./sync.ts";
 
 export {
@@ -77,13 +80,14 @@ export { privateTextFile, type TextFile } from "./files.ts";
 export { checkTitle, createPageStore, DEFAULT_TITLE, FIRST_PAGE, foldPages, PageInputError, type PageStore, type PageSummary } from "./pages.ts";
 export { type CorrectionReason, createReadingStore, foldReadings, type PageBox, parseBlocks, ReadingInputError, type ReadingRecord, type ReadingStore } from "./readings.ts";
 export { KEY_VARIABLE, localDay, makeReader, OPENROUTER_BASE_URL, type Reader, type ReaderSetup, spent, todayLedger } from "./reader.ts";
-export { DEFAULT_MATH_URL, isMathOp, MATH_OPS, type MathAnswer, type MathDoor, mathDoor, type MathOp, type MathSetup, SECRET_VARIABLE } from "./math.ts";
+export { DEFAULT_MATH_URL, HEALTH_TTL_MS, isMathOp, MATH_OPS, type MathAnswer, type MathDoor, mathDoor, type MathOp, type MathSetup, type MathStatus, SECRET_VARIABLE } from "./math.ts";
+export { checkMathUrl } from "./math-url.ts";
 export { API_CONFIG, API_MATH, API_PAGES, API_READ, API_READINGS, createNotebook, isNotebookPath, loadStyle, type Notebook, type NotebookDeps } from "./notebook.ts";
 export { type Applet, appletFile, buildApplet } from "./applet.ts";
 export { type Command, parseCommand, runDeviceCommand } from "./cli.ts";
+export { type ApiDeps, handleApi, isApiPath, MAX_BODY } from "./api.ts";
+export { API_EXPORT, createExporter, EXPORT_VERSION, type ExportDeps, type Exporter, type PageExport } from "./export.ts";
 
-/** A stroke of 100,000 samples is about 3 MB as JSON. */
-const MAX_BODY = 8 * 1024 * 1024;
 const REBUILD_SETTLE_MS = 150;
 
 const SECURITY_HEADERS = {
@@ -149,6 +153,8 @@ export interface StartOptions {
   readonly env?: (name: string) => string | undefined;
   /** The network edge for the model and the math service; defaults to the global fetch. */
   readonly fetch?: typeof fetch;
+  /** FUNDERA_URL may name a remote https service (--allow-remote-math). */
+  readonly allowRemoteMath?: boolean;
   /** Replaces the reader made from the environment; given in tests. */
   readonly reader?: Reader;
 }
@@ -161,8 +167,7 @@ export interface RunningServer {
 
 interface Context {
   readonly options: StartOptions;
-  readonly store: StrokeStore;
-  readonly notebook: Notebook;
+  readonly api: ApiDeps;
   readonly sync: SyncDeps;
   readonly staticRoot: string;
   readonly bundles: () => Bundles;
@@ -199,39 +204,6 @@ function serveApplet(ctx: Context, path: string, head: boolean): Response {
   return reply(200, head ? "" : new Uint8Array(f.bytes), f.type, cacheControl({ contentType: f.type, dev: ctx.options.dev }));
 }
 
-async function serveApi(ctx: Context, request: Request, path: string, host: string, secure: boolean): Promise<Response> {
-  const query = new URL(request.url).searchParams;
-  const page = query.get("page") ?? "";
-  try {
-    if (request.method === "GET") {
-      if (path === API_STROKES) {
-        const { strokes, skipped } = await ctx.store.list(page);
-        if (skipped > 0) ctx.options.log("lara-server: page " + page + ": " + skipped + " unreadable entries skipped");
-        return json(200, { page, strokes });
-      }
-      return (await ctx.notebook.get(path, query)) ?? text(404, "not found");
-    }
-    if (request.method !== "POST") return text(405, "GET or POST only");
-    if (!originAllowed({ origin: request.headers.get("origin"), host, secure })) return text(403, "this Origin may not write");
-    // A JSON content type makes a cross-site browser ask first, and this server never says yes.
-    if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
-      return text(415, "send application/json");
-    }
-    const length = Number(request.headers.get("content-length") ?? "0");
-    if (length > MAX_BODY) return text(413, "too large");
-    const body = await request.text();
-    if (body.length > MAX_BODY) return text(413, "too large");
-    if (path === API_STROKES) return json(200, await ctx.store.add(page, body));
-    if (path === API_HIDE) return json(200, { hidden: await ctx.store.hide(page, body) });
-    if (path === API_SHOW) return json(200, { shown: await ctx.store.show(page, body) });
-    return (await ctx.notebook.post(path, body)) ?? text(404, "not found");
-  } catch (e) {
-    if (e instanceof StoreInputError) return text(400, e.message);
-    if ((e as Error).name === "CapError") return text(507, (e as Error).message);
-    throw e;
-  }
-}
-
 async function handle(ctx: Context, request: Request, boundAddress: string, secure: boolean): Promise<Response> {
   const host = request.headers.get("host");
   if (!hostAllowed({ host, port: ctx.port(), boundAddress, allowHosts: ctx.options.allowHosts }) || host === null) {
@@ -239,7 +211,11 @@ async function handle(ctx: Context, request: Request, boundAddress: string, secu
   }
   const path = new URL(request.url).pathname;
   if (path.startsWith(SYNC_PREFIX)) return handleSync(ctx.sync, request);
-  if (path === API_STROKES || path.startsWith(API_STROKES + "/") || isNotebookPath(path)) return serveApi(ctx, request, path, host, secure);
+  if (isApiPath(path)) {
+    const response = await handleApi(ctx.api, request, { path, host, secure });
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.headers.set(name, value);
+    return response;
+  }
   if (request.method !== "GET" && request.method !== "HEAD") return text(405, "GET and HEAD only");
   if (path.startsWith("/applet/")) return serveApplet(ctx, path, request.method === "HEAD");
   return serveStatic(ctx, path, request.method === "HEAD");
@@ -270,12 +246,14 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const log = options.log;
   const now = options.now ?? Date.now;
   const randomBytes = options.randomBytes ?? defaultRandomBytes;
+  const env = options.env ?? ((name: string) => process.env[name]);
+  // Checked before anything is built or opened, so a refused address changes nothing.
+  const mathUrl = checkMathUrl(env("FUNDERA_URL") || DEFAULT_MATH_URL, options.allowRemoteMath ?? false);
   let bundles = await bundle(options.dev);
   const staticRoot = await realpath(siteLayout.staticRoot);
   const statics = await readTree(staticRoot);
   let applet = await buildApplet({ statics, bundles });
   const stores = await openStores(options, now);
-  const env = options.env ?? ((name: string) => process.env[name]);
   const netFetch = options.fetch ?? fetch;
   const pages = createPageStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
   await pages.ensureFirst();
@@ -295,11 +273,12 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       fetch: netFetch,
     });
   log("lara-server: reader " + (reader.ready ? "ready, model " + reader.modelName : "not ready: " + reader.why));
+  const readings = createReadingStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
   const notebook = createNotebook({
     pages,
-    readings: createReadingStore({ log: stores.log, now, newId: () => crypto.randomUUID() }),
+    readings,
     reader,
-    math: mathDoor({ url: env("FUNDERA_URL") || DEFAULT_MATH_URL, env, fetch: (u, init) => netFetch(u, init), timeout: (ms) => AbortSignal.timeout(ms) }),
+    math: mathDoor({ url: mathUrl, env, fetch: (u, init) => netFetch(u, init), timeout: (ms) => AbortSignal.timeout(ms), now }),
     style: privateTextFile(join(options.dataDir, "style.json")),
     maxUsdPerDay,
     spentToday: async () => spent(await ledger.entries()),
@@ -311,8 +290,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   let port = options.port;
   const ctx: Context = {
     options,
-    store: stores.store,
-    notebook,
+    api: { store: stores.store, notebook, exporter: createExporter({ pages, strokes: stores.store, readings, log }), log },
     sync: {
       ...stores.sync,
       devices: deviceRegistryAt(options.dataDir),
@@ -436,6 +414,7 @@ if (import.meta.main) {
       providers: args.providers,
       maxUsdPerDay: args.maxUsdPerDay,
       estimateUsdPerCall: args.estimateUsdPerCall,
+      allowRemoteMath: args.allowRemoteMath,
       ...(args.tlsCert !== null && args.tlsKey !== null ? { tls: { cert: args.tlsCert, key: args.tlsKey } } : {}),
     });
   } catch (e) {

@@ -172,6 +172,13 @@ function rangesMissing(seqs: ReadonlySet<number>): [number, number][] {
   return out;
 }
 
+/** The largest number, or 0 for none. A loop, since spreading a large set overflows the stack. */
+export function highestOf(values: Iterable<number>): number {
+  let top = 0;
+  for (const v of values) if (v > top) top = v;
+  return top;
+}
+
 export async function openChangeLog(options: { dir: string; files?: LogFiles; caps?: Caps }): Promise<ChangeLog> {
   const files = options.files ?? nodeLogFiles;
   const path = join(options.dir, "log", "changes.jsonl");
@@ -337,7 +344,7 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
           head: rows.at(-1)?.at ?? 0,
           nextSeq(device) {
             const s = seqs.get(device);
-            const base = local.get(device) ?? (s && s.size > 0 ? Math.max(...s) : 0);
+            const base = local.get(device) ?? highestOf(s ?? []);
             local.set(device, base + 1);
             return base + 1;
           },

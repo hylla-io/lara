@@ -34,6 +34,20 @@ export interface ReadOptions {
   readonly temperature?: number;
   readonly signal?: AbortSignal;
   readonly tag?: string;
+  /**
+   * The most model calls this read may make: 1 sends the page once and gives up on a malformed
+   * reply; 2, the default, allows one repair round. A caller that holds a budget reserves this
+   * many calls before it starts, so no cap refuses the repair after the first call was paid.
+   */
+  readonly maxCalls?: 1 | 2;
+}
+
+/** The calls a read makes at most, unless ReadOptions.maxCalls says fewer. */
+export const READ_MAX_CALLS = 2;
+
+/** A reading, with the number of model calls it took. */
+export interface ReadResult extends Reading {
+  readonly calls: number;
 }
 
 export type ReadErrorKind = "malformed" | "empty-page";
@@ -42,11 +56,14 @@ export type ReadErrorKind = "malformed" | "empty-page";
 export class ReadError extends Error {
   readonly kind: ReadErrorKind;
   readonly problems: readonly string[];
-  constructor(options: { kind: ReadErrorKind; problems: readonly string[] }) {
+  /** Model calls made before the read gave up. */
+  readonly calls: number;
+  constructor(options: { kind: ReadErrorKind; problems: readonly string[]; calls?: number }) {
     super(`blicka read: ${options.kind}: ${options.problems.slice(0, 3).join("; ")}`);
     this.name = "ReadError";
     this.kind = options.kind;
     this.problems = options.problems;
+    this.calls = options.calls ?? 0;
   }
 }
 
@@ -75,9 +92,12 @@ export function firstMessage(options: { image: ImageInput; style?: StyleSheet; h
 
 /**
  * Reads a page. Sends the page with the prompts and the reply schema; checks the reply; on a
- * malformed reply asks once more, naming the problems; then throws ReadError "malformed".
+ * malformed reply asks once more (unless maxCalls is 1), naming the problems; then throws
+ * ReadError "malformed". The result and the error say how many calls were made.
  */
-export async function read(input: PageInput, options: ReadOptions): Promise<Reading> {
+export async function read(input: PageInput, options: ReadOptions): Promise<ReadResult> {
+  const maxCalls = options.maxCalls ?? READ_MAX_CALLS;
+  if (maxCalls !== 1 && maxCalls !== 2) throw new RangeError("blicka read: maxCalls must be 1 or 2");
   const image = await picture(input, options.rasterise);
   const first = firstMessage({
     image,
@@ -95,16 +115,18 @@ export async function read(input: PageInput, options: ReadOptions): Promise<Read
       ...(options.signal ? { signal: options.signal } : {}),
       ...(options.tag !== undefined ? { tag: options.tag } : {}),
     });
-  const done = (blocks: Block[], reply: ModelReply, usage = reply.usage): Reading => ({
+  const done = (blocks: Block[], reply: ModelReply, calls: number, usage = reply.usage): ReadResult => ({
     version: READING_VERSION,
     blocks,
     usage,
     model: reply.model,
+    calls,
   });
 
   const reply = await ask([first]);
   const checked = checkReply(reply);
-  if (checked.ok) return done(checked.blocks, reply);
+  if (checked.ok) return done(checked.blocks, reply, 1);
+  if (maxCalls === 1) throw new ReadError({ kind: "malformed", problems: checked.problems, calls: 1 });
 
   const again = await ask([
     first,
@@ -113,6 +135,6 @@ export async function read(input: PageInput, options: ReadOptions): Promise<Read
   ]);
   const usage = addUsage(reply.usage, again.usage);
   const rechecked = checkReply(again);
-  if (rechecked.ok) return done(rechecked.blocks, again, usage);
-  throw new ReadError({ kind: "malformed", problems: rechecked.problems });
+  if (rechecked.ok) return done(rechecked.blocks, again, 2, usage);
+  throw new ReadError({ kind: "malformed", problems: rechecked.problems, calls: 2 });
 }

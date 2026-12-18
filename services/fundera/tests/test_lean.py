@@ -56,12 +56,25 @@ def test_source_goes_to_a_file_never_the_command_line(work_root: Path) -> None:
     assert list(work_root.iterdir()) == []  # the temporary folder is removed
 
 
-def test_project_runs_through_lake_env(work_root: Path, tmp_path: Path) -> None:
-    runner = FakeRunner(programs={"lean": "/bin/lean", "lake": "/bin/lake"})
-    service(runner, work_root, project=tmp_path).check(SOURCE)
-    run = lean_runs(runner)[0]
-    assert run["argv"][:4] == ["/bin/lake", "env", "/bin/lean", "--json"]
-    assert run["cwd"] == tmp_path
+def test_project_runs_lean_with_the_lean_path_lake_reports(work_root: Path, tmp_path: Path) -> None:
+    runner = FakeRunner(programs={"lean": "/bin/lean", "lake": "/bin/lake"}, lean_path="/p/.lake/build/lib/lean")
+    lean = service(runner, work_root, project=tmp_path)
+    lean.check(SOURCE)
+    lean.check(SOURCE)
+    runs = lean_runs(runner)
+    assert runs[0]["argv"][:2] == ["/bin/lean", "--json"]
+    assert runs[0]["env"]["LEAN_PATH"] == "/p/.lake/build/lib/lean"
+    assert runs[0]["cwd"] == tmp_path
+    asked = [run for run in runner.runs if run["argv"][1:] == ["env", "printenv", "LEAN_PATH"]]
+    assert len(asked) == 1  # asked once, outside the sandbox
+    assert asked[0]["argv"][0] == "/bin/lake" and asked[0]["cwd"] == tmp_path
+
+
+def test_project_whose_lake_env_fails_is_unavailable(work_root: Path, tmp_path: Path) -> None:
+    runner = FakeRunner(programs={"lean": "/bin/lean", "lake": "/bin/lake"}, lean_path=None)
+    with pytest.raises(LeanUnavailable, match="LEAN_PATH"):
+        service(runner, work_root, project=tmp_path).check(SOURCE)
+    assert lean_runs(runner) == []
 
 
 def test_project_without_lake_is_unavailable(work_root: Path, tmp_path: Path) -> None:
@@ -84,15 +97,21 @@ def test_check_runs_under_the_deny_default_profile(work_root: Path) -> None:
     assert (result["sandboxed"], result["network_denied"]) == (True, True)
 
 
-def test_project_runs_lake_inside_the_sandbox(work_root: Path, tmp_path: Path) -> None:
+def test_project_runs_only_lean_inside_the_sandbox(work_root: Path, tmp_path: Path) -> None:
     runner = sandboxed(lake="/bin/lake")
+    runner.lean_path = "/p/lib"
     service(runner, work_root, project=tmp_path, unsandboxed=False).check(SOURCE)
-    argv = lean_runs(runner)[0]["argv"]
+    run = lean_runs(runner)[0]
+    argv = run["argv"]
     assert argv[7:9] == ["-D", f"PROJECT={tmp_path.resolve()}"]
-    assert argv[9:13] == ["/tc/bin/lake", "env", "/tc/bin/lean", "--json"]
-    # The toolchain is the project's: --print-prefix ran in the project folder.
-    prefix_run = next(run for run in runner.runs if run["argv"][-1] == "--print-prefix")
+    assert argv[9:11] == ["/tc/bin/lean", "--json"]
+    assert "/tc/bin/lake" not in argv
+    assert run["env"]["LEAN_PATH"] == "/p/lib"
+    # The toolchain is the project's: --print-prefix and lake env ran in the project folder, with its lake.
+    prefix_run = next(r for r in runner.runs if r["argv"][-1] == "--print-prefix")
     assert prefix_run["cwd"] == tmp_path
+    env_run = next(r for r in runner.runs if r["argv"][-1] == "LEAN_PATH")
+    assert env_run["argv"][0] == "/tc/bin/lake"
 
 
 def test_no_sandbox_is_501_unless_unsandboxed(work_root: Path) -> None:
@@ -116,8 +135,13 @@ def test_profile_starts_from_deny_default() -> None:
     assert rules[:2] == ["(version 1)", "(deny default)"]
     text = "\n".join(rules)
     assert "(allow default)" not in text
-    assert "network" not in text
-    assert "process-exec" in text and "/bin/lean" in text
+    assert 'import "system.sb"' not in text  # it allows lookup of any XPC service
+    allows = [rule for rule in rules if rule.startswith("(allow")]
+    assert not any("network" in rule or "mach-lookup" in rule or "process-fork" in rule for rule in allows)
+    assert '(deny mach-lookup (global-name-prefix "") (local-name-prefix "") (xpc-service-name-prefix ""))' in rules
+    assert any(rule.startswith("(deny network*") for rule in rules)
+    execs = [rule for rule in rules if "process-exec" in rule]
+    assert execs == ['(allow process-exec (literal (string-append (param "TOOLCHAIN") "/bin/lean")))']
 
 
 CODE_SOURCES = [
@@ -134,6 +158,21 @@ CODE_SOURCES = [
     '@[extern "system"] opaque sys : Unit',
     "@[implemented_by h] def k : Nat := 0",
     "#exit",
+    # Found by review: "open IO" hides IO.FS and IO.Process, and elab runs code with no #eval.
+    'open IO in elab "x" : command => do let _ ← FS.writeFile "/tmp/y" "z"',
+    'open IO.FS in def w := writeFile "/tmp/y" "z"',
+    'elab_rules : command | `(foo) => pure ()',
+    'macro "m" : term => `(1)',
+    'macro_rules | `(m) => `(2)',
+    'syntax "boom" : command',
+    "declare_syntax_cat thing",
+    "example : True := by run_tac pure ()",
+    "@[command_elab foo] def e : Lean.Elab.Command.CommandElab := fun _ => pure ()",
+    "@[tactic foo] def t : Lean.Elab.Tactic.Tactic := fun _ => pure ()",
+    "def r : Nat := unsafeBaseIO (pure 1)",
+    "def s : BaseIO Unit := pure ()",
+    "def u : EIO String Unit := pure ()",
+    "def v := «IO».FS.readFile",
 ]
 
 
@@ -197,6 +236,16 @@ def test_text_messages_fallback() -> None:
     out = "/tmp/a/Check.lean:2:6: error: unknown identifier 'foo'\n  more detail\n"
     messages = parse_messages(out, "/tmp/a/Check.lean")
     assert messages == [{"severity": "error", "line": 2, "column": 6, "message": "unknown identifier 'foo'\n  more detail"}]
+
+
+def test_tools_are_found_once() -> None:
+    runner = FakeRunner(programs={"lean": "/bin/lean", "lake": "/bin/lake"})
+    lean = LeanService(runner=runner, config=LeanConfig())
+    first = lean.tools()
+    first["lean"] = "changed by a caller"
+    for _ in range(3):
+        assert lean.tools()["lean"]["found"] is True
+    assert len([run for run in runner.runs if run["argv"][-1] == "--version"]) == 2
 
 
 def test_tools_reports_versions() -> None:

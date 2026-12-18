@@ -35,7 +35,7 @@ describe("serialise: parse(serialise(tree)) is stable", () => {
       const first = parseTolerant(source);
       expect(first.errors.length).toBeGreaterThan(0);
       const text = serialise(first.tree);
-      const again = parseTolerant(text);
+      const again = parseTolerant(text, { trusted: true });
       expect(again.errors.map((e) => e.message)).toEqual(first.errors.map((e) => e.message));
       expect(serialise(again.tree)).toBe(text);
     });

@@ -1,0 +1,14 @@
+{
+  "name": "lara-bok",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Turns a book into a concept graph: text in, checked karta data out. The model is passed in.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "karta": "workspace:*",
+    "uttag": "workspace:*"
+  }
+}

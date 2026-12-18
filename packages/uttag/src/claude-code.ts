@@ -1,5 +1,5 @@
 import { toBase64 } from "./base64.ts";
-import { abortedError, ModelError } from "./errors.ts";
+import { abortedError, causeText, ModelError } from "./errors.ts";
 import { checkValue } from "./json.ts";
 import { asRecord, numberOr } from "./record.ts";
 import { type PrivateFile, type PrivateFiles, tempPrivateFiles } from "./private-file.ts";
@@ -9,8 +9,11 @@ import type { Message, Model, Request, Response } from "./types.ts";
 /**
  * How the CLI is kept from loading the person's own setup. Both modes also pass
  * --tools "" (no built-in tools), --strict-mcp-config (no MCP servers but those of
- * --mcp-config, and none is given), --disable-slash-commands (no skills or commands)
- * and --no-session-persistence. Facts below are from `claude --help` 2.1.352.
+ * --mcp-config, and none is given), --disable-slash-commands (no skills or commands),
+ * --no-session-persistence ("Don't save sessions to disk") and
+ * --system-prompt-snapshot off ("off: never record"; the help says the snapshot is on by
+ * default except under --bare). Facts below are from `claude --help` 2.1.352. The help
+ * names no switch for auto-memory, so in safe-mode that is not known to be off.
  *
  * - "bare": --bare. Skips hooks from settings and installed plugins, LSP, plugin sync,
  *   attribution, auto-memory, background prefetches, keychain reads and CLAUDE.md
@@ -42,6 +45,11 @@ export interface ClaudeCodeOptions {
 export const CLAUDE_IMAGE_TYPES: readonly string[] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
 /**
+ * response.model is the model on the last stream-json assistant line: the one that wrote
+ * the answer. response.models lists every key of the result's modelUsage too, and
+ * response.provider is modelUsage[model].provider (for example "firstParty"), so
+ * withLimits can require every model and provider of the call to be allowed.
+ *
  * A Model that runs the Claude Code CLI headless, as a pure model: no tools, no MCP
  * servers, no slash commands, no saved session. The conversation goes on stdin as one
  * stream-json user message; text and images are both supported. The system prompt goes
@@ -71,7 +79,7 @@ export function claudeCode(options: ClaudeCodeOptions): Model {
           result = await spawn({ cmd: bin, args, stdin, ...(request.signal ? { signal: request.signal } : {}) });
         } catch (cause) {
           if (request.signal?.aborted) throw abortedError();
-          throw new ModelError({ kind: "unreachable", message: `could not run ${bin}`, cause });
+          throw new ModelError({ kind: "unreachable", message: `could not run ${bin}`, detail: causeText(cause) });
         }
         if (request.signal?.aborted) throw abortedError();
         return readResult(result.stdout, result.stderr, result.exitCode, request, options.model);
@@ -108,6 +116,8 @@ export function buildArgs(
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--no-session-persistence",
+    "--system-prompt-snapshot",
+    "off",
     "--permission-mode",
     "dontAsk",
     options.isolation === "bare" ? "--bare" : "--safe-mode",
@@ -152,7 +162,7 @@ function readResult(
   request: Request,
   configuredModel: string,
 ): Response {
-  const result = lastResult(stdout);
+  const { result, finalModel } = readStream(stdout);
   if (result === undefined) {
     throw new ModelError({
       kind: exitCode === 0 ? "bad-response" : "provider-error",
@@ -170,7 +180,11 @@ function readResult(
   }
   const usage = asRecord(result.usage);
   const cost = result.total_cost_usd;
-  const models = Object.keys(asRecord(result.modelUsage) ?? {});
+  const modelUsage = asRecord(result.modelUsage) ?? {};
+  const model = finalModel ?? configuredModel;
+  const models = unique([...Object.keys(modelUsage), ...(finalModel !== undefined ? [finalModel] : [])]);
+  const providers = unique(models.map((m) => asRecord(modelUsage[m])?.provider).filter((p) => typeof p === "string"));
+  const provider = asRecord(modelUsage[model])?.provider;
   const response: Response = {
     text,
     usage: {
@@ -181,8 +195,10 @@ function readResult(
       outputTokens: numberOr(usage?.output_tokens, 0),
       ...(typeof cost === "number" ? { costUsd: cost } : {}),
     },
-    model: models[0] ?? configuredModel,
-    provider: "claude-code",
+    model,
+    models,
+    ...(typeof provider === "string" ? { provider } : {}),
+    providers,
     raw: result,
   };
   if (request.json === undefined) return response;
@@ -192,8 +208,13 @@ function readResult(
   return { ...response, json: checkValue(result.structured_output, request.json.schema) };
 }
 
-function lastResult(stdout: string): Record<string, unknown> | undefined {
-  let found: Record<string, unknown> | undefined;
+/**
+ * The last result line, and the model named on the last assistant line: that model
+ * wrote the final answer. modelUsage alone cannot say which model that was.
+ */
+function readStream(stdout: string): { result?: Record<string, unknown>; finalModel?: string } {
+  let result: Record<string, unknown> | undefined;
+  let finalModel: string | undefined;
   for (const line of stdout.split("\n")) {
     if (line.trim() === "") continue;
     let parsed: unknown;
@@ -203,9 +224,15 @@ function lastResult(stdout: string): Record<string, unknown> | undefined {
       continue;
     }
     const record = asRecord(parsed);
-    if (record?.type === "result") found = record;
+    if (record?.type === "result") result = record;
+    const named = asRecord(record?.message)?.model;
+    if (record?.type === "assistant" && typeof named === "string" && named !== "") finalModel = named;
   }
-  return found;
+  return { ...(result !== undefined ? { result } : {}), ...(finalModel !== undefined ? { finalModel } : {}) };
+}
+
+function unique(values: readonly string[]): string[] {
+  return [...new Set(values)].sort();
 }
 
 /** A subtype word for a message, or "an error" when it is anything else. */

@@ -1,12 +1,12 @@
 /**
- * Readings of handwriting and the person's corrections, kept in the change log as "note.text"
- * entries from device "mac-page". The region is the reading: its id and its box in page units.
- * The note's text is a small JSON document, so the log holds the whole reading and every
- * correction; the newest correction of a reading is the one shown.
+ * Readings of handwriting and the person's corrections, kept in the change log as entries from
+ * device "mac-page" (their stored form is reading-notes.ts). The log holds the whole reading and
+ * every correction; the newest correction of a reading is the one shown.
  */
 import { type Block, BLOCK_KINDS, type BlockKind, type DoubtMark, type Reading } from "blicka";
-import { cursorAt, isPageId, isRecord, type Json, KIND_NOTE_TEXT, type LoggedEntry, MAX_PAYLOAD_BYTES } from "lara-delat";
+import { cursorAt, isPageId, isRecord, type LoggedEntry, MAX_PAYLOAD_BYTES, payloadBytes } from "lara-delat";
 import type { ChangeLog, IndexRow } from "./changelog.ts";
+import { decodeReadingEvent, encodeReadingEvent, mayHoldReading, mayNameReading, type ReadingEvent } from "./reading-notes.ts";
 import { MAC_PAGE_DEVICE } from "./store.ts";
 
 export type CorrectionReason = "misread" | "my-change";
@@ -111,40 +111,19 @@ export function parseReason(value: unknown): CorrectionReason {
   return value;
 }
 
-type Doc = { lara: "reading"; v: 1; strokeIds: string[]; reading: Reading } | { lara: "correction"; v: 1; blocks: Block[]; reason: CorrectionReason };
-
-/** The documents a note's text holds; null for a note Lära's reader did not write. */
-function docOf(text: string): Doc | null {
-  try {
-    const d = JSON.parse(text) as unknown;
-    if (!isRecord(d) || d.v !== 1) return null;
-    if (d.lara === "reading" && isRecord(d.reading) && Array.isArray(d.strokeIds)) return d as unknown as Doc;
-    if (d.lara === "correction" && Array.isArray(d.blocks)) return d as unknown as Doc;
-  } catch {
-    // Any other note: typed text from a device.
-  }
-  return null;
-}
-
-/** Folds note entries into readings, oldest first; a correction before its reading is ignored. Pure. */
+/** Folds entries into readings, oldest first; a correction before its reading is ignored. Pure. */
 export function foldReadings(entries: readonly LoggedEntry[]): ReadingRecord[] {
   const byId = new Map<string, ReadingRecord>();
   for (const { entry } of entries) {
-    if (entry.kind !== KIND_NOTE_TEXT || !isRecord(entry.payload)) continue;
-    const p = entry.payload as { page?: unknown; region?: unknown; text?: unknown };
-    if (!isPageId(p.page) || !isRecord(p.region) || typeof p.text !== "string") continue;
-    const id = p.region.id;
-    if (typeof id !== "string") continue;
-    const doc = docOf(p.text);
-    if (doc === null) continue;
-    const key = p.page + "/" + id;
-    if (doc.lara === "reading") {
+    const event = decodeReadingEvent(entry);
+    if (event === null) continue;
+    const key = event.page + "/" + event.id;
+    if (event.kind === "reading") {
       if (byId.has(key)) continue;
-      const r = p.region as Record<string, number>;
-      byId.set(key, { id, page: p.page, strokeIds: doc.strokeIds, box: { x: r.x!, y: r.y!, w: r.w!, h: r.h! }, reading: doc.reading, time: entry.time });
+      byId.set(key, { id: event.id, page: event.page, strokeIds: event.strokeIds, box: event.box, reading: event.reading, time: entry.time });
     } else {
       const old = byId.get(key);
-      if (old) byId.set(key, { ...old, corrected: { blocks: doc.blocks } });
+      if (old) byId.set(key, { ...old, corrected: { blocks: event.blocks } });
     }
   }
   return [...byId.values()];
@@ -160,37 +139,29 @@ export interface ReadingStore {
 
 export function createReadingStore(options: { log: ChangeLog; now: () => number; newId: () => string }): ReadingStore {
   const { log } = options;
-  const notesOf = (match: (row: IndexRow) => boolean) => log.select((row) => row.kind === KIND_NOTE_TEXT && match(row));
+  const eventsOf = (match: (row: IndexRow) => boolean) => log.select(match);
   const get = async (id: string): Promise<ReadingRecord | null> => {
     if (!isShortId(id)) return null;
-    const found = foldReadings(await notesOf((row) => row.targets.some((t) => t.startsWith("note:") && t.endsWith("/" + id))));
+    const found = foldReadings(await eventsOf((row) => mayNameReading(row, id)));
     return found.find((r) => r.id === id) ?? null;
   };
-  const note = (page: string, region: Json, doc: Doc) => {
-    const text = JSON.stringify(doc);
-    // The log refuses to read back a payload over MAX_PAYLOAD_BYTES; leave room for the rest.
-    if (text.length > MAX_PAYLOAD_BYTES - 4096) throw new ReadingInputError("this is too large to keep");
-    return log.appendLocal((turn) => [
-      {
-        id: options.newId(),
-        device: MAC_PAGE_DEVICE,
-        seq: turn.nextSeq(MAC_PAGE_DEVICE),
-        time: options.now(),
-        kind: KIND_NOTE_TEXT,
-        payload: { v: 1, page, region, text, source: "converted", meta: { seen: cursorAt(turn.head) } } as Json,
-      },
-    ]);
-  };
+  const write = (event: ReadingEvent) =>
+    log.appendLocal((turn) => {
+      const { kind, payload } = encodeReadingEvent(event, cursorAt(turn.head));
+      // The log refuses to read back a payload over MAX_PAYLOAD_BYTES.
+      if (payloadBytes(payload) > MAX_PAYLOAD_BYTES) throw new ReadingInputError("this is too large to keep");
+      return [{ id: options.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: options.now(), kind, payload }];
+    });
   return {
     async list(page) {
       if (!isPageId(page)) throw new ReadingInputError("page must be 1 to 64 of a-z, 0-9 and -, starting with a letter or digit");
-      return foldReadings(await notesOf((row) => row.page === page));
+      return foldReadings(await eventsOf((row) => mayHoldReading(row) && row.page === page));
     },
     get,
     async add({ page, strokeIds, box, reading }) {
       if (!isPageId(page)) throw new ReadingInputError("page must be 1 to 64 of a-z, 0-9 and -, starting with a letter or digit");
       const id = options.newId();
-      await note(page, { id, ...box }, { lara: "reading", v: 1, strokeIds: [...strokeIds], reading });
+      await write({ kind: "reading", page, id, box, strokeIds: [...strokeIds], reading });
       const made = await get(id);
       if (!made) throw new Error("the reading just written is not in the log");
       return made;
@@ -198,7 +169,7 @@ export function createReadingStore(options: { log: ChangeLog; now: () => number;
     async correct({ id, blocks, reason }) {
       const before = await get(id);
       if (!before) return null;
-      await note(before.page, { id, ...before.box }, { lara: "correction", v: 1, blocks: [...blocks], reason });
+      await write({ kind: "correction", page: before.page, id, box: before.box, blocks: [...blocks], reason });
       const after = await get(id);
       if (!after) throw new Error("the reading just corrected is not in the log");
       return { before, after };

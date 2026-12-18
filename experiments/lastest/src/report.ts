@@ -52,11 +52,17 @@ function itemTable(scores: readonly ItemScore[], contestants: readonly string[],
   );
 }
 
+function lostLine(scores: readonly ItemScore[]): string[] {
+  const n = scores.filter((s) => s.outcome === "lost").length;
+  return n === 0 ? [] : ["", `${n} ${n === 1 ? "reading was" : "readings were"} possibly paid, result lost: shown as "lost" per item and left out of the tables. Run with --retry-lost to read them again.`];
+}
+
 export function renderReport(options: ReportOptions): string {
   const out: string[] = [
     "# Blind reading test",
     "",
     `Seed ${options.seed}. Spent ${usd(options.spentUsd)} of a cap of ${usd(options.capUsd)}. ${options.itemIds.length} items in the set.`,
+    ...lostLine(options.scores),
     "",
     "Lines right: truth lines read exactly, after normalisation. Character error rate: edit distance over the length of the truth, lower is better. Math right: math lines whose LaTeX is equivalent after normalisation. Errors under a doubt: the share of wrongly read characters that the reader marked as unsure. Doubts that were right: the share of its doubt marks that sat on an error. n/a: nothing to measure.",
   ];

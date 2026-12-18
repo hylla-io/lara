@@ -1,0 +1,66 @@
+/**
+ * Pen strokes as plain data, and the in-page function that plays one as Pointer Events on an
+ * element. No CDP: the events are built with the PointerEvent constructor inside the page.
+ */
+
+export interface PenPoint {
+  readonly x: number;
+  readonly y: number;
+  readonly pressure: number;
+}
+
+/** A straight stroke from one point to another in n steps, pressure rising then falling. */
+export function penLine(from: readonly [number, number], to: readonly [number, number], n = 12): PenPoint[] {
+  const out: PenPoint[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    out.push({ x: from[0] + (to[0] - from[0]) * t, y: from[1] + (to[1] - from[1]) * t, pressure: 0.25 + 0.5 * Math.sin(Math.PI * t) });
+  }
+  return out;
+}
+
+/** A closed loop through the corners of a rectangle, for the lasso. */
+export function penLoop(x: number, y: number, w: number, h: number): PenPoint[] {
+  const corners: [number, number][] = [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]];
+  return corners.slice(1).flatMap((to, i) => penLine(corners[i]!, to, 6).slice(i === 0 ? 0 : 1));
+}
+
+export interface PlayArgs {
+  readonly selector: string;
+  readonly points: readonly PenPoint[];
+  readonly pointerType: "pen" | "touch";
+  readonly pointerId: number;
+}
+
+/** Runs in the page: down, moves, up, in element coordinates. Kept free of outside names. */
+export function playStroke(args: PlayArgs): void {
+  const target = document.querySelector(args.selector);
+  if (!target) throw new Error("no " + args.selector);
+  const origin = target.getBoundingClientRect();
+  const fire = (type: string, p: PenPoint, buttons: number): void => {
+    target.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        pointerId: args.pointerId,
+        pointerType: args.pointerType,
+        isPrimary: true,
+        button: type === "pointermove" ? -1 : 0,
+        buttons,
+        pressure: buttons === 0 ? 0 : p.pressure,
+        tiltX: args.pointerType === "pen" ? 20 : 0,
+        tiltY: args.pointerType === "pen" ? -10 : 0,
+        width: 1,
+        height: 1,
+        clientX: origin.left + p.x,
+        clientY: origin.top + p.y,
+      }),
+    );
+  };
+  const [first, ...rest] = args.points;
+  if (!first) return;
+  fire("pointerdown", first, 1);
+  for (const p of rest) fire("pointermove", p, 1);
+  fire("pointerup", rest[rest.length - 1] ?? first, 0);
+}

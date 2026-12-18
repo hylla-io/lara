@@ -76,6 +76,20 @@ const ratio = (n: number, d: number): number | undefined => (d === 0 ? undefined
  * order, so a block in the wrong place costs. Marks are judged on misreading only: a block whose
  * normalised content equals a truth block (in any place) holds no wrong character, and among the
  * rest, differences of spacing and braces alone are not wrong.
+ *
+ * The rules:
+ * - A block's content is its LaTeX when it has some, else its text; pages join blocks by "\n".
+ * - cer is the edit distance over the normalised truth's length, at least 1: an empty truth
+ *   with anything read has cer equal to the characters read.
+ * - Wrong characters are those of the reading inside a significant hunk against the truth; a
+ *   character the reading left out is charged to its neighbour (widen), so it can be marked.
+ * - A mark counts in its block's content field only; a mark in the other field is unplaced and
+ *   not scored. Its span is clamped to the field. It is "wrong" (on an error) when any
+ *   character under it is wrong; an empty span is on no error.
+ * - markPrecision: marks on an error over all marks. errorRecall: wrong characters under a mark
+ *   over all wrong characters. alternativeHit: of the marks on an error, those whose
+ *   alternatives hold the truth there (LaTeX by normal form; text with spaces ignored).
+ * - Each is undefined when its denominator is 0.
  */
 export function score(options: { reading: Pick<Reading, "blocks">; truth: Truth }): Score {
   const { reading, truth } = options;

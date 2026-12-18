@@ -12,6 +12,7 @@ import {
 import { type Field, resolveDoubt, shownDoubts, splitDoubts } from "./doubts.ts";
 import { announce, el, getJson, must, ok, postJson } from "./dom.ts";
 import { inHand } from "./hand.ts";
+import { doubtLabel, handLabel, othersLabel } from "./labels.ts";
 import { mathSvg } from "./math-view.ts";
 import { inkTops, stackTops } from "./placement.ts";
 
@@ -74,7 +75,7 @@ export function initReading(options: { readonly page: string }): ReadingView {
         type: "button",
         "aria-expanded": String(openDoubt === key),
         "aria-controls": popId,
-        "aria-label": "Unsure: " + JSON.stringify(text) + ", " + n + (n === 1 ? " other reading" : " other readings") + (mark.why ? ". " + mark.why : ""),
+        "aria-label": doubtLabel({ text, field, others: n, why: mark.why }),
         "data-focus": key,
       },
     }, [text === "" ? "∅" : text, el("sup", { text: String(n), attrs: { "aria-hidden": "true" } })]);
@@ -111,7 +112,7 @@ export function initReading(options: { readonly page: string }): ReadingView {
       });
       items.push(el("li", {}, [type]));
     }
-    const pop = el("div", { class: "doubt-pop", attrs: { id: popId, role: "group", "aria-label": "Other readings of " + JSON.stringify(text) } }, [
+    const pop = el("div", { class: "doubt-pop", attrs: { id: popId, role: "group", "aria-label": othersLabel(text, field) } }, [
       el("ul", {}, items),
     ]);
     pop.addEventListener("keydown", (e) => {
@@ -176,7 +177,7 @@ export function initReading(options: { readonly page: string }): ReadingView {
     svg.setAttribute("width", String(w));
     svg.setAttribute("height", String(h));
     svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", "In my hand: " + (block.text ?? block.latex ?? ""));
+    svg.setAttribute("aria-label", handLabel(block));
     svg.classList.add("hand");
     return svg;
   }

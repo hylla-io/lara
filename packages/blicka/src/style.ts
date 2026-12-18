@@ -57,8 +57,14 @@ export interface LearningRules {
   /** A "value" correction reaches the prompt once seen this many times (or once doubted). */
   readonly promoteAfter: number;
   readonly maxCorrections: number;
-  /** Relation signs, as characters and LaTeX commands. */
+  /** Relation signs, as characters and LaTeX commands: equality, inequalities, arrows, sets. */
   readonly relations: readonly string[];
+  /**
+   * The most math tokens (numbers, LaTeX commands, operator and relation signs) a free-text
+   * field, a note or a confusable's description, may hold and still reach the prompt. A field
+   * over it could spell out working, so it is left out whole.
+   */
+  readonly maxMathTokens: number;
 }
 
 export const LEARNING: LearningRules = {
@@ -67,9 +73,18 @@ export const LEARNING: LearningRules = {
   context: 3,
   promoteAfter: 2,
   maxCorrections: 60,
+  maxMathTokens: 4,
   relations: [
-    "=", "<", ">", "≤", "≥", "≠", "≈", "≡",
-    "\\le", "\\leq", "\\ge", "\\geq", "\\ne", "\\neq", "\\approx", "\\equiv", "\\lt", "\\gt", "\\sim",
+    "=", "<", ">", "≤", "≥", "≠", "≈", "≡", "≪", "≫", "≅", "≃", "∼", "∝", "⩽", "⩾",
+    "→", "←", "↔", "⇒", "⇐", "⇔", "⟶", "⟵", "⟷", "⟹", "⟸", "⟺", "↦",
+    "∈", "∉", "⊂", "⊃", "⊆", "⊇",
+    "<=", ">=", "!=", "==", ":=", "->", "-->", "=>", "==>", "<-", "<--", "<->", "<=>",
+    "\\le", "\\leq", "\\leqslant", "\\ge", "\\geq", "\\geqslant", "\\ne", "\\neq", "\\approx", "\\equiv",
+    "\\lt", "\\gt", "\\ll", "\\gg", "\\sim", "\\simeq", "\\cong", "\\propto",
+    "\\to", "\\gets", "\\rightarrow", "\\leftarrow", "\\leftrightarrow", "\\Rightarrow", "\\Leftarrow",
+    "\\Leftrightarrow", "\\longrightarrow", "\\longleftarrow", "\\Longrightarrow", "\\Longleftarrow",
+    "\\Longleftrightarrow", "\\implies", "\\impliedby", "\\iff", "\\mapsto",
+    "\\in", "\\notin", "\\subset", "\\subseteq", "\\supset", "\\supseteq",
   ],
 };
 
@@ -241,9 +256,35 @@ export const STYLE_SECTION_LIMIT = 1200;
 export const STYLE_HEADING = PROMPTS.styleHeading;
 export const STYLE_CLOSING = PROMPTS.styleClosing;
 
-/** A whole relation between two things, such as 2+2=4 or x<1: never sent in the style section. */
-function holdsEquation(s: string, relations: readonly string[]): boolean {
-  return relationRanges(s, relations).some(([a, b]) => /[\p{L}\p{N})}\]]\s?$/u.test(s.slice(0, a)) && /^\s?[\p{L}\p{N}({\\[-]/u.test(s.slice(b)));
+/** Whitespace of any width, invisible joiners, and LaTeX spacing commands: none of them parts two operands. */
+const SPACING = /[\s\u{A0}\u{2000}-\u{200D}\u{2060}\u{FEFF}~]|\\[,;:! ]|\\(?:q?quad|enspace|(?:neg)?(?:thin|med|thick)space)(?![a-zA-Z])|\\[hm]space\*?\{[^}]*\}/gu;
+/** What can end the left side of a relation, once spacing is gone. */
+const LEFT_OPERAND = /[\p{L}\p{N})}\]$|'!*^_]$/u;
+/** What can begin the right side of a relation, once spacing is gone. */
+const RIGHT_OPERAND = /^[\p{L}\p{N}({\\[$|+\-−.]/u;
+
+/**
+ * A whole relation between two things, such as 2+2=4, x  <  1 or a \to b: never sent in the
+ * style section. Spacing is removed first, so no amount of it hides the relation.
+ */
+export function holdsEquation(s: string, relations: readonly string[] = LEARNING.relations): boolean {
+  const t = squeeze(s);
+  return relationRanges(t, relations).some(([a, b]) => LEFT_OPERAND.test(t.slice(0, a)) && RIGHT_OPERAND.test(t.slice(b).replace(/^ /, "")));
+}
+
+/** s with all spacing gone, but for one space where a LaTeX command would otherwise run into a letter. */
+function squeeze(s: string): string {
+  return s.replace(SPACING, " ").replace(/ +/g, (run, at: number, all: string) =>
+    /\\[a-zA-Z]+$/.test(all.slice(0, at)) && /^[a-zA-Z]/.test(all.slice(at + run.length)) ? " " : "",
+  );
+}
+
+/** Numbers, LaTeX commands, and operator and relation signs; a hyphen between two letters is a word's. */
+const MATH_TOKEN = /\\[a-zA-Z]+|<=>|<->|<=|>=|!=|==|:=|-+>|=+>|<-+|\p{N}+(?:[.,]\p{N}+)*|[=<>+*/^_|≤≥≠≈≡≪≫≅≃∼∝⩽⩾→←↔⇒⇐⇔⟶⟵⟷⟹⟸⟺↦∈∉⊂⊃⊆⊇−±×÷√∑∏∫]|(?<!\p{L})-|-(?!\p{L})/gu;
+
+/** How many math tokens s holds. */
+export function mathTokens(s: string): number {
+  return s.match(MATH_TOKEN)?.length ?? 0;
 }
 
 /** A correction the prompt may carry: glyph-level, and a value change only once confirmed. */
@@ -256,8 +297,9 @@ function sendable(c: Correction, r: LearningRules): boolean {
  * The style sheet as a prompt section about shapes: a heading, then notes, confusables and
  * corrections most seen first, then a line that says the mathematics is never corrected.
  * Whole lines only, the lines together under `maxChars`; empty when there is nothing to say.
- * No line carries a whole equation: contexts are cut at relation signs, and a note or
- * confusable that holds one is left out.
+ * No line carries a whole equation: contexts are cut at relation signs, a line that holds a
+ * relation with an operand on each side (whatever the spacing) is left out, and so is a note or
+ * a confusable whose description holds more than `maxMathTokens` math tokens.
  */
 export function styleSection(options: { style: StyleSheet; maxChars?: number; rules?: Partial<LearningRules> }): string {
   const r = rules(options.rules);
@@ -265,8 +307,10 @@ export function styleSection(options: { style: StyleSheet; maxChars?: number; ru
   const { style } = options;
   const q = (s: string) => JSON.stringify(s);
   const lines: string[] = [
-    ...(style.notes ?? []).map((n) => `- ${n}`),
-    ...style.confusables.filter((c) => c.marks.every((m) => short(m, r.maxSpan))).map((c) => `- ${c.marks.map(q).join(" / ")}: ${c.how}`),
+    ...(style.notes ?? []).filter((n) => mathTokens(n) <= r.maxMathTokens).map((n) => `- ${n}`),
+    ...style.confusables
+      .filter((c) => c.marks.every((m) => short(m, r.maxSpan)) && mathTokens(c.how) <= r.maxMathTokens)
+      .map((c) => `- ${c.marks.map(q).join(" / ")}: ${c.how}`),
     ...[...style.corrections]
       .filter((c) => sendable(c, r))
       .sort((a, b) => b.count - a.count)

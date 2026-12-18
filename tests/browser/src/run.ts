@@ -1,0 +1,123 @@
+#!/usr/bin/env bun
+/**
+ * The browser suite: starts lara-server on a free loopback port with a temporary data folder,
+ * drives the pages in headless WebKit at iPad and phone sizes, in light and dark, and once with
+ * reduced motion, and saves screenshots for a person to look at. Exits 1 on any failure.
+ *
+ *   bun run browser [--shots <folder>]
+ */
+import { mkdir, mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Browser, type BrowserContextOptions, webkit } from "playwright";
+import { noErrors, Suite, watchPage } from "./harness.ts";
+import { checkKeyboard } from "./keyboard.ts";
+import { draw, notebookSteps } from "./notebook.ts";
+import { pajSteps } from "./paj.ts";
+import { startServer } from "./server.ts";
+import { penLine } from "./strokes.ts";
+
+const IPAD = { width: 1024, height: 1366 };
+const PHONE = { width: 390, height: 844 };
+
+function shotsArg(argv: readonly string[]): string | null {
+  const i = argv.indexOf("--shots");
+  return i >= 0 ? (argv[i + 1] ?? null) : null;
+}
+
+async function context(browser: Browser, options: BrowserContextOptions) {
+  return browser.newContext({ hasTouch: true, deviceScaleFactor: 2, ...options });
+}
+
+async function main(): Promise<number> {
+  const given = shotsArg(process.argv.slice(2));
+  const shots = given ?? (await mkdtemp(join(tmpdir(), "lara-browser-shots-")));
+  await mkdir(shots, { recursive: true });
+  const server = await startServer();
+  console.log("lara-server " + server.base + " (pid " + server.pid + ")");
+  const browser = await webkit.launch({ headless: true });
+  const suite = new Suite();
+  try {
+    // 1. iPad, light: every behaviour.
+    {
+      const ctx = await context(browser, { viewport: IPAD, colorScheme: "light" });
+      const page = await ctx.newPage();
+      const watch = watchPage(page);
+      await notebookSteps(suite, page, server.base, watch);
+      await suite.step("notebook: keyboard reach and names (iPad)", async () => {
+        await page.goto(server.base + "/?page=p1");
+        await page.locator("#strokes path").first().waitFor();
+        await page.screenshot({ path: join(shots, "ipad-light-notebook.png") });
+        await checkKeyboard(page, "notebook");
+        noErrors(watch, "keyboard");
+      });
+      await pajSteps(suite, page, server.base, watch, { motion: true });
+      await suite.step("demo: keyboard reach and names (iPad)", async () => {
+        await page.screenshot({ path: join(shots, "ipad-light-paj.png") });
+        await checkKeyboard(page, "demo");
+        noErrors(watch, "keyboard");
+      });
+      await ctx.close();
+    }
+    // 2. Dark, iPad and phone: the same pages, looked at.
+    for (const [name, viewport] of [["ipad", IPAD], ["phone", PHONE]] as const) {
+      for (const scheme of ["light", "dark"] as const) {
+        if (name === "ipad" && scheme === "light") continue;
+        await suite.step(name + " " + scheme + ": pages open with no error", async () => {
+          const ctx = await context(browser, { viewport, colorScheme: scheme });
+          const page = await ctx.newPage();
+          const watch = watchPage(page);
+          await page.goto(server.base + "/?page=p1");
+          await page.locator("#strokes path").first().waitFor();
+          await page.locator('#read-page[aria-disabled="true"]').waitFor();
+          await page.click("#read-page", { force: true });
+          await page.locator("#read-message").filter({ hasText: /\w/ }).waitFor();
+          await page.screenshot({ path: join(shots, name + "-" + scheme + "-notebook.png") });
+          if (name === "phone") {
+            await page.click("#pages-toggle");
+            await page.screenshot({ path: join(shots, name + "-" + scheme + "-drawer.png") });
+            await page.keyboard.press("Escape");
+            await checkKeyboard(page, name + " notebook");
+          }
+          await page.goto(server.base + "/paj.html");
+          await page.locator(".paj-player svg").first().waitFor();
+          await page.getByLabel("Position in scene").fill("500");
+          await page.screenshot({ path: join(shots, name + "-" + scheme + "-paj.png"), fullPage: true });
+          noErrors(watch, name + " " + scheme);
+          await ctx.close();
+        });
+      }
+    }
+    // 3. Reduced motion.
+    {
+      const ctx = await context(browser, { viewport: IPAD, colorScheme: "light", reducedMotion: "reduce" });
+      const page = await ctx.newPage();
+      const watch = watchPage(page);
+      await suite.step("reduced motion: the notebook draws", async () => {
+        await page.goto(server.base + "/?page=p1");
+        await page.locator("#strokes path").first().waitFor();
+        const before = await page.locator("#strokes path").count();
+        await draw(page, penLine([60, 600], [300, 620]));
+        await page.locator("#strokes path").nth(before).waitFor();
+        await page.click("#undo");
+        await page.locator("#strokes path").nth(before).waitFor({ state: "detached" });
+        await page.waitForLoadState("networkidle");
+        noErrors(watch, "reduced motion notebook");
+      });
+      await pajSteps(suite, page, server.base, watch, { motion: false });
+      await suite.step("reduced motion: screenshot", async () => {
+        await page.screenshot({ path: join(shots, "ipad-reduced-paj.png"), fullPage: true });
+      });
+      await ctx.close();
+    }
+  } finally {
+    await browser.close();
+    await server.stop();
+  }
+  console.log("screenshots: " + shots);
+  const failed = suite.failed;
+  console.log(suite.outcomes.length - failed.length + " passed, " + failed.length + " failed");
+  return failed.length === 0 ? 0 : 1;
+}
+
+process.exit(await main());

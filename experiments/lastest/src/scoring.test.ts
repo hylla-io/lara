@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Block } from "blicka";
 import type { ResultLine } from "./results.ts";
-import { alignLines, readingLines, scoreResult, summariseScores, worstMisreadings } from "./scoring.ts";
+import { alignLines, readingLines, sameLine, scoreResult, scoreRun, summariseScores, worstMisreadings } from "./scoring.ts";
 import { itemOf } from "./testing.ts";
 
 const item = itemOf("own-page-01", [
@@ -79,5 +79,50 @@ describe("summariseScores", () => {
     expect(sum!.costPerPageUsd).toBeCloseTo(0.02);
     expect(sum!.secondsPerPage).toBe(3);
     expect(worstMisreadings([good, bad]).map((m) => m.reading)).toEqual(["y"]);
+  });
+});
+
+describe("sameLine", () => {
+  const m = (content: string) => ({ kind: "math" as const, content });
+  const t = (content: string) => ({ kind: "text" as const, content });
+  const cases: Array<[string, ReturnType<typeof m> | ReturnType<typeof t>, ReturnType<typeof m> | ReturnType<typeof t>, boolean]> = [
+    ["math, spacing differs", m("x = 1"), m("x=1"), true],
+    ["math, braces differ", m("x^{2}"), m("x^2"), true],
+    ["math, a digit differs", m("x=1"), m("x=7"), false],
+    ["text, runs of spaces", t("Solve  1"), t("Solve 1"), true],
+    ["text, a word differs", t("Solve 1"), t("Solved 1"), false],
+    ["text in dollars against math", t("$x = 2$"), m("x=2"), true],
+    ["text without dollars against math", t("x = 2"), m("x=2"), true],
+    ["text against math with braces", t("$x^{2}$"), m("x^2"), true],
+    ["text against different math", t("$x = 3$"), m("x=2"), false],
+  ];
+  for (const [name, a, b, want] of cases) test(name, () => expect(sameLine(a, b)).toBe(want));
+});
+
+describe("alignLines", () => {
+  const L = (...cs: string[]) => cs.map((content) => ({ kind: "math" as const, content }));
+  const cases: Array<[string, string[], string[], Array<[number, number]>]> = [
+    ["both empty", [], [], []],
+    ["nothing read", ["a"], [], []],
+    ["in order", ["a", "b"], ["a", "b"], [[0, 0], [1, 1]]],
+    ["an extra line read", ["a", "b"], ["a", "z", "b"], [[0, 0], [1, 2]]],
+    ["a line missed", ["a", "b", "c"], ["a", "c"], [[0, 0], [2, 1]]],
+    // A tie keeps the later truth line; either way one line of two counts.
+    ["swapped lines: only one counts", ["a", "b"], ["b", "a"], [[1, 0]]],
+  ];
+  for (const [name, truth, read, want] of cases) test(name, () => expect(alignLines(L(...truth), L(...read))).toEqual(want));
+});
+
+describe("lost and repeated results", () => {
+  test("a lost reading is shown per item but left out of the summary", () => {
+    const lost = scoreResult({ item, result: result(undefined, { outcome: "lost", costUsd: 0.5 }) });
+    const good = scoreResult({ item, result: result([text("Solve 1"), math("x^2=4")], { contestant: "b", key: "plain|b|own-page-01" }) });
+    expect(lost.outcome).toBe("lost");
+    expect(summariseScores([lost, good]).map((s) => s.contestant)).toEqual(["b"]);
+  });
+
+  test("only the newest result of a key is scored", () => {
+    const scores = scoreRun({ items: [item], results: [result(undefined, { outcome: "lost" }), result([text("Solve 1"), math("x^2=4")])] });
+    expect(scores.map((s) => s.outcome)).toEqual(["ok"]);
   });
 });

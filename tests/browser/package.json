@@ -1,0 +1,17 @@
+{
+  "name": "lara-browser-tests",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Headless browser checks of the pages.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {},
+  "scripts": {
+    "browser": "bun src/run.ts"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

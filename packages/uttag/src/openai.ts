@@ -1,5 +1,5 @@
 import { toBase64 } from "./base64.ts";
-import { abortedError, isModelError, ModelError, withRequests } from "./errors.ts";
+import { abortedError, causeText, isModelError, ModelError, withRequests } from "./errors.ts";
 import { jsonInstruction, parseAndCheck } from "./json.ts";
 import { asRecord, numberOr } from "./record.ts";
 import type { Message, Model, Request, Response } from "./types.ts";
@@ -44,7 +44,7 @@ export function openAiCompatible(options: OpenAiCompatibleOptions): Model {
       return { status: res.status, body: await res.text() };
     } catch (cause) {
       if (request.signal?.aborted) throw abortedError();
-      throw new ModelError({ kind: "unreachable", message: `could not reach ${url}`, cause });
+      throw new ModelError({ kind: "unreachable", message: `could not reach ${url}`, detail: causeText(cause) });
     }
   }
 

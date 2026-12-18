@@ -76,16 +76,21 @@ function num(v: string, name: string): Result<number> {
   return NUMBER.test(v) ? ok(Number(v)) : fail(`${name} must be a number, got "${v}"`);
 }
 
+/** A cell separator: a | with a space (or the line's end) on each side. Any other | is text. */
+const SEPARATOR = /(?:^|\s)\|(?=\s|$)/;
+
+/** True when text holds a | that would read as a separator, so it cannot sit in a pipe row. */
+export const breaksRow = (text: string): boolean => SEPARATOR.test(text);
+
 function cells(rest: string, n: number, id: string): Result<string[]> {
-  const parts: string[] = [];
-  let s = rest;
-  for (let i = 0; i < n - 1; i++) {
-    const at = s.indexOf('|');
-    if (at < 0) return fail(`row "${id}" has ${i + 1} cells; it needs ${n}`);
-    parts.push(s.slice(0, at).trim());
-    s = s.slice(at + 1);
+  const parts = (' ' + rest).split(SEPARATOR).map((s) => s.trim());
+  // A leading separator in rest means the first cell was empty; split leaves "" for it already.
+  if (parts.length < n) return fail(`row "${id}" has ${parts.length} cells; it needs ${n}`);
+  if (parts.length > n) {
+    return fail(
+      `row "${id}" has ${parts.length} cells; it needs ${n}. A | with a space on each side starts a new cell, so a | like that inside a cell shifts the row; write the row with that cell empty, then set it with ~ cell:${id}.FIELD TEXT`,
+    );
   }
-  parts.push(s.trim());
   return ok(parts);
 }
 
@@ -365,7 +370,15 @@ export function writeLines(v: View): string {
   if (v.view === 'table') {
     out.push(`table ${v.id} "${v.title}"`);
     out.push('cols ' + v.columns.map((c) => `${c.id}${c.kind === 'tex' ? ':tex' : ''} "${c.title}"`).join(' | '));
-    for (const r of v.rows) out.push([r.id, ...v.columns.map((c) => r.cells[c.id] ?? '')].join(' | '));
+    const late: string[] = [];
+    for (const r of v.rows) {
+      const row = v.columns.map((c) => r.cells[c.id] ?? '');
+      v.columns.forEach((c, i) => {
+        if (breaksRow(row[i]!)) late.push(`~ cell:${r.id}.${c.id} ${row[i]}`);
+      });
+      out.push([r.id, ...row.map((x) => (breaksRow(x) ? '' : x))].join(' | '));
+    }
+    out.push(...late);
     if (v.options.sort) out.push(`~ table sort=${v.options.sort.col}:${v.options.sort.dir}`);
     if (v.options.highlight !== undefined) out.push(`~ col:${v.options.highlight} highlight`);
     for (const h of v.options.hidden) out.push(`~ col:${h} hidden`);
@@ -375,7 +388,13 @@ export function writeLines(v: View): string {
     }
   } else if (v.view === 'graph') {
     out.push(`graph ${v.id} "${v.title}"`);
-    for (const n of v.nodes) out.push([n.id, n.title, n.one_line, n.short].join(' | '));
+    const late: string[] = [];
+    for (const n of v.nodes) {
+      const fields = [['title', n.title], ['one_line', n.one_line], ['short', n.short]] as const;
+      for (const [k, x] of fields) if (breaksRow(x)) late.push(`~ cell:${n.id}.${k} ${x}`);
+      out.push([n.id, ...fields.map(([, x]) => (breaksRow(x) ? '' : x))].join(' | '));
+    }
+    out.push(...late);
     const kinds = [...new Set(v.edges.map((e) => e.kind))];
     for (const k of kinds) {
       out.push(`edges ${k}: ${v.edges.filter((e) => e.kind === k).map((e) => `${e.from}>${e.to}`).join(' ')}`);

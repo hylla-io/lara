@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import {
-  configForStatus, correctBody, correctPath, pageLabel, parseBlock, parseConfig, parsePageList, parsePageReply, parseReadings,
+  configForStatus, correctBody, epochMs, correctPath, pageLabel, parseBlock, parseConfig, parsePageList, parsePageReply, parseReadings,
   readBody, readFailure, recordFromReply, renameBody, renamePath, shownBlocks, unreadIds,
 } from "./api.ts";
 
@@ -17,6 +17,9 @@ test("each failed read has its own plain sentence, never the server's text", () 
     [404, "cannot read handwriting yet"],
     [null, "cannot be reached"],
     [500, "answered 500"],
+    [400, "could not take this picture"],
+    [413, "too large to read at once"],
+    [507, "storage is full"],
   ];
   for (const [status, part] of cases) expect({ status, has: readFailure(status).includes(part) }).toEqual({ status, has: true });
 });
@@ -55,7 +58,7 @@ const reading = {
 };
 
 test("a block's doubts are checked against its own field; bad marks and kinds are dropped", () => {
-  const blocks = parseReadings({ readings: [{ id: "r1", page: "p1", strokeIds: ["a"], box: { x: 0, y: 10, w: 100, h: 50 }, reading, time: "t" }] })[0]!.reading.blocks;
+  const blocks = parseReadings({ readings: [{ id: "r1", page: "p1", strokeIds: ["a"], box: { x: 0, y: 10, w: 100, h: 50 }, reading, time: 1797580084730 }] })[0]!.reading.blocks;
   expect(blocks.length).toBe(2);
   // `read` is taken from the field itself, and non-string alternatives go.
   expect(blocks[0]!.doubts).toEqual([{ in: "text", at: [5, 6], read: "5", alternatives: ["S"] }]);
@@ -64,10 +67,10 @@ test("a block's doubts are checked against its own field; bad marks and kinds ar
 });
 
 test("a record from a fresh read joins the reply with what was sent; corrections win when shown", () => {
-  const rec = recordFromReply({ id: "r9", reading }, { page: "p1", strokeIds: ["a", "b"], box: { x: 0, y: 0, w: 10, h: 10 }, time: "now" });
+  const rec = recordFromReply({ id: "r9", reading }, { page: "p1", strokeIds: ["a", "b"], box: { x: 0, y: 0, w: 10, h: 10 }, time: 5 });
   expect(rec?.id).toBe("r9");
   expect(rec?.strokeIds).toEqual(["a", "b"]);
-  expect(recordFromReply({ reading }, { page: "p1", strokeIds: [], box: { x: 0, y: 0, w: 1, h: 1 }, time: "" })).toBeUndefined();
+  expect(recordFromReply({ reading }, { page: "p1", strokeIds: [], box: { x: 0, y: 0, w: 1, h: 1 }, time: 0 })).toBeUndefined();
   const fixed = { ...rec!, corrected: { blocks: [{ kind: "text" as const, text: "fixed", doubt: 0, doubts: [] }] } };
   expect(shownBlocks(fixed).map((b) => b.text)).toEqual(["fixed"]);
 });
@@ -81,7 +84,16 @@ test("the correction request names the reason", () => {
 });
 
 test("strokes not yet read are those no reading took", () => {
-  const rec = recordFromReply({ id: "r1", reading }, { page: "p1", strokeIds: ["b"], box: { x: 0, y: 0, w: 1, h: 1 }, time: "" })!;
+  const rec = recordFromReply({ id: "r1", reading }, { page: "p1", strokeIds: ["b"], box: { x: 0, y: 0, w: 1, h: 1 }, time: 0 })!;
   expect(unreadIds(["a", "b", "c"], [rec])).toEqual(["a", "c"]);
   expect(unreadIds(["a"], [])).toEqual(["a"]);
+});
+
+test("times from the server are numbers and stay numbers", () => {
+  const [p] = parsePageList({ pages: [{ id: "p1", title: "Page 1", created: 1797580084730, updated: 1797580090000, strokes: 0 }] });
+  expect([p?.created, p?.updated]).toEqual([1797580084730, 1797580090000]);
+  const rec = parseReadings({ readings: [{ id: "r1", page: "p1", strokeIds: [], box: { x: 0, y: 0, w: 1, h: 1 }, reading, time: 1797580084730 }] })[0];
+  expect(rec?.time).toBe(1797580084730);
+  expect(epochMs("2026-12-17T00:00:00.000Z")).toBe(Date.UTC(2026, 11, 17));
+  expect([epochMs(null), epochMs("soon"), epochMs(Number.NaN)]).toEqual([0, 0, 0]);
 });

@@ -6,6 +6,7 @@ export { CLAUDE_IMAGE_TYPES, claudeCode, type ClaudeCodeIsolation, type ClaudeCo
 export { type PrivateFile, type PrivateFiles, tempPrivateFiles } from "./private-file.ts";
 export type { Spawn, SpawnRequest, SpawnResult } from "./spawn.ts";
 export { withLimits, type LimitsOptions } from "./limits.ts";
+export { ENV_KEYS, type EnvKey, type EnvModelOptions, fromEnv, type FromEnv } from "./from-env.ts";
 export {
   jsonlLedger,
   memoryLedger,

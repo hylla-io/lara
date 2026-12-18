@@ -24,9 +24,9 @@ export function initPages(options: { readonly page: string }): void {
   const cancel = must<HTMLButtonElement>("#rename-cancel");
   const narrow = globalThis.matchMedia?.(NARROW);
 
-  let pages: PageInfo[] = [{ id: page, title: "", created: "", updated: "", strokes: 0 }];
+  let pages: PageInfo[] = [{ id: page, title: "", created: 0, updated: 0, strokes: 0 }];
 
-  const current = (): PageInfo => pages.find((p) => p.id === page) ?? { id: page, title: "", created: "", updated: "", strokes: 0 };
+  const current = (): PageInfo => pages.find((p) => p.id === page) ?? { id: page, title: "", created: 0, updated: 0, strokes: 0 };
 
   function paint(): void {
     list.replaceChildren(

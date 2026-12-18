@@ -16,8 +16,9 @@ export {
 } from "./testset.ts";
 export { type BlickaContestant, checkContestants, type Contestant, type DirectContestant, type DirectRead, type DirectReading } from "./contestants.ts";
 export { mathpix, mathpixBody, MathpixError, type MathpixErrorKind, type MathpixFetch, type MathpixOptions, MATHPIX_URL, MATHPIX_USD_PER_IMAGE, textToBlocks } from "./mathpix.ts";
-export { CONDITIONS, type Condition, jsonlResults, memoryResults, type ResultFile, type ResultLine, type ResultStore, resultKey } from "./results.ts";
-export { DEFAULT_CAP_USD, planTasks, run, type RunOptions, type RunSummary, spentUsd } from "./runner.ts";
+export { CONDITIONS, type Condition, jsonlResults, latestResults, memoryResults, type ResultFile, type ResultLine, type ResultStore, resultKey } from "./results.ts";
+export { type IntentFile, type IntentLine, type IntentStore, jsonlIntents, memoryIntents, unsettled, unsettledUsd, type Unsettled } from "./intents.ts";
+export { DEFAULT_CAP_USD, IntentError, planTasks, run, type RunOptions, type RunSummary, spentUsd } from "./runner.ts";
 export { opaqueId, shuffled } from "./seed.ts";
 export {
   alignLines,

@@ -1,6 +1,26 @@
-/** Scoring readings against the truth: per item and contestant, then folded per condition. Pure. */
+/**
+ * Scoring readings against the truth: per item and contestant, then folded per condition. Pure.
+ *
+ * The rules:
+ * - Lines: a truth line is one entry of the truth file; a reading's lines are its math blocks
+ *   (LaTeX, else text) and the non-blank lines of its text blocks. Figures and crossed-out
+ *   blocks are left out, as the truth leaves them out.
+ * - Two lines are the same (sameLine) when, of one kind, their normal forms are equal; of
+ *   different kinds, when they are equal with all spaces and outer dollar signs gone, or their
+ *   LaTeX normal forms are then equal. So "$x = 2$" as text matches the math line x=2.
+ * - Lines right: the pairs of a longest common subsequence of same lines, in order. Math
+ *   right: those pairs where both sides are math.
+ * - Misreadings: each truth line left over is paired with the closest reading line left over
+ *   (edit distance of normal forms, closest first, each reading line once, never further than
+ *   the truth line is long); with none, it was not read, at a distance of its whole length.
+ * - Page scores (cer, doubts) are blicka's score, with each matched truth line spelt as the
+ *   reading spelt it, so typing differences that the normal forms ignore do not move marks.
+ * - A failed reading scores as an empty page. A lost one (possibly paid, result lost) shows in
+ *   the per-item table but is left out of every summary: nothing is known of what it read.
+ * - Only the newest result of each key counts, so a lost reading read again replaces it.
+ */
 import { type Block, editDistance, normaliseLatex, normaliseText, type Score, score, summarise, type Truth } from "blicka";
-import type { Condition, ResultLine } from "./results.ts";
+import { type Condition, latestResults, type ResultLine } from "./results.ts";
 import type { TestItem, TruthFile } from "./testset.ts";
 
 export interface Line {
@@ -138,10 +158,10 @@ export function scoreResult(options: { item: TestItem; result: ResultLine }): It
   };
 }
 
-/** Scores every result whose item is in the set; results for other items are left out. */
+/** Scores the newest result of each key whose item is in the set; results for other items are left out. */
 export function scoreRun(options: { items: readonly TestItem[]; results: readonly ResultLine[] }): ItemScore[] {
   const byId = new Map(options.items.map((i) => [i.id, i]));
-  return options.results.flatMap((result) => {
+  return [...latestResults(options.results).values()].flatMap((result) => {
     const item = byId.get(result.itemId);
     return item ? [scoreResult({ item, result })] : [];
   });
@@ -166,9 +186,11 @@ export interface ContestantSummary {
   readonly secondsPerPage: number;
 }
 
+/** Per condition and contestant; lost readings are not scored. */
 export function summariseScores(scores: readonly ItemScore[]): ContestantSummary[] {
   const groups = new Map<string, ItemScore[]>();
   for (const s of scores) {
+    if (s.outcome === "lost") continue;
     const k = `${s.condition}|${s.contestant}`;
     groups.set(k, [...(groups.get(k) ?? []), s]);
   }

@@ -24,12 +24,16 @@ const resultLine = (fields: Record<string, unknown>) =>
     result: "an answer",
     total_cost_usd: 0.002,
     usage: { input_tokens: 10, cache_read_input_tokens: 5, output_tokens: 4 },
-    modelUsage: { "claude-haiku-x": {} },
+    modelUsage: { "claude-haiku-x": { provider: "firstParty" } },
     ...fields,
   });
 
-const stdout = (fields: Record<string, unknown> = {}) =>
-  [JSON.stringify({ type: "system", subtype: "init" }), resultLine(fields), ""].join("\n");
+/** An assistant line as the CLI writes it: the model that wrote the message is on message.model. */
+const assistantLine = (model: string) =>
+  JSON.stringify({ type: "assistant", message: { model, role: "assistant", content: [{ type: "text", text: "x" }] } });
+
+const stdout = (fields: Record<string, unknown> = {}, assistantModels: string[] = ["claude-haiku-x"]) =>
+  [JSON.stringify({ type: "system", subtype: "init" }), ...assistantModels.map(assistantLine), resultLine(fields), ""].join("\n");
 
 /** A fake file store: keeps each written file, its mode and whether it was removed. */
 function fakeFiles() {
@@ -79,6 +83,8 @@ describe("claudeCode", () => {
       "--strict-mcp-config",
       "--disable-slash-commands",
       "--no-session-persistence",
+      "--system-prompt-snapshot",
+      "off",
       "--permission-mode",
       "dontAsk",
       "--safe-mode",
@@ -98,8 +104,53 @@ describe("claudeCode", () => {
       text: "an answer",
       usage: { inputTokens: 15, outputTokens: 4, costUsd: 0.002 },
       model: "claude-haiku-x",
-      provider: "claude-code",
+      models: ["claude-haiku-x"],
+      provider: "firstParty",
+      providers: ["firstParty"],
     });
+  });
+
+  test("the model is the one that wrote the final message, and every model in usage is listed", async () => {
+    const out = stdout(
+      { modelUsage: { "claude-haiku-x": { provider: "firstParty" }, "claude-opus-y": { provider: "bedrock" } } },
+      ["claude-haiku-x", "claude-opus-y"],
+    );
+    const res = await claudeCode({ ...base(), model: "opus", systemPrompt: "s", spawn: fakeSpawn({ exitCode: 0, stdout: out, stderr: "" }).spawn })
+      .complete(prompt);
+    expect([res.model, res.models, res.provider, res.providers]).toEqual([
+      "claude-opus-y",
+      ["claude-haiku-x", "claude-opus-y"],
+      "bedrock",
+      ["bedrock", "firstParty"],
+    ]);
+  });
+
+  test("with no assistant line the configured model stands, and an unknown provider is left out", async () => {
+    const out = stdout({ modelUsage: { "claude-haiku-x": {} } }, []);
+    const res = await claudeCode({ ...base(), model: "haiku", systemPrompt: "s", spawn: fakeSpawn({ exitCode: 0, stdout: out, stderr: "" }).spawn })
+      .complete(prompt);
+    expect(res.model).toBe("haiku");
+    expect(res.models).toEqual(["claude-haiku-x"]);
+    expect(res.provider).toBeUndefined();
+  });
+
+  test("both isolation modes turn the system prompt snapshot and the saved session off", () => {
+    for (const isolation of ["bare", "safe-mode"] as const) {
+      const args = buildArgs({ model: "m", isolation }, prompt, "/p");
+      expect(args[args.indexOf("--system-prompt-snapshot") + 1]).toBe("off");
+      expect(args).toContain("--no-session-persistence");
+    }
+  });
+
+  test("a spawn failure that quotes the prompt keeps it only on detail, with no cause", async () => {
+    const failing = fakeSpawn(new Error("spawn failed near SECRET PROMPT"));
+    const error = await claudeCode({ ...base(), model: "m", systemPrompt: "s", spawn: failing.spawn })
+      .complete(prompt)
+      .catch((e: unknown) => e);
+    expect(isModelError(error, "unreachable")).toBe(true);
+    for (const form of printedForms(error)) expect(form).not.toContain("SECRET PROMPT");
+    expect((error as Error).cause).toBeUndefined();
+    expect(isModelError(error) ? error.detail : "").toContain("SECRET PROMPT");
   });
 
   test("images go as base64 blocks; unsupported types are a typed error", async () => {

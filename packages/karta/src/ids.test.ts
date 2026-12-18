@@ -65,4 +65,12 @@ describe("stable ids", () => {
     expect(codes([{ sourceId: "b", title: "X" }, { sourceId: "b", title: "x", disambiguator: "p2" }])).toEqual(["collision-without-disambiguator"]);
     expect(codes([{ sourceId: "b", title: "X", disambiguator: "p2" }, { sourceId: "b", title: "x", disambiguator: "p2" }])).toEqual(["same-disambiguator"]);
   });
+
+  test("the refuter's case: a fault is said once per title group, not once per item", () => {
+    const r = allocateIds([{ sourceId: "b", title: "X" }, { sourceId: "b", title: "x" }, { sourceId: "b", title: "X." }, { sourceId: "b", title: "x", disambiguator: "p" }]);
+    expect(r.ok ? [] : r.faults.map((f) => f.message)).toEqual(["b/x: 4 items share this title, and 3 have no disambiguator"]);
+    const same = { sourceId: "b", title: "Y", disambiguator: "p2" };
+    const s = allocateIds([same, same, same]);
+    expect(s.ok ? [] : s.faults.map((f) => f.code)).toEqual(["same-disambiguator"]);
+  });
 });

@@ -60,6 +60,7 @@ async function setup(options: { env?: Record<string, string>; content?: string; 
         aborts.push(c);
         return c.signal;
       },
+      now: () => clock,
     }),
     style,
     maxUsdPerDay: options.maxUsdPerDay ?? 1,
@@ -231,10 +232,22 @@ test("the math door: listed ops only, the secret in a header, 503 when absent or
   expect(JSON.parse(silent.text).error).toBe("no-math");
   mode = "refuse";
   expect((await s.post("/api/math/simplify", { expr: "x" })).status).toBe(503);
+  expect((await s.get("/api/config")).body.math).toEqual({ ready: false, why: "the math service refused this server; check FUNDERA_SECRET" });
+  mode = "answer";
+  s.tick(30_000);
   expect((await s.get("/api/config")).body.math).toEqual({ ready: true });
+  expect(seen.at(-1)!.url).toBe("http://127.0.0.1:8791/health");
 
   const none = await setup({ env: {} });
   const r = await none.post("/api/math/simplify", { expr: "x" });
   expect(r.status).toBe(503);
   expect(JSON.parse(r.text).error).toBe("no-math");
+});
+
+test("a picture too large to read answers 413 too-large, before any model call", async () => {
+  const s = await setup();
+  const big = await s.post("/api/read", { ...READ, image: { mediaType: "image/png", data: "A".repeat(8 * 1024 * 1024 + 4) } });
+  expect(big.status).toBe(413);
+  expect(JSON.parse(big.text).error).toBe("too-large");
+  expect(s.openRouter.sent.length).toBe(0);
 });

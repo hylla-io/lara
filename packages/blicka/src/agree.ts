@@ -175,6 +175,22 @@ function combine(base: Block, others: readonly Block[], total: number): Block {
  * doubts. A block missing from some readings keeps at least the share that miss it as doubt;
  * the same extra block seen by several readings is one block. Spacing and braces that change
  * nothing are not differences. Every block's doubt agrees with its marks (settleDoubt).
+ *
+ * The rules, per block:
+ * - Pairing: blocks pair in order by likeness (normalised content, 0.7 of it, and box overlap,
+ *   0.3, when both have a box; a different kind scales it by 0.8); a pair below
+ *   MATCH_THRESHOLD is no pair. Blocks left over then pair most alike first, wherever they sit.
+ * - Agreement (same kind, same normalised text and LaTeX in every reading): doubt is the
+ *   product of the readings' doubts. Another reading's marks are kept only when its raw field
+ *   equals the base's, since their offsets point into that string.
+ * - Disagreement: each differing span of the base becomes a mark whose alternative is the
+ *   other reading's span (an empty span is widened by one character); doubt is the highest of
+ *   the readings' doubts and DISAGREE_DOUBT + (1 - DISAGREE_DOUBT) x the worst normalised
+ *   edit ratio. A different kind (KIND_WHY) or words against mathematics (FIELD_WHY) gives a
+ *   reason and at least DISAGREE_DOUBT, with no mark.
+ * - Missing: a block that k of n readings saw has doubt at least 1 - k/n and MISSING_WHY.
+ * - Overlapping marks merge (mergeMarks); reasons join with "; "; then settleDoubt.
+ * - Usage adds up; the model names join with "+", each once.
  */
 export function agree(options: { readings: readonly Reading[] }): Reading {
   const { readings } = options;

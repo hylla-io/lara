@@ -127,6 +127,7 @@ function checkNode(v: unknown, path: string): asserts v is MathNode {
       str(v, "left", path);
       str(v, "right", path);
       if (typeof v["sized"] !== "boolean") throw new Invalid("expected a boolean", path + ".sized");
+      if ("explicit" in v) oneOf(v, "explicit", new Set(["left", "right", "both"]), path);
       checkRow(v["body"], path + ".body");
       return;
     case "text": str(v, "text", path); return;

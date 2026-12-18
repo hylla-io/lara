@@ -1,7 +1,9 @@
 /**
  * The math door: forwards a page's request to the math service (fundera) on this Mac, with the
  * service's secret from the environment, read at each call. Only the listed operations pass;
- * the body is capped; no answer within the timeout counts as no service.
+ * the body is capped; no answer within the timeout counts as no service. The service counts as
+ * ready only after its /health answered 200; that answer is kept for HEALTH_TTL_MS, so the page
+ * asking for the config often does not call the service each time.
  */
 
 export const MATH_OPS = ["simplify", "expand", "factor", "diff", "integrate", "solve", "limit", "series", "evaluate", "equal", "check-steps"] as const;
@@ -12,6 +14,8 @@ export const SECRET_VARIABLE = "FUNDERA_SECRET";
 export const MAX_MATH_BODY = 256 * 1024;
 export const MAX_MATH_REPLY = 4 * 1024 * 1024;
 export const MATH_TIMEOUT_MS = 15_000;
+export const HEALTH_TIMEOUT_MS = 2_000;
+export const HEALTH_TTL_MS = 30_000;
 
 export function isMathOp(op: string): op is MathOp {
   return (MATH_OPS as readonly string[]).includes(op);
@@ -21,8 +25,14 @@ export type MathAnswer =
   | { readonly kind: "passed"; readonly status: number; readonly body: string }
   | { readonly kind: "no-math"; readonly message: string };
 
+export interface MathStatus {
+  readonly ready: boolean;
+  readonly why?: string;
+}
+
 export interface MathDoor {
-  status(): { ready: boolean; why?: string };
+  /** Ready only when the secret is set and a health call within HEALTH_TTL_MS succeeded. */
+  status(): Promise<MathStatus>;
   call(options: { op: MathOp; body: string }): Promise<MathAnswer>;
 }
 
@@ -34,13 +44,39 @@ export interface MathSetup {
   /** A signal that aborts after ms; tests pass one they abort by hand. */
   readonly timeout: (ms: number) => AbortSignal;
   readonly timeoutMs?: number;
+  /** Epoch milliseconds, for the health cache. */
+  readonly now: () => number;
 }
 
 export function mathDoor(setup: MathSetup): MathDoor {
   const base = setup.url.replace(/\/+$/, "");
   const secret = (): string => setup.env(SECRET_VARIABLE) ?? "";
+  let health: { at: number; key: string; answer: Promise<MathStatus> } | null = null;
+  const checkHealth = async (key: string): Promise<MathStatus> => {
+    try {
+      const res = await setup.fetch(base + "/health", {
+        method: "GET",
+        headers: { "X-Fundera-Secret": key },
+        signal: setup.timeout(HEALTH_TIMEOUT_MS),
+        redirect: "error",
+      });
+      await res.body?.cancel();
+      if (res.status === 200) return { ready: true };
+      if (res.status === 401 || res.status === 403 || res.status === 421) return { ready: false, why: "the math service refused this server; check " + SECRET_VARIABLE };
+      return { ready: false, why: "the math service's health check answered " + res.status };
+    } catch {
+      return { ready: false, why: "the math service did not answer its health check" };
+    }
+  };
   return {
-    status: () => (secret() === "" ? { ready: false, why: SECRET_VARIABLE + " is not set in the server's environment" } : { ready: true }),
+    async status() {
+      const key = secret();
+      if (key === "") return { ready: false, why: SECRET_VARIABLE + " is not set in the server's environment" };
+      const t = setup.now();
+      // A call in flight is shared, so many config requests make one health call.
+      if (health === null || health.key !== key || t - health.at >= HEALTH_TTL_MS || t < health.at) health = { at: t, key, answer: checkHealth(key) };
+      return health.answer;
+    },
     async call({ op, body }) {
       const key = secret();
       if (key === "") return { kind: "no-math", message: "the math service is not set up: " + SECRET_VARIABLE + " is not set" };

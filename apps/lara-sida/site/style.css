@@ -198,11 +198,13 @@ button.doubt sup { margin-left: 2px; color: var(--accent); font-weight: 700; fon
 #read-progress { bottom: calc(max(8px, env(safe-area-inset-bottom)) + 120px); }
 button[aria-disabled="true"] { opacity: 0.55; }
 #read-message:empty { display: none; }
+/* Above the selection bar, at the foot, so it never covers the tool bar, which wraps on a phone. */
 #read-message {
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  top: calc(env(safe-area-inset-top) + 72px);
+  bottom: calc(max(8px, env(safe-area-inset-bottom)) + 120px);
+  width: max-content;
   max-width: min(34rem, calc(100vw - 16px));
   margin: 0;
   padding: 10px 14px;

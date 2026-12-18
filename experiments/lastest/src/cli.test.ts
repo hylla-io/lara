@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { memoryLedger, type Model } from "uttag";
 import { type CliDeps, failClosed, main } from "./cli.ts";
+import { memoryIntents } from "./intents.ts";
 import { memoryResults } from "./results.ts";
 import { missingEnv, parseArgs, parseContestantSpecs, sidePaths } from "./setup.ts";
 import { memoryFiles, truthOf } from "./testing.ts";
@@ -24,12 +25,13 @@ function fakeFetch(calls: Call[]): typeof fetch {
 
 const truth = truthOf("own-page-01", [{ kind: "text", text: "Solve" }, { kind: "math", latex: "x^2 = 4" }]);
 
-function deps(options: { env: Record<string, string>; calls: Call[]; json?: Record<string, unknown> }): CliDeps & { out: string[]; err: string[]; written: Record<string, string> } {
+function deps(options: { env: Record<string, string>; calls: Call[]; json?: Record<string, unknown>; tracked?: boolean }): CliDeps & { out: string[]; err: string[]; written: Record<string, string> } {
   const out: string[] = [];
   const err: string[] = [];
   const written: Record<string, string> = {};
   const results = memoryResults();
   const ledger = memoryLedger();
+  const intents = memoryIntents();
   let t = 0;
   return {
     out, err, written,
@@ -40,6 +42,8 @@ function deps(options: { env: Record<string, string>; calls: Call[]; json?: Reco
     readJson: async (path) => options.json?.[path],
     results: () => results,
     ledger: () => ledger,
+    intents: () => intents,
+    inGitTrackedPath: async () => options.tracked === true,
     writeText: async (path, text) => { written[path] = text; },
     now: () => (t += 1000),
     print: (l) => out.push(l),
@@ -85,14 +89,38 @@ describe("main", () => {
   });
 });
 
+describe("main: where it reads and writes", () => {
+  test("refuses a test set inside a path git tracks, before reading or sending anything", async () => {
+    const calls: Call[] = [];
+    const env = { OPENROUTER_API_KEY: "or-key", MATHPIX_APP_ID: "id", MATHPIX_APP_KEY: "mp-key" };
+    const d = deps({ env, calls, json: { "/c.json": specs }, tracked: true });
+    expect(await main(["run", "--contestants", "/c.json"], d)).toBe(2);
+    expect(d.err).toEqual(["lastest: the test set folder /set is inside a path git tracks; move it under an ignored folder such as data/"]);
+    expect(calls).toHaveLength(0);
+    expect(Object.keys(d.written)).toEqual([]);
+  });
+
+  test("prints where it reads and writes", async () => {
+    const env = { OPENROUTER_API_KEY: "or-key", MATHPIX_APP_ID: "id", MATHPIX_APP_KEY: "mp-key" };
+    const d = deps({ env, calls: [], json: { "/c.json": specs } });
+    expect(await main(["run", "--contestants", "/c.json"], d)).toBe(0);
+    expect(d.out).toContain("lastest: reading the set in /set");
+    expect(d.out).toContain(
+      "lastest: writing results to /out/results.jsonl, the ledger to /out/results.ledger.jsonl, intents to /out/results.intents.jsonl and the report to /out/results.report.md",
+    );
+  });
+});
+
 describe("setup", () => {
   test("parses the arguments", () => {
     const defaults = { set: "/s", out: "/o.jsonl" };
-    expect(parseArgs(["run", "--set", "/x", "--cap", "10", "--seed", "1"], defaults)).toEqual({ command: "run", set: "/x", out: "/o.jsonl", capUsd: 10, seed: 1 });
+    expect(parseArgs(["run", "--set", "/x", "--cap", "10", "--seed", "1"], defaults)).toEqual({ command: "run", set: "/x", out: "/o.jsonl", capUsd: 10, seed: 1, retryLost: false });
+    expect(parseArgs(["run", "--retry-lost", "--seed", "2"], defaults)).toMatchObject({ retryLost: true, seed: 2 });
+    expect("error" in parseArgs(["report", "--retry-lost"], defaults)).toBe(true);
     expect(parseArgs(["run", "--cap", "-1"], defaults)).toEqual({ error: "lastest: --cap must be a number of US dollars above 0" });
     expect("error" in parseArgs(["run", "--bogus", "1"], defaults)).toBe(true);
     expect("error" in parseArgs([], defaults)).toBe(true);
-    expect(sidePaths("/d/r.jsonl")).toEqual({ ledger: "/d/r.ledger.jsonl", report: "/d/r.report.md" });
+    expect(sidePaths("/d/r.jsonl")).toEqual({ ledger: "/d/r.ledger.jsonl", intents: "/d/r.intents.jsonl", report: "/d/r.report.md" });
   });
 
   test("an OpenRouter contestant must name its providers", () => {

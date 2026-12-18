@@ -1,0 +1,81 @@
+import { expect, test } from "bun:test";
+import { HEALTH_TTL_MS, mathDoor } from "./math.ts";
+
+const SECRET = "f".repeat(40);
+
+function door(options: { env?: Record<string, string>; answer?: () => Promise<Response> } = {}) {
+  const env = options.env ?? { FUNDERA_SECRET: SECRET };
+  let clock = 1_000_000;
+  const calls: Array<{ url: string; method: string; secret: string | null }> = [];
+  const aborts: AbortController[] = [];
+  const math = mathDoor({
+    url: "http://127.0.0.1:8791/",
+    env: (n) => env[n],
+    fetch: (url, init) => {
+      calls.push({ url, method: String(init.method), secret: new Headers(init.headers).get("x-fundera-secret") });
+      return (options.answer ?? (async () => new Response('{"status":"ok"}', { status: 200 })))();
+    },
+    timeout: () => {
+      const c = new AbortController();
+      aborts.push(c);
+      return c.signal;
+    },
+    now: () => clock,
+  });
+  return { math, calls, aborts, env, tick: (ms: number) => (clock += ms) };
+}
+
+test("ready only after the health call answered 200, with the secret in a header", async () => {
+  const d = door();
+  expect(await d.math.status()).toEqual({ ready: true });
+  expect(d.calls).toEqual([{ url: "http://127.0.0.1:8791/health", method: "GET", secret: SECRET }]);
+});
+
+test("no secret: not ready, and no call is made", async () => {
+  const d = door({ env: {} });
+  expect(await d.math.status()).toEqual({ ready: false, why: "FUNDERA_SECRET is not set in the server's environment" });
+  expect(d.calls).toEqual([]);
+});
+
+test("the health answer is kept for 30 seconds, then asked again", async () => {
+  let up = true;
+  const d = door({ answer: async () => (up ? new Response("{}", { status: 200 }) : Promise.reject(new Error("refused"))) });
+  expect((await d.math.status()).ready).toBe(true);
+  up = false;
+  d.tick(HEALTH_TTL_MS - 1);
+  expect((await d.math.status()).ready).toBe(true);
+  expect(d.calls.length).toBe(1);
+  d.tick(1);
+  expect(await d.math.status()).toEqual({ ready: false, why: "the math service did not answer its health check" });
+  expect(d.calls.length).toBe(2);
+  up = true;
+  d.tick(HEALTH_TTL_MS);
+  expect((await d.math.status()).ready).toBe(true);
+});
+
+test("calls at the same time share one health call", async () => {
+  const d = door();
+  const all = await Promise.all([d.math.status(), d.math.status(), d.math.status()]);
+  expect(all.every((s) => s.ready)).toBe(true);
+  expect(d.calls.length).toBe(1);
+});
+
+test("a refused secret, another status, or silence is not ready", async () => {
+  expect(await door({ answer: async () => new Response("{}", { status: 401 }) }).math.status()).toEqual({ ready: false, why: "the math service refused this server; check FUNDERA_SECRET" });
+  expect(await door({ answer: async () => new Response("{}", { status: 500 }) }).math.status()).toEqual({ ready: false, why: "the math service's health check answered 500" });
+  const silentAbort: Array<() => void> = [];
+  const silent = door({ answer: () => new Promise((_, reject) => silentAbort.push(() => reject(new Error("aborted")))) });
+  const pending = silent.math.status();
+  await Promise.resolve();
+  silent.aborts.at(-1)!.abort();
+  for (const f of silentAbort) f();
+  expect((await pending).ready).toBe(false);
+});
+
+test("a new secret is checked again at once", async () => {
+  const d = door();
+  await d.math.status();
+  d.env.FUNDERA_SECRET = "g".repeat(40);
+  await d.math.status();
+  expect(d.calls.map((c) => c.secret)).toEqual([SECRET, "g".repeat(40)]);
+});

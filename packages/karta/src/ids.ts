@@ -62,13 +62,16 @@ export function allocateIds(requests: readonly IdRequest[]): Result<string[]> {
       ids[members[0]!] = base;
       continue;
     }
+    const missing = members.filter((i) => (requests[i]!.disambiguator ?? "") === "").length;
+    if (missing > 0) {
+      // One fault per title group, however many of its items lack a disambiguator.
+      const which = missing === 1 ? "one has" : `${missing} have`;
+      faults.push({ code: "collision-without-disambiguator", id: base, message: `${base}: ${members.length} items share this title, and ${which} no disambiguator` });
+    }
     const byId = new Map<string, string>();
     for (const i of members) {
       const d = requests[i]!.disambiguator;
-      if (d === undefined || d === "") {
-        faults.push({ code: "collision-without-disambiguator", id: base, message: `${base}: ${members.length} items share this title, and one has no disambiguator` });
-        continue;
-      }
+      if (d === undefined || d === "") continue;
       const id = `${base}--${shortHash(d)}`;
       const seen = byId.get(id);
       if (seen === d) faults.push({ code: "same-disambiguator", id: base, message: `${base}: two items share this title and the same disambiguator` });
@@ -77,7 +80,10 @@ export function allocateIds(requests: readonly IdRequest[]): Result<string[]> {
       ids[i] = id;
     }
   }
-  return faults.length > 0 ? { ok: false, faults } : { ok: true, value: ids };
+  if (faults.length === 0) return { ok: true, value: ids };
+  // Several items can meet the same fault (three with one disambiguator); each fault is said once.
+  const seen = new Set<string>();
+  return { ok: false, faults: faults.filter((f) => !seen.has(f.message) && seen.add(f.message) !== undefined) };
 }
 
 /** 32-bit FNV-1a over the code points of the text, as 8 hex digits. */

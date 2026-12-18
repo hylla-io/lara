@@ -1,18 +1,19 @@
 """The door to the Lean 4 proof assistant.
 
 Lean source is written to a file in a fresh folder and checked by the toolchain's
-lean, or by "lake env lean" inside a configured Lake project with mathlib.
-User text only ever goes into that file, never onto a command line.
+lean. With a configured Lake project (mathlib), lean runs with the project's
+LEAN_PATH, which "lake env" reports once, outside the sandbox: inside it, lake would
+start git. User text only ever goes into that file, never onto a command line.
 
 Lean source can run code (#eval, run_cmd, initialize, ...) with full IO. Two layers
 stand against that:
 - the wall: on macOS every check runs under sandbox-exec with lean_sandbox.sb, which
-  starts from "deny everything" (no network, no files outside the request folder, no
-  program but lean and lake). With no sandbox-exec the endpoint is off (501) unless
-  the server was started with --lean-unsandboxed.
-- a seat belt: a text filter refuses source with the words that run code, unless the
-  request sets "allow_eval": true and the server was started with --lean-allow-eval.
-  It is easy to get around and is never the protection on its own.
+  starts from "deny everything" (no network, no system services, no files outside
+  the request folder, no program but lean). With no sandbox-exec the endpoint is off
+  (501) unless the server was started with --lean-unsandboxed.
+- a seat belt: a text filter (lean_filter.py) refuses source with the words that run
+  code, unless the request sets "allow_eval": true and the server was started with
+  --lean-allow-eval. It is easy to get around and is never the protection on its own.
 """
 
 from __future__ import annotations
@@ -23,12 +24,15 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from . import lean_goal
 from .errors import InputError
+from .lean_filter import code_words
 from .limits import Gate
 
 MAX_SOURCE_BYTES = 200_000
@@ -107,23 +111,24 @@ class LeanConfig:
     wait_seconds: float = 120.0
 
 
-def code_words(source: str) -> list[str]:
-    """The words of the seat-belt filter found in the source, each once, in order."""
-    found: list[str] = []
-    for match in _CODE_WORDS.finditer(source):
-        if match.group(0) not in found:
-            found.append(match.group(0))
-    return found
-
-
 class LeanService:
     def __init__(self, *, runner: ProcessRunner, config: LeanConfig) -> None:
         self._runner = runner
         self._config = config
         self._gate = Gate(slots=1, queue_limit=config.queue_limit, wait_seconds=config.wait_seconds, name="Lean")
         self._toolchain: Path | None = None
+        self._lean_path: str | None = None
+        self._tools: dict[str, Any] | None = None
+        self._tools_lock = threading.Lock()
 
     def tools(self) -> dict[str, Any]:
+        """What /health shows. Found once (main calls this at start); the programs do not change while it runs."""
+        with self._tools_lock:
+            if self._tools is None:
+                self._tools = self._find_tools()
+            return dict(self._tools)
+
+    def _find_tools(self) -> dict[str, Any]:
         info: dict[str, Any] = {"project": str(self._config.project_dir) if self._config.project_dir else None}
         for name in ("lean", "lake"):
             path = self._runner.which(name)
@@ -139,6 +144,23 @@ class LeanService:
         return info
 
     def check(self, source: object, *, allow_eval: bool = False) -> dict[str, Any]:
+        return self._check(self._admit(source, allow_eval))
+
+    def goal(self, source: object, *, allow_eval: bool = False) -> dict[str, Any]:
+        """The goals left at each "sorry" in the source; see lean_goal for how."""
+        text = self._admit(source, allow_eval)
+        sorries = lean_goal.sorry_positions(text)
+        if not sorries:
+            raise InputError('put "sorry" where you want to see the goal')
+        patched, prelude_line = lean_goal.with_prelude(text)
+        result = self._check(patched)
+        messages = lean_goal.shift_back(result["messages"], prelude_line)
+        goals, rest = lean_goal.split_goals(messages, sorries)
+        result["messages"] = rest
+        result["goals"] = goals
+        return result
+
+    def _admit(self, source: object, allow_eval: bool) -> str:
         if not isinstance(source, str) or not source.strip():
             raise InputError("source must be a non-empty string")
         if len(source.encode()) > MAX_SOURCE_BYTES:
@@ -149,6 +171,9 @@ class LeanService:
                 "the source uses " + ", ".join(words) + ", which can run code; this needs \"allow_eval\": true "
                 "in the request and a server started with --lean-allow-eval"
             )
+        return source
+
+    def _check(self, source: str) -> dict[str, Any]:
         lean = self._runner.which("lean")
         if lean is None:
             raise LeanUnavailable(INSTALL_HELP)
@@ -172,6 +197,7 @@ class LeanService:
             lake = str(toolchain / "bin" / "lake") if lake else None
         elif sandbox is not None:
             raise LeanUnavailable("could not find the Lean toolchain folder (lean --print-prefix failed). " + INSTALL_HELP)
+        lean_path = self._find_lean_path(lake, project) if lake and project else None
         root = self._config.work_root or Path(tempfile.gettempdir()) / "fundera-lean"
         root.mkdir(parents=True, exist_ok=True)
         folder = Path(os.path.realpath(tempfile.mkdtemp(prefix="check-", dir=root)))
@@ -179,7 +205,7 @@ class LeanService:
             path = folder / "Check.lean"
             path.write_text(source, encoding="utf-8")
             flags = ["--json"] + ([f"--memory={self._config.memory_mb}"] if self._config.memory_mb else [])
-            argv = [lake, "env", lean, *flags, str(path)] if lake and project else [lean, *flags, str(path)]
+            argv = [lean, *flags, str(path)]
             if sandbox is not None:
                 assert toolchain is not None
                 params = ["-D", f"TOOLCHAIN={toolchain}", "-D", f"WORK={folder}"]
@@ -187,6 +213,8 @@ class LeanService:
                     params += ["-D", f"PROJECT={os.path.realpath(project)}"]
                 argv = [sandbox, "-f", str(SANDBOX_PROFILE), *params, *argv]
             env = {**_env(), "TMPDIR": str(folder)}
+            if lean_path is not None:
+                env["LEAN_PATH"] = lean_path
             result = self._runner.run(argv, cwd=project or folder, timeout=self._config.timeout_seconds, env=env)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
@@ -200,6 +228,20 @@ class LeanService:
             "sandboxed": sandbox is not None,
             "network_denied": sandbox is not None,
         }
+
+    def _find_lean_path(self, lake: str, project: Path) -> str:
+        """The project's LEAN_PATH (mathlib's built files), from "lake env" run once outside the sandbox."""
+        if self._lean_path is not None:
+            return self._lean_path
+        result = self._runner.run([lake, "env", "printenv", "LEAN_PATH"], cwd=project, timeout=60, env=_env())
+        value = result.stdout.strip().splitlines()[-1] if result.returncode == 0 and result.stdout.strip() else ""
+        if not value:
+            raise LeanUnavailable(
+                "could not read the Lake project's LEAN_PATH (lake env failed); run 'lake exe cache get' in "
+                "FUNDERA_LEAN_PROJECT. " + INSTALL_HELP
+            )
+        self._lean_path = value
+        return value
 
     def _find_toolchain(self, lean: str, project: Path | None) -> Path | None:
         """The real toolchain folder, from "lean --print-prefix" run outside the sandbox.

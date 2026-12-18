@@ -17,3 +17,12 @@ export {
   masteredSet, type ReviewEvent, reviewEvents, type Scheduler, type SimpleSchedulerOptions, simpleScheduler,
 } from "./mastery.ts";
 export { gradeAnswer, type Verdict } from "./answer.ts";
+export {
+  type ConceptRef, type ExplainedPrerequisite, explain, type Explanation, type OtherBook, type SourceSpans, type Unlock,
+} from "./explain.ts";
+export {
+  type ConceptEstimate, DEFAULT_PLACEMENT_POLICY, type Placement, placement, type PlacementPolicy, type ProbeAnswer,
+} from "./placement.ts";
+export {
+  DEFAULT_PLAN_COSTS, plan, type PlanCosts, type PlanDay, type PlanInput, type PlanItem, type PlanReviews, type StudyPlan,
+} from "./plan.ts";

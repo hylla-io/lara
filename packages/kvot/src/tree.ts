@@ -52,6 +52,12 @@ export interface FencedNode extends Base {
   readonly right: string;
   readonly sized: boolean;
   readonly body: RowNode;
+  /**
+   * The bar sides written as \\lvert, \\rvert, \\lVert or \\rVert. Such a side opens or closes whatever its place,
+   * where a plain | is read by its place, so serialise writes it the same way. A form, not a meaning: equalShape
+   * does not compare it.
+   */
+  readonly explicit?: "left" | "right" | "both";
 }
 export interface TextNode extends Base { readonly kind: "text"; readonly text: string }
 /** A grid. cases is drawn with a left brace and left-aligned cells; array has columns, its spec such as "cl" or "c|c". */
@@ -67,7 +73,8 @@ export interface SpaceNode extends Base { readonly kind: "space"; readonly comma
 export interface StyledNode extends Base { readonly kind: "styled"; readonly font: FontStyle; readonly body: MathNode }
 /**
  * Text the parser could not read; source is kept. LaTeX output writes it as \\kvoterror{message}{source}
- * (\\, { and } escaped by a backslash), which parses back to the same error node.
+ * (\\, { and } escaped by a backslash), which a trusted parse reads back as the same error node. Typed input is
+ * not trusted, so a person cannot write one.
  */
 export interface ErrorNode extends Base {
   readonly kind: "error";

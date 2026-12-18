@@ -16,8 +16,6 @@ export interface ModelErrorOptions {
   readonly detail?: string;
   /** How many requests reached the provider before this failure; 1 when absent. */
   readonly requests?: number;
-  /** Only a cause that holds no prompt text or model output. */
-  readonly cause?: unknown;
 }
 
 /**
@@ -36,7 +34,8 @@ export class ModelError extends Error {
   declare readonly detail?: string;
 
   constructor(options: ModelErrorOptions) {
-    super(options.message, options.cause === undefined ? undefined : { cause: options.cause });
+    // No cause is ever set: Bun.inspect prints a cause, and a caught error can quote content.
+    super(options.message);
     this.name = "ModelError";
     this.kind = options.kind;
     if (options.status !== undefined) Object.defineProperty(this, "status", { value: options.status, enumerable: true });
@@ -53,6 +52,11 @@ export function isModelError(value: unknown, kind?: ModelErrorKind): value is Mo
   return value instanceof ModelError && (kind === undefined || value.kind === kind);
 }
 
+/** A caught error as raw text, for the non-enumerable detail only: its message may quote content. */
+export function causeText(cause: unknown): string {
+  return cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause);
+}
+
 export function abortedError(): ModelError {
   return new ModelError({ kind: "aborted", message: "the call was aborted" });
 }
@@ -66,7 +70,6 @@ export function withRequests(error: ModelError, requests: number): ModelError {
     requests,
     ...(error.status !== undefined ? { status: error.status } : {}),
     ...(error.detail !== undefined ? { detail: error.detail } : {}),
-    ...(error.cause !== undefined ? { cause: error.cause } : {}),
   });
   return copy;
 }

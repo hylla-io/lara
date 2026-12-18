@@ -37,6 +37,8 @@ class FakeRunner:
     lean_result: RunResult = field(default_factory=lambda: RunResult(0, "", "", False))
     # What "lean --print-prefix" prints; None makes it fail.
     prefix: str | None = None
+    # What "lake env printenv LEAN_PATH" prints; None makes it fail.
+    lean_path: str | None = None
     runs: list[dict[str, Any]] = field(default_factory=list)
 
     def which(self, name: str) -> str | None:
@@ -47,6 +49,9 @@ class FakeRunner:
         if argv[-1] == "--version":
             self.runs.append(record)
             return RunResult(0, self.versions.get(argv[0], "") + "\n", "", False)
+        if list(argv[-3:]) == ["env", "printenv", "LEAN_PATH"]:
+            self.runs.append(record)
+            return RunResult(0, self.lean_path + "\n", "", False) if self.lean_path else RunResult(1, "", "no", False)
         if argv[-1] == "--print-prefix":
             self.runs.append(record)
             return RunResult(0, self.prefix + "\n", "", False) if self.prefix else RunResult(1, "", "no", False)

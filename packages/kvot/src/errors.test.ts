@@ -3,6 +3,9 @@ import { parseTolerant } from "./parse.ts";
 import { serialise } from "./serialise.ts";
 import { equalShape } from "./shape.ts";
 
+/** Round-trip code reads serialise's own text in trusted mode, where the stored error form is read. */
+const TRUSTED = { trusted: true } as const;
+
 /** A small seeded generator, so a failing case can be found again. */
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -35,7 +38,7 @@ describe("error nodes survive a round trip", () => {
       const first = parseTolerant(source);
       expect(first.errors.length).toBeGreaterThan(0);
       const text = serialise(first.tree);
-      const again = parseTolerant(text);
+      const again = parseTolerant(text, TRUSTED);
       expect(again.errors.map((e) => e.message)).toEqual(first.errors.map((e) => e.message));
       expect(equalShape(again.tree, first.tree)).toBe(true);
       expect(serialise(again.tree)).toBe(text);
@@ -51,7 +54,7 @@ describe("error nodes survive a round trip", () => {
       for (let j = 0; j < n; j++) source += PIECES[Math.floor(next() * PIECES.length)] ?? "";
       const first = parseTolerant(source);
       const text = serialise(first.tree);
-      const again = parseTolerant(text);
+      const again = parseTolerant(text, TRUSTED);
       const same = equalShape(again.tree, first.tree) && serialise(again.tree) === text &&
         again.errors.map((e) => e.message).sort().join("\n") === first.errors.map((e) => e.message).sort().join("\n");
       if (!same) throw new Error("case " + k + " does not survive: " + JSON.stringify(source));
@@ -64,7 +67,7 @@ describe("error nodes survive a round trip", () => {
   });
 
   test("a written error reads back as an error with its own message", () => {
-    const { tree, errors } = parseTolerant("1 + \\kvoterror{bad \\{ x}{\\\\q\\}}");
+    const { tree, errors } = parseTolerant("1 + \\kvoterror{bad \\{ x}{\\\\q\\}}", TRUSTED);
     expect(errors.map((e) => e.message)).toEqual(["bad { x"]);
     const node = tree.items[2];
     expect(node?.kind === "error" ? [node.message, node.source] : []).toEqual(["bad { x", "\\q}"]);

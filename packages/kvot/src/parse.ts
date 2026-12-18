@@ -29,9 +29,18 @@ export interface TolerantResult {
   readonly errors: readonly ParseError[];
 }
 
+export interface ParseOptions {
+  /**
+   * Read \\kvoterror{message}{source} as a stored error node. Only for text that serialise wrote, as in a round
+   * trip; typed input is read with this off, so a person cannot write an error node, by accident or on purpose:
+   * there \\kvoterror is an unknown command like any other.
+   */
+  readonly trusted?: boolean;
+}
+
 /** Parse strictly: any error fails the whole formula. */
-export function parse(source: string): ParseResult {
-  const { tree, errors } = parseTolerant(source);
+export function parse(source: string, options: ParseOptions = {}): ParseResult {
+  const { tree, errors } = parseTolerant(source, options);
   const first = errors[0];
   return first ? { ok: false, error: first, errors } : { ok: true, tree };
 }
@@ -40,8 +49,8 @@ export function parse(source: string): ParseResult {
  * Parse so that a half-written formula still gives a tree to show. It never throws: nesting deeper than
  * MAX_DEPTH becomes one error node, "formula nested too deeply", holding the rest of that level.
  */
-export function parseTolerant(source: string): TolerantResult {
-  const parser = new Parser(source);
+export function parseTolerant(source: string, options: ParseOptions = {}): TolerantResult {
+  const parser = new Parser(source, { trusted: options.trusted === true });
   const tree = parser.parseTop();
   return { tree, errors: parser.errors };
 }
@@ -55,6 +64,8 @@ interface ParserOptions {
   readonly forceOpen?: ReadonlySet<number>;
   /** Off inside the parse that writes an alternative, so one reading does not spawn another. */
   readonly alternatives?: boolean;
+  /** The stored error form is read only when this is set; see ParseOptions. */
+  readonly trusted?: boolean;
 }
 
 /** The bars of one nesting level, in order, with each bar's index into its level. */
@@ -202,7 +213,7 @@ class Parser {
       if (OPENS_BAR.has(t.value) || this.options.forceOpen?.has(t.start)) return false;
       return isOperand(items.at(-1));
     }
-    if (this.is(t, "cmd", ERROR_COMMAND)) {
+    if (this.isStoredError(t)) {
       const message = this.storedMissing();
       if (message !== undefined && this.closers.some((c) => c.missing === message)) return true;
     }
@@ -234,7 +245,7 @@ class Parser {
 
   /** The message of a written error with an empty source at the current position, without consuming it. */
   private storedMissing(): string | undefined {
-    if (!this.is(this.peek(), "cmd", ERROR_COMMAND)) return undefined;
+    if (!this.isStoredError(this.peek())) return undefined;
     const save = this.pos;
     const errors = this.errors.length;
     try {
@@ -251,7 +262,7 @@ class Parser {
   /** Run one level deeper, or give the rest of this level as one error node when too deep. */
   private deeper<T extends MathNode | null>(read: () => T): T | MathNode {
     if (this.depth >= MAX_DEPTH) {
-      if (this.is(this.peek(), "cmd", ERROR_COMMAND)) return this.storedError();
+      if (this.isStoredError(this.peek())) return this.storedError();
       return this.tooDeep();
     }
     this.depth++;
@@ -461,7 +472,7 @@ class Parser {
     }
     if (v === "\\sqrt") return this.sqrt();
     if (v === "\\left") return this.sizedFence(items);
-    if (v === ERROR_COMMAND) return this.storedError();
+    if (this.isStoredError(t)) return this.storedError();
     if (v === "\\begin") return this.environment();
     if (TEXT_COMMANDS.has(name)) return this.text();
     if (FONTS.has(name as FontStyle)) {
@@ -586,9 +597,12 @@ class Parser {
     const d = canonicalDelim(t.value);
     let right = "";
     let mark: { doubt: number; alternatives: string[] } | undefined;
+    const explicitLeft = OPENS_BAR.has(open.value);
+    let explicitRight = false;
     if (d !== undefined && BAR_DELIMS.has(d) && !OPENS_BAR.has(t.value)) {
       this.take();
       right = d;
+      explicitRight = CLOSES_BAR.has(t.value);
       if (left === "\\|" && t.value === "|" && this.src[t.end] === "|") {
         this.pos = t.end + 1;
         right = "\\|";
@@ -598,7 +612,11 @@ class Parser {
     } else {
       this.missing(items, "missing closing " + left, t.start);
     }
-    return { kind: "fenced", left, right, sized: false, body: this.row(items), id: this.id(), ...(mark ? { mark } : {}) };
+    const explicit = explicitLeft ? (explicitRight ? "both" : "left") : explicitRight ? "right" : undefined;
+    return {
+      kind: "fenced", left, right, sized: false, body: this.row(items), id: this.id(),
+      ...(explicit ? { explicit } : {}), ...(mark ? { mark } : {}),
+    };
   }
 
   /**
@@ -677,6 +695,11 @@ class Parser {
       }
     }
     return { at, levels };
+  }
+
+  /** The token starts a stored error form, and this parse may read one. */
+  private isStoredError(t: Tok): boolean {
+    return this.options.trusted === true && this.is(t, "cmd", ERROR_COMMAND);
   }
 
   /** \\kvoterror{message}{source}: an error node written by serialise, read back as the same error. */

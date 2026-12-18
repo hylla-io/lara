@@ -1,20 +1,28 @@
 ;; fundera: the macOS sandbox for one Lean check (sandbox-exec -f this-file -D ...).
 ;;
 ;; It starts from "deny everything" and opens only what lean needs. Found by
-;; experiment with Lean 4.37.1 (elan toolchain) on macOS: each rule below is one
-;; the check fails without.
+;; experiment with Lean 4.37.0 and 4.37.1 (elan toolchains) on macOS 27: each allow
+;; rule below is one the check fails without. The experiments are in the README.
 ;;
 ;; Parameters (sandbox-exec -D NAME=value), all real paths (no symlinks):
 ;;   TOOLCHAIN  the Lean toolchain folder (lean --print-prefix), e.g. ~/.elan/toolchains/...
 ;;   WORK       the fresh temporary folder of this one request; it holds Check.lean
-;;   PROJECT    optional: the Lake project (with mathlib) the check runs in
+;;   PROJECT    optional: the Lake project (with mathlib) whose built files lean reads
 
 (version 1)
 (deny default)
 
-;; Apple's base set for any program: the system libraries, the dyld cache,
-;; /dev/null and /dev/urandom, and a few system services. No user files, no network.
-(import "system.sb")
+;; What dyld needs to load any program: the system libraries come from the shared
+;; cache. Without it lean dies before main (exit 134, no output).
+(import "dyld-support.sb")
+
+;; Lean seeds its random numbers from /dev/urandom; without it lean stops with
+;; "operation not permitted ... file: /dev/urandom".
+(allow file-read* (literal "/dev/urandom") (literal "/dev/random"))
+
+;; Lean's task manager sizes its thread pool from hw.ncpu; without it lean panics
+;; with "IO.Promise.new called before the task manager is running".
+(allow sysctl-read (sysctl-name "hw.ncpu"))
 
 ;; Run only the toolchain's lean.
 (allow process-exec (literal (string-append (param "TOOLCHAIN") "/bin/lean")))
@@ -32,11 +40,16 @@
   (path-ancestors (param "TOOLCHAIN"))
   (path-ancestors (param "WORK")))
 
-;; With a Lake project: read the project (its .lake/packages hold mathlib), and let
-;; "lake env" start lean, which needs fork and the exec of lake.
+;; With a Lake project: read the project (its .lake/packages hold mathlib's .olean
+;; files). lean runs directly with the project's LEAN_PATH; lake does not run here.
 (if (param "PROJECT")
   (begin
     (allow file-read* (subpath (param "PROJECT")))
-    (allow file-read-metadata (path-ancestors (param "PROJECT")))
-    (allow process-fork)
-    (allow process-exec (literal (string-append (param "TOOLCHAIN") "/bin/lake")))))
+    (allow file-read-metadata (path-ancestors (param "PROJECT")))))
+
+;; Said outright, though "deny default" already covers them, so that a rule added
+;; above cannot open them by accident: no system services (mach-lookup) and no
+;; network. A rule with a filter outranks one without, hence the empty-prefix filters.
+(deny mach-lookup (global-name-prefix "") (local-name-prefix "") (xpc-service-name-prefix ""))
+(deny network* (local ip) (remote ip) (remote unix-socket))
+(deny network-outbound (literal "/private/var/run/syslog"))

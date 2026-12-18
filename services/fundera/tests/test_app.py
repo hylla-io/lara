@@ -6,7 +6,7 @@ from conftest import GOOD_HEADERS, PORT, SECRET, FakeRunner, InlineEngine
 
 from fundera.app import App, Request, loopback_hosts
 from fundera.errors import Busy
-from fundera.lean import LeanConfig, LeanService
+from fundera.lean import LeanConfig, LeanService, RunResult
 
 HOSTS = loopback_hosts(PORT)
 
@@ -172,6 +172,32 @@ def test_allow_eval_reaches_lean_only_when_true(work_root) -> None:
     assert runner.runs == []
     assert post(app, "/lean/check", {"source": source, "allow_eval": True}).status == 200
     assert len([r for r in runner.runs if "source" in r]) == 1
+
+
+def test_lean_goal_route(work_root) -> None:
+    out = json.dumps({"severity": "information", "pos": {"line": 3, "column": 18}, "data": "⊢ True"})
+    runner = FakeRunner(programs={"lean": "/bin/lean"}, lean_result=RunResult(0, out, "", False))
+    lean = LeanService(runner=runner, config=LeanConfig(work_root=work_root, unsandboxed=True))
+    response = post(make_app(lean=lean), "/lean/goal", {"source": "example : True := sorry"})
+    assert response.status == 200
+    assert response.body["goals"] == [{"line": 1, "column": 18, "goal": "⊢ True"}]
+    assert post(make_app(lean=lean), "/lean/goal", {"source": "example : True := trivial"}).status == 422
+    assert post(make_app(secret=None, lean_off=True), "/lean/goal", {"source": "x"}, drop=("X-Fundera-Secret",)).status == 403
+
+
+def test_refusal_reads_only_the_head() -> None:
+    app = make_app()
+    assert app.refusal(req("POST", "/simplify")) is None
+    assert app.refusal(req("POST", "/simplify", drop=("X-Fundera-Secret",))).status == 401
+    assert app.refusal(req("POST", "/simplify", headers={"Host": "evil.example"})).status == 421
+
+
+def test_health_does_not_start_programs_each_call() -> None:
+    runner = FakeRunner(programs={"lean": "/bin/lean"})
+    app = make_app(lean=LeanService(runner=runner, config=LeanConfig()))
+    for _ in range(5):
+        assert app.handle(req("GET", "/health")).status == 200
+    assert len(runner.runs) == 1
 
 
 def test_busy_is_503() -> None:

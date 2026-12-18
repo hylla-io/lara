@@ -11,6 +11,8 @@ const op = (o: string, cls = "bin") => ({ kind: "op", op: o, cls });
 const mid = (role: string) => ({ kind: "op", op: "\\mid", cls: "rel", role });
 const fence = (left: string, right: string, ...items: unknown[]) => ({ kind: "fenced", left, right, sized: false, body: row(...items) });
 const abs = (...items: unknown[]) => fence("|", "|", ...items);
+/** An absolute value written \\lvert ... \\rvert: the tree keeps that form. */
+const xabs = (...items: unknown[]) => ({ ...abs(...items), explicit: "both" });
 const norm = (...items: unknown[]) => fence("\\|", "\\|", ...items);
 
 describe("a bar is read by its place", () => {
@@ -32,7 +34,10 @@ describe("a bar is read by its place", () => {
     ["(a|b)", row(fence("(", ")", id("a"), mid("divides"), id("b")))],
     ["a | b + |c|", row(id("a"), mid("divides"), id("b"), op("+"), abs(id("c")))],
     ["|x|", row(abs(id("x")))],
-    ["\\lvert x \\rvert", row(abs(id("x")))],
+    ["\\lvert x \\rvert", row(xabs(id("x")))],
+    ["\\lvert x |", row({ ...abs(id("x")), explicit: "left" })],
+    ["| x \\rvert", row({ ...abs(id("x")), explicit: "right" })],
+    ["\\lVert x \\rVert", row({ ...norm(id("x")), explicit: "both" })],
     ["2|x|", row(num("2"), abs(id("x")))],
     ["|x| + |y|", row(abs(id("x")), op("+"), abs(id("y")))],
     ["||x|-1|", row(abs(abs(id("x")), op("-"), num("1")))],
@@ -40,7 +45,7 @@ describe("a bar is read by its place", () => {
     ["\\|x\\|", row(norm(id("x")))],
     ["||x|| + ||y||", row(norm(id("x")), op("+"), norm(id("y")))],
     ["||a| + |b||", row(abs(abs(id("a")), op("+"), abs(id("b"))))],
-    ["\\lvert a \\lvert b \\rvert c \\rvert", row(abs(id("a"), abs(id("b")), id("c")))],
+    ["\\lvert a \\lvert b \\rvert c \\rvert", row(xabs(id("a"), xabs(id("b")), id("c")))],
   ];
   for (const [source, expected] of cases) {
     test(source, () => {

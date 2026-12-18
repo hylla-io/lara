@@ -2,13 +2,13 @@
  * What every explainer maker shares: the options, the scene it returns, a frame context whose beats follow the
  * narration's sentences, labels set by kvot, colours by role, and small drawing helpers in math coordinates.
  */
-import type { GlyphSource } from "kvot";
+import { textToSpeech, type GlyphSource } from "kvot";
 import { canvasGlyphs, type TextMeasurer } from "../math/glyphs.ts";
 import { itemShapes } from "../math/draw.ts";
 import { math, type MathObject } from "../math/object.ts";
-import { placeRect, type Rect } from "./place.ts";
+import { offLines, placeRect, type Rect, type Segment } from "./place.ts";
 import type { Pen } from "../pen.ts";
-import { narrationOf, type Narration, type NarrationInput, type Scene } from "../scene.ts";
+import { narrationOf, type Narration, type NarrationInput, type Scene, type Stage } from "../scene.ts";
 import type { Shape } from "../shapes.ts";
 import { hueOf, themes, type ColorRole, type Theme, type ThemeName } from "../theme.ts";
 import { clamp, linear, seg } from "../time.ts";
@@ -42,6 +42,8 @@ export interface ExplainOptions {
   readonly description?: string;
   /** Prefix of every shape key; give scenes on screen at once different ids. */
   readonly id?: string;
+  /** "wide" (the default, 900 by 520) or "compact", a taller frame for a phone held upright. */
+  readonly frame?: FrameKind;
 }
 
 /** A scene made by a maker, with what it was made from. */
@@ -55,6 +57,8 @@ export interface ExplainScene extends Scene {
   readonly roles: Readonly<Record<string, ExplainRole>>;
   readonly narration: Narration;
   readonly description: string;
+  /** The frame the scene is laid out for; a player shows it at this size. */
+  readonly stage: Stage;
 }
 
 /** The theme object an explain scene is meant for. */
@@ -68,9 +72,36 @@ export interface Slot {
   readonly say: string;
 }
 
-/** The stage every maker lays out for. */
+/** The wide stage every maker lays out for by default. */
 export const STAGE_W = 900;
 export const STAGE_H = 520;
+
+/** Which frame a scene is laid out for: wide for a tablet or a desk, compact for a phone held upright. */
+export type FrameKind = "wide" | "compact";
+
+/**
+ * What a frame gives the makers: its size, the box a graph sits in, how much larger labels are set than the wide
+ * sizes the makers name, and how many ticks an axis aims for. A compact frame is narrow and tall, shown across a
+ * phone's whole width, so its labels are set larger and its axes carry fewer ticks: on a 375 px wide screen a tick
+ * label is about 14 px tall.
+ */
+export interface Layout {
+  readonly kind: FrameKind;
+  readonly width: number;
+  readonly height: number;
+  readonly graph: Box;
+  readonly text: number;
+  readonly xTicks: number;
+  readonly yTicks: number;
+}
+
+export const WIDE_LAYOUT: Layout = { kind: "wide", width: STAGE_W, height: STAGE_H, graph: { left: 70, top: 80, width: 780, height: 400 }, text: 1, xTicks: 8, yTicks: 8 };
+export const COMPACT_LAYOUT: Layout = { kind: "compact", width: 480, height: 600, graph: { left: 58, top: 120, width: 396, height: 430 }, text: 1.2, xTicks: 4, yTicks: 6 };
+
+/** The layout an explainer's options ask for. */
+export function layoutOf(options: Pick<ExplainOptions, "frame"> = {}): Layout {
+  return options.frame === "compact" ? COMPACT_LAYOUT : WIDE_LAYOUT;
+}
 
 /** Pixels around the drawing box. */
 export interface Box {
@@ -95,11 +126,25 @@ const OPTIONS_SCHEMA: Schema = S.obj(
     title: S.str(120),
     description: S.str(800),
     id: { t: "str", max: 40, min: 1 },
+    frame: S.oneOf("wide", "compact"),
   },
-  ["theme", "duration", "title", "description", "id"],
+  ["theme", "duration", "title", "description", "id", "frame"],
 );
 
 const isNarrationInput = (n: NarrationInput | SlotNarration): n is NarrationInput => Array.isArray(n) || "sentences" in n;
+
+/**
+ * A narration whose captions hold mathematics between dollar signs gets the words to say for it: spoken, as a teacher
+ * says it aloud, for the voice; read, said exactly, for a screen reader. Words given already are kept.
+ */
+export function withSaidWords(n: Narration): Narration {
+  if (!n.sentences.some((s) => s.includes("$"))) return n;
+  return {
+    ...n,
+    spoken: n.spoken ?? n.sentences.map((s) => textToSpeech(s, { locale: "en", style: "teacher" })),
+    read: n.read ?? n.sentences.map((s) => textToSpeech(s)),
+  };
+}
 
 /** The sentences for the slots, from the defaults and the options; a count that does not match is refused. */
 function sentencesFor(slots: readonly Slot[], given: ExplainOptions["narration"]): Narration {
@@ -138,6 +183,8 @@ export interface MakeSpec<P extends string> {
   readonly slots: readonly Slot[];
   readonly parts: Readonly<Record<P, ExplainRole>>;
   readonly view: View;
+  /** The stage when the maker wants another than its layout's, as a short strip for a picture that is wide. */
+  readonly stage?: Stage;
   /** Draws one frame. Must read only the context. */
   readonly draw: (c: Frame<P>) => void;
 }
@@ -145,9 +192,11 @@ export interface MakeSpec<P extends string> {
 /** Builds the scene a maker returns. */
 export function explainScene<P extends string>(spec: MakeSpec<P>, options: ExplainOptions = {}): ExplainScene {
   checked(OPTIONS_SCHEMA, Object.fromEntries(Object.entries(options).filter(([k]) => k !== "roles" && k !== "narration")), "options");
-  const narration = sentencesFor(spec.slots, options.narration);
+  const narration = withSaidWords(sentencesFor(spec.slots, options.narration));
   const roles = rolesFor(spec.parts, options.roles);
   const id = options.id ?? spec.maker;
+  const layout = layoutOf(options);
+  const stage = spec.stage ?? { width: layout.width, height: layout.height };
   return {
     id,
     maker: spec.maker,
@@ -159,8 +208,9 @@ export function explainScene<P extends string>(spec: MakeSpec<P>, options: Expla
     narration,
     ...(options.duration === undefined ? {} : { duration: { kind: "seconds" as const, seconds: options.duration } }),
     view: spec.view,
+    stage,
     draw(pen, p) {
-      const f = frame(pen, p, id, roles as Readonly<Record<P, ExplainRole>>);
+      const f = frame(pen, p, id, roles as Readonly<Record<P, ExplainRole>>, layout, stage);
       spec.draw(f);
       f.flush();
     },
@@ -204,6 +254,8 @@ export interface Frame<P extends string> {
   screenLabel(tex: string, at: Vec2, key: string, options?: LabelOptions): void;
   /** Pixels per math unit. */
   readonly unit: number;
+  /** The frame the scene is laid out for. */
+  readonly layout: Layout;
 }
 
 /** Formulas laid out once and reused: layout is the slow part, and a formula never changes. */
@@ -267,6 +319,8 @@ export function labelRect(obj: MathObject, at: Vec2, pad = 2): Rect {
 export interface PlacedLabel {
   readonly key: string;
   readonly tex: string;
+  /** Its font size in stage pixels. */
+  readonly size: number;
   readonly rect: Rect;
   readonly fixed: boolean;
 }
@@ -295,9 +349,28 @@ function markedPoints(pen: Pen): Rect[] {
   return out;
 }
 
-const STAGE_BOUNDS: Rect = { x0: 4, y0: 4, x1: STAGE_W - 4, y1: STAGE_H - 4 };
+/**
+ * The strokes a label should keep off: lines, curves and outlines at least as heavy as a plain stroke, so a curve, an
+ * eigen line or an arrow, but not the thin grid. Each as segments in stage pixels.
+ */
+function strokes(pen: Pen): Segment[] {
+  const min = pen.theme.lines.stroke;
+  const out: Segment[] = [];
+  for (const s of pen.shapes()) {
+    if (!(s.opacity > 0.05)) continue;
+    if (s.kind === "line" && s.width >= min && s.fraction > 0) {
+      out.push([s.from, [s.from[0] + (s.to[0] - s.from[0]) * s.fraction, s.from[1] + (s.to[1] - s.from[1]) * s.fraction]]);
+    } else if ((s.kind === "path" && s.width >= min) || (s.kind === "polygon" && s.stroke !== null && s.width >= min)) {
+      const pts = s.points;
+      for (let i = 1; i < pts.length; i += 1) out.push([pts[i - 1] as Vec2, pts[i] as Vec2]);
+      if ((s.kind === "polygon" || s.closed) && pts.length > 2) out.push([pts[pts.length - 1] as Vec2, pts[0] as Vec2]);
+    }
+  }
+  return out;
+}
 
-function frame<P extends string>(pen: Pen, p: number, id: string, roles: Readonly<Record<P, ExplainRole>>): Frame<P> & { flush(): void } {
+function frame<P extends string>(pen: Pen, p: number, id: string, roles: Readonly<Record<P, ExplainRole>>, layout: Layout, stage: Stage): Frame<P> & { flush(): void } {
+  const bounds: Rect = { x0: 4, y0: 4, x1: stage.width - 4, y1: stage.height - 4 };
   const reduced = pen.reducedMotion;
   const t = pen.timeline;
   const windowOf = (i: number, a: number, b: number): readonly [number, number] => {
@@ -315,26 +388,34 @@ function frame<P extends string>(pen: Pen, p: number, id: string, roles: Readonl
   const unit = Math.hypot(o1[0] - o0[0], o1[1] - o0[1]) || 1;
   // Labels wait until the frame is drawn, so each can see every other label and every marked point, and are
   // drawn last, above the picture: fixed ones first, then the others in the order they were asked for.
-  const pending: { obj: MathObject; at: Vec2; key: string; tex: string; color: string; opacity: number; fixed: boolean }[] = [];
+  const pending: { obj: MathObject; at: Vec2; key: string; tex: string; size: number; color: string; opacity: number; fixed: boolean }[] = [];
   const screenLabel = (tex: string, at: Vec2, key: string, o: LabelOptions = {}): void => {
     const opacity = o.opacity ?? 1;
     const off = o.offset ?? [0, 0];
     const where: Vec2 = [at[0] + off[0], at[1] + off[1]];
     if (!(opacity > 0.001) || !Number.isFinite(where[0]) || !Number.isFinite(where[1])) return;
-    const obj = laidOut(tex, o.size ?? 22, o.align ?? "middle");
-    pending.push({ obj, at: where, key: id + "." + key, tex, color: o.color ?? pen.hue("ink"), opacity, fixed: o.fixed ?? false });
+    // Sizes are named for the wide frame; a compact one sets every label larger, so it reads on a phone.
+    const size = Math.round((o.size ?? 22) * layout.text * 10) / 10;
+    const obj = laidOut(tex, size, o.align ?? "middle");
+    pending.push({ obj, at: where, key: id + "." + key, tex, size, color: o.color ?? pen.hue("ink"), opacity, fixed: o.fixed ?? false });
   };
   const flush = (): void => {
     const taken: Rect[] = markedPoints(pen);
+    const lines = strokes(pen);
     const placed: PlacedLabel[] = [];
     for (const fixed of [true, false]) {
       for (const l of pending) {
         if (l.fixed !== fixed) continue;
         const want = labelRect(l.obj, l.at);
-        const [dx, dy] = fixed ? [0, 0] : placeRect(want, taken, STAGE_BOUNDS);
+        const [px, py] = fixed ? [0, 0] : placeRect(want, taken, bounds);
+        const free: Rect = { x0: want.x0 + px, y0: want.y0 + py, x1: want.x1 + px, y1: want.y1 + py };
+        // Free of other labels, a label also keeps off the lines drawn under it when a free spot is near.
+        const off = fixed ? null : offLines(free, taken, lines, bounds);
+        const dx = px + (off?.[0] ?? 0);
+        const dy = py + (off?.[1] ?? 0);
         const rect: Rect = { x0: want.x0 + dx, y0: want.y0 + dy, x1: want.x1 + dx, y1: want.y1 + dy };
         taken.push(rect);
-        placed.push({ key: l.key, tex: l.tex, rect, fixed });
+        placed.push({ key: l.key, tex: l.tex, size: l.size, rect, fixed });
         pen.add(placeFormula(l.obj, [l.at[0] + dx, l.at[1] + dy], l.key, l.color, l.opacity));
       }
     }
@@ -347,6 +428,7 @@ function frame<P extends string>(pen: Pen, p: number, id: string, roles: Readonl
     id,
     reduced,
     unit,
+    layout,
     hue: (part) => hueOf(pen.theme, roles[part]),
     role: (r) => hueOf(pen.theme, r),
     beat: (i, a = 0, b = 1) => progress(i, a, b, true),
@@ -380,8 +462,8 @@ export function plane(x: readonly [number, number], y: readonly [number, number]
   return { view: fitView(x, by, box), sy, x, y, bx: x, by, to: (a, b) => [a, b * sy] };
 }
 
-/** The usual box for a graph: room above for a formula, room left and below for tick labels. */
-export const GRAPH_BOX: Box = { left: 70, top: 80, width: 780, height: 400 };
+/** The usual box for a graph on the wide frame: room above for a formula, room left and below for tick labels. */
+export const GRAPH_BOX: Box = WIDE_LAYOUT.graph;
 
 // ---- drawing helpers, in math coordinates ----
 
@@ -430,8 +512,9 @@ export function drawAxes<P extends string>(c: Frame<P>, spec: AxesSpec): void {
   pen.line([cx, y0], [cx, y1], { color, width: lw, fraction: f, key: c.key("axes.y") });
   const half = 4 / c.unit;
   const lab = spec.labels ?? f;
-  const xs = spec.xStep ?? niceStep(x1 - x0);
-  const ys = spec.yStep ?? niceStep(spec.y[1] - spec.y[0]);
+  // A compact frame aims for fewer ticks, so each label has room at a size a phone can read.
+  const xs = spec.xStep ?? niceStep(x1 - x0, c.layout.xTicks);
+  const ys = spec.yStep ?? niceStep(spec.y[1] - spec.y[0], c.layout.yTicks);
   const shown = (v: number, a: number, b: number): number => ((v - a) / (b - a) <= f + 1e-9 ? 1 : 0);
   for (const v of ticksOf(x0, x1, xs)) {
     const o = shown(v, x0, x1);
@@ -628,8 +711,8 @@ export function drawRuns<P extends string>(c: Frame<P>, runs: readonly (readonly
 export const says = (words: string): string => words.replace(/\s+/g, " ").trim();
 
 /** A view box in math coordinates for the whole stage. */
-export function stageBox(view: View): { readonly x: readonly [number, number]; readonly y: readonly [number, number] } {
+export function stageBox(view: View, stage: Stage = { width: STAGE_W, height: STAGE_H }): { readonly x: readonly [number, number]; readonly y: readonly [number, number] } {
   const [ox, oy] = view.origin;
   const k = view.scale;
-  return { x: [-ox / k, (STAGE_W - ox) / k], y: [(oy - STAGE_H) / k, oy / k] };
+  return { x: [-ox / k, (stage.width - ox) / k], y: [(oy - stage.height) / k, oy / k] };
 }

@@ -33,6 +33,7 @@ import {
   readChoice,
   recommendedVoices,
   SAMPLE_TEXT,
+  spokenText,
   type VoiceEngine,
   writeChoice,
 } from "lara-rost";
@@ -180,6 +181,9 @@ export function createNarrationRoute(deps: NarrationRouteDeps): (request: Reques
     } catch {
       return null;
     }
+    // A narration is reused only when it said these sentences' spoken words: one made from a caption's dollar signs, or
+    // from other wording, is not.
+    const spoken = sentences.map(spokenText);
     const keys = sentences.map((s) => clipKeyFor(voice, s, speed));
     for (const id of names.filter((n) => NARRATION_ID.test(n)).sort().reverse()) {
       let n: { voice?: unknown; audio?: { src?: unknown; marks?: unknown; duration?: unknown }; clips?: unknown };
@@ -191,7 +195,7 @@ export function createNarrationRoute(deps: NarrationRouteDeps): (request: Reques
       if (n.voice !== voice || !Array.isArray(n.clips) || n.clips.length !== sentences.length) continue;
       const clips = n.clips as { sentence?: unknown; text?: unknown; file?: unknown; seconds?: unknown }[];
       const fits = clips.every(
-        (c, i) => c.sentence === i && c.text === sentences[i] && typeof c.file === "string" && keys[i] !== null && c.file.startsWith(keys[i] + ".") && typeof c.seconds === "number",
+        (c, i) => c.sentence === i && c.text === spoken[i] && typeof c.file === "string" && keys[i] !== null && c.file.startsWith(keys[i] + ".") && typeof c.seconds === "number",
       );
       const audio = n.audio;
       if (!fits || audio === undefined || typeof audio.src !== "string" || !/^[0-9a-f]{64}\.\w+$/.test(audio.src) || !Array.isArray(audio.marks) || typeof audio.duration !== "number") continue;

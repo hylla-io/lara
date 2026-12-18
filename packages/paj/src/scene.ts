@@ -33,7 +33,15 @@ export interface NarrationAudio {
 
 /** Narration with optional prepared audio. */
 export interface Narration {
+  /** The captions. A caption may hold mathematics between dollar signs, "the graph of $y = x^2$", drawn as mathematics. */
   readonly sentences: readonly string[];
+  /**
+   * What a voice says for each sentence when it differs from the caption, as a teacher says the mathematics aloud:
+   * "the graph of y equals x squared". One per sentence, else the captions are said.
+   */
+  readonly spoken?: readonly string[];
+  /** What a screen reader gets for each sentence when it differs from the caption: its mathematics said exactly. */
+  readonly read?: readonly string[];
   readonly audio?: NarrationAudio;
 }
 
@@ -51,6 +59,18 @@ export function narrationOf(input: NarrationInput | undefined): Narration {
 /** The sentences of a narration input, which are also the captions. */
 export function sentencesOf(input: NarrationInput | undefined): readonly string[] {
   return narrationOf(input).sentences;
+}
+
+/** What a voice says for each sentence: the spoken words when there is one per sentence, else the captions. */
+export function spokenOf(input: NarrationInput | undefined): readonly string[] {
+  const n = narrationOf(input);
+  return n.spoken !== undefined && n.spoken.length === n.sentences.length ? n.spoken : n.sentences;
+}
+
+/** What a screen reader gets for each sentence: the exact words when there is one per sentence, else the spoken ones. */
+export function readOf(input: NarrationInput | undefined): readonly string[] {
+  const n = narrationOf(input);
+  return n.read !== undefined && n.read.length === n.sentences.length ? n.read : spokenOf(input);
 }
 
 /**
@@ -89,6 +109,8 @@ export interface Scene {
   readonly view?: View;
   /** Text alternative for the picture as a whole. */
   readonly description?: string;
+  /** The stage the scene is drawn for, when it is not the default 900 by 520, as a compact frame for a phone. */
+  readonly stage?: Stage;
   /** Draws the frame at progress p. Must depend on p and the pen only. */
   draw(pen: Pen, p: number): void;
 }
@@ -127,7 +149,7 @@ export function sceneDuration(scene: Pick<Scene, "narration" | "duration">, opti
   const rate = options.rate !== undefined && options.rate > 0 ? options.rate : 1;
   const audio = usableAudio(scene.narration);
   if (audio !== null) return audioSeconds(audio) / rate;
-  const words = sentencesOf(scene.narration).reduce((n, s) => n + sentenceWords(s), 0);
+  const words = spokenOf(scene.narration).reduce((n, s) => n + sentenceWords(s), 0);
   const rule: DurationRule = scene.duration ?? (words > 0 ? { kind: "words" } : { kind: "seconds", seconds: SILENT_SCENE_SECONDS });
   if (rule.kind === "seconds") return Math.max(0.1, rule.seconds);
   return Math.max(0.1, words / ((rule.wordsPerSecond ?? WORDS_PER_SECOND) * rate) + (rule.padSeconds ?? PAD_SECONDS));
@@ -150,7 +172,8 @@ export interface Timeline {
 }
 
 export function narrationTimeline(input: NarrationInput): Timeline {
-  const sentences = sentencesOf(input);
+  // The words said aloud set the windows: a formula in a caption is short to read and long to say.
+  const sentences = spokenOf(input);
   const audio = usableAudio(input);
   const starts: number[] = [];
   if (audio !== null) {
@@ -273,5 +296,5 @@ export function withVoiceTiming(scene: Scene, timing: VoiceTiming): Scene {
     ...(timing.duration === undefined ? {} : { duration: timing.duration }),
   };
   const { duration: _rule, ...rest } = scene;
-  return { ...rest, narration: { sentences, audio } };
+  return { ...rest, narration: { ...narrationOf(scene.narration), sentences, audio } };
 }

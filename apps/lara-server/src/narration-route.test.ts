@@ -171,6 +171,34 @@ describe("narration route", () => {
     expect((await t.call("/api/narration/nothing-here-at-all")).status).toBe(404);
   });
 
+  test("captions with mathematics are made as spoken words; a narration made from the dollar text is not reused", async () => {
+    const t = await setup();
+    const captions = ["Here is the graph of $y = x^2$.", "A point travels along it."];
+    const said = ["Here is the graph of y equals x squared.", "A point travels along it."];
+    const state = await t.call(API_EXPLAINER_VOICE, { sentences: captions });
+    const started = await t.call("/api/narration/make", { voice: DEFAULT_VOICE, sentences: captions, confirm: { estimateUsd: state.body.estimateUsd } });
+    expect(started.status).toBe(202);
+    let job: any;
+    for (let i = 0; i < 200 && (job === undefined || job.state === "making"); i += 1) {
+      job = (await t.call("/api/narration/" + started.body.id)).body;
+      await Bun.sleep(1);
+    }
+    expect(job.state).toBe("done");
+    for (const r of t.fetch.requests) expect(JSON.stringify(r.body)).not.toContain("$");
+    // Found from the captions and from the spoken words the page sends alike.
+    for (const sentences of [captions, said]) {
+      const found = (await t.call(API_EXPLAINER_VOICE, { sentences })).body;
+      expect(found.narration.id).toBe(job.id);
+      expect(found.narration.clips.map((c: { text: string }) => c.text)).toEqual(said);
+    }
+    // A narration whose clips said the dollar text, as one made before, is not played for these captions.
+    const file = join(t.dir, "narrations", job.id, "narration.json");
+    const kept = JSON.parse(await readFile(file, "utf8"));
+    kept.clips = kept.clips.map((c: { text: string }, i: number) => ({ ...c, text: captions[i] }));
+    await Bun.write(file, JSON.stringify(kept));
+    expect((await t.call(API_EXPLAINER_VOICE, { sentences: captions })).body.narration).toBe(null);
+  });
+
   test("a sample of his voice, confirmed at its price", async () => {
     const t = await setup();
     const voices = (await t.call(API_EXPLAINER_VOICES, { sentences: SENTENCES })).body;

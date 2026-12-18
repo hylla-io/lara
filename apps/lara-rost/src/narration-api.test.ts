@@ -207,3 +207,22 @@ test("bad bodies are refused plainly", async () => {
   expect(r?.status).toBe(415);
   expect((await call(api, get("/api/narration/not-an-id-$"))).status).toBe(404);
 });
+
+test("a paid voice is sent the spoken words of a caption's mathematics, in a sample and in a make, at the price shown", async () => {
+  const { api, fetch } = await setup();
+  const captions = ["Here is the graph of $y = x^2$."];
+  const plan = await call(api, post("/api/narration/plan", { sentences: captions }));
+  expect(plan.body.spoken).toEqual(["Here is the graph of y equals x squared."]);
+  const est = ((plan.body.rows as { voice: string; estimateUsd: number }[]).find((r) => r.voice === KOKORO) as { estimateUsd: number }).estimateUsd;
+  const started = await call(api, post("/api/narration/make", { sentences: captions, voice: KOKORO, confirm: { estimateUsd: est } }));
+  expect(started.status).toBe(202);
+  const job = await finished(api, started.body.id as string);
+  expect(job.state).toBe("done");
+  const sample = await call(api, post("/api/narration/sample", { voice: KOKORO, text: "The slope is $\\frac{1}{2}$.", confirm: { estimateUsd: 0.0001 } }));
+  expect(sample.status).toBe(200);
+  const texts = fetch.requests.map((r) => JSON.stringify(r.body));
+  expect(texts).toHaveLength(2);
+  expect(texts[0]).toContain("y equals x squared");
+  expect(texts[1]).toContain("The slope is a half.");
+  for (const t of texts) expect(t).not.toMatch(/[$]|\\\\/);
+});

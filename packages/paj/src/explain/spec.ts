@@ -7,7 +7,7 @@ import { makeDerivative, makeEpsilonDelta, makeLimit, makeRiemann, DERIVATIVE_PA
 import { ExplainError, issuesOf, S, type ExplainIssue, type Schema } from "./check.ts";
 import { CAYLEY_PARTS, CAYLEY_SCHEMA, makeCayleyTable, makeSymmetries, SYMMETRIES_PARTS, SYMMETRIES_SCHEMA } from "./group.ts";
 import type { ThemeName } from "../theme.ts";
-import { EXPLAIN_ROLES, THEME_NAMES, type ExplainOptions, type ExplainRole, type ExplainScene } from "./kit.ts";
+import { EXPLAIN_ROLES, THEME_NAMES, type ExplainOptions, type FrameKind, type ExplainRole, type ExplainScene } from "./kit.ts";
 import { makeNumberLine, NUMBER_LINE_PARTS, NUMBER_LINE_SCHEMA } from "./line.ts";
 import { makeMatrix, makeVectors, MATRIX_PARTS, MATRIX_SCHEMA, VECTORS_PARTS, VECTORS_SCHEMA } from "./linear.ts";
 import { makeSlopeField, SLOPE_FIELD_PARTS, SLOPE_FIELD_SCHEMA } from "./ode.ts";
@@ -115,7 +115,7 @@ function sceneIssues(s: unknown, path: string): ExplainIssue[] {
 }
 
 /** Every scene of a checked spec, made, or the errors at their paths. Scenes whose index is in skip are left out. */
-function makeAll(spec: Pick<ExplainSpec, "scenes" | "theme">, skip: ReadonlySet<number> = new Set()): SpecResult<ExplainScene[]> {
+function makeAll(spec: Pick<ExplainSpec, "scenes" | "theme">, skip: ReadonlySet<number> = new Set(), frame: FrameKind = "wide"): SpecResult<ExplainScene[]> {
   const errors: ExplainIssue[] = [];
   const scenes: ExplainScene[] = [];
   spec.scenes.forEach((s, i) => {
@@ -124,6 +124,7 @@ function makeAll(spec: Pick<ExplainSpec, "scenes" | "theme">, skip: ReadonlySet<
     const entry: MakerEntry = MAKERS[s.make];
     const options: ExplainOptions = {
       id: s.id,
+      ...(frame === "wide" ? {} : { frame }),
       ...(spec.theme === undefined ? {} : { theme: spec.theme }),
       ...(s.narration === undefined ? {} : { narration: s.narration }),
       ...(s.duration === undefined ? {} : { duration: s.duration }),
@@ -186,11 +187,16 @@ export function parseSpec(text: string): SpecResult<ExplainSpec> {
 }
 
 /** The scene a spec draws: its scenes in sequence. Throws an ExplainError with every issue when it is not valid. */
-export function buildSpec(value: unknown): SequenceScene & { readonly id: string; readonly theme: ThemeName; readonly scenes: readonly ExplainScene[] } {
+/** How a spec is built: the frame every scene is laid out for, wide by default. */
+export interface BuildOptions {
+  readonly frame?: FrameKind;
+}
+
+export function buildSpec(value: unknown, build: BuildOptions = {}): SequenceScene & { readonly id: string; readonly theme: ThemeName; readonly scenes: readonly ExplainScene[] } {
   const v = validateSpec(value);
   if (!v.ok) throw new ExplainError(v.errors);
   const spec = v.value;
-  const made = makeAll(spec);
+  const made = makeAll(spec, new Set(), build.frame ?? "wide");
   if (!made.ok) throw new ExplainError(made.errors);
   const seq = sequence(made.value, { title: spec.title, transitions: spec.transitions ?? "fade" });
   return { ...seq, id: spec.id, theme: spec.theme ?? "stage", scenes: made.value };

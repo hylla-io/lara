@@ -8,6 +8,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { SpeakOptions } from "./engine.ts";
 import type { Joiner } from "./join.ts";
+import { spokenText } from "./spoken.ts";
 import type { AudioFormat, SpeechClip, WordTiming } from "./types.ts";
 
 /** The same shape as paj's VoiceMark. */
@@ -90,9 +91,12 @@ export function marksFromParts(seconds: readonly number[], words: readonly (read
   });
 }
 
-/** Writes sentence-01.<ext>, sentence-02.<ext>, ..., scene.<ext> when joining, and narration.json into outDir. */
+/**
+ * Writes sentence-01.<ext>, sentence-02.<ext>, ..., scene.<ext> when joining, and narration.json into outDir. Each
+ * caption is said as its spoken words (spokenText), and each clip's text is those words.
+ */
 export async function narrate(options: NarrateOptions): Promise<Narration> {
-  const sentences = options.sentences.map((s) => s.trim());
+  const sentences = options.sentences.map(spokenText);
   if (sentences.length === 0 || sentences.some((s) => s === "")) throw new Error("lara-rost: every sentence needs words");
   await mkdir(options.outDir, { recursive: true });
   const width = Math.max(2, String(sentences.length).length);

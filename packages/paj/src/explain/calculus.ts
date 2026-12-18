@@ -7,7 +7,7 @@ import type { Vec2 } from "../vec.ts";
 import { checked, fail, ordered, S, type Schema } from "./check.ts";
 import { formula, type Formula } from "./expr.ts";
 import {
-  autoRange, clipLine, drawAxes, niceStep, drawRuns, explainScene, fmt, GRAPH_BOX, plane, ring, sampleRuns, says, slopeAt,
+  autoRange, clipLine, drawAxes, niceStep, drawRuns, explainScene, fmt, layoutOf, plane, ring, sampleRuns, says, slopeAt,
   type ExplainOptions, type ExplainRole, type ExplainScene, type Frame, type Plane,
 } from "./kit.ts";
 
@@ -40,7 +40,7 @@ const yEquals = (tex: string): string => "y = " + tex;
 function drawGraph(c: Frame<"curve">, g: Plane, runs: readonly (readonly Vec2[])[], tex: string): void {
   drawAxes(c, { x: g.x, y: g.y, fraction: c.beat(0, 0, 0.4), sy: g.sy });
   drawRuns(c, runs, "curve", c.beat(0, 0.15, 1), g.bx, { color: c.hue("curve") });
-  c.screenLabel(yEquals(tex), [GRAPH_BOX.left + 10, 40], "fn", { align: "start", size: 26, color: c.hue("curve"), opacity: c.beat(0, 0.5, 1) });
+  c.screenLabel(yEquals(tex), [c.layout.graph.left + 10, 40], "fn", { align: "start", size: 26, color: c.hue("curve"), opacity: c.beat(0, 0.5, 1) });
 }
 
 const stretched = (runs: Vec2[][], g: Plane): Vec2[][] => runs.map((r) => r.map((q): Vec2 => g.to(q[0], q[1])));
@@ -80,7 +80,7 @@ export function makeDerivative(data: DerivativeData, options: ExplainOptions = {
     if (Number.isFinite(v)) extra.push(v);
   }
   const yr = rangeOf(d.range, y, d.domain, extra);
-  const g = plane(d.domain, yr, GRAPH_BOX);
+  const g = plane(d.domain, yr, layoutOf(options).graph);
   const runs = stretched(sampleRuns(y, d.domain, yr), g);
   const dRuns = stretched(sampleRuns(dy, [Math.min(from, to), Math.max(from, to)], yr, 160), g);
   const reach = 150;
@@ -89,7 +89,7 @@ export function makeDerivative(data: DerivativeData, options: ExplainOptions = {
     title: "The derivative is a slope",
     description: "The graph of y = " + says(f.words) + ". A point moves along it from x = " + fmt(from) + " to x = " + fmt(to) + ", carrying its tangent line; the tangent's slope is the derivative" + (showD ? ", traced out as a second curve." : "."),
     slots: [
-      { name: "graph", say: "Here is the graph of y equals " + says(f.words) + "." },
+      { name: "graph", say: "Here is the graph of $y = " + f.tex + "$." },
       { name: "point", say: "Pick one point on the curve." },
       { name: "tangent", say: "The tangent line touches the curve there and points the way the curve is heading." },
       { name: "slope", say: "Its slope, rise over run, is the derivative at that point." },
@@ -124,7 +124,7 @@ export function makeDerivative(data: DerivativeData, options: ExplainOptions = {
       c.pen.line(corner, top, { color: c.hue("rise"), width: c.pen.theme.lines.active, opacity: tri, key: c.key("rise") });
       c.label("\\Delta x", [(P[0] + corner[0]) / 2, corner[1]], "runl", { size: 18, offset: [0, m >= 0 ? 16 : -16], color: c.hue("run"), opacity: tri });
       c.label("\\Delta y", [corner[0], (corner[1] + top[1]) / 2], "risel", { size: 18, offset: [26, 0], color: c.hue("rise"), opacity: tri });
-      c.screenLabel("\\frac{dy}{dx} = " + fmt(m), [GRAPH_BOX.left + GRAPH_BOX.width, 40], "slope", { align: "end", size: 26, color: c.hue("tangent"), opacity: c.beat(3, 0.3, 0.8) * show });
+      c.screenLabel("\\frac{dy}{dx} = " + fmt(m), [c.layout.graph.left + c.layout.graph.width, 40], "slope", { align: "end", size: 26, color: c.hue("tangent"), opacity: c.beat(3, 0.3, 0.8) * show });
       c.pen.dot(P, { color: c.hue("point"), radius: 7, opacity: pt, key: c.key("point") });
       if (showD) {
         const trace = c.beat(4, 0, 0.1);
@@ -135,7 +135,7 @@ export function makeDerivative(data: DerivativeData, options: ExplainOptions = {
         const qOn = inside(m, yr) ? 1 : 0;
         c.pen.dot(Q, { color: c.hue("derivative"), radius: 6, opacity: trace * qOn, key: c.key("dpoint") });
         c.pen.line(P, Q, { color: c.hue("derivative"), width: 1.5, dashed: true, opacity: trace * qOn * 0.7, key: c.key("dlink") });
-        c.screenLabel("y = f'(x)", [GRAPH_BOX.left + 10, 74], "dname", { align: "start", size: 22, color: c.hue("derivative"), opacity: trace });
+        c.screenLabel("y = f'(x)", [c.layout.graph.left + 10, 74], "dname", { align: "start", size: 22, color: c.hue("derivative"), opacity: trace });
       }
     },
   }, options);
@@ -170,7 +170,7 @@ export function makeLimit(data: LimitData, options: ExplainOptions = {}): Explai
   const m = slopeAt(y, d.a, w);
   if (!Number.isFinite(m)) fail("data.a", "the function has no slope there");
   const yr = rangeOf(d.range, y, d.domain);
-  const g = plane(d.domain, yr, GRAPH_BOX);
+  const g = plane(d.domain, yr, layoutOf(options).graph);
   const runs = stretched(sampleRuns(y, d.domain, yr), g);
   const A = g.to(d.a, fa);
   return explainScene({
@@ -178,7 +178,7 @@ export function makeLimit(data: LimitData, options: ExplainOptions = {}): Explai
     title: "A secant becomes the tangent",
     description: "The graph of y = " + says(f.words) + ". A secant line through the points at x = " + fmt(d.a) + " and x = " + fmt(d.a) + " + h turns into the tangent as h shrinks to zero; its slope tends to " + fmt(m) + ".",
     slots: [
-      { name: "graph", say: "Here is the graph of y equals " + says(f.words) + "." },
+      { name: "graph", say: "Here is the graph of $y = " + f.tex + "$." },
       { name: "point", say: "Fix the point where x is " + fmt(d.a) + "." },
       { name: "secant", say: "Take a second point a little further along, h to the right, and draw the line through both: a secant." },
       { name: "shrink", say: "Now let h shrink. The second point slides in, and the secant turns." },
@@ -207,7 +207,7 @@ export function makeLimit(data: LimitData, options: ExplainOptions = {}): Explai
       c.pen.line(B, [B[0], axisY], { color: c.hue("moving"), width: 1.5, dashed: true, opacity: sec * 0.7 * fade, key: c.key("bdrop") });
       c.pen.dot(B, { color: c.hue("moving"), radius: 6, opacity: sec * fade, key: c.key("b") });
       c.pen.dot(A, { color: c.hue("point"), radius: 7, opacity: pt, key: c.key("a") });
-      const right = GRAPH_BOX.left + GRAPH_BOX.width;
+      const right = c.layout.graph.left + c.layout.graph.width;
       const quotient = c.beat(2, 0.5, 1) * (1 - c.beat(4, 0, 0.5));
       c.screenLabel("\\frac{f(a+h) - f(a)}{h} = " + fmt(s), [right, 44], "quotient", { align: "end", size: 24, color: c.hue("secant"), opacity: quotient });
       c.screenLabel("\\lim_{h \\to 0} \\frac{f(a+h) - f(a)}{h} = " + fmt(m), [right, 44], "limit", { align: "end", size: 24, color: c.hue("tangent"), opacity: c.beat(4, 0.4, 1) });
@@ -260,7 +260,7 @@ export function makeRiemann(data: RiemannData, options: ExplainOptions = {}): Ex
   const exact = simpson(y, a, b);
   if (!Number.isFinite(exact)) fail("data.fn", "has no finite area over the interval");
   const yr = rangeOf(d.range, y, d.domain);
-  const g = plane(d.domain, yr, GRAPH_BOX);
+  const g = plane(d.domain, yr, layoutOf(options).graph);
   const runs = stretched(sampleRuns(y, d.domain, yr), g);
   const under: Vec2[] = [g.to(a, 0)];
   for (let i = 0; i <= 120; i += 1) {
@@ -276,7 +276,7 @@ export function makeRiemann(data: RiemannData, options: ExplainOptions = {}): Ex
     title: "Rectangles become an area",
     description: "The graph of y = " + says(f.words) + " from x = " + fmt(a) + " to " + fmt(b) + ". Rectangles under it, " + counts.join(", then ") + " of them, add up to " + sums.map((s) => fmt(s)).join(", then ") + "; the area itself, the integral, is about " + fmt(exact) + ".",
     slots: [
-      { name: "graph", say: "Here is the graph of y equals " + says(f.words) + "." },
+      { name: "graph", say: "Here is the graph of $y = " + f.tex + "$." },
       { name: "region", say: "We want the area under it, from " + fmt(a) + " to " + fmt(b) + "." },
       { name: "rectangles", say: "Fill it with " + counts[0] + " rectangles, each as tall as the curve at its " + (rule === "mid" ? "middle" : rule) + ", and add their areas." },
       { name: "refine", say: counts.length > 1 ? "Use more, thinner rectangles, and the sum gets closer to the true area." : "Each rectangle misses a sliver, above or below the curve." },
@@ -327,7 +327,7 @@ export function makeRiemann(data: RiemannData, options: ExplainOptions = {}): Ex
         const h = startH + (target - startH) * q;
         c.pen.polygon(rect(x0, x1, clamp(h, yr[0], yr[1])), { fill: c.hue("rects"), fillOpacity: fills.area, stroke: c.hue("rects"), width: n > 24 ? 1 : lines.stroke, opacity: (k === 0 ? Math.min(1, grow * 3) : 1) * rectOpacity, key: c.key("rect" + i) });
       }
-      const right = GRAPH_BOX.left + GRAPH_BOX.width;
+      const right = c.layout.graph.left + c.layout.graph.width;
       const sumShown = c.beat(2, 0.4, 1) * (1 - c.beat(4, 0, 0.4));
       c.screenLabel("n = " + n + ", \\quad \\text{sum} \\approx " + fmt(sums[k] ?? 0), [right, 44], "sum", { align: "end", size: 24, color: c.hue("rects"), opacity: sumShown });
       c.screenLabel(integral, [right, 44], "integral", { align: "end", size: 24, color: c.hue("total"), opacity: c.beat(4, 0.4, 1) });
@@ -385,7 +385,7 @@ export function makeEpsilonDelta(data: EpsilonDeltaData, options: ExplainOptions
     if (r === null) fail("data.epsilons[" + i + "]", "no delta keeps the function within this epsilon of " + fmt(L) + "; is the limit right?");
     return r;
   });
-  const g = plane(d.domain, yr, GRAPH_BOX);
+  const g = plane(d.domain, yr, layoutOf(options).graph);
   const runs = stretched(sampleRuns(y, d.domain, yr), g);
   const last = eps.length - 1;
   return explainScene({
@@ -393,7 +393,7 @@ export function makeEpsilonDelta(data: EpsilonDeltaData, options: ExplainOptions
     title: "Epsilon and delta",
     description: "The graph of y = " + says(f.words) + " near x = " + fmt(d.a) + ", where it tends to " + fmt(L) + ". A horizontal band of half-width epsilon around " + fmt(L) + " and a vertical band of half-width delta around " + fmt(d.a) + " shrink together: " + eps.map((e, i) => "epsilon " + fmt(e, 3) + " needs delta " + fmt(deltas[i] ?? 0, 3)).join(", ") + ".",
     slots: [
-      { name: "graph", say: "Here is the graph of y equals " + says(f.words) + "." },
+      { name: "graph", say: "Here is the graph of $y = " + f.tex + "$." },
       { name: "target", say: "As x approaches " + fmt(d.a) + ", the values approach " + fmt(L) + "." },
       { name: "epsilon", say: "Challenge: stay within epsilon of " + fmt(L) + ". That is this band." },
       { name: "delta", say: "Answer: keep x within delta of " + fmt(d.a) + ", and the curve stays inside the band." },
@@ -439,7 +439,7 @@ export function makeEpsilonDelta(data: EpsilonDeltaData, options: ExplainOptions
       c.pen.line(g.to(d.a, clamp(0, yr[0], yr[1])), g.to(d.a, L), { color: c.hue("target"), width: 1.5, dashed: true, opacity: tgt * 0.8, key: c.key("tdrop") });
       ring(c, g.to(d.a, L), 7, "target", { color: c.hue("target"), opacity: tgt, fill: c.role("background") });
       c.label("L = " + fmt(L), g.to(g.x[0], L), "lname", { align: "start", size: 20, offset: [8, 0], color: c.hue("target"), opacity: tgt });
-      const right = GRAPH_BOX.left + GRAPH_BOX.width;
+      const right = c.layout.graph.left + c.layout.graph.width;
       c.screenLabel("\\varepsilon = " + fmt(e, 3) + ", \\quad \\delta = " + fmt(dl, 3), [right, 44], "values", { align: "end", size: 22, color: c.role("ink"), opacity: c.beat(3, 0.3, 0.8) });
     },
   }, options);

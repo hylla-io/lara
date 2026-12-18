@@ -1,7 +1,7 @@
 /** Linear algebra explainers: a 2x2 matrix moving the plane, and vectors added and scaled. */
 import type { Vec2 } from "../vec.ts";
 import { checked, fail, S, type Schema } from "./check.ts";
-import { arrow, clipSegment, drawGrid, explainScene, fitView, fmt, stageBox, type ExplainOptions, type ExplainRole, type ExplainScene, type Slot } from "./kit.ts";
+import { arrow, clipSegment, drawGrid, explainScene, fitView, fmt, layoutOf, stageBox, type ExplainOptions, type ExplainRole, type ExplainScene, type Slot } from "./kit.ts";
 
 type Row = readonly [number, number];
 export type Matrix2 = readonly [Row, Row];
@@ -58,8 +58,10 @@ export function makeMatrix(data: MatrixData, options: ExplainOptions = {}): Expl
   const R = d.extent ?? 4;
   const det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
   const eig = (d.eigen ?? true) ? eigen2(m) : [];
-  const box = { x: [-R * 1.75, R * 1.75] as const, y: [-R, R] as const };
-  const view = fitView(box.x, box.y, { left: 0, top: 0, width: 900, height: 520 });
+  const L = layoutOf(options);
+  // The plane fills the frame: wide across a wide frame, tall in a compact one.
+  const box = L.height > L.width ? { x: [-R, R] as const, y: [-R * 1.25, R * 1.25] as const } : { x: [-R * 1.75, R * 1.75] as const, y: [-R, R] as const };
+  const view = fitView(box.x, box.y, { left: 0, top: 0, width: L.width, height: L.height });
   const slots: Slot[] = [
     { name: "grid", say: "Here is the plane, with its grid lines." },
     { name: "basis", say: "Two arrows, i hat and j hat, one unit along each axis, are the basis." },
@@ -169,9 +171,10 @@ export function makeVectors(data: VectorsData, options: ExplainOptions = {}): Ex
   const pad = 1;
   const x: readonly [number, number] = [Math.min(...xs) - pad, Math.max(...xs) + pad];
   const y: readonly [number, number] = [Math.min(...ys) - pad, Math.max(...ys) + pad];
-  const view = fitView(x, y, { left: 60, top: 70, width: 780, height: 420 });
+  const L = layoutOf(options);
+  const view = fitView(x, y, { left: 60, top: 70, width: L.width - 120, height: L.height - 100 });
   // The grid and axes fill the stage, whatever the vectors.
-  const grid = stageBox(view);
+  const grid = stageBox(view, { width: L.width, height: L.height });
   const slots: Slot[] = [
     { name: "a", say: "Here is a vector a: " + fmt(a[0]) + " across and " + fmt(a[1]) + " up." },
     { name: "b", say: "And a vector b: " + fmt(b[0]) + " across and " + fmt(b[1]) + " up." },

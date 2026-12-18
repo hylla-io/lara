@@ -12,12 +12,13 @@
  * Right after, still inside the tap, the narrator's unlock() makes sure its audio element and speech have made sound
  * once during a person's act, so later sentences and scenes, which start from the frame loop, may sound too. A
  * scene's sentences play from one joined file with marks, so a scene needs one play() call, not one per sentence.
- * A browser that still refuses makes the Sound button read "Tap to turn sound on"; the captions keep in step.
- * A Sound button turns it off and on, and a status line says plainly when sound is off.
+ * A browser that still refuses makes the status say a tap is needed; the captions keep in step.
+ * A Sound button, a speaker icon named "Sound" whose pressed state says on or off, turns it off and on. The status
+ * line says at most one short thing, and only when something needs saying: it is empty while all is well.
  */
 import { createAutoNarrator, type Narrator } from "./narrator.ts";
 import { createPlayer, type Player, type PlayerView } from "./player.ts";
-import { DEFAULT_STAGE, render, sentencesOf, usableAudio, type Scene, type Stage } from "./scene.ts";
+import { DEFAULT_STAGE, readOf, render, sentencesOf, spokenOf, usableAudio, type Scene, type Stage } from "./scene.ts";
 import { createSvgDomRenderer, SVG_NS } from "./svg-dom.ts";
 import { playerStyles } from "./styles.ts";
 import { DEFAULT_THEMES, type Theme, type ThemePair } from "./theme.ts";
@@ -75,6 +76,13 @@ export interface MountOptions {
   readonly scheduler?: FrameScheduler;
   /** Defaults to globalThis.matchMedia; used for reducedMotion and colorScheme "system". */
   readonly matchMedia?: (query: string) => MediaQueryList;
+  /**
+   * Draws one caption sentence, as a page that sets mathematics between dollar signs does. By default a caption is
+   * the sentence's spoken words as text. Whatever it returns, a screen reader is told the sentence's exact words.
+   */
+  readonly caption?: (sentence: string) => readonly Node[];
+  /** False when the page itself says that a scene has no narration yet, so the player does not say it twice. */
+  readonly noteUnmade?: boolean;
 }
 
 export interface MountedPlayer {
@@ -82,6 +90,10 @@ export interface MountedPlayer {
   /** Stops the frame loop and speech and removes everything mounted. */
   destroy(): void;
 }
+
+const SPEAKER = "M4 9.5h3.5L12 5.5v13l-4.5-4H4z";
+const WAVES = "M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11";
+const CROSS = "M16 9.5l5 5M21 9.5l-5 5";
 
 /** The plain note a scene without prepared narration shows in the player's status line. */
 export const NO_NARRATION_NOTE = "No narration has been made for this scene yet.";
@@ -98,7 +110,7 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
   const chosen = options.theme ?? options.palette ?? DEFAULT_THEMES;
   const pair: ThemePair = isPair(chosen) ? chosen : { light: chosen, dark: chosen };
   const media = options.matchMedia ?? globalThis.matchMedia;
-  const stage = options.stage ?? DEFAULT_STAGE;
+  const stage = options.stage ?? options.scenes[0]?.stage ?? DEFAULT_STAGE;
   const scheduler: FrameScheduler = options.scheduler ?? {
     request: (cb) => globalThis.requestAnimationFrame(cb),
     cancel: (id) => globalThis.cancelAnimationFrame(id),
@@ -148,11 +160,23 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
   const playB = el("button", { type: "button", class: "paj-play", "aria-label": "Play" }, "▶");
   const nextB = el("button", { type: "button", "aria-label": "Next scene" }, "▶▶");
   const scrub = el("input", { type: "range", min: "0", max: "1000", step: "1", value: "0", "aria-label": "Position in scene" });
-  // A toggle: its name stays "Sound" and aria-pressed says whether it is on; the visible text says it too.
-  const soundB = el("button", { type: "button", class: "paj-sound", "aria-pressed": "true" }, "Sound on");
+  // A toggle: its name stays "Sound" and aria-pressed says whether it is on; the icon shows it, a speaker with waves
+  // or with a cross.
+  const soundB = el("button", { type: "button", class: "paj-sound", "aria-label": "Sound", "aria-pressed": "true", "data-state": "on" });
+  const soundIcon = doc.createElementNS(SVG_NS, "svg");
+  soundIcon.setAttribute("viewBox", "0 0 24 24");
+  soundIcon.setAttribute("aria-hidden", "true");
+  soundIcon.setAttribute("class", "paj-icon");
+  const speakerPath = doc.createElementNS(SVG_NS, "path");
+  speakerPath.setAttribute("d", SPEAKER);
+  const statePath = doc.createElementNS(SVG_NS, "path");
+  statePath.setAttribute("d", WAVES);
+  soundIcon.append(speakerPath, statePath);
+  soundB.appendChild(soundIcon);
   controls.append(prevB, playB, nextB, scrub, soundB);
   // Says plainly when there is no sound, and why; polite, as it changes only on a person's act or a failure.
   const status = el("p", { class: "paj-status", role: "status" });
+  status.hidden = true;
 
   const nav = el("nav", { class: "paj-chips", "aria-label": "Scenes" });
   const list = el("ol");
@@ -209,19 +233,24 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
     const sk = voiceOn + ":" + v.muted + ":" + v.voiceError + ":" + blocked + ":" + unmade;
     if (sk !== soundKey) {
       soundKey = sk;
-      soundB.setAttribute("aria-pressed", v.muted || blocked ? "false" : "true");
-      soundB.textContent = v.muted ? "Sound off" : blocked ? "Tap to turn sound on" : "Sound on";
-      status.textContent = v.muted
-        ? "Sound is off."
+      const off = v.muted || blocked;
+      soundB.setAttribute("aria-pressed", off ? "false" : "true");
+      soundB.setAttribute("data-state", off ? "off" : "on");
+      statePath.setAttribute("d", off ? CROSS : WAVES);
+      // One short line, only when something needs saying; the Sound icon already shows on and off.
+      const say = v.muted
+        ? ""
         : unmade
-          ? NO_NARRATION_NOTE + " Sound is off; captions follow the picture."
+          ? (options.noteUnmade === false ? "" : NO_NARRATION_NOTE)
           : !narrator.gates
-          ? "Sound is off: this device has no voice. Captions follow the picture."
+          ? "This device has no voice; the captions follow the picture."
           : blocked
-            ? "Sound is off: the browser wants a tap first. Tap to turn sound on. Captions follow the picture."
+            ? "Tap to turn sound on."
             : v.voiceError
-              ? "Sound is off: the voice did not play. Captions follow the picture."
-              : "Sound is on: press Play to hear it.";
+              ? "The voice did not play; the captions follow the picture."
+              : "";
+      status.textContent = say;
+      status.hidden = say === "";
       const heard = voiceOn && !v.voiceError && !blocked && !unmade;
       status.setAttribute("data-sound", heard ? "on" : "off");
       status.setAttribute("data-narration", unmade ? "none" : "made");
@@ -247,8 +276,13 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
         captionScene = v.sceneIndex;
         capTitle.textContent = v.sceneIndex + 1 + ". " + v.scene.title;
         capText.replaceChildren();
-        spans = sentencesOf(v.scene.narration).map((sentence) => {
-          const span = el("span", {}, sentence + " ");
+        const spoken = spokenOf(v.scene.narration);
+        spans = sentencesOf(v.scene.narration).map((sentence, i) => {
+          const span = el("span");
+          if (options.caption) {
+            for (const node of options.caption(sentence)) span.appendChild(node);
+            span.appendChild(doc.createTextNode(" "));
+          } else span.textContent = (spoken[i] ?? sentence) + " ";
           capText.appendChild(span);
           return span;
         });
@@ -262,7 +296,8 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
           span.removeAttribute("aria-current");
         }
       });
-      const current = sentencesOf(v.scene.narration)[v.sentenceIndex];
+      // A screen reader gets the exact words, mathematics included.
+      const current = readOf(v.scene.narration)[v.sentenceIndex];
       // The first draw is the poster; announcing it on page load would only be noise.
       if (announced) announcer.textContent = current ?? "";
       announced = true;

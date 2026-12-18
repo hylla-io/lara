@@ -4,7 +4,7 @@
  * the whole, words or prepared audio, keeps every part in step.
  */
 import { createPen, type Pen } from "../pen.ts";
-import { DEFAULT_STAGE, defaultView, sentencesOf, type Narration, type NarrationAudio, type Scene, type Timeline } from "../scene.ts";
+import { DEFAULT_STAGE, defaultView, readOf, sentencesOf, spokenOf, type Narration, type NarrationAudio, type Scene, type Timeline } from "../scene.ts";
 import type { Shape } from "../shapes.ts";
 import { clamp } from "../time.ts";
 import { mapper } from "../vec.ts";
@@ -62,23 +62,30 @@ export function sequence(parts: readonly Scene[], options: SequenceOptions = {})
   if (parts.length === 0) fail("scenes", "a sequence needs at least one scene");
   const firsts: number[] = [];
   const sentences: string[] = [];
+  const spoken: string[] = [];
+  const read: string[] = [];
   parts.forEach((s, i) => {
     const own = sentencesOf(s.narration);
     if (own.length === 0) fail("scenes[" + i + "]", "has no narration; each part plays while its sentences are spoken");
     firsts.push(sentences.length);
     sentences.push(...own);
+    spoken.push(...spokenOf(s.narration));
+    read.push(...readOf(s.narration));
   });
   firsts.push(sentences.length);
   const transitionAt = (i: number): "cut" | "fade" => {
     const t = options.transitions ?? "fade";
     return typeof t === "string" ? t : t[i] ?? "fade";
   };
-  const narration: Narration = options.audio === undefined ? { sentences } : { sentences, audio: options.audio };
+  const said = { sentences, ...(spoken.some((w, i) => w !== sentences[i]) ? { spoken } : {}), ...(read.some((w, i) => w !== spoken[i]) ? { read } : {}) };
+  const narration: Narration = options.audio === undefined ? said : { ...said, audio: options.audio };
   return {
     title: options.title ?? parts.map((s) => s.title).join(", then "),
     description: options.description ?? parts.map((s) => s.description ?? s.title).join(" "),
     narration,
     ...(options.duration === undefined ? {} : { duration: { kind: "seconds" as const, seconds: options.duration } }),
+    // A sequence is drawn on its first part's stage; the parts of one spec share a frame.
+    ...(parts[0]?.stage === undefined ? {} : { stage: parts[0].stage }),
     parts,
     firsts,
     draw(pen: Pen, p: number) {
@@ -99,7 +106,7 @@ export function sequence(parts: readonly Scene[], options: SequenceOptions = {})
         if (!inside && !lingering) return;
         const local = clamp(span > 0 ? (p - a) / span : 1);
         const sub = createPen({
-          map: mapper(part.view ?? defaultView(DEFAULT_STAGE)),
+          map: mapper(part.view ?? defaultView(part.stage ?? DEFAULT_STAGE)),
           theme: pen.theme,
           timeline: partTimeline(whole, first, count),
           column: pen.column,

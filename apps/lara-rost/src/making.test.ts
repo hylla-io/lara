@@ -114,3 +114,37 @@ test("makeNarration makes each sentence in order, joins them, and writes narrati
   expect(await readLedger(join(dir, "ledger.jsonl"))).toEqual([]);
   expect((await readFile(join(dir, "cache", made.narration.audio?.src ?? ""))).length).toBe(2);
 });
+
+test("a caption's mathematics is priced, keyed and made as the words a teacher says, never its dollar signs", async () => {
+  const captions = ["Here is the graph of $y = x^2$.", "Plain words."];
+  const said = ["Here is the graph of y equals x squared.", "Plain words."];
+  const p = plan({ sentences: captions, groups: groups(["OPENROUTER_API_KEY"]), prices: DEFAULT_PRICES, cachedKeys: new Set() });
+  expect(p.sentences).toEqual(captions);
+  expect(p.spoken).toEqual(said);
+  const chars = said.join("").length;
+  expect([p.characters, row(p, KOKORO).characters]).toEqual([chars, chars]);
+  expect(row(p, KOKORO).estimateUsd).toBe(Math.ceil((chars * 4) / 100) / 10_000);
+  // The key is the spoken words' key: a clip made from them is reused, and one keyed by the dollar text is not the same.
+  expect(clipKeyFor(KOKORO, captions[0] as string)).toBe(clipKeyFor(KOKORO, said[0] as string));
+  const cached = plan({ sentences: captions, groups: groups(["OPENROUTER_API_KEY"]), prices: DEFAULT_PRICES, cachedKeys: new Set([clipKeyFor(KOKORO, said[0] as string) as string]) });
+  expect(row(cached, KOKORO).cachedSentences).toBe(1);
+
+  const dir = await mkdtemp(join(tmpdir(), "rost-making-"));
+  const sent: string[] = [];
+  const made = await makeNarration(
+    { id: "n-2", row: row(p, "mac:Samantha"), sentences: captions, speed: 1 },
+    {
+      speak: async (_voice, text) => {
+        sent.push(text);
+        return { clip: { audio: new Uint8Array([1]), mediaType: "audio/mp4", seconds: 1 }, key: "k", fileName: "b".repeat(64) + ".m4a", fromCache: false, format: "m4a" };
+      },
+      join: async (parts) => ({ audio: new Uint8Array(parts.length), mediaType: "audio/mp4", seconds: 2, partSeconds: [1, 1] }),
+      cacheDir: join(dir, "cache"),
+      outDir: join(dir, "narrations", "n-2"),
+      ledgerPath: join(dir, "ledger.jsonl"),
+      clock: fixedClock,
+    },
+  );
+  expect(sent).toEqual(said);
+  expect(made.narration.clips.map((c) => c.text)).toEqual(said);
+});

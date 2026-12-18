@@ -4,12 +4,13 @@
  * #problem=<id>), set by the course's "Ask the tutor" links. The page asks the server first
  * whether the tutor is on (GET /api/tutor): when it is not, it says so in one calm sentence and
  * offers no input, so nothing can be asked that cannot be answered. The conversation is the
- * server's, read back on each visit. Replies are model output: text only; their LaTeX is drawn.
+ * server's, read back on each visit. Replies are model output: text only; their mathematics, inline ($x^2$, $2$)
+ * or on its own line, is drawn through the shared renderer (math-inline.ts), never set as HTML.
  */
 import type { TutorBlockView } from "lara-delat";
-import { textNodes } from "./content-views.ts";
 import { API_COURSE_GRAPH, asCourse, asGraph, asProblem, courseHref, routePath, sentence } from "./course-data.ts";
 import { announce, el, getJson, must, postJson } from "./dom.ts";
+import { inlineMathNodes } from "./math-inline.ts";
 import { mathSvg } from "./math-view.ts";
 import { mountShell } from "./shell.ts";
 import { type About, aboutHash, API_TUTOR, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, followUps, parseAbout, proseOfMath, type TutorPiece, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
@@ -47,11 +48,11 @@ function pointerLine(conceptId: string | null, text: string, where: string | nul
 function blockNode(b: TutorBlockView, hints: number): HTMLElement {
   switch (b.kind) {
     case "text":
-      return el("p", {}, textNodes(b.text));
+      return el("p", {}, inlineMathNodes(b.text));
     case "math": {
       // A sentence sent as mathematics reads as a sentence, its symbols set inline.
       const prose = proseOfMath(b.latex);
-      if (prose !== null) return el("p", {}, textNodes(prose));
+      if (prose !== null) return el("p", {}, inlineMathNodes(prose));
       const svg = mathSvg({ latex: b.latex, em: 19 });
       return el("div", { class: "bmath" }, [svg ?? el("code", { text: b.latex })]);
     }
@@ -61,24 +62,24 @@ function blockNode(b: TutorBlockView, hints: number): HTMLElement {
       return pointerLine(null, [books.get(b.source) ?? b.source, b.chapter, b.section].filter((x) => x).join(", ") + (b.text ? ". " + b.text : ""), null);
     case "hint": {
       // The line above already says it is a hint; a number shows only when there are several.
-      const text = el("p", {}, textNodes(b.text));
+      const text = el("p", {}, inlineMathNodes(b.text));
       return el("div", { class: "hint" }, hints > 1 ? [el("p", { class: "hint-n", text: "Hint " + b.level }), text] : [text]);
     }
     case "answer":
-      return el("div", { class: "answer" }, [el("p", {}, textNodes(b.text))]);
+      return el("div", { class: "answer" }, [el("p", {}, inlineMathNodes(b.text))]);
     case "next": {
-      const p = el("p", {}, ["Next: ", ...textNodes(b.text)]);
+      const p = el("p", {}, ["Next: ", ...inlineMathNodes(b.text)]);
       return b.conceptId ? el("div", {}, [p, pointerLine(b.conceptId, titles.get(b.conceptId) ?? "Open the idea", null)]) : p;
     }
     case "check": {
-      const parts: Node[] = [el("p", {}, textNodes(b.question))];
-      if (b.answer) parts.push(el("details", { class: "more" }, [el("summary", { text: "Show the answer" }), el("div", { class: "body" }, [el("p", {}, textNodes(b.answer))])]));
+      const parts: Node[] = [el("p", {}, inlineMathNodes(b.question))];
+      if (b.answer) parts.push(el("details", { class: "more" }, [el("summary", { text: "Show the answer" }), el("div", { class: "body" }, [el("p", {}, inlineMathNodes(b.answer))])]));
       return el("div", { class: "check" }, parts);
     }
     case "unsure":
-      return el("p", { class: "muted", text: b.text });
+      return el("p", { class: "muted" }, inlineMathNodes(b.text));
     case "remember":
-      return el("p", { class: "small muted", text: "Noted: " + b.text });
+      return el("p", { class: "small muted" }, ["Noted: ", ...inlineMathNodes(b.text)]);
   }
 }
 
@@ -87,7 +88,7 @@ function pieceNode(p: TutorPiece, hints: number): HTMLElement {
 }
 
 function turnNode(t: Turn, last: boolean): HTMLLIElement {
-  if (t.who === "you") return el("li", { class: "msg you" }, [el("div", { class: "who", text: "You" }), el("div", { class: "body", text: t.text })]);
+  if (t.who === "you") return el("li", { class: "msg you" }, [el("div", { class: "who", text: "You" }), el("div", { class: "body" }, inlineMathNodes(t.text))]);
   const hints = t.blocks.filter((b) => b.kind === "hint").length;
   const pieces = tutorPieces(t.blocks, { concept: (id) => titles.get(id), book: (id) => books.get(id) });
   const body = el("div", { class: "body" }, pieces.map((p) => pieceNode(p, hints)));

@@ -3,7 +3,7 @@ import { linear, seg } from "../time.ts";
 import { polar, type Vec2 } from "../vec.ts";
 import { checked, fail, S, type Schema } from "./check.ts";
 import { texReads, texWords } from "./expr.ts";
-import { explainScene, fmt, type ExplainOptions, type ExplainRole, type ExplainScene, type Slot } from "./kit.ts";
+import { explainScene, fmt, layoutOf, type ExplainOptions, type ExplainRole, type ExplainScene, type Slot } from "./kit.ts";
 
 export interface UnitCircleData {
   /** Full turns the angle makes; 1 by default. */
@@ -34,7 +34,8 @@ export function makeUnitCircle(data: UnitCircleData = {}, options: ExplainOption
   const th = d.angle ?? "\\theta";
   const bad = texReads(th);
   if (bad !== null) fail("data.angle", bad);
-  const name = texWords(th);
+  // The angle drawn as mathematics in the caption, and said in words.
+  const name = "$" + th + "$";
   const total = 2 * Math.PI * turns;
   const k = WAVE_LEN / total;
   const slots: Slot[] = [
@@ -48,13 +49,19 @@ export function makeUnitCircle(data: UnitCircleData = {}, options: ExplainOption
   const cosSlot = slots.findIndex((s) => s.name === "cosine");
   const moveFrom = hasSin ? sinSlot : cosSlot;
   const moveTo = slots.length - 2;
+  // The circle and its waves lie side by side, so a compact frame keeps them in a short strip, as wide as the phone.
+  const L = layoutOf(options);
+  const strip = L.height > L.width;
+  const stage = strip ? { width: L.width, height: 340 } : { width: L.width, height: L.height };
+  const factAt: readonly [number, number] = strip ? [stage.width - 12, stage.height - 22] : [880, 470];
   return explainScene({
     maker: "unitCircle",
     title: "Sine and cosine from the unit circle",
     description: "A point turns " + fmt(turns) + " times round a circle of radius one. " + (hasSin ? "Its height is traced to the right as the sine wave. " : "") + (hasCos ? "Its horizontal position is traced as the cosine wave." : ""),
     slots,
     parts: UNIT_CIRCLE_PARTS,
-    view: { origin: [200, 260], scale: 120 },
+    view: strip ? { origin: [92, 150], scale: 57 } : { origin: [200, 260], scale: 120 },
+    stage,
     draw(c) {
       const { pen } = c;
       const lw = pen.theme.lines;
@@ -101,7 +108,7 @@ export function makeUnitCircle(data: UnitCircleData = {}, options: ExplainOption
       }
       pen.dot(P, { color: c.hue("point"), radius: 7, opacity: ang, key: c.key("point") });
       const last = slots.length - 1;
-      c.screenLabel(hasSin && hasCos ? "\\sin^2" + th + " + \\cos^2" + th + " = 1" : "\\text{period} = 2\\pi", [880, 470], "fact", { align: "end", size: 26, color: c.role("ink"), opacity: c.beat(last, 0.2, 0.7) });
+      c.screenLabel(hasSin && hasCos ? "\\sin^2" + th + " + \\cos^2" + th + " = 1" : "\\text{period} = 2\\pi", [factAt[0], factAt[1]], "fact", { align: "end", size: 26, color: c.role("ink"), opacity: c.beat(last, 0.2, 0.7) });
     },
   }, options);
 }

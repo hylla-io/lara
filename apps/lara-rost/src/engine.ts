@@ -12,6 +12,7 @@ import { createOpenRouterSpeaker } from "./openrouter.ts";
 import { createJoiner, type Joiner } from "./join.ts";
 import { afinfoProbe } from "./probe.ts";
 import { createSaySpeaker, listMacVoices, type MacVoice } from "./say.ts";
+import { spokenText } from "./spoken.ts";
 import type { AudioFormat, Speaker } from "./types.ts";
 
 export class UnknownVoiceError extends Error {
@@ -106,8 +107,9 @@ export async function createVoiceEngine(options: EngineOptions): Promise<VoiceEn
       if (!info.available && parsed.provider !== "mac") throw new MissingKeyError(KEY_VARS[parsed.provider]);
       const speaker = parsed.provider === "mac" ? say : speakerFor(parsed.provider, parsed.model);
       const format = speakOptions.format ?? DEFAULT_FORMAT[parsed.provider];
+      // The last guard: whatever a caller passed, a speaker gets spoken words, never dollar signs or LaTeX.
       const request = {
-        text,
+        text: spokenText(text),
         voice: parsed.voice,
         format,
         ...(speakOptions.speed === undefined ? {} : { speed: speakOptions.speed }),

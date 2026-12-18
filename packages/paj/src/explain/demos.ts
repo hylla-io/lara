@@ -1,4 +1,5 @@
 /** Three explainers written as specs, as an agent would write them: plain JSON data, checked and built. */
+import type { FrameKind } from "./kit.ts";
 import { buildSpec, type ExplainSpec } from "./spec.ts";
 
 export const derivativeSpec: ExplainSpec = {
@@ -15,7 +16,7 @@ export const derivativeSpec: ExplainSpec = {
       id: "slope",
       make: "derivative",
       data: { fn: "\\frac{x^2}{2}", domain: [-1, 3], from: -0.5, to: 2.5 },
-      narration: { travel: "Slide the point along: the slope at x is x itself, so the derivative of x squared over two is the line y equals x." },
+      narration: { travel: "Slide the point along: the slope at $x$ is $x$ itself, so the derivative of $\\frac{x^2}{2}$ is the line $y = x$." },
     },
   ],
 };
@@ -36,5 +37,8 @@ export const sineSpec: ExplainSpec = {
 
 export const explainDemoSpecs: readonly ExplainSpec[] = [derivativeSpec, matrixSpec, sineSpec];
 
-/** The three demo specs, built. */
-export const explainDemoScenes = explainDemoSpecs.map((s) => buildSpec(s));
+/** The three demo specs, built for a frame: wide by default, compact for a phone held upright. */
+export const explainDemoScenesFor = (frame: FrameKind = "wide") => explainDemoSpecs.map((s) => buildSpec(s, { frame }));
+
+/** The three demo specs, built for the wide frame. */
+export const explainDemoScenes = explainDemoScenesFor("wide");

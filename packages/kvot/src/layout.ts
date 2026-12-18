@@ -73,6 +73,9 @@ const scriptStyle = (s: MathStyle): MathStyle => (s === "display" || s === "text
 const fracStyle = (s: MathStyle): MathStyle => (s === "display" ? "text" : s === "text" ? "script" : "scriptscript");
 const roomy = (s: MathStyle): boolean => s === "display" || s === "text";
 
+/** The space, in em at the style's scale, between a base and its superscript, and inside a root's sign. */
+const SCRIPT_KERN = 0.05;
+
 function empty(): Box {
   return { width: 0, height: 0, depth: 0, items: [] };
 }
@@ -385,9 +388,11 @@ class Layouter {
       const gap = supShift - supBox.depth - (subBox.height - subShift);
       if (gap < 4 * RULE * s) subShift += 4 * RULE * s - gap;
     }
-    if (supBox) put(out, supBox, base.width, -supShift);
+    // A superscript or a prime starts a hair past its base, so it never touches the base's last stroke.
+    const supX = base.width + SCRIPT_KERN * s;
+    if (supBox) put(out, supBox, supX, -supShift);
     if (subBox) put(out, subBox, base.width, subShift);
-    out.width = base.width + Math.max(supBox?.width ?? 0, subBox?.width ?? 0) + 0.05 * s;
+    out.width = Math.max(supBox ? supX + supBox.width : 0, base.width + (subBox?.width ?? 0)) + 0.05 * s;
     return out;
   }
 
@@ -447,11 +452,13 @@ class Layouter {
       x = Math.max(0, ix.width + 0.1 * s - 0.55 * signW);
     }
     out.items.push({ kind: "radical", symbol: "√", x, y: 0, scale: s, width: signW, height, depth, nodeId: id });
-    put(out, b, x + signW, 0);
-    out.items.push({ kind: "rule", x: x + signW, y: -(height - t / 2), scale: s, width: b.width + 0.05 * s, height: t / 2, depth: t / 2, nodeId: id });
+    // The body starts a little past the sign's rising stroke, and the bar runs a little past the body's end.
+    const inset = SCRIPT_KERN * s;
+    put(out, b, x + signW + inset, 0);
+    out.items.push({ kind: "rule", x: x + signW, y: -(height - t / 2), scale: s, width: inset + b.width + 0.08 * s, height: t / 2, depth: t / 2, nodeId: id });
     out.height = Math.max(out.height, height);
     out.depth = Math.max(out.depth, depth);
-    out.width = x + signW + b.width + 0.05 * s;
+    out.width = x + signW + inset + b.width + 0.08 * s;
     return out;
   }
 

@@ -292,9 +292,25 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
         const crumb = page.locator(".bar .crumbs [aria-current]");
         const full = (await crumb.getAttribute("title")) ?? "";
         assert(full !== "" && (await page.textContent("#stage-h")) === full, "the scene's full name is not on the stage");
-        const cut = await crumb.evaluate((e) => ({ over: e.scrollWidth > e.clientWidth, ellipsis: getComputedStyle(e).textOverflow }));
-        assert(cut.ellipsis === "ellipsis", "the trail's last crumb is cut without an ellipsis");
-        if (cut.over) assert(await page.locator("#stage-h").isVisible(), "the trail cuts the name and the stage does not say it");
+        // The name is shown once, in the trail: a long one takes a second line there, and is never cut.
+        const cut = await crumb.evaluate((e) => ({ over: e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1, ellipsis: getComputedStyle(e).textOverflow }));
+        assert(cut.ellipsis === "ellipsis", "the trail's last crumb has no ellipsis for a name longer than two lines");
+        assert(!cut.over, "the trail cuts the scene's name: " + full);
+        // The heading stays for a screen reader's list of headings, at one pixel and clipped: it is not seen.
+        const heading = await page.locator("#stage-h").evaluate((e) => e.getBoundingClientRect().width);
+        assert(heading <= 1, "the scene's name is shown twice, in the trail and above the stage");
+        // The picture reads: on a phone it spans the width, and every label is at least 12 px tall on screen.
+        const look = await page.locator(".paj-player svg.paj-stage").evaluate((svg) => {
+          const r = svg.getBoundingClientRect();
+          const vb = (svg.getAttribute("viewBox") ?? "0 0 1 1").split(" ").map(Number);
+          const k = r.width / (vb[2] ?? 1);
+          const sizes = [...svg.querySelectorAll("text")].filter((t) => Number(t.getAttribute("opacity") ?? "1") > 0.05).map((t) => Number(t.getAttribute("font-size")) * k);
+          return { width: r.width, view: innerWidth, smallest: sizes.length === 0 ? Infinity : Math.min(...sizes), compact: (vb[3] ?? 0) > (vb[2] ?? 0) };
+        });
+        if (look.view < 600) {
+          assert(look.width >= look.view - 4, "on a phone the stage does not take the full width: " + look.width + " of " + look.view);
+          if (look.compact) assert(look.smallest >= 12, "scene " + (i + 1) + ": a label is " + look.smallest.toFixed(1) + " px tall on a phone");
+        }
         await changed("scene " + (i + 1) + " plays", frame, () => page.getByRole("button", { name: "Play" }).click());
         await page.getByRole("button", { name: "Pause" }).click();
         if (i === 0) {

@@ -3,7 +3,7 @@
  * file and measures where each sentence sits in it. withNarration takes that result and gives the scene its audio,
  * so the scene's length and its sentence windows come from the real durations, not from a word count.
  */
-import { sentencesOf, usableAudio, type NarrationAudio, type Scene, type VoiceMark } from "./scene.ts";
+import { narrationOf, spokenOf, usableAudio, type NarrationAudio, type Scene, type VoiceMark } from "./scene.ts";
 
 /** One sentence's clip, as narrate() reports it. */
 export interface NarratedClipInput {
@@ -35,12 +35,13 @@ const joinBase = (base: string, name: string): string => (base === "" ? name : b
 
 /**
  * The scene with the narration's audio and its time windows rebuilt from the measured durations. The narration
- * must be for this scene's sentences, in order, and must hold the joined scene file: a player plays one file per
+ * must be for this scene's spoken sentences (spokenOf), in order, and must hold the joined scene file: a player plays one file per
  * scene, so no sentence needs a new play() of its own. Anything else throws NarrationMismatchError, so stale or
  * foreign clips are never played against the wrong words.
  */
 export function withNarration(scene: Scene, narration: NarrationResult, options: WithNarrationOptions = {}): Scene {
-  const sentences = sentencesOf(scene.narration);
+  // A voice said the spoken words, so they are what the clips must match; the captions stay as they are.
+  const sentences = spokenOf(scene.narration);
   const where = `paj: narration for "${scene.title}"`;
   if (sentences.length === 0) throw new NarrationMismatchError(`${where}: the scene has no sentences`);
   if (narration.clips.length !== sentences.length) {
@@ -55,7 +56,7 @@ export function withNarration(scene: Scene, narration: NarrationResult, options:
   if (joined === undefined) throw new NarrationMismatchError(`${where} has no joined scene file; narrate with a joiner`);
   if (!FILE_NAME.test(joined.src)) throw new NarrationMismatchError(`${where}: the scene file must be a plain file name`);
   const audio: NarrationAudio = { src: joinBase(options.base ?? "", joined.src), marks: joined.marks, duration: joined.duration };
-  const narrated: Scene = { ...withoutDuration(scene), narration: { sentences, audio } };
+  const narrated: Scene = { ...withoutDuration(scene), narration: { ...narrationOf(scene.narration), audio } };
   if (usableAudio(narrated.narration) === null) {
     throw new NarrationMismatchError(`${where}: its marks do not give one window per sentence, in order`);
   }

@@ -235,7 +235,7 @@ test("a frame after a pause does not count the paused time", () => {
   expect(m.player.view().clock).toBeCloseTo(0.1, 9);
 });
 
-const mountWith = (options: { narrator?: Narrator; dark?: FakeMediaQuery; theme?: typeof stageTheme; muted?: boolean; scenes?: Scene[] }) => {
+const mountWith = (options: { narrator?: Narrator; dark?: FakeMediaQuery; theme?: typeof stageTheme; muted?: boolean; scenes?: Scene[]; caption?: (s: string) => readonly Node[]; noteUnmade?: boolean }) => {
   const doc = new FakeDocument();
   const host = doc.createElement("div");
   const s = manual();
@@ -248,6 +248,8 @@ const mountWith = (options: { narrator?: Narrator; dark?: FakeMediaQuery; theme?
     ...(options.narrator === undefined ? {} : { narrator: options.narrator }),
     ...(options.theme === undefined ? {} : { theme: options.theme }),
     ...(options.muted === undefined ? {} : { muted: options.muted }),
+    ...(options.caption === undefined ? {} : { caption: options.caption }),
+    ...(options.noteUnmade === undefined ? {} : { noteUnmade: options.noteUnmade }),
   });
   const root = host.children[0] as FakeElement;
   const byClass = (c: string) => root.find((e) => e.getAttribute("class") === c) as FakeElement;
@@ -277,11 +279,11 @@ test("a single theme is kept whatever the colour scheme", () => {
   expect(dark.listenerCount()).toBe(0);
 });
 
-test("with no voice on the page, the status says sound is off and captions are announced", () => {
+test("with no voice on the page, the status says only that no narration was made, and captions are announced", () => {
   // The default narrator here is silent: this test process has no Audio and no speechSynthesis.
   const { byClass } = mountWith({});
-  expect(byClass("paj-status").textContent).toContain("Sound is off");
-  expect(byClass("paj-status").textContent).toContain(NO_NARRATION_NOTE);
+  expect(byClass("paj-status").textContent).toBe(NO_NARRATION_NOTE);
+  expect(byClass("paj-status").hidden).toBe(false);
   expect(byClass("paj-status").getAttribute("data-sound")).toBe("off");
   expect(byClass("paj-sr").getAttribute("aria-live")).toBe("polite");
 });
@@ -309,12 +311,15 @@ test("the Play button's own click starts the sound, at once; the Sound button tu
   expect(startedInClick).toBe(true);
   expect(byClass("paj-status").getAttribute("data-sound")).toBe("on");
   expect(byClass("paj-sr").getAttribute("aria-live")).toBe("off");
+  // While all is well the status says nothing: no line that changes nothing.
+  expect([byClass("paj-status").textContent, byClass("paj-status").hidden]).toEqual(["", true]);
   const sound = byClass("paj-sound");
-  expect([sound.textContent, sound.getAttribute("aria-pressed")]).toEqual(["Sound on", "true"]);
+  // An icon button: its name is "Sound", its pressed state says on or off, and its icon changes with it.
+  expect([sound.getAttribute("aria-label"), sound.getAttribute("aria-pressed"), sound.getAttribute("data-state"), sound.textContent]).toEqual(["Sound", "true", "on", ""]);
   sound.dispatch("click");
   expect(m.player.view().muted).toBe(true);
-  expect([sound.textContent, sound.getAttribute("aria-pressed")]).toEqual(["Sound off", "false"]);
-  expect(byClass("paj-status").textContent).toBe("Sound is off.");
+  expect([sound.getAttribute("aria-label"), sound.getAttribute("aria-pressed"), sound.getAttribute("data-state")]).toEqual(["Sound", "false", "off"]);
+  expect([byClass("paj-status").textContent, byClass("paj-status").hidden]).toEqual(["", true]);
   expect(byClass("paj-sr").getAttribute("aria-live")).toBe("polite");
   sound.dispatch("click");
   expect(asked.length).toBe(2);
@@ -336,9 +341,9 @@ test("by default a scene without prepared audio plays as captions with a plain n
   ];
   const { byClass, m } = mountWith({ narrator, scenes: two });
   const status = byClass("paj-status");
-  expect([status.textContent, status.getAttribute("data-narration")]).toEqual(["Sound is on: press Play to hear it.", "made"]);
+  expect([status.textContent, status.hidden, status.getAttribute("data-narration")]).toEqual(["", true, "made"]);
   m.player.goTo(1);
-  expect(status.textContent).toBe(NO_NARRATION_NOTE + " Sound is off; captions follow the picture.");
+  expect([status.textContent, status.hidden]).toEqual([NO_NARRATION_NOTE, false]);
   expect([status.getAttribute("data-sound"), status.getAttribute("data-narration")]).toEqual(["off", "none"]);
   // The captions are announced, since no voice reads them.
   expect(byClass("paj-sr").getAttribute("aria-live")).toBe("polite");
@@ -349,6 +354,37 @@ test("with the browser's speech opted in, a scene without audio has no note", ()
   const makeUtterance = (text: string) => ({ text }) as unknown as SpeechSynthesisUtterance;
   const narrator = createAutoNarrator({ browserSpeech: true, synth, makeUtterance });
   const { byClass } = mountWith({ narrator });
-  expect(byClass("paj-status").textContent).toBe("Sound is on: press Play to hear it.");
+  expect(byClass("paj-status").textContent).toBe("");
   expect(byClass("paj-status").getAttribute("data-narration")).toBe("made");
+});
+
+test("a page that says itself that no narration was made keeps the player's status empty", () => {
+  const { byClass } = mountWith({ noteUnmade: false });
+  expect([byClass("paj-status").textContent, byClass("paj-status").hidden]).toEqual(["", true]);
+  expect(byClass("paj-status").getAttribute("data-narration")).toBe("none");
+});
+
+test("a caption draws its sentence through the page; the voice says the spoken words, a screen reader the exact ones", () => {
+  const said: string[] = [];
+  const narrator: Narrator = { gates: true, speak: (req) => { said.push(req.text); return { cancel() {} }; } };
+  const scenes: Scene[] = [{
+    title: "Graph",
+    narration: { sentences: ["The graph of $y = x^2$."], spoken: ["The graph of y equals x squared."], read: ["The graph of y equals x squared, exactly."] },
+    draw() {},
+  }];
+  const drawn: string[] = [];
+  const { byClass, byLabel, root } = mountWith({ narrator, scenes, caption: (s) => { drawn.push(s); return [new FakeDocument().createTextNode("[" + s + "]") as unknown as Node]; } });
+  expect(drawn).toEqual(["The graph of $y = x^2$."]);
+  expect(byClass("paj-captions").textContent).toContain("[The graph of $y = x^2$.]");
+  byLabel("Play").dispatch("click");
+  expect(said).toEqual(["The graph of y equals x squared."]);
+  const title = root.find((e) => e.tagName === "TITLE");
+  expect(title?.textContent).toBe("Graph: The graph of y equals x squared, exactly.");
+});
+
+test("without a caption drawer, a caption with mathematics shows its spoken words, never dollar signs", () => {
+  const scenes: Scene[] = [{ title: "G", narration: { sentences: ["See $x^2$."], spoken: ["See x squared."] }, draw() {} }];
+  const { byClass } = mountWith({ scenes });
+  expect(byClass("paj-captions").textContent).toContain("See x squared.");
+  expect(byClass("paj-captions").textContent).not.toContain("$");
 });

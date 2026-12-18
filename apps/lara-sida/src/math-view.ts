@@ -20,13 +20,22 @@ function canvasGlyphs(): GlyphSource | null {
   return glyphs;
 }
 
-/** The formula as an SVG picture named by its spoken form; null when the page cannot measure text. */
-export function mathSvg(options: { readonly latex: string; readonly em: number }): SVGSVGElement | null {
+/** The picture's margin on each side, in pixels: room for a slanted letter's overhang; less inside a sentence. */
+const PAD = 4;
+const INLINE_PAD = 2;
+
+/**
+ * The formula as an SVG picture named by its spoken form; null when the page cannot measure text. Inline, it is set
+ * in text style (a fraction small, limits beside) and sits on the baseline of the words around it.
+ */
+export function mathSvg(options: { readonly latex: string; readonly em: number; readonly inline?: boolean }): SVGSVGElement | null {
   const source = canvasGlyphs();
   if (!source) return null;
   const { tree } = parseTolerant(options.latex);
-  const layout = layoutMath(tree, { glyphs: source, display: true });
-  const pic = mathSvgItems({ layout, fonts: fontsById(tree), em: options.em, marked: markedIds(tree) });
+  const inline = options.inline === true;
+  const layout = layoutMath(tree, { glyphs: source, display: !inline });
+  const pad = inline ? INLINE_PAD : PAD;
+  const pic = mathSvgItems({ layout, fonts: fontsById(tree), em: options.em, pad, marked: markedIds(tree) });
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 " + pic.width + " " + pic.height);
   svg.setAttribute("width", String(pic.width));
@@ -34,6 +43,8 @@ export function mathSvg(options: { readonly latex: string; readonly em: number }
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", "Formula: " + latexSpeech(options.latex));
   svg.classList.add("math");
+  // The picture's bottom lies its margin and the formula's depth below the baseline.
+  if (inline) svg.style.verticalAlign = (-(pad + layout.depth * options.em)).toFixed(2) + "px";
   for (const it of pic.items) {
     if (it.kind === "text") {
       const t = document.createElementNS(SVG_NS, "text");

@@ -2,7 +2,7 @@
 import { polar, type Vec2 } from "../vec.ts";
 import { checked, fail, S, type Schema } from "./check.ts";
 import { texReads, texWords } from "./expr.ts";
-import { explainScene, fmt, STAGE_H, STAGE_W, type ExplainOptions, type ExplainRole, type ExplainScene, type Slot } from "./kit.ts";
+import { explainScene, fmt, layoutOf, type ExplainOptions, type ExplainRole, type ExplainScene, type Slot } from "./kit.ts";
 
 export interface CayleyData {
   /** A named group, or "custom" with elements and table. */
@@ -95,9 +95,10 @@ export function makeCayleyTable(data: CayleyData, options: ExplainOptions = {}):
   const d = checked<CayleyData>(CAYLEY_SCHEMA, data);
   const g = groupOf(d);
   const n = g.elements.length;
-  const cell = Math.min(52, 420 / (n + 1));
-  const x0 = STAGE_W / 2 - ((n + 1) * cell) / 2;
-  const y0 = STAGE_H / 2 - ((n + 1) * cell) / 2 + 10;
+  const L = layoutOf(options);
+  const cell = Math.min(52, (Math.min(L.width, L.height) - 60) / (n + 1));
+  const x0 = L.width / 2 - ((n + 1) * cell) / 2;
+  const y0 = L.height / 2 - ((n + 1) * cell) / 2 + 10;
   const centre = (i: number, j: number): Vec2 => [x0 + (j + 1.5) * cell, y0 + (i + 1.5) * cell];
   // The table is laid out in stage pixels; the view's map turns y up, so pen points are given with y negated.
   const px = (v: Vec2): Vec2 => [v[0], -v[1]];
@@ -107,7 +108,7 @@ export function makeCayleyTable(data: CayleyData, options: ExplainOptions = {}):
     return ([[cx - h, cy - h], [cx + h, cy - h], [cx + h, cy + h], [cx - h, cy + h]] as const).map(px);
   };
   const name = GROUP_NAME[d.group](d.group === "dihedral" ? d.n ?? 3 : n);
-  const idName = texWords(g.elements[g.identity] ?? "e");
+  const idName = "$" + (g.elements[g.identity] ?? "e") + "$";
   const slots: Slot[] = [
     { name: "elements", say: "Here are the " + n + " elements of " + name + ", along the top and down the side." },
     { name: "table", say: "Each cell is the row's element combined with the column's. Every element appears once in each row and each column." },
@@ -200,13 +201,18 @@ export function makeSymmetries(data: SymmetriesData, options: ExplainOptions = {
   d.actions.forEach((a, i) => slots.push({ name: "action" + (i + 1), say: a === "r" ? "Turn it by one step, a " + fmt(360 / n) + " degree rotation." : "Flip it across the upright axis." }));
   slots.push({ name: "group", say: "Every move lands it back on its own outline. There are " + 2 * n + " such symmetries, and together they form the dihedral group." });
   const C: Vec2 = [0, 0];
+  // A compact frame puts the shape above and the running result under it; a wide one, side by side.
+  const L = layoutOf(options);
+  const tall = L.height > L.width;
+  const wordAt: Vec2 = tall ? [40, L.height - 130] : [620, 200];
+  const orderAt: Vec2 = tall ? [40, L.height - 60] : [620, 300];
   return explainScene({
     maker: "symmetries",
     title: "Symmetries of a polygon",
     description: "A " + shape + " with numbered corners is moved by " + d.actions.map((a) => (a === "r" ? "a rotation" : "a reflection")).join(", then ") + ". The result is the symmetry " + texWords(word(poses[poses.length - 1] ?? { k: 0, flip: false })) + ", one of " + 2 * n + ".",
     slots,
     parts: SYMMETRIES_PARTS,
-    view: { origin: [330, 270], scale: 160 },
+    view: tall ? { origin: [L.width / 2, 230], scale: 150 } : { origin: [330, 270], scale: 160 },
     draw(c) {
       const { pen } = c;
       const lw = pen.theme.lines;
@@ -246,9 +252,9 @@ export function makeSymmetries(data: SymmetriesData, options: ExplainOptions = {
       const shown = q > 0 ? done : poses[0] ?? { k: 0, flip: false };
       const list = d.actions.slice(0, q >= 1 ? at + 1 : q > 0 ? at : 0);
       const seq = list.length === 0 ? "e" : [...list].reverse().join("\\,");
-      c.screenLabel("g = " + seq + (list.length > 1 ? " = " + word(shown) : ""), [620, 200], "word", { align: "start", size: 28, color: c.hue("word"), opacity: c.beat(1, 0, 0.4) });
+      c.screenLabel("g = " + seq + (list.length > 1 ? " = " + word(shown) : ""), wordAt, "word", { align: "start", size: 28, color: c.hue("word"), opacity: c.beat(1, 0, 0.4) });
       const last = slots.length - 1;
-      c.screenLabel("|D_{" + n + "}| = " + 2 * n, [620, 300], "order", { align: "start", size: 28, color: c.hue("word"), opacity: c.beat(last, 0.2, 0.7) });
+      c.screenLabel("|D_{" + n + "}| = " + 2 * n, orderAt, "order", { align: "start", size: 28, color: c.hue("word"), opacity: c.beat(last, 0.2, 0.7) });
     },
   }, options);
 }

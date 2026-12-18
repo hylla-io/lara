@@ -42,6 +42,7 @@ export class FakeElement extends FakeTarget {
   readonly attrs = new Map<string, string>();
   children: FakeElement[] = [];
   parentNode: FakeElement | null = null;
+  hidden = false;
   private text = "";
   /** Counts attribute writes, so tests can see in-place updates. */
   writes = 0;
@@ -177,6 +178,12 @@ export class FakeDocument {
   }
   createElementNS(ns: string, tag: string): FakeElement {
     return new FakeElement(this, tag, ns);
+  }
+  /** A text node, as an element named #text that holds only its text. */
+  createTextNode(text: string): FakeElement {
+    const t = new FakeElement(this, "#text", null);
+    t.textContent = text;
+    return t;
   }
 }
 

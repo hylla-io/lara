@@ -13,6 +13,8 @@ export interface TextMeasure {
   readonly width: number;
   readonly actualBoundingBoxAscent: number;
   readonly actualBoundingBoxDescent: number;
+  /** How far the ink reaches right of the origin; past the advance width for a slanted letter. */
+  readonly actualBoundingBoxRight?: number;
 }
 
 /** Measures text set at `px` pixels in a font. */
@@ -28,6 +30,13 @@ export function fontCss(font: GlyphFont, px: number, family = MATH_FONT_FAMILY):
 
 const SPACE = 0.25;
 const MEASURE_PX = 100;
+/**
+ * The slant a browser gives a face with no italic of its own, as a math font: it skews the upright letter by about
+ * 14 degrees when drawing, but measures it upright. A letter's top then reaches this share of its height further right.
+ */
+export const SYNTHETIC_SLANT = 0.25;
+
+const SLANTED: ReadonlySet<GlyphFont> = new Set(["italic", "bold-italic"]);
 
 /** A kvot glyph source from a measurer, in em, cached per symbol and font. */
 export function createMeasuredGlyphs(measure: Measurer): GlyphSource {
@@ -40,9 +49,19 @@ export function createMeasuredGlyphs(measure: Measurer): GlyphSource {
       let m: GlyphMetrics;
       if (symbol.trim() === "") m = { width: SPACE * Array.from(symbol).length, height: 0, depth: 0 };
       else {
-        const t = measure(styledText(symbol, style.font), style.font, MEASURE_PX);
+        const text = styledText(symbol, style.font);
+        const t = measure(text, style.font, MEASURE_PX);
         const n = (v: number): number => (Number.isFinite(v) ? Math.max(0, v / MEASURE_PX) : 0);
         m = { width: n(t.width), height: n(t.actualBoundingBoxAscent), depth: n(t.actualBoundingBoxDescent) };
+        // A slanted letter's ink reaches past its advance: that overhang is its italic correction, so a superscript
+        // or a prime after it starts clear of it. A face drawn slanted by the browser measures as the upright one.
+        if (SLANTED.has(style.font) && t.actualBoundingBoxRight !== undefined) {
+          const up = measure(text, style.font === "italic" ? "upright" : "bold", MEASURE_PX);
+          const synthetic = up.width === t.width && up.actualBoundingBoxRight === t.actualBoundingBoxRight;
+          const reach = t.actualBoundingBoxRight + (synthetic ? t.actualBoundingBoxAscent * SYNTHETIC_SLANT : 0);
+          const italic = n(reach - t.width);
+          if (italic > 0) m = { ...m, italic };
+        }
       }
       cache.set(key, m);
       return m;

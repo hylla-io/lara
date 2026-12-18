@@ -2,7 +2,7 @@
 import type { Vec2 } from "../vec.ts";
 import { checked, fail, ordered, S, type Schema } from "./check.ts";
 import { texReads, texWords } from "./expr.ts";
-import { arrow, explainScene, fitView, fmt, niceStep, ring, ticksOf, type ExplainOptions, type ExplainRole, type ExplainScene, type Slot } from "./kit.ts";
+import { arrow, explainScene, fitView, fmt, layoutOf, niceStep, ring, ticksOf, type ExplainOptions, type ExplainRole, type ExplainScene, type Slot } from "./kit.ts";
 
 export interface IntervalData {
   /** null for minus infinity. */
@@ -57,8 +57,9 @@ export function makeNumberLine(data: NumberLineData, options: ExplainOptions = {
     if (bad !== null) fail("data.points[" + i + "].label", bad);
   });
   const [lo, hi] = d.range;
-  const view = fitView([lo, hi], [-1.2, 2.6], { left: 60, top: 40, width: 780, height: 440 });
-  const step = niceStep(hi - lo, 10);
+  const L = layoutOf(options);
+  const view = fitView([lo, hi], [-1.2, 2.6], { left: 60, top: 40, width: L.width - 120, height: L.height - 80 });
+  const step = niceStep(hi - lo, L.xTicks + 2);
   const slots: Slot[] = [{ name: "line", say: "Here is the number line from " + fmt(lo) + " to " + fmt(hi) + "." }];
   ivs.forEach((iv, i) => slots.push({ name: "interval" + (i + 1), say: "This interval, " + texWords(iv.label ?? intervalTex(iv)) + ", runs from " + endWords(iv.from, iv.left, "minus infinity") + ", to " + endWords(iv.to, iv.right, "infinity") + "." }));
   if (pts.length > 0) slots.push({ name: "points", say: pts.length === 1 ? "And one point is marked." : "And " + pts.length + " points are marked." });

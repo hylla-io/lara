@@ -27,7 +27,7 @@
  * rate was, and so the same picture.
  */
 import { silentNarrator, type Narrator, type SpeechHandle, type TrackHandle, type VoiceFailure } from "./narrator.ts";
-import { sceneDuration, sceneTimeline, sentencesOf, usableAudio, type Scene, type Timeline } from "./scene.ts";
+import { sceneDuration, sceneTimeline, sentencesOf, spokenOf, usableAudio, type Scene, type Timeline } from "./scene.ts";
 import { clamp } from "./time.ts";
 
 export interface PlayerOptions {
@@ -204,7 +204,7 @@ export function createPlayer(options: PlayerOptions): Player {
   };
 
   const speakSentence = (i: number, token: number): void => {
-    const sentences = sentencesOf(scene().narration);
+    const sentences = spokenOf(scene().narration);
     const text = sentences[i];
     if (text === undefined) {
       speech.active = false;

@@ -15,6 +15,7 @@ import type { Joiner } from "./join.ts";
 import { systemLockEdges, withLock } from "./lock.ts";
 import { marksFromParts, type Narration, type NarratedClip } from "./narrate.ts";
 import { estimateUsd, priceFor, type PriceBasis, type PriceTable } from "./prices.ts";
+import { spokenText } from "./spoken.ts";
 import type { AudioFormat } from "./types.ts";
 
 export const MAX_SENTENCES = 60;
@@ -53,7 +54,10 @@ export interface PlanRow {
 }
 
 export interface NarrationPlan {
+  /** The captions, as given. */
   readonly sentences: readonly string[];
+  /** What a voice is sent for each caption (spokenText): the characters, the price and the cache keys are for these. */
+  readonly spoken: readonly string[];
   readonly characters: number;
   readonly speed: number;
   readonly rows: readonly PlanRow[];
@@ -79,26 +83,27 @@ export function cleanSentences(value: unknown): string[] {
   return out;
 }
 
-/** The cache key a sentence's clip has for a voice, the same one the engine and its cache use. */
-export function clipKeyFor(voice: string, text: string, speed = 1): string | null {
+/** The cache key a caption's clip has for a voice: the key of its spoken words, the same one the engine and its cache use. */
+export function clipKeyFor(voice: string, caption: string, speed = 1): string | null {
   const parsed = parseVoiceId(voice);
   if (parsed === null) return null;
   const speakerId = parsed.provider === "mac" ? "mac" : `${parsed.provider}:${parsed.model}`;
   const format: AudioFormat = DEFAULT_FORMAT[parsed.provider];
-  return cacheKey(speakerId, { text, voice: parsed.voice, format, ...(speed === 1 ? {} : { speed }) });
+  return cacheKey(speakerId, { text: spokenText(caption), voice: parsed.voice, format, ...(speed === 1 ? {} : { speed }) });
 }
 
 /** Every voice in the catalogue, priced for these sentences. */
 export function plan(input: PlanInput): NarrationPlan {
   const sentences = cleanSentences(input.sentences);
   const speed = input.speed ?? 1;
-  const characters = sentences.reduce((n, s) => n + s.length, 0);
+  const spoken = sentences.map(spokenText);
+  const characters = spoken.reduce((n, s) => n + s.length, 0);
   const rows: PlanRow[] = [];
   for (const g of input.groups) {
     for (const v of g.voices) {
       let cachedSentences = 0;
       let cachedCharacters = 0;
-      for (const s of sentences) {
+      for (const s of spoken) {
         const key = clipKeyFor(v.id, s, speed);
         if (key !== null && input.cachedKeys.has(key)) {
           cachedSentences += 1;
@@ -130,7 +135,7 @@ export function plan(input: PlanInput): NarrationPlan {
       });
     }
   }
-  return { sentences, characters, speed, rows };
+  return { sentences, spoken, characters, speed, rows };
 }
 
 export interface Confirm {
@@ -285,13 +290,16 @@ export async function writeReceipt(ledgerPath: string, receipt: Receipt, clock: 
   });
 }
 
-/** Makes one clip per sentence, in order, joins them into one scene file, and writes narration, receipt and ledger line. */
+/**
+ * Makes one clip per sentence, in order, from its spoken words (spokenText), joins them into one scene file, and writes
+ * narration, receipt and ledger line. Each clip's text is the words the voice said.
+ */
 export async function makeNarration(input: { readonly id: string; readonly row: PlanRow; readonly sentences: readonly string[]; readonly speed: number }, deps: MakeDeps): Promise<Made> {
   const outcomes: ClipOutcome[] = [];
   const clips: NarratedClip[] = [];
   const audio: Uint8Array[] = [];
   let format: AudioFormat | undefined;
-  for (const [i, text] of input.sentences.entries()) {
+  for (const [i, text] of input.sentences.map(spokenText).entries()) {
     const made = await deps.speak(input.row.voice, text, input.speed === 1 ? {} : { speed: input.speed });
     format = made.format;
     audio.push(made.clip.audio);

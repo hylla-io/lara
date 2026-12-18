@@ -9,7 +9,7 @@ import { math, type MathObject } from "../math/object.ts";
 import type { Shape } from "../shapes.ts";
 import { checked, fail, S, type Schema } from "./check.ts";
 import { texReads, texWords } from "./expr.ts";
-import { explainScene, laidOut, placeFormula, STAGE_H, STAGE_W, type ExplainOptions, type ExplainRole, type ExplainScene } from "./kit.ts";
+import { explainScene, laidOut, layoutOf, placeFormula, type ExplainOptions, type ExplainRole, type ExplainScene } from "./kit.ts";
 
 export interface ProofStep {
   /** The line, in LaTeX. */
@@ -42,12 +42,13 @@ export function makeProof(data: ProofData, options: ExplainOptions = {}): Explai
   const n = d.steps.length;
   const left = 60;
   const top = 70;
-  const row = Math.min(60, (STAGE_H - top - 40) / Math.max(1, n - 1));
+  const L = layoutOf(options);
+  const row = Math.min(60, (L.height - top - 40) / Math.max(1, n - 1));
   // Size lines so the widest line and the widest reason fit side by side.
   const reasonSize = 18;
   const reasonW = Math.max(0, ...d.steps.map((s) => (s.reason === undefined ? 0 : laidOut(asText(s.reason), reasonSize, "start").width)));
   const raw = Math.max(1, ...d.steps.map((s) => laidOut(s.tex, 30, "start").width));
-  const room = STAGE_W - left - 40 - (reasonW > 0 ? reasonW + 50 : 0);
+  const room = L.width - left - 40 - (reasonW > 0 ? reasonW + 50 : 0);
   const size = Math.max(16, Math.min(32, row * 0.6, (30 * room) / raw));
   const lineW = (raw * size) / 30;
   const reasonX = left + lineW + 50;
@@ -72,7 +73,7 @@ export function makeProof(data: ProofData, options: ExplainOptions = {}): Explai
     return g === null || g === undefined ? new Set<number>() : new Set(matchItems(g, r).come);
   });
   const sentence = (s: ProofStep, i: number): string =>
-    s.say ?? (i === 0 ? "We start from " + texWords(s.tex) + (s.reason === undefined ? "." : ", " + s.reason + ".") : (s.reason === undefined ? "So " : "By " + s.reason + ", ") + texWords(s.tex) + ".");
+    s.say ?? (i === 0 ? "We start from $" + s.tex + "$" + (s.reason === undefined ? "." : ", " + s.reason + ".") : (s.reason === undefined ? "So " : "By " + s.reason + ", ") + "$" + s.tex + "$.");
   return explainScene({
     maker: "proof",
     title: "A proof, step by step",

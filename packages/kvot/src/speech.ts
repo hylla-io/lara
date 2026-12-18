@@ -12,14 +12,36 @@ import type {
 /** Only English is spoken for now; a new locale is a new word table. */
 export type SpeechLocale = "en";
 
+/**
+ * "exact" (the default) is for screen readers: every grouping said, with end markers, so nothing is ambiguous.
+ * "teacher" is how a teacher says it aloud, for narration only: "y equals x squared over two", "the derivative of x
+ * squared is two x", "the integral from zero to one of x squared, d x". It falls back to the exact words wherever
+ * the short form could be heard two ways, such as a sum under a fraction bar.
+ */
+export type SpeechStyle = "exact" | "teacher";
+
 export interface SpeechOptions {
   readonly locale: SpeechLocale;
+  readonly style?: SpeechStyle;
 }
 
 /** Plain words for a tree, such as "the integral from zero to one of x squared d x". */
 export function toSpeech(tree: MathNode, options: SpeechOptions = { locale: "en" }): string {
   void options.locale;
-  return tidy(speak(tree, {}));
+  return tidy(speak(tree, options.style === "teacher" ? { teacher: true } : {}));
+}
+
+/**
+ * A sentence with mathematics between dollar signs, as words: the prose kept, each formula said in the chosen style.
+ * "Here is the graph of $y = \frac{x^2}{2}$." in the teacher style is "Here is the graph of y equals x squared over two."
+ */
+export function textToSpeech(text: string, options: SpeechOptions = { locale: "en" }): string {
+  const parts = text.split("$");
+  // An odd count of dollar signs leaves the last one as text.
+  const said = parts.map((p, i) =>
+    i % 2 === 1 && i < parts.length - (parts.length % 2 === 0 ? 1 : 0) ? toSpeech(parseTolerant(p).tree, options) : p,
+  );
+  return said.join("").replace(/\s+/g, " ").replace(/ ([,.;:!?])/g, "$1").trim();
 }
 
 /** Where a node sits: inside a set's braces a colon reads "such that", under a limit an arrow "approaches". */
@@ -30,6 +52,8 @@ interface Ctx {
   readonly bound?: boolean;
   /** The row goes on from a line above, so a leading + is "plus", not "positive". Only the row's own items see it. */
   readonly continues?: boolean;
+  /** Said as a teacher says it aloud (SpeechStyle "teacher"). */
+  readonly teacher?: boolean;
 }
 
 /** Spaces collapsed, no space before a comma, semicolon or colon, and no doubled commas. */
@@ -77,7 +101,7 @@ function speak(node: MathNode, c: Ctx): string {
     case "symbol": return symbolWords(node.name);
     case "op": return opWord(node.op, node.role, c, false);
     case "scripts": return scripts(node, c);
-    case "frac": return derivative(node.num, node.den, c) ?? (isSimple(node.num) && isSimple(node.den)
+    case "frac": return (c.teacher ? teacherFrac(node.num, node.den, c) : undefined) ?? derivative(node.num, node.den, c) ?? (isSimple(node.num) && isSimple(node.den)
       ? join("the fraction", speak(node.num, c), "over", speak(node.den, c))
       : join("the fraction with numerator", speak(node.num, c), "and denominator", speak(node.den, c) + ", end fraction"));
     case "binom": return isSimple(node.top) && isSimple(node.bottom)
@@ -87,7 +111,7 @@ function speak(node: MathNode, c: Ctx): string {
     case "bigop": return bigop(node, c);
     case "func": return node.custom ? customFunc(node.name) : FUNC_WORDS[node.name] ?? node.name;
     case "fenced": return fenced(node, c);
-    case "text": return textWords(node.text);
+    case "text": return textWords(node.text, c);
     case "matrix": return matrix(node, c, undefined);
     case "align": return lines(node.rows, c);
     case "space": return "";
@@ -98,7 +122,7 @@ function speak(node: MathNode, c: Ctx): string {
       const name = node.color.startsWith("#") ? "colour" : node.color.split("!")[0] ?? "colour";
       return join("in " + name + ":", speak(node.body, c) + ", end " + name);
     }
-    case "tag": return node.starred ? "labelled " + textWords(node.text) : "equation " + textWords(node.text);
+    case "tag": return node.starred ? "labelled " + textWords(node.text, c) : "equation " + textWords(node.text, c);
     case "error": return "error, " + errorWords(node.message);
   }
 }
@@ -109,9 +133,9 @@ function errorWords(message: string): string {
 }
 
 /** Text as words; math written inside it between dollar signs is spoken as math. */
-function textWords(text: string): string {
+function textWords(text: string, c: Ctx = {}): string {
   const parts = text.split("$");
-  return parts.map((p, i) => (i % 2 === 1 ? speak(parseTolerant(p).tree, {}) : p.replace(/\\([%$&#_{}])/g, "$1").replace(/\\[A-Za-z]+/g, " ").replace(/[{}]/g, ""))).join(" ").trim();
+  return parts.map((p, i) => (i % 2 === 1 ? speak(parseTolerant(p).tree, c.teacher ? { teacher: true } : {}) : p.replace(/\\([%$&#_{}])/g, "$1").replace(/\\[A-Za-z]+/g, " ").replace(/[{}]/g, ""))).join(" ").trim();
 }
 
 function customFunc(name: string): string {
@@ -123,7 +147,7 @@ function opWord(op: string, role: string | undefined, c: Ctx, prefix: boolean): 
   if (op === "\\mid") return BAR_WORDS[role ?? "divides"] ?? "divides";
   if (op === ":" && c.inSet) return "such that";
   if (op === "\\in" && (c.inSet || c.bound)) return "in";
-  if (op === "\\to" && c.underLimit) return "approaches";
+  if (op === "\\to" && c.underLimit) return c.teacher ? "goes to" : "approaches";
   if (prefix) return PREFIX_WORDS[op] ?? OP_WORDS[op] ?? op;
   const word = OP_WORDS[op];
   if (word !== undefined) return word;
@@ -163,13 +187,20 @@ function items(list: readonly MathNode[], outer: Ctx): string {
     }
     if (item.kind === "op") {
       const prefix = item.cls === "bin" && (i === 0 ? !continues : !isOperand(before));
-      out.push(opWord(item.op, item.role, c, prefix));
+      // A teacher says "the derivative of x squared is two x", but "y equals x squared".
+      const is = c.teacher === true && item.op === "=" && !prefix && out.join(" ").startsWith("the ");
+      out.push(is ? "is" : opWord(item.op, item.role, c, prefix));
     } else if (isBigop(item)) {
       let end = i + 1;
       while (end < list.length && !isRelation(list[end])) end++;
-      const body = items(list.slice(i + 1, end), c);
+      const body = c.teacher ? integrandWords(item, list.slice(i + 1, end), c) : items(list.slice(i + 1, end), c);
       out.push(join(speak(item, c), body === "" ? "" : "of", body));
       i = end - 1;
+    } else if (c.teacher && (isFunc(item) || isFunctionName(item)) && list[i + 1]?.kind === "fenced" && (list[i + 1] as FencedNode).left === "(" && (list[i + 1] as FencedNode).right === ")") {
+      // f(x) is "f of x"; a longer argument ends on a pause: "f of x plus h, minus f of x".
+      const body = (list[i + 1] as FencedNode).body;
+      out.push(join(speak(item, c), "of", speak(body, c) + (isShort(body) ? "" : ",")));
+      i++;
     } else if (isFunc(item) && isOperand(list[i + 1])) {
       const next = list[i + 1];
       const arg = next?.kind === "fenced" && next.left === "(" && isSimple(next.body) ? speak(next.body, c) : speak(next as MathNode, c);
@@ -182,6 +213,108 @@ function items(list: readonly MathNode[], outer: Ctx): string {
     }
   }
   return out.filter((p) => p !== "").join(" ");
+}
+
+/** Letters a teacher reads as functions before a bracket: f(x) is "f of x", but a(b + c) stays a product. */
+const FUNCTION_LETTERS = new Set(["f", "g", "h", "F", "G", "H"]);
+
+/** f, g or h, or one of them with primes, as in f'(x). */
+function isFunctionName(n: MathNode): boolean {
+  if (n.kind === "ident") return FUNCTION_LETTERS.has(n.name);
+  return n.kind === "scripts" && n.base.kind === "ident" && FUNCTION_LETTERS.has(n.base.name) && !n.sub && !n.sup && (n.primes ?? 0) > 0;
+}
+
+/**
+ * A short term a teacher says without a pause: at most three plain items, a power or subscript of a plain item, or a
+ * negated one, with no operator between them: x, 2x, x squared, minus x, pi r squared.
+ */
+function isShort(node: MathNode): boolean {
+  const list = solid(node);
+  if (list.length === 0 || list.length > 3) return false;
+  return list.every((n, k) =>
+    isSimple(n)
+    || (n.kind === "op" && n.op === "-" && k === 0 && list.length > 1)
+    || (n.kind === "scripts" && isSimple(n.base) && (!n.sub || isSimple(n.sub)) && (!n.sup || isSimple(n.sup)))
+    || (n.kind === "accent" && isSimple(n.body)));
+}
+
+/** True when a part holds something a short fraction reading cannot carry: a fraction, a big operator or a relation. */
+function heavy(node: MathNode): boolean {
+  return solid(node).some((n) => n.kind === "frac" || n.kind === "bigop" || isBigop(n) || n.kind === "matrix" || n.kind === "align" || isRelation(n));
+}
+
+const FRACTION_WORDS: Readonly<Record<string, readonly [string, string]>> = {
+  "2": ["half", "halves"], "3": ["third", "thirds"], "4": ["quarter", "quarters"],
+};
+
+/** A small fraction of whole numbers as a teacher says it: "a half", "three quarters", "two fifths". */
+function numberFraction(top: string, bottom: string): string | undefined {
+  if (!/^[1-9][0-9]?$/.test(top) || !/^([2-9]|10)$/.test(bottom)) return undefined;
+  const ord = ordinalWord(bottom);
+  const names = FRACTION_WORDS[bottom] ?? (ord === undefined ? undefined : [ord, ord + "s"] as const);
+  if (names === undefined) return undefined;
+  return top === "1" ? "a " + names[0] : numberWords(top) + " " + names[1];
+}
+
+/**
+ * A fraction as a teacher reads it: "a half", "x squared over two", "x plus one, all over two", "d y by d x", or "the
+ * derivative of". Undefined where the short form could be heard two ways; the exact words are said then.
+ */
+function teacherFrac(num: MathNode, den: MathNode, c: Ctx): string | undefined {
+  const top = solid(num);
+  const below = solid(den);
+  const a = top.length === 1 ? top[0] : undefined;
+  const b = below.length === 1 ? below[0] : undefined;
+  if (a?.kind === "number" && b?.kind === "number") {
+    const said = numberFraction(a.value, b.value);
+    if (said !== undefined) return said;
+  }
+  const d = teacherDerivative(top, below, c);
+  if (d !== undefined) return d;
+  if (differential(top[0]) !== undefined) return undefined;
+  if (isShort(den) && isShort(num)) return join(speak(num, c), "over", speak(den, c));
+  if (isShort(den) && !heavy(num)) return join(speak(num, c) + ",", "all over", speak(den, c));
+  return undefined;
+}
+
+/** d over d x, d y over d x and their powers, as a teacher says them; undefined for anything else. */
+function teacherDerivative(top: readonly MathNode[], below: readonly MathNode[], c: Ctx): string | undefined {
+  const d = differential(top[0]);
+  if (!d || below.length !== 2) return undefined;
+  const dx = differential(below[0]);
+  let v = below[1];
+  let order = 1;
+  if (!dx || dx.order !== 1 || dx.partial !== d.partial || !v) return undefined;
+  if (v.kind === "scripts" && v.sup && !v.sub && !v.primes) {
+    const p = solid(v.sup);
+    if (p.length !== 1 || p[0]?.kind !== "number" || !/^[1-9]$/.test(p[0].value)) return undefined;
+    order = Number(p[0].value);
+    v = v.base;
+  }
+  if (order !== d.order || !(v.kind === "ident" || v.kind === "symbol")) return undefined;
+  const x = speak(v, c);
+  const rest = top.slice(1);
+  if (d.partial) {
+    if (d.order !== 1) return undefined;
+    return rest.length === 0 ? "the partial derivative with respect to " + x + " of" : rest.length === 1 && isShort(rest[0] as MathNode) ? join("partial", items(rest, c), "by partial", x) : undefined;
+  }
+  const power = d.order === 1 ? "" : d.order === 2 ? " squared" : d.order === 3 ? " cubed" : " to the " + (ordinalWord(String(d.order)) ?? numberWords(String(d.order)));
+  if (rest.length === 0) return "the " + (ORDER_WORDS[d.order] ?? "") + "derivative of";
+  if (rest.length !== 1 || !isShort(rest[0] as MathNode)) return undefined;
+  return join("d" + power, items(rest, c), "by d", x + power);
+}
+
+const INTEGRALS = new Set(["int", "iint", "iiint", "oint"]);
+
+/** An integral's body with a pause before its d x, as a teacher says it: "x squared, d x". */
+function integrandWords(op: MathNode, body: readonly MathNode[], c: Ctx): string {
+  const base = op.kind === "bigop" ? op : op.kind === "scripts" || op.kind === "stack" ? op.base : op;
+  const list = body.filter((n) => n.kind !== "space");
+  const last = list[list.length - 1];
+  const dee = list[list.length - 2];
+  const isD = dee !== undefined && ((dee.kind === "ident" && dee.name === "d") || (dee.kind === "styled" && dee.font === "mathrm" && dee.body.kind === "ident" && dee.body.name === "d"));
+  if (base.kind !== "bigop" || !INTEGRALS.has(base.name.replace(/^\\/, "")) || !isD || last === undefined || list.length < 3) return items(body, c);
+  return items(list.slice(0, -2), c) + ", d " + speak(last, c) + ",";
 }
 
 const SUPERSCRIPT_OPS: Readonly<Record<string, string>> = { "*": "star", "+": "plus", "-": "minus", "\\times": "times", "\\perp": "perp", "\\dagger": "dagger" };
@@ -204,6 +337,24 @@ function power(sup: MathNode, base: MathNode, c: Ctx): string {
   }
   const minusOne = parts.length === 2 && parts[0]?.kind === "op" && parts[0].op === "-" && parts[1]?.kind === "number" && parts[1].value === "1";
   if (minusOne && base.kind !== "number") return "inverse";
+  if (c.teacher) {
+    if (only?.kind === "number" && /^[0-9]+$/.test(only.value) && ordinalWord(only.value) !== undefined) return "to the " + ordinalWord(only.value);
+    if (only?.kind === "ident" && only.name === "T" && base.kind === "ident" && base.name !== base.name.toLowerCase()) return "transpose";
+    if (only !== undefined && isSimple(only)) return "to the " + speak(only, c);
+    if (only?.kind === "frac" && only.num.kind !== "frac") {
+      const n = solid(only.num);
+      const dn = solid(only.den);
+      const said = n.length === 1 && dn.length === 1 && n[0]?.kind === "number" && dn[0]?.kind === "number" ? numberFraction(n[0].value, dn[0].value) : undefined;
+      if (said !== undefined) return "to the power of " + said;
+    }
+    if (parts.length === 3 && parts[0]?.kind === "number" && parts[1]?.kind === "op" && parts[1].op === "/" && parts[2]?.kind === "number") {
+      const said = numberFraction(parts[0].value, parts[2].value);
+      if (said !== undefined) return "to the power of " + said;
+    }
+    const neg = parts.length === 2 && parts[0]?.kind === "op" && parts[0].op === "-" && parts[1] !== undefined && isSimple(parts[1]);
+    if (neg) return "to the minus " + speak(parts[1] as MathNode, c);
+    if (isShort(sup)) return "to the " + speak(sup, c);
+  }
   if (only?.kind === "fenced" && only.left === "(" && only.right === ")") return join("derivative of order", speak(only.body, c) + (isSimple(only.body) ? "" : ", end order"));
   return isSimple(sup) ? "to the power of " + speak(sup, c) : "to the power of " + speak(sup, c) + ", end power";
 }
@@ -227,6 +378,9 @@ function scripts(node: ScriptsNode, c: Ctx): string {
   if (base.kind === "fenced" && (node.sub || node.sup) && primes === 0) {
     const evaluated = (base.left === "." && base.right === "|") || (base.left === "[" && base.right === "]" && node.sub !== undefined && node.sup !== undefined);
     if (evaluated) return join(speak(base.body, c) + ",", bounds(node.sub, node.sup, c));
+  }
+  if (c.teacher && base.kind === "fenced" && base.left === "(" && base.right === ")" && node.sup && !node.sub && primes === 0 && !isShort(base.body)) {
+    return join(speak(base.body, c) + ",", "all", power(node.sup, base, c));
   }
   if (base.kind === "accent" && (base.name.endsWith("brace") || base.name.endsWith("paren"))) {
     const label = base.name.startsWith("under") ? node.sub : node.sup;
@@ -383,6 +537,16 @@ function ruleWords(columns: string | undefined, hlines: readonly number[] | unde
 /** A grid in words. A fence around a plain matrix or array names it: brackets a matrix, bars a determinant. */
 function matrix(node: MatrixNode, c: Ctx, fence: FencedNode | undefined): string {
   const rows = node.rows.map((r) => rowWords(r, c));
+  const plain = node.env.endsWith("matrix") && node.env !== "Vmatrix" && !(node.columns ?? "").includes("|") && (node.hlines ?? []).length === 0;
+  if (c.teacher && plain) {
+    const cols = Math.max(0, ...node.rows.map((r) => r.length));
+    const bar = node.env === "vmatrix" || (fence?.left === "|" && fence.right === "|");
+    const head = (bar ? "the determinant of the " : "the ") + count(node.rows.length) + " by " + count(cols) + " matrix";
+    // A big grid is named by its size alone; its entries are on the screen.
+    if (node.rows.length > 3 || cols > 3) return head;
+    // The pause after the last row ends the grid before whatever follows it.
+    return head + " with rows " + rows.slice(0, -1).join("; ") + (rows.length > 1 ? "; and " : "") + (rows[rows.length - 1] ?? "") + ",";
+  }
   if (node.env === "subarray") return rows.join(" and ");
   if (node.env === "cases" || node.env === "dcases" || (fence?.left === "\\{" && (fence.right === "." || fence.right === ""))) {
     return "cases: " + rows.map((r, i) => "case " + count(i + 1) + ", " + r).join("; ") + "; end cases";

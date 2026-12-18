@@ -27,8 +27,10 @@ export function playerStyles(theme: Theme): string {
 .paj-player button{font:inherit;font-size:${ty.size.body}px;color:var(--paj-ink,${c.ink});background:var(--paj-button,${c.bg});border:1px solid var(--paj-line2,${c.line2});border-radius:${r.chip}px;min-height:${MIN_TARGET_PX}px;min-width:${MIN_TARGET_PX}px;padding:0 14px;cursor:pointer;transition:background-color ${m.fastMs}ms ${ease},border-color ${m.fastMs}ms ${ease}}
 .paj-player button:hover{border-color:var(--paj-muted,${c.muted})}
 .paj-player .paj-play{width:var(--paj-play-size,64px);min-height:var(--paj-play-size,${MIN_TARGET_PX}px);padding:0;background:var(--paj-accent,${c.accent});border-color:var(--paj-accent,${c.accent});color:var(--paj-on-accent,${c.onAccent});border-radius:${r.pill}px}
-.paj-player .paj-sound{min-width:7.5em}
-.paj-player .paj-sound[aria-pressed="false"]{color:var(--paj-ink2,${c.ink2});border-style:dashed}
+.paj-player .paj-sound{padding:0;display:inline-grid;place-items:center}
+.paj-player .paj-icon{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.paj-player .paj-sound[aria-pressed="false"]{color:var(--paj-ink2,${c.ink2})}
+.paj-status[hidden]{display:none}
 .paj-player button[aria-current="step"]{border-color:var(--paj-accent,${c.accent});border-width:2px;font-weight:600}
 .paj-controls input[type=range]{flex:1 1 200px;min-height:${MIN_TARGET_PX}px;accent-color:var(--paj-accent,${c.accent})}
 .paj-player :focus-visible{outline:3px solid ${c.focus};outline-offset:2px;border-radius:${r.focus}px}

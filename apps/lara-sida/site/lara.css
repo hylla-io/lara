@@ -556,6 +556,9 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .cmap-gist{color:var(--ink-2)}
 .imath{display:inline-block;vertical-align:middle;max-width:100%;overflow-x:auto;margin:0 -3px}
 .imath svg{display:block;fill:currentColor}
+/* a formula inside a sentence sits on the line's baseline (math-inline.ts sets how far its picture hangs below) */
+.imath.inl{display:inline;vertical-align:baseline;margin:0 -1px;overflow:visible}
+.imath.inl svg{display:inline}
 .units .more>summary{font-weight:580}
 .later{margin-top:16px}
 /* problems and games */
@@ -713,21 +716,29 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .explainer .paj-captions{order:1;min-height:3.2em;text-align:center}
 .explainer .paj-captions p{text-wrap:balance}
 .explainer .paj-captions h3{display:none}
-.explainer .paj-captions p span:not(.paj-on){display:none}
+.explainer .paj-captions p>span:not(.paj-on){display:none}
 .explainer .paj-controls{order:2;flex-wrap:nowrap}
 .explainer .paj-controls .paj-play{flex:none}
-/* a scene with no narration made has nothing to turn on: its status line says so, and Sound is not shown */
+/* a scene with no narration made has nothing to turn on: the voice line under the player says so, and Sound is not shown */
 .explainer .paj-player:has(.paj-status[data-narration=none]) .paj-sound{display:none}
 .explainer .paj-controls input[type=range]{min-width:0}
 .explainer .paj-status{order:3;text-align:center}
 /* a phone keeps the last two crumbs; the first one shown has no mark before it */
 @container app (max-width:599px){.crumbs li:nth-last-child(2):before{content:none}}
 /* explainers, the list: a title and one line each */
-/* on a phone the scene's name in the trail ends in "…"; the stage names it in full above the picture */
+/* the trail names the scene, once: on a phone a long name takes a second line rather than an "…"; the stage's own
+   heading is there for a screen reader's list of headings only */
 .p-explain .crumbs li[aria-current]{display:block;overflow:hidden;text-overflow:ellipsis}
-.explainer-h{margin:0 0 8px;font-size:17px;font-weight:600;color:var(--stage-ink);text-align:center}
-@container app (min-width:600px){.explainer-h{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}}
-
+@container app (max-width:599px){.p-explain .crumbs li[aria-current]{white-space:normal;line-height:1.2;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}}
+.explainer-h{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* a phone: the scene starts under the bar, the picture spans the whole width, and the words keep their margins */
+@container app (max-width:599px){
+  .view>.stage.explainer{justify-content:flex-start;padding-left:0;padding-right:0;padding-top:4px}
+  .explainer .paj-player{--paj-caption-size:17px}
+  .explainer .paj-captions,.explainer .paj-controls,.explainer .paj-status{padding:0 calc(12px + var(--sar)) 0 calc(12px + var(--sal))}
+  .explainer .ev{padding:0 calc(12px + var(--sar)) 0 calc(12px + var(--sal))}
+  .explainer .paj-stage{border-radius:0}
+}
 /* explainers: the voice under the player, one quiet line, and the voice chooser it opens (explainer-voice-view.ts) */
 .ev{width:100%;max-width:640px;margin:4px auto 0;color:var(--stage-mute);font-size:14.5px}
 .ev-line{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 10px;margin:0;text-align:center}

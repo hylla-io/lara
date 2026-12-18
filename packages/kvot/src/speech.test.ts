@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseTolerant } from "./parse.ts";
-import { toSpeech } from "./speech.ts";
+import { textToSpeech, toSpeech } from "./speech.ts";
 import { numberWords } from "./speech-words.ts";
 import { must } from "./testing.ts";
 
@@ -99,5 +99,86 @@ describe("toSpeech: English", () => {
     for (const [source, spoken] of CASES) {
       if (parseTolerant(source).errors.length === 0) expect(spoken).not.toMatch(/[\\{}^_]/);
     }
+  });
+});
+
+
+/**
+ * Formula, then how a teacher says it aloud (the narration style). The last rows fall back to the exact words, because
+ * the short form could be heard two ways: "one over x plus one" is 1/x + 1 or 1/(x + 1).
+ */
+const TEACHER: readonly [string, string][] = [
+  ["y = \\frac{x^2}{2}", "y equals x squared over two"],
+  ["\\frac{d}{dx} x^2 = 2x", "the derivative of x squared is two x"],
+  ["\\int_0^1 x^2 \\, dx", "the integral from zero to one of x squared, d x"],
+  ["\\lim_{h \\to 0} \\frac{f(x+h) - f(x)}{h}", "the limit as h goes to zero of f of x plus h, minus f of x, all over h"],
+  ["\\sum_{i=1}^{n} i^2", "the sum from i equals one to n of i squared"],
+  ["f(x)", "f of x"],
+  ["f'(x)", "f prime of x"],
+  ["g(f(x))", "g of f of x"],
+  ["\\sin(2x)", "sine of two x"],
+  ["\\sqrt{x}", "the square root of x"],
+  ["\\sqrt[3]{8} = 2", "the cube root of eight is two"],
+  ["x^4", "x to the fourth"],
+  ["x^{10}", "x to the tenth"],
+  ["x^n", "x to the n"],
+  ["e^{-x}", "e to the minus x"],
+  ["e^{x^2}", "e to the x squared"],
+  ["x^{1/2}", "x to the power of a half"],
+  ["\\frac{1}{2}", "a half"],
+  ["\\frac{3}{4}", "three quarters"],
+  ["\\frac{5}{8}", "five eighths"],
+  ["\\frac{1}{10}", "a tenth"],
+  ["\\frac{2}{3} x", "two thirds x"],
+  ["\\frac{a}{b}", "a over b"],
+  ["\\frac{x^2}{y^2}", "x squared over y squared"],
+  ["\\frac{1}{x}", "one over x"],
+  ["\\frac{x+1}{2}", "x plus one, all over two"],
+  ["\\frac{\\sin x}{x}", "sine of x, all over x"],
+  ["(x+1)^2", "x plus one, all squared"],
+  ["\\frac{dy}{dx} = 2x", "d y by d x equals two x"],
+  ["\\frac{d^2y}{dx^2}", "d squared y by d x squared"],
+  ["\\frac{\\partial f}{\\partial x}", "partial f by partial x"],
+  ["\\frac{d}{dt} \\sin t = \\cos t", "the derivative of sine of t is cosine of t"],
+  ["\\int x \\, dx", "the integral of x, d x"],
+  ["\\int_a^b f(x) \\, dx", "the integral from a to b of f of x, d x"],
+  ["\\int_0^{\\pi} \\sin x \\, dx = 2", "the integral from zero to pi of sine of x, d x, is two"],
+  ["\\lim_{x \\to \\infty} \\frac{1}{x} = 0", "the limit as x goes to infinity of one over x is zero"],
+  ["\\lim_{h \\to 0^+} f(h)", "the limit as h goes to zero from the right of f of h"],
+  ["\\sum_{k=0}^{\\infty} \\frac{1}{2^k} = 2", "the sum from k equals zero to infinity of one over two to the k is two"],
+  ["\\begin{pmatrix} 2 & 1 \\\\ 1 & 2 \\end{pmatrix}", "the two by two matrix with rows two, one; and one, two"],
+  ["\\begin{bmatrix} 1 & 0 & 0 \\\\ 0 & 1 & 0 \\\\ 0 & 0 & 1 \\end{bmatrix}", "the three by three matrix with rows one, zero, zero; zero, one, zero; and zero, zero, one"],
+  ["\\begin{pmatrix} 1 & 0 & 0 & 0 \\\\ 0 & 1 & 0 & 0 \\\\ 0 & 0 & 1 & 0 \\\\ 0 & 0 & 0 & 1 \\end{pmatrix}", "the four by four matrix"],
+  ["\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix} = ad - bc", "the determinant of the two by two matrix with rows a, b; and c, d, is a d minus b c"],
+  ["A^{T}", "capital A transpose"],
+  ["A^{-1}", "capital A inverse"],
+  ["\\lambda = 3", "lambda equals three"],
+  ["y = mx + c", "y equals m x plus c"],
+  ["x^2 + 2x + 1", "x squared plus two x plus one"],
+  ["\\sin^2 x + \\cos^2 x = 1", "sine squared of x plus cosine squared of x equals one"],
+  ["\\sqrt{x^2+1}", "the square root of x squared plus one, end root"],
+  ["\\frac{1}{x+1}", "the fraction with numerator one and denominator x plus one, end fraction"],
+];
+
+describe("teacher speech", () => {
+  test("the table holds at least forty expressions", () => {
+    expect(TEACHER.length).toBeGreaterThanOrEqual(40);
+  });
+  for (const [tex, words] of TEACHER) {
+    test(tex, () => {
+      expect(toSpeech(parseTolerant(tex).tree, { locale: "en", style: "teacher" })).toBe(words);
+    });
+  }
+
+  test("the exact style is still the default, for screen readers", () => {
+    const tree = parseTolerant("y = \\frac{x^2}{2}").tree;
+    expect(toSpeech(tree)).toBe("y equals the fraction with numerator x squared and denominator two, end fraction");
+    expect(toSpeech(tree, { locale: "en", style: "exact" })).toBe(toSpeech(tree));
+  });
+
+  test("a sentence keeps its words and says its mathematics", () => {
+    expect(textToSpeech("Here is the graph of $y = \\frac{x^2}{2}$.", { locale: "en", style: "teacher" })).toBe("Here is the graph of y equals x squared over two.");
+    expect(textToSpeech("Plain words, no math.")).toBe("Plain words, no math.");
+    expect(textToSpeech("It costs $5 today.", { locale: "en", style: "teacher" })).toBe("It costs 5 today.");
   });
 });

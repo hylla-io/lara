@@ -2,7 +2,7 @@
 import type { Vec2 } from "../vec.ts";
 import { checked, fail, ordered, S, type Schema } from "./check.ts";
 import { formula } from "./expr.ts";
-import { drawAxes, explainScene, fmt, GRAPH_BOX, plane, says, type ExplainOptions, type ExplainRole, type ExplainScene } from "./kit.ts";
+import { drawAxes, explainScene, fmt, layoutOf, plane, says, type ExplainOptions, type ExplainRole, type ExplainScene } from "./kit.ts";
 
 type Range = readonly [number, number];
 
@@ -57,7 +57,7 @@ export function makeSlopeField(data: SlopeFieldData, options: ExplainOptions = {
     if (s[0] < d.x[0] || s[0] > d.x[1] || s[1] < d.y[0] || s[1] > d.y[1]) fail("data.starts[" + i + "]", "must be inside the x and y ranges");
     if (!Number.isFinite(f(s[0], s[1]))) fail("data.starts[" + i + "]", "the slope has no value there");
   });
-  const g = plane(d.x, d.y, GRAPH_BOX);
+  const g = plane(d.x, d.y, layoutOf(options).graph);
   const n = d.density ?? 17;
   const cell = (d.x[1] - d.x[0]) / n;
   const rows = Math.max(3, Math.round((d.y[1] - d.y[0]) * g.sy / cell));
@@ -84,7 +84,7 @@ export function makeSlopeField(data: SlopeFieldData, options: ExplainOptions = {
     title: "A slope field and its solutions",
     description: "The slope field of dy/dx = " + says(fm.words) + ": a short segment at each point shows the slope there. " + d.starts.length + " solution curve" + (d.starts.length === 1 ? "" : "s") + ", from " + d.starts.map((s) => "(" + fmt(s[0]) + ", " + fmt(s[1]) + ")").join(" and ") + ", follow the segments.",
     slots: [
-      { name: "equation", say: "The equation says how steep a solution is at every point: d y d x equals " + says(fm.words) + "." },
+      { name: "equation", say: "The equation says how steep a solution is at every point: $\\frac{dy}{dx} = " + fm.tex + "$." },
       { name: "field", say: "Draw that slope as a short segment at many points. This is the slope field." },
       { name: "start", say: "Pick a starting point." },
       { name: "flow", say: "A solution leaves it and follows the segments, always heading the way they point." },
@@ -96,7 +96,7 @@ export function makeSlopeField(data: SlopeFieldData, options: ExplainOptions = {
       const { pen } = c;
       const lw = pen.theme.lines;
       drawAxes(c, { x: d.x, y: d.y, fraction: c.beat(0, 0, 0.6), sy: g.sy });
-      c.screenLabel(eq, [GRAPH_BOX.left + 10, 40], "eq", { align: "start", size: 26, color: c.role("ink"), opacity: c.beat(0, 0.2, 0.8) });
+      c.screenLabel(eq, [c.layout.graph.left + 10, 40], "eq", { align: "start", size: 26, color: c.role("ink"), opacity: c.beat(0, 0.2, 0.8) });
       // The field sweeps in from left to right.
       const sweep = c.beat(1, 0, 0.8);
       field.forEach((s, i) => {

@@ -5,7 +5,8 @@
     // entries, so lara-rost imports paj by its package name and nothing else.
     "paths": {
       "@hylla-io/paj": ["../../packages/paj/src/index.ts"],
-      "@hylla-io/paj/demo": ["../../packages/paj/src/demo/all.ts"]
+      "@hylla-io/paj/demo": ["../../packages/paj/src/demo/all.ts"],
+      "@hylla-io/paj/math": ["../../packages/paj/src/math/index.ts"]
     }
   },
   "include": ["src/**/*.ts"]

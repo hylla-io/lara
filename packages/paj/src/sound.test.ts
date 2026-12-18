@@ -181,7 +181,7 @@ test("mounted: the Play tap starts scene one; scene two starts from the frame lo
   expect(m.player.view().sceneIndex).toBe(1);
   expect(audio.plays.at(-1)).toEqual({ src: "two.mp3", inTap: false, allowed: true });
   expect(m.player.view().soundBlocked).toBe(false);
-  expect(byClass("paj-sound").textContent).toBe("Sound on");
+  expect(byClass("paj-sound").getAttribute("data-state")).toBe("on");
 });
 
 test("mounted: when the browser still refuses, the Sound button asks for a tap, captions keep in step, and the tap plays", async () => {
@@ -190,7 +190,7 @@ test("mounted: when the browser still refuses, the Sound button asks for a tap, 
   play.dispatch("click");
   await settle();
   const sound = byClass("paj-sound");
-  expect([sound.textContent, sound.getAttribute("aria-pressed")]).toEqual(["Tap to turn sound on", "false"]);
+  expect([sound.getAttribute("aria-label"), sound.getAttribute("aria-pressed"), sound.getAttribute("data-state")]).toEqual(["Sound", "false", "off"]);
   expect(byClass("paj-status").textContent).toContain("Tap to turn sound on");
   expect(byClass("paj-status").getAttribute("data-sound")).toBe("off");
   // Captions are announced while no voice reads them, and they follow the clock.
@@ -201,7 +201,7 @@ test("mounted: when the browser still refuses, the Sound button asks for a tap, 
   taps.tap(() => sound.dispatch("click"));
   expect(audio.plays.at(-1)).toMatchObject({ src: "one.mp3", inTap: true, allowed: true });
   expect(m.player.view()).toMatchObject({ soundBlocked: false, muted: false, voice: "audio" });
-  expect(sound.textContent).toBe("Sound on");
+  expect([sound.getAttribute("aria-pressed"), sound.getAttribute("data-state")]).toEqual(["true", "on"]);
 });
 
 test("mounted: a first scene with no file still unlocks the element in the Play tap, so a later scene's file may play", async () => {

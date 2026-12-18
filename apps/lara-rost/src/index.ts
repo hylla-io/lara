@@ -42,6 +42,7 @@ export type { VoiceChoice } from "./settings.ts";
 export { SAMPLE_TEXT } from "./page.ts";
 export { DEFAULT_PRICES, estimateUsd, OPENROUTER_MODELS_URL, priceFor, priceKey, PRICES_REPORTED, refreshOpenRouterPrices, usdText } from "./prices.ts";
 export type { GetFn, PriceBasis, PriceRefresh, PriceTable } from "./prices.ts";
+export { spokenText } from "./spoken.ts";
 export { buildReceipt, checkMake, cleanSentences, clipKeyFor, makeNarration, plan, WHERE, writeReceipt } from "./making.ts";
 export type { ClipOutcome, Confirm, Made, MakeCheck, MakeDeps, MakeRefusal, NarrationPlan, PlanInput, PlanRow, Receipt } from "./making.ts";
 export { accessCheck, createNarrationApi, MAX_API_BODY_BYTES } from "./narration-api.ts";

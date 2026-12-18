@@ -186,3 +186,51 @@ describe("layout", () => {
     }
   });
 });
+
+describe("spacing on measured boxes: scripts and roots keep clear of their neighbours", () => {
+  /** Rough glyphs, with every italic letter overhanging its advance as a slanted letter does. */
+  const slanted: GlyphSource = {
+    measure(symbol, style) {
+      const m = roughGlyphs.measure(symbol, style);
+      return style.font === "italic" ? { ...m, italic: 0.12 } : m;
+    },
+  };
+  const defined = <T>(v: T | undefined): T => {
+    if (v === undefined) throw new Error("missing");
+    return v;
+  };
+  const right = (i: PlacedItem): number => i.x + i.width;
+  const top = (i: PlacedItem): number => i.y - i.height;
+  const bottom = (i: PlacedItem): number => i.y + i.depth;
+
+  for (const source of [roughGlyphs, slanted]) {
+    const name = source === roughGlyphs ? "rough" : "slanted";
+    test(name + ": a superscript starts past its base's ink", () => {
+      const { items } = layoutMath(must("x^2"), { glyphs: source });
+      expect(find(items, "2").x - right(find(items, "x"))).toBeGreaterThanOrEqual(0.03);
+    });
+
+    test(name + ": under a root, x squared clears the bar and the sign", () => {
+      for (const display of [false, true]) {
+        const { items } = layoutMath(must("\\sqrt{x^2+1}"), { glyphs: source, display });
+        const bar = defined(items.find((i) => i.kind === "rule"));
+        const sign = defined(items.find((i) => i.kind === "radical"));
+        expect(top(find(items, "2")) - bottom(bar)).toBeGreaterThanOrEqual(0.05);
+        expect(find(items, "x").x - right(sign)).toBeGreaterThanOrEqual(0.03);
+        // The bar covers the whole body.
+        expect(right(bar)).toBeGreaterThanOrEqual(right(find(items, "1")));
+      }
+    });
+
+    test(name + ": f prime keeps clear of the f and of the bracket after it", () => {
+      for (const tex of ["f'(x)", "f''(x)", "g'(t)"]) {
+        const { items } = layoutMath(must(tex), { glyphs: source });
+        const base = defined(items.find((i) => i.kind === "glyph" && /[fg]/.test(i.symbol ?? "")));
+        const primes = findAll(items, "′");
+        const open = defined(items.find((i) => i.symbol === "("));
+        expect(defined(primes[0]).x - right(base)).toBeGreaterThanOrEqual(0.03);
+        expect(open.x - right(defined(primes[primes.length - 1]))).toBeGreaterThanOrEqual(0.03);
+      }
+    });
+  }
+});

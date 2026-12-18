@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type GlyphFont, layoutMath, parseTolerant } from "kvot";
-import { createMeasuredGlyphs, fontCss, fontsById, markedIds, type Measurer, mathSvgItems, pathInPixels, styledText, type SvgItem, type SvgText } from "./math-svg.ts";
+import { createMeasuredGlyphs, SYNTHETIC_SLANT, fontCss, fontsById, markedIds, type Measurer, mathSvgItems, pathInPixels, styledText, type SvgItem, type SvgText } from "./math-svg.ts";
 
 /** A fake measurer: every character 50 px wide at 100 px, 70 up and 20 down; it counts its calls. */
 function fake(): { measure: Measurer; calls: Array<[string, GlyphFont, number]> } {
@@ -94,4 +94,15 @@ test("the CSS font names shape and weight; kvot's own marks are found", () => {
   expect(fontCss("italic", 20, "serif")).toBe("italic 20px serif");
   expect(fontCss("bold", 10, "serif")).toBe("bold 10px serif");
   expect(markedIds(parseTolerant("x").tree).size).toBe(0);
+});
+
+test("a slanted letter's overhang is its italic correction; a slant the browser adds is counted too", () => {
+  // A face with its own italic: the italic x reaches 8 px past its 50 px advance, and differs from the upright one.
+  const own: Measurer = (text, font, px) => ({ width: 0.5 * px, actualBoundingBoxAscent: 0.5 * px, actualBoundingBoxDescent: 0, actualBoundingBoxRight: (font === "italic" ? 0.58 : 0.48) * px });
+  expect(createMeasuredGlyphs(own).measure("x", { font: "italic", size: "text" }).italic).toBeCloseTo(0.08, 6);
+  // A math font with no italic face: the browser measures the upright letter and draws it skewed.
+  const synthetic: Measurer = (_text, _font, px) => ({ width: 0.5 * px, actualBoundingBoxAscent: 0.5 * px, actualBoundingBoxDescent: 0, actualBoundingBoxRight: 0.48 * px });
+  expect(createMeasuredGlyphs(synthetic).measure("x", { font: "italic", size: "text" }).italic).toBeCloseTo(0.48 + 0.5 * SYNTHETIC_SLANT - 0.5, 6);
+  // An upright letter has none.
+  expect(createMeasuredGlyphs(synthetic).measure("x", { font: "upright", size: "text" }).italic).toBeUndefined();
 });

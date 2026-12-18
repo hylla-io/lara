@@ -26,7 +26,7 @@ interface Row {
   available: boolean;
   free: boolean;
 }
-interface Plan { sentences: string[]; characters: number; rows: Row[] }
+interface Plan { sentences: string[]; spoken: string[]; characters: number; rows: Row[] }
 interface Voices {
   keys: { variable: string; set: boolean }[];
   spentTodayUsd: number;
@@ -239,7 +239,8 @@ async function showPlan(): Promise<void> {
 function sceneFor(plan: Plan): Scene {
   const choice = sceneChoice();
   const demo = choice.scene === undefined ? undefined : demoScenes[choice.scene];
-  return demo ?? { title: "Your sentences", narration: plan.sentences, draw() {} };
+  // The voice said the spoken words; the captions stay as they were written.
+  return demo ?? { title: "Your sentences", narration: { sentences: plan.sentences, spoken: plan.spoken }, draw() {} };
 }
 
 async function make(): Promise<void> {

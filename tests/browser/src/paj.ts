@@ -30,12 +30,30 @@ export async function pajSteps(suite: Suite, page: Page, base: string, watch: { 
     noErrors(watch, "scenes");
   });
 
-  await suite.step("the stage is dark, and a scene without narration says so and offers no Sound switch", async () => {
+  await suite.step("the stage is dark, and a scene without narration says why in one short line and offers no Sound switch", async () => {
     assert(await page.locator("#app.stage-app").isVisible(), "the stage is not dark");
     assert(!(await page.locator(".paj-sound").isVisible()), "a Sound switch shows for a scene with nothing to hear");
-    const said = (await page.textContent(".paj-status")) ?? "";
-    assert(/No narration has been made/.test(said), "the status does not say there is no narration: " + said);
+    // The voice line under the player says it; the player's own status says nothing, so nothing is said twice.
+    const said = ((await page.locator(".ev-say").textContent()) ?? "").trim();
+    assert(said !== "" && (await page.locator(".ev-say").isVisible()), "the voice line does not say why there is no sound");
+    const shown = await page.locator(".paj-status, .ev-say, .ev-pick-say").evaluateAll((els) => els.filter((e) => (e as HTMLElement).offsetParent !== null && (e.textContent ?? "").trim() !== "").map((e) => e.textContent));
+    assert(shown.length === 1, "more than one status line under the player: " + JSON.stringify(shown));
     noErrors(watch, "stage and sound");
+  });
+
+  await suite.step("a caption draws its mathematics, never dollar signs or screen-reader words", async () => {
+    await page.goto(base + "/paj.html");
+    await page.locator("#explainer-list a.row", { hasText: /derivative is a slope/i }).click();
+    await page.locator(".paj-player svg").first().waitFor();
+    await page.getByLabel("Position in scene").fill("0");
+    const caption = page.locator(".paj-captions [aria-current=true]");
+    await eventually("the first caption shows", async () => (await caption.count()) === 1);
+    const text = (await caption.textContent()) ?? "";
+    assert(!text.includes("$") && !/numerator|end fraction/.test(text), "the caption shows raw or spoken mathematics: " + text);
+    assert((await caption.locator(".imath svg[role=img]").count()) >= 1, "the caption's formula is not drawn: " + text);
+    const name = (await caption.locator(".imath svg").first().getAttribute("aria-label")) ?? "";
+    assert(/fraction/.test(name), "the drawn formula has no exact spoken name: " + name);
+    noErrors(watch, "caption mathematics");
   });
 
   if (!options.motion) return;

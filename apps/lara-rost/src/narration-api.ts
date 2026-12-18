@@ -20,6 +20,7 @@ import { KEY_VARS, recommendedVoices } from "./catalog.ts";
 import type { Clock } from "./edges.ts";
 import { UnknownVoiceError, type VoiceEngine } from "./engine.ts";
 import { checkMake, cleanSentences, makeNarration, plan, type ClipOutcome, type Made, type MakeRefusal, type NarrationPlan } from "./making.ts";
+import { spokenText } from "./spoken.ts";
 import { MissingKeyError } from "./openai.ts";
 import { DEFAULT_PRICES, refreshOpenRouterPrices, type GetFn, type PriceTable } from "./prices.ts";
 import { MEDIA_TYPES, type AudioFormat } from "./types.ts";
@@ -226,7 +227,7 @@ export function createNarrationApi(options: NarrationApiOptions): (request: Requ
       const checked = checkMake(fresh, voice, readConfirm(body.confirm), cap.spentUsd(), cap.capUsd);
       if (!checked.ok) return refusal(checked);
       try {
-        const made = await engine.speak(voice, text);
+        const made = await engine.speak(voice, spokenText(text));
         return json({ audio: `/api/narration/clip/${made.fileName}`, seconds: made.clip.seconds, fromCache: made.fromCache, estimateUsd: checked.row.estimateUsd });
       } catch (error) {
         return speakError(error);

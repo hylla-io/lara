@@ -1,0 +1,10 @@
+{
+  "name": "paj",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Animation scenes as a pure function of time.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

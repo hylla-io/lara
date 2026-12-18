@@ -1,0 +1,147 @@
+import { expect, test } from "bun:test";
+import { keyAction, mountPlayer, type FocusKind, type FrameScheduler, type KeyAction } from "./mount.ts";
+import type { Narrator } from "./narrator.ts";
+import type { Scene } from "./scene.ts";
+import { FakeDocument, FakeMediaQuery, type FakeElement } from "./testing/fake-dom.ts";
+import { MIN_TARGET_PX, playerStyles } from "./styles.ts";
+import { manim } from "./palette.ts";
+
+test("keyAction as a table", () => {
+  const cases: Array<[string, FocusKind, KeyAction | null]> = [
+    [" ", "other", "toggle"],
+    [" ", "button", null],
+    [" ", "range", null],
+    ["ArrowRight", "other", "next"],
+    ["ArrowRight", "button", "next"],
+    ["ArrowRight", "range", null],
+    ["ArrowLeft", "other", "prev"],
+    ["Home", "other", "first"],
+    ["End", "other", "last"],
+    ["End", "button", null],
+    ["x", "other", null],
+  ];
+  for (const [key, focus, want] of cases) expect([key, focus, keyAction(key, focus)]).toEqual([key, focus, want]);
+});
+
+test("styles give 44 px targets and a visible focus ring", () => {
+  const css = playerStyles(manim);
+  expect(MIN_TARGET_PX).toBe(44);
+  expect(css).toContain("min-height:44px");
+  expect(css).toContain(":focus-visible{outline:3px solid " + manim.accent);
+  expect(css).toContain("prefers-reduced-motion");
+});
+
+const scenes: Scene[] = [
+  { title: "One <b>", narration: ["Alpha beta.", "Gamma delta."], draw: (pen, p) => pen.dot([0, 0], { opacity: p }) },
+  { title: "Two", narration: ["Epsilon."], draw: (pen) => pen.line([0, 0], [1, 1]) },
+];
+
+const manual = () => {
+  const queue = new Map<number, (t: number) => void>();
+  let id = 0;
+  const scheduler: FrameScheduler = {
+    request: (cb) => {
+      id += 1;
+      queue.set(id, cb);
+      return id;
+    },
+    cancel: (i) => void queue.delete(i),
+  };
+  const frame = (t: number) => {
+    const cbs = [...queue.values()];
+    queue.clear();
+    for (const cb of cbs) cb(t);
+  };
+  return { scheduler, frame, pending: () => queue.size };
+};
+
+const mount = (opts: { reduced?: FakeMediaQuery; narrator?: Narrator } = {}) => {
+  const doc = new FakeDocument();
+  const host = doc.createElement("div");
+  const s = manual();
+  const query = opts.reduced ?? new FakeMediaQuery(false);
+  const m = mountPlayer(host as unknown as HTMLElement, {
+    scenes,
+    scheduler: s.scheduler,
+    matchMedia: () => query as unknown as MediaQueryList,
+    ...(opts.narrator === undefined ? {} : { narrator: opts.narrator }),
+  });
+  const root = host.children[0] as FakeElement;
+  const byLabel = (label: string) => root.find((e) => e.getAttribute("aria-label") === label) as FakeElement;
+  return { host, root, m, s, byLabel, query };
+};
+
+test("mounts named controls, chips and captions, and draws the poster frame", () => {
+  const { root, byLabel } = mount();
+  expect(root.getAttribute("aria-label")).toBe("Animation player");
+  for (const l of ["Previous scene", "Play", "Next scene", "Position in scene", "Scenes"]) expect([l, byLabel(l) !== null]).toEqual([l, true]);
+  const svg = root.find((e) => e.tagName === "SVG") as FakeElement;
+  expect(svg.getAttribute("role")).toBe("img");
+  expect(svg.getAttribute("tabindex")).toBe("0");
+  expect(svg.find((e) => e.tagName === "CIRCLE")?.getAttribute("opacity")).toBe("1.000");
+  expect(svg.find((e) => e.tagName === "TITLE")?.textContent).toBe("One <b>: Gamma delta.");
+  const caption = root.find((e) => e.getAttribute("class") === "paj-captions") as FakeElement;
+  expect(caption.getAttribute("aria-live")).toBe("polite");
+  expect(caption.textContent).toContain("1. One <b>");
+  const chip = root.find((e) => e.getAttribute("data-scene") === "0") as FakeElement;
+  expect(chip.getAttribute("aria-current")).toBe("step");
+});
+
+test("play runs frames from the scheduler; pause stops them", () => {
+  const { byLabel, s, m } = mount();
+  const play = byLabel("Play");
+  play.dispatch("click");
+  expect(byLabel("Pause")).toBe(play);
+  expect(s.pending()).toBe(1);
+  s.frame(0);
+  s.frame(100);
+  expect(m.player.view().clock).toBeCloseTo(0.1, 9);
+  play.dispatch("click");
+  s.frame(200);
+  expect(s.pending()).toBe(0);
+  expect(play.getAttribute("aria-label")).toBe("Play");
+});
+
+test("keyboard and chips change scene; the scrubber seeks", () => {
+  const { root, byLabel, m } = mount();
+  const svg = root.find((e) => e.tagName === "SVG") as FakeElement;
+  const right = svg.dispatch("keydown", { key: "ArrowRight" });
+  expect(right.defaultPrevented).toBe(true);
+  expect(m.player.view().sceneIndex).toBe(1);
+  svg.dispatch("keydown", { key: "Home" });
+  expect(m.player.view().sceneIndex).toBe(0);
+  svg.dispatch("keydown", { key: " " });
+  expect(m.player.view().playing).toBe(true);
+  const scrub = byLabel("Position in scene");
+  scrub.value = "500";
+  scrub.dispatch("input");
+  expect(m.player.view().progress).toBeCloseTo(0.5, 9);
+  expect(scrub.dispatch("keydown", { key: "ArrowRight" }).defaultPrevented).toBe(false);
+  const chip = root.find((e) => e.getAttribute("data-scene") === "1") as FakeElement;
+  chip.dispatch("click");
+  expect(m.player.view().sceneIndex).toBe(1);
+  expect(chip.getAttribute("aria-current")).toBe("step");
+});
+
+test("the system's reduced-motion setting is followed, also when it changes", () => {
+  const { m, query } = mount({ reduced: new FakeMediaQuery(true) });
+  m.player.play();
+  expect(m.player.view().frame).toBe(1);
+  query.change(false);
+  expect(m.player.view().reducedMotion).toBe(false);
+});
+
+test("captions are not announced when a voice reads them", () => {
+  const { root } = mount({ narrator: { gates: true, speak: () => ({ cancel() {} }) } });
+  expect(root.find((e) => e.getAttribute("class") === "paj-captions")?.getAttribute("aria-live")).toBe("off");
+});
+
+test("destroy removes everything and stops listening", () => {
+  const { host, root, m, s, query } = mount();
+  m.player.play();
+  m.destroy();
+  expect(host.children).toEqual([]);
+  expect(s.pending()).toBe(0);
+  expect(root.listenerCount()).toBe(0);
+  expect(query.listenerCount()).toBe(0);
+});

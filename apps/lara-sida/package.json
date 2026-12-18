@@ -1,0 +1,14 @@
+{
+  "name": "lara-sida",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The study page for the iPad: an ink page and a paj demo page.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "linje": "workspace:*",
+    "paj": "workspace:*"
+  }
+}

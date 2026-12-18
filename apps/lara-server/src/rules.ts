@@ -1,0 +1,199 @@
+/**
+ * The server's rules as plain functions: the flags, the Tailscale address, the Host and Origin
+ * checks, and which URL paths may name a static file.
+ */
+
+export const DEFAULT_PORT = 8790;
+
+export const USAGE = "usage: bun apps/lara-server/src/index.ts [--port 8790] [--tailscale] [--allow-host <name>]... [--dev] [--data <folder>]";
+
+export interface ServerArgs {
+  readonly port: number;
+  readonly tailscale: boolean;
+  readonly allowHosts: readonly string[];
+  /** Rebuild the page on change and send no-store for scripts too. */
+  readonly dev: boolean;
+  readonly dataDir: string | null;
+  readonly help: boolean;
+}
+
+const HOST_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+
+export function parseArgs(args: readonly string[]): ServerArgs {
+  let port = DEFAULT_PORT;
+  let tailscale = false;
+  let dev = false;
+  let help = false;
+  let dataDir: string | null = null;
+  const allowHosts: string[] = [];
+  const value = (i: number, flag: string): string => {
+    const v = args[i];
+    if (v === undefined || v.startsWith("--")) throw new Error(flag + " needs a value\n" + USAGE);
+    return v;
+  };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    switch (arg) {
+      case "--port": {
+        const v = value(++i, "--port");
+        const n = /^[0-9]{1,5}$/.test(v) ? Number(v) : NaN;
+        if (!(n <= 65535)) throw new Error("--port " + v + ": not a port number\n" + USAGE);
+        port = n;
+        break;
+      }
+      case "--tailscale":
+        tailscale = true;
+        break;
+      case "--allow-host": {
+        const name = value(++i, "--allow-host").toLowerCase();
+        if (!HOST_NAME.test(name)) throw new Error("--allow-host " + name + ": not a host name\n" + USAGE);
+        if (!allowHosts.includes(name)) allowHosts.push(name);
+        break;
+      }
+      case "--dev":
+        dev = true;
+        break;
+      case "--data":
+        dataDir = value(++i, "--data");
+        break;
+      case "--help":
+      case "-h":
+        help = true;
+        break;
+      default:
+        throw new Error("unknown argument " + String(arg) + "\n" + USAGE);
+    }
+  }
+  return { port, tailscale, allowHosts, dev, dataDir, help };
+}
+
+/** One entry of os.networkInterfaces(). */
+export interface NetIface {
+  readonly address: string;
+  readonly family: string | number;
+  readonly internal: boolean;
+}
+
+function ipv4Octets(s: string): number[] | null {
+  const m = /^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$/.exec(s);
+  if (!m) return null;
+  const o = m.slice(1).map(Number);
+  return o.every((n) => n <= 255) ? o : null;
+}
+
+/** Whether an address is in Tailscale's range, 100.64.0.0/10. */
+export function isTailscaleIpv4(address: string): boolean {
+  const o = ipv4Octets(address);
+  return o !== null && o[0] === 100 && o[1]! >= 64 && o[1]! <= 127;
+}
+
+/** The first IPv4 address in 100.64.0.0/10, in interface order; null when there is none. */
+export function pickTailscaleAddress(ifaces: Readonly<Record<string, readonly NetIface[] | undefined>>): string | null {
+  for (const list of Object.values(ifaces)) {
+    for (const a of list ?? []) {
+      if (a.internal || (a.family !== "IPv4" && a.family !== 4)) continue;
+      if (isTailscaleIpv4(a.address)) return a.address;
+    }
+  }
+  return null;
+}
+
+/** A Host value's name and port; null when it is malformed. */
+function splitHost(host: string): { name: string; port: number | null } | null {
+  const h = host.trim().toLowerCase();
+  let name: string;
+  let port: string | null;
+  if (h.startsWith("[")) {
+    const end = h.indexOf("]");
+    if (end < 0) return null;
+    name = h.slice(0, end + 1);
+    const rest = h.slice(end + 1);
+    if (rest === "") port = null;
+    else if (rest.startsWith(":")) port = rest.slice(1);
+    else return null;
+  } else {
+    const at = h.indexOf(":");
+    name = at < 0 ? h : h.slice(0, at);
+    port = at < 0 ? null : h.slice(at + 1);
+  }
+  if (name === "") return null;
+  if (port === null) return { name, port: null };
+  if (!/^[0-9]{1,5}$/.test(port)) return null;
+  return { name, port: Number(port) };
+}
+
+const LOOPBACK_NAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/**
+ * Whether a Host header names this server: a loopback name, the address the listener is bound
+ * to, or an --allow-host name, each with no port or this server's port. Any other name, such as
+ * one a rebinding DNS answer points here, is refused.
+ */
+export function hostAllowed(options: {
+  host: string | null;
+  port: number;
+  boundAddress: string;
+  allowHosts: readonly string[];
+}): boolean {
+  if (options.host === null) return false;
+  const split = splitHost(options.host);
+  if (!split) return false;
+  if (split.port !== null && split.port !== options.port) return false;
+  return LOOPBACK_NAMES.has(split.name) || split.name === options.boundAddress || options.allowHosts.includes(split.name);
+}
+
+/** A write must come from this server's own page: no Origin (not a browser) or http://<Host>. */
+export function originAllowed(options: { origin: string | null; host: string }): boolean {
+  if (options.origin === null) return true;
+  return options.origin.toLowerCase() === "http://" + options.host.trim().toLowerCase();
+}
+
+export type StaticTarget =
+  | { readonly kind: "file"; readonly name: string }
+  | { readonly kind: "notfound" }
+  | { readonly kind: "refused"; readonly why: string };
+
+/**
+ * The file a URL path names under the static root, as a relative name. "/" is index.html.
+ * Dot files and dot folders are never served; "..", empty parts, backslashes and NUL are refused.
+ */
+export function staticTarget(path: string): StaticTarget {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    return { kind: "refused", why: "a bad escape" };
+  }
+  if (!decoded.startsWith("/")) return { kind: "refused", why: "not an absolute path" };
+  if (decoded.includes("\0") || decoded.includes("\\")) return { kind: "refused", why: "a NUL or a backslash" };
+  if (decoded === "/") return { kind: "file", name: "index.html" };
+  const parts = decoded.slice(1).split("/");
+  for (const part of parts) {
+    if (part === "" || part === "." || part === "..") return { kind: "refused", why: "an empty or dot part" };
+    if (part.startsWith(".")) return { kind: "notfound" };
+  }
+  return { kind: "file", name: parts.join("/") };
+}
+
+const TYPES: Readonly<Record<string, string>> = {
+  html: "text/html; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  json: "application/json",
+  svg: "image/svg+xml",
+  png: "image/png",
+  ico: "image/x-icon",
+  txt: "text/plain; charset=utf-8",
+};
+
+export function contentType(name: string): string {
+  const base = name.slice(name.lastIndexOf("/") + 1);
+  const dot = base.lastIndexOf(".");
+  return (dot > 0 && TYPES[base.slice(dot + 1).toLowerCase()]) || "application/octet-stream";
+}
+
+/** HTML is never cached, so a new build shows on reload; scripts and styles too in dev. */
+export function cacheControl(options: { contentType: string; dev: boolean }): string {
+  if (options.contentType.startsWith("text/html") || options.dev) return "no-store";
+  return "no-cache";
+}

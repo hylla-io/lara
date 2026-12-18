@@ -1,0 +1,10 @@
+{
+  "name": "handstil",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Handwriting drawn by code. Placeholder in this build.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

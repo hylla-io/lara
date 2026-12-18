@@ -19,7 +19,7 @@ from .parsing import MAX_EXPR_LENGTH
 SECRET_HEADER = "x-fundera-secret"
 MAX_BODY_BYTES = 256_000
 MAX_STEPS = 50
-LEAN_ROUTES = ("/lean/check", "/lean/goal")
+LEAN_ROUTES = ("/lean/check", "/lean/goal", "/lean/check-statement", "/lean/try")
 MATH_ROUTES = {
     "/simplify": "simplify",
     "/expand": "expand",
@@ -33,6 +33,8 @@ MATH_ROUTES = {
     "/equal": "equal",
     "/check-steps": "check-steps",
     "/plot-data": "plot-data",
+    # Builds a Lean statement by rule; it runs no Lean, so it is a math route.
+    "/lean/skeleton": "lean-skeleton",
 }
 
 
@@ -141,6 +143,10 @@ class App:
         try:
             if path in LEAN_ROUTES:
                 assert self._lean is not None
+                if path == "/lean/check-statement":
+                    return Response(200, self._lean.check_statement(payload))
+                if path == "/lean/try":
+                    return Response(200, self._lean.try_tactics(payload))
                 allow_eval = payload.get("allow_eval") is True
                 run = self._lean.check if path == "/lean/check" else self._lean.goal
                 return Response(200, run(payload.get("source"), allow_eval=allow_eval))

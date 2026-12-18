@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { isModelError, ModelError } from "./errors.ts";
-import { fakeModel } from "./fake.ts";
+import { fakeEmbedder, fakeModel } from "./fake.ts";
 import { jsonlLedger, type LedgerFile, memoryLedger, totalByTag } from "./ledger.ts";
-import { withLimits } from "./limits.ts";
+import { withEmbedLimits, withLimits } from "./limits.ts";
+import { openAiEmbedder } from "./embed.ts";
 import type { Request } from "./types.ts";
 
 const ask = (tag?: string): Request => ({
@@ -253,5 +254,102 @@ describe("ledgers", () => {
         { ...base, outcome: "refused-by-limits", tag: "t" },
       ]),
     ).toEqual({ "": { calls: 2, inputTokens: 2, outputTokens: 2, costUsd: 1, unknownCostCalls: 1 } });
+  });
+});
+
+describe("one gate per ledger", () => {
+  test("a chat call and an embed call at the same moment cannot both take the last slot", async () => {
+    const ledger = memoryLedger();
+    const inner = fakeModel([answer(0)]);
+    const embedder = fakeEmbedder({ id: "e" });
+    const chat = withLimits(inner, { maxCalls: 1, ledger, now: clock() });
+    const embed = withEmbedLimits(embedder, { maxCalls: 1, ledger, now: clock() });
+    const results = await Promise.allSettled([chat.complete(ask()), embed.embed({ texts: ["x"] })]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(inner.requests.length + embedder.requests.length).toBe(1);
+  });
+
+  test("the same holds for a cost cap: two estimates cannot both fit the last room", async () => {
+    const ledger = memoryLedger();
+    const inner = fakeModel([answer(0.3)]);
+    const embedder = fakeEmbedder({ id: "e" });
+    const chat = withLimits(inner, { maxCostUsd: 0.5, estimateCostUsd: () => 0.3, ledger, now: clock() });
+    const embed = withEmbedLimits(embedder, { maxCostUsd: 0.5, estimateCostUsd: () => 0.3, ledger, now: clock() });
+    const results = await Promise.allSettled([embed.embed({ texts: ["x"] }), chat.complete(ask())]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+  });
+});
+
+describe("an embed that fails partway", () => {
+  /** Two batches: the first answers with a reported cost, the second fails. */
+  const halfway = (second: { status: number; body: unknown }) =>
+    openAiEmbedder({
+      baseUrl: "https://example.test/v1",
+      model: "m",
+      apiKey: () => "k",
+      maxBatchItems: 1,
+      fetch: (async (_url: unknown, init?: RequestInit) => {
+        const input = (JSON.parse(String(init?.body)) as { input: string[] }).input;
+        if (input[0] === "two") return new Response(JSON.stringify(second.body), { status: second.status });
+        return new Response(JSON.stringify({ data: [{ index: 0, embedding: [1, 0] }], model: "m", usage: { prompt_tokens: 4, cost: 0.002 } }));
+      }) as unknown as typeof fetch,
+    });
+
+  test("records the real spend of the batches that succeeded", async () => {
+    const ledger = memoryLedger();
+    const embed = withEmbedLimits(halfway({ status: 500, body: "down" }), { ledger, now: clock(), maxCostUsd: 1, estimateCostUsd: () => 0.01 });
+    const error = await embed.embed({ texts: ["one", "two"] }).catch((e: unknown) => e);
+    expect(isModelError(error, "provider-error")).toBe(true);
+    const entry = (await ledger.entries())[0];
+    expect(entry).toMatchObject({ outcome: "provider-error", requests: 2, inputTokens: 4, costUsd: 0.002, costEstimateUsd: 0.01 });
+  });
+
+  test("the cap still counts such a call at no less than its estimate", async () => {
+    const ledger = memoryLedger();
+    const embed = withEmbedLimits(halfway({ status: 500, body: "down" }), { ledger, now: clock(), maxCostUsd: 0.015, estimateCostUsd: () => 0.01 });
+    await embed.embed({ texts: ["one", "two"] }).catch(() => undefined);
+    // 0.01 counted for the failed call (not just its 0.002), so another 0.01 would pass 0.015.
+    expect(isModelError(await embed.embed({ texts: ["one"] }).catch((e: unknown) => e), "refused-by-limits")).toBe(true);
+  });
+});
+
+describe("reservations shared by ledger file", () => {
+  /** A model whose calls wait until the test answers them. */
+  function heldModel() {
+    const waiting: Array<() => void> = [];
+    const model = {
+      calls: 0,
+      complete(): Promise<{ text: string; model: string; usage: { inputTokens: number; outputTokens: number; costUsd: number } }> {
+        model.calls += 1;
+        return new Promise((resolve) => waiting.push(() => resolve({ text: "ok", model: "m", usage: { inputTokens: 1, outputTokens: 1, costUsd: 0 } })));
+      },
+    };
+    return { model, answerAll: () => waiting.splice(0).forEach((w) => w()) };
+  }
+
+  test("two ledger objects over one file share one gate: two calls at once cannot both take the last slot", async () => {
+    const files = new Map<string, string>();
+    const file: LedgerFile = {
+      append: async (p, t) => void files.set(p, (files.get(p) ?? "") + t),
+      read: async (p) => files.get(p) ?? null,
+    };
+    // The same file named two ways, through two ledger objects, as two parts of a server open it.
+    const a = jsonlLedger({ path: "/data/shared-ledger.jsonl", file });
+    const b = jsonlLedger({ path: "/data/x/../shared-ledger.jsonl", file });
+    expect(a.key).toBe(b.key);
+    const held = heldModel();
+    const one = withLimits(held.model, { maxCalls: 1, ledger: a, now: clock(), onLedgerError: () => {} });
+    const two = withLimits(held.model, { maxCalls: 1, ledger: b, now: clock(), onLedgerError: () => {} });
+    const first = one.complete(ask());
+    const second = two.complete(ask()).catch((e: unknown) => e);
+    await new Promise((r) => setTimeout(r, 5));
+    held.answerAll();
+    await first;
+    expect(isModelError(await second, "refused-by-limits")).toBe(true);
+    expect(held.model.calls).toBe(1);
+  });
+
+  test("memory ledgers keep a gate each, by object", () => {
+    expect(memoryLedger().key).toBeUndefined();
   });
 });

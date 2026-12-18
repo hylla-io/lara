@@ -84,6 +84,53 @@ with karta's `proposeSameAs`, and asks the model about each with both definition
 "yes" joins the pair through karta, "related-but-different" adds a `contrasts` link, "no"
 leaves them apart. A join karta refuses is recorded and left out.
 
+## A library of books
+
+A library is a folder holding `library.json`: several books, each with its own karta graph and
+source marks, the join's decisions and a person's rulings on them.
+
+- `addBook(library, graph)` adds one book's graph (one source, no joins yet).
+- `joinCandidates` proposes pairs of concepts from different books by name (titles and aliases,
+  karta's `nameSimilarity`) or by definition, through an injected `DefinitionScorer` (default:
+  content-word overlap). A proposal is never a merge.
+- `joinLibrary` asks the model about the pairs in small batches (`DEFAULT_BATCH_SIZE` 6) with
+  `JOIN_SCHEMA`: for each pair `same`, `different` or `one-generalises-the-other` (with the
+  general side), a reason, and how the books' notation differs. Each verdict is a recorded
+  decision. A `same` verdict is applied only when the names (titles or aliases) match, at least
+  `DEFAULT_MIN_NAME_FOR_SAME` 0.8, and the definitions agree, at least `DEFAULT_MIN_AGREEMENT_FOR_SAME`
+  0.25, by `definitionAgreement`: content-word overlap with a stop list and common mathematical
+  words left out, each word weighted by how rare it is across the library's definitions.
+  Otherwise it is held, with the reason, until a person accepts it, so no merge rests on the
+  model's word alone; a join under other names always needs a person. Every call goes through a call log
+  (`library-join-calls.jsonl`) keyed by the batch's content, and the library is saved after each
+  batch, so a stopped join goes on without paying again; a call possibly paid and lost is not
+  asked again without `retryLost`.
+- `mergeLibrary` rebuilds one graph from the books and the decisions in force: `same` joins
+  through karta (with its merge record), `one-generalises-the-other` adds an `encompasses` link
+  labelled "generalises", the rest do nothing. With it comes a concept map: for each concept,
+  per book, its name there, its definition there and where it is, and the notation differences.
+- `overrule` adds a person's ruling; the newest is in force, and `clear` drops them. Since the
+  merged graph is always rebuilt, a ruling undoes or makes a merge at once. A decision whose
+  definitions changed since it was made is stale: left out, and asked again.
+- `libraryReport` gives the library as Markdown.
+
+## The whole-book route
+
+`runWholeBook` sends the whole book as the same first text of every call, so a provider that
+caches a repeated prefix reads it from its cache after the first call, and asks one question
+per pass: the concepts of each chapter (with the section each is in), the dependencies among all
+of them, the problems. Nothing is cut into windows or stored but the answers, kept in the call
+log `whole-calls.jsonl`; a second run replays them and pays nothing. Answers are checked as in
+the windowed read and asked again once with their faults.
+
+`SUBQ_SAVANT` holds what a reader found about SubQ Savant: an OpenAI-compatible endpoint at
+`https://api.subq.ai/v1`, model `subq-savant-1.4`, a context of 4 million tokens, cached input
+cheaper than fresh. As the reader reported, unverified: nothing here has called it.
+`savantModel` makes the uttag model; its key is read from `SUBQ_API_KEY` at each call.
+`estimateWholeBook` guesses the cost before any call from the prices you pass in
+(`CachedPrices`, with a note on where they come from), and `wholeBookRefusal` refuses a book that
+does not fit the context or whose worst case (no cache, every retry) is over the cap.
+
 ## Command line
 
 ```sh
@@ -96,7 +143,19 @@ bun run apps/lara-bok/src/main.ts join calc-ex.json other.json --state jobs/calc
   --model sonnet --max-usd 1 --usd-in 3 --usd-out 15
 bun run apps/lara-bok/src/main.ts report both.json --out both.md
 bun run apps/lara-bok/src/main.ts put --graph both.json --server http://127.0.0.1:<port>
+bun apps/lara-bok/src/cli.ts library add calc.json --library lib
+bun apps/lara-bok/src/cli.ts library add book.md --whole-book --library lib --id alg --title "Algebra" --author "A. Author" \
+  --licence public-domain --redistributable --usd-in <fresh> --usd-cached-in <cached> --usd-out <out> --dry-run
+bun apps/lara-bok/src/cli.ts library join --library lib --model sonnet --max-usd 1 --usd-in 3 --usd-out 15 --yes
+bun apps/lara-bok/src/cli.ts library report --library lib --out lib/report.md
+bun apps/lara-bok/src/cli.ts library overrule <decision> --library lib --verdict different --reason "<why>" --by "<name>"
 ```
+
+`library add --whole-book` prints the plan and the estimate and sends nothing without `--yes`;
+`--dry-run` runs the plan on a fake model. With `--yes` it needs `--max-usd` and all three
+prices, refuses before any call when the worst case is over the cap, and writes the answers'
+call log under `lib/jobs/<id>`. `library join` writes `merged.json` and `concept-map.json` into
+the library folder; `--dry-run` lists the batches.
 
 Without `--yes` it prints the estimate (windows times estimated tokens, and the worst case with
 every retry) and sends nothing. With `--yes`, `--max-usd` with `--usd-in` and `--usd-out` is

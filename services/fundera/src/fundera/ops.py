@@ -12,6 +12,7 @@ import sympy
 
 from .equality import check_equal
 from .errors import ComputeError, InputError
+from .lean_skeleton import skeleton
 from .parsing import Syntax, parse, parse_expression, parse_symbol, render
 from .plot import plot_data
 from .steps import check_steps
@@ -176,6 +177,7 @@ OPERATIONS: dict[str, Callable[[Payload], dict[str, Any]]] = {
     "equal": equal,
     "check-steps": steps,
     "plot-data": plot,
+    "lean-skeleton": skeleton,
 }
 
 

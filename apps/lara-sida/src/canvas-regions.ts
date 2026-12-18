@@ -1,0 +1,297 @@
+/**
+ * Sections on the canvas as plain data: which strokes a drawn outline takes, the picture that goes
+ * to the reader, how a result shows beside or in place of the ink, the doubts a person can fix,
+ * the words for each state, and the ends of a portal. The page draws what these decide.
+ */
+import type { Stroke } from "linje";
+import { membersOf, newSection, type Region as YtaRegion, type Section } from "lara-yta";
+import type { CanvasRect, Portal, PortalEnd, Region, RegionResult, ResultKind, Want } from "./canvas-api.ts";
+import { PNG_MAX_BYTES } from "./canvas-api.ts";
+import type { SectionShape } from "./canvas-input.ts";
+
+/** The outline in lara-yta's terms, for its membership rule and its rasteriser. */
+export function ytaRegion(shape: { readonly rect: CanvasRect; readonly lasso?: readonly (readonly [number, number])[] }): YtaRegion {
+  if (shape.lasso && shape.lasso.length >= 3) return { kind: "lasso", points: shape.lasso.map(([x, y]) => ({ x, y })) };
+  const r = shape.rect;
+  return { kind: "rect", rect: { minX: r.x, minY: r.y, maxX: r.x + r.w, maxY: r.y + r.h } };
+}
+
+/** The strokes a section takes: those with at least half their samples inside (lara-yta's rule). */
+export function strokesInShape(shape: SectionShape, strokes: Iterable<Stroke>): string[] {
+  return membersOf(ytaRegion(shape), strokes);
+}
+
+/** The region as a lara-yta section, which is what its rasterise draws. */
+export function sectionOf(region: Pick<Region, "id" | "rect" | "lasso" | "strokeIds">): Section {
+  return newSection(region.id, ytaRegion(region), region.strokeIds);
+}
+
+// ---- the picture -----------------------------------------------------------------------------
+
+/** On the PNG the pen's line is about this many pixels wide: thick enough for a model to read. */
+export const RASTER_PEN_PX = 4;
+
+/**
+ * Pixels per canvas unit for the picture. Strokes are drawn at a width in canvas units that
+ * depends on the zoom they were written at, so the scale follows the strokes' own widths: small
+ * writing done zoomed in is drawn larger, big writing done zoomed out smaller. Kept between 0.5
+ * and 8; the rasteriser's own caps (2048 a side, 4 million pixels) still apply.
+ */
+export function rasterScale(strokes: readonly Stroke[]): number {
+  const widths = strokes.map((s) => s.meta.baseWidth).filter((w) => w > 0).sort((a, b) => a - b);
+  const median = widths[Math.floor(widths.length / 2)];
+  if (median === undefined) return 2;
+  return Math.min(8, Math.max(0.5, RASTER_PEN_PX / median));
+}
+
+/** The pixel caps tried in turn: a picture whose PNG is over the contract's 6 MiB is drawn again smaller. */
+export const RASTER_TRIES: readonly number[] = [4_000_000, 2_000_000, 1_000_000, 500_000];
+
+export const pngFits = (bytes: number): boolean => bytes <= PNG_MAX_BYTES;
+
+/** Base64 of bytes, in pieces so a large picture does not overflow the argument list. */
+export function bytesToBase64(bytes: Uint8Array, encode: (binary: string) => string = btoa): string {
+  let binary = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  return encode(binary);
+}
+
+// ---- showing a region -------------------------------------------------------------------------
+
+/** The person's choice for a converted region: only their ink, only the result in its place, or both side by side. */
+export const SHOW_MODES = ["ink", "result", "both"] as const;
+export type ShowMode = (typeof SHOW_MODES)[number];
+export const SHOW_NAMES: Readonly<Record<ShowMode, string>> = { ink: "My ink", result: "Result", both: "Both" };
+export const SHOW_KEY = "lara-canvas-show";
+
+/** What shows when the person has not chosen: both, or the result alone when the ink is gone (dropped after converting). */
+export function defaultShow(inkPresent: boolean): ShowMode {
+  return inkPresent ? "both" : "result";
+}
+
+export function parseShowModes(text: string | null): Record<string, ShowMode> {
+  if (text === null) return {};
+  try {
+    const v: unknown = JSON.parse(text);
+    if (typeof v !== "object" || v === null || Array.isArray(v)) return {};
+    const out: Record<string, ShowMode> = {};
+    for (const [k, m] of Object.entries(v)) if ((SHOW_MODES as readonly unknown[]).includes(m)) out[k] = m as ShowMode;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Where the result card goes, if anywhere: over the ink, or beside it to the right. */
+export function resultPlace(region: Region, mode: ShowMode): "over" | "beside" | null {
+  if (region.state !== "converted" || !region.result) return null;
+  if (mode === "ink") return null;
+  return mode === "result" ? "over" : "beside";
+}
+
+/** Whether the region's own strokes are hidden, as when its result stands in their place. */
+export function inkHidden(region: Region, mode: ShowMode): boolean {
+  return resultPlace(region, mode) === "over";
+}
+
+export const KIND_NAMES: Readonly<Record<ResultKind, string>> = { text: "text", latex: "LaTeX", lean: "Lean", graph: "a graph", image: "an image" };
+
+export interface ConvertChoice {
+  readonly want: Want;
+  readonly label: string;
+}
+
+/** The handle menu's conversions, in the order the developer named them. */
+export const CONVERT_CHOICES: readonly ConvertChoice[] = [
+  { want: "text", label: "Text" },
+  { want: "latex", label: "LaTeX" },
+  { want: "lean", label: "Lean" },
+  { want: "graph", label: "Graph" },
+  { want: "image", label: "Keep as image" },
+  { want: "auto", label: "You choose" },
+];
+
+export function regionName(region: Pick<Region, "title">, n: number): string {
+  const t = region.title?.trim();
+  return t ? t : "Section " + n;
+}
+
+/** The one sentence a state change says, for the status line and the handle's name. */
+export function stateWords(region: Region): string {
+  switch (region.state) {
+    case "ink":
+      return "Not converted";
+    case "converting":
+      return "Converting";
+    case "converted":
+      return region.result ? "Converted to " + KIND_NAMES[region.result.kind] : "Converted";
+    case "failed":
+      return "Could not convert" + (region.error ? ": " + region.error.slice(0, 200) : "");
+  }
+}
+
+// ---- doubts ---------------------------------------------------------------------------------
+
+export interface DoubtSegment {
+  readonly text: string;
+  /** The index of the doubt this piece is, if it is one. */
+  readonly doubt?: number;
+}
+
+/** The field of a result that doubts point into, and that a person corrects. */
+export function editableText(result: RegionResult): string | undefined {
+  if (result.kind === "text") return result.text;
+  if (result.kind === "latex") return result.latex;
+  if (result.kind === "lean") return result.lean?.statement;
+  return undefined;
+}
+
+/**
+ * The text cut at each doubt's first place, in order; a doubt whose words are not in the text,
+ * or overlap an earlier one, is left out of the underlining (the page lists it below instead).
+ */
+export function doubtSegments(text: string, doubts: readonly { readonly text: string }[]): { segments: DoubtSegment[]; unplaced: number[] } {
+  const spans: { start: number; end: number; doubt: number }[] = [];
+  const unplaced: number[] = [];
+  doubts.forEach((d, i) => {
+    let from = 0;
+    for (;;) {
+      const at = d.text === "" ? -1 : text.indexOf(d.text, from);
+      if (at < 0) {
+        unplaced.push(i);
+        return;
+      }
+      const end = at + d.text.length;
+      if (!spans.some((s) => at < s.end && s.start < end)) {
+        spans.push({ start: at, end, doubt: i });
+        return;
+      }
+      from = at + 1;
+    }
+  });
+  spans.sort((a, b) => a.start - b.start);
+  const segments: DoubtSegment[] = [];
+  let at = 0;
+  for (const s of spans) {
+    if (s.start > at) segments.push({ text: text.slice(at, s.start) });
+    segments.push({ text: text.slice(s.start, s.end), doubt: s.doubt });
+    at = s.end;
+  }
+  if (at < text.length) segments.push({ text: text.slice(at) });
+  return { segments, unplaced };
+}
+
+/** The result with one doubt settled: its words replaced at their first place, and the doubt gone. */
+export function fixDoubt(result: RegionResult, index: number, replacement: string): RegionResult {
+  const doubt = result.doubts?.[index];
+  if (!doubt) return result;
+  const doubts = (result.doubts ?? []).filter((_, i) => i !== index);
+  const swap = (s: string): string => {
+    const at = s.indexOf(doubt.text);
+    return at < 0 ? s : s.slice(0, at) + replacement + s.slice(at + doubt.text.length);
+  };
+  return withText({ ...result, doubts }, (s) => swap(s));
+}
+
+/** The result with its editable field set to new words, as a person typed them; the doubts are settled by it. */
+export function editResult(result: RegionResult, text: string): RegionResult {
+  return withText({ ...result, doubts: [] }, () => text);
+}
+
+function withText(result: RegionResult, f: (s: string) => string): RegionResult {
+  const { doubts, ...rest } = result;
+  const base: RegionResult = doubts && doubts.length > 0 ? { ...rest, doubts } : rest;
+  if (result.kind === "text" && result.text !== undefined) return { ...base, text: f(result.text) };
+  if (result.kind === "latex" && result.latex !== undefined) return { ...base, latex: f(result.latex) };
+  // A Lean statement changed by hand has not been checked.
+  if (result.kind === "lean" && result.lean) return { ...base, lean: { statement: f(result.lean.statement), checked: "not-run" } };
+  return base;
+}
+
+/** The words that say how a Lean statement stands. */
+export function leanWords(lean: NonNullable<RegionResult["lean"]>): string {
+  if (lean.checked === "yes") return "Checked by Lean" + (lean.by ? " (" + lean.by + ")" : "") + ".";
+  if (lean.checked === "no") return "Lean found " + (lean.errors?.length ?? 0) + ((lean.errors?.length ?? 0) === 1 ? " error." : " errors.");
+  return "Not checked by Lean.";
+}
+
+// ---- portals ----------------------------------------------------------------------------------
+
+/** A portal's end at a canvas point: the region there, if the point is inside one, else the place. */
+export function portalEndAt(point: { readonly x: number; readonly y: number }, regions: Iterable<Region>): PortalEnd {
+  for (const r of regions) {
+    const { x, y, w, h } = r.rect;
+    if (point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h) return { x: point.x, y: point.y, region: r.id };
+  }
+  return { x: point.x, y: point.y };
+}
+
+export function makePortal(o: { readonly id: string; readonly page: string; readonly from: PortalEnd; readonly toPage: string; readonly to: PortalEnd; readonly label?: string; readonly created: number }): Portal {
+  return {
+    id: o.id,
+    page: o.page,
+    from: o.from,
+    to: { ...o.to, page: o.toPage },
+    ...(o.label !== undefined && o.label.trim() !== "" ? { label: o.label.trim().slice(0, 200) } : {}),
+    by: "person",
+    created: o.created,
+  };
+}
+
+/** The source of a portal being made, kept across a page change so it can end on another page. */
+export interface PendingPortal {
+  readonly page: string;
+  readonly from: PortalEnd;
+}
+
+export const PENDING_PORTAL_KEY = "lara-portal-from";
+
+export function parsePendingPortal(text: string | null): PendingPortal | null {
+  if (text === null) return null;
+  try {
+    const v = JSON.parse(text) as { page?: unknown; from?: { x?: unknown; y?: unknown; region?: unknown } };
+    if (typeof v.page !== "string" || typeof v.from?.x !== "number" || typeof v.from.y !== "number") return null;
+    const region = typeof v.from.region === "string" ? v.from.region : undefined;
+    return { page: v.page, from: region !== undefined ? { x: v.from.x, y: v.from.y, region } : { x: v.from.x, y: v.from.y } };
+  } catch {
+    return null;
+  }
+}
+
+/** Where a jump to a canvas point is written in the address, so another page can open there. */
+export function placeQuery(o: { readonly page: string; readonly x: number; readonly y: number; readonly zoom?: number; readonly region?: string; readonly back?: string }): string {
+  const p = new URLSearchParams({ page: o.page, at: o.x.toFixed(1) + "," + o.y.toFixed(1) + (o.zoom !== undefined ? "," + o.zoom.toFixed(3) : "") });
+  if (o.region !== undefined) p.set("region", o.region);
+  if (o.back !== undefined) p.set("back", o.back);
+  return "?" + p.toString();
+}
+
+/** Reads ?at=x,y[,zoom]. */
+export function parseAt(value: string | null): { x: number; y: number; zoom?: number } | null {
+  if (value === null) return null;
+  const parts = value.split(",").map(Number);
+  const [x, y, zoom] = parts;
+  if (parts.length < 2 || parts.length > 3 || x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if (zoom !== undefined && !(Number.isFinite(zoom) && zoom > 0)) return null;
+  return zoom !== undefined ? { x, y, zoom } : { x, y };
+}
+
+/** How long to wait before asking again how conversions stand: quick at first, then slower. */
+export function pollDelay(attempt: number): number {
+  return Math.min(10_000, 1000 * 1.5 ** Math.max(0, attempt));
+}
+
+/** Whether the page still polls: only while some region is converting; a failed or converted one is never polled again. */
+export function stillConverting(regions: Iterable<Region>): boolean {
+  for (const r of regions) if (r.state === "converting") return true;
+  return false;
+}
+
+/** The regions whose state changed between two answers, for one announcement each. */
+export function stateChanges(before: ReadonlyMap<string, Region>, after: readonly Region[]): Region[] {
+  return after.filter((r) => {
+    const b = before.get(r.id);
+    return b !== undefined && b.state !== r.state && (r.state === "converted" || r.state === "failed");
+  });
+}

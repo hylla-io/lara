@@ -7,7 +7,7 @@
 import { join } from "node:path";
 
 /** A job's passes; each keeps its own state, call log and ledger, so the caps of one never count another. */
-export type Pass = "book" | "problems" | "join";
+export type Pass = "book" | "problems" | "join" | "library-join" | "whole";
 
 /** The files of one pass of a job, all inside its state folder. The book pass keeps the plain names. */
 export function jobFiles(stateDir: string, pass: Pass = "book"): { state: string; calls: string; ledger: string } {

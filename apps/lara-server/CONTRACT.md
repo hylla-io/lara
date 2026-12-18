@@ -57,22 +57,25 @@ Every POST, PUT or DELETE to `/api/`: Origin absent or this server's own (`<sche
 the scheme as above); for POST and PUT also `Content-Type: application/json` (a DELETE has no
 body, and as a method a cross-site browser must ask about first, it needs none);
 body at most 8 MiB, except `PUT /api/hand` and `POST /api/hand/advise`, whose body may be 12 MiB
-and 64 KiB (12,648,448 bytes): a 4 MiB hand with an 8 MiB progress. Every endpoint, the stroke
+and 64 KiB (12,648,448 bytes): a 4 MiB hand with an 8 MiB progress, and
+`POST /api/canvas/region/<id>/convert`, whose body may be 8 MiB and 64 KiB (8,454,144 bytes): the
+base64 of a 6 MiB PNG and the JSON around it. Every endpoint, the stroke
 endpoints too, answers a refusal as a JSON error.
 
 | When | Status | error |
 | --- | --- | --- |
-| Not GET or POST (export and search: not GET; graph and hand: not GET or PUT; a section by id: not POST or DELETE) | 405 | `method` |
+| Not GET or POST (export and search: not GET; graph and hand: not GET or PUT; a section by id: not POST or DELETE; the canvas routes: see "The canvas") | 405 | `method` |
 | Another Origin | 403 | `origin` |
 | Not `application/json` | 415 | `content-type` |
-| Body over its limit (8 MiB; the hand routes above, 12 MiB and 64 KiB) | 413 | `too-large`, message `the request is larger than <n> bytes` |
+| Body over its limit (8 MiB; the hand routes above, 12 MiB and 64 KiB; convert, 8 MiB and 64 KiB) | 413 | `too-large`, message `the request is larger than <n> bytes` |
 | Storage full (the page or byte cap) | 507 | `full` |
 | Unknown path | 404 | `not-found` |
 
 ## Strokes
 
 - `GET /api/strokes?page=<id>` → 200 `{ page, strokes: StrokeJson[] }` (visible strokes, oldest first); 400 `bad-request` bad page.
-- `POST /api/strokes?page=<id>`, body a linje stroke → 200 `{ stored: boolean, id }`; 400 `bad-request` bad page or stroke; 507 `full`.
+- `POST /api/strokes?page=<id>`, body a linje stroke → 200 `{ stored: boolean, id }`; 400 `bad-request` bad page or stroke; 507 `full`;
+  409 `ink-not-stored` when the settings say `ink.keep: "never-store"` (see "The canvas").
 
 A stroke is linje's JSON form, version 1 or 2 (`v`): linje writes 2 only for a stroke with a
 `twist` channel or a clean `shape`, else 1, and reads both. Any other version is 400
@@ -320,33 +323,203 @@ A page's sections are its section entries folded in arrival order: an add makes 
 (a second add of the id, even after a remove, is ignored); a set changes a live section (a
 content of another kind is ignored); a remove ends it.
 
+## The canvas
+
+The contract the page builder and this server hold to, word for word as it was given:
+
+THE CANVAS CONTRACT both the server builder and the page builder hold to (the server builder writes it into apps/lara-server/CONTRACT.md word for word and may only ADD to it; all bodies JSON; errors { error, message }; every write needs the page's Origin and Content-Type application/json):
+- A canvas is a page id. Strokes stay as today (POST /api/strokes with linje stroke JSON v1 or v2, GET /api/strokes?page=); the page sends strokes already thinned.
+- GET /api/canvas?page=<id> -> { page, regions: Region[], portals: Portal[], view?: { x, y, zoom } }.
+- Region = { id, page, rect: { x, y, w, h } (canvas units), lasso?: [x, y][] , title?: string, state: "ink" | "converting" | "converted" | "failed", strokeIds: string[], image?: { blob: string (key), width, height }, result?: { kind: "text" | "latex" | "lean" | "graph" | "image", text?: string, latex?: string, lean?: { statement: string, checked: "yes" | "no" | "not-run", by?: string, errors?: string[] }, graph?: { nodes: [{ id, label }], edges: [{ from, to, label? }] }, note?: string, doubts?: [{ text, alternatives?: string[] }] }, error?: string, created, changed }.
+- PUT /api/canvas/region { page, region: { id, rect, lasso?, title?, strokeIds } } -> { region } (create or change shape; state untouched). DELETE /api/canvas/region/<id>?page= -> { ok: true }.
+- POST /api/canvas/region/<id>/convert { page, want: "text" | "latex" | "lean" | "graph" | "image" | "auto", png: string (base64 of a PNG, at most 6 MiB decoded), width, height } -> 202 { region } with state "converting"; the server stores the PNG as a blob, asks the reader model with that picture, and sets state "converted" with result, or "failed" with error; the page polls GET /api/canvas?page=. "image" keeps the PNG as the result with no model call. "lean" first reads LaTeX then asks the math service for a checked statement when it is ready, else checked "not-run". 503 { error: "no-reader" } when no reader is configured.
+- POST /api/canvas/region/<id>/result { page, result } -> { region } (the person corrects the result by hand).
+- GET /api/blob/<key> -> the PNG bytes (image/png), only keys the canvas stored.
+- Portal = { id, page, from: { x, y, region?: string }, to: { page, x, y, region?: string }, label?: string, by: "person" | "agent", created }. PUT /api/canvas/portal { page, portal } -> { portal }. DELETE /api/canvas/portal/<id>?page= -> { ok: true }.
+- PUT /api/canvas/view { page, view: { x, y, zoom } } -> { ok: true } (remembered per page).
+- GET /api/search?q=&mode=words|meaning|both -> { hits: [{ page, section?: string, region?: string, snippet, score, by: "words" | "meaning" | "both" }], meaning: "on" | "off" } (regions' result text is searched too; "meaning" is off unless an embedder is configured).
+- Settings: GET /api/settings -> { ink: { keep: "keep" | "drop-after-convert" | "never-store", level: "least" | "default" | "full" }, chrome: { mode: "zen" | "standard", corner: "tl" | "tr" | "bl" | "br" } }; PUT /api/settings { patch } -> the settings. Default keep "keep", level "default", mode "zen", corner "tr". With "drop-after-convert" the server removes a region's strokes when its state becomes converted; with "never-store" it refuses POST /api/strokes with 409 { error: "ink-not-stored" } and the page keeps ink in memory only.
+
+What follows adds to it; nothing above is taken back.
+
+**The portal write.** The body of `PUT /api/canvas/portal` is `{ page, portal: { id, from: { x, y,
+region? }, to: { page, x, y, region? }, label?, by } }`: `portal` holds exactly those keys. The
+portal's `page` is the body's `page`, and `created` is set by the server; a `portal` that
+carries `page` or `created` (or any other key) is refused 400 `bad-request`. The answer is the
+whole Portal, with `page` and `created`.
+
+**Origin on writes.** As for every write to `/api/` (see "Writes to /api/"): a write with no
+`Origin` header is accepted, since programs that are not browsers (the CLI, an agent, curl) send
+none; a write whose `Origin` is not this server's own (`<scheme>://<Host>`) is refused 403
+`origin`. The contract's "every write needs the page's Origin" means no other site's Origin.
+
+**Paths and methods.** `/api/canvas`: GET. `/api/canvas/region`, `/api/canvas/portal`,
+`/api/canvas/view`: PUT. `/api/canvas/region/<id>` and `/api/canvas/portal/<id>`: DELETE.
+`/api/canvas/region/<id>/convert` and `.../result`: POST. `/api/blob/<key>`: GET.
+`/api/settings`: GET and PUT. Any other method is 405 `method`; another path under
+`/api/canvas/` is 404 `not-found`. A DELETE has no body and, as everywhere on this server, needs
+the page's Origin but no JSON type.
+
+**Ids and limits** (lara-delat's `canvas.ts`, the same readers for what the page sends and for
+what sync brings). A region or portal id is a section id: 1 to 128 of A-Z, a-z, 0-9, `.`, `_`
+and `-`, starting with a letter or digit (it is in URLs). Coordinates are finite and within
+1e9; `w` and `h` not below 0; `zoom` from 0.001 to 1000. `lasso`: 3 to 4096 `[x, y]` points.
+`title` at most 200 characters; `strokeIds` at most 10,000 ids of 1 to 128 characters. A result:
+`text`, `latex` and `lean.statement` at most 20,000 characters each; `lean.errors` at most 20 of
+2,000; `lean.by` at most 200; a graph at most 200 nodes (ids 1 to 64 characters, each once) and
+400 edges, every edge joining two of its nodes, labels at most 200; `note` at most 2,000;
+`doubts` at most 20, each text and alternative at most 500, at most 5 alternatives. The field
+the result's kind names must be there (`text` for text, `latex` for latex, `lean` for lean,
+`graph` for graph); `image` needs none, its picture is the region's `image`. No other key is
+taken. A write whose change-log entry would pass 256 KB (lara-delat's cap for one entry; the log
+reads back none larger) is 400 `bad-request`; a conversion answer that large fails with `the
+reader's answer is too large to keep; mark a smaller region`. A refusal is 400 `bad-request`
+with the reason.
+
+**Regions.** A region is made in state `ink`. PUT changes only its shape; its state, picture and
+result stay. A removed region id is not used again: a PUT with it is 409 `removed` (two devices
+can then never bring a removed region back by a late write). Regions and portals are listed by
+the time they were made, then id. `created` and `changed` are epoch ms as the writing device
+gave them; `changed` moves on every shape or state change.
+
+**States.** `converting` keeps the last result (and its search text) until the new one comes;
+`converted` replaces the result and clears `error`; `failed` sets `error` and keeps the last
+result. A result the person sets by hand while a conversion runs stands: the conversion's answer
+is then dropped.
+
+**Convert.** The order of the checks: the body (400 `bad-request`: not an object, no page id,
+`want` not one of the six), the region (404 `not-found`), the reader (503 `no-reader`, for every
+`want` but `image`), the PNG (400 `bad-request`: not base64, not a PNG by its own bytes (the
+signature, an IHDR chunk first with valid bit depth and colour type, then every chunk walked in
+order, each whole inside the bytes, with a type of four ASCII letters and a correct CRC, no second
+IHDR, up to an empty IEND chunk with nothing after it), or `width` and `height` not the PNG's own; 413 `too-large`: over 6 MiB decoded,
+a side over 8192 pixels, or over 16,777,216 pixels in all), then one job per region: 409 `busy`
+while one runs for it. Then the PNG is stored as a blob under its sha256 (507 `full` at the byte
+cap) and the region set `converting` with `image: { blob, width, height }`; the job runs in the
+background. The reader is the one the server was started with (`--reader`, see "The reader"),
+under the same daily cap and ledger, tagged `lara-canvas-convert`. The model is sent the picture
+and a task that asks for exactly the wanted kind (`auto`: it chooses among text, latex and graph
+and says which in `kind`), with a JSON schema; the reply is checked (the kind, the kind's field
+not empty, the limits above) with one repair round. The picture's writing is named as notes, not
+instructions. Failures, as `error`, in plain words and never quoting the model:
+`converting this would pass the spending cap for today`, `the reader's answer did not have the
+asked shape; convert again`, `the reader could not read this; convert again`, `the conversion
+stopped on the server; convert again`, `the conversion took longer than <n> seconds and was stopped;
+convert again`. A graph edge whose `from` or `to` is not one of the reply's node ids is dropped
+(as the page drops it when it draws), not a failure.
+
+**Time limit and queue.** Each conversion that calls the model runs under a time limit,
+`--convert-timeout <seconds>` (1 to 3600, default 120): when it passes, the model call is
+aborted and the region is set `failed` with `the conversion took longer than <n> seconds and was
+stopped; convert again`. At most 2 conversions call the model at once, across all regions and
+pages; the rest wait in order, their regions still `converting`, and start as one ends. `image`
+needs no model call and never waits. The page stops polling once no region is `converting`.
+
+A server that stops while a region converts marks it
+`failed` at its next start: `the server restarted before this conversion finished; convert
+again`. Nothing of a job survives a restart.
+
+**Lean.** For `want: "lean"` the model gives LaTeX (`latex`) and one Lean 4 statement (a header
+without a proof). The server then calls the math service through the same door as `/api/math/`
+(the same FUNDERA_SECRET, the same loopback address rule, a 120 s limit): when the service is not
+ready, nothing is called. With no statement from the model it first asks `/lean/skeleton`
+(`{ latex, kind: "claim" }`) for one built by rule. A statement holding `#`, `:=` or a word
+such as `include_str`, `set_option`, `import`, `axiom`, `macro` or `IO` is not sent. Then
+`/lean/check-statement` (`{ lean }`): `elaborates: true` is `checked: "yes"` (Lean reads the
+statement; it is not a proof), `false` is `checked: "no"` with Lean's errors as `"line <n>:
+<message>"`; `by` is `"Lean, through the math service (/lean/check-statement)"`. Every other
+outcome (no service, no statement, a refused statement, any status but 200, an answer that does
+not read) is `checked: "not-run"`, with the reason added to `note`. The statement kept is the one
+sent, never the service's printed form.
+
+**Pictures.** `GET /api/blob/<key>` answers only a sha256 key that some region's `image` names
+(on any page, now or before), and only when the stored bytes still read as a PNG; else 404
+`not-found`. The answer is `image/png` with `X-Content-Type-Options: nosniff`,
+`Content-Security-Policy: default-src 'none'; sandbox`, `Content-Disposition: inline` and
+`Cache-Control: no-store`. The blob is in the same store as synced blobs (`data/blobs/`), so a
+paired device fetches it by `/sync/blob/<sha256>`.
+
+**Result by hand.** `POST /api/canvas/region/<id>/result` sets `converted` with the result,
+`by: "person"` in the entry; 400 `bad-request` for a result that does not read, or kind `image`
+on a region with no picture; 404 `not-found`.
+
+**Settings.** `PUT /api/settings` with `{ patch: { ink?: { keep?, level? }, chrome?: { mode?,
+corner? } } }`, at least one setting; each given replaces that one. 400 `bad-request` otherwise.
+`ink.level` and `chrome` are kept for the page; the server acts on `ink.keep` only.
+"Removes a region's strokes" is a `stroke.hide` of the region's `strokeIds` in the same write as
+the converted state, for a result from the reader or by hand: the strokes leave the page and
+sync, but the change log is append-only, so their bytes stay in `data/log/changes.jsonl`.
+`never-store` refuses new strokes only; strokes stored before stay.
+
+**The change log.** Every canvas write is one entry from device `mac-page` (a converted state
+with drop-after-convert is two: the state and the hide), so the canvas syncs like strokes. The
+kinds (lara-delat, each payload `v: 1` with optional `meta.seen`):
+- `canvas.region.set`: `{ v, page, region: { id, rect, lasso?, title?, strokeIds } }`, target `region:<page>/<id>`;
+- `canvas.region.remove`: `{ v, page, region: <id> }`, the same target;
+- `canvas.region.state`: `{ v, page, region: <id>, state, want?, image?, result?, error?, by?: "reader" | "person" }`,
+  the same target; `converting` carries `image`, `converted` `result`, `failed` `error`, and no
+  state carries a field of another (`ink` carries none);
+- `canvas.portal.set`: `{ v, page, portal: { id, from, to, label?, by } }`, target `portal:<page>/<id>`;
+- `canvas.portal.remove`: `{ v, page, portal: <id> }`, the same target;
+- `canvas.view.set`: `{ v, page, view: { x, y, zoom } }`, target `view:<page>`;
+- `settings.set`: `{ v, patch }`, target `settings` (no page).
+A page's canvas is its entries folded in arrival order; the settings are every `settings.set`
+folded over the defaults. An entry that does not read is skipped, the rest still apply.
+
 ## Search
 
-- `GET /api/search?q=<text>` → 200 `{ hits: [{ page, section, reading?, snippet, score }] }`, best
-  first, at most 50; 400 `bad-request` when `q` is over 200 characters or has no word.
+- `GET /api/search?q=<text>&mode=words|meaning|both` → 200 `{ hits: [{ page, section, reading?, region?, snippet, score, by }], meaning: "on" | "off" }`,
+  best first, at most 50; 400 `bad-request` when `q` is over 200 characters or has no word, or
+  `mode` is another word. `mode` is `both` when absent.
 
-It searches every page: each text and explainer section's blocks (text and LaTeX), and each
-reading's text and LaTeX (its newest correction when it has one). A reading's hit has `reading`
-and the `section` of the ink section whose `readingId` names it, else `"all-ink"` on a page with
-the implicit section, else `null`. Words are letters and digits (a LaTeX command such as
-`\frac` is the word `frac`), case-folded with accents set aside. Every word of `q` (at most
-16) must match a word of the text exactly or as its start; each counts 2 exact or 1 prefix, plus
-0.25 for each further match up to 4; ties go by page, section and reading. `snippet` is plain
-text around the first match, at most about 160 characters, with `…` where it is cut: the page
-puts it in as text, never as HTML, since a reading's text is model output.
+It searches every page: each text and explainer section's blocks (text and LaTeX), each
+reading's text and LaTeX (its newest correction when it has one), and each canvas region's result
+(its title, text, LaTeX, Lean statement, graph labels and note; a region keeps its last result
+while it converts again, and that result is searched). A reading's hit has `reading` and the
+`section` of the ink section whose `readingId` names it, else `"all-ink"` on a page with the
+implicit section, else `null`. A region's hit has `region` and `section: null`. `by` says
+which search found it: `"words"`, `"meaning"` or `"both"`.
 
-Vector search comes later. It plugs in at one function: `Search` in `src/search.ts`,
-`(docs: SearchDoc[], query, limit) => SearchHit[]`, given to `createSectionsApi` in place of
-`textSearch`. The documents, the route and this answer stay as they are.
+**Words.** Words are letters and digits (a LaTeX command such as `\frac` is the word `frac`),
+case-folded with accents set aside. Every word of `q` (at most 16) must match a word of the text
+exactly or as its start; each counts 2 exact or 1 prefix, plus 0.25 for each further match up to 4;
+ties go by page, section, reading and region. `snippet` is plain text around the first match, at
+most about 160 characters, with `…` where it is cut: the page puts it in as text, never as HTML,
+since a reading's and a region's text is model output.
+
+**Meaning.** `meaning` is `"off"` unless the server was started with `--embed
+openai:<model>` or `--embed openrouter:<model>` and its key (`OPENAI_API_KEY` or
+`OPENROUTER_API_KEY`) was set at start; the key is read again at each call (uttag's `fromEnv`).
+With meaning off, every mode answers the word hits (`by: "words"`). With it on:
+- `words`: the word hits only, and nothing is sent anywhere.
+- `meaning`: the vector hits only (karta's `searchText` over the index): the query is sent to the
+  embedding service; `score` is the cosine, `snippet` the start of the text.
+- `both`: karta's `docSearch`: word and vector hits joined by reciprocal rank fusion, a word hit
+  never cut; `score` is the fused score.
+When the embedding call fails, the answer is the word hits. Every embed call goes through uttag's
+`withEmbedLimits` with its own ledger (`data/ledger-embed.jsonl`, today's entries only) and its
+own daily cap, `--embed-max-usd-per-day` (0.25 by default), each call counted at the cost the
+reply reports, else at `--embed-estimate-usd-per-call` (0.01 by default; OpenAI's embedding
+replies report no cost). These two amounts are flags, not prices. The `dimensions` field is never
+sent. The index is karta's stored form, `data/search/vectors.json` (with `bodySha256`, the
+sha256 of the body, added; a header beside another body is not used) and `data/search/vectors.bin`,
+each replaced whole (mode 0600). It is brought up to date 5 s after the last change (a section
+written or removed, a reading made or corrected, a region converted, its result set by hand, or
+the region removed) and once at start, one update at a time, never inside a request; only new
+or changed texts are embedded. An index of another model, or one that does not read, is built
+again. What is sent: the full text of every new or changed document, and each query.
 
 ## Export
 
 With `--no-export` both answer 403 `export-off`.
 
-- `GET /api/export?page=<id>` → 200 one JSON document `{ v: 1, page: PageSummary, strokes, readings, sections }`
+- `GET /api/export?page=<id>` → 200 one JSON document `{ v: 1, page: PageSummary, strokes, readings, sections, regions, portals, view?, settings }`
   (visible strokes; readings with their newest correction; sections in order, as GET
-  /api/sections answers them, the implicit one included; `sections` was added to version 1, and
-  a reader that does not know it skips it), as an attachment `lara-<id>.json`;
+  /api/sections answers them, the implicit one included; `regions`, `portals` and `view` as
+  GET /api/canvas answers them, a region's picture named by its blob key; `settings` as GET
+  /api/settings answers them, the same in every document; `sections` and the canvas fields were
+  added to version 1, and a reader that does not know them skips them), as an attachment
+  `lara-<id>.json`;
   400 `bad-request`; 404 `not-found`.
 - `GET /api/export` → 200 `application/jsonl`, one such document per line, every page, newest
   first, streamed page by page, as an attachment `lara-notes.jsonl`. A page that cannot be read
@@ -393,7 +566,9 @@ haiku]` runs the `claude` program on PATH through uttag's `claudeCode`, in safe-
 no tools, MCP servers or slash commands, on the program's own login; no key is read, and the model
 is `haiku` when `--read-model` is not given. `--provider` does not go with it. Both are under the
 same daily cap (`--max-usd-per-day`), each call counted at the cost the provider or the program
-reports (claude's `total_cost_usd`), else at `--estimate-usd-per-call`.
+reports (claude's `total_cost_usd`), else at `--estimate-usd-per-call`. A canvas conversion is
+one such call (two with the repair round), tagged `lara-canvas-convert`. The embedder for search
+by meaning (`--embed`) is apart from the reader, with its own cap (see "Search").
 
 ## The math service address
 

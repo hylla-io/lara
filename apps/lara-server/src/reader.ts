@@ -41,6 +41,8 @@ export function todayLedger(options: { ledger: Ledger; now: () => number; dayOf?
   const dayOf = options.dayOf ?? localDay;
   return {
     ...(options.ledger.kind !== undefined ? { kind: options.ledger.kind } : {}),
+    // The same file, the same reservations: the key is passed on (see uttag's Ledger.key).
+    ...(options.ledger.key !== undefined ? { key: options.ledger.key } : {}),
     record: (entry) => options.ledger.record(entry),
     async entries() {
       const today = dayOf(options.now());

@@ -48,6 +48,17 @@ export async function postJson(path: string, body: string): Promise<Answer> {
   }
 }
 
+/** A same-origin JSON write with another method (PUT, DELETE), as the canvas contract asks. */
+export async function sendJson(method: "PUT" | "DELETE" | "POST", path: string, body?: string): Promise<Answer> {
+  try {
+    const res = await fetch(path, { method, headers: { "Content-Type": "application/json" }, ...(body !== undefined ? { body } : {}) });
+    const json: unknown = await res.json().catch(() => null);
+    return { status: res.status, body: json };
+  } catch {
+    return { status: null, body: null };
+  }
+}
+
 /** Says a short change to a screen reader through the page's polite status line. */
 export function announce(text: string): void {
   const line = document.querySelector<HTMLElement>("#announce");

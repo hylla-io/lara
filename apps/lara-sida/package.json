@@ -2,7 +2,7 @@
   "name": "lara-sida",
   "version": "0.0.0",
   "private": true,
-  "description": "The study page for the iPad: a notebook of ink pages that can be read, and a paj demo page.",
+  "description": "The study page for the iPad: the notebook as an endless canvas whose sections convert to text, LaTeX, Lean, graphs or images, and a paj demo page.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
@@ -14,6 +14,7 @@
     "handstil": "workspace:*",
     "blicka": "workspace:*",
     "lara-delat": "workspace:*",
-    "karta": "workspace:*"
+    "karta": "workspace:*",
+    "lara-yta": "workspace:*"
   }
 }

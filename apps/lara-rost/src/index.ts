@@ -14,10 +14,12 @@ export { createOpenAiSpeaker, MissingKeyError, OPENAI_KEY_VAR, OPENAI_SPEECH_URL
 export type { OpenAiSpeakerOptions } from "./openai.ts";
 export { ALLOWED_PROVIDERS, createOpenRouterSpeaker, OPENROUTER_KEY_VAR, OPENROUTER_SPEECH_URL, parseTimedSpeech } from "./openrouter.ts";
 export type { OpenRouterSpeakerOptions } from "./openrouter.ts";
-export { CapError, createSpendingCap, dayOf, DEFAULT_CAP_USD, readLedger } from "./budget.ts";
+export { CapError, createSpendingCap, dayOf, DEFAULT_CAP_USD, LEDGER_LOCK_STALE_MS, ledgerLockPath, readLedger } from "./budget.ts";
 export type { LedgerEntry, SpendingCap, SpendingCapOptions } from "./budget.ts";
-export { cacheKey, createClipCache } from "./cache.ts";
-export type { CachedClip, ClipCache } from "./cache.ts";
+export { cacheKey, CLIP_LOCK_STALE_MS, createClipCache } from "./cache.ts";
+export type { CachedClip, ClipCache, ClipCacheOptions } from "./cache.ts";
+export { acquireLock, withLock } from "./lock.ts";
+export type { LockOptions } from "./lock.ts";
 export { buildCatalog, EXPLAINER_CHARS, OPENAI_SHUTDOWN_NOTE, PAID_MODELS, parseVoiceId, recommendedVoices, voiceId } from "./catalog.ts";
 export type { ProviderId, Recommended, VoiceGroup, VoiceInfo } from "./catalog.ts";
 export { createVoiceEngine, UnknownVoiceError } from "./engine.ts";

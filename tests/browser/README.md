@@ -17,17 +17,16 @@ What it does:
 - starts `apps/lara-server` on a free 127.0.0.1 port with a temporary data folder, without
   the reader key or the math secret in its environment, and stops it by its process id;
 - fails on any console error, page error, failed request or error status;
-- draws pen strokes with pressure as synthesised Pointer Events (built in the page, no CDP),
-  checks the SVG and `GET /api/strokes`, reloads, uses undo, redo, the eraser, the lasso and
-  a move, makes and renames a page, presses "Read page" with no reader, opens the "what the
-  page receives" panel;
-- on a fresh page, adds a section below the first, changes it to an explainer (and sees the
-  note that the styles come later) and back to typed text, types a word, highlights a selection,
-  and sees the server keep it (`GET /api/sections`); then searches for the word in the page list
-  and follows the hit to the section's heading;
-- draws a straight pen line on the page's own clock and holds it still: a clean line with the
-  writing inside it is stored, and Undo brings back the ink as written; a letter one line tall,
-  written slowly with a pause at its foot, is stored as written;
+- on the notebook, an endless canvas: sees that zen shows nothing but the canvas and the menu
+  button; draws pen strokes with pressure as synthesised Pointer Events on the canvas (built in
+  the page, no CDP), checks the canvas's label and `GET /api/strokes`, uses undo and redo,
+  reloads; pans with the arrows, zooms with plus and minus, fits all with 0; opens the menu
+  button with Enter, closes it with Escape, drags it to the bottom left and sees the server keep
+  the corner; makes a section round the strokes and keeps it as an image (no model is called);
+  makes a portal with two taps, follows its arrow and comes back; draws a straight line held
+  still and sees a clean line stored, with Undo giving back the ink as written, and a letter
+  written slowly with a pause at its foot stored as written; erases and undoes; makes and renames
+  a page;
 - plays the demo, checks frames change and that every demo scene renders, sees the sound switch,
   and changes the theme with the picker;
 - on `/hand.html`, writes three samples of one letter as synthesised pen events in the trainer's

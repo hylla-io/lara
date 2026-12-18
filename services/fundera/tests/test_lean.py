@@ -10,10 +10,12 @@ from fundera.lean import (
     SANDBOX_PROFILE,
     LeanConfig,
     LeanService,
+    MAX_SANDBOX_LIBRARIES,
     LeanUnavailable,
     RunResult,
     code_words,
     parse_messages,
+    sandbox_libraries,
 )
 
 SOURCE = "theorem t : 1 + 1 = 2 := by rfl\n"
@@ -64,7 +66,7 @@ def test_project_runs_lean_with_the_lean_path_lake_reports(work_root: Path, tmp_
     runs = lean_runs(runner)
     assert runs[0]["argv"][:2] == ["/bin/lean", "--json"]
     assert runs[0]["env"]["LEAN_PATH"] == "/p/.lake/build/lib/lean"
-    assert runs[0]["cwd"] == tmp_path
+    assert runs[0]["cwd"] == Path(runs[0]["argv"][-1]).parent  # the request's own folder, not the project
     asked = [run for run in runner.runs if run["argv"][1:] == ["env", "printenv", "LEAN_PATH"]]
     assert len(asked) == 1  # asked once, outside the sandbox
     assert asked[0]["argv"][0] == "/bin/lake" and asked[0]["cwd"] == tmp_path
@@ -99,14 +101,16 @@ def test_check_runs_under_the_deny_default_profile(work_root: Path) -> None:
 
 def test_project_runs_only_lean_inside_the_sandbox(work_root: Path, tmp_path: Path) -> None:
     runner = sandboxed(lake="/bin/lake")
-    runner.lean_path = "/p/lib"
+    runner.lean_path = "/p/.lake/packages/m/.lake/build/lib/lean:/tc/lib/lean:/p/.lake/build/lib/lean"
     service(runner, work_root, project=tmp_path, unsandboxed=False).check(SOURCE)
     run = lean_runs(runner)[0]
     argv = run["argv"]
-    assert argv[7:9] == ["-D", f"PROJECT={tmp_path.resolve()}"]
-    assert argv[9:11] == ["/tc/bin/lean", "--json"]
+    # The sandbox opens the build folders of LEAN_PATH, never the project folder itself.
+    assert argv[7:11] == ["-D", "LIB0=/p/.lake/packages/m/.lake/build/lib/lean", "-D", "LIB1=/p/.lake/build/lib/lean"]
+    assert not any(arg.startswith("PROJECT=") or arg == f"LIB2={tmp_path.resolve()}" for arg in argv)
+    assert argv[11:13] == ["/tc/bin/lean", "--json"]
     assert "/tc/bin/lake" not in argv
-    assert run["env"]["LEAN_PATH"] == "/p/lib"
+    assert run["env"]["LEAN_PATH"] == runner.lean_path
     # The toolchain is the project's: --print-prefix and lake env ran in the project folder, with its lake.
     prefix_run = next(r for r in runner.runs if r["argv"][-1] == "--print-prefix")
     assert prefix_run["cwd"] == tmp_path
@@ -140,6 +144,17 @@ def test_profile_starts_from_deny_default() -> None:
     assert not any("network" in rule or "mach-lookup" in rule or "process-fork" in rule for rule in allows)
     assert '(deny mach-lookup (global-name-prefix "") (local-name-prefix "") (xpc-service-name-prefix ""))' in rules
     assert any(rule.startswith("(deny network*") for rule in rules)
+    # Found by review: the project folder (lean-toolchain, lakefile, sources) and the whole
+    # toolchain were readable. Now only lean, the toolchain's lib, the one file fundera
+    # wrote and the LEAN_PATH build folders are, and nothing is writable.
+    assert '(param "PROJECT")' not in text
+    assert "file-write" not in text
+    assert '(allow file-read* (subpath (param "TOOLCHAIN")))' not in text
+    assert '(subpath (param "WORK"))' not in text
+    assert '(allow file-read* (literal (string-append (param "WORK") "/Check.lean")))' in rules
+    assert '(subpath (string-append (param "TOOLCHAIN") "/lib")))' in rules
+    reads = [rule for rule in rules if "subpath" in rule]
+    assert len(reads) == 1 + 24
     execs = [rule for rule in rules if "process-exec" in rule]
     assert execs == ['(allow process-exec (literal (string-append (param "TOOLCHAIN") "/bin/lean")))']
 
@@ -173,6 +188,9 @@ CODE_SOURCES = [
     "def s : BaseIO Unit := pure ()",
     "def u : EIO String Unit := pure ()",
     "def v := «IO».FS.readFile",
+    # Found by review: include_str reads a file into the term while it is elaborated.
+    'example : (include_str "/etc/hosts" : String) = ""',
+    "def b := include_bytes x",
 ]
 
 
@@ -253,3 +271,23 @@ def test_tools_reports_versions() -> None:
     info = LeanService(runner=runner, config=LeanConfig()).tools()
     assert info["lean"] == {"found": True, "version": "Lean (version 4.20.0)"}
     assert info["lake"] == {"found": False, "version": None}
+
+
+def test_sandbox_opens_only_lake_build_folders() -> None:
+    lean_path = "/p/.lake/packages/a/.lake/build/lib/lean::/tc/lib/lean:/p/.lake/build/lib/lean:/p/.lake/build/lib/lean"
+    assert sandbox_libraries(lean_path, Path("/tc")) == ["/p/.lake/packages/a/.lake/build/lib/lean", "/p/.lake/build/lib/lean"]
+    assert sandbox_libraries(None, Path("/tc")) == []
+    for wide in ("/p", "/p/.lake/packages/mathlib", "/", "/p/.lake/build/lib/lean/../../../.."):
+        with pytest.raises(LeanUnavailable, match="not a Lake build folder"):
+            sandbox_libraries(wide, Path("/tc"))
+    many = ":".join(f"/p{i}/.lake/build/lib/lean" for i in range(MAX_SANDBOX_LIBRARIES + 1))
+    with pytest.raises(LeanUnavailable, match="at most"):
+        sandbox_libraries(many, Path("/tc"))
+
+
+def test_a_wide_lean_path_makes_lean_unavailable_without_running_it(work_root: Path, tmp_path: Path) -> None:
+    runner = sandboxed(lake="/bin/lake")
+    runner.lean_path = str(tmp_path)
+    with pytest.raises(LeanUnavailable, match="not a Lake build folder"):
+        service(runner, work_root, project=tmp_path, unsandboxed=False).check(SOURCE)
+    assert lean_runs(runner) == []

@@ -5,6 +5,7 @@
  * CONTRACT.md lists every answer. Every refusal is JSON { error, message }.
  */
 import { API_HIDE, API_SHOW, API_STROKES } from "lara-sida";
+import { type CanvasApi, canvasMethods, isCanvasPath, isConvertPath, MAX_CONVERT_BODY } from "./canvas-api.ts";
 import { API_EXPORT, type Exporter } from "./export.ts";
 import { API_HAND, API_HAND_ADVISE, type HandApi, isHandPath, MAX_HAND_BODY } from "./hand-api.ts";
 import { isNotebookPath, type Notebook } from "./notebook.ts";
@@ -24,13 +25,17 @@ export interface ApiDeps {
   readonly sections: SectionsApi;
   /** null when the export is turned off (--no-export). */
   readonly exporter: Exporter | null;
+  /** The canvas, its pictures and the settings; absent in a server built before them. */
+  readonly canvas?: CanvasApi;
+  /** Told after a write that changed searchable text (sections, readings), so search can index it. */
+  readonly textChanged?: () => void;
   readonly log: (line: string) => void;
 }
 
 const isStrokePath = (path: string): boolean => path === API_STROKES || path.startsWith(API_STROKES + "/");
 
 export function isApiPath(path: string): boolean {
-  return isStrokePath(path) || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || isSectionsPath(path) || path === API_EXPORT;
+  return isStrokePath(path) || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || isSectionsPath(path) || isCanvasPath(path) || path === API_EXPORT;
 }
 
 const json = (status: number, value: unknown): Response =>
@@ -39,8 +44,12 @@ const refuse = (status: number, error: string, message: string): Response => jso
 
 /** The largest body a write to this path may have: a hand with its progress is larger than the rest. */
 export function bodyLimit(path: string): number {
+  if (isConvertPath(path)) return MAX_CONVERT_BODY;
   return path === API_HAND || path === API_HAND_ADVISE ? MAX_HAND_BODY : MAX_BODY;
 }
+
+/** Writes after which the searchable text may have changed. */
+const changesText = (path: string): boolean => isSectionsPath(path) || path === "/api/read" || path.startsWith("/api/readings/");
 
 const tooLarge = (limit: number): Response => refuse(413, "too-large", "the request is larger than " + limit + " bytes");
 
@@ -48,6 +57,7 @@ const tooLarge = (limit: number): Response => refuse(413, "too-large", "the requ
 function methodsOf(path: string): readonly string[] {
   if (path === API_EXPORT) return ["GET"];
   if (isSectionsPath(path)) return sectionMethods(path);
+  if (isCanvasPath(path)) return canvasMethods(path);
   if (path === API_GRAPH || path === API_HAND) return ["GET", "PUT"];
   return ["GET", "POST"];
 }
@@ -69,11 +79,28 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
         if (deps.exporter === null) return refuse(403, "export-off", "the export is turned off on this server (--no-export)");
         return await deps.exporter.get(query);
       }
-      return (await deps.study.get(path)) ?? (await deps.hand.get(path)) ?? (await deps.sections.get(path, query)) ?? (await deps.notebook.get(path, query)) ?? refuse(404, "not-found", "not found");
+      return (
+        (await deps.study.get(path)) ??
+        (await deps.hand.get(path)) ??
+        (await deps.sections.get(path, query)) ??
+        (await deps.canvas?.get(path, query)) ??
+        (await deps.notebook.get(path, query)) ??
+        refuse(404, "not-found", "not found")
+      );
     }
+    const response = await answerWrite();
+    if (response.status < 300 && changesText(path)) deps.textChanged?.();
+    return response;
+  } catch (e) {
+    if (e instanceof StoreInputError) return refuse(400, "bad-request", e.message);
+    if ((e as Error).name === "CapError") return refuse(507, "full", (e as Error).message);
+    throw e;
+  }
+
+  async function answerWrite(): Promise<Response> {
     if (!originAllowed({ origin: request.headers.get("origin"), host, secure })) return refuse(403, "origin", "this Origin may not write");
     // A DELETE has no body; as a method a cross-site browser must ask about first, it needs no JSON type.
-    if (request.method === "DELETE") return (await deps.sections.delete(path, query)) ?? refuse(404, "not-found", "not found");
+    if (request.method === "DELETE") return (await deps.sections.delete(path, query)) ?? (await deps.canvas?.delete(path, query)) ?? refuse(404, "not-found", "not found");
     // A JSON content type makes a cross-site browser ask first, and this server never says yes.
     if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
       return refuse(415, "content-type", "send application/json");
@@ -83,14 +110,21 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
     if (length > limit) return tooLarge(limit);
     const body = await request.text();
     if (body.length > limit) return tooLarge(limit);
-    if (request.method === "PUT") return (await deps.study.put(path, body)) ?? (await deps.hand.put(path, body)) ?? refuse(404, "not-found", "not found");
-    if (path === API_STROKES) return json(200, await deps.store.add(page, body));
+    if (request.method === "PUT") return (await deps.study.put(path, body)) ?? (await deps.hand.put(path, body)) ?? (await deps.canvas?.put(path, body)) ?? refuse(404, "not-found", "not found");
+    if (path === API_STROKES) {
+      // With "never-store" the page keeps its ink in memory only; the server keeps none.
+      if (deps.canvas !== undefined && !(await deps.canvas.inkStored())) return refuse(409, "ink-not-stored", "the settings say ink is never stored on the server");
+      return json(200, await deps.store.add(page, body));
+    }
     if (path === API_HIDE) return json(200, { hidden: await deps.store.hide(page, body) });
     if (path === API_SHOW) return json(200, { shown: await deps.store.show(page, body) });
-    return (await deps.study.post(path, body)) ?? (await deps.hand.post(path, body)) ?? (await deps.sections.post(path, body)) ?? (await deps.notebook.post(path, body)) ?? refuse(404, "not-found", "not found");
-  } catch (e) {
-    if (e instanceof StoreInputError) return refuse(400, "bad-request", e.message);
-    if ((e as Error).name === "CapError") return refuse(507, "full", (e as Error).message);
-    throw e;
+    return (
+      (await deps.study.post(path, body)) ??
+      (await deps.hand.post(path, body)) ??
+      (await deps.sections.post(path, body)) ??
+      (await deps.canvas?.post(path, body)) ??
+      (await deps.notebook.post(path, body)) ??
+      refuse(404, "not-found", "not found")
+    );
   }
 }

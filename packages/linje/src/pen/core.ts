@@ -8,6 +8,7 @@ import { canKeepWriting, cleanStroke } from "../shape/clean.ts";
 import { type RecogniseOptions, recogniseShape } from "../shape/recognise.ts";
 import type { Shape } from "../shape/types.ts";
 import { createRandom, type Random } from "../slump.ts";
+import { inWritingRun, type RunOptions, type WritingContext } from "./run.ts";
 import type { Device, Sample, Stroke, StrokeMeta, Tool } from "../stroke.ts";
 import { sampleAltitude } from "../width.ts";
 
@@ -67,7 +68,7 @@ export interface StrokeStyle {
  * stroke must be: a hold can only end a stroke whose ink spans at least `minSize`, so writing at
  * the size the page is written in is never redrawn, however slowly it is written.
  */
-export interface SnapOptions {
+export interface SnapOptions extends RunOptions {
   readonly enabled: boolean;
   /** How long the pen must stay still, still down, at the end of what it drew, before the stroke snaps. */
   readonly holdMs: number;
@@ -87,6 +88,13 @@ export interface SnapOptions {
   /** Screen points per stroke unit, read at each check, so the radius stays the same on screen at any zoom. */
   readonly zoom: () => number;
   readonly recognise: Partial<RecogniseOptions>;
+  /**
+   * How long the pen must stay still before a stroke in a run of writing snaps (see run.ts). A
+   * big letter held for a moment is not meant as a shape; a longer, deliberate hold is.
+   */
+  readonly longHoldMs: number;
+  /** How often a long hold reports its progress, so a page can draw a ring the person can lift to cancel. */
+  readonly progressStepMs: number;
 }
 
 /** Snap is off by default; turning it on takes a `minSize` from the caller (see SnapSetting). */
@@ -98,6 +106,11 @@ export const defaultSnapOptions: SnapOptions = {
   approach: 12,
   zoom: () => 1,
   recognise: {},
+  runMs: 1500,
+  runGap: 1,
+  runSizeRatio: 2.5,
+  longHoldMs: 1200,
+  progressStepMs: 100,
 };
 
 /** A pen above the glass. Angles fall back to upright and 0 when the browser gives none. */
@@ -145,8 +158,18 @@ export type HoverEvent =
   | { readonly type: "hover"; readonly pointerId: number; readonly hover: HoverPoint }
   | { readonly type: "hover-end"; readonly pointerId: number };
 
+/**
+ * A long hold in a run of writing going on: `fraction` rises from above 0 to below 1 in steps,
+ * and 0 means the hold ended (a move, a lift, a cancel or the snap), so any ring goes away.
+ */
+export interface HoldEvent {
+  readonly type: "hold-progress";
+  readonly pointerId: number;
+  readonly fraction: number;
+}
+
 /** Everything the core reports, in order. */
-export type PenEvent = CaptureEvent | HoverEvent;
+export type PenEvent = CaptureEvent | HoverEvent | HoldEvent;
 
 /**
  * How a caller sets hold to clean up: false or { enabled: false } keeps it off, as leaving it out
@@ -167,6 +190,11 @@ export interface CaptureCoreOptions {
   readonly snap?: SnapSetting;
   /** Makes stroke ids, the clean stroke of a snap included; the default counts up from "s1". */
   readonly makeId?: () => string;
+  /**
+   * The strokes just before this one. With it, a stroke in a run of writing snaps only after
+   * `longHoldMs`; without it, every stroke keeps the normal hold.
+   */
+  readonly context?: WritingContext;
 }
 
 export interface CaptureCore {
@@ -179,7 +207,9 @@ export interface CaptureCore {
    * calls this at `nextDeadline()`, with a time on the same clock as the records.
    */
   tick(now: number): CaptureEvent[];
-  /** When a hold would next become long enough, or undefined when no stroke is waiting on one. */
+  /** As tick, with long-hold progress events too. */
+  tickAll(now: number): PenEvent[];
+  /** When a hold would next become long enough or report progress, or undefined when no stroke is waiting on one. */
   nextDeadline(): number | undefined;
   /** Cancels every stroke in progress. */
   cancelAll(reason: CancelReason): CaptureEvent[];
@@ -214,6 +244,10 @@ interface Active {
   anchorIndex: number;
   /** A snap was tried at this anchor and found nothing to read. */
   tried: boolean;
+  /** In a run of writing: the shape found at the normal hold, waiting for the long hold. */
+  pending?: { readonly shape: Shape; readonly drawn: number };
+  /** Progress steps reported for the pending long hold; 0 when no ring is showing. */
+  shown: number;
   snapped?: Snapped;
 }
 
@@ -277,11 +311,11 @@ export function createCaptureCore(options: CaptureCoreOptions): CaptureCore {
     return Number.isFinite(z) && z > 0 ? z : 1;
   };
 
-  const cancel = (pointerId: number, reason: CancelReason): CaptureEvent[] => {
+  const cancel = (pointerId: number, reason: CancelReason): PenEvent[] => {
     const a = active.get(pointerId);
     if (!a) return [];
     active.delete(pointerId);
-    return [{ type: "cancel", pointerId, stroke: a.stroke, reason }];
+    return [...hideRing(pointerId, a), { type: "cancel", pointerId, stroke: a.stroke, reason }];
   };
 
   const toSample = (a: Active, p: PointerPoint, prev: Sample | undefined): Sample => ({
@@ -318,6 +352,7 @@ export function createCaptureCore(options: CaptureCoreOptions): CaptureCore {
         a.anchorAt = p.timeStamp;
         a.anchorIndex = a.samples.length - 1;
         a.tried = false;
+        delete a.pending;
       }
     }
     return added;
@@ -326,27 +361,62 @@ export function createCaptureCore(options: CaptureCoreOptions): CaptureCore {
   /** A hold can end the stroke only once the pen has left where it went down. */
   const waiting = (a: Active): boolean => snap.enabled && a.snapAllowed && !a.snapped && !a.tried && a.anchorIndex > 0;
 
-  const trySnap = (pointerId: number, a: Active, now: number): CaptureEvent[] => {
-    if (!waiting(a)) return [];
-    if (now - a.anchorAt < snap.holdMs) return [];
-    a.tried = true;
-    // The ink up to where the pen came to rest; the readings while it rests are the hold.
-    if (approachDistance(a.samples, a.anchorIndex, snap.holdMs) < snap.approach / zoom()) return [];
-    const drawn = a.anchorIndex + 1;
-    const points = a.samples.slice(0, drawn);
-    const box = bounds(points);
-    if (!box || Math.hypot(box.maxX - box.minX, box.maxY - box.minY) < snap.minSize / zoom()) return [];
+  /** Hides a ring that is showing; a page hears 0 once, whatever ended the hold. */
+  const hideRing = (pointerId: number, a: Active): HoldEvent[] => {
+    if (a.shown === 0) return [];
+    a.shown = 0;
+    return [{ type: "hold-progress", pointerId, fraction: 0 }];
+  };
+
+  const longSpan = (): number => Math.max(0, snap.longHoldMs - snap.holdMs);
+
+  const snapTo = (pointerId: number, a: Active, shape: Shape, drawn: number): PenEvent[] => {
+    const events: PenEvent[] = hideRing(pointerId, a);
+    delete a.pending;
     const original = finish(a);
-    if (!canKeepWriting(original)) return [];
-    const found = recogniseShape(points, snap.recognise);
-    if (!found) return [];
-    const shape = found.best.shape;
     const id = makeId();
     const spacing = Math.max(0.5, a.meta.baseWidth / 3);
     const stroke = cleanStroke(original, shape, { id, drawn, spacing });
     const last = a.samples[a.samples.length - 1]!;
     a.snapped = { id, base: shape, original, drawn, grab: { x: last.x, y: last.y }, to: { x: last.x, y: last.y }, shape, stroke };
-    return [{ type: "snap", pointerId, shape, stroke, original }];
+    events.push({ type: "snap", pointerId, shape, stroke, original });
+    return events;
+  };
+
+  const trySnap = (pointerId: number, a: Active, now: number): PenEvent[] => {
+    if (!waiting(a)) return hideRing(pointerId, a);
+    const held = now - a.anchorAt;
+    if (a.pending) {
+      if (held >= Math.max(snap.holdMs, snap.longHoldMs)) return snapTo(pointerId, a, a.pending.shape, a.pending.drawn);
+      // Steps, not every reading, so a page redraws the ring at a steady pace.
+      const step = snap.progressStepMs > 0 ? Math.floor((held - snap.holdMs) / snap.progressStepMs) : 0;
+      if (step <= a.shown || longSpan() === 0) return [];
+      a.shown = step;
+      return [{ type: "hold-progress", pointerId, fraction: Math.min(0.999, (step * snap.progressStepMs) / longSpan()) }];
+    }
+    const events = hideRing(pointerId, a);
+    if (held < snap.holdMs) return events;
+    // The ink up to where the pen came to rest; the readings while it rests are the hold.
+    const drawn = a.anchorIndex + 1;
+    const points = a.samples.slice(0, drawn);
+    const box = bounds(points);
+    const found =
+      approachDistance(a.samples, a.anchorIndex, snap.holdMs) >= snap.approach / zoom() &&
+      box !== undefined &&
+      Math.hypot(box.maxX - box.minX, box.maxY - box.minY) >= snap.minSize / zoom() &&
+      canKeepWriting(finish(a))
+        ? recogniseShape(points, snap.recognise)
+        : undefined;
+    if (!found || !box) {
+      a.tried = true;
+      return events;
+    }
+    const shape = found.best.shape;
+    if (options.context && inWritingRun({ box, startedAt: a.startTime }, options.context.recent(), snap)) {
+      a.pending = { shape, drawn };
+      return [...events, ...trySnap(pointerId, a, now)];
+    }
+    return [...events, ...snapTo(pointerId, a, shape, drawn)];
   };
 
   const reshape = (pointerId: number, a: Active): CaptureEvent[] => {
@@ -369,8 +439,8 @@ export function createCaptureCore(options: CaptureCoreOptions): CaptureCore {
 
   const endHover = (pointerId: number): HoverEvent[] => (hovering.delete(pointerId) ? [{ type: "hover-end", pointerId }] : []);
 
-  const start = (r: PointerRecord, device: Device): CaptureEvent[] => {
-    const events: CaptureEvent[] = [...cancel(r.pointerId, "pointer-cancel")];
+  const start = (r: PointerRecord, device: Device): PenEvent[] => {
+    const events: PenEvent[] = [...cancel(r.pointerId, "pointer-cancel")];
     if (device === "touch") {
       // A second finger means a gesture or a palm: drop the finger stroke and do not start one.
       const touching = [...active.entries()].filter(([, a]) => a.meta.device === "touch");
@@ -402,6 +472,7 @@ export function createCaptureCore(options: CaptureCoreOptions): CaptureCore {
       anchorAt: r.timeStamp,
       anchorIndex: 0,
       tried: false,
+      shown: 0,
     };
     active.set(r.pointerId, a);
     append(a, [r]);
@@ -481,6 +552,7 @@ export function createCaptureCore(options: CaptureCoreOptions): CaptureCore {
         const a = active.get(r.pointerId);
         if (!a) return events;
         active.delete(r.pointerId);
+        events.push(...hideRing(r.pointerId, a));
         const s = a.snapped;
         if (s) {
           events.push({ type: "snap-end", pointerId: r.pointerId, shape: s.shape, stroke: s.stroke, original: s.original });
@@ -500,25 +572,30 @@ export function createCaptureCore(options: CaptureCoreOptions): CaptureCore {
     }
   };
 
-  const isStroke = (e: PenEvent): e is CaptureEvent => e.type !== "hover" && e.type !== "hover-end";
+  const isStroke = (e: PenEvent): e is CaptureEvent => e.type !== "hover" && e.type !== "hover-end" && e.type !== "hold-progress";
+  const tickAll = (now: number): PenEvent[] => [...active.entries()].flatMap(([id, a]) => trySnap(id, a, now));
   return {
     handle: (r) => handleAll(r).filter(isStroke),
     handleAll,
-    tick(now) {
-      return [...active.entries()].flatMap(([id, a]) => trySnap(id, a, now));
-    },
+    tick: (now) => tickAll(now).filter(isStroke),
+    tickAll,
     nextDeadline() {
       let next: number | undefined;
       for (const a of active.values()) {
         if (!waiting(a)) continue;
-        const at = a.anchorAt + snap.holdMs;
+        const due = a.anchorAt + Math.max(snap.holdMs, snap.longHoldMs);
+        const at = !a.pending
+          ? a.anchorAt + snap.holdMs
+          : snap.progressStepMs > 0
+            ? Math.min(due, a.anchorAt + snap.holdMs + (a.shown + 1) * snap.progressStepMs)
+            : due;
         if (next === undefined || at < next) next = at;
       }
       return next;
     },
     cancelAll(reason) {
       fingers.clear();
-      return [...active.keys()].flatMap((id) => cancel(id, reason));
+      return [...active.keys()].flatMap((id) => cancel(id, reason)).filter(isStroke);
     },
     get activeCount() {
       return active.size;

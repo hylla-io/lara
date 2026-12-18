@@ -1,0 +1,370 @@
+/**
+ * The canvas: an endless page of strokes with regions on it (a marked part of the writing that
+ * can be turned into text, LaTeX, Lean, a graph or a kept picture), portals that join two places,
+ * and the view the page last showed. Plus the person's settings, which are the same on every
+ * page. Each change is a change-log entry, so the canvas syncs like strokes and sections.
+ *
+ * This module checks the parts; kinds.ts reads the entries. The server uses the same readers for
+ * what the page sends, so one rule holds in both places.
+ */
+import { ContractError, exactKeys, isSha256Hex } from "./entry.ts";
+import { isSectionId } from "./sections.ts";
+
+export const KIND_CANVAS_REGION_SET = "canvas.region.set";
+export const KIND_CANVAS_REGION_REMOVE = "canvas.region.remove";
+export const KIND_CANVAS_REGION_STATE = "canvas.region.state";
+export const KIND_CANVAS_PORTAL_SET = "canvas.portal.set";
+export const KIND_CANVAS_PORTAL_REMOVE = "canvas.portal.remove";
+export const KIND_CANVAS_VIEW_SET = "canvas.view.set";
+export const KIND_SETTINGS_SET = "settings.set";
+/** What a settings.set touches: there is one set of settings, so every change aims here. */
+export const SETTINGS_TARGET = "settings";
+
+export const REGION_STATES = ["ink", "converting", "converted", "failed"] as const;
+export type RegionState = (typeof REGION_STATES)[number];
+export const RESULT_KINDS = ["text", "latex", "lean", "graph", "image"] as const;
+export type ResultKind = (typeof RESULT_KINDS)[number];
+/** What a conversion may ask for: a kind, or "auto" to let the reader choose among text, latex and graph. */
+export const CONVERT_WANTS = ["text", "latex", "lean", "graph", "image", "auto"] as const;
+export type ConvertWant = (typeof CONVERT_WANTS)[number];
+export const LEAN_CHECKED = ["yes", "no", "not-run"] as const;
+export type LeanChecked = (typeof LEAN_CHECKED)[number];
+export const PORTAL_BY = ["person", "agent"] as const;
+export type PortalBy = (typeof PORTAL_BY)[number];
+export const INK_KEEP = ["keep", "drop-after-convert", "never-store"] as const;
+export type InkKeep = (typeof INK_KEEP)[number];
+export const INK_LEVELS = ["least", "default", "full"] as const;
+export type InkLevel = (typeof INK_LEVELS)[number];
+export const CHROME_MODES = ["zen", "standard"] as const;
+export type ChromeMode = (typeof CHROME_MODES)[number];
+export const CHROME_CORNERS = ["tl", "tr", "bl", "br"] as const;
+export type ChromeCorner = (typeof CHROME_CORNERS)[number];
+
+/** Canvas units are far from any real page; past this a number is a mistake, not a place. */
+export const MAX_CANVAS_COORD = 1e9;
+export const MIN_ZOOM = 0.001;
+export const MAX_ZOOM = 1000;
+export const MAX_LASSO_POINTS = 4096;
+export const MAX_REGION_TITLE = 200;
+export const MAX_REGION_STROKES = 10_000;
+export const MAX_RESULT_TEXT = 20_000;
+export const MAX_GRAPH_NODES = 200;
+export const MAX_GRAPH_EDGES = 400;
+export const MAX_LABEL = 200;
+export const MAX_NOTE = 2000;
+export const MAX_DOUBTS = 20;
+export const MAX_ALTERNATIVES = 5;
+export const MAX_DOUBT_TEXT = 500;
+export const MAX_LEAN_ERRORS = 20;
+export const MAX_LEAN_ERROR = 2000;
+export const MAX_LEAN_BY = 200;
+export const MAX_REGION_ERROR = 500;
+/** The longest side of a stored region picture, in pixels. */
+export const MAX_IMAGE_SIDE = 16_384;
+
+export interface CanvasRect {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+export type LassoPoint = readonly [number, number];
+
+export interface RegionImage {
+  /** The blob key: the sha256 of the PNG's bytes. */
+  readonly blob: string;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface LeanResult {
+  readonly statement: string;
+  readonly checked: LeanChecked;
+  readonly by?: string;
+  readonly errors?: readonly string[];
+}
+
+export interface GraphResult {
+  readonly nodes: readonly { readonly id: string; readonly label: string }[];
+  readonly edges: readonly { readonly from: string; readonly to: string; readonly label?: string }[];
+}
+
+export interface Doubt {
+  readonly text: string;
+  readonly alternatives?: readonly string[];
+}
+
+export interface RegionResult {
+  readonly kind: ResultKind;
+  readonly text?: string;
+  readonly latex?: string;
+  readonly lean?: LeanResult;
+  readonly graph?: GraphResult;
+  readonly note?: string;
+  readonly doubts?: readonly Doubt[];
+}
+
+/** A region's shape as the page sets it; its state is changed only by canvas.region.state. */
+export interface RegionShape {
+  readonly id: string;
+  readonly rect: CanvasRect;
+  readonly lasso?: readonly LassoPoint[];
+  readonly title?: string;
+  readonly strokeIds: readonly string[];
+}
+
+export interface PortalFrom {
+  readonly x: number;
+  readonly y: number;
+  readonly region?: string;
+}
+
+export interface PortalTo extends PortalFrom {
+  readonly page: string;
+}
+
+export interface PortalShape {
+  readonly id: string;
+  readonly from: PortalFrom;
+  readonly to: PortalTo;
+  readonly label?: string;
+  readonly by: PortalBy;
+}
+
+export interface CanvasView {
+  readonly x: number;
+  readonly y: number;
+  readonly zoom: number;
+}
+
+export interface Settings {
+  readonly ink: { readonly keep: InkKeep; readonly level: InkLevel };
+  readonly chrome: { readonly mode: ChromeMode; readonly corner: ChromeCorner };
+}
+
+export interface SettingsPatch {
+  readonly ink?: { readonly keep?: InkKeep; readonly level?: InkLevel };
+  readonly chrome?: { readonly mode?: ChromeMode; readonly corner?: ChromeCorner };
+}
+
+/** Less ink is kept by default than a drawing app keeps: this runs in a browser. */
+export const DEFAULT_SETTINGS: Settings = { ink: { keep: "keep", level: "default" }, chrome: { mode: "zen", corner: "tr" } };
+
+const PAGE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const isCoord = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= MAX_CANVAS_COORD;
+const isShortId = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= 128;
+const oneOf = <T extends string>(list: readonly T[], v: unknown): v is T => typeof v === "string" && (list as readonly string[]).includes(v);
+
+function text(v: unknown, where: string, max: number): string {
+  if (typeof v !== "string" || v.length > max) throw new ContractError(where + " must be text of at most " + max + " characters");
+  return v;
+}
+
+function optionalText(v: unknown, where: string, max: number): string | undefined {
+  return v === undefined ? undefined : text(v, where, max);
+}
+
+/** A canvas id (region or portal): it is in URLs, so the same rule as a section id. */
+export function readCanvasId(v: unknown, where: string): string {
+  if (!isSectionId(v)) throw new ContractError(where + " must be an id of 1 to 128 of A-Z, a-z, 0-9, '.', '_' and '-'");
+  return v;
+}
+
+export function readRect(v: unknown, where: string): CanvasRect {
+  const r = exactKeys(v, where, ["x", "y", "w", "h"]);
+  if (![r.x, r.y, r.w, r.h].every(isCoord) || (r.w as number) < 0 || (r.h as number) < 0) {
+    throw new ContractError(where + " must have finite x, y, w, h within " + MAX_CANVAS_COORD + ", with w and h not below 0");
+  }
+  return { x: r.x as number, y: r.y as number, w: r.w as number, h: r.h as number };
+}
+
+export function readLasso(v: unknown, where: string): LassoPoint[] {
+  if (!Array.isArray(v) || v.length < 3 || v.length > MAX_LASSO_POINTS) throw new ContractError(where + " must be a list of 3 to " + MAX_LASSO_POINTS + " points");
+  return v.map((p) => {
+    if (!Array.isArray(p) || p.length !== 2 || !isCoord(p[0]) || !isCoord(p[1])) throw new ContractError(where + " must hold [x, y] points of finite numbers");
+    return [p[0], p[1]] as const;
+  });
+}
+
+export function readStrokeIds(v: unknown, where: string): string[] {
+  if (!Array.isArray(v) || v.length > MAX_REGION_STROKES || !v.every(isShortId)) throw new ContractError(where + " must be at most " + MAX_REGION_STROKES + " ids of 1 to 128 characters");
+  return [...(v as string[])];
+}
+
+/** A region's shape: { id, rect, lasso?, title?, strokeIds }. */
+export function readRegionShape(v: unknown, where: string): RegionShape {
+  const r = exactKeys(v, where, ["id", "rect", "strokeIds"], ["lasso", "title"]);
+  const title = optionalText(r.title, where + ".title", MAX_REGION_TITLE);
+  return {
+    id: readCanvasId(r.id, where + ".id"),
+    rect: readRect(r.rect, where + ".rect"),
+    ...(r.lasso !== undefined ? { lasso: readLasso(r.lasso, where + ".lasso") } : {}),
+    ...(title !== undefined ? { title } : {}),
+    strokeIds: readStrokeIds(r.strokeIds, where + ".strokeIds"),
+  };
+}
+
+export function readRegionImage(v: unknown, where: string): RegionImage {
+  const r = exactKeys(v, where, ["blob", "width", "height"]);
+  const side = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 1 && n <= MAX_IMAGE_SIDE;
+  if (!isSha256Hex(r.blob)) throw new ContractError(where + ".blob must be a sha256 of 64 lower-case hex digits");
+  if (!side(r.width) || !side(r.height)) throw new ContractError(where + " width and height must be whole numbers from 1 to " + MAX_IMAGE_SIDE);
+  return { blob: r.blob, width: r.width, height: r.height };
+}
+
+function readLean(v: unknown, where: string): LeanResult {
+  const r = exactKeys(v, where, ["statement", "checked"], ["by", "errors"]);
+  if (!oneOf(LEAN_CHECKED, r.checked)) throw new ContractError(where + '.checked must be "yes", "no" or "not-run"');
+  const by = optionalText(r.by, where + ".by", MAX_LEAN_BY);
+  let errors: string[] | undefined;
+  if (r.errors !== undefined) {
+    if (!Array.isArray(r.errors) || r.errors.length > MAX_LEAN_ERRORS) throw new ContractError(where + ".errors must be at most " + MAX_LEAN_ERRORS + " texts");
+    errors = r.errors.map((e) => text(e, where + ".errors[]", MAX_LEAN_ERROR));
+  }
+  return { statement: text(r.statement, where + ".statement", MAX_RESULT_TEXT), checked: r.checked, ...(by !== undefined ? { by } : {}), ...(errors !== undefined ? { errors } : {}) };
+}
+
+function readGraph(v: unknown, where: string): GraphResult {
+  const g = exactKeys(v, where, ["nodes", "edges"]);
+  if (!Array.isArray(g.nodes) || g.nodes.length > MAX_GRAPH_NODES) throw new ContractError(where + ".nodes must be at most " + MAX_GRAPH_NODES + " nodes");
+  if (!Array.isArray(g.edges) || g.edges.length > MAX_GRAPH_EDGES) throw new ContractError(where + ".edges must be at most " + MAX_GRAPH_EDGES + " edges");
+  const ids = new Set<string>();
+  const nodes = g.nodes.map((n) => {
+    const r = exactKeys(n, where + ".nodes[]", ["id", "label"]);
+    if (typeof r.id !== "string" || r.id.length < 1 || r.id.length > 64) throw new ContractError(where + ".nodes[].id must be 1 to 64 characters");
+    if (ids.has(r.id)) throw new ContractError(where + ".nodes has the id " + JSON.stringify(r.id) + " twice");
+    ids.add(r.id);
+    return { id: r.id, label: text(r.label, where + ".nodes[].label", MAX_LABEL) };
+  });
+  const edges = g.edges.map((e) => {
+    const r = exactKeys(e, where + ".edges[]", ["from", "to"], ["label"]);
+    if (typeof r.from !== "string" || typeof r.to !== "string" || !ids.has(r.from) || !ids.has(r.to)) throw new ContractError(where + ".edges[] must join two of its nodes");
+    const label = optionalText(r.label, where + ".edges[].label", MAX_LABEL);
+    return { from: r.from, to: r.to, ...(label !== undefined ? { label } : {}) };
+  });
+  return { nodes, edges };
+}
+
+function readDoubts(v: unknown, where: string): Doubt[] {
+  if (!Array.isArray(v) || v.length > MAX_DOUBTS) throw new ContractError(where + " must be at most " + MAX_DOUBTS + " doubts");
+  return v.map((d) => {
+    const r = exactKeys(d, where + "[]", ["text"], ["alternatives"]);
+    let alternatives: string[] | undefined;
+    if (r.alternatives !== undefined) {
+      if (!Array.isArray(r.alternatives) || r.alternatives.length > MAX_ALTERNATIVES) throw new ContractError(where + "[].alternatives must be at most " + MAX_ALTERNATIVES + " texts");
+      alternatives = r.alternatives.map((a) => text(a, where + "[].alternatives[]", MAX_DOUBT_TEXT));
+    }
+    return { text: text(r.text, where + "[].text", MAX_DOUBT_TEXT), ...(alternatives !== undefined ? { alternatives } : {}) };
+  });
+}
+
+/**
+ * A region's result. The field its kind names must be there (text for "text", latex for "latex",
+ * lean for "lean", graph for "graph"; "image" needs none, its picture is the region's image).
+ */
+export function readRegionResult(v: unknown, where: string): RegionResult {
+  const r = exactKeys(v, where, ["kind"], ["text", "latex", "lean", "graph", "note", "doubts"]);
+  if (!oneOf(RESULT_KINDS, r.kind)) throw new ContractError(where + ".kind must be one of " + RESULT_KINDS.join(", "));
+  const out: { -readonly [K in keyof RegionResult]: RegionResult[K] } = { kind: r.kind };
+  if (r.text !== undefined) out.text = text(r.text, where + ".text", MAX_RESULT_TEXT);
+  if (r.latex !== undefined) out.latex = text(r.latex, where + ".latex", MAX_RESULT_TEXT);
+  if (r.lean !== undefined) out.lean = readLean(r.lean, where + ".lean");
+  if (r.graph !== undefined) out.graph = readGraph(r.graph, where + ".graph");
+  if (r.note !== undefined) out.note = text(r.note, where + ".note", MAX_NOTE);
+  if (r.doubts !== undefined) out.doubts = readDoubts(r.doubts, where + ".doubts");
+  if (out.kind !== "image" && out[out.kind] === undefined) throw new ContractError(where + ' of kind "' + out.kind + '" must have ' + out.kind);
+  return out;
+}
+
+function readEnd(v: unknown, where: string, withPage: boolean): PortalTo | PortalFrom {
+  const r = exactKeys(v, where, withPage ? ["page", "x", "y"] : ["x", "y"], ["region"]);
+  if (!isCoord(r.x) || !isCoord(r.y)) throw new ContractError(where + " must have finite x and y within " + MAX_CANVAS_COORD);
+  const region = r.region === undefined ? undefined : readCanvasId(r.region, where + ".region");
+  const base = { x: r.x, y: r.y, ...(region !== undefined ? { region } : {}) };
+  if (!withPage) return base;
+  if (typeof r.page !== "string" || !PAGE.test(r.page)) throw new ContractError(where + ".page must be a page id");
+  return { page: r.page, ...base };
+}
+
+/** A portal's shape: { id, from: { x, y, region? }, to: { page, x, y, region? }, label?, by }. */
+export function readPortalShape(v: unknown, where: string): PortalShape {
+  const r = exactKeys(v, where, ["id", "from", "to", "by"], ["label"]);
+  if (!oneOf(PORTAL_BY, r.by)) throw new ContractError(where + '.by must be "person" or "agent"');
+  const label = optionalText(r.label, where + ".label", MAX_LABEL);
+  return {
+    id: readCanvasId(r.id, where + ".id"),
+    from: readEnd(r.from, where + ".from", false),
+    to: readEnd(r.to, where + ".to", true) as PortalTo,
+    ...(label !== undefined ? { label } : {}),
+    by: r.by,
+  };
+}
+
+export function readView(v: unknown, where: string): CanvasView {
+  const r = exactKeys(v, where, ["x", "y", "zoom"]);
+  if (!isCoord(r.x) || !isCoord(r.y)) throw new ContractError(where + " must have finite x and y within " + MAX_CANVAS_COORD);
+  if (typeof r.zoom !== "number" || !(r.zoom >= MIN_ZOOM && r.zoom <= MAX_ZOOM)) throw new ContractError(where + ".zoom must be from " + MIN_ZOOM + " to " + MAX_ZOOM);
+  return { x: r.x, y: r.y, zoom: r.zoom };
+}
+
+/** A settings patch: each part given replaces that one setting; at least one setting. */
+export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
+  const r = exactKeys(v, where, [], ["ink", "chrome"]);
+  const out: { ink?: { keep?: InkKeep; level?: InkLevel }; chrome?: { mode?: ChromeMode; corner?: ChromeCorner } } = {};
+  let any = false;
+  if (r.ink !== undefined) {
+    const i = exactKeys(r.ink, where + ".ink", [], ["keep", "level"]);
+    out.ink = {};
+    if (i.keep !== undefined) {
+      if (!oneOf(INK_KEEP, i.keep)) throw new ContractError(where + ".ink.keep must be one of " + INK_KEEP.join(", "));
+      out.ink.keep = i.keep;
+      any = true;
+    }
+    if (i.level !== undefined) {
+      if (!oneOf(INK_LEVELS, i.level)) throw new ContractError(where + ".ink.level must be one of " + INK_LEVELS.join(", "));
+      out.ink.level = i.level;
+      any = true;
+    }
+  }
+  if (r.chrome !== undefined) {
+    const c = exactKeys(r.chrome, where + ".chrome", [], ["mode", "corner"]);
+    out.chrome = {};
+    if (c.mode !== undefined) {
+      if (!oneOf(CHROME_MODES, c.mode)) throw new ContractError(where + ".chrome.mode must be one of " + CHROME_MODES.join(", "));
+      out.chrome.mode = c.mode;
+      any = true;
+    }
+    if (c.corner !== undefined) {
+      if (!oneOf(CHROME_CORNERS, c.corner)) throw new ContractError(where + ".chrome.corner must be one of " + CHROME_CORNERS.join(", "));
+      out.chrome.corner = c.corner;
+      any = true;
+    }
+  }
+  if (!any) throw new ContractError(where + " changes nothing; give ink.keep, ink.level, chrome.mode or chrome.corner");
+  return out;
+}
+
+/** The settings with a patch applied. Pure. */
+export function applySettingsPatch(settings: Settings, patch: SettingsPatch): Settings {
+  return { ink: { ...settings.ink, ...patch.ink }, chrome: { ...settings.chrome, ...patch.chrome } };
+}
+
+export function isRegionState(v: unknown): v is RegionState {
+  return oneOf(REGION_STATES, v);
+}
+
+export function isConvertWant(v: unknown): v is ConvertWant {
+  return oneOf(CONVERT_WANTS, v);
+}
+
+/** The state entry's rule: what each state carries. Throws ContractError when it does not hold. */
+export function checkStateFields(state: RegionState, fields: { image?: unknown; result?: unknown; error?: unknown }, where: string): void {
+  if (state === "converting" && fields.image === undefined) throw new ContractError(where + ": converting carries the image being converted");
+  if (state === "converted" && fields.result === undefined) throw new ContractError(where + ": converted carries the result");
+  if (state === "failed" && fields.error === undefined) throw new ContractError(where + ": failed carries the error");
+  if (state !== "failed" && fields.error !== undefined) throw new ContractError(where + ": only failed carries an error");
+  if (state !== "converted" && fields.result !== undefined) throw new ContractError(where + ": only converted carries a result");
+  if (state === "ink" && fields.image !== undefined) throw new ContractError(where + ": ink carries no image");
+}
+

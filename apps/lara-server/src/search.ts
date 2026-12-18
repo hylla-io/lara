@@ -5,11 +5,13 @@
  * match a word of the text exactly or as its start; an exact match counts more than a prefix, and
  * a word found more often a little more.
  *
- * Vector search comes later and plugs in here: it is one function of the type Search, given the
- * same documents and query, passed to createSectionsApi in place of textSearch. Nothing else changes.
+ * The canvas's converted regions are searched too: a region's result text, LaTeX, Lean statement,
+ * graph labels and note. Search by meaning (meaning.ts) joins this word search with a vector
+ * index, over the same documents.
  */
 import type { Block } from "blicka";
 import type { SectionBlock } from "lara-delat";
+import type { Region } from "./canvas.ts";
 import type { ReadingRecord } from "./readings.ts";
 import type { Section } from "./sections.ts";
 
@@ -20,6 +22,8 @@ export interface SearchDoc {
   readonly section: string | null;
   /** The reading the text came from, when it is a reading's. */
   readonly reading?: string;
+  /** The canvas region whose converted result the text is, when it is a region's. */
+  readonly region?: string;
   readonly text: string;
 }
 
@@ -27,6 +31,7 @@ export interface SearchHit {
   readonly page: string;
   readonly section: string | null;
   readonly reading?: string;
+  readonly region?: string;
   /** Plain text around the first match, at most about 160 characters; the page shows it as text, never as HTML. */
   readonly snippet: string;
   /** Higher is better; only the order between hits of one answer means anything. */
@@ -110,9 +115,9 @@ export const textSearch: Search = (docs, query, limit) => {
       score += (exact > 0 ? 2 : 1) + 0.25 * Math.min(exact + prefix - 1, 4);
     }
     if (!all) continue;
-    hits.push({ page: doc.page, section: doc.section, ...(doc.reading !== undefined ? { reading: doc.reading } : {}), snippet: snippet(doc.text, first), score: Math.round(score * 1000) / 1000 });
+    hits.push({ page: doc.page, section: doc.section, ...(doc.reading !== undefined ? { reading: doc.reading } : {}), ...(doc.region !== undefined ? { region: doc.region } : {}), snippet: snippet(doc.text, first), score: Math.round(score * 1000) / 1000 });
   }
-  hits.sort((a, b) => b.score - a.score || cmp(a.page, b.page) || cmp(a.section ?? "", b.section ?? "") || cmp(a.reading ?? "", b.reading ?? ""));
+  hits.sort((a, b) => b.score - a.score || cmp(a.page, b.page) || cmp(a.section ?? "", b.section ?? "") || cmp(a.reading ?? "", b.reading ?? "") || cmp(a.region ?? "", b.region ?? ""));
   return hits.slice(0, limit);
 };
 
@@ -145,4 +150,26 @@ export function pageDocs(page: string, sections: readonly Section[], readings: r
     docs.push({ page, section: holder.get(r.id) ?? implicit, reading: r.id, text: blocksText(r.corrected?.blocks ?? r.reading.blocks) });
   }
   return docs.filter((d) => d.text !== "");
+}
+
+/** A region's searchable text: its result's text, LaTeX, Lean statement, graph labels and note, one per line. */
+export function regionText(region: Region): string {
+  const r = region.result;
+  if (r === undefined) return "";
+  const lines: string[] = [];
+  if (region.title) lines.push(region.title);
+  if (r.text) lines.push(r.text);
+  if (r.latex) lines.push(r.latex);
+  if (r.lean?.statement) lines.push(r.lean.statement);
+  if (r.graph) {
+    for (const n of r.graph.nodes) if (n.label) lines.push(n.label);
+    for (const e of r.graph.edges) if (e.label) lines.push(e.label);
+  }
+  if (r.note) lines.push(r.note);
+  return lines.join("\n");
+}
+
+/** A page's region documents: one per region with a result that has text (kept while it converts again). In no section. */
+export function regionDocs(page: string, regions: readonly Region[]): SearchDoc[] {
+  return regions.filter((r) => r.result !== undefined).map((r) => ({ page, section: null, region: r.id, text: regionText(r) })).filter((d) => d.text !== "");
 }

@@ -16,6 +16,14 @@ export interface ModelErrorOptions {
   readonly detail?: string;
   /** How many requests reached the provider before this failure; 1 when absent. */
   readonly requests?: number;
+  /** What the parts that succeeded before the failure used, so a ledger can record real spend. */
+  readonly spent?: Spent;
+}
+
+/** Tokens and reported cost of the parts of a call that succeeded; costUsd is absent when any part did not report one. */
+export interface Spent {
+  readonly inputTokens: number;
+  readonly costUsd?: number;
 }
 
 /**
@@ -30,6 +38,8 @@ export class ModelError extends Error {
   declare readonly status?: number;
   /** Requests that reached the provider before the failure; 1 when absent. */
   declare readonly requests?: number;
+  /** What the parts that succeeded before the failure used. */
+  declare readonly spent?: Spent;
   /** Raw provider text. Not enumerable, so it is never printed by default. */
   declare readonly detail?: string;
 
@@ -42,6 +52,7 @@ export class ModelError extends Error {
     if (options.requests !== undefined) {
       Object.defineProperty(this, "requests", { value: options.requests, enumerable: true });
     }
+    if (options.spent !== undefined) Object.defineProperty(this, "spent", { value: options.spent, enumerable: true });
     if (options.detail !== undefined) {
       Object.defineProperty(this, "detail", { value: options.detail, enumerable: false, writable: false });
     }
@@ -61,13 +72,16 @@ export function abortedError(): ModelError {
   return new ModelError({ kind: "aborted", message: "the call was aborted" });
 }
 
-/** The same error, noting how many requests reached the provider. */
-export function withRequests(error: ModelError, requests: number): ModelError {
-  if (error.requests !== undefined || requests <= 1) return error;
+/** The same error, noting how many requests reached the provider and what the parts that succeeded used. */
+export function withRequests(error: ModelError, requests: number, spent?: Spent): ModelError {
+  const addRequests = error.requests === undefined && requests > 1;
+  const addSpent = error.spent === undefined && spent !== undefined;
+  if (!addRequests && !addSpent) return error;
   const copy = new ModelError({
     kind: error.kind,
     message: error.message,
-    requests,
+    ...(addRequests ? { requests } : error.requests !== undefined ? { requests: error.requests } : {}),
+    ...(addSpent ? { spent } : error.spent !== undefined ? { spent: error.spent } : {}),
     ...(error.status !== undefined ? { status: error.status } : {}),
     ...(error.detail !== undefined ? { detail: error.detail } : {}),
   });

@@ -12,6 +12,7 @@ import {
   type SnapSetting,
   type StrokeStyle,
 } from "./core.ts";
+import type { WritingContext } from "./run.ts";
 
 export interface AttachPenOptions {
   readonly style: () => StrokeStyle;
@@ -21,6 +22,16 @@ export interface AttachPenOptions {
   /** Hold to clean up: off unless set with `enabled: true` and a `minSize` above the writing's size. */
   readonly snap?: SnapSetting;
   readonly makeId?: () => string;
+  /**
+   * The strokes just before this one (see createRecentStrokes): a stroke in a run of writing then
+   * snaps only after the long hold. Note each ended stroke with performance.now() as its end time.
+   */
+  readonly context?: WritingContext;
+  /**
+   * A long hold in a run of writing is going on: `fraction` (0..1) for a small progress ring; 0
+   * hides it. Lifting the pen before it fills cancels the snap. Show it, do not announce each step.
+   */
+  readonly onHoldProgress?: (fraction: number) => void;
   readonly onStart?: (stroke: Stroke) => void;
   /** `predicted` is a guessed tail for drawing only; it is never part of the stroke. */
   readonly onPoint?: (stroke: Stroke, added: readonly Sample[], predicted: readonly Sample[]) => void;
@@ -95,6 +106,7 @@ export function attachPen(element: HTMLElement, options: AttachPenOptions): PenA
     ...(options.palm ? { palm: options.palm } : {}),
     ...(options.snap !== undefined ? { snap: options.snap } : {}),
     ...(options.makeId ? { makeId: options.makeId } : {}),
+    ...(options.context ? { context: options.context } : {}),
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const dispatch = (events: readonly PenEvent[]): void => {
@@ -127,6 +139,9 @@ export function attachPen(element: HTMLElement, options: AttachPenOptions): PenA
         case "hover-end":
           options.onHoverEnd?.();
           break;
+        case "hold-progress":
+          options.onHoldProgress?.(ev.fraction);
+          break;
       }
     }
     schedule();
@@ -140,7 +155,7 @@ export function attachPen(element: HTMLElement, options: AttachPenOptions): PenA
     if (at === undefined) return;
     timer = setTimeout(() => {
       timer = undefined;
-      dispatch(core.tick(performance.now()));
+      dispatch(core.tickAll(performance.now()));
     }, Math.max(0, at - performance.now()));
   }
   const feed = (e: PointerEvent, kind: PointerRecord["kind"]): PenEvent[] => {

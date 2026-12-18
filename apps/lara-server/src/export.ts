@@ -5,6 +5,8 @@
  * held in memory whole.
  */
 import { isPageId } from "lara-delat";
+import type { Settings } from "lara-delat";
+import type { CanvasStore, Portal, Region } from "./canvas.ts";
 import type { PageStore, PageSummary } from "./pages.ts";
 import type { ReadingRecord, ReadingStore } from "./readings.ts";
 import type { Section, SectionStore } from "./sections.ts";
@@ -20,6 +22,15 @@ export interface PageExport {
   readonly readings: readonly ReadingRecord[];
   /** In order; a page with strokes and no sections has its one implicit ink section. Added in version 1 without a bump: a reader that does not know it skips it. */
   readonly sections: readonly Section[];
+  /**
+   * The canvas, added to version 1 like sections: the page's regions (with their results; a
+   * region's picture is named by its blob key, fetched by GET /api/blob/<key>), its portals, its
+   * last view, and the person's settings (the same on every page).
+   */
+  readonly regions?: readonly Region[];
+  readonly portals?: readonly Portal[];
+  readonly view?: { readonly x: number; readonly y: number; readonly zoom: number };
+  readonly settings?: Settings;
 }
 
 export interface ExportDeps {
@@ -27,6 +38,7 @@ export interface ExportDeps {
   readonly strokes: Pick<StrokeStore, "list">;
   readonly readings: Pick<ReadingStore, "list">;
   readonly sections: Pick<SectionStore, "list">;
+  readonly canvas?: Pick<CanvasStore, "get" | "settings">;
   readonly log: (line: string) => void;
 }
 
@@ -44,7 +56,9 @@ const problem = (status: number, error: string, message: string): Response =>
 export function createExporter(deps: ExportDeps): Exporter {
   const documentOf = async (page: PageSummary): Promise<PageExport> => {
     const [{ strokes }, readings, sections] = await Promise.all([deps.strokes.list(page.id), deps.readings.list(page.id), deps.sections.list(page.id)]);
-    return { v: EXPORT_VERSION, page, strokes, readings, sections };
+    if (deps.canvas === undefined) return { v: EXPORT_VERSION, page, strokes, readings, sections };
+    const [canvas, settings] = await Promise.all([deps.canvas.get(page.id), deps.canvas.settings()]);
+    return { v: EXPORT_VERSION, page, strokes, readings, sections, regions: canvas.regions, portals: canvas.portals, ...(canvas.view !== undefined ? { view: canvas.view } : {}), settings };
   };
 
   const page = async (id: string): Promise<PageExport | null> => {

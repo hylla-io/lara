@@ -1,0 +1,13 @@
+{
+  "name": "lara-yta",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The endless canvas: view, regions, portals, thinned strokes, undo, and a whole-screen mode.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "linje": "workspace:*"
+  }
+}

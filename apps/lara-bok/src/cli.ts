@@ -6,6 +6,7 @@ import {
 } from "./cli-common.ts";
 import { estimateBookCost, estimateJoinCost, estimateProblemsCost } from "./cost.ts";
 import { joinBooks } from "./cross.ts";
+import { LIBRARY_USAGE, runLibrary } from "./library-cli.ts";
 import { jobKey, runBook, runSettings, WINDOW_TAG } from "./job.ts";
 import { EXERCISES_TAG, problemsProgress, runProblems } from "./problems-job.ts";
 import { putGraph, PutUsageError } from "./put.ts";
@@ -26,6 +27,7 @@ export const USAGE = [
   "  lara-bok join <graph.json> <graph.json>... --state <job folder> --out <graph.json> --model <name> [model and limit flags as above] [--yes]",
   "  lara-bok report <graph.json> [--out <report.md>]",
   "  lara-bok put --graph <graph.json> --server <https address, or http to this machine>",
+  ...LIBRARY_USAGE,
   `Licences: ${LICENCES.join(", ")}.`,
   "Without --yes, only the cost estimate is printed and nothing is sent to a model. With --yes, --max-usd is required;",
   "it and --max-calls hold for each pass of the job (read, problems, join), across stops, through that pass's own ledger in the job folder.",
@@ -46,8 +48,9 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
     if (command === "problems" && files.length === 1) return await problems(files[0]!, flags, deps);
     if (command === "join" && files.length >= 2) return await join(files, flags, deps);
     if (command === "report" && files.length === 1) return await report(files[0]!, flags, deps);
+    if (command === "library") return await runLibrary(files, flags, deps);
     if (command === "put" && files.length === 0) return await putGraph(need(flags.graph, "--graph"), need(flags.server, "--server"), deps);
-    return usage(deps, "give a command: read or problems with one book, join with two or more graphs, report with one graph, or put");
+    return usage(deps, "give a command: read or problems with one book, join with two or more graphs, report with one graph, put, or library");
   } catch (e) {
     if (e instanceof UsageError || e instanceof PutUsageError) return usage(deps, e.message);
     deps.print(`lara-bok: ${e instanceof Error ? e.message : "the run failed"}`);

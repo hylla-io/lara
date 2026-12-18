@@ -39,3 +39,17 @@ test("the server refuses to start with a remote math address", async () => {
 test("with --allow-remote-math it still refuses a remote http address", async () => {
   await expect(start("http://math.example.org", true)).rejects.toThrow("a remote math service must use https");
 });
+
+test("API answers get the security headers; a stored picture keeps its own stricter policy", () => {
+  const plain = entry.withSecurityHeaders(new Response("{}"));
+  expect([plain.headers.get("x-content-type-options"), (plain.headers.get("content-security-policy") ?? "").includes("default-src 'self'")]).toEqual(["nosniff", true]);
+  const picture = entry.withSecurityHeaders(new Response("", { headers: { "Content-Security-Policy": "default-src 'none'; sandbox" } }));
+  expect(picture.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+});
+
+test("--embed and its cap flags reach the server's options", () => {
+  const command = entry.parseCommand(["--embed", "openai:text-embedding-3-small", "--embed-max-usd-per-day", "0.5"]);
+  if (command.kind !== "serve") throw new Error("not the plain server");
+  const options = entry.serverOptions(command.args, "/d");
+  expect([options.embed, options.embedMaxUsdPerDay, options.embedEstimateUsdPerCall]).toEqual([{ provider: "openai", model: "text-embedding-3-small" }, 0.5, 0.01]);
+});

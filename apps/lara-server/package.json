@@ -19,6 +19,7 @@
     "uttag": "workspace:*",
     "kvot": "workspace:*",
     "karta": "workspace:*",
-    "handstil": "workspace:*"
+    "handstil": "workspace:*",
+    "lara-yta": "workspace:*"
   }
 }

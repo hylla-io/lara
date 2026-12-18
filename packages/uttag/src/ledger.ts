@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { toBase64 } from "./base64.ts";
 import type { ModelErrorKind } from "./errors.ts";
 import type { Message } from "./types.ts";
@@ -17,6 +18,8 @@ export interface LedgerEntry {
   readonly costEstimateUsd?: number;
   /** Requests this call sent to the provider; 1 when absent. */
   readonly requests?: number;
+  /** "embed" for an embedding call; absent for a chat completion. */
+  readonly operation?: "embed";
   /** "ok", or the kind of error the call ended with. */
   readonly outcome: "ok" | ModelErrorKind | "error";
   readonly system?: string;
@@ -38,6 +41,13 @@ export interface Ledger {
    * onLedgerError callback for any other ledger.
    */
   readonly kind?: "memory" | "file";
+  /**
+   * What the ledger records into, when two ledger objects can share it: ledgers with one key share
+   * one reservation gate in withLimits, so two wrappers over one file cannot both take its last
+   * slot. jsonlLedger sets it from its resolved path; a wrapper passes its inner ledger's key on.
+   * A ledger with no key has a gate of its own object.
+   */
+  readonly key?: string;
   record(entry: LedgerEntry): Promise<void>;
   entries(): Promise<readonly LedgerEntry[]>;
 }
@@ -66,6 +76,7 @@ export function jsonlLedger(options: { path: string; file?: LedgerFile }): Ledge
   const file = options.file ?? bunFile;
   return {
     kind: "file",
+    key: "file:" + resolve(options.path),
     async record(entry) {
       await file.append(options.path, `${JSON.stringify(entry)}\n`);
     },

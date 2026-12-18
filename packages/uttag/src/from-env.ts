@@ -1,4 +1,5 @@
 import { ModelError } from "./errors.ts";
+import { type Embedder, openAiEmbedder, type OpenAiEmbedderOptions } from "./embed.ts";
 import { openAiCompatible, type OpenAiCompatibleOptions } from "./openai.ts";
 import type { Model } from "./types.ts";
 
@@ -8,6 +9,9 @@ export type EnvKey = (typeof ENV_KEYS)[number];
 
 /** Extra settings for one model; the model name is always the caller's. */
 export type EnvModelOptions = Pick<OpenAiCompatibleOptions, "allowedProviders" | "headers" | "structuredOutput">;
+
+/** Extra settings for one embedder; the model name is always the caller's. */
+export type EnvEmbedderOptions = Pick<OpenAiEmbedderOptions, "allowedProviders" | "headers" | "maxBatchItems" | "maxBatchChars">;
 
 export interface FromEnv {
   /** The names of the key variables that are set and not empty. Never their values. */
@@ -22,6 +26,10 @@ export interface FromEnv {
    * no provider and no cost.
    */
   readonly anthropic?: (model: string, options?: EnvModelOptions) => Model;
+  /** Present only when OPENROUTER_API_KEY is set: OpenRouter's /embeddings endpoint. */
+  readonly openRouterEmbedder?: (model: string, options?: EnvEmbedderOptions) => Embedder;
+  /** Present only when OPENAI_API_KEY is set: OpenAI's /embeddings endpoint. Anthropic has no embeddings endpoint. */
+  readonly openAiEmbedder?: (model: string, options?: EnvEmbedderOptions) => Embedder;
 }
 
 const BASE_URLS: Readonly<Record<EnvKey, string>> = {
@@ -53,6 +61,21 @@ export function fromEnv(input: {
           });
         }
       : undefined;
+  const embedderMaker = (name: EnvKey) =>
+    found.includes(name)
+      ? (model: string, options: EnvEmbedderOptions = {}): Embedder => {
+          if (model.trim() === "") throw new Error(`fromEnv: a model name is required for ${name}`);
+          return openAiEmbedder({
+            ...options,
+            baseUrl: BASE_URLS[name],
+            model,
+            apiKey: () => readKey(env, name),
+            ...(input.fetch !== undefined ? { fetch: input.fetch } : {}),
+          });
+        }
+      : undefined;
+  const openRouterEmbedder = embedderMaker("OPENROUTER_API_KEY");
+  const openAiEmbedderMade = embedderMaker("OPENAI_API_KEY");
   const openRouter = maker("OPENROUTER_API_KEY");
   const openAi = maker("OPENAI_API_KEY");
   const anthropic = maker("ANTHROPIC_API_KEY");
@@ -61,6 +84,8 @@ export function fromEnv(input: {
     ...(openRouter !== undefined ? { openRouter } : {}),
     ...(openAi !== undefined ? { openAi } : {}),
     ...(anthropic !== undefined ? { anthropic } : {}),
+    ...(openRouterEmbedder !== undefined ? { openRouterEmbedder } : {}),
+    ...(openAiEmbedderMade !== undefined ? { openAiEmbedder: openAiEmbedderMade } : {}),
   };
 }
 

@@ -8,6 +8,28 @@
  */
 import { ContractError, type Entry, exactKeys, isRecord, isSha256Hex, type Json, MAX_BLOB_BYTES } from "./entry.ts";
 import { contentKeyOf, isOrderKey, isSectionId, readContent, readShow, type SectionContent, type SectionShow } from "./sections.ts";
+import {
+  type CanvasView,
+  checkStateFields,
+  type ConvertWant,
+  isConvertWant,
+  isRegionState,
+  MAX_REGION_ERROR,
+  type PortalShape,
+  readCanvasId,
+  readPortalShape,
+  readRegionImage,
+  readRegionResult,
+  readRegionShape,
+  readSettingsPatch,
+  readView,
+  type RegionImage,
+  type RegionResult,
+  type RegionShape,
+  type RegionState,
+  SETTINGS_TARGET,
+  type SettingsPatch,
+} from "./canvas.ts";
 
 export const KIND_STROKE_ADD = "stroke.add";
 export const KIND_STROKE_HIDE = "stroke.hide";
@@ -37,6 +59,13 @@ export const CHANGE_KINDS = [
   KIND_SECTION_ADD,
   KIND_SECTION_SET,
   KIND_SECTION_REMOVE,
+  "canvas.region.set",
+  "canvas.region.remove",
+  "canvas.region.state",
+  "canvas.portal.set",
+  "canvas.portal.remove",
+  "canvas.view.set",
+  "settings.set",
 ] as const;
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
 
@@ -147,7 +176,30 @@ export type Change =
       readonly show?: SectionShow;
       readonly meta?: ChangeMeta;
     }
-  | { readonly kind: "section.remove"; readonly v: 1; readonly page: string; readonly section: string; readonly meta?: ChangeMeta };
+  | { readonly kind: "section.remove"; readonly v: 1; readonly page: string; readonly section: string; readonly meta?: ChangeMeta }
+  /** A region of the canvas made, or its shape changed; its state is left as it was. */
+  | { readonly kind: "canvas.region.set"; readonly v: 1; readonly page: string; readonly region: RegionShape; readonly meta?: ChangeMeta }
+  | { readonly kind: "canvas.region.remove"; readonly v: 1; readonly page: string; readonly region: string; readonly meta?: ChangeMeta }
+  | {
+      /** A region's conversion state: converting carries its picture, converted its result, failed its error. */
+      readonly kind: "canvas.region.state";
+      readonly v: 1;
+      readonly page: string;
+      readonly region: string;
+      readonly state: RegionState;
+      readonly want?: ConvertWant;
+      readonly image?: RegionImage;
+      readonly result?: RegionResult;
+      readonly error?: string;
+      /** Who set a converted result: the reader, or the person correcting it by hand. */
+      readonly by?: "reader" | "person";
+      readonly meta?: ChangeMeta;
+    }
+  | { readonly kind: "canvas.portal.set"; readonly v: 1; readonly page: string; readonly portal: PortalShape; readonly meta?: ChangeMeta }
+  | { readonly kind: "canvas.portal.remove"; readonly v: 1; readonly page: string; readonly portal: string; readonly meta?: ChangeMeta }
+  | { readonly kind: "canvas.view.set"; readonly v: 1; readonly page: string; readonly view: CanvasView; readonly meta?: ChangeMeta }
+  /** A change to the person's settings, the same on every page: each setting given replaces the one before. */
+  | { readonly kind: "settings.set"; readonly v: 1; readonly patch: SettingsPatch; readonly meta?: ChangeMeta };
 
 const PAGE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_TITLE = 200;
@@ -290,6 +342,58 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       return withMeta({ kind, v: 1, page: page(p), section: sectionId(p, kind) }, meta(p.meta));
     }
+    case "canvas.region.set": {
+      const p = exactKeys(payload, kind, ["v", "page", "region"], ["meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      return withMeta({ kind, v: 1, page: page(p), region: readRegionShape(p.region, kind + ": region") }, meta(p.meta));
+    }
+    case "canvas.region.remove": {
+      const p = exactKeys(payload, kind, ["v", "page", "region"], ["meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      return withMeta({ kind, v: 1, page: page(p), region: readCanvasId(p.region, kind + ": region") }, meta(p.meta));
+    }
+    case "canvas.region.state": {
+      const p = exactKeys(payload, kind, ["v", "page", "region", "state"], ["want", "image", "result", "error", "by", "meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      if (!isRegionState(p.state)) throw new ContractError(kind + ": state must be ink, converting, converted or failed");
+      checkStateFields(p.state, p, kind);
+      if (p.want !== undefined && !isConvertWant(p.want)) throw new ContractError(kind + ": want must be text, latex, lean, graph, image or auto");
+      if (p.error !== undefined && (typeof p.error !== "string" || p.error.length > MAX_REGION_ERROR)) throw new ContractError(kind + ": error must be text of at most " + MAX_REGION_ERROR + " characters");
+      if (p.by !== undefined && p.by !== "reader" && p.by !== "person") throw new ContractError(kind + ': by must be "reader" or "person"');
+      const change = {
+        kind,
+        v: 1,
+        page: page(p),
+        region: readCanvasId(p.region, kind + ": region"),
+        state: p.state,
+        ...(p.want !== undefined ? { want: p.want as ConvertWant } : {}),
+        ...(p.image !== undefined ? { image: readRegionImage(p.image, kind + ": image") } : {}),
+        ...(p.result !== undefined ? { result: readRegionResult(p.result, kind + ": result") } : {}),
+        ...(p.error !== undefined ? { error: p.error as string } : {}),
+        ...(p.by !== undefined ? { by: p.by as "reader" | "person" } : {}),
+      } as const;
+      return withMeta(change, meta(p.meta));
+    }
+    case "canvas.portal.set": {
+      const p = exactKeys(payload, kind, ["v", "page", "portal"], ["meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      return withMeta({ kind, v: 1, page: page(p), portal: readPortalShape(p.portal, kind + ": portal") }, meta(p.meta));
+    }
+    case "canvas.portal.remove": {
+      const p = exactKeys(payload, kind, ["v", "page", "portal"], ["meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      return withMeta({ kind, v: 1, page: page(p), portal: readCanvasId(p.portal, kind + ": portal") }, meta(p.meta));
+    }
+    case "canvas.view.set": {
+      const p = exactKeys(payload, kind, ["v", "page", "view"], ["meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      return withMeta({ kind, v: 1, page: page(p), view: readView(p.view, kind + ": view") }, meta(p.meta));
+    }
+    case "settings.set": {
+      const p = exactKeys(payload, kind, ["v", "patch"], ["meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      return withMeta({ kind, v: 1, patch: readSettingsPatch(p.patch, kind + ": patch") }, meta(p.meta));
+    }
   }
 }
 
@@ -308,7 +412,11 @@ export function changeOf(entry: Entry): Change | null {
   return isChangeKind(entry.kind) ? readChange(entry.kind, entry.payload) : null;
 }
 
-/** What a change touches, as "stroke:<page>/<id>", "page:<page>", "note:<page>/<region>", "reading:<page>/<id>", "section:<page>/<id>" or "hand". */
+/**
+ * What a change touches, as "stroke:<page>/<id>", "page:<page>", "note:<page>/<region>",
+ * "reading:<page>/<id>", "section:<page>/<id>", "region:<page>/<id>", "portal:<page>/<id>",
+ * "view:<page>", "hand" or "settings".
+ */
 export function targetsOf(change: Change): string[] {
   switch (change.kind) {
     case "stroke.add":
@@ -330,5 +438,18 @@ export function targetsOf(change: Change): string[] {
     case "section.set":
     case "section.remove":
       return ["section:" + change.page + "/" + change.section];
+    case "canvas.region.set":
+      return ["region:" + change.page + "/" + change.region.id];
+    case "canvas.region.remove":
+    case "canvas.region.state":
+      return ["region:" + change.page + "/" + change.region];
+    case "canvas.portal.set":
+      return ["portal:" + change.page + "/" + change.portal.id];
+    case "canvas.portal.remove":
+      return ["portal:" + change.page + "/" + change.portal];
+    case "canvas.view.set":
+      return ["view:" + change.page];
+    case "settings.set":
+      return [SETTINGS_TARGET];
   }
 }

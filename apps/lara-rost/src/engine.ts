@@ -32,6 +32,10 @@ export interface EngineOptions {
   readonly capUsd?: number;
   /** Told when a paid call was made but its ledger line could not be written. */
   readonly onLedgerFault?: (error: Error) => void;
+  /** Waits between tries for a lock another program holds; a timer unless a test gives a fake. */
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** Written into lock files; this process's id unless a test gives one. */
+  readonly pid?: number;
 }
 
 export interface SpeakOptions {
@@ -52,11 +56,16 @@ export interface VoiceEngine {
 
 export async function createVoiceEngine(options: EngineOptions): Promise<VoiceEngine> {
   const probe = afinfoProbe(options.run);
-  const cache = createClipCache(join(options.dir, "cache"));
+  const lockEdges = {
+    ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
+    ...(options.pid === undefined ? {} : { pid: options.pid }),
+  };
+  const cache = createClipCache(join(options.dir, "cache"), { clock: options.clock, ...lockEdges });
   const cap = await createSpendingCap({
     ledgerPath: join(options.dir, "ledger.jsonl"),
     runId: options.runId,
     clock: options.clock,
+    ...lockEdges,
     ...(options.capUsd === undefined ? {} : { capUsd: options.capUsd }),
     ...(options.onLedgerFault === undefined ? {} : { onLedgerFault: options.onLedgerFault }),
   });

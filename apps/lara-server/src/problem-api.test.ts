@@ -17,6 +17,7 @@ function fakeMath(answer: { status: number; body: string } | "down") {
       calls.push({ op, body });
       return answer === "down" ? { kind: "no-math", message: "down" } : { kind: "passed", status: answer.status, body: answer.body };
     },
+    lean: async () => ({ kind: "no-math", message: "no Lean in this test" }),
   };
   return { door, calls };
 }

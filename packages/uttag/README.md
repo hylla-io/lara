@@ -95,7 +95,28 @@ export const echo: Model = {
   testing and comparing models. It takes `response_format` only as `json_schema` with
   `strict: true` (what this package sends), and its replies carry no provider and no cost, so
   `allowedProviders` refuses them. Newer Claude models refuse a `temperature` below 1 there.
-- `memoryLedger()`, `jsonlLedger({ path })`, `totalByTag(entries)`: local bookkeeping only.
+- Embeddings, beside `Model`: `interface Embedder { id?; maxRequests?(request); embed({ texts, dimensions?,
+  signal?, tag? }) -> { vectors: Float32Array[], model, models?, provider?, providers?, usage } }`.
+  - `openAiEmbedder({ baseUrl, model, apiKey, allowedProviders?, headers?, fetch?, maxBatchItems?, maxBatchChars? })`:
+    `POST {base}/embeddings` with `{ model, input: string[], encoding_format: "float", dimensions? }`, and
+    reads `{ data: [{ index, embedding }], model, usage: { prompt_tokens } }` (OpenAI's documented
+    shape; vectors are placed by `index`; a base64 embedding is read too). Texts go in batches of at
+    most 256 texts (OpenAI allows 2048) and 200,000 characters (OpenAI caps a request at 300,000
+    tokens), sent one after another; `maxRequests` is the batch count. An empty text is refused,
+    as OpenAI refuses it. A cost is reported only when every batch reported one.
+  - `withEmbedLimits(embedder, options)`: the same caps, allow-lists and ledger as `withLimits`,
+    from one gate per ledger; give both the same ledger and they share one budget and one set of
+    reservations, so a chat call and an embed call at the same moment cannot both take the last
+    slot. An embed that fails after some batches answered records what those batches used
+    (tokens, and cost when reported); for the cost cap it counts at no less than its estimate. Entries carry
+    `operation: "embed"`; with `recordContent` the texts are kept as one user message.
+  - `fromEnv` adds `openAiEmbedder(model)` and `openRouterEmbedder(model)`. Anthropic has no
+    embeddings endpoint.
+  - `fakeEmbedder({ id?, dimensions?, vectors?, failOn? })`: a unit vector from a hash of each
+    text, the same on every run, or a fixed vector for a chosen text.
+- `memoryLedger()`, `jsonlLedger({ path })`, `totalByTag(entries)`: local bookkeeping only. Ledgers
+  with one `key` (a `jsonlLedger`'s resolved path) share one reservation gate in `withLimits`, so
+  two ledger objects over one file cannot both take its last slot; a wrapper passes `key` on.
   Prompt text and image bytes are kept only with `recordContent: true`.
 - `fakeModel(script)`: scripted answers and recorded requests, for tests of other packages.
 - `checkJson(schema, value)`: the JSON Schema subset used for structured output

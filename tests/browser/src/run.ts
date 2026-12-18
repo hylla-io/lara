@@ -10,7 +10,7 @@ import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, type BrowserContextOptions, webkit } from "playwright";
-import { noErrors, Suite, watchPage } from "./harness.ts";
+import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
 import { handSteps } from "./hand.ts";
 import { checkKeyboard } from "./keyboard.ts";
 import { mapSteps } from "./map.ts";
@@ -48,9 +48,15 @@ async function main(): Promise<number> {
       await notebookSteps(suite, page, server.base, watch);
       await suite.step("notebook: keyboard reach and names (iPad)", async () => {
         await page.goto(server.base + "/?page=p1");
-        await page.locator("#strokes path").first().waitFor();
+        await page.locator("#overlay .handle").first().waitFor();
         await page.screenshot({ path: join(shots, "ipad-light-notebook.png") });
         await checkKeyboard(page, "notebook");
+        // Open, the panel's controls are reached and named too.
+        await page.click("#menu");
+        await page.locator("#panel .more").waitFor({ state: "visible" });
+        await page.screenshot({ path: join(shots, "ipad-light-notebook-menu.png") });
+        await checkKeyboard(page, "notebook with the menu open");
+        await page.keyboard.press("Escape");
         noErrors(watch, "keyboard");
       });
       await pajSteps(suite, page, server.base, watch, { motion: true });
@@ -84,17 +90,13 @@ async function main(): Promise<number> {
           const page = await ctx.newPage();
           const watch = watchPage(page);
           await page.goto(server.base + "/?page=p1");
-          await page.locator("#strokes path").first().waitFor();
-          await page.locator('#read-page[aria-disabled="true"]').waitFor();
-          await page.click("#read-page", { force: true });
-          await page.locator("#read-message").filter({ hasText: /\w/ }).waitFor();
+          await page.locator("#overlay .handle").first().waitFor();
           await page.screenshot({ path: join(shots, name + "-" + scheme + "-notebook.png") });
-          if (name === "phone") {
-            await page.click("#pages-toggle");
-            await page.screenshot({ path: join(shots, name + "-" + scheme + "-drawer.png") });
-            await page.keyboard.press("Escape");
-            await checkKeyboard(page, name + " notebook");
-          }
+          await page.click("#menu");
+          await page.locator("#panel .more").waitFor({ state: "visible" });
+          await page.screenshot({ path: join(shots, name + "-" + scheme + "-menu.png") });
+          if (name === "phone") await checkKeyboard(page, name + " notebook");
+          await page.keyboard.press("Escape");
           await page.goto(server.base + "/paj.html");
           await page.locator(".paj-player svg").first().waitFor();
           await page.getByLabel("Position in scene").fill("500");
@@ -109,14 +111,22 @@ async function main(): Promise<number> {
       const ctx = await context(browser, { viewport: IPAD, colorScheme: "light", reducedMotion: "reduce" });
       const page = await ctx.newPage();
       const watch = watchPage(page);
-      await suite.step("reduced motion: the notebook draws", async () => {
+      await suite.step("reduced motion: the notebook draws, and a portal jumps at once", async () => {
         await page.goto(server.base + "/?page=p1");
-        await page.locator("#strokes path").first().waitFor();
-        const before = await page.locator("#strokes path").count();
-        await draw(page, penLine([60, 600], [300, 620]));
-        await page.locator("#strokes path").nth(before).waitFor();
-        await page.click("#undo");
-        await page.locator("#strokes path").nth(before).waitFor({ state: "detached" });
+        await page.locator("#overlay .chip.portal").first().waitFor();
+        const label = async (): Promise<string> => (await page.getAttribute("#ink", "aria-label")) ?? "";
+        const before = await label();
+        await draw(page, penLine([60, 900], [300, 920]));
+        await eventually("one more stroke", async () => (await label()) !== before);
+        await page.focus("#ink");
+        await page.keyboard.press("Control+z");
+        await eventually("the stroke undone", async () => (await label()) === before);
+        const view = async (): Promise<string> => (await page.getAttribute("#ink", "data-view")) ?? "";
+        const v0 = await view();
+        await page.locator("#overlay .chip.portal").first().click();
+        // With reduced motion the jump has no frames: the very next read sees the end.
+        await page.waitForTimeout(50);
+        assert((await view()) !== v0, "the portal did not jump at once");
         await page.waitForLoadState("networkidle");
         noErrors(watch, "reduced motion notebook");
       });

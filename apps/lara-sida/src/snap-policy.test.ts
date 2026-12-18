@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createCaptureCore, type PointerRecord } from "linje/pen";
-import { LINE_PITCH, NOTEBOOK_SNAP, parseSnapSetting, SNAP_MIN_SIZE, snapFor, snapSettingText, snapWords } from "./snap-policy.ts";
+import { canvasSnap, LINE_PITCH, NOTEBOOK_SNAP, parseSnapSetting, SNAP_MIN_SIZE, snapFor, snapSettingText, snapWords } from "./snap-policy.ts";
 
 test("hold-to-clean-up is on for the notebook's pen and pencil only, and never in the trainer", () => {
   const cases: Array<[Parameters<typeof snapFor>[0], boolean]> = [
@@ -27,9 +27,9 @@ function penRecords(points: readonly [number, number][], msPerPoint: number, hol
   return out;
 }
 
-function snaps(records: readonly PointerRecord[], snap: boolean): boolean {
+function snaps(records: readonly PointerRecord[], snap: boolean, setting: Parameters<typeof createCaptureCore>[0]["snap"] = NOTEBOOK_SNAP, baseWidth = 2.6): boolean {
   let id = 0;
-  const core = createCaptureCore({ style: () => ({ tool: "pen", color: "currentColor", baseWidth: 2.6, snap }), seed: 1, snap: NOTEBOOK_SNAP, makeId: () => "s" + ++id });
+  const core = createCaptureCore({ style: () => ({ tool: "pen", color: "currentColor", baseWidth, snap }), seed: 1, snap: setting, makeId: () => "s" + ++id });
   return records.some((r) => core.handleAll(r).some((e) => e.type === "snap"));
 }
 
@@ -51,4 +51,20 @@ test("the switch is on until the person turns it off, and the words name the sha
   expect(parseSnapSetting(snapSettingText(false))).toBe(false);
   expect(snapWords("line")).toContain("a straight line");
   expect(snapWords("curve")).toContain("Undo brings back your ink as written");
+});
+
+test("on the canvas the size rule is in screen points: zoomed in, a held line snaps and a slow letter written at hand size does not", () => {
+  const zoom = 4;
+  const setting = canvasSnap(() => zoom);
+  // In canvas units, as the page feeds linje: a line 200 screen points long is 50 units at zoom 4.
+  const line = Array.from({ length: 21 }, (_, i) => [10 + (i * 10) / zoom, 25] as [number, number]);
+  expect(snaps(penRecords(line, 8, 900), true, setting, 2.6 / zoom)).toBe(true);
+  // Without the zoom the same 50 units are taken for writing size and never snap.
+  expect(snaps(penRecords(line, 8, 900), true, NOTEBOOK_SNAP, 2.6 / zoom)).toBe(false);
+  const letter = Array.from({ length: 16 }, (_, i) => [15 + (i * 0.6) / zoom, 15 + (i * 2) / zoom] as [number, number]);
+  expect(snaps(penRecords(letter, 120, 900), true, setting, 2.6 / zoom)).toBe(false);
+  // Zoomed out, a letter written at hand size is big in canvas units, and still never snaps.
+  const far = canvasSnap(() => 0.25);
+  const bigLetter = Array.from({ length: 16 }, (_, i) => [15 + i * 0.6 * 4, 15 + i * 2 * 4] as [number, number]);
+  expect(snaps(penRecords(bigLetter, 120, 900), true, far, 2.6 * 4)).toBe(false);
 });

@@ -30,10 +30,18 @@ export interface MathStatus {
   readonly why?: string;
 }
 
+/** The Lean routes the server itself calls (never the page): a statement checked, or built from LaTeX by rule. */
+export const LEAN_ROUTES = ["check-statement", "skeleton"] as const;
+export type LeanRoute = (typeof LEAN_ROUTES)[number];
+/** The first Lean check after the service starts takes about 33 s with Mathlib (services/fundera/README.md). */
+export const LEAN_TIMEOUT_MS = 120_000;
+
 export interface MathDoor {
   /** Ready only when the secret is set and a health call within HEALTH_TTL_MS succeeded. */
   status(): Promise<MathStatus>;
   call(options: { op: MathOp; body: string }): Promise<MathAnswer>;
+  /** POST /lean/<route> with the same secret, address rule and answer checks as call, and LEAN_TIMEOUT_MS. */
+  lean(options: { route: LeanRoute; body: string }): Promise<MathAnswer>;
 }
 
 export interface MathSetup {
@@ -77,12 +85,18 @@ export function mathDoor(setup: MathSetup): MathDoor {
       if (health === null || health.key !== key || t - health.at >= HEALTH_TTL_MS || t < health.at) health = { at: t, key, answer: checkHealth(key) };
       return health.answer;
     },
-    async call({ op, body }) {
+    call: ({ op, body }) => post("/" + op, body, setup.timeoutMs ?? MATH_TIMEOUT_MS),
+    lean: ({ route, body }) => post("/lean/" + route, body, LEAN_TIMEOUT_MS),
+  };
+
+  async function post(path: string, body: string, timeoutMs: number): Promise<MathAnswer> {
+    // Function declarations are hoisted, so the door above can use this.
+    {
       const key = secret();
       if (key === "") return { kind: "no-math", message: "the math service is not set up: " + SECRET_VARIABLE + " is not set" };
       try {
-        const signal = setup.timeout(setup.timeoutMs ?? MATH_TIMEOUT_MS);
-        const res = await setup.fetch(base + "/" + op, {
+        const signal = setup.timeout(timeoutMs);
+        const res = await setup.fetch(base + path, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Fundera-Secret": key },
           body,
@@ -102,6 +116,6 @@ export function mathDoor(setup: MathSetup): MathDoor {
       } catch {
         return { kind: "no-math", message: "the math service did not answer" };
       }
-    },
-  };
+    }
+  }
 }

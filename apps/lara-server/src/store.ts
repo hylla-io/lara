@@ -45,7 +45,8 @@ export function foldEntries(entries: readonly LoggedEntry[], page: string): Page
   for (const { entry } of entries) {
     try {
       const change = changeOf(entry);
-      if (change === null || change.kind === "hand.save" || change.page !== page) continue;
+      // Settings and the hand belong to no page.
+      if (change === null || !("page" in change) || change.page !== page) continue;
       if (change.kind === "stroke.add") {
         const stroke = strokeToJson(strokeFromJson(change.stroke));
         if (!strokes.has(stroke.id)) {

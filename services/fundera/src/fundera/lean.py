@@ -8,10 +8,12 @@ start git. User text only ever goes into that file, never onto a command line.
 Lean source can run code (#eval, run_cmd, initialize, ...) with full IO. Two layers
 stand against that:
 - the wall: on macOS every check runs under sandbox-exec with lean_sandbox.sb, which
-  starts from "deny everything" (no network, no system services, no files outside
-  the request folder, no program but lean). With no sandbox-exec the endpoint is off
+  starts from "deny everything" (no network, no system services, no writes, no reads
+  but the toolchain's lean and lib, the LEAN_PATH build folders and the checked file,
+  no program but lean). With no sandbox-exec the endpoint is off
   (501) unless the server was started with --lean-unsandboxed.
-- a seat belt: a text filter (lean_filter.py) refuses source with the words that run
+- on the statement routes, an allow-list (lean_term.py): the text must be one term.
+- elsewhere, a seat belt: a text filter (lean_filter.py) refuses source with the words that run
   code, unless the request sets "allow_eval": true and the server was started with
   --lean-allow-eval. It is easy to get around and is never the protection on its own.
 """
@@ -30,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import lean_goal
+from . import lean_goal, lean_statement
 from .errors import InputError
 from .lean_filter import code_words
 from .limits import Gate
@@ -39,11 +41,6 @@ MAX_SOURCE_BYTES = 200_000
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 # The readable sandbox profile; see the comments in the file.
 SANDBOX_PROFILE = Path(__file__).with_name("lean_sandbox.sb")
-# The seat belt. Words that make Lean run code or reach the system at check time.
-_CODE_WORDS = re.compile(
-    r"#eval|#exit|\brun_cmd\b|\brun_elab\b|\brun_meta\b|\bbuiltin_initialize\b|\binitialize\b"
-    r"|\bIO\.Process\b|\bIO\.FS\b|\bunsafe\b|\bextern\b|\bimplemented_by\b"
-)
 INSTALL_HELP = (
     "Lean 4 is not installed on this machine. Install the toolchain manager elan "
     "(https://github.com/leanprover/elan; on macOS: brew install elan-init, then elan default stable). "
@@ -160,6 +157,21 @@ class LeanService:
         result["goals"] = goals
         return result
 
+    def check_statement(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Whether a statement elaborates with "sorry" as its proof; see lean_statement."""
+        statement, imports, opens = lean_statement.read_request(payload)
+        self._admit(statement.text, False)
+        layout = lean_statement.statement_layout(statement, imports, opens)
+        return lean_statement.read_statement(self._check(layout.source), layout, statement)
+
+    def try_tactics(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Which tactics of a fixed short list each close the statement alone, in one Lean run."""
+        statement, imports, opens = lean_statement.read_request(payload)
+        tactics = lean_statement.read_tactics(payload)
+        self._admit(statement.text, False)
+        layout = lean_statement.try_layout(statement, imports, opens, tactics)
+        return lean_statement.read_try(self._check(layout.source), layout, statement, tactics)
+
     def _admit(self, source: object, allow_eval: bool) -> str:
         if not isinstance(source, str) or not source.strip():
             raise InputError("source must be a non-empty string")
@@ -209,13 +221,13 @@ class LeanService:
             if sandbox is not None:
                 assert toolchain is not None
                 params = ["-D", f"TOOLCHAIN={toolchain}", "-D", f"WORK={folder}"]
-                if project is not None:
-                    params += ["-D", f"PROJECT={os.path.realpath(project)}"]
+                for index, library in enumerate(sandbox_libraries(lean_path, toolchain)):
+                    params += ["-D", f"LIB{index}={library}"]
                 argv = [sandbox, "-f", str(SANDBOX_PROFILE), *params, *argv]
             env = {**_env(), "TMPDIR": str(folder)}
             if lean_path is not None:
                 env["LEAN_PATH"] = lean_path
-            result = self._runner.run(argv, cwd=project or folder, timeout=self._config.timeout_seconds, env=env)
+            result = self._runner.run(argv, cwd=folder, timeout=self._config.timeout_seconds, env=env)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         messages = parse_messages(result.stdout, str(path)) + parse_messages(result.stderr, str(path))
@@ -259,6 +271,38 @@ class LeanService:
             return None
         self._toolchain = Path(os.path.realpath(prefix))
         return self._toolchain
+
+
+# How many build folders the sandbox profile can open (its LIB0 ... LIB23).
+MAX_SANDBOX_LIBRARIES = 24
+_BUILD_FOLDER = "/.lake/build/lib/lean"
+
+
+def sandbox_libraries(lean_path: str | None, toolchain: Path) -> list[str]:
+    """The LEAN_PATH folders the sandbox lets lean read, as real paths.
+
+    Only Lake build folders (".../.lake/build/lib/lean", which hold built files and no
+    sources) pass; the toolchain's own lib/lean is open already. Anything else on
+    LEAN_PATH (the project folder, a source folder) would open more than lean needs to
+    load modules, so it makes the check unavailable instead of widening the sandbox.
+    """
+    if not lean_path:
+        return []
+    core = str(toolchain / "lib")
+    found: list[str] = []
+    for entry in lean_path.split(":"):
+        if not entry:
+            continue
+        real = os.path.realpath(entry)
+        if real == core or real.startswith(core + "/"):
+            continue
+        if not real.endswith(_BUILD_FOLDER):
+            raise LeanUnavailable(f"LEAN_PATH holds {entry!r}, which is not a Lake build folder (.lake/build/lib/lean)")
+        if real not in found:
+            found.append(real)
+    if len(found) > MAX_SANDBOX_LIBRARIES:
+        raise LeanUnavailable(f"LEAN_PATH holds {len(found)} build folders; the sandbox profile opens at most {MAX_SANDBOX_LIBRARIES}")
+    return found
 
 
 def _env() -> dict[str, str]:

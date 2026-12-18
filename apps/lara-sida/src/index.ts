@@ -1,5 +1,5 @@
 /**
- * lara-sida: the iPad page. The browser entries are `ink-page.ts` and `paj-page.ts`;
+ * lara-sida: the iPad page. The browser entries are `ink-page.ts` (the notebook, an endless canvas), `paj-page.ts`, `map-page.ts` and `hand-page.ts`;
  * this entry holds the pure parts and the layout lara-server bundles and serves.
  */
 import { join } from "node:path";
@@ -131,6 +131,9 @@ export {
   toWire,
   type WireOp,
 } from "./wire.ts";
+
+/** The canvas contract (GET /api/canvas and the rest), so the server can read what the page sends with the page's own readers. */
+export * from "./canvas-api.ts";
 
 /** Where the page's files are, for the server. */
 export interface SiteLayout {

@@ -29,6 +29,9 @@ export const OPTIONS = {
   "max-chars": { type: "string" }, overlap: { type: "string" }, "max-calls": { type: "string" }, "max-usd": { type: "string" },
   "usd-in": { type: "string" }, "usd-out": { type: "string" }, "retry-lost": { type: "boolean" }, yes: { type: "boolean" },
   graph: { type: "string" }, server: { type: "string" }, chapter: { type: "string" },
+  library: { type: "string" }, replace: { type: "boolean" }, "whole-book": { type: "boolean" }, "dry-run": { type: "boolean" },
+  "usd-cached-in": { type: "string" }, "prices-note": { type: "string" }, "context-tokens": { type: "string" }, "batch-size": { type: "string" },
+  verdict: { type: "string" }, reason: { type: "string" }, by: { type: "string" }, clear: { type: "boolean" },
 } as const;
 
 export type Flags = ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>["values"];

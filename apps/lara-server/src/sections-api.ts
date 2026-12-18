@@ -4,10 +4,12 @@
  * the content type before a write reaches here. Errors are JSON { error, message }.
  */
 import { isPageId, isRecord, isSectionId } from "lara-delat";
+import { foldCanvas } from "./canvas.ts";
 import type { ChangeLog } from "./changelog.ts";
+import { isSearchMode, type Searcher, type SearchMode, wordSearcher } from "./meaning.ts";
 import type { PageStore } from "./pages.ts";
 import { foldReadings } from "./readings.ts";
-import { MAX_HITS, MAX_QUERY, pageDocs, queryWords, type Search, type SearchDoc, textSearch } from "./search.ts";
+import { MAX_HITS, MAX_QUERY, pageDocs, queryWords, regionDocs, type Search, type SearchDoc } from "./search.ts";
 import { foldSections, SectionExistsError, SectionInputError, type SectionStore } from "./sections.ts";
 
 export const API_SECTIONS = "/api/sections";
@@ -38,8 +40,10 @@ export interface SectionsApiDeps {
   readonly sections: SectionStore;
   readonly log: Pick<ChangeLog, "entriesOfPage">;
   readonly pages: Pick<PageStore, "list">;
-  /** The search; textSearch by default. Vector search plugs in here. */
+  /** A word search in place of textSearch, for a server with no searcher. */
   readonly search?: Search;
+  /** The search: words, and meaning when an embedder is set up (meaning.ts). Word search only by default. */
+  readonly searcher?: Searcher;
 }
 
 function parse(raw: string): { ok: true; body: unknown } | { ok: false } {
@@ -63,7 +67,12 @@ function idOf(path: string): string | null {
 }
 
 export function createSectionsApi(deps: SectionsApiDeps): SectionsApi {
-  const search = deps.search ?? textSearch;
+  const plain = deps.search;
+  const searcher: Searcher =
+    deps.searcher ??
+    (plain !== undefined
+      ? { ...wordSearcher(), search: async (docs, q, _mode, limit) => plain(docs, q, limit).map((h) => ({ ...h, by: "words" as const })) }
+      : wordSearcher());
 
   const guarded = async (work: () => Promise<Response>): Promise<Response> => {
     try {
@@ -79,7 +88,7 @@ export function createSectionsApi(deps: SectionsApiDeps): SectionsApi {
     const out: SearchDoc[] = [];
     for (const p of await deps.pages.list()) {
       const entries = await deps.log.entriesOfPage(p.id);
-      out.push(...pageDocs(p.id, foldSections(entries, p.id).sections, foldReadings(entries)));
+      out.push(...pageDocs(p.id, foldSections(entries, p.id).sections, foldReadings(entries)), ...regionDocs(p.id, foldCanvas(entries, p.id).regions));
     }
     return out;
   };
@@ -90,7 +99,10 @@ export function createSectionsApi(deps: SectionsApiDeps): SectionsApi {
       if (path === API_SEARCH) {
         const q = query.get("q") ?? "";
         if (q.length > MAX_QUERY || queryWords(q).length === 0) return problem(400, "bad-request", "q must be 1 to " + MAX_QUERY + " characters with at least one word");
-        return json(200, { hits: search(await docs(), q, MAX_HITS) });
+        const asked = query.get("mode") ?? "both";
+        if (!isSearchMode(asked)) return problem(400, "bad-request", "mode must be words, meaning or both");
+        const mode: SearchMode = asked;
+        return json(200, { hits: await searcher.search(await docs(), q, mode, MAX_HITS), meaning: searcher.meaning });
       }
       if (path !== API_SECTIONS) return null;
       const page = query.get("page") ?? "";

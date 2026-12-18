@@ -30,9 +30,11 @@ export async function askChecked<T>(options: {
   tag: string;
   maxOutputTokens: number;
   check: (reply: unknown) => Checked<T>;
+  /** Stops the call, for a caller's time limit. */
+  signal?: AbortSignal;
 }): Promise<T> {
   const ask = (messages: readonly Message[]): Promise<ModelReply> =>
-    options.model.complete({ system: options.system, messages, json: { schema: options.schema, name: options.name }, temperature: 0, maxOutputTokens: options.maxOutputTokens, tag: options.tag });
+    options.model.complete({ system: options.system, messages, json: { schema: options.schema, name: options.name }, temperature: 0, maxOutputTokens: options.maxOutputTokens, tag: options.tag, ...(options.signal ? { signal: options.signal } : {}) });
   const read = (reply: ModelReply): Checked<T> => options.check(reply.json !== undefined ? reply.json : parseOrNull(reply.text));
   const reply = await ask([options.first]);
   const first = read(reply);

@@ -23,6 +23,16 @@ export const SNAP_MIN_SIZE = LINE_PITCH * 2.5;
 /** linje's setting for the notebook's pen: on, with the notebook's writing size; each stroke's style still decides. */
 export const NOTEBOOK_SNAP = { enabled: true, minSize: SNAP_MIN_SIZE } as const;
 
+/**
+ * linje's setting for the endless canvas: the notebook's rule, with the canvas's zoom. linje reads
+ * the size, the hold radius and the approach in screen points and divides by the zoom, so a
+ * letter written at any zoom is the same size under the hand and never snaps, while a line drawn
+ * across the screen does.
+ */
+export function canvasSnap(zoom: () => number): { readonly enabled: true; readonly minSize: number; readonly zoom: () => number } {
+  return { ...NOTEBOOK_SNAP, zoom };
+}
+
 /** The stored switch: on unless the person turned it off. */
 export function parseSnapSetting(value: string | null): boolean {
   return value !== "off";

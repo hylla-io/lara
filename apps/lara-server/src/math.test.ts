@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { HEALTH_TTL_MS, mathDoor } from "./math.ts";
+import { HEALTH_TTL_MS, LEAN_TIMEOUT_MS, mathDoor } from "./math.ts";
 
 const SECRET = "f".repeat(40);
 
@@ -8,6 +8,7 @@ function door(options: { env?: Record<string, string>; answer?: () => Promise<Re
   let clock = 1_000_000;
   const calls: Array<{ url: string; method: string; secret: string | null }> = [];
   const aborts: AbortController[] = [];
+  const timeouts: number[] = [];
   const math = mathDoor({
     url: "http://127.0.0.1:8791/",
     env: (n) => env[n],
@@ -15,14 +16,15 @@ function door(options: { env?: Record<string, string>; answer?: () => Promise<Re
       calls.push({ url, method: String(init.method), secret: new Headers(init.headers).get("x-fundera-secret") });
       return (options.answer ?? (async () => new Response('{"status":"ok"}', { status: 200 })))();
     },
-    timeout: () => {
+    timeout: (ms) => {
+      timeouts.push(ms);
       const c = new AbortController();
       aborts.push(c);
       return c.signal;
     },
     now: () => clock,
   });
-  return { math, calls, aborts, env, tick: (ms: number) => (clock += ms) };
+  return { math, calls, aborts, timeouts, env, tick: (ms: number) => (clock += ms) };
 }
 
 test("ready only after the health call answered 200, with the secret in a header", async () => {
@@ -78,4 +80,16 @@ test("a new secret is checked again at once", async () => {
   d.env.FUNDERA_SECRET = "g".repeat(40);
   await d.math.status();
   expect(d.calls.map((c) => c.secret)).toEqual([SECRET, "g".repeat(40)]);
+});
+
+test("the Lean routes go through the same door: same secret, POST under /lean/, the longer Lean time limit", async () => {
+  const d = door({ answer: async () => new Response('{"elaborates":true}', { status: 200 }) });
+  expect(await d.math.lean({ route: "check-statement", body: '{"lean":"theorem t : True"}' })).toEqual({ kind: "passed", status: 200, body: '{"elaborates":true}' });
+  expect(d.calls).toEqual([{ url: "http://127.0.0.1:8791/lean/check-statement", method: "POST", secret: SECRET }]);
+  expect(d.timeouts).toEqual([LEAN_TIMEOUT_MS]);
+  const none = door({ env: {} });
+  expect((await none.math.lean({ route: "skeleton", body: "{}" })).kind).toBe("no-math");
+  expect(none.calls).toEqual([]);
+  const refused = door({ answer: async () => new Response("{}", { status: 401 }) });
+  expect((await refused.math.lean({ route: "skeleton", body: "{}" })).kind).toBe("no-math");
 });

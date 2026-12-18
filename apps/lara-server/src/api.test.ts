@@ -221,8 +221,9 @@ test("sections: GET, POST, POST by id and DELETE, each through the API's origin 
     const r = await s.call(method, path, body, headers);
     expect({ method, path, status: r.status, error: JSON.parse(r.text).error }).toEqual({ method, path, status, error });
   }
-  const hits = JSON.parse((await s.call("GET", "/api/search?q=moment")).text) as { hits: Array<{ page: string; section: string; snippet: string; score: number }> };
-  expect(hits.hits).toEqual([{ page: "p1", section: "t1", snippet: "Momentum is conserved", score: 1 }]);
+  const hits = JSON.parse((await s.call("GET", "/api/search?q=moment")).text) as { hits: Array<{ page: string; section: string; snippet: string; score: number; by: string }> };
+  expect(hits.hits).toEqual([{ page: "p1", section: "t1", snippet: "Momentum is conserved", score: 1, by: "words" }]);
+  expect(JSON.parse((await s.call("GET", "/api/search?q=moment")).text).meaning).toBe("off");
   const doc = JSON.parse((await s.call("GET", "/api/export?page=p1")).text) as { sections: Array<{ id: string }> };
   expect(doc.sections.map((x) => x.id)).toEqual(["all-ink", "t1"]);
   const removed = await s.call("DELETE", "/api/sections/t1?page=p1", undefined, {});

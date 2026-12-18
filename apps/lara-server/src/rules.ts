@@ -15,6 +15,9 @@ export const USAGE = [
   "         [--reader openrouter | claude-code]   (claude-code: the claude program, safe-mode, no tools, no key; --read-model haiku by default)",
   "         [--allow-remote-math]   (FUNDERA_URL may then be a remote https address)",
   "         [--no-export]   (GET /api/export answers 403; whoever can reach the page could otherwise download every note)",
+  "         [--convert-timeout 120]   (seconds one canvas conversion may take before it is stopped and marked failed)",
+  "         [--embed openai:<model> | openrouter:<model>] [--embed-max-usd-per-day 0.25] [--embed-estimate-usd-per-call 0.01]",
+  "                             (search by meaning: OPENAI_API_KEY or OPENROUTER_API_KEY, read at each call; without --embed, words only)",
   "         [--behind-https]   (an HTTPS proxy such as \"tailscale serve\" is in front of this http listener: for an --allow-host name",
   "                             the page's Origin must be https, and answers carry Strict-Transport-Security; needs --allow-host)",
   "       bun apps/lara-server/src/index.ts up [the flags above] [--no-math]",
@@ -55,8 +58,39 @@ export interface ServerArgs {
    * --allow-host name came over https, so its page's Origin is https and its answers carry HSTS.
    */
   readonly behindHttps: boolean;
+  /** The embedder for search by meaning (--embed); null for words only. */
+  readonly embed: EmbedSpec | null;
+  /** The embedder's own daily cap, apart from the reader's. */
+  readonly embedMaxUsdPerDay: number;
+  /** What an embed call counts at when its reply names no cost (OpenAI's embedding replies name none). */
+  readonly embedEstimateUsdPerCall: number;
+  /** How long one canvas conversion may take, in milliseconds (--convert-timeout, given in seconds). */
+  readonly convertTimeoutMs: number;
 }
 
+/** The time limit of one canvas conversion when --convert-timeout is not given. */
+export const DEFAULT_CONVERT_TIMEOUT_SECONDS = 120;
+
+export const EMBED_PROVIDERS = ["openai", "openrouter"] as const;
+export type EmbedProvider = (typeof EMBED_PROVIDERS)[number];
+
+export interface EmbedSpec {
+  readonly provider: EmbedProvider;
+  readonly model: string;
+}
+
+/** "openai:text-embedding-3-small" or "openrouter:<vendor>/<model>"; null when it does not read. */
+export function parseEmbedSpec(text: string): EmbedSpec | null {
+  const at = text.indexOf(":");
+  if (at < 0) return null;
+  const provider = text.slice(0, at);
+  const model = text.slice(at + 1);
+  if (!(EMBED_PROVIDERS as readonly string[]).includes(provider) || !MODEL_ID.test(model)) return null;
+  return { provider: provider as EmbedProvider, model };
+}
+
+export const DEFAULT_EMBED_MAX_USD_PER_DAY = 0.25;
+export const DEFAULT_EMBED_ESTIMATE_USD_PER_CALL = 0.01;
 export const DEFAULT_MAX_USD_PER_DAY = 1;
 export const DEFAULT_ESTIMATE_USD_PER_CALL = 0.05;
 
@@ -96,6 +130,10 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   let allowRemoteMath = false;
   let noExport = false;
   let behindHttps = false;
+  let embed: EmbedSpec | null = null;
+  let embedMaxUsdPerDay = DEFAULT_EMBED_MAX_USD_PER_DAY;
+  let embedEstimateUsdPerCall = DEFAULT_EMBED_ESTIMATE_USD_PER_CALL;
+  let convertTimeoutMs = DEFAULT_CONVERT_TIMEOUT_SECONDS * 1000;
   const providers: string[] = [];
   const allowHosts: string[] = [];
   const value = (i: number, flag: string): string => {
@@ -180,6 +218,24 @@ export function parseArgs(args: readonly string[]): ServerArgs {
       case "--behind-https":
         behindHttps = true;
         break;
+      case "--embed": {
+        const v = value(++i, "--embed");
+        embed = parseEmbedSpec(v);
+        if (embed === null) throw new Error("--embed " + v + ": not openai:<model> or openrouter:<model>\n" + USAGE);
+        break;
+      }
+      case "--embed-max-usd-per-day":
+        embedMaxUsdPerDay = usd("--embed-max-usd-per-day", value(++i, "--embed-max-usd-per-day"));
+        break;
+      case "--embed-estimate-usd-per-call":
+        embedEstimateUsdPerCall = usd("--embed-estimate-usd-per-call", value(++i, "--embed-estimate-usd-per-call"));
+        break;
+      case "--convert-timeout": {
+        const v = value(++i, "--convert-timeout");
+        if (!/^[1-9][0-9]{0,4}$/.test(v) || Number(v) > 3600) throw new Error("--convert-timeout " + v + ": not a whole number of seconds from 1 to 3600\n" + USAGE);
+        convertTimeoutMs = Number(v) * 1000;
+        break;
+      }
       case "--help":
       case "-h":
         help = true;
@@ -192,7 +248,7 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   if (tlsCert !== null && !tailscale) throw new Error("--tls-cert and --tls-key serve the Tailscale address; give --tailscale too\n" + USAGE);
   if (behindHttps && allowHosts.length === 0) throw new Error("--behind-https needs the proxy's name: give --allow-host <mac>.<tailnet>.ts.net\n" + USAGE);
   if (reader === "claude-code" && providers.length > 0) throw new Error("--provider routes OpenRouter; it does not go with --reader claude-code\n" + USAGE);
-  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes, reader, readModel, providers, maxUsdPerDay, estimateUsdPerCall, allowRemoteMath, noExport, behindHttps };
+  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes, reader, readModel, providers, maxUsdPerDay, estimateUsdPerCall, allowRemoteMath, noExport, behindHttps, embed, embedMaxUsdPerDay, embedEstimateUsdPerCall, convertTimeoutMs };
 }
 
 /**

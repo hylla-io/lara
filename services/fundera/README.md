@@ -116,7 +116,7 @@ runs the toolchain's `lean --json` on it, removes the folder, and returns the
 messages (line 1-based, column 0-based, as Lean reports them). The source never goes
 on a command line. With `FUNDERA_LEAN_PROJECT`, fundera asks
 `lake env printenv LEAN_PATH` once, outside the sandbox, and runs lean with that
-`LEAN_PATH` in the project folder. Lake does not run inside the sandbox: `lake env`
+`LEAN_PATH` in the request's own folder. Lake does not run inside the sandbox: `lake env`
 there starts `git`, which the sandbox refuses.
 
 `/lean/goal` shows a learner what remains to prove. The caller puts `sorry` where
@@ -138,29 +138,141 @@ Lean 4.37.1 (core) and with mathlib on 4.37.0: tactic and term sorries, after
 `import Mathlib.Tactic`, gave `a b : ℕ\nh : a ≤ b\n⊢ a * 2 ≤ b * 2` and
 `x : ℝ\n⊢ x ^ 2 ≥ 0`.
 
+### Statements: check, skeleton, try
+
+Three routes turn a piece of handwriting into a Lean statement. No model runs in
+fundera: the caller's model may improve what the rules build.
+
+```sh
+curl -s localhost:8791/lean/check-statement -d '{"lean":"theorem sq (x : ℝ) : x ^ 2 ≥ 0"}'
+# {"elaborates":true,"errors":[],"statement":"theorem sq (x : ℝ) : x ^ 2 ≥ 0","proposition":"∀ (x : ℝ), x ^ 2 ≥ 0",...}
+curl -s localhost:8791/lean/skeleton -d '{"latex":"(a+b)^2 = a^2 + 2ab + b^2","kind":"identity"}'
+# {"method":"by rule","lean":"theorem identity (a b : ℝ) : (a + b) ^ 2 = a ^ 2 + 2 * a * b + b ^ 2","assumptions":["a : ℝ (guessed: ...)",...],"unsupported":[],...}
+curl -s localhost:8791/lean/try -d '{"lean":"theorem identity (a b : ℝ) : (a + b) ^ 2 = a ^ 2 + 2 * a * b + b ^ 2"}'
+# {..., "closed_by":["ring","linarith","nlinarith"], "checked_by":"checked by Lean: ring"}
+```
+
+- `/lean/check-statement` takes `lean`: a header without a proof (`theorem name
+  binders : type`, `lemma`, `example`) or a bare proposition, and optional
+  `imports` (default `["Mathlib"]`; Mathlib, Batteries, Std, Init, Aesop, Qq or
+  Plausible modules) and `open` (namespaces; `Lean`, `IO`, `System` and the like are
+  refused). `:=` is refused. The text must be one term: binders and a type, or a
+  proposition, and nothing else (see "Statements are one term" below). fundera writes the
+  file: the imports, `autoImplicit` off (else an unknown name such as `foo` quietly
+  becomes a variable), the statement under an internal name with `:= by sorry`, and
+  two `#check` lines, whose output is the pretty-printed `statement`, `signature`
+  and `proposition`. `errors` and `warnings` carry lines and columns in the
+  caller's text (1-based lines, 0-based columns); an error after it (an unclosed
+  bracket, say) has `line: null`. Same sandbox, filter, gate, time and memory caps
+  as `/lean/check`.
+- `/lean/skeleton` takes `latex` or `sympy` (fundera's SymPy syntax, with
+  `= < > <= >= !=`), `kind` (`equation`, `inequality`, `identity`,
+  `definition`, `claim`), optional `variables` (`[{name, type}]`, type one of
+  ℕ ℤ ℚ ℝ ℂ or Nat Int Rat Real Complex) and `name`. It runs no Lean; it runs in a
+  math worker with the math time limit. The rules cover numbers, variables (with
+  subscripts, primes and Greek letters), `+ - * / ^`, implicit products,
+  `\frac`, `\sqrt`, `|x|`, `\sin \cos \tan \exp \ln`, `\pi`,
+  `\mathrm{e}` and chains such as `0 < x \le 1`. Anything else (`\int`, `\sum`,
+  `\log` with no base, `\sin 2x` without parentheses, ...) comes back in
+  `unsupported` with `lean: null`; nothing is guessed. Types are guessed (ℝ; ℕ for a
+  variable that is only an exponent) and listed in `variables` and `assumptions`.
+  `notes` say where Lean's meaning differs (`x / 0 = 0`, `Real.sqrt` of a negative
+  is 0, ℕ subtraction stops at 0, `e` read as a variable). An equation becomes a
+  `Prop`-valued `def`; a definition a `noncomputable def`. LaTeX is read by a
+  parser of fundera's own: SymPy's reads `x + x = 2x` as `True`.
+- `/lean/try` takes `lean`, `imports`, `open` as above and optional `tactics`
+  (a subset of `rfl norm_num simp ring linarith nlinarith positivity decide omega`).
+  One Lean run checks the statement with `sorry`, then one copy per tactic, each
+  `set_option maxHeartbeats 100000 in`, `intros` and the tactic alone, then
+  `#print axioms`. A tactic closes the goal only if its copy has no error and uses
+  no axiom beyond `propext`, `Classical.choice` and `Quot.sound`, so a `sorry`
+  inside the statement is never reported as proved.
+
+Measured with `import Mathlib` under the sandbox on this Mac: the first statement
+check after fundera starts takes about 31 to 33 s (of which `lake env` is about
+1.4 s), later ones about 3 s; `/lean/try` with all nine tactics on a two-variable
+identity about 3 s warm. The tests that really run Lean are in
+`tests/test_lean_real.py`: they run only with `FUNDERA_REAL_LEAN=1` and the
+mathlib build present, and skip with the reason otherwise.
+
 Lean source can run code: `#eval`, `run_cmd` and `initialize` have full IO. Two
 things stand against that.
 
 - **The sandbox is the wall.** On macOS every check runs under `sandbox-exec` with
   [`src/fundera/lean_sandbox.sb`](src/fundera/lean_sandbox.sb). It starts from
   `(deny default)` and allows only: what dyld needs to load a program, read of
-  `/dev/urandom`, the `hw.ncpu` sysctl, read of the toolchain folder and of the
-  Lake project, read and write only inside the request's own temporary folder, and
-  running only the toolchain's `lean`. It does not import Apple's `system.sb`, which
+  `/dev/urandom`, the `hw.ncpu` sysctl, running only the toolchain's `lean`, and
+  reading exactly these files:
+  - the toolchain's `bin/lean` and its `lib` folder (the libraries lean links and the
+    core `.olean` files); not its `src`, `include` or `share`;
+  - each build folder on the project's `LEAN_PATH` (`.lake/build/lib/lean` of every
+    package: `.olean`, `.ilean`, `.ir` and trace files, the built modules an import
+    loads); fundera refuses to run when `LEAN_PATH` names anything else;
+  - `Check.lean`, the one file fundera wrote in the request's fresh folder.
+
+  Nothing is writable. Not readable: the project's `lean-toolchain`, `lakefile.toml`,
+  `lake-manifest.json`, every package's `.lean` sources, other files in the work
+  folder, fundera's own code, and the rest of the disk. Folder metadata (not contents)
+  of the parents of these paths is readable, since lean resolves real paths. It does not import Apple's `system.sb`, which
   allows lookup of any XPC service and of about twenty system services. It denies
   system services (`mach-lookup`) and the network outright as well. Where there is
   no `sandbox-exec` (not macOS) the endpoint answers 501 unless fundera was started
   with `--lean-unsandboxed`.
 - **The text filter is a seat belt** ([`src/fundera/lean_filter.py`](src/fundera/lean_filter.py)).
-  Source that holds `#eval`, `#exit`, `run_cmd`, `run_elab`, `run_meta`, `run_tac`,
-  `initialize`, `builtin_initialize`, `elab`, `elab_rules`, `macro`, `macro_rules`,
-  `syntax`, `declare_syntax_cat`, an elaborator or tactic attribute (`@[tactic …]`,
-  `@[command_elab …]`, …), the word `IO`, `EIO` or `BaseIO` (so `open IO in` and
-  `IO.FS` too), `unsafe…`, `extern` or `implemented_by` is refused (422) unless the
-  request sets `"allow_eval": true` and fundera was started with `--lean-allow-eval`.
-  The filter is easy to get around (another spelling, a name built at run time) and
-  also refuses harmless text such as these words in a comment. It is never the
-  protection on its own.
+  It reads the text through [`src/fundera/lean_lex.py`](src/fundera/lean_lex.py), the
+  same tokeniser and the same list of code words as the statement routes, so the two
+  cannot drift. Unless the request sets `"allow_eval": true` and fundera was started
+  with `--lean-allow-eval`, it refuses (422) every way we know to run code while Lean
+  elaborates the file: `elab`, `elab_rules`, `macro`, `macro_rules`, `syntax`,
+  `declare_syntax_cat`, `initialize`, `builtin_initialize`, `run_cmd`, `run_elab`,
+  `run_meta`, `run_tac`, `simproc`, `include_str`, `include_bytes`, `by_elab`,
+  `eval%`, `#eval` (and `#eval!`), `#exit`, `#guard`, `IO`, `EIO`, `BaseIO`,
+  `extern`, `implemented_by`, `native_decide`, `decide +native`, names starting
+  `unsafe` or `builtin_`, and an attribute (`@[…]` or `attribute […]`) that hands a
+  definition to the elaborator, parser, printer, simp or a tactic (`command_elab`,
+  `term_elab`, `macro`, `tactic`, `init`, `delab`, `simproc`, `norm_num`, any
+  `…_elab` or `…_parser`, `builtin_…`). `attribute [simp] f`,
+  `local attribute [simp] f` and `@[elab_as_elim]` pass. Words count as whole tokens,
+  in the text and in its comment-free form (raw strings and character literals open no
+  comment), each also with `«»` dropped, zero-width characters dropped and NFKC
+  folded; an invisible character anywhere, and a look-alike letter (Cyrillic,
+  fullwidth, …) outside a comment, are refused too. These words in a comment are
+  refused as well. It is never the protection on its own.
+- **Kernel-heavy terms are bounded only by the time and memory limits.** A proof such as
+  `by decide` on a large instance, a deep `rfl`, or `set_option maxHeartbeats 0 in`
+  (allowed on `/lean/check` and `/lean/goal`) runs until one of these stops it:
+  `FUNDERA_LEAN_TIMEOUT` (60 seconds by default; lean is killed and the answer says
+  `timed_out`) and `--memory=4096` (MB), which Lean checks itself and the OS does not
+  enforce. One check runs at a time, so a heavy term holds the Lean slot for at most
+  that long. There is no other bound.
+
+### Statements are one term
+
+`/lean/check-statement` and `/lean/try` take only a term. Before Lean runs,
+[`src/fundera/lean_term.py`](src/fundera/lean_term.py) reads the text as Lean's
+lexer does (comments blanked, `«quoted»` names unquoted, and once more after NFKC
+folding) and refuses, as whole tokens: commands and the words that start them (`#eval`,
+`#print`, `#check`, `run_cmd`, `initialize`, `macro`, `syntax`, `elab`, `open`,
+`import`, `set_option`, `attribute`, `theorem`, ...), `include_str`,
+`include_bytes`, `by_elab`, a name glued to `%` (`eval%`, `decl_name%`), `by`
+(a tactic block of the caller's own), `IO`, `System`, `FilePath`, `Lean`,
+`unsafe…`, `extern`, `implemented_by`, attributes, quotations, string and character
+literals, unbalanced brackets, an unclosed comment, and any character outside ASCII
+and the mathematical Unicode blocks (no Cyrillic or fullwidth look-alikes, no
+invisible or direction marks). `IsOpen` and `Polynomial.eval` pass: only whole
+tokens count. A bare proposition is written inside parentheses of fundera's own, and
+the file holds none of the caller's comments.
+
+So `/lean/try` runs only fundera's tactics, each under its own
+`set_option maxHeartbeats 100000 in`: a caller's `set_option maxHeartbeats 0 in`
+inside a `by` block is refused before Lean starts. Lean's time limit and
+`--memory` stay. The answers send back no string literal's content: any string in
+Lean's output (which cannot come from the caller) is shown as `"…"`.
+
+The reviewer's attack, `example : (include_str "<project>/lean-toolchain" : String) =
+include_str "/etc/hosts"`, now gets 422 on both routes. Sent to `/lean/check` with
+the filter switched off, Lean answers "operation not permitted (error code: 1) file:
+<project>/lean-toolchain". `tests/test_lean_real.py` holds both as real-Lean tests.
 
 ### How the sandbox rules were found
 
@@ -191,6 +303,14 @@ another temporary folder, or reads a file made for the purpose in the home folde
 and `open IO in elab …` that writes a file, each got "operation not permitted", and
 no file appeared. Without the switches all of them got 422 from the filter.
 Mathlib checks (`import Mathlib.Tactic`, `ring`) pass under the profile.
+
+The narrowed reads (toolchain `bin/lean` and `lib`, the `LEAN_PATH` build folders,
+`Check.lean` alone, no writes) were checked on Lean 4.37.0 with `import Lean` and with
+`import Mathlib`: both load, and `include_str` of the project's `lean-toolchain`,
+`lakefile.toml`, `lake-manifest.json`, mathlib's `Mathlib.lean`, the toolchain's
+`include/lean/lean.h`, fundera's `lean.py`, a neighbour in the work folder and
+`/etc/hosts` each got "operation not permitted", as did the `#eval` writes, the
+`touch` and the `elab` above (`tests/test_lean_real.py`).
 
 Only one check runs at a time. At most `--lean-queue` wait, each for at most twice
 `FUNDERA_LEAN_TIMEOUT`; more get 503. Lean gets `--memory=4096` (MB), a limit Lean
@@ -239,7 +359,7 @@ When `lean` is not on PATH the endpoint answers 501. To add Lean:
 `src/fundera/`: `parsing.py` (restricted parser), `ops.py` (operations),
 `equality.py`, `steps.py`, `plot.py`, `engine.py` (worker processes and the time
 limit), `limits.py` (slots, queues, the memory cap), `lean.py` and
-`lean_filter.py`, `lean_goal.py`, `lean_sandbox.sb`, `app.py` (request handling),
+`lean_filter.py`, `lean_lex.py` (the one tokeniser of both filters), `lean_goal.py`, `lean_statement.py` (check-statement and try), `lean_term.py` (the one-term allow-list), `lean_skeleton.py` (the rules), `lean_sandbox.sb`, `app.py` (request handling),
 `wire.py` (HTTP reading against a deadline), `server.py` (admission and the
 listening socket), `__main__.py`. Tests are in `tests/` and use hand-written fakes
 for the worker pool, the programs Lean runs, and sockets with a clock.

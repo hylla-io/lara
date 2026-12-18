@@ -1,0 +1,113 @@
+import { expect, test } from "bun:test";
+import type { Stroke } from "linje";
+import { rasterise, type Surface2D } from "lara-yta";
+import type { Region, RegionResult } from "./canvas-api.ts";
+import {
+  bytesToBase64, CONVERT_CHOICES, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanWords, makePortal, parseAt, parsePendingPortal, parseShowModes, placeQuery,
+  pngFits, pollDelay, rasterScale, regionName, resultPlace, sectionOf, stateChanges, stateWords, strokesInShape, portalEndAt,
+  stillConverting,
+} from "./canvas-regions.ts";
+
+const stroke = (id: string, x: number, y: number, baseWidth = 2.6): Stroke => ({
+  meta: { id, tool: "pen", color: "currentColor", baseWidth, seed: 1, device: "pencil" },
+  samples: Array.from({ length: 10 }, (_, i) => ({ x: x + i * 3, y, t: i * 5, pressure: 0.5 })),
+});
+
+const region = (o: Partial<Region> = {}): Region => ({ id: "r1", page: "p1", rect: { x: 0, y: 0, w: 100, h: 50 }, state: "ink", strokeIds: [], created: 0, changed: 0, ...o });
+
+test("a section takes the strokes with at least half their samples inside, by rectangle or lasso", () => {
+  const strokes = [stroke("in", 10, 10), stroke("half", 80, 20), stroke("out", 200, 10)];
+  expect(strokesInShape({ rect: { x: 0, y: 0, w: 100, h: 50 } }, strokes)).toEqual(["in", "half"]);
+  const lasso = [[0, 0], [60, 0], [60, 40], [0, 40]] as const;
+  expect(strokesInShape({ rect: { x: 0, y: 0, w: 60, h: 40 }, lasso }, strokes)).toEqual(["in"]);
+});
+
+test("the picture draws the section's strokes dark on white at a legible scale, within the caps", async () => {
+  const strokes = [stroke("a", 0, 0, 1.3), stroke("b", 0, 20, 1.3)];
+  const scale = rasterScale(strokes);
+  expect(scale).toBeCloseTo(4 / 1.3, 5);
+  expect(rasterScale([])).toBe(2);
+  expect(rasterScale([stroke("big", 0, 0, 100)])).toBe(0.5);
+  const fills: string[] = [];
+  const surface: Surface2D = { fillStyle: "", globalAlpha: 1, setTransform() {}, fillRect() { fills.push("ground " + surface.fillStyle); }, fillPath() { fills.push("ink " + surface.fillStyle); } };
+  const r = await rasterise(sectionOf(region({ strokeIds: ["a", "b"] })), (id) => strokes.find((s) => s.meta.id === id), { scale, background: "#ffffff", ink: () => "#000000" }, () => ({ context: surface, png: async () => new Uint8Array([1, 2, 3]) }));
+  expect(fills).toEqual(["ground #ffffff", "ink #000000", "ink #000000"]);
+  expect(r.width).toBeGreaterThan(80);
+  expect(pngFits(6 * 1024 * 1024)).toBe(true);
+  expect(pngFits(6 * 1024 * 1024 + 1)).toBe(false);
+});
+
+test("bytes become base64 in pieces, so a large PNG does not overflow", () => {
+  expect(bytesToBase64(new Uint8Array([104, 105]))).toBe("aGk=");
+  const big = new Uint8Array(200_000).fill(65);
+  expect(bytesToBase64(big).length).toBe(Math.ceil(200_000 / 3) * 4);
+});
+
+test("a converted region shows its result in place, beside, or not at all, as the person chooses", () => {
+  const done = region({ state: "converted", result: { kind: "text", text: "hi" } });
+  expect(resultPlace(done, "result")).toBe("over");
+  expect(resultPlace(done, "both")).toBe("beside");
+  expect(resultPlace(done, "ink")).toBeNull();
+  expect(inkHidden(done, "result")).toBe(true);
+  expect(inkHidden(done, "both")).toBe(false);
+  expect(resultPlace(region({ state: "converting" }), "result")).toBeNull();
+  expect(defaultShow(true)).toBe("both");
+  expect(defaultShow(false)).toBe("result");
+  expect(parseShowModes('{"r1":"result","r2":"x"}')).toEqual({ r1: "result" });
+  expect(parseShowModes("nope")).toEqual({});
+});
+
+test("the menu offers the six conversions, and each state has its words", () => {
+  expect(CONVERT_CHOICES.map((c) => c.want)).toEqual(["text", "latex", "lean", "graph", "image", "auto"]);
+  expect(stateWords(region({ state: "converting" }))).toBe("Converting");
+  expect(stateWords(region({ state: "converted", result: { kind: "latex", latex: "x" } }))).toBe("Converted to LaTeX");
+  expect(stateWords(region({ state: "failed", error: "no picture" }))).toBe("Could not convert: no picture");
+  expect(regionName({ title: " Limits " }, 2)).toBe("Limits");
+  expect(regionName({}, 2)).toBe("Section 2");
+});
+
+test("doubts are underlined at their first place; one that is not in the text is listed apart", () => {
+  const { segments, unplaced } = doubtSegments("the cat sat", [{ text: "cat" }, { text: "dog" }, { text: "at" }]);
+  expect(segments).toEqual([{ text: "the " }, { text: "cat", doubt: 0 }, { text: " s" }, { text: "at", doubt: 2 }]);
+  expect(unplaced).toEqual([1]);
+});
+
+test("fixing a doubt replaces its words and settles it; a hand edit of Lean is no longer checked", () => {
+  const r: RegionResult = { kind: "text", text: "the cat sat", doubts: [{ text: "cat", alternatives: ["cot"] }, { text: "sat" }] };
+  expect(fixDoubt(r, 0, "cot")).toEqual({ kind: "text", text: "the cot sat", doubts: [{ text: "sat" }] });
+  expect(fixDoubt(r, 5, "x")).toBe(r);
+  expect(editResult({ kind: "latex", latex: "x", doubts: [{ text: "x" }] }, "y")).toEqual({ kind: "latex", latex: "y" });
+  const lean = editResult({ kind: "lean", lean: { statement: "a", checked: "yes", by: "Lean 4" } }, "b");
+  expect(lean.lean).toEqual({ statement: "b", checked: "not-run" });
+  expect(leanWords({ statement: "", checked: "yes" })).toBe("Checked by Lean.");
+  expect(leanWords({ statement: "", checked: "no", errors: ["e"] })).toBe("Lean found 1 error.");
+  expect(leanWords({ statement: "", checked: "not-run" })).toBe("Not checked by Lean.");
+});
+
+test("a portal's end is the region under the point, else the place; its address round-trips", () => {
+  expect(portalEndAt({ x: 10, y: 10 }, [region()])).toEqual({ x: 10, y: 10, region: "r1" });
+  expect(portalEndAt({ x: 500, y: 10 }, [region()])).toEqual({ x: 500, y: 10 });
+  const p = makePortal({ id: "q", page: "p1", from: { x: 1, y: 2 }, toPage: "p2", to: { x: 3, y: 4 }, label: "  ", created: 9 });
+  expect(p).toEqual({ id: "q", page: "p1", from: { x: 1, y: 2 }, to: { x: 3, y: 4, page: "p2" }, by: "person", created: 9 });
+  const query = new URLSearchParams(placeQuery({ page: "p2", x: 3, y: 4, zoom: 1.5, region: "r1", back: "p1" }));
+  expect(parseAt(query.get("at"))).toEqual({ x: 3, y: 4, zoom: 1.5 });
+  expect([query.get("page"), query.get("region"), query.get("back")]).toEqual(["p2", "r1", "p1"]);
+  expect(parseAt("1,x")).toBeNull();
+  expect(parseAt("1,2,0")).toBeNull();
+  expect(parsePendingPortal(JSON.stringify({ page: "p1", from: { x: 1, y: 2, region: "r" } }))).toEqual({ page: "p1", from: { x: 1, y: 2, region: "r" } });
+  expect(parsePendingPortal("{}")).toBeNull();
+});
+
+test("polling slows down, and only a change to converted or failed is announced", () => {
+  expect(pollDelay(0)).toBe(1000);
+  expect(pollDelay(20)).toBe(10_000);
+  const before = new Map([["r1", region({ state: "converting" })], ["r2", region({ id: "r2", state: "converting" })]]);
+  const after = [region({ state: "converted", result: { kind: "image" } }), region({ id: "r2", state: "converting" }), region({ id: "r3", state: "failed" })];
+  expect(stateChanges(before, after).map((r) => r.id)).toEqual(["r1"]);
+});
+
+test("the page polls only while a region converts; a failed or converted one ends the polling", () => {
+  expect(stillConverting([region({ state: "converting" }), region({ id: "r2", state: "failed" })])).toBe(true);
+  expect(stillConverting([region({ state: "failed" }), region({ id: "r2", state: "converted" })])).toBe(false);
+  expect(stillConverting([])).toBe(false);
+});

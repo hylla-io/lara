@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { emptyStyle, type StyleSheet } from "blicka";
-import { memoryLedger, type Spawn, type SpawnRequest } from "uttag";
+import { jsonlLedger, memoryLedger, type Spawn, type SpawnRequest } from "uttag";
 import { openChangeLog } from "./changelog.ts";
 import { mathDoor } from "./math.ts";
 import { createNotebook } from "./notebook.ts";
@@ -317,4 +317,10 @@ test("--reader claude-code keeps the spending cap, by the cost the program repor
   expect(refused.status).toBe(402);
   expect(JSON.parse(refused.text).error).toBe("limit");
   expect(claude.runs.length).toBe(1);
+});
+
+test("today's ledger keeps the file's key, so its reservations are shared with every other ledger over that file", () => {
+  const inner = jsonlLedger({ path: "/data/ledger.jsonl", file: { append: async () => {}, read: async () => null } });
+  expect(todayLedger({ ledger: inner, now: () => 0 }).key).toBe(inner.key!);
+  expect(todayLedger({ ledger: memoryLedger(), now: () => 0 }).key).toBeUndefined();
 });

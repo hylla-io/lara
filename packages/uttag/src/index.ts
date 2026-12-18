@@ -5,8 +5,17 @@ export { openAiCompatible, type OpenAiCompatibleOptions } from "./openai.ts";
 export { CLAUDE_IMAGE_TYPES, claudeCode, type ClaudeCodeIsolation, type ClaudeCodeOptions } from "./claude-code.ts";
 export { type PrivateFile, type PrivateFiles, tempPrivateFiles } from "./private-file.ts";
 export type { Spawn, SpawnRequest, SpawnResult } from "./spawn.ts";
-export { withLimits, type LimitsOptions } from "./limits.ts";
-export { ENV_KEYS, type EnvKey, type EnvModelOptions, fromEnv, type FromEnv } from "./from-env.ts";
+export { type EmbedLimitsOptions, withEmbedLimits, withLimits, type LimitsOptions } from "./limits.ts";
+export {
+  batchStarts,
+  type EmbedRequest,
+  type EmbedResponse,
+  type Embedder,
+  OPENAI_MAX_BATCH_ITEMS,
+  openAiEmbedder,
+  type OpenAiEmbedderOptions,
+} from "./embed.ts";
+export { ENV_KEYS, type EnvEmbedderOptions, type EnvKey, type EnvModelOptions, fromEnv, type FromEnv } from "./from-env.ts";
 export {
   jsonlLedger,
   memoryLedger,
@@ -17,4 +26,12 @@ export {
   type LedgerMessage,
   type TagTotal,
 } from "./ledger.ts";
-export { fakeModel, type FakeModel, type FakeStep } from "./fake.ts";
+export {
+  type FakeEmbedder,
+  fakeEmbedder,
+  type FakeEmbedderOptions,
+  fakeModel,
+  type FakeModel,
+  type FakeStep,
+  hashVector,
+} from "./fake.ts";

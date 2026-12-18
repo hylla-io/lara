@@ -130,9 +130,6 @@ select, input[type="text"] {
 #surface .select-box { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; }
 
 /* The reading, beside the ink: each group sits at the height of its ink. */
-#reading { position: relative; padding: 0 12px 24px; border-left: 1px solid var(--line); min-height: 100%; }
-#reading-empty { position: sticky; top: 8px; }
-#reading-blocks { position: relative; }
 .reading-group { position: absolute; left: 0; right: 0; display: grid; gap: 8px; }
 .block { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 .block-head { display: flex; gap: 8px; align-items: baseline; font-size: 0.8rem; color: var(--muted); }
@@ -215,7 +212,6 @@ button[aria-disabled="true"] { opacity: 0.55; }
 
 @media (max-width: 760px) {
   .sheet { grid-template-columns: minmax(0, 1fr); }
-  #reading { border-left: 0; border-top: 1px solid var(--line); padding-top: 8px; }
   .reading-group { position: static; margin-bottom: 12px; }
   #pages { position: fixed; z-index: 20; top: 0; bottom: 0; left: 0; width: min(20rem, 85vw); box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.3); }
   .drawer-only { display: inline-flex; }
@@ -438,8 +434,6 @@ input[type="search"], textarea {
 #search-hits .hit-snippet { color: var(--muted); font-size: 0.9rem; }
 
 /* Sections: a column of ink, typed text and explainers, each with its own small bar. */
-#sections[hidden] { display: none; }
-#sections-note { padding: 0 16px; }
 .section { border-top: 1px solid var(--line); padding: 8px 0 16px; }
 .section-bar { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 4px 16px; }
 .section-name { font-size: 1.05rem; margin: 0 8px 0 0; outline: none; }

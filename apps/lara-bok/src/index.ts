@@ -27,3 +27,24 @@ export {
   type CostEstimate, type CostOptions, estimateBookCost, estimateJoinCost, estimateProblemsCost, formatEstimate, type Prices,
 } from "./cost.ts";
 export { type CliDeps, type ModelSpec, requestCost, runCli, USAGE } from "./cli.ts";
+export {
+  addBook, type ConceptRef, emptyLibrary, inForce, JOIN_VERDICTS, type JoinDecision, type JoinVerdict, type Library, type LibraryBook, libraryFile,
+  loadLibrary, type Overrule, overrule, saveLibrary,
+} from "./library.ts";
+export {
+  basisOf, type CandidateOptions, contentWords, decisionId, definitionAgreement, type DefinitionScorer, definitionOf, type JoinCandidate, joinCandidates, libraryWordWeights, wordOverlapScorer,
+} from "./library-candidates.ts";
+export {
+  DEFAULT_BATCH_SIZE, DEFAULT_MIN_AGREEMENT_FOR_SAME, DEFAULT_MIN_NAME_FOR_SAME, heldBecause, estimateLibraryJoin, type JoinBatch, JOIN_SCHEMA, JOIN_SYSTEM, joinLibrary, type JoinLibraryOptions,
+  type JoinLibraryResult, joinPlan, type JoinPlanOptions, LIBRARY_JOIN_TAG, placeOf, readVerdicts,
+} from "./library-join.ts";
+export { type BookView, type MappedConcept, type MergedLibrary, mergeLibrary } from "./library-merge.ts";
+export { libraryReport } from "./library-report.ts";
+export { LIBRARY_USAGE, runLibrary } from "./library-cli.ts";
+export {
+  CONCEPTS_SCHEMA, LINKS_SCHEMA, type PassKind, passQuestion, PROBLEMS_SCHEMA, runWholeBook, savantModel, SUBQ_SAVANT, WHOLE_TAG,
+  type WholeBookOptions, type WholeBookPass, type WholeBookPlan, wholeBookPlan, type WholeBookResult,
+} from "./whole-book.ts";
+export {
+  type CachedPrices, estimateWholeBook, formatWholeBookEstimate, type WholeBookEstimate, type WholeBookEstimateOptions, wholeBookRefusal,
+} from "./whole-cost.ts";

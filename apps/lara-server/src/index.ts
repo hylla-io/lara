@@ -10,7 +10,8 @@
  * to /api/ must come from the page's own origin; every /sync/ request must be signed.
  *
  * The /api/ requests are in api.ts (the notebook endpoints in notebook.ts, the study endpoints
- * in study-api.ts over study.ts, the hand endpoints in hand-api.ts, the export in export.ts);
+ * in study-api.ts over study.ts, the hand endpoints in hand-api.ts, the canvas in canvas-api.ts
+ * with its conversions in convert.ts, search by meaning in meaning.ts, the export in export.ts);
  * CONTRACT.md lists them all. "up" starts the math service as a child first (launcher.ts). The reader is set up once at start from
  * --reader, OPENROUTER_API_KEY and --read-model (reader.ts); FUNDERA_URL is checked first (math-url.ts).
  */
@@ -37,7 +38,10 @@ import {
   cacheControl,
   CONTENT_SECURITY_POLICY,
   contentType,
+  DEFAULT_EMBED_ESTIMATE_USD_PER_CALL,
+  DEFAULT_EMBED_MAX_USD_PER_DAY,
   DEFAULT_ESTIMATE_USD_PER_CALL,
+  type EmbedSpec,
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_PAGES,
   DEFAULT_MAX_USD_PER_DAY,
@@ -60,6 +64,11 @@ import { createHandApi } from "./hand-api.ts";
 import { createHandStore } from "./hand.ts";
 import { createSectionStore } from "./sections.ts";
 import { createSectionsApi } from "./sections-api.ts";
+import { createCanvasStore } from "./canvas.ts";
+import { createCanvasApi } from "./canvas-api.ts";
+import { createConverter } from "./convert.ts";
+import { makeEmbedder, meaningSearcher, nodeIndexFiles, type Searcher, wordSearcher } from "./meaning.ts";
+import type { Embedder } from "uttag";
 import { nodeLauncherEdges, runUp, startMath } from "./launcher.ts";
 import { type Scheduler, simpleScheduler } from "karta";
 import { handleSync, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps } from "./sync.ts";
@@ -171,8 +180,60 @@ export { fromBase64, imageSize, type ImageSize, type ImageType } from "./image-s
 export { type Advice, ADVISE_SCHEMA, adviseHand, checkAdvice, describeForAgent, type ProposedAdjustment, settingsForAgent } from "./hand-advise.ts";
 export { stepVerdicts } from "./notebook.ts";
 export { createSectionStore, DEFAULT_SHOW, foldSections, type FoldedSections, IMPLICIT_ORDER, IMPLICIT_SECTION, type Section, SectionExistsError, SectionInputError, type SectionStore } from "./sections.ts";
-export { blocksText, foldWord, MAX_HITS, MAX_QUERY, MAX_QUERY_WORDS, pageDocs, queryWords, type Search, type SearchDoc, type SearchHit, textSearch, wordsOf } from "./search.ts";
+export { blocksText, foldWord, MAX_HITS, MAX_QUERY, MAX_QUERY_WORDS, pageDocs, queryWords, regionDocs, regionText, type Search, type SearchDoc, type SearchHit, textSearch, wordsOf } from "./search.ts";
 export { API_SEARCH, API_SECTIONS, createSectionsApi, isSectionsPath, sectionMethods, type SectionsApi, type SectionsApiDeps } from "./sections-api.ts";
+export { type Canvas, CanvasInputError, CanvasRemovedError, type CanvasStore, createCanvasStore, foldCanvas, type FoldedCanvas, foldSettings, type Portal, type Region, type StateChange } from "./canvas.ts";
+export {
+  API_BLOB,
+  API_CANVAS,
+  API_CANVAS_PORTAL,
+  API_CANVAS_REGION,
+  API_CANVAS_VIEW,
+  API_SETTINGS,
+  type CanvasApi,
+  type CanvasApiDeps,
+  canvasMethods,
+  createCanvasApi,
+  isCanvasPath,
+  MAX_CONVERT_BODY,
+} from "./canvas-api.ts";
+export {
+  checkReply,
+  CONVERT_SYSTEM,
+  CONVERT_TAG,
+  type Converter,
+  type ConverterDeps,
+  convertPicture,
+  convertSchema,
+  convertTask,
+  createConverter,
+  LEAN_BY,
+  type LeanStep,
+  leanStep,
+  type Outcome as ConvertOutcome,
+  RESTART_MESSAGE,
+  type Want,
+} from "./convert.ts";
+export { checkPngBase64, checkPngBytes, crc32, MAX_PNG_BASE64, MAX_PNG_BYTES, MAX_PNG_PIXELS, MAX_PNG_SIDE, type PngCheck } from "./png.ts";
+export {
+  type AnswerHit,
+  type EmbedderSetup,
+  type IndexFiles,
+  INDEX_DEBOUNCE_MS,
+  isSearchMode,
+  makeEmbedder,
+  meaningSearcher,
+  type MeaningDeps,
+  nodeIndexFiles,
+  type Schedule,
+  type Searcher,
+  SEARCH_MODES,
+  type SearchMode,
+  withoutDimensions,
+  wordSearcher,
+} from "./meaning.ts";
+export { LEAN_ROUTES, LEAN_TIMEOUT_MS, type LeanRoute } from "./math.ts";
+export { DEFAULT_EMBED_ESTIMATE_USD_PER_CALL, DEFAULT_EMBED_MAX_USD_PER_DAY, EMBED_PROVIDERS, type EmbedProvider, type EmbedSpec, parseEmbedSpec } from "./rules.ts";
 export {
   type Child,
   isReservedPort,
@@ -200,6 +261,15 @@ const SECURITY_HEADERS = {
   "Referrer-Policy": "no-referrer",
   "Content-Security-Policy": CONTENT_SECURITY_POLICY,
 };
+
+/** Sets the security headers on an API answer; a stricter policy an answer brings (a stored picture's) is kept. */
+export function withSecurityHeaders(response: Response): Response {
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    if (name === "Content-Security-Policy" && response.headers.has(name)) continue;
+    response.headers.set(name, value);
+  }
+  return response;
+}
 
 function reply(status: number, body: string | Uint8Array<ArrayBuffer>, type: string, cache = "no-store"): Response {
   return new Response(body, { status, headers: { "Content-Type": type, "Cache-Control": cache, ...SECURITY_HEADERS } });
@@ -269,6 +339,14 @@ export interface StartOptions {
   readonly scheduler?: Scheduler;
   /** An HTTPS proxy ("tailscale serve") is in front of the loopback listener (--behind-https); see doorOf. */
   readonly behindHttps?: boolean;
+  /** The embedder for search by meaning (--embed); none by default. */
+  readonly embed?: EmbedSpec | null;
+  readonly embedMaxUsdPerDay?: number;
+  readonly embedEstimateUsdPerCall?: number;
+  /** Replaces the embedder made from the flag and the environment; given in tests. */
+  readonly embedder?: Embedder;
+  /** How long one canvas conversion may take (--convert-timeout); DEFAULT_CONVERT_TIMEOUT_MS when left out. */
+  readonly convertTimeoutMs?: number;
 }
 
 export interface RunningServer {
@@ -347,7 +425,7 @@ async function route(ctx: Context, request: Request, door: Door): Promise<Respon
       ctx.options.log("lara-server: " + (e as Error).name + " on " + path);
       response = json(500, { error: "server", message: "server error" });
     }
-    for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.headers.set(name, value);
+    withSecurityHeaders(response);
     return response;
   }
   if (request.method !== "GET" && request.method !== "HEAD") return text(405, "GET and HEAD only");
@@ -410,7 +488,56 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   log("lara-server: reader " + (reader.ready ? "ready, " + (reader.kind ?? "openrouter") + ", model " + reader.modelName : "not ready: " + reader.why));
   const readings = createReadingStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
   const sections = createSectionStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
+  const canvas = createCanvasStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
+  // The searcher is chosen below, once the documents can be read; requests reach it through this.
+  let searcher: Searcher = wordSearcher();
+  const search: Searcher = {
+    get meaning() {
+      return searcher.meaning;
+    },
+    search: (docs, q, mode, limit) => searcher.search(docs, q, mode, limit),
+    changed: () => searcher.changed(),
+    idle: () => searcher.idle(),
+  };
+  const sectionsApi = createSectionsApi({ sections, log: stores.log, pages, searcher: search });
   const math = mathDoor({ url: mathUrl, env, fetch: (u, init) => netFetch(u, init), timeout: (ms) => AbortSignal.timeout(ms), now });
+  const converter = createConverter({
+    canvas,
+    model: reader.ready ? reader.model : null,
+    math,
+    log,
+    onConverted: () => search.changed(),
+    ...(options.convertTimeoutMs !== undefined ? { timeoutMs: options.convertTimeoutMs } : {}),
+  });
+  const failed = await converter.recover();
+  if (failed > 0) log("lara-server: " + failed + " conversions were cut off by the last stop; marked failed");
+  const embedded = options.embedder
+    ? { ok: true as const, embedder: options.embedder }
+    : makeEmbedder({
+        spec: options.embed ?? null,
+        env,
+        ledger: todayLedger({ ledger: jsonlLedger({ path: join(options.dataDir, "ledger-embed.jsonl") }), now }),
+        now,
+        maxUsdPerDay: options.embedMaxUsdPerDay ?? DEFAULT_EMBED_MAX_USD_PER_DAY,
+        estimateUsdPerCall: options.embedEstimateUsdPerCall ?? DEFAULT_EMBED_ESTIMATE_USD_PER_CALL,
+        onLedgerError: () => log("lara-server: the embed ledger could not be written"),
+        fetch: netFetch,
+      });
+  if (embedded.ok) {
+    searcher = await meaningSearcher({
+      embedder: embedded.embedder,
+      files: nodeIndexFiles(join(options.dataDir, "search")),
+      docs: () => sectionsApi.docs(),
+      schedule: (run, ms) => {
+        const timer = setTimeout(run, ms);
+        return () => clearTimeout(timer);
+      },
+      log,
+    });
+    log("lara-server: search by meaning on, " + (embedded.embedder.id ?? "the given embedder"));
+    // The notes written while the server was stopped, or before meaning was on, are indexed now.
+    searcher.changed();
+  } else if (options.embed) log("lara-server: search by meaning off: " + embedded.why);
   const notebook = createNotebook({
     pages,
     readings,
@@ -451,8 +578,10 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         reader,
         log,
       }),
-      sections: createSectionsApi({ sections, log: stores.log, pages }),
-      exporter: options.exportEnabled === false ? null : createExporter({ pages, strokes: stores.store, readings, sections, log }),
+      sections: sectionsApi,
+      canvas: createCanvasApi({ canvas, converter, blobs: stores.sync.blobs, readerReady: () => reader.ready, onTextChanged: () => search.changed(), log }),
+      textChanged: () => search.changed(),
+      exporter: options.exportEnabled === false ? null : createExporter({ pages, strokes: stores.store, readings, sections, canvas, log }),
       log,
     },
     sync: {
@@ -554,6 +683,10 @@ export function serverOptions(args: ServerArgs, dataDir: string, env?: (name: st
     allowRemoteMath: args.allowRemoteMath,
     exportEnabled: !args.noExport,
     behindHttps: args.behindHttps,
+    embed: args.embed,
+    embedMaxUsdPerDay: args.embedMaxUsdPerDay,
+    embedEstimateUsdPerCall: args.embedEstimateUsdPerCall,
+    convertTimeoutMs: args.convertTimeoutMs,
     ...(env ? { env } : {}),
     ...(args.tlsCert !== null && args.tlsKey !== null ? { tls: { cert: args.tlsCert, key: args.tlsKey } } : {}),
   };

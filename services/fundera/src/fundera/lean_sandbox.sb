@@ -7,7 +7,7 @@
 ;; Parameters (sandbox-exec -D NAME=value), all real paths (no symlinks):
 ;;   TOOLCHAIN  the Lean toolchain folder (lean --print-prefix), e.g. ~/.elan/toolchains/...
 ;;   WORK       the fresh temporary folder of this one request; it holds Check.lean
-;;   PROJECT    optional: the Lake project (with mathlib) whose built files lean reads
+;;   LIB0..LIB23  optional: the build folders of the Lake project's LEAN_PATH
 
 (version 1)
 (deny default)
@@ -27,25 +27,51 @@
 ;; Run only the toolchain's lean.
 (allow process-exec (literal (string-append (param "TOOLCHAIN") "/bin/lean")))
 
-;; Read the toolchain: the lean binary, its libraries and the core .olean files.
-(allow file-read* (subpath (param "TOOLCHAIN")))
+;; Read from the toolchain only the lean binary and its lib folder: the libraries
+;; lean links and the core .olean files (lib/lean). Not its src, include or share.
+(allow file-read*
+  (literal (string-append (param "TOOLCHAIN") "/bin/lean"))
+  (subpath (string-append (param "TOOLCHAIN") "/lib")))
 
-;; Read and write only inside this request's own temporary folder.
-(allow file-read* file-write* (subpath (param "WORK")))
+;; Of this request's fresh folder, read only the file fundera wrote; write nothing.
+;; A caller's include_str can then read back only its own text.
+(allow file-read* (literal (string-append (param "WORK") "/Check.lean")))
 
 ;; lean resolves the real path of its own binary and of its input file, which needs
 ;; the metadata (not the contents) of each parent folder. Without it lean stops with
 ;; "failed to resolve symbolic links when locating application".
 (allow file-read-metadata
-  (path-ancestors (param "TOOLCHAIN"))
-  (path-ancestors (param "WORK")))
+  (path-ancestors (string-append (param "TOOLCHAIN") "/bin/lean"))
+  (path-ancestors (string-append (param "WORK") "/Check.lean")))
 
-;; With a Lake project: read the project (its .lake/packages hold mathlib's .olean
-;; files). lean runs directly with the project's LEAN_PATH; lake does not run here.
-(if (param "PROJECT")
-  (begin
-    (allow file-read* (subpath (param "PROJECT")))
-    (allow file-read-metadata (path-ancestors (param "PROJECT")))))
+;; With a Lake project: LIB0, LIB1, ... are the build folders of LEAN_PATH
+;; (each package's .lake/build/lib/lean), which hold only built files (.olean,
+;; .ilean, .ir, traces). Never the project folder itself: its lean-toolchain,
+;; lakefile, manifest and every package's .lean sources stay unreadable.
+(if (param "LIB0") (begin (allow file-read* (subpath (param "LIB0"))) (allow file-read-metadata (path-ancestors (param "LIB0")))))
+(if (param "LIB1") (begin (allow file-read* (subpath (param "LIB1"))) (allow file-read-metadata (path-ancestors (param "LIB1")))))
+(if (param "LIB2") (begin (allow file-read* (subpath (param "LIB2"))) (allow file-read-metadata (path-ancestors (param "LIB2")))))
+(if (param "LIB3") (begin (allow file-read* (subpath (param "LIB3"))) (allow file-read-metadata (path-ancestors (param "LIB3")))))
+(if (param "LIB4") (begin (allow file-read* (subpath (param "LIB4"))) (allow file-read-metadata (path-ancestors (param "LIB4")))))
+(if (param "LIB5") (begin (allow file-read* (subpath (param "LIB5"))) (allow file-read-metadata (path-ancestors (param "LIB5")))))
+(if (param "LIB6") (begin (allow file-read* (subpath (param "LIB6"))) (allow file-read-metadata (path-ancestors (param "LIB6")))))
+(if (param "LIB7") (begin (allow file-read* (subpath (param "LIB7"))) (allow file-read-metadata (path-ancestors (param "LIB7")))))
+(if (param "LIB8") (begin (allow file-read* (subpath (param "LIB8"))) (allow file-read-metadata (path-ancestors (param "LIB8")))))
+(if (param "LIB9") (begin (allow file-read* (subpath (param "LIB9"))) (allow file-read-metadata (path-ancestors (param "LIB9")))))
+(if (param "LIB10") (begin (allow file-read* (subpath (param "LIB10"))) (allow file-read-metadata (path-ancestors (param "LIB10")))))
+(if (param "LIB11") (begin (allow file-read* (subpath (param "LIB11"))) (allow file-read-metadata (path-ancestors (param "LIB11")))))
+(if (param "LIB12") (begin (allow file-read* (subpath (param "LIB12"))) (allow file-read-metadata (path-ancestors (param "LIB12")))))
+(if (param "LIB13") (begin (allow file-read* (subpath (param "LIB13"))) (allow file-read-metadata (path-ancestors (param "LIB13")))))
+(if (param "LIB14") (begin (allow file-read* (subpath (param "LIB14"))) (allow file-read-metadata (path-ancestors (param "LIB14")))))
+(if (param "LIB15") (begin (allow file-read* (subpath (param "LIB15"))) (allow file-read-metadata (path-ancestors (param "LIB15")))))
+(if (param "LIB16") (begin (allow file-read* (subpath (param "LIB16"))) (allow file-read-metadata (path-ancestors (param "LIB16")))))
+(if (param "LIB17") (begin (allow file-read* (subpath (param "LIB17"))) (allow file-read-metadata (path-ancestors (param "LIB17")))))
+(if (param "LIB18") (begin (allow file-read* (subpath (param "LIB18"))) (allow file-read-metadata (path-ancestors (param "LIB18")))))
+(if (param "LIB19") (begin (allow file-read* (subpath (param "LIB19"))) (allow file-read-metadata (path-ancestors (param "LIB19")))))
+(if (param "LIB20") (begin (allow file-read* (subpath (param "LIB20"))) (allow file-read-metadata (path-ancestors (param "LIB20")))))
+(if (param "LIB21") (begin (allow file-read* (subpath (param "LIB21"))) (allow file-read-metadata (path-ancestors (param "LIB21")))))
+(if (param "LIB22") (begin (allow file-read* (subpath (param "LIB22"))) (allow file-read-metadata (path-ancestors (param "LIB22")))))
+(if (param "LIB23") (begin (allow file-read* (subpath (param "LIB23"))) (allow file-read-metadata (path-ancestors (param "LIB23")))))
 
 ;; Said outright, though "deny default" already covers them, so that a rule added
 ;; above cannot open them by accident: no system services (mach-lookup) and no

@@ -9,6 +9,7 @@ export {
   defaultPalmRule,
   defaultSnapOptions,
   deviceOf,
+  type HoldEvent,
   type HoverEvent,
   type HoverPoint,
   type PalmRule,
@@ -19,3 +20,14 @@ export {
   type SnapSetting,
   type StrokeStyle,
 } from "./core.ts";
+export {
+  boxGap,
+  createRecentStrokes,
+  defaultRunOptions,
+  inWritingRun,
+  type RecentStroke,
+  type RecentStrokes,
+  type RunOptions,
+  strokeSize,
+  type WritingContext,
+} from "./run.ts";

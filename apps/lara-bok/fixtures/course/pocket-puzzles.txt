@@ -1,0 +1,13 @@
+POCKET PUZZLES (made up for the tests)
+
+1.--THE TWO CLOCKS.
+
+One clock gains a minute an hour and another loses a minute an hour. Both show noon now. When will they next show the same time?
+
+2.--THE STACKED COINS.
+
+Five coins lie in a row. In each move you may turn over two neighbours. Can you turn every coin from heads to tails?
+
+SOLUTIONS
+
+1. They agree again after 360 hours.

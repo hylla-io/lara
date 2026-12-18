@@ -73,6 +73,18 @@ export const echo: Model = {
     auto-memory, so it is not known to be off in this mode. Seen in a real run (2.1.352): the
     stream's init line lists no tools, MCP servers, skills or slash commands, but it still names
     the installed plugins, so whether safe mode leaves them out entirely is not shown.
+- `claudeCodeStripped({ model: "sonnet" | "opus" | "haiku", systemPrompt, bin?, spawn?, files? })`: the
+  stripped-down harness over `claudeCode`'s safe mode. The caller's system prompt is the whole system
+  prompt (it replaces Claude Code's own; keep it to about ten lines), in a 0600 file; the prompt is on
+  stdin. No tools but the structured reply (`--json-schema`, when the request asks for JSON). It adds
+  `--permission-prompts none` (from `claude --help` 2.1.352: anything that would prompt is denied).
+  `strippedArgFaults(args)` says why an argument list is not stripped: print mode with stream-json, the
+  prompt only as a file, `--tools ""`, `--strict-mcp-config` and no `--mcp-config`,
+  `--disable-slash-commands`, `--safe-mode`, no saved session or prompt snapshot, prompts denied, and
+  none of `LOADING_FLAGS` (settings, plugins, agents, added directories, appended prompts, resumes and
+  the like). The tests check every list the preset sends against it.
+  `--system-prompt-file` is not listed in the 2.1.352 help on its own; the help names it only as
+  `--system-prompt[-file]` under `--bare`.
 - `withLimits(model, { ledger, now, maxCostUsd?, maxCalls?, allowedModels?, allowedResponseModels?,
   allowedProviders?, estimateCostUsd?, onLedgerError?, recordContent? })`: refuses a call that would
   pass a cap before it is sent, and records every call once.

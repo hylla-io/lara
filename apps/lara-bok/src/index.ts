@@ -46,5 +46,40 @@ export {
   type WholeBookOptions, type WholeBookPass, type WholeBookPlan, wholeBookPlan, type WholeBookResult,
 } from "./whole-book.ts";
 export {
+  BookReader, type BookReaderOptions, MAX_QUESTIONS_LIMIT, SAVANT_SLOTS, SAVANT_TAG, type SavantPlan, savantPlan, sectionsOf,
+} from "./course/savant.ts";
+export {
+  buildBookGraph, type BookGraphOptions, type BookGraphResult, checkPieces, DEFAULT_MAX_QUESTIONS, DEFAULT_MAX_ROUNDS, type Held, inNotes,
+  numberInNotes, PIECES_SCHEMA, PIECES_TAG, type PiecesAnswer, type PiecesContext, piecesMessage, type PiecesOutcome, piecesSlot,
+} from "./course/pieces.ts";
+export { chapterQuestion, followUpQuestion, GRAPH_BUILDER_SYSTEM, GRAPH_BUILDER_SYSTEM_LINES, outlineQuestion, SAVANT_SYSTEM } from "./course/prompts.ts";
+export {
+  formatOf, htmlToText, latexToText, type LoadDeps, loadMarkdown, loadPlainText, loadText, pagesToText, type PdfTextExtractor, stripGutenberg,
+  TEXT_FORMATS, type TextFormat,
+} from "./course/loaders.ts";
+export {
+  conceptMenu, DEFAULT_TAG_BATCH, ingestProblemSets, type IngestOptions, type IngestResult, itemName, parseProblemSet, type ProblemSet, readTags,
+  SET_KINDS, type SetItem, type SetKind, setProblem, setProblemId, SETS_TAG, TAGS_SCHEMA,
+} from "./course/problem-sets.ts";
+export {
+  type Curriculum, CURRICULUM_SCHEMA, CURRICULUM_TAG, curriculumGraph, curriculumMessage, type CurriculumOptions, type CurriculumResult,
+  LEARNER_TRACKS, placementProbes, planCurriculum, type Reading, readCurriculum, reviewPoints, skippableUnits, type Track, TRACK_GROUPS,
+  type TrackGroup, type TrackSpec, type Unit,
+} from "./course/curriculum.ts";
+export {
+  dailyPuzzles, type DailyPuzzle, type Game, type GameCheck, GAME_FORMS, gameFaults, type GameForm, type Games, GAMES_TAG, generateGames,
+  type GamesOptions, type GamesResult, HINTS_SCHEMA, type MatchGame, matchGames, type NeedGame, needGames, type OlympiadOfTheWeek,
+  publicGame, type PublicGame, WRONG_STEP_SCHEMA, type WrongStepGame,
+} from "./course/games.ts";
+export {
+  type CourseBookEntry, type CourseFile, courseFile, courseFiles, type CourseResult, type CourseSetEntry, type LoadedCourse, loadCourse,
+  readCourseFile, runCourse, type RunCourseOptions,
+} from "./course/course.ts";
+export {
+  type CourseModel, type CoursePlanOptions, type CoursePrices, type CourseStage, coursePlan, formatCoursePlan, lineCost, OUTPUT_GUESS,
+  type PlanCost, type PlannedCall, type PlanTotals, planTotals,
+} from "./course/plan.ts";
+export { COURSE_USAGE, runCourseCli } from "./course/cli.ts";
+export {
   type CachedPrices, estimateWholeBook, formatWholeBookEstimate, type WholeBookEstimate, type WholeBookEstimateOptions, wholeBookRefusal,
 } from "./whole-cost.ts";

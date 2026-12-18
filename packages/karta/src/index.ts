@@ -33,5 +33,14 @@ export {
   type ConceptEstimate, DEFAULT_PLACEMENT_POLICY, type Placement, placement, type PlacementPolicy, type ProbeAnswer,
 } from "./placement.ts";
 export {
+  FSRS_DECAY, FSRS_FACTOR, FSRS45_WEIGHTS, type Fsrs45Options, fsrs45Scheduler, type FsrsCard, fsrsFirst, fsrsInterval, fsrsNext, fsrsReplay,
+  fsrsRetrievability,
+} from "./fsrs.ts";
+export {
+  type Attempt, type ConceptStanding, DEFAULT_GRADE_POLICY, gradeOf, type GradePolicy, recordAttempt, type RecordedAttempt, standings,
+} from "./progress.ts";
+export { DEFAULT_TODAY_COSTS, today, type Today, type TodayCosts, type TodayInput, type TodayItem, type Track } from "./today.ts";
+export { type TrackPlacement, trackPlacement, type TrackPlacementInput } from "./track-placement.ts";
+export {
   DEFAULT_PLAN_COSTS, plan, type PlanCosts, type PlanDay, type PlanInput, type PlanItem, type PlanReviews, type StudyPlan,
 } from "./plan.ts";

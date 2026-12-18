@@ -4,6 +4,11 @@ export interface SpawnRequest {
   readonly args: readonly string[];
   /** Written to the child's stdin, then stdin is closed. */
   readonly stdin: string;
+  /**
+   * The child's whole environment; nothing is inherited. Build it with childEnv, so only the
+   * allowed names and the caller's opted-in names reach the child.
+   */
+  readonly env: Readonly<Record<string, string>>;
   readonly signal?: AbortSignal;
 }
 
@@ -16,8 +21,9 @@ export interface SpawnResult {
 export type Spawn = (request: SpawnRequest) => Promise<SpawnResult>;
 
 /** Runs a real child process with Bun. Throws when the program cannot start. */
-export const bunSpawn: Spawn = async ({ cmd, args, stdin, signal }) => {
-  const child = Bun.spawn([cmd, ...args], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+export const bunSpawn: Spawn = async ({ cmd, args, stdin, env, signal }) => {
+  // A copy, so Bun gets exactly these names and does not fall back to the parent's environment.
+  const child = Bun.spawn([cmd, ...args], { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...env } });
   const kill = () => child.kill();
   signal?.addEventListener("abort", kill, { once: true });
   try {

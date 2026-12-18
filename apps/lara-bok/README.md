@@ -131,6 +131,52 @@ cheaper than fresh. As the reader reported, unverified: nothing here has called 
 (`CachedPrices`, with a note on where they come from), and `wholeBookRefusal` refuses a book that
 does not fit the context or whose worst case (no cache, every retry) is over the cap.
 
+## The course pipeline
+
+`runCourse` builds a course from a folder holding `course.json` (books and problem sets, each with its
+file and karta `Source`). Every model is passed in; tests use fakes.
+
+- Loaders (`loadText`): Markdown, plain text (a Project Gutenberg file loses its licence header and
+  footer), HTML (h1 a chapter, h2 a section) and LaTeX (\chapter, \section). PDF goes through the
+  `PdfTextExtractor` interface; no extractor is a dependency (pdf.js, Apache-2.0, would fit it).
+- Stage A (`BookReader`): Savant gets the whole book as the same first text of every call, a cached
+  prefix, and answers in prose or loose JSON: the outline, then per chapter its concepts with their
+  definitions as the book states them, theorems, worked examples, exercises by number, and what each needs.
+- Stage B (`buildBookGraph`): the stripped Sonnet turns each chapter's answer into strict karta pieces
+  (`PIECES_SCHEMA`) or asks up to `maxQuestions` (3) questions, put to Savant, for at most
+  `maxRounds` (2) rounds. A concept whose title Savant never said, or an exercise number it never
+  printed, is refused: nothing is invented. Places must be the chapter's sections; assemble and karta's
+  checker run as in the read pass. A refused reply is asked again once with its faults, then held.
+  Its whole system prompt is `GRAPH_BUILDER_SYSTEM`, ten lines.
+- Stage C: the library join already here, then `mergeLibrary`.
+- Problem sets (`parseProblemSet`, `ingestProblemSets`): olympiad papers by year and number, puzzle
+  collections by number; each problem gets its source, year, number, topic tags (concept ids of the
+  graph, chosen by the model and checked), a difficulty, and no solution. A source's "Solutions" part
+  only marks that the source answers a problem. A source that may not be shared keeps only the
+  problem's name and link, never its text. A problem no concept fits is listed, not added.
+- Stage D (`planCurriculum`): the tracks of `LEARNER_TRACKS` (relearn: precalculus, trigonometry,
+  calculus 1 to 3, differential equations; new: proof writing, linear algebra, abstract algebra,
+  applied mathematics; fun: puzzles, olympiad problems) as units of concepts, readings and problems.
+  `readCurriculum` refuses a unit before what it needs (karta's prerequisites must be taught earlier in
+  the track or in a track it follows) and every unknown id; the units go into the graph as karta lessons
+  and tours and karta's checker runs. Review points (`reviewPoints`, karta's scheduler) and a
+  placement check per track (`placementProbes`, `skippableUnits` with karta's placement) are by rule.
+- Stage E (`generateGames`): "what does this need", "match statement to name" and a daily puzzle by
+  rule; "spot the wrong step" and three-level hints for an olympiad problem of the week by the model,
+  checked by `gameFaults` and marked for a person.
+- Everything goes through call logs under `jobs/` in the folder: a second run pays for nothing. Outputs:
+  `books/<id>.json`, `merged.json`, `course-graph.json`, `curriculum.json`, `games.json`, `held.json`.
+
+```sh
+bun apps/lara-bok/src/cli.ts course plan --library <folder> [--savant-usd-in <p> --savant-usd-cached-in <p> --savant-usd-out <p>] [--sonnet-usd-in <p> --sonnet-usd-out <p>]
+bun apps/lara-bok/src/cli.ts course run --library <folder> --yes-spend-up-to <usd> <all five prices>
+```
+
+`plan` lists every call per stage and model with token and cost guesses (prices only from the flags)
+and the caps, and sends nothing. `run` refuses without `--yes-spend-up-to`, needs all five prices,
+refuses when the expected cost is over the cap, and wraps both models in `withLimits` over one ledger,
+`course-ledger.jsonl`, with that dollar cap and the plan's worst-case call count.
+
 ## Command line
 
 ```sh

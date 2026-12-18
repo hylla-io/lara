@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { emptyGraph, type Graph } from "karta";
 import type { WindowAnswer } from "./answer.ts";
+import { ANSWER_NOT_IN_BOOK } from "./answer-check.ts";
 import { assemble } from "./assemble.ts";
 import { calcSource } from "./sample.test-support.ts";
 import { runningSummary } from "./summary.ts";
@@ -25,7 +26,7 @@ describe("assemble", () => {
     if (!r.ok) throw new Error(r.faults.join());
     expect(r.graph.concepts.map((c) => c.id)).toEqual(["calc/limit"]);
     expect(r.graph.problems[0]!.concepts).toEqual(["calc/limit"]);
-    expect(r.graph.problems[0]!.solution).toEqual([]);
+    expect(r.graph.problems[0]!.solution).toEqual([{ kind: "text", text: ANSWER_NOT_IN_BOOK }]);
   });
 
   test("a concept seen again gets the new span once, and a problem seen in an overlap is kept once", () => {

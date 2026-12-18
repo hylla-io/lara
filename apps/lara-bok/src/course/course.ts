@@ -1,0 +1,226 @@
+import { join } from "node:path";
+import { type Graph, LICENCES, type Source, toJson } from "karta";
+import type { Model, Request } from "uttag";
+import { addUsage, type Usage } from "../call-log.ts";
+import type { LostCall } from "../calls.ts";
+import { joinLibrary } from "../library-join.ts";
+import { mergeLibrary } from "../library-merge.ts";
+import { addBook, loadLibrary, saveLibrary } from "../library.ts";
+import type { StateStore } from "../state.ts";
+import type { Book } from "../types.ts";
+import { type Curriculum, LEARNER_TRACKS, planCurriculum, type TrackSpec } from "./curriculum.ts";
+import { type Games, generateGames } from "./games.ts";
+import { type LoadDeps, loadText, TEXT_FORMATS, type TextFormat } from "./loaders.ts";
+import { buildBookGraph, type Held } from "./pieces.ts";
+import { ingestProblemSets, parseProblemSet, type ProblemSet, SET_KINDS, type SetKind, setProblemId } from "./problem-sets.ts";
+
+/** One book of a course file: its text file (relative to the course folder) and its source record. */
+export interface CourseBookEntry {
+  file: string;
+  format?: TextFormat;
+  source: Source;
+}
+
+export interface CourseSetEntry {
+  file: string;
+  format?: TextFormat;
+  source: Source;
+  collection: string;
+  kind: SetKind;
+  link?: string;
+}
+
+/** course.json in a course folder: what a person lists to build a course from. */
+export interface CourseFile {
+  format: "lara-bok-course";
+  version: 1;
+  books: CourseBookEntry[];
+  problemSets: CourseSetEntry[];
+}
+
+export interface LoadedCourse {
+  books: Book[];
+  sets: ProblemSet[];
+}
+
+export function courseFile(dir: string): string {
+  return join(dir, "course.json");
+}
+
+function isSource(v: unknown): v is Source {
+  const s = v as Partial<Source> | null;
+  return s !== null && typeof s === "object" && typeof s.id === "string" && s.id.trim() !== "" && typeof s.title === "string"
+    && Array.isArray(s.authors) && s.authors.every((a) => typeof a === "string") && (LICENCES as readonly unknown[]).includes(s.licence)
+    && typeof s.redistributable === "boolean";
+}
+
+/** Reads course.json; every fault is named, so a person can fix the file. */
+export function readCourseFile(text: string): CourseFile {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    throw new Error("lara-bok: course.json is not JSON");
+  }
+  const o = v as Partial<CourseFile> | null;
+  const faults: string[] = [];
+  if (o === null || typeof o !== "object" || o.format !== "lara-bok-course" || o.version !== 1) faults.push('format must be "lara-bok-course" and version 1');
+  const books = Array.isArray(o?.books) ? o.books : (faults.push("books must be a list"), []);
+  const sets = Array.isArray(o?.problemSets) ? o.problemSets : (faults.push("problemSets must be a list"), []);
+  const format = (f: unknown): boolean => f === undefined || (TEXT_FORMATS as readonly unknown[]).includes(f);
+  books.forEach((b, i) => {
+    if (typeof b?.file !== "string" || !format(b.format) || !isSource(b.source)) faults.push("books[" + i + "] needs file, a source (id, title, authors, licence, redistributable) and a known format");
+  });
+  sets.forEach((s, i) => {
+    if (typeof s?.file !== "string" || !format(s.format) || !isSource(s.source) || typeof s.collection !== "string" || !(SET_KINDS as readonly unknown[]).includes(s.kind)
+      || (s.link !== undefined && typeof s.link !== "string"))
+      faults.push("problemSets[" + i + "] needs file, source, collection and kind (" + SET_KINDS.join(" or ") + ")");
+  });
+  const ids = [...books, ...sets].map((x) => (isSource(x?.source) ? x.source.id : ""));
+  const twice = ids.filter((id, i) => id !== "" && ids.indexOf(id) !== i);
+  if (twice.length > 0) faults.push("source ids must differ; given twice: " + [...new Set(twice)].join(", "));
+  if (faults.length > 0) throw new Error("lara-bok: course.json: " + faults.join("; "));
+  return o as CourseFile;
+}
+
+/** The course's books and sets, read through the loaders. */
+export async function loadCourse(dir: string, deps: LoadDeps): Promise<LoadedCourse> {
+  const file = readCourseFile(await deps.readText(courseFile(dir)));
+  const books: Book[] = [];
+  for (const b of file.books) books.push({ source: b.source, text: await loadText(join(dir, b.file), deps, b.format) });
+  const sets: ProblemSet[] = [];
+  for (const s of file.problemSets) {
+    const items = parseProblemSet(await loadText(join(dir, s.file), deps, s.format));
+    sets.push({ source: s.source, collection: s.collection, kind: s.kind, ...(s.link !== undefined ? { link: s.link } : {}), items });
+  }
+  return { books, sets };
+}
+
+/** Where each part of a course run lives inside the course folder. */
+export function courseFiles(dir: string) {
+  return {
+    savantCalls: (book: string) => join(dir, "jobs", book, "savant-calls.jsonl"),
+    sonnetCalls: (book: string) => join(dir, "jobs", book, "sonnet-calls.jsonl"),
+    bookGraph: (book: string) => join(dir, "books", book + ".json"),
+    setsCalls: join(dir, "jobs", "sets-calls.jsonl"),
+    curriculumCalls: join(dir, "jobs", "curriculum-calls.jsonl"),
+    gamesCalls: join(dir, "jobs", "games-calls.jsonl"),
+    merged: join(dir, "merged.json"),
+    graph: join(dir, "course-graph.json"),
+    curriculum: join(dir, "curriculum.json"),
+    games: join(dir, "games.json"),
+    held: join(dir, "held.json"),
+    ledger: join(dir, "course-ledger.jsonl"),
+  };
+}
+
+export interface RunCourseOptions {
+  dir: string;
+  course: LoadedCourse;
+  savant: Model;
+  sonnet: Model;
+  store: StateStore;
+  tracks?: readonly TrackSpec[];
+  maxRounds?: number;
+  maxQuestions?: number;
+  days?: number;
+  weeks?: number;
+  estimateSavantUsd?: (request: Request) => number;
+  estimateSonnetUsd?: (request: Request) => number;
+  retryLost?: boolean;
+  onLost?: (lost: readonly LostCall[]) => Promise<void>;
+  onStage?: (line: string) => void;
+}
+
+export interface CourseResult {
+  books: { id: string; graph: Graph; questions: number }[];
+  /** The library's books joined (stage C) with the problem sets added. */
+  graph: Graph;
+  /** graph with the curriculum's lessons and tours; graph alone when the curriculum is held. */
+  courseGraph: Graph;
+  curriculum: Curriculum | null;
+  games: Games;
+  held: Held[];
+  untagged: { source: string; name: string }[];
+  usage: { savant: Usage; sonnet: Usage };
+}
+
+/**
+ * The whole course pipeline, every model passed in. A: Savant reads each book whole (a cached
+ * prefix). B: Sonnet turns its answers into checked karta pieces, asking the book when unsure.
+ * C: the library join across books. Then the problem sets, D: the curriculum, E: the games.
+ * Every call goes through a call log in the course folder, so a stopped run goes on without
+ * paying again, and every output is written there.
+ */
+export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
+  const files = courseFiles(o.dir);
+  const say = o.onStage ?? (() => {});
+  const savantUsage: Usage = { calls: 0, inputTokens: 0, outputTokens: 0 };
+  const sonnetUsage: Usage = { calls: 0, inputTokens: 0, outputTokens: 0 };
+  const add = (into: Usage, u: Usage): void => {
+    addUsage(into, { requests: u.calls, inputTokens: u.inputTokens, outputTokens: u.outputTokens });
+  };
+  const common = {
+    store: o.store, ...(o.retryLost !== undefined ? { retryLost: o.retryLost } : {}), ...(o.onLost ? { onLost: o.onLost } : {}),
+  };
+  const sonnetCost = o.estimateSonnetUsd ? { estimateUsd: o.estimateSonnetUsd } : {};
+  const held: Held[] = [];
+  const books: CourseResult["books"] = [];
+  let library = await loadLibrary(o.store, o.dir);
+  for (const book of o.course.books) {
+    say("Stages A and B: " + book.source.title);
+    const r = await buildBookGraph({
+      ...common, book, savant: o.savant, sonnet: o.sonnet, savantCalls: files.savantCalls(book.source.id), sonnetCalls: files.sonnetCalls(book.source.id),
+      ...(o.maxRounds !== undefined ? { maxRounds: o.maxRounds } : {}), ...(o.maxQuestions !== undefined ? { maxQuestions: o.maxQuestions } : {}),
+      ...(o.estimateSavantUsd ? { estimateSavantUsd: o.estimateSavantUsd } : {}), ...(o.estimateSonnetUsd ? { estimateSonnetUsd: o.estimateSonnetUsd } : {}),
+    });
+    add(savantUsage, r.usage.savant);
+    add(sonnetUsage, r.usage.sonnet);
+    held.push(...r.held);
+    await o.store.write(files.bookGraph(book.source.id), toJson(r.graph));
+    books.push({ id: book.source.id, graph: r.graph, questions: r.questions });
+    library = addBook(library, r.graph, { replace: true });
+  }
+  if (books.length === 0) throw new Error("lara-bok: the course lists no book");
+  await saveLibrary(o.store, o.dir, library);
+  say("Stage C: the library join");
+  const joined = await joinLibrary({ ...common, ...sonnetCost, library, dir: o.dir, model: o.sonnet });
+  add(sonnetUsage, joined.usage);
+  const merged = mergeLibrary(joined.library);
+  for (const r of merged.refused) held.push({ stage: "C", what: "join decision " + r.decision, faults: r.faults });
+  for (const d of joined.library.decisions) if (d.held !== undefined) held.push({ stage: "C", what: "join decision " + d.id, faults: [d.held] });
+  await o.store.write(files.merged, toJson(merged.graph));
+
+  say("Problem sets");
+  const sets = await ingestProblemSets({ ...common, ...sonnetCost, graph: merged.graph, sets: o.course.sets, model: o.sonnet, calls: files.setsCalls });
+  add(sonnetUsage, sets.usage);
+  held.push(...sets.held);
+  const setProblems = new Map<string, SetKind>();
+  for (const a of sets.added) for (const id of a.problems) setProblems.set(id, a.kind);
+  const statements = new Map<string, string>();
+  for (const s of o.course.sets) for (const it of s.items) statements.set(setProblemId(s, it), it.statement);
+
+  say("Stage D: the curriculum");
+  const cur = await planCurriculum({ ...common, ...sonnetCost, graph: sets.graph, model: o.sonnet, calls: files.curriculumCalls, setProblems, ...(o.tracks ? { tracks: o.tracks } : {}) });
+  add(sonnetUsage, cur.usage);
+  held.push(...cur.held);
+  say("Stage E: the games");
+  const games = await generateGames({
+    ...common, ...sonnetCost, graph: sets.graph, model: o.sonnet, calls: files.gamesCalls, setProblems, statements,
+    ...(o.days !== undefined ? { days: o.days } : {}), ...(o.weeks !== undefined ? { weeks: o.weeks } : {}),
+  });
+  add(sonnetUsage, games.usage);
+  held.push(...games.held);
+
+  const courseGraph = cur.graph ?? sets.graph;
+  await o.store.write(files.graph, toJson(courseGraph));
+  if (cur.curriculum !== null) await o.store.write(files.curriculum, JSON.stringify(cur.curriculum, null, 2) + "\n");
+  await o.store.write(files.games, JSON.stringify(games.games, null, 2) + "\n");
+  await o.store.write(files.held, JSON.stringify({ held, untagged: sets.untagged }, null, 2) + "\n");
+  return {
+    books, graph: sets.graph, courseGraph, curriculum: cur.curriculum, games: games.games, held, untagged: sets.untagged,
+    usage: { savant: savantUsage, sonnet: sonnetUsage },
+  };
+}
+
+export { LEARNER_TRACKS };

@@ -20,6 +20,11 @@ export interface CliDeps {
   ledger(path: string): Ledger;
   now(): number;
   fetch: PutDeps["fetch"];
+  /**
+   * The course's two models: Savant (the whole book, its key read from the environment at call
+   * time) and the stripped Sonnet harness. Absent where no real model may be made.
+   */
+  makeCourseModels?(o: { sonnet: "sonnet" | "opus" | "haiku" }): { savant: Model; sonnet: Model };
 }
 
 export const OPTIONS = {
@@ -32,6 +37,10 @@ export const OPTIONS = {
   library: { type: "string" }, replace: { type: "boolean" }, "whole-book": { type: "boolean" }, "dry-run": { type: "boolean" },
   "usd-cached-in": { type: "string" }, "prices-note": { type: "string" }, "context-tokens": { type: "string" }, "batch-size": { type: "string" },
   verdict: { type: "string" }, reason: { type: "string" }, by: { type: "string" }, clear: { type: "boolean" },
+  "yes-spend-up-to": { type: "string" }, "savant-usd-in": { type: "string" }, "savant-usd-cached-in": { type: "string" },
+  "savant-usd-out": { type: "string" }, "sonnet-usd-in": { type: "string" }, "sonnet-usd-out": { type: "string" },
+  "sonnet-model": { type: "string" }, "max-rounds": { type: "string" }, "max-questions": { type: "string" }, weeks: { type: "string" },
+  "concepts-per-chapter": { type: "string" },
 } as const;
 
 export type Flags = ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>["values"];
@@ -137,7 +146,7 @@ export function whole(value: string, flag: string): number {
   return n;
 }
 
-function amount(value: string, flag: string): number {
+export function amount(value: string, flag: string): number {
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0) throw new UsageError(`${flag} must be a number of at least 0`);
   return n;

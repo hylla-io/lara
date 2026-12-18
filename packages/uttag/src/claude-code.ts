@@ -3,6 +3,7 @@ import { abortedError, causeText, ModelError } from "./errors.ts";
 import { checkValue } from "./json.ts";
 import { asRecord, numberOr } from "./record.ts";
 import { type PrivateFile, type PrivateFiles, tempPrivateFiles } from "./private-file.ts";
+import { childEnv } from "./child-env.ts";
 import { bunSpawn, type Spawn } from "./spawn.ts";
 import type { Message, Model, Request, Response } from "./types.ts";
 
@@ -39,7 +40,21 @@ export interface ClaudeCodeOptions {
   readonly spawn?: Spawn;
   /** Where the system prompt file is written; a private temporary file by default. */
   readonly files?: PrivateFiles;
+  /**
+   * Where the child's environment is read from; Bun.env by default. The child never inherits
+   * it: it gets only the names of CHILD_ENV_ALLOWED (and LC_*) that are set here.
+   */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  /**
+   * Exact names the caller opts in beyond the allow-list, for example ["ANTHROPIC_API_KEY"]
+   * for "bare", which needs an API key. Only these names pass; no other key does. Under
+   * "safe-mode" ANTHROPIC_API_KEY is refused: it would make the subscription route bill a key.
+   */
+  readonly passEnv?: readonly string[];
 }
+
+/** Names that, opted in under safe mode, would move the call off the subscription login. */
+const SAFE_MODE_REFUSED_ENV: readonly string[] = ["ANTHROPIC_API_KEY"];
 
 /** The image types the Anthropic API takes. */
 export const CLAUDE_IMAGE_TYPES: readonly string[] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
@@ -57,11 +72,27 @@ export const CLAUDE_IMAGE_TYPES: readonly string[] = ["image/jpeg", "image/png",
  * is removed after the call, so no prompt text is ever on the command line.
  */
 export function claudeCode(options: ClaudeCodeOptions): Model {
+  return claudeCodeWith(options, [], `claude-code:${options.model}`);
+}
+
+/**
+ * claudeCode with arguments added after the fixed ones, for a preset that narrows the CLI
+ * further (claudeCodeStripped). Not exported from the package: a caller cannot add a flag that
+ * loads anything.
+ */
+export function claudeCodeWith(options: ClaudeCodeOptions, extraArgs: readonly string[], id: string): Model {
   const spawn = options.spawn ?? bunSpawn;
   const bin = options.bin ?? "claude";
   const files = options.files ?? tempPrivateFiles;
+  const passEnv = options.passEnv ?? [];
+  if (options.isolation === "safe-mode") {
+    const refused = passEnv.filter((n) => SAFE_MODE_REFUSED_ENV.includes(n));
+    if (refused.length > 0) throw new Error(`claudeCode: safe mode uses the subscription login; ${refused.join(", ")} may not be passed`);
+  }
+  childEnv({}, passEnv); // refuses a bad name now, not at the first call
+  const source = options.env ?? Bun.env;
   return {
-    id: `claude-code:${options.model}`,
+    id,
     async complete(request) {
       if (request.signal?.aborted) throw abortedError();
       const stdin = buildStdin(request);
@@ -73,10 +104,10 @@ export function claudeCode(options: ClaudeCodeOptions): Model {
         throw new ModelError({ kind: "unreachable", message: "could not write the system prompt file" });
       }
       try {
-        const args = buildArgs(options, request, promptFile.path);
+        const args = [...buildArgs(options, request, promptFile.path), ...extraArgs];
         let result;
         try {
-          result = await spawn({ cmd: bin, args, stdin, ...(request.signal ? { signal: request.signal } : {}) });
+          result = await spawn({ cmd: bin, args, stdin, env: childEnv(source, passEnv), ...(request.signal ? { signal: request.signal } : {}) });
         } catch (cause) {
           if (request.signal?.aborted) throw abortedError();
           throw new ModelError({ kind: "unreachable", message: `could not run ${bin}`, detail: causeText(cause) });

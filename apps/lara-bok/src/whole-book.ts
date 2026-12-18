@@ -270,7 +270,7 @@ function applyPass(graph: Graph, plan: WholeBookPlan, pass: WholeBookPass, json:
  * (section null), or no place at all (chapter undefined and section undefined). With
  * anyChapter, a section is found in any chapter when the chapter is not named.
  */
-function placeWindow(plan: WholeBookPlan, chapter: string | undefined, section: string | null | undefined, anyChapter = false): Window | undefined {
+export function placeWindow(plan: WholeBookPlan, chapter: string | undefined, section: string | null | undefined, anyChapter = false): Window | undefined {
   if (section === undefined && chapter === undefined) return { index: 0, text: "", span: { start: 0, end: 0 } };
   if (section !== null && section !== undefined) {
     const w = plan.sections.find((s) => s.span.section === section && (s.span.chapter === chapter || (anyChapter && chapter === undefined)));

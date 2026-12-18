@@ -3,6 +3,7 @@ import {
   shortHash, type Source, type Span, sourceMayShare,
 } from "karta";
 import { MAX_TITLE_CHARS, type WindowAnswer } from "./answer.ts";
+import { ANSWER_NOT_IN_BOOK, bookAnswer } from "./answer-check.ts";
 import { longestCopiedRun, words } from "./quote.ts";
 import type { SeenText } from "./seen.ts";
 import type { Justification, Window } from "./types.ts";
@@ -17,6 +18,11 @@ export interface AssembleContext {
   limits?: Limits;
   /** Book text shown in earlier windows of the job; the current window is checked exactly. */
   seen?: SeenText;
+  /**
+   * The text a problem's answer must be found in to be stored: the reader's notes for this place.
+   * The window's own text when not given. An answer not found there is not stored.
+   */
+  answerEvidence?: string;
 }
 
 export type Assembled = { ok: true; graph: Graph; justifications: Justification[] } | { ok: false; faults: string[] };
@@ -95,7 +101,7 @@ export function assemble(graph: Graph, answer: WindowAnswer, ctx: AssembleContex
     const id = baseId({ sourceId: source.id, title: `problem ${shortHash(words(p.statement).join(" "))}` });
     const conceptIds = [...new Set(p.concepts.flatMap((t) => resolve(t, `problem "${p.statement.slice(0, 40)}"`) ?? []))];
     if (problems.some((q) => q.id === id)) continue;
-    problems.push(problemOf(id, p, conceptIds, span));
+    problems.push(problemOf(id, p, conceptIds, span, ctx.answerEvidence ?? window.text));
   }
 
   if (faults.length > 0) return { ok: false, faults };
@@ -105,15 +111,21 @@ export function assemble(graph: Graph, answer: WindowAnswer, ctx: AssembleContex
   return { ok: true, graph: next, justifications };
 }
 
-function problemOf(id: string, p: WindowAnswer["problems"][number], concepts: string[], span: Span): Problem {
+/**
+ * The karta problem. Its answer is stored only when the book gives it: the model names where
+ * (answer_where) and the answer is found in the evidence. Otherwise the answer is empty and the
+ * solution says ANSWER_NOT_IN_BOOK, so no answer the book never gave enters the graph.
+ */
+function problemOf(id: string, p: WindowAnswer["problems"][number], concepts: string[], span: Span, evidence: string): Problem {
+  const kept = bookAnswer(p.answer, p.answer_where, evidence);
   return {
     id,
     statement: [{ kind: "text", text: p.statement }],
     concepts,
     difficulty: p.difficulty,
-    answer: { kind: "free", value: p.answer ?? "", check: { method: "person" } },
+    answer: { kind: "free", value: kept ?? "", check: { method: "person" } },
     hints: [],
-    solution: p.answer_where !== null && p.answer_where.trim() !== "" ? [{ kind: "text", text: `The book gives the answer: ${p.answer_where}.` }] : [],
+    solution: kept !== null ? [{ kind: "text", text: `The book gives the answer: ${p.answer_where!.trim()}.` }] : [{ kind: "text", text: ANSWER_NOT_IN_BOOK }],
     span,
   };
 }

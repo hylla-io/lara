@@ -3,8 +3,13 @@ export { isModelError, ModelError, type ModelErrorKind, type ModelErrorOptions }
 export { checkJson, type JsonSchema, type JsonType } from "./schema.ts";
 export { openAiCompatible, type OpenAiCompatibleOptions } from "./openai.ts";
 export { CLAUDE_IMAGE_TYPES, claudeCode, type ClaudeCodeIsolation, type ClaudeCodeOptions } from "./claude-code.ts";
+export {
+  claudeCodeStripped, type ClaudeCodeStrippedOptions, LOADING_FLAGS, STRIPPED_EXTRA_ARGS, STRIPPED_MODELS, strippedArgFaults, strippedArgs,
+  type StrippedModel,
+} from "./claude-code-stripped.ts";
 export { type PrivateFile, type PrivateFiles, tempPrivateFiles } from "./private-file.ts";
 export type { Spawn, SpawnRequest, SpawnResult } from "./spawn.ts";
+export { CHILD_ENV_ALLOWED, childEnv, SECRET_WORDS } from "./child-env.ts";
 export { type EmbedLimitsOptions, withEmbedLimits, withLimits, type LimitsOptions } from "./limits.ts";
 export {
   batchStarts,

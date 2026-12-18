@@ -75,7 +75,7 @@ test('a real run builds haiku and sonnet from Claude Code by default', async () 
     id: `claude-code:${model}`,
     async complete(request) {
       const text = scriptedAnswer('perfect', requestText(request), tasks);
-      return { text, usage: { inputTokens: 500, outputTokens: 50, costUsd: 0.0001 }, model, provider: 'claude-code' };
+      return { text, usage: { inputTokens: 500, outputTokens: 50, costUsd: 0.0001 }, model, provider: 'firstParty' };
     },
   });
   const f = fakeDeps(real);

@@ -90,7 +90,7 @@ export interface BuildOptions {
   capUsd: number;
   now: () => number;
   onLedgerError: (error: unknown) => void;
-  /** The provider each reply must come from: "claude-code", or "scripted" in a dry run. */
+  /** The provider each reply must come from: "firstParty" (what Claude Code reports for its own service), or "scripted" in a dry run. */
   provider: string;
 }
 

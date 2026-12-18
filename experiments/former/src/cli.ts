@@ -94,7 +94,7 @@ async function run(a: RunArgs, deps: CliDeps): Promise<number> {
     capUsd: a.capUsd,
     now: deps.now,
     onLedgerError: () => deps.printError('the ledger could not record a call'),
-    provider: a.dryRun ? 'scripted' : 'claude-code',
+    provider: a.dryRun ? 'scripted' : 'firstParty',
   });
   let stopReason: string | null = null;
   let bug: { error: unknown } | null = null;

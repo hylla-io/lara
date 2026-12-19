@@ -20,5 +20,15 @@
     "usdPerDay": 1
   },
   "tutor": "claude-code:opus",
-  "math": true
+  "math": true,
+  "embeddings": {
+    "on": true,
+    "model": "google/gemini-embedding-2",
+    "providers": [
+      "google-vertex",
+      "google-ai-studio"
+    ],
+    "dimensions": 1536,
+    "usdPerDay": 0.5
+  }
 }

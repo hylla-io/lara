@@ -2,10 +2,23 @@ import { abortedError, causeText, isModelError, ModelError, withRequests } from 
 import { asRecord, numberOr } from "./record.ts";
 import type { Usage } from "./types.ts";
 
+/** A picture to embed with a text, as base64 bytes; sent as a data URI in an image_url part. */
+export interface EmbedImage {
+  readonly mediaType: "image/png" | "image/jpeg" | "image/webp";
+  /** Base64 of the bytes, no "data:" prefix. */
+  readonly data: string;
+}
+
 /** One call to an embedder: texts in, one vector per text out, in the same order. */
 export interface EmbedRequest {
-  /** Each text must be non-empty. */
+  /** Each text must be non-empty, unless a picture goes with it. */
   readonly texts: readonly string[];
+  /**
+   * Pictures for a multimodal model, one place per text (undefined for a text alone). A text
+   * with a picture is sent as one input { content: [text part, image_url part] }, so the
+   * model makes one joint vector of both.
+   */
+  readonly images?: readonly (EmbedImage | undefined)[];
   /** Ask for shorter vectors, where the model supports it (OpenAI's text-embedding-3 models do). */
   readonly dimensions?: number;
   readonly signal?: AbortSignal;
@@ -63,19 +76,23 @@ export const OPENAI_MAX_BATCH_ITEMS = 2048;
 const DEFAULT_BATCH_ITEMS = 256;
 const DEFAULT_BATCH_CHARS = 200_000;
 
-/** Splits texts into batches in order, each within both caps; returns the batches' start indexes. */
-export function batchStarts(texts: readonly string[], maxItems: number, maxChars: number): number[] {
+/**
+ * Splits texts into batches in order, each within both caps; returns the batches' start indexes.
+ * extra adds to a text's size (a picture's base64 length), so a request stays bounded.
+ */
+export function batchStarts(texts: readonly string[], maxItems: number, maxChars: number, extra?: readonly number[]): number[] {
   const starts: number[] = [];
   let items = 0;
   let chars = 0;
   texts.forEach((text, i) => {
-    if (i === 0 || items >= maxItems || (items > 0 && chars + text.length > maxChars)) {
+    const size = text.length + (extra?.[i] ?? 0);
+    if (i === 0 || items >= maxItems || (items > 0 && chars + size > maxChars)) {
       starts.push(i);
       items = 0;
       chars = 0;
     }
     items += 1;
-    chars += text.length;
+    chars += size;
   });
   return starts;
 }
@@ -95,10 +112,11 @@ export function openAiEmbedder(options: OpenAiEmbedderOptions): Embedder {
   }
   if (!(maxChars >= 1)) throw new Error("openAiEmbedder: maxBatchChars must be at least 1");
 
-  async function send(batch: readonly string[], request: EmbedRequest): Promise<{ status: number; body: string }> {
+  async function send(batch: readonly string[], images: readonly (EmbedImage | undefined)[], request: EmbedRequest): Promise<{ status: number; body: string }> {
     if (request.signal?.aborted) throw abortedError();
     const key = await options.apiKey();
-    const body: Record<string, unknown> = { model: options.model, input: batch, encoding_format: "float" };
+    const input = images.some((i) => i !== undefined) ? batch.map((text, i) => inputOf(text, images[i])) : batch;
+    const body: Record<string, unknown> = { model: options.model, input, encoding_format: "float" };
     if (request.dimensions !== undefined) body.dimensions = request.dimensions;
     if (options.allowedProviders !== undefined) body.provider = { only: [...options.allowedProviders], allow_fallbacks: false };
     const init: RequestInit = {
@@ -119,16 +137,19 @@ export function openAiEmbedder(options: OpenAiEmbedderOptions): Embedder {
   return {
     id: options.model,
     maxRequests(request) {
-      return batchStarts(request.texts, maxItems, maxChars).length;
+      return batchStarts(request.texts, maxItems, maxChars, pictureSizes(request)).length;
     },
     async embed(request) {
-      if (request.texts.some((t) => t === "")) {
+      if (request.images !== undefined && request.images.length !== request.texts.length) {
+        throw new ModelError({ kind: "unsupported", message: "images must have one place per text" });
+      }
+      if (request.texts.some((t, i) => t === "" && request.images?.[i] === undefined)) {
         throw new ModelError({ kind: "unsupported", message: "an empty text cannot be embedded" });
       }
       if (request.dimensions !== undefined && !(Number.isInteger(request.dimensions) && request.dimensions >= 1)) {
         throw new ModelError({ kind: "unsupported", message: "dimensions must be a positive integer" });
       }
-      const starts = batchStarts(request.texts, maxItems, maxChars);
+      const starts = batchStarts(request.texts, maxItems, maxChars, pictureSizes(request));
       const vectors: Float32Array[] = [];
       const models = new Set<string>();
       const providers = new Set<string>();
@@ -138,9 +159,10 @@ export function openAiEmbedder(options: OpenAiEmbedderOptions): Embedder {
       let answered = 0;
       try {
         for (let b = 0; b < starts.length; b++) {
-          const batch = request.texts.slice(starts[b], starts[b + 1] ?? request.texts.length);
+          const end = starts[b + 1] ?? request.texts.length;
+          const batch = request.texts.slice(starts[b], end);
           sent += 1;
-          const reply = await send(batch, request);
+          const reply = await send(batch, (request.images ?? []).slice(starts[b], end), request);
           if (reply.status < 200 || reply.status > 299) {
             throw new ModelError({
               kind: "provider-error",
@@ -183,6 +205,18 @@ export function openAiEmbedder(options: OpenAiEmbedderOptions): Embedder {
       };
     },
   };
+}
+
+/** The base64 length of each text's picture, 0 for none. */
+function pictureSizes(request: EmbedRequest): number[] | undefined {
+  return request.images?.map((i) => (i === undefined ? 0 : i.data.length + 32));
+}
+
+/** One input of the request: the text alone, or { content: [text?, image_url] } with the picture as a data URI. */
+function inputOf(text: string, image: EmbedImage | undefined): unknown {
+  if (image === undefined) return text;
+  const picture = { type: "image_url", image_url: { url: `data:${image.mediaType};base64,${image.data}` } };
+  return { content: text === "" ? [picture] : [{ type: "text", text }, picture] };
 }
 
 interface ReadBatch {

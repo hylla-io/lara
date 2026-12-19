@@ -34,11 +34,11 @@ import {
 import { layerTransform, pieceEmpty, transformCss, transformFarOff } from "./canvas-layers.ts";
 import { type CanvasColours, canvasColours, INK_CHOICES, inkChoice, inkColour, WIDTH_CHOICES, widthChoice } from "./canvas-look.ts";
 import { canvasIcon, type IconName } from "./canvas-icons.ts";
-import { type Box, type CardAsk, cardWidth, fitScale, NEAR_GAP, nearBox, overlaps, placeCards, wantedBox } from "./card-layout.ts";
+import { type Box, type CardAsk, cardWidth, dotBox, fitScale, NARROW, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, wantedBox } from "./card-layout.ts";
 import { Measures } from "./canvas-measures.ts";
 import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
-  bytesToBase64, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, KIND_NAMES, leanWords, makePortal, moreHint, parseAt, parsePendingPortal, parseShowModes,
+  bytesToBase64, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, KIND_NAMES, leanPieces, leanReason, leanWords, makePortal, portalWords as portalWordsFor, moreHint, parseAt, parsePendingPortal, parseShowModes,
   PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, type ReaderSaid, regionName, resultPlace, afterDot, dotOpens, outlineLook, sectionOf, SHOW_KEY, showChoices, showName, type ShowMode,
   stateChanges, stateWords, stillConverting, strokesInShape, portalEndAt,
 } from "./canvas-regions.ts";
@@ -948,10 +948,18 @@ function renderOverlay(): void {
   redraw();
 }
 
+/** The names of this notebook's pages, as the pages row last read them, so a portal names the page it goes to. */
+const pageTitles = new Map<string, string>();
+
 function portalWords(p: Portal): string {
-  const target = p.to.page === page && p.to.region ? regions.get(p.to.region) : undefined;
-  const where = p.to.page !== page ? "page " + p.to.page : target ? nameOf(target) : "another place";
-  return "Portal" + (p.label ? " " + p.label : "") + " to " + where + (p.by === "agent" ? ", made by the agent" : "");
+  return portalWordsFor(p, {
+    here: page,
+    regionName: (id) => {
+      const r = regions.get(id);
+      return r ? nameOf(r) : undefined;
+    },
+    pageName: (id) => pageTitles.get(id),
+  });
 }
 
 const clampN = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
@@ -965,7 +973,7 @@ function placeOverlay(): void {
     const at = toScreen(view, { x: r.rect.x + r.rect.w, y: r.rect.y });
     h.style.transform = "translate(" + (at.x - 22).toFixed(1) + "px," + (at.y - 22).toFixed(1) + "px)";
   }
-  placeCardsOnScreen(width, s);
+  placeCardsOnScreen(width, height, s);
   for (const p of portals.values()) {
     const c = chips.get(p.id);
     if (!c) continue;
@@ -1013,9 +1021,11 @@ const boxOf = (s: Stroke): Rect => {
  * under its section, moved down past any ink or section it would cover; the open card sits beside
  * its section (under it on a phone) and moves down past any ink, section or result (card-layout.ts).
  */
-function placeCardsOnScreen(width: number, s: number): void {
+function placeCardsOnScreen(width: number, height: number, s: number): void {
   const hidden = hiddenInk();
   const sections = [...regions.values()].map(screenBox);
+  // Every section's dot stays clear of the open card, so it can always be pressed.
+  const dots = sections.map(dotBox);
   const blocked = (b: Box): Box[] => {
     const a = toCanvas(view, { x: b.x, y: b.y });
     const z = toCanvas(view, { x: b.x + b.w, y: b.y + b.h });
@@ -1051,8 +1061,25 @@ function placeCardsOnScreen(width: number, s: number): void {
   const sec = screenBox(r);
   card.style.width = cardWidth(sec, width) + "px";
   card.style.fontSize = clampN(16 * s, 12, 22).toFixed(1) + "px";
-  const want = wantedBox(sec, { w: card.offsetWidth, h: card.offsetHeight }, width);
-  const at = placeCards({ cards: [{ id: r.id, want }], blocked: (b) => [...blocked(b), ...results.filter((x) => overlaps(b, x))] }).get(r.id);
+  // Portal chips too, where there is room; a card docked over one is drawn above it (canvas.css).
+  const chipBoxes = [...portals.values()].filter((p) => p.page === page).map((p): Box => {
+    const at = toScreen(view, p.from);
+    return { x: at.x - 22, y: at.y - 22, w: 44, h: 44 };
+  });
+  const cardBlocked = (b: Box): Box[] => [...blocked(b), ...results.filter((x) => overlaps(b, x)), ...dots.filter((x) => overlaps(b, x)), ...chipBoxes.filter((x) => overlaps(b, x))];
+  card.style.maxHeight = "";
+  let at: Box | undefined;
+  if (width < NARROW) {
+    // On a phone: under its section, else above it, else docked at the foot; never beside another section.
+    const spot = phoneCardSpot({ section: sec, size: { w: card.offsetWidth, h: card.offsetHeight }, screen: { w: width, h: height }, blocked: cardBlocked });
+    card.classList.toggle("docked", spot.docked);
+    if (spot.docked) card.style.maxHeight = spot.box.h.toFixed(0) + "px";
+    at = spot.box;
+  } else {
+    card.classList.remove("docked");
+    const want = wantedBox(sec, { w: card.offsetWidth, h: card.offsetHeight }, width);
+    at = placeCards({ cards: [{ id: r.id, want }], blocked: cardBlocked }).get(r.id);
+  }
   if (at) card.style.transform = "translate(" + at.x.toFixed(1) + "px," + at.y.toFixed(1) + "px)";
 }
 
@@ -1144,7 +1171,8 @@ function openCard(id: string): void {
   cardFor = id;
   renderOverlay();
   const card = cards.get(id)?.el;
-  (card?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? card?.querySelector<HTMLElement>("button, summary"))?.focus();
+  // The card is placed on the screen already; focusing it must not scroll the paper away from the dots.
+  (card?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? card?.querySelector<HTMLElement>("button, summary"))?.focus({ preventScroll: true });
 }
 
 /** Closes the open card: by Escape or its dot again (the focus goes back to the dot), a tap on the paper, or the pen. */
@@ -1349,7 +1377,7 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
         break;
       }
       case "lean":
-        body.append(res.lean ? el("pre", { text: res.lean.statement }) : el("pre", { text: res.latex ?? "" }));
+        body.append(res.lean ? leanStatement(res.lean.statement) : el("pre", { text: res.latex ?? "" }));
         break;
       case "graph":
         body.append(res.graph ? graphSvg(res.graph) : el("p", { class: "meta", text: "The graph came back empty." }));
@@ -1392,12 +1420,13 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
     primary = edit();
     primary.classList.add("primary");
   }
-  const sum = steps ? stepsSummary(steps.check) : res.kind === "lean" && res.lean ? leanWords(res.lean) : "";
+  const sum = steps ? stepsSummary(steps.check) : res.kind === "lean" && res.lean ? leanWords(res.lean, res.note) : "";
   if (primary || sum) card.append(el("div", { class: "result-foot" }, [el("span", { class: "k", text: sum }), ...(primary ? [primary] : [])]));
 
   // More, closed: the source, a second action, and who checked.
   const extra: HTMLElement[] = [];
-  const source = res.kind === "latex" ? res.latex : res.kind === "lean" ? res.lean?.statement : undefined;
+  // A Lean statement is on the paper as it is, so it is not shown again as source.
+  const source = res.kind === "latex" ? res.latex : res.kind === "lean" && !res.lean ? res.latex : undefined;
   if (source !== undefined && !(res.kind === "latex" && !steps && mathSvg({ latex: source, em: 18 }) === null)) extra.push(el("pre", { class: "source", text: source, attrs: { "aria-label": res.kind === "lean" ? "Lean source" : "LaTeX source" } }));
   if (res.kind === "lean" && res.lean?.errors && res.lean.errors.length > 0) extra.push(el("ul", { class: "small errors" }, res.lean.errors.slice(0, 20).map((e) => el("li", { text: e }))));
   if (checks && canEdit) extra.push(el("div", { class: "btns" }, [edit()]));
@@ -1406,7 +1435,8 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
   if (steps) who.push("Steps checked by the math service on your Mac. It says only whether each line follows.");
   if (res.kind === "image") who.push("Kept on your Mac as a picture; no model read it.");
   if (who.length > 0) extra.push(el("p", { class: "small muted", text: who.join(" ") }));
-  if (res.note) extra.push(el("p", { class: "small muted", text: res.note }));
+  // A Lean note that the summary already says is not said again.
+  if (res.note && !(res.kind === "lean" && res.lean && leanReason(res.note) !== null)) extra.push(el("p", { class: "small muted", text: res.note }));
   extra.push(sectionActions(r));
   card.append(moreRow(r, extra, [moreHint({ source: source !== undefined, edit: checks && canEdit, convertAgain: r.strokeIds.length > 0 })]));
   return { card, plate };
@@ -1650,6 +1680,16 @@ function openTextAt(at: { x: number; y: number }): void {
   input.focus();
 }
 
+/** A Lean statement that breaks only between its pieces (name, binders, claim), never inside one. */
+function leanStatement(statement: string): HTMLElement {
+  const p = el("p", { class: "lean-statement" });
+  leanPieces(statement).forEach((piece, i) => {
+    if (i > 0) p.append(" ");
+    p.append(el("span", { text: piece }));
+  });
+  return p;
+}
+
 /** A graph result as nodes and edges, laid out in layers; labels go in as text only. */
 function graphSvg(g: NonNullable<RegionResult["graph"]>): SVGSVGElement {
   const NS = "http://www.w3.org/2000/svg";
@@ -1664,7 +1704,11 @@ function graphSvg(g: NonNullable<RegionResult["graph"]>): SVGSVGElement {
   for (const e of layout.edges) {
     const path = document.createElementNS(NS, "path");
     path.setAttribute("d", e.d);
-    svg.append(path);
+    // The arrowhead shows which way the edge goes.
+    const head = document.createElementNS(NS, "path");
+    head.setAttribute("d", e.head);
+    head.setAttribute("class", "head");
+    svg.append(path, head);
   }
   for (const n of layout.nodes) {
     const rect = document.createElementNS(NS, "rect");
@@ -3093,6 +3137,14 @@ function paintPages(): void {
   );
   pagesNote.textContent = pageLabel(current()) + " · " + pages.length + (pages.length === 1 ? " page" : " pages");
   document.title = "Lära: " + pageLabel(current());
+  // A portal to another page is named by that page's name, once the names are known.
+  pageTitles.clear();
+  for (const p of pages) if (p.title.trim() !== "") pageTitles.set(p.id, p.title.trim());
+  for (const [id, c] of chips) {
+    const p = portals.get(id);
+    if (p) c.setAttribute("aria-label", portalWords(p));
+  }
+  renderPortalList();
 }
 
 async function loadPages(): Promise<void> {

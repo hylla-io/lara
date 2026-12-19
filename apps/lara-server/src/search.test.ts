@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { blocksText, foldWord, pageDocs, queryWords, type SearchDoc, textSearch } from "./search.ts";
+import type { Region } from "./canvas.ts";
+import { blocksText, foldWord, pageDocs, queryWords, regionDocs, type SearchDoc, searchContent, textSearch } from "./search.ts";
 import type { Section } from "./sections.ts";
 
 const doc = (page: string, section: string | null, text: string, reading?: string): SearchDoc => ({ page, section, text, ...(reading ? { reading } : {}) });
@@ -65,4 +66,44 @@ test("a page's documents: text and explainer sections, and readings put in the i
   const implicit: Section[] = [{ ...base, id: "all-ink", kind: "ink", ink: { strokeIds: ["s"] }, implicit: true }];
   expect(pageDocs("p1", implicit, [reading("r2", "loose")])).toEqual([{ page: "p1", section: "all-ink", reading: "r2", text: "loose" }]);
   expect(blocksText([])).toBe("");
+});
+
+
+// The indexing rule, case by case: handwriting is searched by its converted text only; a picture
+// goes to search only for a region kept as a picture; unconverted ink gives nothing.
+const INK = { blob: "ink-png", width: 120, height: 90 };
+const region = (id: string, more: Partial<Region>): Region => ({ id, page: "p1", rect: { x: 0, y: 0, w: 10, h: 10 }, state: "converted", strokeIds: ["s1"], created: 0, changed: 0, ...more });
+
+test("searchContent: typed text, converted handwriting by its text alone, a graph by its labels, a kept picture with its caption, unconverted ink nothing", () => {
+  const cases: Array<[string, Parameters<typeof searchContent>[0], ReturnType<typeof searchContent>]> = [
+    ["typed text block", { kind: "typed", blocks: [{ kind: "text", text: "hello" }] }, { text: "hello" }],
+    ["empty typed section", { kind: "typed", blocks: [] }, null],
+    ["ink section's reading", { kind: "reading", blocks: [{ kind: "math", latex: "E = mc^2", text: "energy" }] }, { text: "energy\nE = mc^2" }],
+    ["ink section not read yet", { kind: "ink" }, null],
+    ["region converted to text", { kind: "region", region: region("t", { image: INK, result: { kind: "text", text: "Momentum is conserved" } }) }, { text: "Momentum is conserved" }],
+    ["region converted to LaTeX", { kind: "region", region: region("l", { image: INK, result: { kind: "latex", latex: "\\int_0^1 x\\,dx" } }) }, { text: "\\int_0^1 x\\,dx" }],
+    ["region converted to Lean", { kind: "region", region: region("n", { image: INK, result: { kind: "lean", latex: "a+b=b+a", lean: { statement: "theorem t (a b : Nat) : a + b = b + a", checked: "not-run" } } }) }, { text: "a+b=b+a\ntheorem t (a b : Nat) : a + b = b + a" }],
+    ["region converted to a graph", { kind: "region", region: region("g", { image: INK, result: { kind: "graph", graph: { nodes: [{ id: "a", label: "force" }, { id: "b", label: "mass" }], edges: [{ from: "a", to: "b", label: "depends on" }] } } }) }, { text: "force\nmass\ndepends on" }],
+    ["region kept as a picture, with caption", { kind: "region", region: region("p", { title: "Free-body diagram", image: { blob: "photo", width: 8, height: 8 }, result: { kind: "image", note: "block on a slope" } }) }, { text: "Free-body diagram\nblock on a slope", image: "photo" }],
+    ["region kept as a picture, no caption", { kind: "region", region: region("q", { image: { blob: "photo", width: 8, height: 8 }, result: { kind: "image" } }) }, { text: "", image: "photo" }],
+    ["region not converted, picture stored", { kind: "region", region: region("u", { state: "failed", image: INK, error: "no" }) }, null],
+    ["region not converted", { kind: "region", region: region("v", { state: "ink" }) }, null],
+    ["region converted to empty text", { kind: "region", region: region("e", { image: INK, result: { kind: "text", text: "" } }) }, null],
+  ];
+  for (const [name, piece, want] of cases) expect([name, searchContent(piece)]).toEqual([name, want]);
+});
+
+test("regionDocs: no ink picture rides on any converted region; only a kept picture carries its key", () => {
+  const docs = regionDocs("p1", [
+    region("latex", { image: INK, result: { kind: "latex", latex: "x^2" } }),
+    region("converting", { state: "converting", image: { blob: "new-ink", width: 1, height: 1 }, result: { kind: "text", text: "kept while converting" } }),
+    region("photo", { image: { blob: "photo", width: 8, height: 8 }, result: { kind: "image" } }),
+    region("raw", { state: "ink" }),
+  ]);
+  expect(docs).toEqual([
+    { page: "p1", section: null, region: "latex", text: "x^2" },
+    { page: "p1", section: null, region: "converting", text: "kept while converting" },
+    { page: "p1", section: null, region: "photo", image: "photo", text: "" },
+  ]);
+  expect(docs.filter((d) => d.image !== undefined).map((d) => d.region)).toEqual(["photo"]);
 });

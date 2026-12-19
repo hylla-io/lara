@@ -1,29 +1,28 @@
 /**
  * Rule 4: one content, many views. Each level of the course (today, a track, a concept) is read
- * once as compact JSON; a view is a function that draws that same data. "Read" is the reading
- * column (explainer option 1): the gist first, then a summary on request, then the deep parts.
- * "Map" is the graph you move through (explainer options 2 and 3), started high: the course as
- * its tracks or units, a track as its units, a unit as its ideas, a concept with its neighbours.
- * A gist card shows the chosen node first; "More" goes in. The map always fits its width.
- * A further template is one more entry in CONTENT_VIEWS over the same Screen.
+ * once as compact JSON; a view is a function that draws that same data, and viewsFor (course-data)
+ * says which views a level offers. They follow the explainer pages (.hylla/explain/site):
+ * - Learn (option 1, the clear path): the gist first, one primary action, the rest opened on request.
+ * - Map (option 2, the atlas): where this sits, started high: the course as its tracks, a track as
+ *   its units, a unit as its ideas, a concept between what it needs and what it opens, and every
+ *   book it is in. A gist card shows the chosen node first; "More" goes in. It always fits its width.
+ * - Walk (option 3, the walk): one stop at a time along the track's path, with Back and Next.
+ * - Surprise (option 5, the index card): one idea in the hand, a few ways out (another, a related
+ *   one, a problem), and the whole track as a shelf to slide along.
+ * Option 4, the machine, plays a run through stores and readers; a course has no run, so it is left out.
  * Course text is model output: it goes in as text, never as HTML; LaTeX in it is drawn by kvot.
  */
 import type { ConceptBody, CourseBlock, CourseView, GameForm, MasteryView, TrackView } from "lara-delat";
 import {
-  API_COURSE_ANSWER, asAnswer, bookPlace, courseHref, DEPTHS, type Depth, fitMap, GAME_WORDS, knowWords, linePath, type MapModel, type MapNode, mapOfConcept, mapOfCourse,
-  mapOfUnit, mapOfUnits, masteryWords, nextAction, nextRoute, percent, practiseTarget, recallNumbers, type Route, routeHash, sendFailure, sentence, splitMath, stateClass,
-  summaryAfterGist, todayLede, trackWords, tutorHref, type ViewId, waitingWords,
+  API_COURSE_ANSWER, asAnswer, bookPlace, courseHref, DEPTHS, type Depth, fitMap, GAME_WORDS, knowWords, linePath, type MapNode, modelOf, masteryWords, nextAction, nextRoute,
+  otherStop, percent, practiseTarget, recallNumbers, relatedOf, type Route, routeHash, type Screen, sendFailure, sentence, splitMath, stateClass, type Stop, stopsOf,
+  summaryAfterGist, todayLede, trackWords, tutorHref, VIEW_LABELS, type ViewId, waitingWords, walkStart,
 } from "./course-data.ts";
 import { el, postJson, reducedMotion } from "./dom.ts";
 import { mathSvg } from "./math-view.ts";
 
 type TrackBody = NonNullable<TrackView["track"]>;
-
-/** One level of the course, as the server sent it. */
-export type Screen =
-  | { readonly kind: "today"; readonly course: CourseView; readonly only: TrackBody | null }
-  | { readonly kind: "track"; readonly track: TrackBody; readonly unit: number | null }
-  | { readonly kind: "concept"; readonly concept: ConceptBody; readonly trackName: string | null };
+export type { Screen };
 
 export interface ViewContext {
   readonly now: number;
@@ -35,6 +34,8 @@ export interface ViewContext {
   readonly tutorOn: boolean;
   /** Draws the same level in another view: a node's own "More" opens it to read. */
   readonly useView: (id: ViewId) => void;
+  /** 0 to 1, for Surprise's picks; a test passes its own. */
+  readonly random: () => number;
 }
 
 export interface ContentView {
@@ -171,7 +172,8 @@ function readToday(course: CourseView, ctx: ViewContext): Node[] {
       section("Your tracks", [
         el("ul", { class: "rows" }, course.tracks.map((t) => {
           const li = rowLink(link({ kind: "track", id: t.id }), t.name, "");
-          li.querySelector(".t")!.append(meter(t.progress, trackWords(t)));
+          // Progress only once there is some: "0 of 12 learned" on every row would say nothing.
+          if (t.progress > 0) li.querySelector(".t")!.append(meter(t.progress, trackWords(t)));
           return li;
         })),
       ]),
@@ -207,7 +209,8 @@ function readTrack(t: TrackBody, chosen: number | null, ctx: ViewContext): Node[
   const problems = t.units.flatMap((u) => u.problems);
   const out: Node[] = [];
   const head = headOf((GROUP_WORDS[t.group] ?? t.group) + " · " + (t.units.length === 1 ? "1 unit" : t.units.length + " units"), t.name, null);
-  head.append(meter(t.progress, concepts.length > 0 ? learned + " of " + concepts.length + " learned" : problems.filter((p) => p.done).length + " of " + problems.length + " done"));
+  const doneWords = concepts.length > 0 ? learned + " of " + concepts.length + " learned" : problems.filter((p) => p.done).length + " of " + problems.length + " done";
+  head.append(t.progress > 0 || learned > 0 ? meter(t.progress, doneWords) : el("p", { class: "small muted", text: concepts.length > 0 ? (concepts.length === 1 ? "1 idea" : concepts.length + " ideas") : doneWords }));
   out.push(head);
   const nextConcept = concepts.find((c) => c.mastery.state !== "mastered");
   const nextProblem = problems.find((p) => !p.done);
@@ -239,8 +242,10 @@ function readTrack(t: TrackBody, chosen: number | null, ctx: ViewContext): Node[
     return body;
   };
   t.units.forEach((u, i) => {
-    const known = u.concepts.filter((c) => c.mastery.state === "mastered").length;
-    const note = u.concepts.length > 0 ? known + " of " + u.concepts.length + " learned" : u.problems.filter((p) => p.done).length + " of " + u.problems.length + " done";
+    // The track's progress is said once, at the top; a unit says only that it is done or begun.
+    const known = u.concepts.length > 0 ? u.concepts.filter((c) => c.mastery.state === "mastered").length : u.problems.filter((p) => p.done).length;
+    const size = u.concepts.length > 0 ? u.concepts.length : u.problems.length;
+    const note = known === 0 ? "" : known === size ? "done" : known + " of " + size;
     const d = more((i + 1) + ". " + u.title, note, []);
     d.dataset.unit = String(i);
     let drawn = false;
@@ -326,6 +331,7 @@ function readConcept(c: ConceptBody, trackName: string | null, ctx: ViewContext)
       }
       ctx.changed();
       know.replaceWith(meterInto(know, m));
+      recall.querySelector("summary .muted")!.textContent = recallNote(m);
       numbers.textContent = recallNumbers(m);
       status.textContent = "Saved. " + knowWords(m, ctx.now) + ".";
       ctx.say(status.textContent);
@@ -337,7 +343,10 @@ function readConcept(c: ConceptBody, trackName: string | null, ctx: ViewContext)
     old.replaceChildren(...fresh.childNodes);
     return old;
   };
-  out.push(section("How well you know it", [know, more("Grade your recall", "after you have worked with it", [el("div", { class: "btns", attrs: { role: "group", "aria-label": "How well did you recall it" } }, gradeButtons), status, numbers])]));
+  // Spaced repetition is for after the work: one closed row, its state in words on the row.
+  const recallNote = (m: MasteryView): string => masteryWords(m, ctx.now) || "not reviewed yet";
+  const recall = more("Your recall", recallNote(c.mastery), [know, el("p", { class: "small muted more-h", text: "After you have worked with it, how well did you recall it?" }), el("div", { class: "btns", attrs: { role: "group", "aria-label": "How well did you recall it" } }, gradeButtons), status, numbers]);
+  out.push(recall);
 
   if (c.needs.length + c.opens.length > 0) {
     const chips = (list: readonly { id: string; title: string }[]): HTMLElement =>
@@ -357,8 +366,8 @@ function readConcept(c: ConceptBody, trackName: string | null, ctx: ViewContext)
 }
 
 const readView: ContentView = {
-  id: "read",
-  label: "Read",
+  id: "learn",
+  label: VIEW_LABELS.learn,
   draw(s, ctx) {
     if (s.kind === "today") return readToday(s.course, ctx);
     if (s.kind === "track") return readTrack(s.track, s.unit, ctx);
@@ -370,12 +379,7 @@ const readView: ContentView = {
 
 const STATE_WORDS: Readonly<Record<MapNode["state"], string>> = { learned: "Learned", due: "Due for review", now: "Next", "": "" };
 
-/** The map model of a screen: what the Map view draws. Always a few nodes: never every concept at once. */
-export function modelOf(s: Screen, now: number): MapModel {
-  if (s.kind === "today") return mapOfCourse(s.course, s.only, now);
-  if (s.kind === "track") return s.unit === null ? mapOfUnits(s.track, now) : mapOfUnit(s.track, s.unit, now);
-  return mapOfConcept(s.concept, now);
-}
+export { modelOf };
 
 function mapHead(s: Screen): HTMLElement {
   if (s.kind === "today") {
@@ -425,7 +429,7 @@ function drawMap(s: Screen, ctx: ViewContext): Node[] {
     cardGist.replaceChildren(...textNodes(n.gist));
     if (n.route === null) {
       const more = el("button", { class: "btn primary", text: "More", attrs: { type: "button", "aria-label": "Read more about " + n.title } });
-      more.addEventListener("click", () => ctx.useView("read"));
+      more.addEventListener("click", () => ctx.useView("learn"));
       cardActs.replaceChildren(more);
     } else {
       cardActs.replaceChildren(el("a", { class: "btn primary", text: n.route.kind === "track" ? "Go in" : "More", attrs: { href: link(n.route), "aria-label": "Open " + n.title } }));
@@ -498,15 +502,166 @@ function drawMap(s: Screen, ctx: ViewContext): Node[] {
 
   const first = model.nodes.find((n) => n.id === model.focus) ?? model.nodes[0]!;
   show(first, buttons[model.nodes.indexOf(first)]!, false);
-  return [head, el("div", { class: "cmap-wrap" }, [card, region])];
+  // Where a concept sits across books: every book it is in, said once under the map.
+  const books = s.kind === "concept" ? s.concept.books : [];
+  const where = books.length === 0 ? [] : [el("section", { class: "cmap-books", attrs: { "aria-label": "In your books" } }, [
+    el("p", { class: "small muted more-h", text: books.length === 1 ? "In one of your books" : "In " + books.length + " of your books" }),
+    el("ul", { class: "rows" }, books.map((b) => el("li", { class: "row" }, [el("span", { class: "t" }, [el("b", { text: b.title }), ...(bookPlace(b.section) !== "" ? [el("span", { text: bookPlace(b.section) })] : [])])]))),
+  ])];
+  return [head, el("div", { class: "cmap-wrap" }, [card, region]), ...where];
 }
 
-const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+const mapView: ContentView = { id: "atlas", label: VIEW_LABELS.atlas, draw: drawMap };
 
-const mapView: ContentView = { id: "map", label: "Map", draw: drawMap };
+// ---- Walk ----------------------------------------------------------------------------------------
 
-/** The views every level of the course offers, in the order the menu lists them. */
-export const CONTENT_VIEWS: readonly ContentView[] = [readView, mapView];
+/** "Unit 2 of 40 · Limits" and "Idea 3 of 10": where a stop stands, said once. */
+function stopPlace(t: TrackBody, st: Stop): { unit: string; idea: string } {
+  return { unit: "Unit " + (st.unit + 1) + " of " + t.units.length + " · " + t.units[st.unit]!.title, idea: "Idea " + (st.inUnit + 1) + " of " + st.unitSize };
+}
+
+const STOP_WORDS: Readonly<Record<Stop["state"], string>> = { learned: "learned", due: "due for review", "": "" };
+
+/**
+ * One stop at a time. On a track the walk starts at the first idea not yet known (or the unit in
+ * the address) and Back and Next move along the page; on a concept the walk stands on it, and Back
+ * and Next are the ideas before and after it, so a link holds the place.
+ */
+function drawWalk(s: Screen, ctx: ViewContext): Node[] {
+  const t = s.kind === "track" ? s.track : s.kind === "concept" ? s.track : null;
+  if (t === null) return [];
+  const stops = stopsOf(t, ctx.now);
+  const isConcept = s.kind === "concept";
+  let at = s.kind === "concept" ? stops.findIndex((x) => x.id === s.concept.id) : walkStart(stops, t, s.kind === "track" ? s.unit : null);
+  const head = isConcept ? headOf("Walk · " + t.name, s.concept.title, null) : headOf("Walk", t.name, null);
+
+  const eyebrow = el("p", { class: "eyebrow" });
+  const title = el("h2", { attrs: { tabindex: "-1", id: uid("stop") } });
+  const gist = el("p", { class: "walk-gist" });
+  const extra = el("div", {});
+  const count = el("p", { class: "small muted walk-count" });
+  const nav = el("div", { class: "btns walk-nav" });
+  const card = el("section", { class: "index walk-card", attrs: { "aria-labelledby": title.id, "aria-live": "polite" } }, [eyebrow, title, gist, extra, count, nav]);
+
+  const go = (label: string, i: number, primary: boolean): HTMLElement => {
+    const st = stops[i]!;
+    const cls = "btn lg" + (primary ? " primary" : "");
+    const name = label + ": " + st.title;
+    if (isConcept) return el("a", { class: cls, text: label, attrs: { href: link({ kind: "concept", id: st.id }), "aria-label": name, rel: label === "Next" ? "next" : "prev" } });
+    const b = el("button", { class: cls, text: label, attrs: { type: "button", "aria-label": name } });
+    b.addEventListener("click", () => {
+      at = i;
+      draw();
+      title.focus({ preventScroll: true });
+    });
+    return b;
+  };
+
+  const draw = (): void => {
+    const st = stops[at]!;
+    const place = stopPlace(t, st);
+    eyebrow.textContent = place.unit + (STOP_WORDS[st.state] ? " · " + STOP_WORDS[st.state] : "");
+    // On a concept the page's heading names the stop; the card holds what to read there.
+    title.replaceChildren(...textNodes(st.title));
+    title.hidden = isConcept;
+    if (isConcept) {
+      const c = s.concept;
+      gist.replaceChildren(...textNodes(c.gist));
+      const rest = summaryAfterGist(c.gist, c.summary);
+      extra.replaceChildren(...(rest !== "" ? [more("Short", "", [el("p", {}, textNodes(rest))])] : []));
+    } else {
+      gist.replaceChildren(...textNodes(st.gist));
+      extra.replaceChildren();
+    }
+    count.textContent = place.idea;
+    const acts: Node[] = [];
+    if (at > 0) acts.push(go("Back", at - 1, false));
+    if (!isConcept) acts.push(el("a", { class: "btn lg", text: "Open", attrs: { href: link({ kind: "concept", id: st.id }), "aria-label": "Open " + st.title } }));
+    if (at < stops.length - 1) acts.push(go("Next", at + 1, true));
+    nav.replaceChildren(...acts);
+  };
+  draw();
+  return [head, card];
+}
+
+const walkView: ContentView = { id: "walk", label: VIEW_LABELS.walk, draw: drawWalk };
+
+// ---- Surprise ------------------------------------------------------------------------------------
+
+/**
+ * One idea in the hand, a few ways out, and the whole track below as a shelf to slide along
+ * (one control, however many ideas). On a concept the hand holds it; on a track, the next idea.
+ */
+function drawWild(s: Screen, ctx: ViewContext): Node[] {
+  const t = s.kind === "track" ? s.track : s.kind === "concept" ? s.track : null;
+  if (t === null) return [];
+  const stops = stopsOf(t, ctx.now);
+  const home = s.kind === "concept" ? stops.findIndex((x) => x.id === s.concept.id) : walkStart(stops, t, null);
+  let at = home;
+  const head = s.kind === "concept" ? headOf("Surprise · " + t.name, s.concept.title, null) : headOf("Surprise", t.name, null);
+
+  const eyebrow = el("p", { class: "eyebrow" });
+  const title = el("h2", { attrs: { tabindex: "-1", id: uid("hand") } });
+  const gist = el("p", { class: "index-gist" });
+  const open = el("div", { class: "btns" });
+  const card = el("section", { class: "index wild-card", attrs: { "aria-labelledby": title.id, "aria-live": "polite" } }, [eyebrow, title, gist, open]);
+
+  const goTo = (r: Route): void => {
+    location.hash = routeHash(r);
+  };
+  const way = (label: string, pick: () => Route | null): HTMLButtonElement => {
+    const b = el("button", { class: "btn", text: label, attrs: { type: "button" } });
+    b.addEventListener("click", () => {
+      const r = pick();
+      if (r) goTo(r);
+    });
+    return b;
+  };
+  const ways: Node[] = [way("Another idea", () => {
+    const i = otherStop(stops.length, at, ctx.random());
+    return i < 0 ? null : { kind: "concept", id: stops[i]!.id };
+  })];
+  if (s.kind === "concept") {
+    const related = relatedOf(s.concept);
+    if (related.length > 0) ways.push(way("A related idea", () => ({ kind: "concept", id: related[Math.min(related.length - 1, Math.floor(ctx.random() * related.length))]!.id })));
+    const todo = s.concept.problems.filter((p) => !p.done);
+    const pool = todo.length > 0 ? todo : s.concept.problems;
+    if (pool.length > 0) ways.push(way("A problem", () => ({ kind: "problem", id: pool[Math.min(pool.length - 1, Math.floor(ctx.random() * pool.length))]!.id })));
+  }
+  const waysBox = el("div", { class: "btns wild-ways", attrs: { role: "group", "aria-label": "Ways out" } }, ways);
+
+  const shelfId = uid("shelf");
+  const shelf = el("input", { class: "shelf", attrs: { type: "range", id: shelfId, min: "0", max: String(stops.length - 1), step: "1", value: String(at) } });
+  const shelfWords = el("span", { class: "small muted" });
+  const shelfBox = el("div", { class: "shelf-box" }, [
+    el("label", { class: "small muted shelf-label", attrs: { for: shelfId } }, ["Every idea of the track, in order ", shelfWords]),
+    shelf,
+  ]);
+
+  const draw = (): void => {
+    const st = stops[at]!;
+    const place = stopPlace(t, st);
+    eyebrow.textContent = place.unit + (STOP_WORDS[st.state] ? " · " + STOP_WORDS[st.state] : "");
+    const isHere = s.kind === "concept" && at === home;
+    title.replaceChildren(...textNodes(st.title));
+    title.hidden = isHere;
+    gist.replaceChildren(...textNodes(isHere ? s.concept.gist : st.gist));
+    open.replaceChildren(...(isHere ? [] : [el("a", { class: "btn primary", text: "Open", attrs: { href: link({ kind: "concept", id: st.id }), "aria-label": "Open " + st.title } })]));
+    shelfWords.textContent = "(" + (at + 1) + " of " + stops.length + ")";
+    shelf.setAttribute("aria-valuetext", st.title + ", " + (at + 1) + " of " + stops.length);
+  };
+  shelf.addEventListener("input", () => {
+    at = Number(shelf.value);
+    draw();
+  });
+  draw();
+  return [head, card, waysBox, shelfBox];
+}
+
+const wildView: ContentView = { id: "wild", label: VIEW_LABELS.wild, draw: drawWild };
+
+/** Every view, in the order the menu lists them; viewsFor says which a level offers. */
+export const CONTENT_VIEWS: readonly ContentView[] = [readView, mapView, walkView, wildView];
 
 export const viewById = (id: ViewId): ContentView => CONTENT_VIEWS.find((v) => v.id === id) ?? readView;
 

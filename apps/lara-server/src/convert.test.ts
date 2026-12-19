@@ -3,7 +3,7 @@ import type { Model as BlickaModel } from "blicka";
 import { fakeModel, type FakeStep, ModelError } from "uttag";
 import { createCanvasStore } from "./canvas.ts";
 import { openChangeLog } from "./changelog.ts";
-import { checkReply, convertPicture, convertSchema, createConverter, LEAN_BY, leanStep, RESTART_MESSAGE, type Timers, timeoutMessage } from "./convert.ts";
+import { checkReply, convertPicture, convertSchema, convertTask, createConverter, LEAN_BY, LEAN_NO_VERDICT_NOTE, LEAN_TIMED_OUT_NOTE, leanStep, LINES_FORM, RESTART_MESSAGE, type Timers, timeoutMessage } from "./convert.ts";
 import type { LeanRoute, MathAnswer, MathDoor } from "./math.ts";
 import { counterIds, memoryLogFiles } from "./test-fakes.ts";
 
@@ -83,6 +83,21 @@ test("lean: a statement that elaborates is checked yes; one that does not is no,
   expect(yes.sent).toEqual([{ route: "check-statement", body: { lean: "theorem sq (x : ℝ) : x ^ 2 ≥ 0" } }]);
   const no = fakeMath({ answers: { "check-statement": { kind: "passed", status: 200, body: JSON.stringify({ elaborates: false, errors: [{ line: 1, column: 4, message: "unknown identifier 'foo'" }, 7] }) } } });
   expect(await leanStep(no.door, "theorem t : foo", "")).toEqual({ lean: { statement: "theorem t : foo", checked: "no", by: LEAN_BY, errors: ["line 1: unknown identifier 'foo'"] } });
+});
+
+test("lean: a check that ran past Lean's time limit, or gave no verdict and no error, is not checked, and says why", async () => {
+  const slow = fakeMath({ answers: { "check-statement": { kind: "passed", status: 200, body: JSON.stringify({ elaborates: false, errors: [], timed_out: true }) } } });
+  const late = await leanStep(slow.door, "theorem two_plus_two : 2 + 2 = 4", "2+2=4");
+  expect(late.lean).toEqual({ statement: "theorem two_plus_two : 2 + 2 = 4", checked: "not-run" });
+  expect(late.note).toBe(LEAN_TIMED_OUT_NOTE);
+  const mute = fakeMath({ answers: { "check-statement": { kind: "passed", status: 200, body: JSON.stringify({ elaborates: false, errors: [], timed_out: false }) } } });
+  const none = await leanStep(mute.door, "theorem two_plus_two : 2 + 2 = 4", "2+2=4");
+  expect(none.lean).toEqual({ statement: "theorem two_plus_two : 2 + 2 = 4", checked: "not-run" });
+  expect(none.note).toBe(LEAN_NO_VERDICT_NOTE);
+});
+
+test("the reader is told the one form of several written lines: one line of LaTeX each, a newline between", () => {
+  for (const want of ["latex", "lean", "auto"] as const) expect({ want, says: convertTask(want).includes(LINES_FORM) }).toEqual({ want, says: true });
 });
 
 test("lean: with no statement, one is built from the LaTeX by rule first", async () => {

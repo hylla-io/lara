@@ -1,31 +1,42 @@
 /**
  * Search by meaning: karta's vector index over the notebook's search documents (sections,
- * readings and converted canvas regions), joined with the word search by karta's docSearch.
+ * readings and converted canvas regions; a region kept as a picture with its picture) and the
+ * course's concepts, joined with the word search by reciprocal rank fusion (karta's hybridRank).
+ * What each note gives is search.ts's searchContent: handwriting goes as its converted text only,
+ * never as a picture, and handwriting not converted yet is not sent at all.
  *
- * An embedder is set up only by a flag (--embed openai:<model> or --embed openrouter:<model>);
- * its key is read from the environment at each call (uttag's fromEnv), and every call goes
- * through uttag's withEmbedLimits with its own daily cap. Without one, meaning is "off" and the
- * word search works as before. The index lives in two files under the data folder and is
- * brought up to date after the text changes: debounced on an injected clock, one update at a
- * time, never inside a request. Only new or changed texts are embedded.
+ * Two things must both hold before anything is sent: the server names an embedder (--embed,
+ * with --embed-provider, --embed-dimensions and its own daily cap), and the person switched
+ * search by meaning on in Settings (off by default; see meaningSwitch). The key is read from the
+ * environment at each call (uttag's fromEnv). Every call goes through uttag's withEmbedLimits
+ * with its own ledger and daily cap; a transient failure is tried again. The index lives under
+ * the data folder in a folder named by the model and the vector size, so another model or size
+ * starts a clean index and never mixes two spaces. It is brought up to date after the text
+ * changes: debounced on an injected clock, one update at a time, never inside a request. Only new
+ * or changed content is embedded, and a content already embedded under another id is not sent
+ * again. Without an embedder, switched off, offline or over the cap, the word search answers, and
+ * the answer says why.
  */
 import {
   decodeIndex,
   docItems,
   type DocLike,
-  docSearch,
   encodeIndex,
+  hybridRank,
   type IndexHit,
-  searchText,
+  type IndexPicture,
+  type IndexText,
   searchVectors,
-  type TextEmbedder,
   updateIndex,
   type VectorIndex,
+  wordRank,
 } from "karta";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "lara-delat";
-import { type Embedder, fromEnv, type Ledger, withEmbedLimits } from "uttag";
+import { type Embedder, type EmbedRequest, fromEnv, isModelError, type Ledger, withEmbedLimits } from "uttag";
+import type { TextFile } from "./files.ts";
+import { spent } from "./reader.ts";
 import type { EmbedSpec } from "./rules.ts";
 import { type SearchDoc, type SearchHit, textSearch } from "./search.ts";
 
@@ -35,18 +46,95 @@ export const isSearchMode = (v: string): v is SearchMode => (SEARCH_MODES as rea
 
 /** How long the text must rest before the index is updated. */
 export const INDEX_DEBOUNCE_MS = 5_000;
+/**
+ * A kept picture larger than this is not sent; its caption goes with its text instead. Only a
+ * region kept as a picture has one (search.ts, searchContent): handwriting is never sent for search.
+ */
+export const MAX_PICTURE_BYTES = 1_500_000;
+/** Said in place of a picture that is not sent, so the item still says what it is. */
+export const PICTURE_CAPTION = "(A picture kept in the notes, such as a diagram or a photo; the picture itself is not included.)";
+/** Inputs per request, and characters per request (a picture counts its base64 length). */
+export const EMBED_BATCH_ITEMS = 32;
+export const EMBED_BATCH_CHARS = 4_000_000;
+/** The waits before the second and third try of a call that failed for a passing reason. */
+export const RETRY_DELAYS_MS: readonly number[] = [1_000, 4_000];
+/** Statuses that pass: a timeout, too many requests, the provider down or overloaded. */
+const TRANSIENT_STATUS = new Set([408, 425, 429, 500, 502, 503, 504, 529]);
+/**
+ * A meaning hit is kept only when its cosine is above 0 and within this of the best hit's (of any
+ * kind), so a query does not list every concept just because the index is small. A first guess,
+ * to be checked against real vectors.
+ */
+export const MEANING_WINDOW = 0.15;
+/** Concepts listed at most: the course is a place to open, not a list to read. */
+export const MAX_CONCEPT_HITS = 5;
+/** A token bound for the cost estimate before a call: a text has no more tokens than characters, a picture at most this many. */
+export const PICTURE_TOKENS_BOUND = 1_500;
 
-/** A hit as GET /api/search answers it. */
+/** Why an answer is word hits alone, when the person asked for meaning. */
+export type Fallback = "not-ready" | "building" | "unreachable" | "spent" | "failed";
+
+/** A notebook hit as GET /api/search answers it. */
 export interface AnswerHit extends SearchHit {
+  readonly by: "words" | "meaning" | "both";
+  /** The blob key of the picture of a region kept as a picture, for a thumbnail. */
+  readonly picture?: string;
+  /** The region's picture was not sent with it: it was found by its text and caption. */
+  readonly pictureLeftOut?: true;
+}
+
+/** A concept of the course, as the index and the word search see it. */
+export interface ConceptDoc {
+  readonly id: string;
+  readonly title: string;
+  /** The one-line gist. */
+  readonly gist: string;
+  readonly aliases: readonly string[];
+}
+
+export interface ConceptHit {
+  readonly id: string;
+  readonly title: string;
+  readonly gist: string;
+  readonly score: number;
   readonly by: "words" | "meaning" | "both";
 }
 
-export interface Searcher {
+export interface SearchInput {
+  readonly docs: readonly SearchDoc[];
+  readonly concepts: readonly ConceptDoc[];
+  readonly query: string;
+  readonly mode: SearchMode;
+  readonly limit: number;
+}
+
+export interface SearchAnswer {
+  readonly hits: AnswerHit[];
+  readonly concepts: ConceptHit[];
+  /** "on" when an embedder is set up and the person switched search by meaning on. */
   readonly meaning: "on" | "off";
-  /** Best first, at most limit. Never throws for the vector half: it answers with word hits then. */
-  search(docs: readonly SearchDoc[], query: string, mode: SearchMode, limit: number): Promise<AnswerHit[]>;
+  /** Set when meaning was on and asked for, but the answer is word hits alone. */
+  readonly fallback: Fallback | null;
+}
+
+export interface IndexStatus {
+  readonly notes: number;
+  readonly concepts: number;
+  /** "left-out" once the service refused pictures: notes are then embedded by text and caption. */
+  readonly pictures: "sent" | "left-out" | "none";
+  readonly updating: boolean;
+}
+
+export interface Searcher {
+  /** "on" when an embedder is set up (the switch is apart). */
+  readonly meaning: "on" | "off";
+  /** Never throws for the vector half: it answers with word hits then, and says why. */
+  search(input: SearchInput): Promise<SearchAnswer>;
   /** The text changed: the index is updated after INDEX_DEBOUNCE_MS of quiet. Returns at once. */
   changed(): void;
+  /** The person switched meaning on (index now) or off (stop at once: nothing more is sent). */
+  switched(on: boolean): void;
+  status(): IndexStatus;
   /** Resolves when no update is waiting or running; for tests and a clean stop. */
   idle(): Promise<void>;
 }
@@ -60,55 +148,159 @@ export interface IndexFiles {
 /** A timer the searcher sets; tests pass one they fire by hand. Returns a function that cancels it. */
 export type Schedule = (run: () => void, ms: number) => () => void;
 
-/**
- * The embedder without the dimensions field: this server never asks for shorter vectors, and a
- * model without the field (text-embedding-ada-002, many OpenRouter models) refuses a request
- * that carries it, whoever added it.
- */
-export function withoutDimensions(embedder: Embedder): Embedder {
-  return {
-    ...(embedder.id !== undefined ? { id: embedder.id } : {}),
-    ...(embedder.maxRequests !== undefined ? { maxRequests: (r) => embedder.maxRequests!({ texts: r.texts, ...(r.tag !== undefined ? { tag: r.tag } : {}) }) } : {}),
-    embed: (r) => embedder.embed({ texts: r.texts, ...(r.tag !== undefined ? { tag: r.tag } : {}), ...(r.signal !== undefined ? { signal: r.signal } : {}) }),
-  };
+/** What the server was started with for search by meaning (the --embed flags). */
+export interface EmbedSettings {
+  readonly spec: EmbedSpec;
+  /** OpenRouter provider slugs, sent as provider: { only, allow_fallbacks: false }; empty means any. */
+  readonly providers: readonly string[];
+  /** Sent as the request's dimensions field; null sends none and takes the model's own size. */
+  readonly dimensions: number | null;
+  readonly maxUsdPerDay: number;
+  /** The owner's price for a reply that names no cost; null when not given. */
+  readonly usdPerMillionTokens: number | null;
+}
+
+/** Where today's cost comes from: the replies, the owner's price, not known, or no call yet. */
+export type PriceState = "reported" | "from-settings" | "not-known" | "not-yet";
+
+export interface Meter {
+  spentToday(): Promise<number>;
+  price(): Promise<PriceState>;
 }
 
 export interface EmbedderSetup {
-  readonly spec: EmbedSpec | null;
+  readonly settings: EmbedSettings | null;
   /** Reads an environment variable at the moment it is called. */
   readonly env: (name: string) => string | undefined;
   /** Today's embed ledger: the embedder's own, so its cap is apart from the reader's. */
   readonly ledger: Ledger;
   readonly now: () => number;
-  readonly maxUsdPerDay: number;
-  readonly estimateUsdPerCall: number;
   readonly onLedgerError: (error: unknown) => void;
   readonly fetch?: typeof fetch;
+  /** Replaces the network client made from the environment (tests); the cap, price and retries still wrap it. */
+  readonly transport?: Embedder;
+  /** Waits between tries; real time by default. */
+  readonly sleep?: (ms: number) => Promise<void>;
 }
 
 const KEY_OF: Readonly<Record<EmbedSpec["provider"], "OPENAI_API_KEY" | "OPENROUTER_API_KEY">> = { openai: "OPENAI_API_KEY", openrouter: "OPENROUTER_API_KEY" };
 
+/** Whether a failure is worth one more try: the service unreachable, or a status that passes. */
+export function isTransient(error: unknown): boolean {
+  if (!isModelError(error)) return false;
+  return error.kind === "unreachable" || (error.kind === "provider-error" && error.status !== undefined && TRANSIENT_STATUS.has(error.status));
+}
+
+/** Whether a failed call that held pictures may be the service refusing pictures (a 400, 415 or 422). */
+export function mayBePictureRefusal(error: unknown): boolean {
+  return isModelError(error) && error.kind === "provider-error" && (error.status === 400 || error.status === 415 || error.status === 422);
+}
+
+/** The embedder with up to RETRY_DELAYS_MS.length more tries for a transient failure; each try goes through the cap again. */
+export function withRetries(embedder: Embedder, sleep: (ms: number) => Promise<void>, delays: readonly number[] = RETRY_DELAYS_MS): Embedder {
+  return {
+    ...(embedder.id !== undefined ? { id: embedder.id } : {}),
+    ...(embedder.maxRequests !== undefined ? { maxRequests: (r: EmbedRequest) => embedder.maxRequests!(r) } : {}),
+    async embed(request) {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await embedder.embed(request);
+        } catch (e) {
+          if (attempt >= delays.length || !isTransient(e) || request.signal?.aborted) throw e;
+          await sleep(delays[attempt] as number);
+        }
+      }
+    },
+  };
+}
+
+/** A cost bound in dollars for a call before it is sent, from the owner's price; 0 without one. */
+export function estimateUsd(request: EmbedRequest, usdPerMillionTokens: number | null): number {
+  if (usdPerMillionTokens === null) return 0;
+  let tokens = 0;
+  request.texts.forEach((t, i) => (tokens += t.length + (request.images?.[i] !== undefined ? PICTURE_TOKENS_BOUND : 0)));
+  return (tokens * usdPerMillionTokens) / 1_000_000;
+}
+
 /**
- * The embedder the flag names, behind its daily cap; or why there is none. The key is read
- * from the environment at each call (uttag's fromEnv reads its env object then, and this one
- * reads the process's), never kept here.
+ * The embedder the flags name, behind its daily cap, its price and its retries; or why there is
+ * none. The cost of a call is the one its reply reports (OpenRouter's usage.cost); else the
+ * owner's price times the tokens the reply reports; else it is not known. Once a call of unknown
+ * cost is in today's ledger, the cap cannot be kept, so every further call today is refused
+ * before it is sent. The key is read from the environment at each call, never kept here.
  */
-export function makeEmbedder(setup: EmbedderSetup): { readonly ok: true; readonly embedder: Embedder } | { readonly ok: false; readonly why: string } {
-  const spec = setup.spec;
-  if (spec === null) return { ok: false, why: "no embedder is named: start the server with --embed openai:<model> or --embed openrouter:<model>" };
-  const name = KEY_OF[spec.provider];
-  const env = Object.defineProperty({}, name, { enumerable: true, get: () => setup.env(name) }) as Record<string, string | undefined>;
-  const made = fromEnv({ env, ...(setup.fetch !== undefined ? { fetch: setup.fetch } : {}) });
-  const maker = spec.provider === "openai" ? made.openAiEmbedder : made.openRouterEmbedder;
-  if (maker === undefined) return { ok: false, why: name + " is not set in the server's environment" };
-  const limited = withEmbedLimits(maker(spec.model), {
+export function makeEmbedder(setup: EmbedderSetup): { readonly ok: true; readonly embedder: Embedder; readonly meter: Meter } | { readonly ok: false; readonly why: string } {
+  const settings = setup.settings;
+  if (settings === null) return { ok: false, why: "no embedder is named: start the server with --embed openrouter:<model>" };
+  let transport = setup.transport;
+  if (transport === undefined) {
+    const name = KEY_OF[settings.spec.provider];
+    const env = Object.defineProperty({}, name, { enumerable: true, get: () => setup.env(name) }) as Record<string, string | undefined>;
+    const made = fromEnv({ env, ...(setup.fetch !== undefined ? { fetch: setup.fetch } : {}) });
+    const maker = settings.spec.provider === "openai" ? made.openAiEmbedder : made.openRouterEmbedder;
+    if (maker === undefined) return { ok: false, why: name + " is not set in the server's environment" };
+    transport = maker(settings.spec.model, {
+      maxBatchItems: EMBED_BATCH_ITEMS,
+      maxBatchChars: EMBED_BATCH_CHARS,
+      ...(settings.spec.provider === "openrouter" && settings.providers.length > 0 ? { allowedProviders: settings.providers } : {}),
+    });
+  }
+  const price = settings.usdPerMillionTokens;
+  const inner = transport;
+  // Unknown until the ledger is read once; a reply of unknown cost sets it.
+  let unpriced: boolean | null = null;
+  const readUnpriced = async (): Promise<boolean> => {
+    if (unpriced === null) {
+      const today = await setup.ledger.entries().catch(() => []);
+      unpriced = price === null && today.some((e) => e.outcome === "ok" && e.costUsd === undefined);
+    }
+    return unpriced;
+  };
+  const priced: Embedder = {
+    ...(inner.id !== undefined ? { id: inner.id } : {}),
+    ...(inner.maxRequests !== undefined ? { maxRequests: (r: EmbedRequest) => inner.maxRequests!(r) } : {}),
+    async embed(request) {
+      const reply = await inner.embed(request);
+      if (reply.usage.costUsd !== undefined) return reply;
+      if (price === null) {
+        unpriced = true;
+        return reply;
+      }
+      return { ...reply, usage: { ...reply.usage, costUsd: (reply.usage.inputTokens * price) / 1_000_000 } };
+    },
+  };
+  const limited = withEmbedLimits(priced, {
     ledger: setup.ledger,
     now: setup.now,
-    maxCostUsd: setup.maxUsdPerDay,
-    estimateCostUsd: () => setup.estimateUsdPerCall,
+    maxCostUsd: settings.maxUsdPerDay,
+    // A call of unknown cost today leaves the cap unknowable: the estimate refuses the rest.
+    estimateCostUsd: (request) => (unpriced === true ? Number.POSITIVE_INFINITY : estimateUsd(request, price)),
     onLedgerError: setup.onLedgerError,
   });
-  return { ok: true, embedder: withoutDimensions(limited) };
+  const retried = withRetries(limited, setup.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms))));
+  const embedder: Embedder = {
+    ...(retried.id !== undefined ? { id: retried.id } : {}),
+    ...(retried.maxRequests !== undefined ? { maxRequests: (r: EmbedRequest) => retried.maxRequests!(r) } : {}),
+    async embed(request) {
+      await readUnpriced();
+      return retried.embed(request);
+    },
+  };
+  const meter: Meter = {
+    spentToday: async () => spent(await setup.ledger.entries()),
+    async price() {
+      if (price !== null) return "from-settings";
+      if (await readUnpriced()) return "not-known";
+      const today = await setup.ledger.entries();
+      return today.some((e) => e.outcome === "ok" && e.costUsd !== undefined) ? "reported" : "not-yet";
+    },
+  };
+  return { ok: true, embedder, meter };
+}
+
+/** The folder of one model's and one size's index, under the search folder: another model or size is another folder. */
+export function indexFolder(model: string, dimensions: number | null): string {
+  return "v1-" + model.replace(/[^A-Za-z0-9._-]+/g, "_") + "-" + (dimensions === null ? "native" : String(dimensions));
 }
 
 /** The index files under a folder: vectors.json and vectors.bin, each replaced whole (mode 0600). */
@@ -147,14 +339,78 @@ export function nodeIndexFiles(dir: string): IndexFiles {
   };
 }
 
-/** Word search only; meaning is off. */
+/** The person's switch for search by meaning, in a small private file: off until switched on. */
+export interface MeaningSwitch {
+  get(): Promise<boolean>;
+  set(on: boolean): Promise<boolean>;
+}
+
+export function meaningSwitch(file: TextFile): MeaningSwitch {
+  let cached: boolean | null = null;
+  return {
+    async get() {
+      if (cached === null) {
+        try {
+          const text = await file.read();
+          cached = text !== null && (JSON.parse(text) as { on?: unknown }).on === true;
+        } catch {
+          cached = false;
+        }
+      }
+      return cached;
+    },
+    async set(on) {
+      await file.write(JSON.stringify({ on }) + "\n");
+      cached = on;
+      return on;
+    },
+  };
+}
+
+/** A concept's text for the index and the word search: title, aliases and gist. */
+export function conceptSearchText(c: ConceptDoc): string {
+  const aliases = c.aliases.length > 0 ? " (also: " + c.aliases.join(", ") + ")" : "";
+  return c.title + aliases + ". " + c.gist;
+}
+
+const CONCEPT_MARK = "concept:";
+const conceptsKey = (concepts: readonly ConceptDoc[]): string => JSON.stringify(concepts.map((c) => [c.id, conceptSearchText(c)]));
+
+/** Concept hits from a word ranking and a meaning ranking, fused; at most MAX_CONCEPT_HITS. */
+function conceptHits(concepts: readonly ConceptDoc[], words: readonly string[], meaning: readonly string[]): ConceptHit[] {
+  const byId = new Map(concepts.map((c) => [c.id, c]));
+  return hybridRank({ words, vectors: meaning, limit: MAX_CONCEPT_HITS }).flatMap((f) => {
+    const c = byId.get(f.id);
+    if (c === undefined) return [];
+    const by = f.wordRank !== undefined && f.vectorRank !== undefined ? "both" : f.vectorRank !== undefined ? "meaning" : "words";
+    return [{ id: c.id, title: c.title, gist: c.gist, score: Math.round(f.score * 1e6) / 1e6, by } as ConceptHit];
+  });
+}
+
+const wordConceptIds = (concepts: readonly ConceptDoc[], query: string): string[] => wordRank(concepts.map((c) => ({ id: c.id, text: conceptSearchText(c) })), query);
+
+/** Word search only; meaning is off. Concepts are searched by their words too. */
 export function wordSearcher(): Searcher {
   return {
     meaning: "off",
-    search: async (docs, query, _mode, limit) => textSearch(docs, query, limit).map((h) => ({ ...h, by: "words" as const })),
+    search: async ({ docs, concepts, query, limit }) => ({
+      hits: textSearch(docs, query, limit).map((h) => withPicture(h, docs, "words")),
+      concepts: conceptHits(concepts, wordConceptIds(concepts, query), []),
+      meaning: "off",
+      fallback: null,
+    }),
     changed: () => undefined,
+    switched: () => undefined,
+    status: () => ({ notes: 0, concepts: 0, pictures: "none", updating: false }),
     idle: async () => undefined,
   };
+}
+
+/** A hit with its picture, when it is a region kept as a picture. */
+function withPicture(h: SearchHit, docs: readonly SearchDoc[], by: AnswerHit["by"], leftOut?: ReadonlySet<string>): AnswerHit {
+  const image = h.region === undefined ? undefined : docs.find((d) => d.page === h.page && d.region === h.region)?.image;
+  const out = image !== undefined && leftOut?.has(h.page + "/" + (h.region as string)) === true;
+  return { ...h, by, ...(image !== undefined ? { picture: image } : {}), ...(out ? { pictureLeftOut: true as const } : {}) };
 }
 
 // A region's document goes to karta as a reading whose id names the page and the region, since
@@ -168,28 +424,58 @@ function toKarta(d: SearchDoc): KartaDoc {
   return { page: d.page, section: null, reading: REGION_MARK + d.page + "/" + d.region, text: d.text };
 }
 
-function fromKarta(h: { page: string; section: string | null; reading?: string; snippet: string; score: number }, by: AnswerHit["by"]): AnswerHit {
+function fromKarta(h: { page: string; section: string | null; reading?: string; snippet: string; score: number }): SearchHit {
   if (h.reading !== undefined && h.reading.startsWith(REGION_MARK + h.page + "/")) {
-    return { page: h.page, section: null, region: h.reading.slice(REGION_MARK.length + h.page.length + 1), snippet: h.snippet, score: h.score, by };
+    return { page: h.page, section: null, region: h.reading.slice(REGION_MARK.length + h.page.length + 1), snippet: h.snippet, score: h.score };
   }
-  return { page: h.page, section: h.section, ...(h.reading !== undefined ? { reading: h.reading } : {}), snippet: h.snippet, score: h.score, by };
+  return { page: h.page, section: h.section, ...(h.reading !== undefined ? { reading: h.reading } : {}), snippet: h.snippet, score: h.score };
 }
 
 const placeOf = (d: { page: string; section: string | null; reading?: string }): string => (d.reading !== undefined ? "reading:" + d.reading : "section:" + d.page + "/" + (d.section ?? ""));
 
+const leadSnippet = (text: string): string => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length <= 160 ? flat : flat.slice(0, 160) + " …";
+};
+
+/** Why the vector half failed, in the answer's words. */
+function fallbackOf(error: unknown): Fallback {
+  if (isModelError(error)) {
+    if (error.kind === "refused-by-limits") return "spent";
+    if (error.kind === "unreachable" || error.kind === "provider-error" || error.kind === "aborted") return "unreachable";
+  }
+  return "failed";
+}
+
+const base64 = (bytes: Uint8Array): string => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+
 export interface MeaningDeps {
+  /** The embedder behind its cap (makeEmbedder). */
   readonly embedder: Embedder;
+  /** Sent as dimensions on every call; null or absent sends none. */
+  readonly dimensions?: number | null;
   readonly files: IndexFiles;
+  /** Remembers that the service refused pictures, beside the index. */
+  readonly state?: TextFile;
   /** Every search document now; read when the index is updated. */
   readonly docs: () => Promise<SearchDoc[]>;
+  /** The course's concepts now; none when absent. */
+  readonly concepts?: () => Promise<ConceptDoc[]>;
+  /** A kept picture's bytes by its blob key (only a region kept as a picture names one); pictures are not sent when absent. */
+  readonly picture?: (key: string) => Promise<Uint8Array | null>;
+  /** The person's switch, read before every update and every search; on when absent. */
+  readonly enabled?: () => Promise<boolean>;
   readonly schedule: Schedule;
   readonly log: (line: string) => void;
   readonly debounceMs?: number;
 }
 
-/** Opens the stored index (a damaged one or one of another model starts again) and returns the searcher. */
+/** Opens the stored index (a damaged one or one of another model or size starts again) and returns the searcher. */
 export async function meaningSearcher(deps: MeaningDeps): Promise<Searcher> {
-  const embedder = withoutDimensions(deps.embedder);
+  const embedder = deps.embedder;
+  const dimensions = deps.dimensions ?? null;
+  const asked = dimensions !== null ? { dimensions } : {};
+  const enabled = deps.enabled ?? (async () => true);
   let index: VectorIndex | undefined;
   try {
     const stored = await deps.files.read();
@@ -197,20 +483,57 @@ export async function meaningSearcher(deps: MeaningDeps): Promise<Searcher> {
       const read = decodeIndex(stored.header, stored.body);
       if (!read.ok) deps.log("lara-server: the search index does not read; it is built again");
       else if (embedder.id !== undefined && read.value.model !== embedder.id) deps.log("lara-server: the search index holds another model's vectors; it is built again");
+      else if (dimensions !== null && read.value.dimensions !== dimensions) deps.log("lara-server: the search index holds vectors of another size; it is built again");
       else index = read.value;
     }
   } catch {
     deps.log("lara-server: the search index could not be read; it is built again");
   }
+  let picturesRefused = false;
+  try {
+    const text = (await deps.state?.read()) ?? null;
+    picturesRefused = text !== null && (JSON.parse(text) as { picturesRefused?: unknown }).picturesRefused === true;
+  } catch {
+    picturesRefused = false;
+  }
 
   let cancel: (() => void) | null = null;
   let running: Promise<void> | null = null;
   let again = false;
+  let stop: AbortController | null = null;
+  let indexedConcepts: string | null = null;
+  // Whether a picture went with some note in the last update; read by status().
+  let picturesSent = false;
 
-  const update = async (): Promise<void> => {
-    const docs = (await deps.docs()).map(toKarta);
-    const r = await updateIndex(index, docItems(docs), embedder, { tag: "index" });
+  const pictureOf = (key: string): IndexPicture => ({
+    key,
+    caption: PICTURE_CAPTION,
+    load: async () => {
+      const bytes = (await deps.picture?.(key)) ?? null;
+      if (bytes === null || bytes.length > MAX_PICTURE_BYTES) return null;
+      return { mediaType: "image/png", data: base64(bytes) };
+    },
+  });
+
+  const update = async (signal: AbortSignal): Promise<void> => {
+    if (!(await enabled())) return;
+    const notes = await deps.docs();
+    const concepts = (await deps.concepts?.()) ?? [];
+    const items: IndexText[] = docItems(notes.map(toKarta)).map((item, i) => {
+      const key = notes[i]?.image;
+      return key !== undefined && deps.picture !== undefined ? { ...item, picture: pictureOf(key) } : item;
+    });
+    for (const c of concepts) items.push({ id: CONCEPT_MARK + c.id, kind: "concept", text: conceptSearchText(c) });
+    const r = await updateIndex(index, items, embedder, { tag: "index", ...asked, signal, sendPictures: !picturesRefused, picturesRefused: mayBePictureRefusal });
+    if (r.picturesRefused === true && !picturesRefused) {
+      picturesRefused = true;
+      deps.log("lara-server: the embedding service refused pictures; notes are indexed by their text and a caption");
+      await deps.state?.write(JSON.stringify({ picturesRefused: true }) + "\n").catch(() => deps.log("lara-server: the search state could not be written"));
+    }
     if (r.error !== undefined) deps.log("lara-server: the search index update stopped (" + ((r.error as { kind?: string }).kind ?? (r.error as Error).name) + "); it is tried again after the next change");
+    else indexedConcepts = conceptsKey(concepts);
+    const withPictures = new Set(items.filter((i) => i.picture !== undefined).map((i) => i.id));
+    picturesSent = (r.index?.items ?? []).some((i) => withPictures.has(i.id) && i.pictureLeftOut !== true);
     if (r.index !== undefined && (r.embedded.length > 0 || r.removed.length > 0 || index === undefined)) {
       index = r.index;
       const { header, body } = encodeIndex(index);
@@ -224,10 +547,13 @@ export async function meaningSearcher(deps: MeaningDeps): Promise<Searcher> {
       again = true;
       return;
     }
-    running = update()
+    const controller = new AbortController();
+    stop = controller;
+    running = update(controller.signal)
       .catch((e: unknown) => deps.log("lara-server: the search index could not be updated (" + (e as Error).name + ")"))
       .finally(() => {
         running = null;
+        stop = null;
         if (again) {
           again = false;
           start();
@@ -240,81 +566,96 @@ export async function meaningSearcher(deps: MeaningDeps): Promise<Searcher> {
     cancel = deps.schedule(start, deps.debounceMs ?? INDEX_DEBOUNCE_MS);
   };
 
-  const vectorOnly = async (docs: readonly KartaDoc[], query: string, limit: number): Promise<AnswerHit[]> => {
-    if (index === undefined || index.items.length === 0) return [];
-    const hits = await searchText(index, embedder, query, { k: limit * 2, kinds: ["section", "reading"], tag: "search" });
-    const items = docItems(docs);
-    const docOf = new Map(items.map((item, i) => [item.id, docs[i]!]));
-    const seen = new Set<string>();
-    const out: AnswerHit[] = [];
-    for (const h of hits) {
-      const doc = docOf.get(h.id);
-      if (doc === undefined || seen.has(placeOf(doc))) continue;
-      seen.add(placeOf(doc));
-      const flat = doc.text.replace(/\s+/g, " ").trim();
-      const snippet = flat.length <= 160 ? flat : flat.slice(0, 160) + " …";
-      out.push(fromKarta({ page: doc.page, section: doc.section, ...(doc.reading !== undefined ? { reading: doc.reading } : {}), snippet, score: Math.round(h.score * 1e6) / 1e6 }, "meaning"));
-      if (out.length >= limit) break;
-    }
+  const leftOutPlaces = (): Set<string> => {
+    const out = new Set<string>();
+    const mark = "reading:" + REGION_MARK;
+    for (const item of index?.items ?? []) if (item.pictureLeftOut === true && item.id.startsWith(mark)) out.add(item.id.slice(mark.length).replace(/#\d+$/, ""));
     return out;
   };
 
   return {
     meaning: "on",
     changed,
+    switched(on) {
+      if (on) {
+        cancel?.();
+        cancel = deps.schedule(start, 0);
+        return;
+      }
+      cancel?.();
+      cancel = null;
+      again = false;
+      stop?.abort();
+    },
+    status() {
+      let notes = 0;
+      let concepts = 0;
+      for (const item of index?.items ?? []) {
+        if (item.kind === "concept") concepts++;
+        else notes++;
+      }
+      return { notes, concepts, pictures: picturesRefused ? "left-out" : picturesSent ? "sent" : "none", updating: running !== null };
+    },
     async idle() {
       while (running !== null) await running;
     },
-    async search(sourceDocs, query, mode, limit) {
-      const docs = sourceDocs.map(toKarta);
-      const words = (): AnswerHit[] => textSearch(docs, query, limit).map((h) => fromKarta(h, "words"));
-      if (mode === "words") return words();
-      if (mode === "meaning") {
-        try {
-          return await vectorOnly(docs, query, limit);
-        } catch {
-          deps.log("lara-server: search by meaning failed; answered with words");
-          return words();
-        }
-      }
-      // Both: karta's docSearch joins the lists. The query's vector is kept as it passes, so
-      // each hit can say which list found it without a second embed call.
-      let queryVector: Float32Array | undefined;
-      const watching: TextEmbedder = {
-        ...(embedder.id !== undefined ? { id: embedder.id } : {}),
-        async embed(r) {
-          const reply = await embedder.embed(r);
-          queryVector = reply.vectors[0];
-          return reply;
-        },
-      };
-      const fused = await docSearch({
-        index: () => index,
-        embedder: watching,
-        wordSearch: (d: readonly KartaDoc[], q: string, n: number) => textSearch(d, q, n),
-        onVectorError: () => deps.log("lara-server: search by meaning failed; answered with words"),
-      })(docs, query, limit);
-      const wordPlaces = new Set(textSearch(docs, query, limit).map(placeOf));
-      const vectorPlaces = new Set<string>();
-      if (queryVector !== undefined && index !== undefined && index.items.length > 0) {
-        const items = docItems(docs);
-        const docOf = new Map(items.map((item, i) => [item.id, docs[i]!]));
-        let vhits: IndexHit[] = [];
-        try {
-          vhits = searchVectors(index, queryVector, { k: limit * 2, kinds: ["section", "reading"] });
-        } catch {
-          vhits = [];
-        }
-        for (const h of vhits) {
-          const d = docOf.get(h.id);
-          if (d !== undefined) vectorPlaces.add(placeOf(d));
-        }
-      }
-      return fused.map((h) => {
-        const p = placeOf(h);
-        const by = wordPlaces.has(p) && vectorPlaces.has(p) ? "both" : vectorPlaces.has(p) && !wordPlaces.has(p) ? "meaning" : "words";
-        return fromKarta(h, by);
+    async search({ docs, concepts, query, mode, limit }) {
+      const on = await enabled();
+      const kdocs = docs.map(toKarta);
+      const wordHits = textSearch(kdocs, query, limit);
+      const conceptWords = wordConceptIds(concepts, query);
+      const leftOut = leftOutPlaces();
+      const words = (fallback: Fallback | null): SearchAnswer => ({
+        hits: wordHits.map((h) => withPicture(fromKarta(h), docs, "words", leftOut)),
+        concepts: conceptHits(concepts, conceptWords, []),
+        meaning: on ? "on" : "off",
+        fallback,
       });
+      if (!on || mode === "words") return words(null);
+      if (indexedConcepts !== null && indexedConcepts !== conceptsKey(concepts)) changed();
+      const held = index;
+      if (held === undefined || held.items.length === 0) return words("building");
+      let vector: Float32Array | undefined;
+      try {
+        const reply = await embedder.embed({ texts: [query], tag: "search", ...asked });
+        vector = reply.vectors[0];
+        if (vector === undefined || vector.length !== held.dimensions) throw new Error("the query vector does not fit the index");
+      } catch (e) {
+        const why = fallbackOf(e);
+        deps.log("lara-server: search by meaning failed (" + why + "); answered with words");
+        return words(why);
+      }
+      // The window is measured from the best hit of any kind: a strong concept leaves out a weak note.
+      const best = searchVectors(held, vector, { k: 1 })[0]?.score ?? 0;
+      const near = (kinds: IndexHit["kind"][], k: number): IndexHit[] =>
+        searchVectors(held, vector as Float32Array, { kinds, k }).filter((h) => h.score > 0 && h.score >= best - MEANING_WINDOW);
+      // Notes: places, as karta's docSearch folds them (two documents in one place are one hit).
+      const items = docItems(kdocs);
+      const docOf = new Map(items.map((item, i) => [item.id, kdocs[i] as KartaDoc]));
+      const vectorPlaces: string[] = [];
+      const firstDoc = new Map<string, KartaDoc>();
+      for (const h of near(["section", "reading"], limit * 2)) {
+        const doc = docOf.get(h.id);
+        if (doc === undefined || firstDoc.has(placeOf(doc))) continue;
+        firstDoc.set(placeOf(doc), doc);
+        vectorPlaces.push(placeOf(doc));
+      }
+      const wordByPlace = new Map<string, SearchHit>();
+      if (mode === "both") for (const h of wordHits) if (!wordByPlace.has(placeOf(h))) wordByPlace.set(placeOf(h), h);
+      const fused = hybridRank({ words: [...wordByPlace.keys()], vectors: vectorPlaces, limit });
+      const hits = fused.map((f) => {
+        const score = Math.round(f.score * 1e6) / 1e6;
+        const by: AnswerHit["by"] = f.wordRank !== undefined && f.vectorRank !== undefined ? "both" : f.vectorRank !== undefined ? "meaning" : "words";
+        const word = wordByPlace.get(f.id);
+        if (word !== undefined) return withPicture(fromKarta({ ...word, score }), docs, by, leftOut);
+        const doc = firstDoc.get(f.id) as KartaDoc;
+        return withPicture(fromKarta({ page: doc.page, section: doc.section, ...(doc.reading !== undefined ? { reading: doc.reading } : {}), snippet: leadSnippet(doc.text), score }), docs, by, leftOut);
+      });
+      const live = new Set(concepts.map((c) => c.id));
+      const conceptMeaning = near(["concept"], MAX_CONCEPT_HITS * 2)
+        .map((h) => h.id.slice(CONCEPT_MARK.length))
+        .filter((id) => live.has(id));
+      return { hits, concepts: conceptHits(concepts, mode === "both" ? conceptWords : [], conceptMeaning), meaning: "on", fallback: null };
     },
   };
 }

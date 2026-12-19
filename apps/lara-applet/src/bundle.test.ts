@@ -29,12 +29,11 @@ test("the plan is the same for the same files, in any order, and its total holds
   expect(m.files.map((f) => f.path)).toEqual(["assets/page.js", "index.html", "style.css"]);
   const fileBytes = [...site().values()].reduce((n, x) => n + x.length, 0);
   expect(a.totalBytes).toBe(fileBytes + enc(a.manifestText).length);
-  expect(m.totalBytes).toBe(a.totalBytes);
   expect(m.files.find((f) => f.path === "style.css")!.sha256).toBe(new Bun.CryptoHasher("sha256").update("body{margin:0}").digest("hex"));
   const changed = site();
   changed.set("style.css", enc("body{margin:1}"));
   expect((await planBundle(changed, { name: "lara" })).manifest.version).not.toBe(m.version);
-  expect((await planBundle(site(), { name: "lara", version: "1.2.0" })).manifest.version).toBe("1.2.0");
+  expect((await planBundle(site(), { name: "lara", version: "0a1b" })).manifest.version).toBe("0a1b");
 });
 
 test("a pack with network references fails with the whole list", async () => {
@@ -49,8 +48,11 @@ test("a pack with network references fails with the whole list", async () => {
 
 test("a bad name, a missing entry, a stray manifest.json, a bad path and an oversized bundle are refused", async () => {
   expect(await problems(planBundle(site(), { name: "Lara" }))).toContain("lower-case letter");
-  expect(await problems(planBundle(site(), { name: "lara", entry: "start.html" }))).toContain("the entry start.html is not among the files");
+  const noEntry = site();
+  noEntry.delete("index.html");
+  expect(await problems(planBundle(noEntry, { name: "lara" }))).toContain("the entry index.html is not among the files");
   expect(await problems(planBundle(site(), { name: "lara", version: "a b" }))).toContain("version");
+  expect(await problems(planBundle(site(), { name: "lara", version: "1.2.0" }))).toContain("lower-case hex");
   const withManifest = site();
   withManifest.set("manifest.json", enc("{}"));
   expect(await problems(planBundle(withManifest, { name: "lara" }))).toContain("its own manifest.json");

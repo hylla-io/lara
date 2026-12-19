@@ -140,6 +140,11 @@ export interface SiteLayout {
   readonly entrypoints: readonly string[];
   /** Folders whose changes call for a new bundle in dev. */
   readonly watch: readonly string[];
+  /**
+   * Top-level folders of staticRoot left out of the applet's offline copy (the server's
+   * /applet/ manifest and the applet pack). A browser still gets them from the server.
+   */
+  readonly appletSkip: readonly string[];
 }
 
 const appDir = join(import.meta.dir, "..");
@@ -148,4 +153,11 @@ export const siteLayout: SiteLayout = {
   staticRoot: join(appDir, "site"),
   entrypoints: [join(appDir, "src", "ink-page.ts"), join(appDir, "src", "paj-page.ts"), join(appDir, "src", "course-page.ts"), join(appDir, "src", "tutor-page.ts"), join(appDir, "src", "hand-page.ts"), join(appDir, "src", "settings-page.ts"), join(appDir, "src", "theme-boot.ts")],
   watch: [join(appDir, "src"), join(appDir, "..", "..", "packages")],
+  // The design mock-ups are for a person at the Mac, not for the iPad copy.
+  appletSkip: ["design"],
 };
+
+/** Whether a static path (relative to staticRoot) goes into the applet's offline copy. */
+export function inAppletCopy(path: string, layout: Pick<SiteLayout, "appletSkip"> = siteLayout): boolean {
+  return !layout.appletSkip.some((dir) => path === dir || path.startsWith(dir + "/"));
+}

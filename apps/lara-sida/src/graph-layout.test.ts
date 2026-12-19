@@ -50,7 +50,8 @@ test("the layout puts layers in columns, centred, with edges from right side to 
     { id: "c", layer: 1, index: 0, x: 120, y: 25 },
   ]);
   expect({ w: map.width, h: map.height }).toEqual({ w: 220, h: 90 });
-  expect(map.edges[0]).toEqual({ from: "a", to: "c", d: "M100 20 C110 20 110 45 120 45" });
+  // The edge keeps its direction: an arrowhead ends it at the left side of the node it goes to.
+  expect(map.edges[0]).toEqual({ from: "a", to: "c", d: "M100 20 C110 20 110 45 120 45", head: "M120 45 L112 40.5 L112 49.5 Z" });
   expect(layoutMap([], [])).toEqual({ layers: [], nodes: [], edges: [], width: 0, height: 0 });
 });
 

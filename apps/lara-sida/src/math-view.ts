@@ -4,7 +4,7 @@
  */
 import { type GlyphSource, layoutMath, parseTolerant } from "kvot";
 import { latexSpeech } from "./latex-speech.ts";
-import { createMeasuredGlyphs, fontCss, fontsById, markedIds, mathSvgItems } from "./math-svg.ts";
+import { createMeasuredGlyphs, fontCss, fontsById, markedIds, mathSource, mathSpeechSource, mathSvgItems } from "./math-svg.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 let glyphs: GlyphSource | null = null;
@@ -31,8 +31,8 @@ const INLINE_PAD = 2;
 export function mathSvg(options: { readonly latex: string; readonly em: number; readonly inline?: boolean }): SVGSVGElement | null {
   const source = canvasGlyphs();
   if (!source) return null;
-  const { tree } = parseTolerant(options.latex);
   const inline = options.inline === true;
+  const { tree } = parseTolerant(mathSource(options.latex, inline));
   const layout = layoutMath(tree, { glyphs: source, display: !inline });
   const pad = inline ? INLINE_PAD : PAD;
   const pic = mathSvgItems({ layout, fonts: fontsById(tree), em: options.em, pad, marked: markedIds(tree) });
@@ -41,7 +41,7 @@ export function mathSvg(options: { readonly latex: string; readonly em: number; 
   svg.setAttribute("width", String(pic.width));
   svg.setAttribute("height", String(pic.height));
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "Formula: " + latexSpeech(options.latex));
+  svg.setAttribute("aria-label", "Formula: " + (inline ? latexSpeech(options.latex) : mathSpeechSource(options.latex).map(latexSpeech).join("; then ")));
   svg.classList.add("math");
   // The picture's bottom lies its margin and the formula's depth below the baseline.
   if (inline) svg.style.verticalAlign = (-(pad + layout.depth * options.em)).toFixed(2) + "px";

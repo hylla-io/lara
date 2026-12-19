@@ -1,5 +1,5 @@
 import { ModelError } from "./errors.ts";
-import type { EmbedRequest, EmbedResponse, Embedder } from "./embed.ts";
+import type { EmbedImage, EmbedRequest, EmbedResponse, Embedder } from "./embed.ts";
 import type { Model, Request, Response } from "./types.ts";
 
 /** A scripted answer: a whole or partial response, an error to throw, or a function of the request. */
@@ -51,6 +51,11 @@ export interface FakeEmbedderOptions {
   readonly vectors?: Readonly<Record<string, readonly number[]>>;
   /** Thrown on this call (1-based) instead of answering. */
   readonly failOn?: Readonly<Record<number, ModelError>>;
+  /**
+   * A vector for a text and its picture, checked before vectors; undefined falls through. A
+   * text with a picture otherwise gets a hash of both, so the picture changes the vector.
+   */
+  readonly vectorOf?: (text: string, image: EmbedImage | undefined) => readonly number[] | undefined;
 }
 
 /**
@@ -71,13 +76,14 @@ export function fakeEmbedder(options: FakeEmbedderOptions = {}): FakeEmbedder {
       if (fail !== undefined) throw fail;
       if (request.signal?.aborted) throw new ModelError({ kind: "aborted", message: "the call was aborted" });
       const dimensions = request.dimensions ?? options.dimensions ?? 8;
-      const vectors = request.texts.map((text) => {
-        const fixed = options.vectors?.[text];
+      const vectors = request.texts.map((text, i) => {
+        const image = request.images?.[i];
+        const fixed = options.vectorOf?.(text, image) ?? (image === undefined ? options.vectors?.[text] : undefined);
         if (fixed !== undefined) {
           if (fixed.length !== dimensions) throw new Error(`fakeEmbedder: the fixed vector for a text has ${fixed.length} dimensions, not ${dimensions}`);
           return Float32Array.from(fixed);
         }
-        return hashVector(text, dimensions);
+        return hashVector(image === undefined ? text : text + " picture:" + image.data, dimensions);
       });
       const words = request.texts.reduce((n, t) => n + t.split(/\s+/u).filter((w) => w !== "").length, 0);
       return { vectors, model: id, usage: { inputTokens: words, outputTokens: 0, costUsd: 0 } };

@@ -39,10 +39,7 @@ import {
   cacheControl,
   CONTENT_SECURITY_POLICY,
   contentType,
-  DEFAULT_EMBED_ESTIMATE_USD_PER_CALL,
-  DEFAULT_EMBED_MAX_USD_PER_DAY,
   DEFAULT_ESTIMATE_USD_PER_CALL,
-  type EmbedSpec,
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_PAGES,
   DEFAULT_MAX_USD_PER_DAY,
@@ -69,7 +66,7 @@ import { createSectionsApi } from "./sections-api.ts";
 import { createCanvasStore } from "./canvas.ts";
 import { createCanvasApi } from "./canvas-api.ts";
 import { createConverter } from "./convert.ts";
-import { makeEmbedder, meaningSearcher, nodeIndexFiles, type Searcher, wordSearcher } from "./meaning.ts";
+import { type ConceptDoc, type EmbedSettings, indexFolder, makeEmbedder, meaningSearcher, meaningSwitch, type Meter, nodeIndexFiles, type Searcher, wordSearcher } from "./meaning.ts";
 import type { Embedder } from "uttag";
 import { nodeLauncherEdges, runUp, startMath } from "./launcher.ts";
 import { type Scheduler, simpleScheduler } from "karta";
@@ -226,23 +223,35 @@ export {
 export { checkPngBase64, checkPngBytes, crc32, MAX_PNG_BASE64, MAX_PNG_BYTES, MAX_PNG_PIXELS, MAX_PNG_SIDE, type PngCheck } from "./png.ts";
 export {
   type AnswerHit,
+  type ConceptDoc,
+  type ConceptHit,
+  conceptSearchText,
   type EmbedderSetup,
+  type EmbedSettings,
+  type Fallback,
   type IndexFiles,
   INDEX_DEBOUNCE_MS,
+  indexFolder,
+  type IndexStatus,
   isSearchMode,
   makeEmbedder,
   meaningSearcher,
   type MeaningDeps,
+  meaningSwitch,
+  type MeaningSwitch,
+  type Meter,
   nodeIndexFiles,
+  type PriceState,
   type Schedule,
+  type SearchAnswer,
   type Searcher,
   SEARCH_MODES,
   type SearchMode,
-  withoutDimensions,
+  withRetries,
   wordSearcher,
 } from "./meaning.ts";
 export { LEAN_ROUTES, LEAN_TIMEOUT_MS, type LeanRoute } from "./math.ts";
-export { DEFAULT_EMBED_ESTIMATE_USD_PER_CALL, DEFAULT_EMBED_MAX_USD_PER_DAY, EMBED_PROVIDERS, type EmbedProvider, type EmbedSpec, parseEmbedSpec } from "./rules.ts";
+export { DEFAULT_EMBED_MAX_USD_PER_DAY, EMBED_PROVIDERS, type EmbedProvider, type EmbedSpec, parseEmbedSpec } from "./rules.ts";
 export {
   type Child,
   isReservedPort,
@@ -353,12 +362,15 @@ export interface StartOptions {
   readonly scheduler?: Scheduler;
   /** An HTTPS proxy ("tailscale serve") is in front of the loopback listener (--behind-https); see doorOf. */
   readonly behindHttps?: boolean;
-  /** The embedder for search by meaning (--embed); none by default. */
-  readonly embed?: EmbedSpec | null;
-  readonly embedMaxUsdPerDay?: number;
-  readonly embedEstimateUsdPerCall?: number;
-  /** Replaces the embedder made from the flag and the environment; given in tests. */
-  readonly embedder?: Embedder;
+  /** Search by meaning (the --embed flags); none by default, and then search is by words only. */
+  readonly embedSettings?: EmbedSettings | null;
+  /**
+   * Replaces the network client made from embedSettings and the environment; given in tests. The
+   * daily cap, the price and the retries still wrap it, and embedSettings still names the model.
+   */
+  readonly embedTransport?: Embedder;
+  /** Waits between tries of a failed embed call; given in tests. */
+  readonly embedSleep?: (ms: number) => Promise<void>;
   /** How long one canvas conversion may take (--convert-timeout); DEFAULT_CONVERT_TIMEOUT_MS when left out. */
   readonly convertTimeoutMs?: number;
   /**
@@ -532,11 +544,13 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     get meaning() {
       return searcher.meaning;
     },
-    search: (docs, q, mode, limit) => searcher.search(docs, q, mode, limit),
+    search: (input) => searcher.search(input),
     changed: () => searcher.changed(),
+    switched: (on) => searcher.switched(on),
+    status: () => searcher.status(),
     idle: () => searcher.idle(),
   };
-  const sectionsApi = createSectionsApi({ sections, log: stores.log, pages, searcher: search });
+  const sectionsApi = createSectionsApi({ sections, log: stores.log, pages, searcher: search, concepts: () => concepts(), meaningSwitch: { get: () => switchFile.get(), set: (on) => switchFile.set(on) } });
   const math = mathDoor({ url: mathUrl, env, fetch: (u, init) => netFetch(u, init), timeout: (ms) => AbortSignal.timeout(ms), now });
   const converter = createConverter({
     canvas,
@@ -548,33 +562,67 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   });
   const failed = await converter.recover();
   if (failed > 0) log("lara-server: " + failed + " conversions were cut off by the last stop; marked failed");
-  const embedded = options.embedder
-    ? { ok: true as const, embedder: options.embedder }
-    : makeEmbedder({
-        spec: options.embed ?? null,
-        env,
-        ledger: todayLedger({ ledger: jsonlLedger({ path: join(options.dataDir, "ledger-embed.jsonl") }), now }),
-        now,
-        maxUsdPerDay: options.embedMaxUsdPerDay ?? DEFAULT_EMBED_MAX_USD_PER_DAY,
-        estimateUsdPerCall: options.embedEstimateUsdPerCall ?? DEFAULT_EMBED_ESTIMATE_USD_PER_CALL,
-        onLedgerError: () => log("lara-server: the embed ledger could not be written"),
-        fetch: netFetch,
-      });
-  if (embedded.ok) {
+  const embedSettings = options.embedSettings ?? null;
+  const switchFile = meaningSwitch(privateTextFile(join(options.dataDir, "search", "switch.json")));
+  const courseBuilt = courseReader(nodeCourseFiles(join(options.dataDir, "course")));
+  const concepts = async (): Promise<ConceptDoc[]> =>
+    ((await courseBuilt()).graph?.concepts ?? []).map((c) => ({ id: c.id, title: c.title, gist: c.one_line, aliases: c.aliases ?? [] }));
+  const embedded = makeEmbedder({
+    settings: embedSettings,
+    env,
+    ledger: todayLedger({ ledger: jsonlLedger({ path: join(options.dataDir, "ledger-embed.jsonl") }), now }),
+    now,
+    onLedgerError: () => log("lara-server: the embed ledger could not be written"),
+    fetch: netFetch,
+    ...(options.embedTransport !== undefined ? { transport: options.embedTransport } : {}),
+    ...(options.embedSleep !== undefined ? { sleep: options.embedSleep } : {}),
+  });
+  let meter: Meter | null = null;
+  if (embedded.ok && embedSettings !== null) {
+    meter = embedded.meter;
+    const folder = join(options.dataDir, "search", indexFolder(embedSettings.spec.model, embedSettings.dimensions));
     searcher = await meaningSearcher({
       embedder: embedded.embedder,
-      files: nodeIndexFiles(join(options.dataDir, "search")),
+      dimensions: embedSettings.dimensions,
+      files: nodeIndexFiles(folder),
+      state: privateTextFile(join(folder, "state.json")),
       docs: () => sectionsApi.docs(),
+      concepts,
+      picture: (key) => stores.sync.blobs.get(key),
+      enabled: () => switchFile.get(),
       schedule: (run, ms) => {
         const timer = setTimeout(run, ms);
         return () => clearTimeout(timer);
       },
       log,
     });
-    log("lara-server: search by meaning on, " + (embedded.embedder.id ?? "the given embedder"));
-    // The notes written while the server was stopped, or before meaning was on, are indexed now.
+    log("lara-server: search by meaning set up, " + embedSettings.spec.model + "; " + ((await switchFile.get()) ? "switched on" : "switched off in Settings, so nothing is sent"));
+    // The notes written while the server was stopped, or before meaning was on, are indexed now (when switched on).
     searcher.changed();
-  } else if (options.embed) log("lara-server: search by meaning off: " + embedded.why);
+  } else if (!embedded.ok && embedSettings !== null) log("lara-server: search by meaning off: " + embedded.why);
+  const embeddingFacts = async (): Promise<unknown> => {
+    const on = await switchFile.get();
+    if (!embedded.ok || embedSettings === null || meter === null) return { ready: false, on, why: embedded.ok ? "no embedder is named" : embedded.why };
+    const status = searcher.status();
+    let spentUsdToday = 0;
+    let price: string = "not-known";
+    try {
+      spentUsdToday = await meter.spentToday();
+      price = await meter.price();
+    } catch {
+      log("lara-server: the embed ledger could not be read");
+    }
+    return {
+      ready: true,
+      on,
+      model: embedSettings.spec.model,
+      via: embedSettings.spec.provider,
+      providers: embedSettings.providers,
+      dimensions: embedSettings.dimensions,
+      limits: { maxUsdPerDay: embedSettings.maxUsdPerDay, spentUsdToday, price },
+      indexed: { notes: status.notes, concepts: status.concepts, pictures: status.pictures, updating: status.updating },
+    };
+  };
   const notebook = createNotebook({
     pages,
     readings,
@@ -583,11 +631,12 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     style: privateTextFile(join(options.dataDir, "style.json")),
     maxUsdPerDay,
     spentToday: async () => spent(await ledger.entries()),
+    embeddings: embeddingFacts,
     log,
   });
   const scheduler = options.scheduler ?? simpleScheduler();
   const course = createCourse({
-    built: courseReader(nodeCourseFiles(join(options.dataDir, "course"))),
+    built: courseBuilt,
     progressFile: privateTextFile(join(options.dataDir, "course-progress.json")),
     scheduler,
     now,
@@ -774,9 +823,10 @@ export function serverOptions(args: ServerArgs, dataDir: string, env?: (name: st
     allowRemoteMath: args.allowRemoteMath,
     exportEnabled: !args.noExport,
     behindHttps: args.behindHttps,
-    embed: args.embed,
-    embedMaxUsdPerDay: args.embedMaxUsdPerDay,
-    embedEstimateUsdPerCall: args.embedEstimateUsdPerCall,
+    embedSettings:
+      args.embed === null
+        ? null
+        : { spec: args.embed, providers: args.embedProviders, dimensions: args.embedDimensions, maxUsdPerDay: args.embedMaxUsdPerDay, usdPerMillionTokens: args.embedUsdPerMillionTokens },
     convertTimeoutMs: args.convertTimeoutMs,
     ...(env ? { env } : {}),
     ...(args.tlsCert !== null && args.tlsKey !== null ? { tls: { cert: args.tlsCert, key: args.tlsKey } } : {}),

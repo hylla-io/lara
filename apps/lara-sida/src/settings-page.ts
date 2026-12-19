@@ -4,8 +4,11 @@
  * the cap. Only the server's values are shown.
  */
 import { API_CONFIG } from "./api.ts";
-import { getJson, must } from "./dom.ts";
-import { mathRow, parseOpenness, readerRow, type Row, setupLines, spendFacts } from "./settings-data.ts";
+import { getJson, must, ok, sendJson } from "./dom.ts";
+import { mathRow, meaningFacts, parseOpenness, readerRow, type Row, setupLines, spendFacts } from "./settings-data.ts";
+
+/** The switch for search by meaning (CONTRACT.md, "Search"). */
+const API_SEARCH_MEANING = "/api/search/meaning";
 import { mountShell, parseTheme, setTheme, themeChoice } from "./shell.ts";
 
 const shell = mountShell({ place: "settings" });
@@ -77,12 +80,42 @@ async function load(): Promise<void> {
   must<HTMLElement>("#work").replaceChildren(...rows);
   must<HTMLElement>("#work-sect").hidden = rows.length === 0;
 
+  // Search by meaning: one switch, what it sends and to whom, and today's spend.
+  const meaningSect = must<HTMLElement>("#meaning-sect");
+  if (o.embeddings) {
+    const m = meaningFacts(o.embeddings);
+    must<HTMLElement>("#meaning-title").textContent = m.title;
+    must<HTMLElement>("#meaning-note").textContent = m.note;
+    const spend = must<HTMLElement>("#meaning-spend");
+    spend.textContent = m.spend ?? "";
+    spend.hidden = m.spend === null;
+    const sw = must<HTMLButtonElement>("#meaning-switch");
+    sw.hidden = !m.switchable;
+    sw.setAttribute("aria-checked", String(m.on));
+    meaningSect.hidden = false;
+  } else meaningSect.hidden = true;
+
   // The exact names and reasons, setting names included, wait in one closed row for whoever sets the Mac up.
   const lines = setupLines(o);
   must<HTMLElement>("#setup-list").replaceChildren(...lines.flatMap((l) => [make("dt", "", [l.term]), make("dd", "", [l.detail])]));
   must<HTMLElement>("#setup").hidden = lines.length === 0;
   facts.hidden = false;
 }
+
+const meaningSwitch = must<HTMLButtonElement>("#meaning-switch");
+meaningSwitch.addEventListener("click", async () => {
+  const next = meaningSwitch.getAttribute("aria-checked") !== "true";
+  const said = must<HTMLElement>("#meaning-said");
+  meaningSwitch.disabled = true;
+  const answer = await sendJson("PUT", API_SEARCH_MEANING, JSON.stringify({ on: next }));
+  meaningSwitch.disabled = false;
+  if (!ok(answer)) {
+    said.textContent = answer.status === null ? "Lära on your Mac is not answering, so the switch did not change." : "The switch did not change. Try again.";
+    return;
+  }
+  meaningSwitch.setAttribute("aria-checked", String(next));
+  said.textContent = next ? "Search by meaning is on." : "Search by meaning is off. Nothing more is sent.";
+});
 
 retry.addEventListener("click", () => void load());
 void load();

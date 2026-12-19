@@ -43,6 +43,39 @@ export function wantedBox(section: Box, size: { readonly w: number; readonly h: 
   return { x, y: section.y + section.h + CARD_GAP, ...size };
 }
 
+/** A section's dot on the screen: 44 by 44 points centred on the section's top right corner. */
+export function dotBox(section: Box): Box {
+  return { x: section.x + section.w - 22, y: section.y - 22, w: 44, h: 44 };
+}
+
+/** Where a phone shows a section's open card, and whether it is docked at the screen's foot. */
+export interface CardSpot {
+  readonly box: Box;
+  readonly docked: boolean;
+}
+
+/**
+ * A card on a phone: under its section when that space is clear and on the screen, else above it,
+ * else docked at the screen's foot. It is never pushed down past other sections, so it never ends
+ * beside another section, and `blocked` (ink, sections, results and every section's dot) keeps it
+ * off another section's dot wherever there is room. A card taller than the screen is docked and
+ * cut to it (it scrolls inside).
+ */
+export function phoneCardSpot(o: { readonly section: Box; readonly size: { readonly w: number; readonly h: number }; readonly screen: { readonly w: number; readonly h: number }; readonly blocked: (box: Box) => readonly Box[] }): CardSpot {
+  const { section, screen } = o;
+  const h = Math.min(o.size.h, Math.max(0, screen.h - 2 * EDGE));
+  const w = o.size.w;
+  const x = Math.min(Math.max(section.x, EDGE), Math.max(EDGE, screen.w - w - EDGE));
+  const free = (b: Box): boolean => b.y >= EDGE && b.y + b.h <= screen.h - EDGE && !o.blocked(b).some((x2) => overlaps(b, x2));
+  if (h === o.size.h) {
+    const under = { x, y: section.y + section.h + CARD_GAP, w, h };
+    if (free(under)) return { box: under, docked: false };
+    const above = { x, y: section.y - CARD_GAP - h, w, h };
+    if (free(above)) return { box: above, docked: false };
+  }
+  return { box: { x, y: screen.h - EDGE - h, w, h }, docked: true };
+}
+
 /**
  * Where a result shown with its ink ("Both") would like to be: directly under its section, as wide
  * as it, with no card round it. `placeCards` then moves it down past any ink or section it would cover.

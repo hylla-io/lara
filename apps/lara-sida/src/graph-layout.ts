@@ -22,7 +22,12 @@ export interface PlacedEdge {
   readonly to: string;
   /** An SVG path from the right side of `from` to the left side of `to`. */
   readonly d: string;
+  /** A filled arrowhead ending the edge at `to`, so its direction shows. */
+  readonly head: string;
 }
+
+/** The arrowhead's length and half width, in the layout's units. */
+const HEAD = { long: 8, half: 4.5 };
 
 export interface MapLayout {
   readonly layers: readonly (readonly string[])[];
@@ -163,7 +168,8 @@ export function layoutMap(ids: readonly string[], edges: readonly Prereq[], size
     if (a.layer >= b.layer) return [];
     const [x1, y1, x2, y2] = [a.x + size.nodeW, a.y + size.nodeH / 2, b.x, b.y + size.nodeH / 2];
     const mid = (x1 + x2) / 2;
-    return [{ from, to, d: "M" + x1 + " " + y1 + " C" + mid + " " + y1 + " " + mid + " " + y2 + " " + x2 + " " + y2 }];
+    const head = "M" + x2 + " " + y2 + " L" + (x2 - HEAD.long) + " " + (y2 - HEAD.half) + " L" + (x2 - HEAD.long) + " " + (y2 + HEAD.half) + " Z";
+    return [{ from, to, d: "M" + x1 + " " + y1 + " C" + mid + " " + y1 + " " + mid + " " + y2 + " " + x2 + " " + y2, head }];
   });
   const width = layers.length === 0 ? 0 : layers.length * size.nodeW + (layers.length - 1) * size.gapX;
   const height = tallest === 0 ? 0 : tallest * rowH - size.gapY;

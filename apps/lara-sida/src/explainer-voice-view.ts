@@ -10,6 +10,7 @@
  * Nothing here moves the scroll position; focus moves only when the button it was on goes away.
  */
 import { type Answer, el } from "./dom.ts";
+import { mediaSrc, needsMacWords } from "./transport.ts";
 import {
   addLabel,
   API_EXPLAINER_CHOOSE,
@@ -255,7 +256,14 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
       npNote.textContent = refusalWords(answer.status, answer.body);
       return;
     }
-    audio.src = url;
+    // Inside Zephium the clip's bytes come through the host; a browser loads the path as it is.
+    const src = await mediaSrc(url);
+    if (mine !== press) return;
+    if (src === null) {
+      npNote.textContent = needsMacWords("The sample cannot play inside Zephium yet.");
+      return;
+    }
+    audio.src = src;
     try {
       await audio.play();
     } catch (e) {

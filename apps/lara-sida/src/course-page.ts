@@ -5,10 +5,10 @@
  * shell's "View" slot and remembered. Nothing on the page is a control that does nothing: the
  * tutor is asked whether it is on before any page offers to ask it.
  */
-import { CONTENT_VIEWS, type Screen, viewById, type ViewContext } from "./content-views.ts";
+import { type Screen, viewById, type ViewContext } from "./content-views.ts";
 import {
-  API_TUTOR, asConcept, asCourse, asGame, asProblem, asTrack, COURSE_PAGE, failureWords, GAME_WORDS, parseRoute, parseView, type Route, routeHash, routePath, sentence,
-  VIEW_KEY, type ViewId,
+  API_TUTOR, asConcept, asCourse, asGame, asProblem, asTrack, COURSE_PAGE, failureWords, GAME_WORDS, hashView, hashWithView, parseRoute, parseView, type Route, routeHash, routePath,
+  sentence, shownView, VIEW_KEY, VIEW_LABELS, type ViewId, viewsFor,
 } from "./course-data.ts";
 import { asTutorState } from "./tutor-data.ts";
 import { drawGame, drawProblem } from "./course-work.ts";
@@ -35,27 +35,31 @@ const get = (path: string): Promise<Answer> => {
   return a;
 };
 
+/** The view the person chose: kept on this device, and named in the address so a link opens it. */
 let view: ViewId = (() => {
   try {
     return parseView(localStorage.getItem(VIEW_KEY));
   } catch {
-    return "read";
+    return "learn";
   }
 })();
+const keepView = (id: ViewId): void => {
+  view = id;
+  try {
+    localStorage.setItem(VIEW_KEY, id);
+  } catch {
+    // kept for this visit only
+  }
+};
 
 /** Whether the tutor can be asked: read once, before any level is drawn. */
 const tutorOn: Promise<boolean> = getJson(API_TUTOR).then((a) => (a.status === 200 ? (asTutorState(a.body)?.on ?? false) : false));
 let tutorIsOn = false;
 
 const pickView = (id: ViewId): void => {
-  view = parseView(id);
-  try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // kept for this visit only
-  }
+  keepView(parseView(id));
   if (current) paint(current);
-  announce(view === "map" ? "Shown as a map." : "Shown for reading.");
+  announce("Shown as " + VIEW_LABELS[view] + ".");
 };
 
 const ctx: ViewContext = {
@@ -69,6 +73,7 @@ const ctx: ViewContext = {
     pickView(id);
     main.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
   },
+  random: Math.random,
 };
 
 // ---- the levels ----------------------------------------------------------------------------------
@@ -133,10 +138,13 @@ async function read(r: Route): Promise<Drawn> {
       if (!c.concept) return calm(c.reason);
       const tr = c.concept.track;
       const name = tr ? (names.get(tr.id) ?? null) : null;
+      // Its track, for Walk and Surprise: read once and kept, like every level.
+      const ta = tr ? await get(routePath({ kind: "track", id: tr.id })) : null;
+      const track = ta && ta.status === 200 ? (asTrack(ta.body)?.track ?? null) : null;
       const trail: TrailStep[] = [HOME];
       if (tr && name) trail.push({ label: name, href: at({ kind: "track", id: tr.id }) });
       trail.push({ label: c.concept.title });
-      return { nodes: [], trail, title: c.concept.title, screen: { kind: "concept", concept: c.concept, trackName: name } };
+      return { nodes: [], trail, title: c.concept.title, screen: { kind: "concept", concept: c.concept, trackName: name, track } };
     }
     case "problem": {
       const a = await get(routePath(r));
@@ -166,14 +174,20 @@ let shown = 0;
 let current: Drawn | null = null;
 
 function paint(d: Drawn): void {
-  const nodes = d.screen ? viewById(view).draw(d.screen, { ...ctx, now: Date.now() }) : d.nodes;
-  main.classList.toggle("wide", d.screen !== null && (view === "map" || d.screen.kind === "today"));
+  const now = Date.now();
+  const offered = d.screen ? viewsFor(d.screen, now) : [];
+  const shown = shownView(view, offered);
+  const nodes = d.screen ? viewById(shown).draw(d.screen, { ...ctx, now }) : d.nodes;
+  main.classList.toggle("wide", d.screen !== null && (shown === "atlas" || d.screen.kind === "today"));
+  main.dataset.view = d.screen ? shown : "";
   main.replaceChildren(...nodes);
+  // The address names the view shown, so the link opens it again; the level's history is kept.
+  if (d.screen) history.replaceState(history.state, "", hashWithView(parseRoute(location.hash), shown));
   shell.views(
     d.screen
       ? {
-          items: CONTENT_VIEWS.map((v) => ({ id: v.id, label: v.label })),
-          current: view,
+          items: offered.map((id) => ({ id, label: viewById(id).label })),
+          current: shown,
           pick: (id) => pickView(parseView(id)),
         }
       : null,
@@ -182,14 +196,9 @@ function paint(d: Drawn): void {
 
 async function show(): Promise<void> {
   const route = parseRoute(location.hash);
-  if (route.kind === "today" && route.map) {
-    view = "map";
-    try {
-      localStorage.setItem(VIEW_KEY, "map");
-    } catch {
-      // kept for this visit only
-    }
-  }
+  // A link's view wins and is kept; "#/map", the old address of the map, is the course in Map.
+  const named = route.kind === "today" && route.map ? "atlas" : hashView(location.hash);
+  if (named !== null) keepView(named);
   const mine = ++shown;
   const slow = setTimeout(() => {
     if (mine === shown) main.setAttribute("aria-busy", "true");

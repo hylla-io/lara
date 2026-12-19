@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createTrainer, step, type TrainerSample, type TrainerState } from "handstil/trainer";
 import {
   BOXES,
+  isTrained,
   boxesOf,
   handTitle,
   handTrail,
@@ -82,6 +83,16 @@ test("the one primary action keeps a box until five are written, then trains the
   expect(trainAction(with_(QUEUE, ["h"], { g: 5 }), "g").next).toBe("i");
   expect(trainAction(with_(QUEUE, LOWER.slice(1), { z: 5 }), "z")).toMatchObject({ label: "Next: a", next: "a" });
   expect(trainAction(with_(QUEUE, LOWER.filter((k) => k !== "z"), { z: 5 }), "z")).toEqual({ label: "Done with small letters", kind: "done", next: "" });
+});
+
+test("a letter counts as trained as soon as its five boxes are full, before Next is pressed", () => {
+  const s = with_(QUEUE, [], { a: BOXES, b: 2 });
+  expect(isTrained(s, "a")).toBe(true);
+  expect(isTrained(s, "b")).toBe(false);
+  expect(startOffer(s).words).toBe("Train your hand: 1 of 26 letters");
+  expect(nextToTrain(s)).toBe("b");
+  expect(trainAction(s, "a")).toEqual({ label: "Next: b", kind: "next", next: "b" });
+  expect(trainAction(s, "b").kind).toBe("keep");
 });
 
 test("Variations draws a letter only once it is learned; before, one line says why and one button goes to write it", () => {

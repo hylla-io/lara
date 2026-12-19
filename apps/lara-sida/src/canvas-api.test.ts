@@ -60,8 +60,12 @@ test("settings fall back to the contract's defaults field by field", () => {
 
 test("search hits are read, and meaning is off unless the server says on", () => {
   const s = parseSearch({ hits: [{ page: "p1", region: "r1", snippet: "x", score: 0.5, by: "words" }, { page: "p1" }], meaning: "on" });
-  expect(s).toEqual({ hits: [{ page: "p1", region: "r1", snippet: "x", score: 0.5, by: "words" }], meaning: "on" });
+  expect(s).toEqual({ hits: [{ page: "p1", region: "r1", snippet: "x", score: 0.5, by: "words" }], concepts: [], meaning: "on", fallback: null });
   expect(parseSearch({}).meaning).toBe("off");
+  expect(parseSearch({})).toEqual({ hits: [], concepts: [], meaning: "off", fallback: null });
+  const full = parseSearch({ hits: [], concepts: [{ id: "c1", title: "Limit", gist: "g", by: "both" }, { id: "c2" }], meaning: "on", fallback: "unreachable" });
+  expect([full.concepts, full.fallback]).toEqual([[{ id: "c1", title: "Limit", gist: "g", by: "both" }], "unreachable"]);
+  expect(parseSearch({ fallback: "whatever" }).fallback).toBeNull();
   expect(searchPath("a b", "both")).toBe("/api/search?q=a%20b&mode=both");
 });
 

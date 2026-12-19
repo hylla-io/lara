@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dollars, kindName, mathRow, modelWords, NOT_SET_UP, parseOpenness, providerWords, readerName, readerRow, setupLines, spendFacts } from "./settings-data.ts";
+import { companies, dollars, kindName, mathRow, meaningFacts, modelWords, NOT_SET_UP, parseOpenness, providerWords, readerName, readerRow, setupLines, spendFacts } from "./settings-data.ts";
 
 const WORDS_FOR_DEVELOPERS = /OPENROUTER_API_KEY|FUNDERA_SECRET|--read-model|server|environment|\b\d{3}\b/;
 
@@ -42,8 +42,8 @@ test("Claude Code with no providers", () => {
 });
 
 test("nothing is invented from a broken answer", () => {
-  expect(parseOpenness(null)).toEqual({ reader: null, math: null, limits: null });
-  expect(parseOpenness({ reader: { ready: true }, limits: { maxUsdPerDay: -1, spentUsdToday: 0 } })).toEqual({ reader: null, math: null, limits: null });
+  expect(parseOpenness(null)).toEqual({ reader: null, math: null, limits: null, embeddings: null });
+  expect(parseOpenness({ reader: { ready: true }, limits: { maxUsdPerDay: -1, spentUsdToday: 0 }, embeddings: { ready: true } })).toEqual({ reader: null, math: null, limits: null, embeddings: null });
   expect(setupLines(parseOpenness(null))).toEqual([]);
 });
 
@@ -66,4 +66,47 @@ test("dollars and the share of the cap", () => {
   expect(spendFacts({ maxUsdPerDay: 2, spentUsdToday: 0.5 })).toEqual({ spent: "$0.50", cap: "$2.00", percent: 25 });
   expect(spendFacts({ maxUsdPerDay: 1, spentUsdToday: 3 }).percent).toBe(100);
   expect(spendFacts({ maxUsdPerDay: 0, spentUsdToday: 0 }).percent).toBe(100);
+});
+
+const READY_EMBEDDINGS = {
+  ready: true,
+  on: false,
+  model: "google/gemini-embedding-2",
+  via: "openrouter",
+  providers: ["google-vertex", "google-ai-studio"],
+  dimensions: 1536,
+  limits: { maxUsdPerDay: 0.5, spentUsdToday: 0.0012, price: "reported" },
+  indexed: { notes: 4, concepts: 12, pictures: "sent", updating: false },
+};
+
+test("search by meaning on Settings: what is sent and to whom in plain words, the spend, and the switch", () => {
+  const o = parseOpenness({ embeddings: READY_EMBEDDINGS });
+  const m = meaningFacts(o.embeddings!);
+  expect(m).toEqual({
+    title: "Search by meaning",
+    note: "Finds notes and concepts by what they mean, not only by their words. Your concept texts, your converted text and the sections you keep as pictures go to Google through OpenRouter. Your handwriting itself is never sent for search.",
+    spend: "$0.0012 of $0.50 today.",
+    switchable: true,
+    on: false,
+  });
+  expect(m.note).not.toMatch(/gemini|1536|OPENROUTER_API_KEY/i);
+  const unknown = meaningFacts(parseOpenness({ embeddings: { ...READY_EMBEDDINGS, on: true, limits: { ...READY_EMBEDDINGS.limits, price: "not-known" } } }).embeddings!);
+  expect([unknown.spend, unknown.on]).toEqual(["Price not known, so nothing more is sent today.", true]);
+  const refused = meaningFacts(parseOpenness({ embeddings: { ...READY_EMBEDDINGS, indexed: { notes: 1, concepts: 0, pictures: "left-out" } } }).embeddings!);
+  expect(refused.note).toContain("Pictures are not accepted, so the sections you keep as pictures are found by their captions.");
+  const off = meaningFacts(parseOpenness({ embeddings: { ready: false, on: true, why: "OPENROUTER_API_KEY is not set in the server's environment" } }).embeddings!);
+  expect(off).toEqual({ title: "Search by meaning", note: NOT_SET_UP + " Search by words still works.", spend: null, switchable: false, on: false });
+  expect(parseOpenness({}).embeddings).toBeNull();
+  expect(companies(["google-vertex", "google-ai-studio", "together"])).toEqual(["Google", "Together"]);
+});
+
+test("the model, providers and size of search by meaning wait under For setting up", () => {
+  const lines = setupLines(parseOpenness({ embeddings: READY_EMBEDDINGS }));
+  expect(lines).toEqual([
+    { term: "Search model", detail: "google/gemini-embedding-2" },
+    { term: "Search providers", detail: "google-vertex, google-ai-studio" },
+    { term: "Vector size", detail: "1536" },
+    { term: "Indexed", detail: "4 notes, 12 concepts" },
+  ]);
+  expect(setupLines(parseOpenness({ embeddings: { ready: false, on: false, why: "no embedder is named" } }))).toEqual([{ term: "Search by meaning off", detail: "no embedder is named" }]);
 });

@@ -55,7 +55,8 @@ const BRACKET_LOAD = /\[\s*(["'`])(?:fetch|XMLHttpRequest|WebSocket|EventSource|
 const JOINED_ADDRESS = [
   /(["'`])[^"'`\n]*\/\1\s*\+\s*(["'`])\//g,
   /(["'`])(?:[A-Za-z][A-Za-z0-9+.-]*:)?\/\/\1\s*\+/g,
-  /(["'`])[A-Za-z][A-Za-z0-9+.-]*:\/?\1\s*\+/g,
+  // A scheme of the network joined to the rest ("https:" + ...); a key prefix such as "view:" + id is no address.
+  /(["'`])(?:https?|wss?|ftps?|sftp|file|gopher|ssh|telnet|smb|rtmp|rtsp):\/?\1\s*\+/gi,
   /\+\s*(["'`])\/\/(?:\1|[^"'`\s]*\1)/g,
 ];
 const HTML_ATTR = /(?<![\w-])(src|href|action|formaction|poster|data)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi;

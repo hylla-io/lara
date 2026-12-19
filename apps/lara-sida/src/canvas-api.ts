@@ -133,11 +133,29 @@ export interface SearchHit {
   readonly snippet: string;
   readonly score: number;
   readonly by: "words" | "meaning" | "both";
+  /** The blob key of the region's picture, for a small thumbnail. */
+  readonly picture?: string;
+  /** The picture was not sent to be matched; the region was found by its text. */
+  readonly pictureLeftOut?: true;
 }
+
+/** A course concept the search found; it opens on the course page. */
+export interface ConceptHit {
+  readonly id: string;
+  readonly title: string;
+  readonly gist: string;
+  readonly by: "words" | "meaning" | "both";
+}
+
+/** Why the answer is word matches alone though search by meaning is on. */
+export const FALLBACKS = ["not-ready", "building", "unreachable", "spent", "failed"] as const;
+export type Fallback = (typeof FALLBACKS)[number];
 
 export interface SearchAnswer {
   readonly hits: readonly SearchHit[];
+  readonly concepts: readonly ConceptHit[];
   readonly meaning: "on" | "off";
+  readonly fallback: Fallback | null;
 }
 
 // ---- small readers -------------------------------------------------------------------------
@@ -381,9 +399,29 @@ export function parseSearch(v: unknown): SearchAnswer {
     if (page === undefined || snippet === undefined || score === undefined || by === undefined) continue;
     const section = str(r?.section, 128);
     const region = str(r?.region, 128);
-    hits.push({ page, snippet, score, by, ...(section !== undefined ? { section } : {}), ...(region !== undefined ? { region } : {}) });
+    const picture = str(r?.picture, 128);
+    hits.push({
+      page,
+      snippet,
+      score,
+      by,
+      ...(section !== undefined ? { section } : {}),
+      ...(region !== undefined ? { region } : {}),
+      ...(picture !== undefined && /^[0-9a-f]{64}$/.test(picture) ? { picture } : {}),
+      ...(r?.pictureLeftOut === true ? { pictureLeftOut: true as const } : {}),
+    });
   }
-  return { hits, meaning };
+  const concepts: ConceptHit[] = [];
+  for (const c of Array.isArray(o?.concepts) ? (o.concepts as unknown[]).slice(0, 20) : []) {
+    const r = rec(c);
+    const id = str(r?.id, 200);
+    const title = str(r?.title, 300);
+    const by = oneOf(r?.by, ["words", "meaning", "both"] as const);
+    if (id === undefined || title === undefined || by === undefined) continue;
+    concepts.push({ id, title, gist: str(r?.gist, 600) ?? "", by });
+  }
+  const fallback = oneOf(o?.fallback, FALLBACKS) ?? null;
+  return { hits, concepts, meaning, fallback };
 }
 
 // ---- requests ------------------------------------------------------------------------------

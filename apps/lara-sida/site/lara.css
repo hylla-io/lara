@@ -501,6 +501,11 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .menu-note:empty{display:none}
 .menu-hits{margin:6px 0 4px}
 .menu-hits .row .t b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* a region's picture beside its hit: ink on paper in either theme */
+.menu-hits .row .thumb{flex:none;width:44px;height:44px;border-radius:var(--r-s);object-fit:contain;background:#fff;border:1px solid var(--line)}
+.menu-concepts{margin:6px 0 4px}
+.menu-concepts .row .t b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.menu-concepts .row .t span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .menu-sync{display:flex;align-items:center;gap:8px;margin:4px 6px 6px;color:var(--ink-3)}
 .menu-sync .sync-dot{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
 [data-sync=saving] .menu-sync .sync-dot{background:var(--unsure)}
@@ -554,6 +559,22 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .cmap-card h2:focus-visible{outline:2.5px solid var(--focus)}
 .cmap-card .eyebrow{margin-bottom:6px}
 .cmap-gist{color:var(--ink-2)}
+.cmap-books{margin-top:18px;max-width:640px}
+/* course views: Walk (option 3) and Surprise (option 5), one card in the hand */
+.walk-card,.wild-card{margin-top:22px;max-width:640px}
+.walk-card h2,.wild-card h2{margin:0 0 8px}
+.walk-card h2:focus,.wild-card h2:focus{outline:none}
+.walk-card h2:focus-visible,.wild-card h2:focus-visible{outline:2.5px solid var(--focus)}
+.walk-gist,.index-gist{font-size:clamp(17px,1.9vw,19px);line-height:1.5;color:var(--ink-2);margin:0;text-wrap:pretty}
+.walk-card .more{margin-top:14px}
+.walk-count{margin:16px 0 0}
+.walk-nav{margin-top:14px}
+.walk-nav .primary{margin-left:auto}
+.wild-card .btns{margin-top:16px}
+.wild-card .btns:empty{display:none}
+.wild-ways{margin-top:16px;max-width:640px}
+.shelf-box{margin-top:28px;max-width:640px;display:grid;gap:6px}
+.shelf{width:100%;min-height:44px;margin:0;accent-color:var(--a,var(--accent))}
 .imath{display:inline-block;vertical-align:middle;max-width:100%;overflow-x:auto;margin:0 -3px}
 .imath svg{display:block;fill:currentColor}
 /* a formula inside a sentence sits on the line's baseline (math-inline.ts sets how far its picture hangs below) */

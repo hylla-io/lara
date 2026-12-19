@@ -60,9 +60,20 @@ test("a static file answers one byte range with 206 and keeps the security heade
   expect([head.status, head.headers.get("content-length"), (await head.arrayBuffer()).byteLength]).toEqual([200, "844", 0]);
 });
 
-test("--embed and its cap flags reach the server's options", () => {
-  const command = entry.parseCommand(["--embed", "openai:text-embedding-3-small", "--embed-max-usd-per-day", "0.5"]);
+test("--embed and its routing, size, cap and price flags reach the server's options", () => {
+  const command = entry.parseCommand([
+    "--embed", "openrouter:google/gemini-embedding-2", "--embed-provider", "google-vertex", "--embed-dimensions", "1536", "--embed-max-usd-per-day", "0.5", "--embed-usd-per-million", "0.2",
+  ]);
   if (command.kind !== "serve") throw new Error("not the plain server");
   const options = entry.serverOptions(command.args, "/d");
-  expect([options.embed, options.embedMaxUsdPerDay, options.embedEstimateUsdPerCall]).toEqual([{ provider: "openai", model: "text-embedding-3-small" }, 0.5, 0.01]);
+  expect(options.embedSettings).toEqual({
+    spec: { provider: "openrouter", model: "google/gemini-embedding-2" },
+    providers: ["google-vertex"],
+    dimensions: 1536,
+    maxUsdPerDay: 0.5,
+    usdPerMillionTokens: 0.2,
+  });
+  const none = entry.parseCommand([]);
+  if (none.kind !== "serve") throw new Error("not the plain server");
+  expect(entry.serverOptions(none.args, "/d").embedSettings).toBeNull();
 });

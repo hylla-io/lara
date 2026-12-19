@@ -5,6 +5,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { APPLET_FILES_PREFIX, buildManifest, isAppletPath, type Manifest, sha256Hex } from "lara-delat";
+import { inAppletCopy } from "lara-sida";
 import { contentType } from "./rules.ts";
 
 export interface AppletFile {
@@ -29,10 +30,15 @@ export async function readTree(root: string, prefix = ""): Promise<Map<string, U
   return out;
 }
 
-/** Builds the applet from static files and bundles (bundle keys are URL paths like /assets/x.js). */
-export async function buildApplet(options: { statics: ReadonlyMap<string, Uint8Array>; bundles: ReadonlyMap<string, string> }): Promise<Applet> {
+/**
+ * Builds the applet from static files and bundles (bundle keys are URL paths like /assets/x.js).
+ * Static folders the site layout keeps out of the copy (lara-sida's appletSkip: the design
+ * mock-ups) are left out; the server still serves them to a browser.
+ */
+export async function buildApplet(options: { statics: ReadonlyMap<string, Uint8Array>; bundles: ReadonlyMap<string, string>; inCopy?: (path: string) => boolean }): Promise<Applet> {
+  const inCopy = options.inCopy ?? ((p: string) => inAppletCopy(p));
   const files = new Map<string, AppletFile>();
-  for (const [path, bytes] of options.statics) if (isAppletPath(path)) files.set(path, { bytes, type: contentType(path) });
+  for (const [path, bytes] of options.statics) if (isAppletPath(path) && inCopy(path)) files.set(path, { bytes, type: contentType(path) });
   for (const [url, text] of options.bundles) {
     const path = url.replace(/^\//, "");
     if (isAppletPath(path)) files.set(path, { bytes: new TextEncoder().encode(text), type: contentType(path) });

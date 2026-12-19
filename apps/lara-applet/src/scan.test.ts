@@ -74,4 +74,7 @@ test("a bracket reach to fetch and an address joined at run time are unchecked",
   expect(r.refs).toEqual([]);
   expect([...new Set(r.unchecked.map((u) => u.line))]).toEqual([1, 2, 3, 4, 5]);
   expect(scanFile("assets/ink-page.js", 'const s = "a" + "b"; fetch("/api/x" + q)', has).unchecked).toEqual([]);
+  // Store keys made with a colon are not addresses; a network scheme joined at run time still is.
+  const keys = scanFile("assets/ink-page.js", 'const v = "view:" + id;\nconst c = "lara-unsent:" + p;\nconst w = "WSS:" + host;\nconst f = \'file:/\' + p;', has);
+  expect(keys.unchecked.map((u) => u.line)).toEqual([3, 4]);
 });

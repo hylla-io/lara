@@ -121,7 +121,15 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       const n = await filled.count();
       await page.getByRole("button", { name: "Redo box " + n }).click();
       await eventually("a box emptied", async () => (await filled.count()) === n - 1);
+      const count = page.locator("#letters-h .count");
+      const trainedBefore = Number(/^(\d+) of/.exec((await count.textContent()) ?? "")?.[1] ?? NaN);
       await writeAll(page);
+      // The letter counts as trained as soon as its five boxes are full, before Next is pressed, and is saved.
+      await eventually("the count takes the full letter", async () => Number(/^(\d+) of/.exec((await count.textContent()) ?? "")?.[1] ?? NaN) === trainedBefore + 1);
+      await eventually("the trained letter is saved", async () => {
+        const stored = (await (await page.request.get(base + "/api/hand")).json()) as { progress?: { entries?: Record<string, { status?: string }> } | null };
+        return Object.values(stored.progress?.entries ?? {}).some((e) => e.status === "accepted");
+      }, 10_000);
       const next = ((await primary.textContent()) ?? "").replace(/^Next: /, "");
       assert(next.length === 1, "after five boxes the action is not Next: " + (await primary.textContent()));
       const done = page.locator(".hand-letters li.done");

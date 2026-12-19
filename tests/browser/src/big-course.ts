@@ -16,6 +16,8 @@ const PER_UNIT = 10;
 /** The files of the big course folder, by name. Every word is made up for this test. */
 export function bigCourseFiles(): Map<string, string> {
   const source = { id: "big", title: "A Long Made-Up Book", authors: ["Test Fixture"], licence: "public-domain", redistributable: true };
+  // A second book that holds one idea again: the idea joined across books shows both.
+  const second = { id: "again", title: "A Second Made-Up Book", authors: ["Test Fixture"], licence: "public-domain", redistributable: true };
   const by = [{ by: "source", id: "big" }];
   const concepts: { id: string; title: string; kind: string; one_line: string; short: string; deep: never[]; spans: { source: string; chapter: string; section: string }[]; evidence: string }[] = [];
   const edges: { from: string; to: string; kind: string; assertedBy: typeof by }[] = [];
@@ -24,14 +26,14 @@ export function bigCourseFiles(): Map<string, string> {
     const unit = Math.floor(i / PER_UNIT) + 1;
     concepts.push({
       id: "big/idea-" + i, title: "Idea " + (i + 1), kind: "definition", one_line: "Made-up idea number " + (i + 1) + " of the long book.", short: "", deep: [],
-      spans: [{ source: "big", chapter: "Chapter " + unit + ". Part " + unit, section: unit + ".1 A section" }], evidence: "source",
+      spans: [{ source: "big", chapter: "Chapter " + unit + ". Part " + unit, section: unit + ".1 A section" }, ...(i === 37 ? [{ source: "again", chapter: "Chapter 2. Again", section: "2.3 The same idea" }] : [])], evidence: "source",
     });
     if (i > 0) edges.push({ from: "big/idea-" + (i - 1), to: "big/idea-" + i, kind: "prereq", assertedBy: by });
     if (i % 5 === 4) problems.push({ id: "big/p" + i, statement: [{ kind: "text", text: "Use idea " + (i + 1) + "." }], concepts: ["big/idea-" + i], difficulty: 2, answer: { kind: "free", value: "", check: { method: "person" } }, hints: [], solution: [] });
   }
   for (let i = 0; i < 12; i++)
     concepts.push({ id: "big/extra-" + i, title: "Extra " + (i + 1), kind: "definition", one_line: "A made-up idea of the short track.", short: "", deep: [], spans: [{ source: "big", chapter: "Chapter 41. Extras", section: "41.1 Extras" }], evidence: "source" });
-  const graph = { format: "karta", version: 1, sources: [source], concepts, edges, problems, lessons: [], tours: [], scenes: [], merges: [] };
+  const graph = { format: "karta", version: 1, sources: [source, second], concepts, edges, problems, lessons: [], tours: [], scenes: [], merges: [] };
   const units = Array.from({ length: UNITS }, (_, u) => ({
     id: "unit/big-track/" + (u + 1), title: "Unit about part " + (u + 1), concepts: Array.from({ length: PER_UNIT }, (_, k) => "big/idea-" + (u * PER_UNIT + k)),
     readings: [{ source: "big", chapter: "Chapter " + (u + 1) + ". Part " + (u + 1), section: u + 1 + ".1 A section" }],
@@ -122,14 +124,45 @@ export async function bigCourseSteps(suite: Suite, browser: Browser, shots: stri
         await page.goto(base + "/course.html#/track/big-track");
         await page.locator("h1", { hasText: "Abstract algebra" }).waitFor();
         await page.locator(".bar .menu-btn").click();
-        await page.locator('#shell-menu [data-view="map"]').click();
+        await page.locator('#shell-menu [data-view="atlas"]').click();
         await page.keyboard.press("Escape");
         await eventually("40 unit nodes", async () => (await page.locator(".cnode").count()) === UNITS);
         await shot("track-map", false);
         await page.locator(".bar .menu-btn").click();
-        await page.locator('#shell-menu [data-view="read"]').click();
+        await page.locator('#shell-menu [data-view="learn"]').click();
         await page.keyboard.press("Escape");
         noErrors(watch, "the big track's map");
+      });
+
+      await suite.step("big course " + name + ": an idea in two books shows both on its map; Walk and Surprise go along 400 ideas", async () => {
+        await page.goto(base + "/course.html#/concept/big%2Fidea-37?view=atlas");
+        await page.locator(".cmap-books").waitFor();
+        const books = await page.locator(".cmap-books .row b").allInnerTexts();
+        assert(books.join(",") === "A Long Made-Up Book,A Second Made-Up Book", "the idea's books are " + books.join(","));
+        await page.locator(".cmap-books p", { hasText: "In 2 of your books" }).waitFor();
+        await shot("concept-two-books", false);
+        // Walk stands on idea 38: Back and Next are its neighbours on the path, and the link keeps the view.
+        await page.goto(base + "/course.html#/concept/big%2Fidea-37?view=walk");
+        await page.locator(".walk-card .walk-count", { hasText: "Idea 8 of 10" }).waitFor();
+        await page.locator(".walk-nav a", { hasText: "Next" }).click();
+        await page.waitForURL(/#\/concept\/big%2Fidea-38\?view=walk$/);
+        await page.locator("h1", { hasText: "Idea 39" }).waitFor();
+        await page.locator(".walk-nav a", { hasText: "Back" }).click();
+        await page.locator("h1", { hasText: "Idea 38" }).waitFor();
+        // Surprise: the shelf is one control however long the track; sliding it changes the card in the hand.
+        await page.goto(base + "/course.html#/track/big-track?view=wild");
+        await page.locator(".wild-card h2", { hasText: "Idea 1" }).waitFor();
+        assert((await page.locator(".shelf").count()) === 1, "the shelf is not one control");
+        await page.locator(".shelf").focus();
+        for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
+        await page.locator(".wild-card h2", { hasText: "Idea 4" }).waitFor();
+        await page.locator(".shelf-label", { hasText: "(4 of 400)" }).waitFor();
+        await shot("track-wild", false);
+        await page.locator(".wild-card a", { hasText: "Open" }).click();
+        await page.waitForURL(/#\/concept\/big%2Fidea-3\?view=wild$/);
+        await page.locator(".shelf-label", { hasText: "(4 of 400)" }).waitFor();
+        await page.goto(base + "/course.html#/track/big-track?view=learn");
+        noErrors(watch, "the big course's views");
       });
 
       await suite.step("big course " + name + ": a game leads on to the next of its kind, named by the server", async () => {

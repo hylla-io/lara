@@ -18,7 +18,7 @@ export {
 } from "./mastery.ts";
 export { gradeAnswer, type Verdict } from "./answer.ts";
 export {
-  decodeIndex, emptyIndex, encodeIndex, type IndexHit, type IndexText, type IndexUpdate, searchText, type SearchOptions, searchVectors,
+  decodeIndex, emptyIndex, encodeIndex, type IndexHit, type IndexPicture, type IndexText, itemHash, type PictureBytes, type IndexUpdate, searchText, type SearchOptions, searchVectors,
   type TextEmbedder, textHash, unit, updateIndex, type UpdateOptions, VECTOR_FORMAT, VECTOR_FORMAT_VERSION, VECTOR_KINDS, type VectorHeader,
   type VectorIndex, type VectorItem, type VectorKind, VectorModelError,
 } from "./vector-index.ts";

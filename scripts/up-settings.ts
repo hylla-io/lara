@@ -26,7 +26,37 @@ export interface UpSettings {
   readonly tutorProviders: readonly string[];
   /** Start the math service (needs uv). */
   readonly math: boolean;
+  /**
+   * Search by meaning: one multimodal embedding model through OpenRouter. With on false the server
+   * names no embedder and nothing is sent; with on true it is set up, and still sends nothing until
+   * the person switches search by meaning on in Settings.
+   */
+  readonly embeddings: Embeddings;
 }
+
+export interface Embeddings {
+  readonly on: boolean;
+  /** An OpenRouter embedding model id. */
+  readonly model: string;
+  /** OpenRouter provider slugs allowed to serve it, with no fallbacks. */
+  readonly providers: readonly string[];
+  /** The vector size asked for (the request's dimensions field). */
+  readonly dimensions: number;
+  /** The embedder's own daily cap, apart from the reader's. */
+  readonly usdPerDay: number;
+  /** Dollars per million input tokens, used only when a reply names no cost; null: "price not known". */
+  readonly usdPerMillion: number | null;
+}
+
+/** Google's multimodal embedding model, served by Google only, at 1536 dimensions, under $0.50 a day. */
+export const DEFAULT_EMBEDDINGS: Embeddings = {
+  on: false,
+  model: "google/gemini-embedding-2",
+  providers: ["google-vertex", "google-ai-studio"],
+  dimensions: 1536,
+  usdPerDay: 0.5,
+  usdPerMillion: null,
+};
 
 /** What runs with no lara.local.json: this Mac only, no model chosen, small caps. */
 export const DEFAULT_SETTINGS: UpSettings = {
@@ -39,6 +69,7 @@ export const DEFAULT_SETTINGS: UpSettings = {
   tutor: null,
   tutorProviders: [],
   math: true,
+  embeddings: DEFAULT_EMBEDDINGS,
 };
 
 /** Words that mark a field as a secret. Keys come from the shell's environment, never from this file. */
@@ -120,7 +151,7 @@ export function parseSettings(text: string, file = SETTINGS_FILE): UpSettings {
         "Remove it, set the key in your shell (for example: export OPENROUTER_API_KEY=...), and start again.",
     );
   }
-  const top = objectAt(raw, file, ["host", "behindHttps", "dataDir", "server", "voices", "reader", "tutor", "tutorProviders", "math"]);
+  const top = objectAt(raw, file, ["host", "behindHttps", "dataDir", "server", "voices", "reader", "tutor", "tutorProviders", "math", "embeddings"]);
   const d = DEFAULT_SETTINGS;
   let host: string | null = d.host;
   if (top.host !== undefined && top.host !== null) {
@@ -164,7 +195,22 @@ export function parseSettings(text: string, file = SETTINGS_FILE): UpSettings {
   const tutorProviders = top.tutorProviders === undefined ? [] : stringsAt(top.tutorProviders, "tutorProviders", SLUG);
   if (tutor?.startsWith("openrouter:") && tutorProviders.length === 0) throw new SettingsError("an openrouter: tutor needs tutorProviders, the providers allowed to serve it");
   const math = top.math === undefined ? d.math : boolAt(top.math, "math");
-  return { host, behindHttps, dataDir, server, voices, reader, tutor, tutorProviders, math };
+  const e = top.embeddings === undefined ? {} : objectAt(top.embeddings, "embeddings", ["on", "model", "providers", "dimensions", "usdPerDay", "usdPerMillion"]);
+  const de = d.embeddings;
+  if (e.model !== undefined && (typeof e.model !== "string" || !MODEL.test(e.model))) throw new SettingsError("embeddings.model must be a model id such as vendor/model");
+  if (e.dimensions !== undefined && (typeof e.dimensions !== "number" || !Number.isInteger(e.dimensions) || e.dimensions < 1 || e.dimensions > 8192)) {
+    throw new SettingsError("embeddings.dimensions must be a whole number from 1 to 8192, such as 1536");
+  }
+  const embeddings: Embeddings = {
+    on: e.on === undefined ? de.on : boolAt(e.on, "embeddings.on"),
+    model: (e.model as string | undefined) ?? de.model,
+    providers: e.providers === undefined ? de.providers : stringsAt(e.providers, "embeddings.providers", SLUG),
+    dimensions: (e.dimensions as number | undefined) ?? de.dimensions,
+    usdPerDay: e.usdPerDay === undefined ? de.usdPerDay : dollarsAt(e.usdPerDay, "embeddings.usdPerDay", 100),
+    usdPerMillion: e.usdPerMillion === undefined || e.usdPerMillion === null ? de.usdPerMillion : dollarsAt(e.usdPerMillion, "embeddings.usdPerMillion", 1000),
+  };
+  if (embeddings.on && embeddings.providers.length === 0) throw new SettingsError('embeddings.providers must name the providers allowed to serve the model, such as ["google-vertex"]');
+  return { host, behindHttps, dataDir, server, voices, reader, tutor, tutorProviders, math, embeddings };
 }
 
 export interface Commands {
@@ -188,6 +234,7 @@ export function buildCommands(settings: UpSettings, where: { readonly bun: strin
       "--max-usd-per-day", String(r.usdPerDay),
       "--data", data,
       ...(settings.math ? [] : ["--no-math"]),
+      ...embedFlags(settings.embeddings),
     ],
     voices: [
       where.bun, join(where.root, "apps", "lara-rost", "src", "serve.ts"),
@@ -197,6 +244,18 @@ export function buildCommands(settings: UpSettings, where: { readonly bun: strin
       "--data", join(data, "rost"),
     ],
   };
+}
+
+/** The server's flags for search by meaning; none when it is off. */
+export function embedFlags(e: Embeddings): string[] {
+  if (!e.on) return [];
+  return [
+    "--embed", "openrouter:" + e.model,
+    ...e.providers.flatMap((p) => ["--embed-provider", p]),
+    "--embed-dimensions", String(e.dimensions),
+    "--embed-max-usd-per-day", String(e.usdPerDay),
+    ...(e.usdPerMillion !== null ? ["--embed-usd-per-million", String(e.usdPerMillion)] : []),
+  ];
 }
 
 export type Env = Readonly<Record<string, string | undefined>>;
@@ -228,6 +287,7 @@ export function featuresOff(settings: UpSettings, env: Env): string[] {
   if (voiceKeys.length === 2) off.push("Paid voices are off: OPENAI_API_KEY and OPENROUTER_API_KEY are not set. The Mac's own voices work.");
   else if (voiceKeys.length === 1) off.push("Some paid voices are off: " + voiceKeys[0] + " is not set.");
   if (!settings.math) off.push("Math checks are off: math is false in " + SETTINGS_FILE + ".");
+  if (settings.embeddings.on && !set(env, "OPENROUTER_API_KEY")) off.push("Search by meaning is off: OPENROUTER_API_KEY is not set. Search by words works.");
   return off;
 }
 

@@ -5,8 +5,9 @@
  *   "For setting up", and nowhere else;
  * - the panel's search lists hits under one heading with their count; a hit on the same page glides
  *   there and leaves Back, which returns; a hit on another page opens it with Back to here;
- * - Words | Meaning shows only when the server says it can search by meaning (here a route says
- *   so, since no embedder runs in the suite), and each choice asks the server in its own mode.
+ * - one search box: with search by meaning switched on but not set up, the word hits answer and the
+ *   panel says so in one plain line (search by meaning itself is pressed in meaning.ts, on its own
+ *   server with a fake embedder).
  */
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
@@ -105,7 +106,6 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         // The count is in the heading; the note says only what the heading does not.
         const note = (await page.textContent(PANEL + " .menu-note")) ?? "";
         assert(total === rows ? note === "" : note === "The best " + rows + " of " + total + " are shown.", "the note says: " + note);
-        assert(await page.locator(PANEL + " .menu-find").isHidden(), "Meaning is offered with no embedder");
         await page.screenshot({ path: join(shots, name + "-" + scheme + "-search.png") });
         await noSideways(page, "search");
         // The hit on this page: a glide, no load, and Back.
@@ -131,34 +131,24 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         noErrors(watch, "search " + tag);
       });
 
-      await suite.step("search (" + tag + "): Words | Meaning shows when the server can search by meaning, and each asks in its own mode", async () => {
-        const modes: string[] = [];
-        // No embedder runs here: the answer is the server's own, marked as if meaning were on.
-        await page.route("**/api/search?**", async (route) => {
-          modes.push(new URL(route.request().url()).searchParams.get("mode") ?? "");
-          const res = await route.fetch();
-          const body = (await res.json()) as Record<string, unknown>;
-          await route.fulfill({ response: res, json: { ...body, meaning: "on" } });
-        });
-        await page.evaluate(() => sessionStorage.removeItem("lara-search-meaning"));
-        await page.reload();
-        await page.locator("#ink").waitFor();
-        await openMenu(page);
-        await page.locator(PANEL + " .menu-find").waitFor({ state: "visible" });
-        assert((await page.getAttribute(PANEL + ' [data-find="words"]', "aria-pressed")) === "true", "Words is not the start");
-        await page.fill(PANEL + " input[type=search]", "Pythagoras");
-        await Promise.all([page.waitForResponse((r) => r.url().includes("q=Pythagoras&mode=words")), page.press(PANEL + " input[type=search]", "Enter")]);
-        assert(modes.at(-1) === "words", "the first search asked in mode " + modes.at(-1));
-        await Promise.all([page.waitForResponse((r) => r.url().includes("mode=both")), page.click(PANEL + ' [data-find="meaning"]')]);
-        assert(modes.at(-1) === "both", "Meaning asked in mode " + modes.at(-1));
-        assert((await page.getAttribute(PANEL + ' [data-find="meaning"]', "aria-pressed")) === "true", "Meaning is not marked");
-        assert(((await page.textContent(PANEL + " .menu-find")) ?? "").includes("sent out"), "Meaning does not say what leaves the Mac");
-        await page.locator(PANEL + " .menu-hits:not([hidden]) a").first().waitFor();
-        await page.screenshot({ path: join(shots, name + "-" + scheme + "-search-meaning.png") });
-        await noSideways(page, "meaning");
-        await Promise.all([page.waitForResponse((r) => r.url().includes("q=Pythagoras&mode=words")), page.click(PANEL + ' [data-find="words"]')]);
-        assert(modes.at(-1) === "words", "Words asked in mode " + modes.at(-1));        await closeMenu(page);
-        await page.unroute("**/api/search?**");
+      await suite.step("search (" + tag + "): switched on with nothing set up, words answer and the panel says so in one plain line", async () => {
+        // This server names no embedder: the switch alone sends nothing, and the answer says meaning is not ready.
+        const on = await page.request.put(base + "/api/search/meaning", { data: { on: true } });
+        assert(on.ok(), "PUT /api/search/meaning answered " + on.status());
+        try {
+          await page.reload();
+          await page.locator("#ink").waitFor();
+          await search(page, "Pythagoras");
+          const note = (await page.textContent(PANEL + " .menu-note")) ?? "";
+          assert(note.startsWith("Search by meaning is not set up on your Mac yet, so these are word matches."), "the note says: " + note);
+          assert(!FOR_DEVELOPERS.test(note), "the note shows words for developers: " + note);
+          assert((await page.locator(PANEL + " .menu-find").count()) === 0, "a Words | Meaning choice is still in the panel");
+          await page.screenshot({ path: join(shots, name + "-" + scheme + "-search-not-ready.png") });
+          await noSideways(page, "not ready");
+          await closeMenu(page);
+        } finally {
+          await page.request.put(base + "/api/search/meaning", { data: { on: false } });
+        }
         noErrors(watch, "meaning " + tag);
       });
       await suite.step("card and rows (" + tag + "): a typed card's every view, its primary and More; every control in This page and Pen and paper", async () => {

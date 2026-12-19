@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cornerAfterKey, cornerWords, FIND_WORDS, hitRows, hitsWords, HITS_SHOWN, searchMode, menuLabel, nearestCorner, parseCorner, parseTheme, PLACES, placeOf, shownPlaces, sideAttr, SYNC_WORDS, trailOf } from "./shell.ts";
+import { conceptRows, conceptsWords, cornerAfterKey, cornerWords, FALLBACK_WORDS, hitRows, hitsWords, HITS_SHOWN, menuLabel, nearestCorner, parseCorner, parseTheme, PLACES, placeOf, shownPlaces, sideAttr, SYNC_WORDS, trailOf } from "./shell.ts";
 
 test("the six places, in their order, each with its own address", () => {
   expect(PLACES.map((p) => p.label)).toEqual(["Notebook", "Course", "Tutor", "My hand", "Explainers", "Settings"]);
@@ -77,10 +77,24 @@ test("the count of hits in words", () => {
   expect(hitsWords(3)).toBe("3 places found.");
 });
 
-test("meaning is asked for only when the server has it, and then with words too", () => {
-  expect(searchMode("words", true)).toBe("words");
-  expect(searchMode("meaning", true)).toBe("both");
-  expect(searchMode("meaning", false)).toBe("words");
-  expect(FIND_WORDS.words).toContain("Free");
-  expect(FIND_WORDS.meaning).toContain("sent out");
+test("a region's picture becomes a thumbnail address; a picture not searched and a picture alone are named", () => {
+  const key = "a".repeat(64);
+  const answer = { hits: [{ page: "p1", region: "r1", snippet: "", score: 1, by: "meaning", picture: key, pictureLeftOut: true }, { page: "p1", region: "r2", snippet: "x", score: 1, by: "words", picture: "not-a-key" }], meaning: "on" };
+  const rows = hitRows(answer, null);
+  expect(rows[0]).toEqual({ title: "A marked picture", where: "Page p1 · by meaning · picture not searched", href: "/?page=p1&region=r1", page: "p1", region: "r1", thumb: "/api/blob/" + key });
+  expect(rows[1]?.thumb).toBeUndefined();
+});
+
+test("concepts become rows that open the course at the concept; the gist says what it is", () => {
+  const answer = { hits: [], concepts: [{ id: "c/limit", title: "Limit", gist: "What a function approaches.", score: 1, by: "meaning" }, { title: "no id" }], meaning: "on" };
+  expect(conceptRows(answer)).toEqual([{ title: "Limit", where: "What a function approaches.", href: "/course.html#/concept/c%2Flimit" }]);
+  expect(conceptsWords(1)).toBe("1 concept found.");
+  expect(conceptsWords(2)).toBe("2 concepts found.");
+});
+
+test("each fallback is one plain line that says the matches are by words, with no word for developers", () => {
+  for (const line of Object.values(FALLBACK_WORDS)) {
+    expect(line).toMatch(/^Search by meaning .+, so these are word matches\.$/);
+    expect(line).not.toMatch(/OPENROUTER|server|HTTP|key|\b[45]0\d\b/i);
+  }
 });

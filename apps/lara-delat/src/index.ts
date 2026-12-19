@@ -184,6 +184,7 @@ export {
   stepLines,
   type StepVerdict,
 } from "./canvas.ts";
+export { displayLatex, firstRelation, latexRows, ROW_ENVIRONMENTS } from "./latex-lines.ts";
 export {
   type AnswerReply,
   type BookRef,

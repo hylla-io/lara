@@ -60,7 +60,7 @@ const sideways = (page: Page): Promise<number> => page.evaluate(() => document.d
 const pastEdge = (page: Page): Promise<number> =>
   page.evaluate(() => [...document.querySelectorAll(".cnode")].filter((b) => { const r = b.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; }).length);
 
-async function pickView(page: Page, id: "read" | "map"): Promise<void> {
+async function pickView(page: Page, id: "learn" | "atlas" | "walk" | "wild"): Promise<void> {
   await page.locator(".bar .menu-btn").click();
   await page.locator('#shell-menu [data-view="' + id + '"]').click();
   assert((await page.getAttribute('#shell-menu [data-view="' + id + '"]', "aria-pressed")) === "true", "the view " + id + " is not marked chosen");
@@ -106,7 +106,7 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         assert(kinds.join(",") === "What does it need?,Match each statement to its name,Puzzle of the day,Problem of the week", "the game kinds are " + kinds.join(","));
         await shot("today");
         await page.locator(".next-card a.btn.primary").click();
-        await page.waitForURL(/#\/concept\/c%2Ffunction$/);
+        await page.waitForURL(/#\/concept\/c%2Ffunction(\?view=\w+)?$/);
         await page.locator("h1", { hasText: "Function" }).waitFor();
         noErrors(watch, "today");
       });
@@ -114,7 +114,7 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
       await suite.step("course " + name + ": the Map view starts high, a gist card first, and goes in level by level", async () => {
         await page.goto(base + "/course.html#/");
         await page.locator("h1", { hasText: "Today" }).waitFor();
-        await pickView(page, "map");
+        await pickView(page, "atlas");
         // The course as its two tracks, never every concept; the card shows the track he is in.
         await eventually("two track nodes", async () => (await page.locator(".cnode").count()) === 2);
         await page.locator(".cmap-card h2", { hasText: "Calculus 1" }).waitFor();
@@ -125,18 +125,18 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         assert((await puzzles.getAttribute("aria-pressed")) === "true", "the node is not marked chosen");
         await page.locator('.cnode[data-id="calculus-1"]').click();
         await page.locator(".cmap-card a", { hasText: "Go in" }).click();
-        await page.waitForURL(/#\/track\/calculus-1$/);
+        await page.waitForURL(/#\/track\/calculus-1(\?view=\w+)?$/);
         // A track as its units; a unit goes in to its ideas, between the units around it.
         await eventually("two unit nodes", async () => (await page.locator(".cnode").count()) === 2);
         await page.locator('.cnode[data-id="unit/calculus-1/1"]').click();
         await page.locator(".cmap-card a", { hasText: "Go in" }).click();
-        await page.waitForURL(/#\/track\/calculus-1\/0$/);
+        await page.waitForURL(/#\/track\/calculus-1\/0(\?view=\w+)?$/);
         await page.locator(".cmap-band", { hasText: "Unit 1 of 2: Limits" }).waitFor();
         await page.locator('.cnode[data-id="c/limit"]').click();
         await page.locator(".cmap-card", { hasText: "The value a function approaches near a point." }).waitFor();
         await shot("map-unit", false);
         await page.locator(".cmap-card a", { hasText: "More" }).click();
-        await page.waitForURL(/#\/concept\/c%2Flimit$/);
+        await page.waitForURL(/#\/concept\/c%2Flimit(\?view=\w+)?$/);
         // A concept in Map view: its gist card first, its neighbours around it.
         await page.locator(".cmap-band", { hasText: "This idea" }).waitFor();
         await page.locator(".cmap-card", { hasText: "The value a function approaches near a point." }).waitFor();
@@ -147,12 +147,102 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         // Its own card's More opens it to read.
         await page.locator(".cmap-card button", { hasText: "More" }).click();
         await page.locator("main .lede", { hasText: "The value a function approaches near a point." }).waitFor();
-        assert((await page.getAttribute('#shell-menu [data-view="read"]', "aria-pressed")) === "true", "More did not switch to Read");
+        assert((await page.getAttribute('#shell-menu [data-view="learn"]', "aria-pressed")) === "true", "More did not switch to Learn");
         await page.goto(base + "/map.html");
-        await page.waitForURL(/\/course\.html#\/map$/);
+        await page.waitForURL(/\/course\.html#\/(map|\?view=atlas)$/);
         await page.locator(".cnode").first().waitFor();
-        await pickView(page, "read");
+        await pickView(page, "learn");
         noErrors(watch, "the map view");
+      });
+
+      await suite.step("course " + name + ": each level offers only the views that show something new, and says progress once", async () => {
+        const offered = async (): Promise<string> => (await page.locator("#shell-menu [data-view]").evaluateAll((bs) => bs.map((b) => (b as HTMLElement).dataset.view))).join(",");
+        await page.goto(base + "/course.html#/?view=learn");
+        await page.locator("h1", { hasText: "Today" }).waitFor();
+        assert((await offered()) === "learn,atlas", "today offers " + (await offered()));
+        // No track says "0 of N learned": progress shows once there is some.
+        assert(!/\b0 of \d+/.test(await page.locator("main").innerText()), "today repeats a zero count");
+        await page.goto(base + "/course.html#/track/calculus-1?view=learn");
+        await page.locator("h1", { hasText: "Calculus 1" }).waitFor();
+        assert((await offered()) === "learn,atlas,walk,wild", "the track offers " + (await offered()));
+        assert(!/\b0 of \d+/.test(await page.locator(".units").innerText()), "a unit row repeats a zero count");
+        // A track of problems alone has nothing to map, walk or draw from: no View choice at all.
+        await page.goto(base + "/course.html#/track/puzzles");
+        await page.locator("h1", { hasText: "Puzzles" }).waitFor();
+        assert((await page.locator("#shell-menu [data-view]").count()) === 0, "the puzzles track offers views it cannot fill");
+        assert(await page.locator("#shell-menu .menu-views").isHidden(), "an empty View choice shows");
+        noErrors(watch, "the offered views");
+      });
+
+      await suite.step("course " + name + ": Walk goes one idea at a time from the ≡ panel; its link reopens Walk", async () => {
+        await page.goto(base + "/course.html#/track/calculus-1?view=learn");
+        await page.locator("h1", { hasText: "Calculus 1" }).waitFor();
+        await pickView(page, "walk");
+        await page.waitForURL(/#\/track\/calculus-1\?view=walk$/);
+        const card = page.locator(".walk-card");
+        await card.locator("h2", { hasText: "Function" }).waitFor();
+        assert((await card.locator(".walk-nav button", { hasText: "Back" }).count()) === 0, "the first stop offers Back");
+        await card.locator(".walk-nav button", { hasText: "Next" }).click();
+        await card.locator("h2", { hasText: "Limit" }).waitFor();
+        await card.locator(".walk-count", { hasText: "Idea 2 of 2" }).waitFor();
+        await card.locator(".walk-nav button", { hasText: "Back" }).click();
+        await card.locator("h2", { hasText: "Function" }).waitFor();
+        await shot("walk-track", false);
+        await card.locator("a", { hasText: "Open" }).click();
+        await page.waitForURL(/#\/concept\/c%2Ffunction\?view=walk$/);
+        await page.locator("h1", { hasText: "Function" }).waitFor();
+        await page.locator(".walk-nav a", { hasText: "Next" }).click();
+        await page.waitForURL(/#\/concept\/c%2Flimit\?view=walk$/);
+        await page.locator("h1", { hasText: "Limit" }).waitFor();
+        await page.locator(".walk-card summary", { hasText: "Short" }).click();
+        await page.locator(".walk-card .more[open] p", { hasText: "It is the first idea of its section." }).waitFor();
+        assert(!(await page.locator(".walk-card .more p").innerText()).includes("The value a function approaches near a point."), "the walk's Short repeats the gist");
+        await shot("walk-concept", false);
+        // The link alone, in a fresh browser with nothing remembered, opens the same view.
+        const fresh = await browser.newContext({ viewport, hasTouch: true });
+        const other = await fresh.newPage();
+        const otherWatch = watchPage(other);
+        await other.goto(page.url());
+        await other.locator(".walk-card .walk-count", { hasText: "Idea 2 of 2" }).waitFor();
+        assert((await other.getAttribute('#shell-menu [data-view="walk"]', "aria-pressed")) === "true", "the link did not reopen Walk");
+        noErrors(otherWatch, "a walk link in a fresh browser");
+        await fresh.close();
+        // Chosen once, it is kept: a level reached by a plain link opens in Walk too.
+        await page.goto(base + "/course.html#/concept/c%2Fderivative");
+        await page.locator(".walk-card").waitFor();
+        await pickView(page, "learn");
+        noErrors(watch, "the walk");
+      });
+
+      await suite.step("course " + name + ": Surprise holds one idea and offers a few ways out; the shelf slides", async () => {
+        await page.goto(base + "/course.html#/concept/c%2Flimit?view=learn");
+        await page.locator("h1", { hasText: "Limit" }).waitFor();
+        await pickView(page, "wild");
+        await page.waitForURL(/#\/concept\/c%2Flimit\?view=wild$/);
+        await page.locator(".wild-card .index-gist", { hasText: "The value a function approaches near a point." }).waitFor();
+        const ways = await page.locator(".wild-ways button").allInnerTexts();
+        assert(ways.join(",") === "Another idea,A related idea,A problem", "the ways out are " + ways.join(","));
+        await shot("wild-concept", false);
+        await page.locator(".wild-ways button", { hasText: "A related idea" }).click();
+        await page.waitForURL(/#\/concept\/c%2F(function|derivative)\?view=wild$/);
+        await page.goto(base + "/course.html#/concept/c%2Flimit?view=wild");
+        await page.locator(".wild-card").waitFor();
+        await page.locator(".wild-ways button", { hasText: "Another idea" }).click();
+        await page.waitForURL((u) => /#\/concept\/c%2F\w+\?view=wild$/.test(u.hash) && !u.hash.includes("c%2Flimit"));
+        await page.goto(base + "/course.html#/concept/c%2Flimit?view=wild");
+        await page.locator(".wild-card").waitFor();
+        await page.locator(".wild-ways button", { hasText: "A problem" }).click();
+        await page.waitForURL(/#\/problem\/p%2Flimit-1$/);
+        await page.goto(base + "/course.html#/concept/c%2Flimit?view=wild");
+        await page.locator(".shelf").focus();
+        await page.keyboard.press("ArrowRight");
+        await page.locator(".wild-card h2", { hasText: "Derivative" }).waitFor();
+        await page.locator(".wild-card a", { hasText: "Open" }).click();
+        await page.waitForURL(/#\/concept\/c%2Fderivative\?view=wild$/);
+        await pickView(page, "atlas");
+        await page.locator(".cmap-books .row b", { hasText: "A Calculus Book" }).waitFor();
+        await pickView(page, "learn");
+        noErrors(watch, "surprise");
       });
 
       await suite.step("course " + name + ": a concept starts at its gist; Short and Deep add to it; a grade is saved", async () => {
@@ -169,11 +259,16 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         await page.locator('[data-depth="line"]').click();
         assert(await deep.isHidden(), "One line did not go back to the gist");
         assert((await page.locator("a", { hasText: "Ask the tutor" }).count()) === 0, "the tutor is offered while it is off");
-        await page.locator("summary", { hasText: "Grade your recall" }).click();
+        // Spaced repetition waits behind one closed row that says the state in words.
+        assert((await page.locator("main", { hasText: "How well you know it" }).count()) === 0, "the recall section is still out in the open");
+        const recall = page.locator("details.more", { has: page.locator("summary", { hasText: "Your recall" }) });
+        assert(!(await recall.evaluate((d) => (d as HTMLDetailsElement).open)), "the recall row starts open");
+        await recall.locator("summary").click();
         await page.locator("button", { hasText: "Good" }).click();
         await page.locator("main [role=status]", { hasText: "Saved. You know this well." }).waitFor();
         // Words where he reads; the number only inside the opened row.
-        assert(!/\d\.\d/.test(await page.locator(".sect .meter").first().innerText()), "the meter shows a number");
+        assert(!/\d\.\d/.test(await recall.locator("summary").innerText()), "the recall row shows a number");
+        await recall.locator("summary .muted", { hasText: /^learned · review / }).waitFor();
         await page.locator("details[open] p", { hasText: "Recall strength 1.00" }).waitFor();
         const after = (await (await page.request.get(base + "/api/course/concept/c%2Flimit")).json()) as { concept: { mastery: { due: number | null } } };
         assert(after.concept.mastery.due !== null, "the grade did not reach the server");
@@ -268,7 +363,7 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         await page.route("**/api/tutor", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ v: 1, on: true, reason: null, turns: [kept] }) }));
         await page.goto(base + "/course.html#/concept/c%2Flimit");
         await page.locator("a", { hasText: "Ask the tutor" }).click();
-        await page.waitForURL(/\/tutor\.html#concept=c%2Flimit$/);
+        await page.waitForURL(/\/tutor\.html#concept=c%2Flimit(\?view=\w+)?$/);
         await page.locator("#about-name", { hasText: "Limit" }).waitFor();
         await page.locator(".msg.tutor", { hasText: "One output for each input." }).waitFor();
         assert((await page.locator(".bar .crumbs").innerText()).trim() === "Tutor", "the subject is named twice");
@@ -295,14 +390,14 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         // The pointer is one quiet line, not a chip, and it opens the idea.
         assert((await page.locator(".msg.tutor .chip").count()) === 0, "the tutor's pointer is a chip again");
         await page.locator(".msg.tutor .ref a", { hasText: "Function" }).click();
-        await page.waitForURL(/\/course\.html#\/concept\/c%2Ffunction$/);
+        await page.waitForURL(/\/course\.html#\/concept\/c%2Ffunction(\?view=\w+)?$/);
         await page.unroute("**/api/tutor/ask");
         await page.unroute("**/api/tutor");
         noErrors(watch, "the tutor on");
       });
 
       await suite.step("course " + name + ": every control is reached by keyboard and has a name", async () => {
-        for (const [where, url, mark] of [["today", "/course.html#/", ".next-card"], ["concept", "/course.html#/concept/c%2Flimit", ".depth-seg"], ["problem", "/course.html#/problem/p%2Flimit-1", ".problem-card"], ["tutor", "/tutor.html", "#lede"]] as const) {
+        for (const [where, url, mark] of [["today", "/course.html#/", ".next-card"], ["concept", "/course.html#/concept/c%2Flimit", ".depth-seg"], ["problem", "/course.html#/problem/p%2Flimit-1", ".problem-card"], ["walk", "/course.html#/concept/c%2Flimit?view=walk", ".walk-card"], ["surprise", "/course.html#/concept/c%2Flimit?view=wild", ".wild-card"], ["tutor", "/tutor.html", "#lede"]] as const) {
           await page.goto(base + url);
           await page.locator(mark).first().waitFor();
           await page.waitForLoadState("networkidle");

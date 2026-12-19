@@ -226,3 +226,49 @@ describe("fromEnv embedders", () => {
     expect(() => made.openAiEmbedder?.(" ")).toThrow("a model name is required");
   });
 });
+
+describe("openAiEmbedder with pictures", () => {
+  test("a text with a picture is one input of a text part and an image_url data URI; dimensions and provider pinning go too", async () => {
+    const f = fakeFetch((input) => listReply((input as unknown[]).map((x) => (typeof x === "string" ? x : "picture"))));
+    const embedder = openAiEmbedder({ baseUrl: "https://openrouter.ai/api/v1", model: "google/gemini-embedding-2", apiKey: () => "k", allowedProviders: ["google-vertex"], fetch: f.fetch });
+    await embedder.embed({ texts: ["notes", "plain", ""], images: [{ mediaType: "image/png", data: "QUJD" }, undefined, { mediaType: "image/png", data: "REVG" }], dimensions: 3 });
+    expect(f.seen[0]?.body as unknown).toEqual({
+      model: "google/gemini-embedding-2",
+      input: [
+        { content: [{ type: "text", text: "notes" }, { type: "image_url", image_url: { url: "data:image/png;base64,QUJD" } }] },
+        "plain",
+        { content: [{ type: "image_url", image_url: { url: "data:image/png;base64,REVG" } }] },
+      ],
+      encoding_format: "float",
+      dimensions: 3,
+      provider: { only: ["google-vertex"], allow_fallbacks: false },
+    });
+  });
+
+  test("texts alone stay a list of strings; an empty text needs a picture; images must line up with texts", async () => {
+    const f = fakeFetch((input) => listReply((input as unknown[]).map((x) => (typeof x === "string" ? x : "picture"))));
+    const embedder = openAiEmbedder({ baseUrl: "https://e.test", model: "m", apiKey: () => "k", fetch: f.fetch });
+    await embedder.embed({ texts: ["a"], images: [undefined] });
+    expect(f.seen[0]?.body.input).toEqual(["a"]);
+    await expect(embedder.embed({ texts: [""], images: [undefined] })).rejects.toMatchObject({ kind: "unsupported" });
+    await expect(embedder.embed({ texts: ["a", "b"], images: [undefined] })).rejects.toMatchObject({ kind: "unsupported" });
+    expect(f.seen).toHaveLength(1);
+  });
+
+  test("a picture counts toward the request's size, so a large one goes in a batch of its own", async () => {
+    const f = fakeFetch((input) => listReply((input as unknown[]).map((x) => (typeof x === "string" ? x : "picture"))));
+    const embedder = openAiEmbedder({ baseUrl: "https://e.test", model: "m", apiKey: () => "k", fetch: f.fetch, maxBatchChars: 100 });
+    const request = { texts: ["a", "b", "c"], images: [undefined, { mediaType: "image/png" as const, data: "x".repeat(200) }, undefined] };
+    expect(embedder.maxRequests?.(request)).toBe(3);
+    expect(batchStarts(["a", "b", "c"], 10, 100, [0, 232, 0])).toEqual([0, 1, 2]);
+    await embedder.embed(request);
+    expect(f.seen.map((s) => (s.body.input as unknown[]).length)).toEqual([1, 1, 1]);
+  });
+});
+
+test("fakeEmbedder: a picture changes the vector, and vectorOf can place a picture", async () => {
+  const e = fakeEmbedder({ vectorOf: (_t, image) => (image?.data === "SEEN" ? [1, 0, 0, 0, 0, 0, 0, 0] : undefined) });
+  const r = await e.embed({ texts: ["t", "t", "t"], images: [undefined, { mediaType: "image/png", data: "OTHER" }, { mediaType: "image/png", data: "SEEN" }] });
+  expect([...r.vectors[0]!]).not.toEqual([...r.vectors[1]!]);
+  expect([...r.vectors[2]!]).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
+});

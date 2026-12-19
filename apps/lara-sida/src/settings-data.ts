@@ -13,10 +13,54 @@ export type ReaderFacts =
   | { readonly ready: true; readonly kind: string; readonly model: string; readonly providers: readonly string[] }
   | { readonly ready: false; readonly kind: string; readonly why: string };
 
+/** Where today's cost of search by meaning comes from, as the server says. */
+export type PriceFacts = "reported" | "from-settings" | "not-known" | "not-yet";
+
+export type EmbeddingFacts =
+  | {
+      readonly ready: true;
+      readonly on: boolean;
+      readonly model: string;
+      readonly via: string;
+      readonly providers: readonly string[];
+      readonly dimensions: number | null;
+      readonly limits: { readonly maxUsdPerDay: number; readonly spentUsdToday: number; readonly price: PriceFacts } | null;
+      readonly indexed: { readonly notes: number; readonly concepts: number; readonly pictures: "sent" | "left-out" | "none" } | null;
+    }
+  | { readonly ready: false; readonly on: boolean; readonly why: string };
+
 export interface Openness {
   readonly reader: ReaderFacts | null;
   readonly math: { readonly ready: true } | { readonly ready: false; readonly why: string } | null;
   readonly limits: { readonly maxUsdPerDay: number; readonly spentUsdToday: number } | null;
+  /** Search by meaning; null when the server says nothing of it. */
+  readonly embeddings?: EmbeddingFacts | null;
+}
+
+const PRICES: readonly PriceFacts[] = ["reported", "from-settings", "not-known", "not-yet"];
+const count = (v: unknown): number => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : 0);
+
+function parseEmbeddings(e: unknown): EmbeddingFacts | null {
+  if (!isObj(e)) return null;
+  const on = e.on === true;
+  if (e.ready !== true) return { ready: false, on, why: text(e.why) };
+  if (typeof e.model !== "string") return null;
+  const l = e.limits;
+  const cap = isObj(l) ? money(l.maxUsdPerDay) : null;
+  const spent = isObj(l) ? money(l.spentUsdToday) : null;
+  const price = isObj(l) && (PRICES as readonly unknown[]).includes(l.price) ? (l.price as PriceFacts) : "not-known";
+  const ix = e.indexed;
+  const pictures = isObj(ix) && (ix.pictures === "sent" || ix.pictures === "left-out") ? ix.pictures : "none";
+  return {
+    ready: true,
+    on,
+    model: text(e.model, 200),
+    via: text(e.via, 40),
+    providers: Array.isArray(e.providers) ? e.providers.filter((p): p is string => typeof p === "string").map((p) => p.slice(0, 80)) : [],
+    dimensions: typeof e.dimensions === "number" && Number.isInteger(e.dimensions) && e.dimensions > 0 ? e.dimensions : null,
+    limits: cap !== null && spent !== null ? { maxUsdPerDay: cap, spentUsdToday: spent, price } : null,
+    indexed: isObj(ix) ? { notes: count(ix.notes), concepts: count(ix.concepts), pictures } : null,
+  };
 }
 
 export function parseOpenness(value: unknown): Openness {
@@ -34,7 +78,7 @@ export function parseOpenness(value: unknown): Openness {
   const l = o.limits;
   const cap = isObj(l) ? money(l.maxUsdPerDay) : null;
   const spent = isObj(l) ? money(l.spentUsdToday) : null;
-  return { reader, math, limits: cap !== null && spent !== null ? { maxUsdPerDay: cap, spentUsdToday: spent } : null };
+  return { reader, math, limits: cap !== null && spent !== null ? { maxUsdPerDay: cap, spentUsdToday: spent } : null, embeddings: parseEmbeddings(o.embeddings) };
 }
 
 /** Dollars as a person reads them: cents, or four places when the sum is under a cent. */
@@ -124,6 +168,42 @@ export function mathRow(math: { readonly ready: true } | { readonly ready: false
   return { mark: "bad", markText: "off", title, note };
 }
 
+/** The companies behind provider slugs: "google-vertex" and "google-ai-studio" are both Google. */
+export function companies(providers: readonly string[]): string[] {
+  return [...new Set(providers.map((p) => cap(p.split(/[-_/\s]+/)[0] ?? p)).filter((w) => w !== ""))];
+}
+
+/** What search by meaning says on Settings: one switch, what is sent and to whom, and today's spend or "Price not known". */
+export interface MeaningFacts {
+  readonly title: string;
+  readonly note: string;
+  /** Today's spend against the cap, or that the price is not known; null when not set up. */
+  readonly spend: string | null;
+  /** The switch shows only when the Mac is set up for it. */
+  readonly switchable: boolean;
+  readonly on: boolean;
+}
+
+export function meaningFacts(e: EmbeddingFacts): MeaningFacts {
+  const title = "Search by meaning";
+  if (!e.ready) return { title, note: NOT_SET_UP + " Search by words still works.", spend: null, switchable: false, on: false };
+  const who = companies(e.providers);
+  const to = who.length > 0 ? listWords(who) : "the provider it picks";
+  const through = e.via === "openai" ? "OpenAI" : "OpenRouter";
+  const sent = e.via === "openai" ? "go to OpenAI" : "go to " + to + " through " + through;
+  const pictures = e.indexed?.pictures === "left-out" ? " Pictures are not accepted, so the sections you keep as pictures are found by their captions." : "";
+  const note =
+    "Finds notes and concepts by what they mean, not only by their words. Your concept texts, your converted text and the sections you keep as pictures " +
+    sent +
+    ". Your handwriting itself is never sent for search." +
+    pictures;
+  let spend: string | null = null;
+  if (e.limits !== null) {
+    spend = e.limits.price === "not-known" ? "Price not known, so nothing more is sent today." : dollars(e.limits.spentUsdToday) + " of " + dollars(e.limits.maxUsdPerDay) + " today.";
+  }
+  return { title, note, spend, switchable: true, on: e.on };
+}
+
 /** One line under "For setting up": the exact words the server sent, for the person who sets the Mac up. */
 export interface SetupLine {
   readonly term: string;
@@ -142,5 +222,14 @@ export function setupLines(o: Openness): readonly SetupLine[] {
     } else out.push({ term: "Reader off", detail: r.why.trim() || "no reason given" });
   }
   if (o.math && !o.math.ready) out.push({ term: "Math service off", detail: o.math.why.trim() || "no reason given" });
+  const e = o.embeddings;
+  if (e) {
+    if (e.ready) {
+      out.push({ term: "Search model", detail: e.model });
+      if (e.providers.length > 0) out.push({ term: "Search providers", detail: e.providers.join(", ") });
+      if (e.dimensions !== null) out.push({ term: "Vector size", detail: String(e.dimensions) });
+      if (e.indexed) out.push({ term: "Indexed", detail: e.indexed.notes + " notes, " + e.indexed.concepts + " concepts" });
+    } else out.push({ term: "Search by meaning off", detail: e.why.trim() || "no reason given" });
+  }
   return out;
 }

@@ -7,7 +7,9 @@
  *
  * The canvas's converted regions are searched too: a region's result text, LaTeX, Lean statement,
  * graph labels and note. Search by meaning (meaning.ts) joins this word search with a vector
- * index, over the same documents.
+ * index, over the same documents. What a piece of the notebook gives to search is decided in one
+ * place, searchContent: handwriting is searched only by the text it was converted to, and only a
+ * region kept as a picture brings its picture.
  */
 import type { Block } from "blicka";
 import type { SectionBlock } from "lara-delat";
@@ -24,6 +26,12 @@ export interface SearchDoc {
   readonly reading?: string;
   /** The canvas region whose converted result the text is, when it is a region's. */
   readonly region?: string;
+  /**
+   * The blob key of the picture, only for a region kept as a picture (result kind "image": a
+   * diagram or a photo no model read). Search by meaning embeds it with the text (its caption).
+   * Never set for handwriting: converted ink is searched by its converted text alone.
+   */
+  readonly image?: string;
   readonly text: string;
 }
 
@@ -131,25 +139,78 @@ export function blocksText(blocks: readonly (SectionBlock | Block)[]): string {
   return lines.join("\n");
 }
 
+/** One piece of the notebook, as searchContent sees it. */
+export type NotePiece =
+  /** A typed text or explainer section's blocks. */
+  | { readonly kind: "typed"; readonly blocks: readonly (SectionBlock | Block)[] }
+  /** The reading of an ink section: the text a model converted the handwriting to (its newest correction). */
+  | { readonly kind: "reading"; readonly blocks: readonly (SectionBlock | Block)[] }
+  /** An ink section with no reading yet: handwriting not converted. */
+  | { readonly kind: "ink" }
+  /** A canvas region, converted or not. */
+  | { readonly kind: "region"; readonly region: Region };
+
+/** What search holds of a piece: its text, and for a region kept as a picture the picture's blob key. */
+export interface SearchContent {
+  readonly text: string;
+  readonly image?: string;
+}
+
+/**
+ * The indexing rule, the one place that decides what search (words and meaning) holds of a piece
+ * of the notebook. Text is the truth for search, and handwriting itself is never sent for it:
+ * - a typed text block: its text;
+ * - handwriting converted to text, LaTeX or Lean (a reading, or a region's result): the converted
+ *   text only, never the ink's picture, though the region keeps that picture;
+ * - a region converted to a graph: its text form, the node and edge labels, never the picture;
+ * - a region kept as a picture (result kind "image": a diagram or a photo no model read): the
+ *   picture, with its title and note as the caption; this is what search by meaning embeds as a
+ *   picture;
+ * - handwriting not converted yet (an ink section with no reading, a region with no result):
+ *   nothing; it is searchable once converted.
+ * null when the piece gives search nothing.
+ */
+export function searchContent(piece: NotePiece): SearchContent | null {
+  if (piece.kind === "ink") return null;
+  if (piece.kind === "typed" || piece.kind === "reading") {
+    const text = blocksText(piece.blocks);
+    return text === "" ? null : { text };
+  }
+  const region = piece.region;
+  const result = region.result;
+  if (result === undefined) return null;
+  if (result.kind === "image") {
+    const caption = [region.title, result.note].filter((s): s is string => s !== undefined && s.trim() !== "").join("\n");
+    if (region.image !== undefined) return { text: caption, image: region.image.blob };
+    return caption === "" ? null : { text: caption };
+  }
+  const text = regionText(region);
+  return text === "" ? null : { text };
+}
+
 /**
  * A page's documents: one per text or explainer section, and one per reading. A reading is put
  * in the ink section that names it (its readingId), else in the implicit ink section when the
- * page has one, else in no section. An ink section has no text of its own: its text is its reading.
+ * page has one, else in no section. An ink section has no text of its own: its text is its reading,
+ * and one with no reading gives nothing (searchContent).
  */
 export function pageDocs(page: string, sections: readonly Section[], readings: readonly ReadingRecord[]): SearchDoc[] {
   const docs: SearchDoc[] = [];
   const holder = new Map<string, string>();
   let implicit: string | null = null;
+  const add = (section: string | null, content: SearchContent | null, reading?: string): void => {
+    if (content !== null) docs.push({ page, section, ...(reading !== undefined ? { reading } : {}), text: content.text });
+  };
   for (const s of sections) {
-    if (s.text) docs.push({ page, section: s.id, text: blocksText(s.text.blocks) });
-    if (s.explainer) docs.push({ page, section: s.id, text: blocksText(s.explainer.blocks) });
+    if (s.text) add(s.id, searchContent({ kind: "typed", blocks: s.text.blocks }));
+    if (s.explainer) add(s.id, searchContent({ kind: "typed", blocks: s.explainer.blocks }));
     if (s.ink?.readingId !== undefined && !holder.has(s.ink.readingId)) holder.set(s.ink.readingId, s.id);
     if (s.implicit) implicit = s.id;
   }
   for (const r of readings) {
-    docs.push({ page, section: holder.get(r.id) ?? implicit, reading: r.id, text: blocksText(r.corrected?.blocks ?? r.reading.blocks) });
+    add(holder.get(r.id) ?? implicit, searchContent({ kind: "reading", blocks: r.corrected?.blocks ?? r.reading.blocks }), r.id);
   }
-  return docs.filter((d) => d.text !== "");
+  return docs;
 }
 
 /** A region's searchable text: its result's text, LaTeX, Lean statement, graph labels and note, one per line. */
@@ -169,7 +230,17 @@ export function regionText(region: Region): string {
   return lines.join("\n");
 }
 
-/** A page's region documents: one per region with a result that has text (kept while it converts again). In no section. */
+/**
+ * A page's region documents, by searchContent: one per region with a result (kept while it
+ * converts again). In no section. A region kept as a picture carries its picture's key; a picture
+ * with no caption matches no word, and search by meaning embeds it. A converted ink region
+ * carries only its text.
+ */
 export function regionDocs(page: string, regions: readonly Region[]): SearchDoc[] {
-  return regions.filter((r) => r.result !== undefined).map((r) => ({ page, section: null, region: r.id, text: regionText(r) })).filter((d) => d.text !== "");
+  const docs: SearchDoc[] = [];
+  for (const r of regions) {
+    const content = searchContent({ kind: "region", region: r });
+    if (content !== null) docs.push({ page, section: null, region: r.id, ...(content.image !== undefined ? { image: content.image } : {}), text: content.text });
+  }
+  return docs;
 }

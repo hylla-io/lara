@@ -18,7 +18,7 @@ test("a packed bundle passes", async () => {
   const r = await verifyFiles(await good(), { name: "lara" });
   expect(r.problems).toEqual([]);
   expect(r.ok).toBe(true);
-  expect(r.manifest!.totalBytes).toBe(r.totalBytes);
+  expect(Object.keys(JSON.parse(new TextDecoder().decode((await good()).get(MANIFEST_FILE))))).toEqual(["v", "name", "version", "entry", "files"]);
 });
 
 test("each fault is found", async () => {
@@ -48,15 +48,13 @@ test("the paired name, the entry, the cap, odd entries and network references ar
   const m = JSON.parse(new TextDecoder().decode(b.get(MANIFEST_FILE))) as { entry: string; name: string };
   const noEntry = new Map(b);
   noEntry.set(MANIFEST_FILE, enc(JSON.stringify({ ...m, entry: "start.html" })));
-  expect((await verifyFiles(noEntry)).problems.join()).toMatch(/entry start\.html is not among the files/);
+  expect((await verifyFiles(noEntry)).problems.join()).toMatch(/entry must be index\.html/);
 
   // A bundle whose hashes are right but whose page reaches out: made by hand, as pack refuses it.
   const out = new Map([["index.html", enc('<script src="https://cdn.example.com/x.js"></script>')]]);
   const sha = new Bun.CryptoHasher("sha256").update(out.get("index.html")!).digest("hex");
   const files = [{ path: "index.html", sha256: sha, size: out.get("index.html")!.length, type: "text/html; charset=utf-8" }];
-  let total = out.get("index.html")!.length;
-  for (let i = 0; i < 3; i++) total = out.get("index.html")!.length + enc(encodeManifest({ name: "lara", version: "1", entry: "index.html", api: "/api/", totalBytes: total, files })).length;
-  out.set(MANIFEST_FILE, enc(encodeManifest({ name: "lara", version: "1", entry: "index.html", api: "/api/", totalBytes: total, files })));
+  out.set(MANIFEST_FILE, enc(encodeManifest({ name: "lara", version: "1", entry: "index.html", files })));
   const r = await verifyFiles(out);
   expect(r.problems).toEqual(["network reference index.html:1 absolute-url https://cdn.example.com/x.js"]);
 });

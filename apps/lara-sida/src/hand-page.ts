@@ -24,8 +24,10 @@ import { announce, el, must } from "./dom.ts";
 import { API_HAND, handFailure } from "./hand-api.ts";
 import { createHandSaver, LOCAL_KEY, type SaveState, saveStateText } from "./hand-save.ts";
 import {
+  BOXES,
   boxesOf,
   HAND_SETS,
+  isTrained,
   type HandSet,
   type HandStep,
   handTitle,
@@ -238,12 +240,12 @@ function drawLetters(): void {
   const key = current();
   const set = shownSet ?? setOf(key);
   const keys = setKeys(s, set);
-  const done = keys.filter((k) => s.entries[k]?.status === "accepted").length;
+  const done = keys.filter((k) => isTrained(s, k)).length;
   setHead.replaceChildren(setName(set) + " ", el("span", { class: "count", text: done + " of " + keys.length + " trained" }));
   for (const [i, b] of setButtons.entries()) b.setAttribute("aria-pressed", String(HAND_SETS[i]!.id === set));
   letters.replaceChildren(
     ...keys.map((k) => {
-      const state = k === key ? "now" : s.entries[k]?.status === "accepted" ? "done" : "todo";
+      const state = k === key ? "now" : isTrained(s, k) ? "done" : "todo";
       const c = charFor(k);
       const b = button(c, "", () => {
         handle.dispatch({ type: "goto", key: k });
@@ -281,6 +283,12 @@ function onPrimary(): void {
     addButton.click();
     if (handle.state() === was) trainNote.textContent = "Write in box " + (samplesOf(key).length + 1) + " first.";
     else trainNote.textContent = "";
+    // The last box filled trains the letter at once, and it is saved; the page stays on it until Next.
+    if (samplesOf(key).length >= BOXES && handle.state().entries[key]?.status !== "accepted") {
+      handle.dispatch({ type: "accept" });
+      if (current() !== key) handle.dispatch({ type: "goto", key });
+      announce("Trained " + charFor(key) + ".");
+    }
     return;
   }
   trainNote.textContent = "";

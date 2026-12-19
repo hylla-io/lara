@@ -60,7 +60,12 @@ export function setOf(key: string): HandSet {
 export const setName = (set: HandSet): string => HAND_SETS.find((s) => s.id === set)!.name;
 
 type Progress = Pick<TrainerState, "queue" | "index" | "entries">;
-const trained = (state: Progress, key: string): boolean => state.entries[key]?.status === "accepted";
+/** A letter is trained once it is accepted, or as soon as its boxes are full: the count never waits for "Next". */
+export const isTrained = (state: Progress, key: string): boolean => {
+  const e = state.entries[key];
+  return e !== undefined && (e.status === "accepted" || e.samples.length >= BOXES);
+};
+const trained = isTrained;
 
 /** The keys of one set, in the queue's order. */
 export const setKeys = (state: Progress, set: HandSet): readonly string[] => state.queue.filter((k) => setOf(k) === set);

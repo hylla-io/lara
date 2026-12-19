@@ -8,6 +8,7 @@
  * what the page sends, so one rule holds in both places.
  */
 import { ContractError, exactKeys, isSha256Hex } from "./entry.ts";
+import { firstRelation, latexRows } from "./latex-lines.ts";
 import { isSectionId } from "./sections.ts";
 
 export const KIND_CANVAS_REGION_SET = "canvas.region.set";
@@ -301,27 +302,24 @@ function readSteps(v: unknown, where: string): StepVerdict[] {
   });
 }
 
-const RELATION = /^(=|<|>|\\(?:le|ge|leq|geq|lt|gt|ne|neq|approx|equiv|sim|iff|implies|Rightarrow|Leftrightarrow|to)\b)/;
-
 /**
- * The lines of a region's LaTeX for "check my steps", the same on the page and the server: an
- * aligned (or similar) environment is opened, its rows split at \\, and the & marks dropped. A
- * row that starts with a relation ("&= b") is a step of the line above, so the left side of the
- * last line that had one is written before it ("a = b"); the math service checks whole lines.
- * Pure.
+ * The lines of a region's LaTeX for "check my steps", the same on the page and the server: the
+ * written lines of latex-lines.ts (a LaTeX break or a plain newline between lines; an aligned or
+ * similar environment opened), with the & marks dropped. A line that starts with a relation
+ * ("&= b") is a step of the line above, so the left side of the last line that had one is written
+ * before it ("a = b"); the math service checks whole lines. Pure.
  */
 export function stepLines(latex: string): string[] {
-  const body = latex.replace(/\\begin\{[A-Za-z*]+\}(\{[^{}]*\})?|\\end\{[A-Za-z*]+\}/g, " ");
   const out: string[] = [];
   let left: string | null = null;
-  for (const raw of body.split(/\\\\(?:\[[^\]]*\])?|\\newline\b/)) {
+  for (const raw of latexRows(latex)) {
     const row = raw.replace(/(^|[^\\])&/g, "$1").replace(/\s+/g, " ").trim();
     if (row === "") continue;
-    if (RELATION.test(row)) {
+    const at = firstRelation(row);
+    if (at === 0) {
       out.push(left !== null ? left + " " + row : row);
       continue;
     }
-    const at = row.search(/=|<|>|\\(?:le|ge|leq|geq|ne|neq|approx|equiv)\b/);
     left = at > 0 ? row.slice(0, at).trim() : null;
     out.push(row);
   }

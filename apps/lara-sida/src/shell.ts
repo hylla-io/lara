@@ -5,7 +5,8 @@
  * how a page mounts it. The pure parts (places, corners, theme, words) are exported for tests.
  */
 import { pageLabel, parsePageList } from "./api.ts";
-import { parseSearch, searchPath } from "./canvas-api.ts";
+import { blobPath, type Fallback, parseSearch, searchPath } from "./canvas-api.ts";
+import { courseHref } from "./course-data.ts";
 import { getJson } from "./dom.ts";
 import { applyTheme, store, stored, THEME_KEY } from "./theme.ts";
 
@@ -117,6 +118,8 @@ export interface HitRow {
   /** The page and section the row opens, for a page that goes there itself (onHit). */
   readonly page: string;
   readonly region?: string;
+  /** A small picture of the region, by its address. */
+  readonly thumb?: string;
 }
 
 export const HITS_SHOWN = 8;
@@ -127,29 +130,37 @@ export function hitRows(answer: unknown, pages: unknown): readonly HitRow[] {
   return parseSearch(answer)
     .hits.slice(0, HITS_SHOWN)
     .map((h) => ({
-      title: h.snippet,
+      title: h.snippet !== "" ? h.snippet : "A marked picture",
       // Found by meaning alone, the words may not be in it: the row says so.
-      where: (names.get(h.page) ?? "Page " + h.page) + (h.by === "meaning" ? " · by meaning" : ""),
+      where: (names.get(h.page) ?? "Page " + h.page) + (h.by === "meaning" ? " · by meaning" : "") + (h.pictureLeftOut ? " · picture not searched" : ""),
       href: "/?page=" + encodeURIComponent(h.page) + (h.region ? "&region=" + encodeURIComponent(h.region) : ""),
       page: h.page,
       ...(h.region ? { region: h.region } : {}),
+      ...(h.picture ? { thumb: blobPath(h.picture) } : {}),
     }));
 }
 
-/** How the panel searches: by words (on this Mac, free) or by meaning (offered only when the server has an embedder). */
-export type FindBy = "words" | "meaning";
+export interface ConceptRow {
+  readonly title: string;
+  readonly where: string;
+  readonly href: string;
+}
 
-/** The search mode for a choice: meaning asks for both, so a word hit is never lost. */
-export const searchMode = (by: FindBy, meaningOn: boolean): "words" | "both" => (by === "meaning" && meaningOn ? "both" : "words");
+/** The concepts the search found, each a link to its place in the course; the gist says what it is. */
+export function conceptRows(answer: unknown): readonly ConceptRow[] {
+  return parseSearch(answer).concepts.map((c) => ({ title: c.title, where: c.gist, href: courseHref({ kind: "concept", id: c.id }) }));
+}
 
-/** What the panel says under the choice. */
-export const FIND_WORDS: Readonly<Record<FindBy, string>> = {
-  words: "On this Mac. Free.",
-  meaning: "Your search words are sent out to be matched by meaning, within a small daily cap.",
+/** The one plain line when search by meaning is on but the answer is word matches alone. */
+export const FALLBACK_WORDS: Readonly<Record<Fallback, string>> = {
+  "not-ready": "Search by meaning is not set up on your Mac yet, so these are word matches.",
+  building: "Search by meaning is still reading your notes, so these are word matches.",
+  unreachable: "Search by meaning could not be reached, so these are word matches.",
+  spent: "Search by meaning has reached today's spending cap, so these are word matches.",
+  failed: "Search by meaning did not work this time, so these are word matches.",
 };
 
-/** Whether the server can search by meaning, as its last answer said; kept for the tab. */
-export const MEANING_KEY = "lara-search-meaning";
+export const conceptsWords = (n: number): string => (n === 1 ? "1 concept found." : n + " concepts found.");
 
 export const hitsWords = (n: number): string => (n === 0 ? "Nothing found in your notebook." : n === 1 ? "1 place found." : n + " places found.");
 
@@ -285,12 +296,12 @@ export function mountShell(options: ShellOptions): Shell {
   const query = make("input", { type: "search", name: "q", "aria-label": "Search your notebook", placeholder: "Search your notebook", enterkeyhint: "search", autocomplete: "off", maxlength: "200" });
   const form = make("form", { class: "field menu-search", role: "search" }, [icon("search"), query]);
   const hitNote = make("p", { class: "small muted menu-note", role: "status" });
-  // Words or meaning: shown only when the server says it can search by meaning.
-  const findButtons = (["words", "meaning"] as const).map((by) => make("button", { type: "button", "aria-pressed": String(by === "words"), "data-find": by }, [by === "words" ? "Words" : "Meaning"]));
-  const findSeg = make("div", { class: "seg", role: "group", "aria-label": "Find by" }, findButtons);
-  const findNote = make("span", { class: "small muted" }, [FIND_WORDS.words]);
-  const findBox = make("div", { class: "btns menu-find" }, [findSeg, findNote]);
-  findBox.hidden = true;
+  // Concepts first: the course is where an idea is explained; the notes follow.
+  const conceptCount = make("span", { class: "count" });
+  const conceptHead = make("h3", { class: "sect-h", id: "shell-concepts-h" }, ["Concepts", conceptCount]);
+  const conceptRowsList = make("ul", { class: "rows", "aria-labelledby": "shell-concepts-h" });
+  const conceptList = make("section", { class: "menu-concepts" }, [conceptHead, conceptRowsList]);
+  conceptList.hidden = true;
   const hitCount = make("span", { class: "count" });
   const hitHead = make("h3", { class: "sect-h", id: "shell-hits-h" }, ["In your notebook", hitCount]);
   const hitRowsList = make("ul", { class: "rows", "aria-labelledby": "shell-hits-h" });
@@ -316,7 +327,7 @@ export function mountShell(options: ShellOptions): Shell {
       return make("li", { class: p.tone }, [a]);
     }),
   );
-  panel.append(syncLine, form, findBox, hitNote, hitList, viewBox, toolsBox, make("h2", { id: "shell-go-h" }, ["Go to"]), places);
+  panel.append(syncLine, form, hitNote, conceptList, hitList, viewBox, toolsBox, make("h2", { id: "shell-go-h" }, ["Go to"]), places);
 
   // the live words for corner moves
   const said = make("p", { class: "sr", role: "status" });
@@ -356,11 +367,8 @@ export function mountShell(options: ShellOptions): Shell {
     button.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown ArrowLeft ArrowRight");
   }
 
-  /** Set by the search below: asks once whether the server can search by meaning. */
-  let probeMeaning = (): void => {};
   const open = (): void => {
     if (!panel.hidden) return;
-    probeMeaning();
     panel.classList.toggle("right", canvas && corner.endsWith("right"));
     panel.classList.toggle("low", canvas && corner.startsWith("bottom"));
     panel.hidden = false;
@@ -455,49 +463,34 @@ export function mountShell(options: ShellOptions): Shell {
   // search
   let pages: unknown = null;
   let asked = 0;
-  let meaningOn = sessionStore(MEANING_KEY) === "on";
-  let findBy: FindBy = "words";
-  const showFind = (): void => {
-    findBox.hidden = !meaningOn;
-    if (!meaningOn) findBy = "words";
-    for (const b of findButtons) b.setAttribute("aria-pressed", String(b.dataset.find === findBy));
-    findNote.textContent = FIND_WORDS[findBy];
-  };
-  const learnMeaning = (answer: unknown): void => {
-    meaningOn = parseSearch(answer).meaning === "on";
-    sessionKeep(MEANING_KEY, meaningOn ? "on" : "off");
-    showFind();
-  };
-  showFind();
-  let probed = sessionStore(MEANING_KEY) !== null;
-  /** Asked once, on the first open: a search by words for one letter sends nothing anywhere, and its answer says whether meaning is on. */
-  probeMeaning = (): void => {
-    if (probed) return;
-    probed = true;
-    void getJson(searchPath("a", "words")).then((a) => {
-      if (a.status === 200) learnMeaning(a.body);
-    });
-  };
   const search = async (): Promise<void> => {
     const q = query.value.trim();
     if (q === "") return;
     const mine = ++asked;
     hitNote.textContent = "Searching…";
-    const [answer, list] = await Promise.all([getJson(searchPath(q, searchMode(findBy, meaningOn))), pages === null ? getJson("/api/pages") : Promise.resolve({ status: 200, body: pages })]);
+    // Always "both": the server sends nothing out unless search by meaning is switched on in Settings.
+    const [answer, list] = await Promise.all([getJson(searchPath(q, "both")), pages === null ? getJson("/api/pages") : Promise.resolve({ status: 200, body: pages })]);
     if (mine !== asked) return;
     if (list.status === 200) pages = list.body;
     if (answer.status !== 200) {
       hitList.hidden = true;
+      conceptList.hidden = true;
       hitNote.textContent =
         answer.status === null ? "Lära on your Mac is not answering. Try again when it is back." : answer.status === 400 ? "Search needs a word of letters or digits." : "The search did not answer. Try again.";
       return;
     }
-    learnMeaning(answer.body);
+    const parsed = parseSearch(answer.body);
     const rows = hitRows(answer.body, pages);
-    const total = parseSearch(answer.body).hits.length;
+    const concepts = conceptRows(answer.body);
+    const total = parsed.hits.length;
+    conceptRowsList.replaceChildren(...concepts.map((c) => make("li", {}, [make("a", { class: "row", href: c.href }, [make("span", { class: "t" }, [make("b", {}, [c.title]), make("span", {}, [c.where])])])])));
+    conceptCount.textContent = String(concepts.length);
+    conceptList.hidden = concepts.length === 0;
     hitRowsList.replaceChildren(
       ...rows.map((r) => {
-        const a = make("a", { class: "row", href: r.href }, [make("span", { class: "t" }, [make("b", {}, [r.title]), make("span", {}, [r.where])])]);
+        // The picture repeats what the row's words name, so it is hidden from a screen reader.
+        const thumb = r.thumb !== undefined ? [make("img", { class: "thumb", src: r.thumb, alt: "", width: "44", height: "44", loading: "lazy" })] : [];
+        const a = make("a", { class: "row", href: r.href }, [...thumb, make("span", { class: "t" }, [make("b", {}, [r.title]), make("span", {}, [r.where])])]);
         a.addEventListener("click", (e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !options.onHit) return;
           if (!options.onHit(r.region !== undefined ? { page: r.page, region: r.region } : { page: r.page })) return;
@@ -510,19 +503,17 @@ export function mountShell(options: ShellOptions): Shell {
     hitCount.textContent = String(total);
     hitList.hidden = rows.length === 0;
     // The count is in the heading; the note speaks only when there is nothing, or more than is shown.
-    hitNote.textContent = rows.length === 0 ? hitsWords(0) : total > rows.length ? "The best " + rows.length + " of " + total + " are shown." : "";
-    said.textContent = hitsWords(total);
+    const lines: string[] = [];
+    if (parsed.fallback !== null) lines.push(FALLBACK_WORDS[parsed.fallback]);
+    if (rows.length === 0 && concepts.length === 0) lines.push(hitsWords(0));
+    else if (total > rows.length) lines.push("The best " + rows.length + " of " + total + " are shown.");
+    hitNote.textContent = lines.join(" ");
+    said.textContent = hitsWords(total) + (concepts.length > 0 ? " " + conceptsWords(concepts.length) : "");
   };
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     void search();
   });
-  for (const b of findButtons)
-    b.addEventListener("click", () => {
-      findBy = b.dataset.find === "meaning" ? "meaning" : "words";
-      showFind();
-      void search();
-    });
 
   return {
     sync(state, words) {

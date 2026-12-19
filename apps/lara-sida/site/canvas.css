@@ -46,6 +46,9 @@ body.notebook { position: fixed; inset: 0; overflow: hidden; overscroll-behavior
 
 /* A converted section's card: closed until its dot opens it, then beside its ink (under it on a phone). */
 #overlay > .canvas-card[hidden] { display: none; }
+/* A card docked at a phone's foot is drawn over what it covers (a portal chip), but every section's dot stays above it. */
+#overlay > .canvas-card.docked { z-index: 2; }
+#overlay > .handle { z-index: 3; }
 #overlay > .canvas-card { margin: 0; overflow: auto; max-height: 80%; transform-origin: 0 0; -webkit-user-select: text; user-select: text; }
 /* A result on the paper, with no chrome: in place of the ink, fitted into the section's box by the page
    (a scale on its inner part); or, showing both, quietly just under the ink at its own size. */
@@ -61,6 +64,9 @@ body.notebook { position: fixed; inset: 0; overflow: hidden; overscroll-behavior
 .canvas-card .result-body > .lines { margin: -6px -16px; }
 .canvas-card .text { margin: 0; font: 1.1em/1.5 var(--serif); white-space: pre-wrap; }
 .canvas-card pre { margin: 0; font: 0.9em/1.5 var(--mono); white-space: pre-wrap; }
+/* A Lean statement breaks only between its name, its binders and its claim. */
+.canvas-card .lean-statement { margin: 0; font: 0.9em/1.5 var(--mono); }
+.canvas-card .lean-statement span { white-space: nowrap; }
 .canvas-card pre.source { margin: 0 0 12px; padding: 12px 14px; border-radius: var(--r-s); background: var(--sunk); }
 .canvas-card svg.math { display: block; max-width: 100%; height: auto; fill: currentColor; color: var(--ink); }
 .canvas-card svg.math.inline { display: inline-block; vertical-align: middle; }
@@ -68,11 +74,19 @@ body.notebook { position: fixed; inset: 0; overflow: hidden; overscroll-behavior
 .canvas-card svg.graph rect { fill: var(--bg); stroke: var(--accent); stroke-width: 1.5; }
 .canvas-card svg.graph text { fill: var(--ink); font: 13px var(--sans); }
 .canvas-card svg.graph path { fill: none; stroke: var(--ink-3); stroke-width: 1.5; }
+.canvas-card svg.graph path.head { fill: var(--ink-3); stroke: none; }
 /* A kept picture is dark ink on white in both themes, as the reader saw it. */
 .canvas-card img { display: block; max-width: 100%; height: auto; background: white; border-radius: var(--r-s); }
 .canvas-card .meta { margin: 4px 0 0; color: var(--ink-3); font-size: 0.85em; }
 .canvas-card .doubts { margin-top: 10px; }
 .canvas-card .doubts button { min-height: 44px; padding: 0 12px; border-radius: 12px; border: 1px dashed var(--line-2); background: var(--surface); }
+/* Checked steps: each line's mark sits in a gutter to its left, so it never covers the line. */
+.canvas-card .lines.checked-lines li { display: block; padding: 6px 8px; }
+.canvas-card .lines.checked-lines .step-line { display: flex; align-items: center; gap: 8px; }
+.canvas-card .lines.checked-lines .gutter { flex: none; display: inline-flex; width: 1.5em; min-height: 1.5em; justify-content: center; }
+.canvas-card .lines.checked-lines .mark.gutter { padding: 0; font-size: 0.95em; }
+.canvas-card .lines.checked-lines .tex { flex: none; }
+.canvas-card .lines.checked-lines .why { display: block; margin: 4px 0 0 calc(1.5em + 8px); max-width: 16em; }
 .canvas-card .lines .why { --mc: var(--line-2); }
 .canvas-card .lines li.bad .why { --mc: var(--bad); }
 .canvas-card .lines li.unsure .why { --mc: var(--unsure); }

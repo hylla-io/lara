@@ -270,14 +270,87 @@ export function moreHint(o: { readonly source: boolean; readonly edit: boolean; 
   return [o.source ? "source" : "", o.edit ? "edit" : "", o.convertAgain ? "convert again, remove" : "remove"].filter((s) => s !== "").join(", ");
 }
 
-/** The words that say how a Lean statement stands. */
-export function leanWords(lean: NonNullable<RegionResult["lean"]>): string {
-  if (lean.checked === "yes") return "Checked by Lean" + (lean.by ? " (" + lean.by + ")" : "") + ".";
-  if (lean.checked === "no") return "Lean found " + (lean.errors?.length ?? 0) + ((lean.errors?.length ?? 0) === 1 ? " error." : " errors.");
-  return "Not checked by Lean.";
+/**
+ * The words that say how a Lean statement stands, and never more: "yes" means Lean reads the
+ * statement, which is not a proof; "no" counts Lean's errors (the card lists them under More);
+ * "not-run" gives the server's reason from its note ("Lean did not check this: …") when it has one.
+ */
+export function leanWords(lean: NonNullable<RegionResult["lean"]>, note?: string): string {
+  if (lean.checked === "yes") return "Lean accepts this statement. It is not proved.";
+  const n = lean.errors?.length ?? 0;
+  if (lean.checked === "no") return n === 0 ? "Lean did not accept this statement and gave no reason." : "Lean found " + n + (n === 1 ? " error" : " errors") + " in this statement.";
+  const why = leanReason(note);
+  return why === null ? "Not checked by Lean." : "Not checked by Lean: " + why;
+}
+
+const NOT_CHECKED = "Lean did not check this: ";
+
+/** The reason in a "not checked" note, or null when the note gives none. */
+export function leanReason(note: string | undefined): string | null {
+  return note !== undefined && note.startsWith(NOT_CHECKED) && note.length > NOT_CHECKED.length ? note.slice(NOT_CHECKED.length) : null;
+}
+
+const OPENS: Readonly<Record<string, string>> = { "(": ")", "[": "]", "{": "}", "⦃": "⦄" };
+
+/**
+ * A Lean statement in the pieces that must not be broken across lines: "theorem name", each binder
+ * ("(x : ℝ)"), and the claim after the colon. A line may break only between pieces. Pure.
+ */
+export function leanPieces(statement: string): string[] {
+  const s = statement.trim();
+  if (s === "") return [];
+  const out: string[] = [];
+  let cur = "";
+  let i = 0;
+  const flush = (): void => {
+    if (cur.trim() !== "") out.push(cur.trim());
+    cur = "";
+  };
+  while (i < s.length) {
+    const c = s[i]!;
+    const close = OPENS[c];
+    if (close !== undefined) {
+      flush();
+      let depth = 0;
+      let j = i;
+      for (; j < s.length; j++) {
+        if (s[j] === c) depth++;
+        else if (s[j] === close && --depth === 0) break;
+      }
+      cur = s.slice(i, j + 1);
+      flush();
+      i = j + 1;
+      continue;
+    }
+    if (c === ":" && s[i + 1] !== "=") {
+      flush();
+      out.push(s.slice(i).replace(/\s+/g, " ").trim());
+      return out;
+    }
+    cur += c;
+    i++;
+  }
+  flush();
+  return out.length > 1 ? out : [s.replace(/\s+/g, " ")];
 }
 
 // ---- portals ----------------------------------------------------------------------------------
+
+/**
+ * A portal's name, as its chip says it: where it goes, truly. On this page, the section it lands in
+ * or "a place on this page"; on another page, that page by its name (its id when it has none).
+ */
+export function portalWords(
+  p: { readonly to: { readonly page: string; readonly region?: string }; readonly label?: string; readonly by: "person" | "agent" },
+  names: { readonly here: string; readonly regionName: (id: string) => string | undefined; readonly pageName: (id: string) => string | undefined },
+): string {
+  let where: string;
+  if (p.to.page === names.here) {
+    const region = p.to.region !== undefined ? names.regionName(p.to.region) : undefined;
+    where = region !== undefined ? region + " on this page" : "a place on this page";
+  } else where = "page " + (names.pageName(p.to.page) || p.to.page);
+  return "Portal" + (p.label ? " " + p.label : "") + " to " + where + (p.by === "agent" ? ", made by the agent" : "");
+}
 
 /** A portal's end at a canvas point: the region there, if the point is inside one, else the place. */
 export function portalEndAt(point: { readonly x: number; readonly y: number }, regions: Iterable<Region>): PortalEnd {

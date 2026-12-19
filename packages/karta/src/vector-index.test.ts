@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  decodeIndex, emptyIndex, encodeIndex, type IndexText, searchText, searchVectors, type TextEmbedder, textHash, unit, updateIndex,
+  decodeIndex, emptyIndex, encodeIndex, type IndexText, itemHash, searchText, searchVectors, type TextEmbedder, textHash, unit, updateIndex,
   type VectorIndex, VectorModelError,
 } from "./vector-index.ts";
 
@@ -35,9 +35,10 @@ describe("updateIndex", () => {
     expect(first.index?.model).toBe("m");
     expect(first.index?.dimensions).toBe(3);
     const second = await updateIndex(first.index, items(["a", "alpha two"], ["b", "beta"], ["d", "gamma"]), e);
-    expect(e.calls.at(-1)).toEqual(["alpha two", "gamma"]);
-    expect(second.embedded).toEqual(["a", "d"]);
-    expect(second.kept).toEqual(["b"]);
+    // "gamma" moved from c to d: its vector is kept by its content, not sent again.
+    expect(e.calls.at(-1)).toEqual(["alpha two"]);
+    expect(second.embedded).toEqual(["a"]);
+    expect(second.kept).toEqual(["b", "d"]);
     expect(second.removed).toEqual(["c"]);
     expect(second.index?.items.map((i) => i.id)).toEqual(["a", "b", "d"]);
     expect(second.index?.items[0]?.textHash).toBe(textHash("alpha two"));
@@ -46,6 +47,7 @@ describe("updateIndex", () => {
     const third = await updateIndex(second.index, items(["a", "alpha two"], ["b", "beta"], ["d", "gamma"]), e);
     expect(third.embedded).toEqual([]);
     expect(e.calls).toHaveLength(3);
+    expect(second.index?.items[2]?.textHash).toBe(textHash("gamma"));
   });
 
   test("refuses to mix models or lengths", async () => {
@@ -237,5 +239,83 @@ describe("non-finite numbers are refused", () => {
       expect(r.ok, String(x)).toBe(false);
       if (!r.ok) expect(r.faults[0]?.message, String(x)).toContain("not a finite number");
     }
+  });
+});
+
+describe("updateIndex with pictures", () => {
+  const png = (data: string) => ({ mediaType: "image/png" as const, data });
+  /** Records texts and pictures; refuses pictures when told to. */
+  function multimodal(options: { refusePictures?: boolean } = {}) {
+    const calls: { texts: string[]; images: (string | null)[] }[] = [];
+    const e: TextEmbedder = {
+      id: "mm",
+      async embed(r) {
+        calls.push({ texts: [...r.texts], images: r.texts.map((_, i) => r.images?.[i]?.data ?? null) });
+        if (options.refusePictures && r.images?.some((i) => i !== undefined)) throw Object.assign(new Error("400"), { status: 400 });
+        return { vectors: r.texts.map((t, i) => Float32Array.from([t.length + 1, r.images?.[i] !== undefined ? 1 : 0, 1])), model: "mm" };
+      },
+    };
+    return { e, calls };
+  }
+  const withPicture = (id: string, text: string, key: string, loads: string[] = []): IndexText => ({
+    id,
+    kind: "reading",
+    text,
+    picture: { key, caption: "(a picture of handwriting)", load: async () => (loads.push(key), png("b64-" + key)) },
+  });
+
+  test("a picture goes with its text in one call, is loaded only when embedded, and its key is part of the hash", async () => {
+    const { e, calls } = multimodal();
+    const loads: string[] = [];
+    const first = await updateIndex(undefined, [withPicture("r1", "notes", "k1", loads), { id: "s1", kind: "section", text: "plain" }], e);
+    expect(calls).toEqual([{ texts: ["notes", "plain"], images: ["b64-k1", null] }]);
+    expect(first.index?.items[0]?.textHash).toBe(itemHash({ text: "notes", picture: { key: "k1", caption: "", load: async () => null } }));
+    expect(first.index?.items[0]?.textHash).not.toBe(textHash("notes"));
+    // The same text and picture: nothing is loaded or sent. A new picture under the same text is embedded again.
+    const again = await updateIndex(first.index, [withPicture("r1", "notes", "k1", loads), { id: "s1", kind: "section", text: "plain" }], e);
+    expect([again.embedded, loads]).toEqual([[], ["k1"]]);
+    const changed = await updateIndex(first.index, [withPicture("r1", "notes", "k2", loads)], e);
+    expect(changed.embedded).toEqual(["r1"]);
+  });
+
+  test("a picture with no text is embedded alone; with no text and no picture an item is skipped", async () => {
+    const { e, calls } = multimodal();
+    const r = await updateIndex(undefined, [withPicture("r1", "", "k1"), { id: "s", kind: "section", text: "  " }], e);
+    expect(calls).toEqual([{ texts: [""], images: ["b64-k1"] }]);
+    expect(r.index?.items.map((i) => i.id)).toEqual(["r1"]);
+  });
+
+  test("the same content under two ids is embedded once", async () => {
+    const { e, calls } = multimodal();
+    const r = await updateIndex(undefined, [{ id: "a", kind: "section", text: "same" }, { id: "b", kind: "section", text: "same" }], e);
+    expect(calls).toEqual([{ texts: ["same"], images: [null] }]);
+    expect(r.embedded).toEqual(["a", "b"]);
+    expect([...(r.index?.items[1]?.vector ?? [])]).toEqual([...(r.index?.items[0]?.vector ?? [])]);
+  });
+
+  test("pictures refused: the batch goes again with captions, the items are marked, and the mark is stored", async () => {
+    const { e, calls } = multimodal({ refusePictures: true });
+    const r = await updateIndex(undefined, [withPicture("r1", "notes", "k1"), withPicture("r2", "", "k2")], e, {
+      picturesRefused: (err) => (err as { status?: number }).status === 400,
+    });
+    expect(r.error).toBeUndefined();
+    expect(r.picturesRefused).toBe(true);
+    expect(calls.map((c) => c.texts)).toEqual([["notes", ""], ["notes\n(a picture of handwriting)", "(a picture of handwriting)"]]);
+    expect(r.index?.items.map((i) => i.pictureLeftOut)).toEqual([true, true]);
+    const { header, body } = encodeIndex(r.index as VectorIndex);
+    const back = decodeIndex(header, body);
+    expect(back.ok && back.value.items.map((i) => i.pictureLeftOut)).toEqual([true, true]);
+    // Without the predicate the refusal is an error, kept for the next update.
+    const plain = await updateIndex(undefined, [withPicture("r1", "notes", "k1")], multimodal({ refusePictures: true }).e);
+    expect(plain.error).toBeDefined();
+  });
+
+  test("sendPictures false sends captions, and a picture that does not load is left out", async () => {
+    const { e, calls } = multimodal();
+    await updateIndex(undefined, [withPicture("r1", "notes", "k1")], e, { sendPictures: false });
+    const gone: IndexText = { id: "r2", kind: "reading", text: "t", picture: { key: "k9", caption: "(picture)", load: async () => null } };
+    const r = await updateIndex(undefined, [gone], e);
+    expect(calls.map((c) => [c.texts, c.images])).toEqual([[["notes\n(a picture of handwriting)"], [null]], [["t\n(picture)"], [null]]]);
+    expect(r.index?.items[0]?.pictureLeftOut).toBe(true);
   });
 });

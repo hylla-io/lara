@@ -1,4 +1,5 @@
 /** Small DOM helpers shared by the page's browser modules. */
+import { send } from "./transport.ts";
 
 export function must<T extends Element>(selector: string): T {
   const el = document.querySelector<T>(selector);
@@ -29,7 +30,7 @@ export interface Answer {
 
 export async function getJson(path: string): Promise<Answer> {
   try {
-    const res = await fetch(path, { cache: "no-store" });
+    const res = await send(path, { cache: "no-store" });
     const body: unknown = await res.json().catch(() => null);
     return { status: res.status, body };
   } catch {
@@ -37,10 +38,10 @@ export async function getJson(path: string): Promise<Answer> {
   }
 }
 
-/** A same-origin JSON write; the browser adds the Origin the server checks. */
+/** A same-origin JSON write; the browser adds the Origin the server checks (Zephium's request sends none, which the server takes as not a browser). */
 export async function postJson(path: string, body: string): Promise<Answer> {
   try {
-    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    const res = await send(path, { method: "POST", headers: { "Content-Type": "application/json" }, body });
     const json: unknown = await res.json().catch(() => null);
     return { status: res.status, body: json };
   } catch {
@@ -51,7 +52,7 @@ export async function postJson(path: string, body: string): Promise<Answer> {
 /** A same-origin JSON write with another method (PUT, DELETE), as the canvas contract asks. */
 export async function sendJson(method: "PUT" | "DELETE" | "POST", path: string, body?: string): Promise<Answer> {
   try {
-    const res = await fetch(path, { method, headers: { "Content-Type": "application/json" }, ...(body !== undefined ? { body } : {}) });
+    const res = await send(path, { method, headers: { "Content-Type": "application/json" }, ...(body !== undefined ? { body } : {}) });
     const json: unknown = await res.json().catch(() => null);
     return { status: res.status, body: json };
   } catch {

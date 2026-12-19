@@ -33,6 +33,8 @@ export interface NotebookDeps {
   readonly style: TextFile;
   readonly maxUsdPerDay: number;
   readonly spentToday: () => Promise<number>;
+  /** Search by meaning's facts for GET /api/config (CONTRACT.md, "Config"); left out when absent. */
+  readonly embeddings?: () => Promise<unknown>;
   readonly log: (line: string) => void;
 }
 
@@ -125,6 +127,7 @@ export function createNotebook(deps: NotebookDeps): Notebook {
       reader: r.ready ? { ready: true, kind: r.kind ?? "openrouter", model: r.modelName, providers: r.providers } : { ready: false, kind: r.kind ?? "openrouter", why: r.why },
       math: await deps.math.status(),
       limits: { maxUsdPerDay: deps.maxUsdPerDay, spentUsdToday },
+      ...(deps.embeddings !== undefined ? { embeddings: await deps.embeddings() } : {}),
     });
   };
 

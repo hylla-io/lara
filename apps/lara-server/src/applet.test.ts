@@ -8,6 +8,7 @@ test("the manifest lists static files and bundles, and serves them by relative p
     ["index.html", encode("<!doctype html>")],
     ["style.css", encode("body{}")],
     [".hidden", encode("x")],
+    ["design/index.html", encode("<!doctype html>")],
   ]);
   const applet = await buildApplet({ statics, bundles: new Map([["/assets/ink-page.js", "export {}"]]) });
   expect(validateManifest(JSON.parse(JSON.stringify(applet.manifest)))).toEqual(applet.manifest);

@@ -13,6 +13,7 @@ export { CHILD_ENV_ALLOWED, childEnv, SECRET_WORDS } from "./child-env.ts";
 export { type EmbedLimitsOptions, withEmbedLimits, withLimits, type LimitsOptions } from "./limits.ts";
 export {
   batchStarts,
+  type EmbedImage,
   type EmbedRequest,
   type EmbedResponse,
   type Embedder,

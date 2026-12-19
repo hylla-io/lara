@@ -16,8 +16,10 @@ export const USAGE = [
   "         [--allow-remote-math]   (FUNDERA_URL may then be a remote https address)",
   "         [--no-export]   (GET /api/export answers 403; whoever can reach the page could otherwise download every note)",
   "         [--convert-timeout 120]   (seconds one canvas conversion may take before it is stopped and marked failed)",
-  "         [--embed openai:<model> | openrouter:<model>] [--embed-max-usd-per-day 0.25] [--embed-estimate-usd-per-call 0.01]",
-  "                             (search by meaning: OPENAI_API_KEY or OPENROUTER_API_KEY, read at each call; without --embed, words only)",
+  "         [--embed openai:<model> | openrouter:<model>] [--embed-provider <slug>]... [--embed-dimensions <n>]",
+  "         [--embed-max-usd-per-day 0.5] [--embed-usd-per-million <usd per million input tokens>]",
+  "                             (search by meaning: OPENAI_API_KEY or OPENROUTER_API_KEY, read at each call; without --embed, words only;",
+  "                             nothing is sent until search by meaning is switched on in Settings)",
   "         [--behind-https]   (an HTTPS proxy such as \"tailscale serve\" is in front of this http listener: for an --allow-host name",
   "                             the page's Origin must be https, and answers carry Strict-Transport-Security; needs --allow-host)",
   "       bun apps/lara-server/src/index.ts up [the flags above] [--no-math]",
@@ -62,8 +64,12 @@ export interface ServerArgs {
   readonly embed: EmbedSpec | null;
   /** The embedder's own daily cap, apart from the reader's. */
   readonly embedMaxUsdPerDay: number;
-  /** What an embed call counts at when its reply names no cost (OpenAI's embedding replies name none). */
-  readonly embedEstimateUsdPerCall: number;
+  /** OpenRouter provider slugs the embedder may be routed to (provider.only, no fallbacks); empty means any. */
+  readonly embedProviders: readonly string[];
+  /** The vector size asked of the model (the request's dimensions field); null asks for none. */
+  readonly embedDimensions: number | null;
+  /** The owner's price, for a reply that names no cost; null when not given ("price not known"). */
+  readonly embedUsdPerMillionTokens: number | null;
   /** How long one canvas conversion may take, in milliseconds (--convert-timeout, given in seconds). */
   readonly convertTimeoutMs: number;
 }
@@ -89,8 +95,9 @@ export function parseEmbedSpec(text: string): EmbedSpec | null {
   return { provider: provider as EmbedProvider, model };
 }
 
-export const DEFAULT_EMBED_MAX_USD_PER_DAY = 0.25;
-export const DEFAULT_EMBED_ESTIMATE_USD_PER_CALL = 0.01;
+export const DEFAULT_EMBED_MAX_USD_PER_DAY = 0.5;
+/** The largest vector size the flag takes; 3072 is the largest any embedding model we know of makes. */
+export const MAX_EMBED_DIMENSIONS = 8192;
 export const DEFAULT_MAX_USD_PER_DAY = 1;
 export const DEFAULT_ESTIMATE_USD_PER_CALL = 0.05;
 
@@ -132,7 +139,9 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   let behindHttps = false;
   let embed: EmbedSpec | null = null;
   let embedMaxUsdPerDay = DEFAULT_EMBED_MAX_USD_PER_DAY;
-  let embedEstimateUsdPerCall = DEFAULT_EMBED_ESTIMATE_USD_PER_CALL;
+  let embedDimensions: number | null = null;
+  let embedUsdPerMillionTokens: number | null = null;
+  const embedProviders: string[] = [];
   let convertTimeoutMs = DEFAULT_CONVERT_TIMEOUT_SECONDS * 1000;
   const providers: string[] = [];
   const allowHosts: string[] = [];
@@ -227,9 +236,21 @@ export function parseArgs(args: readonly string[]): ServerArgs {
       case "--embed-max-usd-per-day":
         embedMaxUsdPerDay = usd("--embed-max-usd-per-day", value(++i, "--embed-max-usd-per-day"));
         break;
-      case "--embed-estimate-usd-per-call":
-        embedEstimateUsdPerCall = usd("--embed-estimate-usd-per-call", value(++i, "--embed-estimate-usd-per-call"));
+      case "--embed-usd-per-million":
+        embedUsdPerMillionTokens = usd("--embed-usd-per-million", value(++i, "--embed-usd-per-million"));
         break;
+      case "--embed-provider": {
+        const v = value(++i, "--embed-provider").toLowerCase();
+        if (!PROVIDER_SLUG.test(v)) throw new Error("--embed-provider " + v + ": not a provider slug\n" + USAGE);
+        if (!embedProviders.includes(v)) embedProviders.push(v);
+        break;
+      }
+      case "--embed-dimensions": {
+        const v = value(++i, "--embed-dimensions");
+        if (!/^[1-9][0-9]{0,4}$/.test(v) || Number(v) > MAX_EMBED_DIMENSIONS) throw new Error("--embed-dimensions " + v + ": not a whole number from 1 to " + MAX_EMBED_DIMENSIONS + "\n" + USAGE);
+        embedDimensions = Number(v);
+        break;
+      }
       case "--convert-timeout": {
         const v = value(++i, "--convert-timeout");
         if (!/^[1-9][0-9]{0,4}$/.test(v) || Number(v) > 3600) throw new Error("--convert-timeout " + v + ": not a whole number of seconds from 1 to 3600\n" + USAGE);
@@ -248,7 +269,8 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   if (tlsCert !== null && !tailscale) throw new Error("--tls-cert and --tls-key serve the Tailscale address; give --tailscale too\n" + USAGE);
   if (behindHttps && allowHosts.length === 0) throw new Error("--behind-https needs the proxy's name: give --allow-host <mac>.<tailnet>.ts.net\n" + USAGE);
   if (reader === "claude-code" && providers.length > 0) throw new Error("--provider routes OpenRouter; it does not go with --reader claude-code\n" + USAGE);
-  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes, reader, readModel, providers, maxUsdPerDay, estimateUsdPerCall, allowRemoteMath, noExport, behindHttps, embed, embedMaxUsdPerDay, embedEstimateUsdPerCall, convertTimeoutMs };
+  if (embedProviders.length > 0 && embed?.provider !== "openrouter") throw new Error("--embed-provider routes OpenRouter; give --embed openrouter:<model> with it\n" + USAGE);
+  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes, reader, readModel, providers, maxUsdPerDay, estimateUsdPerCall, allowRemoteMath, noExport, behindHttps, embed, embedProviders, embedDimensions, embedMaxUsdPerDay, embedUsdPerMillionTokens, convertTimeoutMs };
 }
 
 /**

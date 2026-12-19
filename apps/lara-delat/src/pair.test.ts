@@ -14,10 +14,15 @@ test("a pairing link round trips", () => {
   expect(parsePairLink(link)).toEqual(p);
 });
 
+test("a base with a trailing slash is kept as the bare origin; a path is refused with its reason", () => {
+  expect(newPairing({ base: "https://mac.tail1.ts.net/", randomBytes: fixed }).base).toBe("https://mac.tail1.ts.net");
+  expect(() => newPairing({ base: "https://mac.tail1.ts.net/applet", randomBytes: fixed })).toThrow("base must be an origin with no path");
+});
+
 test("bad bases and links are refused", () => {
   const p = newPairing({ base: "https://mac.tail1.ts.net", randomBytes: fixed });
   const link = buildPairLink(p);
-  for (const base of ["http://mac.tail1.ts.net", "https://evil.example", "https://u:p@mac.tail1.ts.net", "https://mac.tail1.ts.net/?q=1", "nope"]) {
+  for (const base of ["http://mac.tail1.ts.net", "https://evil.example", "https://u:p@mac.tail1.ts.net", "https://mac.tail1.ts.net/?q=1", "https://mac.tail1.ts.net/?", "https://mac.tail1.ts.net#", "nope", "https://mac.tail1.ts.net/lara", "https://mac.tail1.ts.net/lara/", "https://mac.tail1.ts.net//"]) {
     expect({ base, threw: (() => { try { newPairing({ base, randomBytes: fixed }); return false; } catch (e) { return e instanceof ContractError; } })() }).toEqual({ base, threw: true });
   }
   const badLinks = [

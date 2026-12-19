@@ -15,19 +15,23 @@ import { strokesSvg } from "./hand-svg.ts";
 import { mathSvg } from "./math-view.ts";
 
 /**
- * The lines of a checked section, each drawn by kvot, with its mark beside it (a symbol and short
- * words, never colour alone) and, under a line that does not follow, one line of why.
+ * The lines of a checked section, each drawn by kvot, with its mark in a narrow gutter to its left
+ * (a symbol in a shaped mark, never colour alone), so a mark never covers the mathematics however
+ * narrow the section; under a line that does not follow, one line of why. The words of each mark
+ * are its name for a screen reader and its tooltip; the card's summary says them in a sentence.
  */
 export function stepsList(steps: CanvasSteps, em: number): HTMLElement {
-  const list = el("ol", { class: "lines", attrs: { "aria-label": "Your steps, checked" } });
+  const list = el("ol", { class: "lines checked-lines", attrs: { "aria-label": "Your steps, checked" } });
   for (const row of stepRows(steps)) {
     const item = el("li", row.tone ? { class: row.tone } : {});
-    item.append(el("span", { class: "tex" }, [mathSvg({ latex: row.line, em }) ?? el("code", { text: row.line })]));
+    // The mark and the line sit side by side at their own sizes, never squeezed onto each other.
+    const line = el("span", { class: "step-line" });
     if (row.tone) {
-      // The words are seen; the full sentence is what a screen reader says.
       const symbol = row.tone === "ok" ? "=" : row.tone === "bad" ? "≠" : "?";
-      item.append(el("span", { class: "mark between " + row.tone, attrs: { role: "img", "aria-label": row.label } }, [el("span", { text: symbol + " " + row.markText, attrs: { "aria-hidden": "true" } })]));
-    }
+      line.append(el("span", { class: "mark between gutter " + row.tone, attrs: { role: "img", "aria-label": row.label, title: row.label } }, [el("span", { text: symbol, attrs: { "aria-hidden": "true" } })]));
+    } else line.append(el("span", { class: "gutter", attrs: { "aria-hidden": "true" } }));
+    line.append(el("span", { class: "tex" }, [mathSvg({ latex: row.line, em }) ?? el("code", { text: row.line })]));
+    item.append(line);
     if (row.why) item.append(el("span", { class: "why", text: row.why }));
     list.append(item);
   }

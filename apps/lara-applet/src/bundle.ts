@@ -4,7 +4,7 @@
  */
 import { isAppletPath, sha256Hex } from "lara-delat";
 import { contentType } from "./content-type.ts";
-import { API_PREFIX, type BundleFile, type BundleManifest, encodeManifest, MANIFEST_FILE, versionProblem } from "./host-format.ts";
+import { type BundleFile, type BundleManifest, ENTRY, encodeManifest, MANIFEST_FILE, MAX_FILE_BYTES, MAX_FILES, mediaTypeProblem, versionProblem } from "./host-format.ts";
 import { nameProblem } from "./name.ts";
 import { type NetworkRef, scanBundle } from "./scan.ts";
 
@@ -15,7 +15,6 @@ export interface PlanOptions {
   readonly name: string;
   /** Without one, the first 16 hex digits of a hash over the file list (as lara-delat's manifest). */
   readonly version?: string;
-  readonly entry?: string;
   readonly maxBytes?: number;
   /**
    * Network call sites the scan could not judge (a computed target, a bracket reach to fetch, an
@@ -30,7 +29,7 @@ export interface Plan {
   /** The manifest's text, as written to manifest.json. */
   readonly manifestText: string;
   readonly files: ReadonlyMap<string, Uint8Array>;
-  /** Every file's bytes plus the manifest's. */
+  /** Every file's bytes plus the manifest's (the manifest does not count itself: Zephium fetches it apart). */
   readonly totalBytes: number;
   /** Loads computed at run time that the scan could not judge. */
   readonly unchecked: readonly { readonly file: string; readonly line: number; readonly text: string }[];
@@ -52,7 +51,7 @@ export function describeRef(r: NetworkRef): string {
 
 /** Checks the files and makes the manifest; throws PackError listing every problem found. */
 export async function planBundle(files: ReadonlyMap<string, Uint8Array>, options: PlanOptions): Promise<Plan> {
-  const entry = options.entry ?? "index.html";
+  const entry = ENTRY;
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   const problems: string[] = [];
   const np = nameProblem(options.name);
@@ -66,6 +65,12 @@ export async function planBundle(files: ReadonlyMap<string, Uint8Array>, options
     if (path === MANIFEST_FILE) problems.push("the site has its own " + MANIFEST_FILE + ", which the bundle's manifest would replace");
   }
   if (!files.has(entry)) problems.push("the entry " + entry + " is not among the files");
+  if (files.size > MAX_FILES) problems.push("the site has " + files.size + " files; Zephium keeps at most " + MAX_FILES);
+  for (const [path, bytes] of files) {
+    if (bytes.length > MAX_FILE_BYTES) problems.push(path + " is larger than the 32 MB Zephium keeps of a file");
+    const tp = mediaTypeProblem(contentType(path));
+    if (tp !== null) problems.push(path + ": " + tp);
+  }
   const scan = scanBundle(files);
   const reviewed = new Set(options.reviewed ?? []);
   const sites = new Set(scan.unchecked.map((u) => u.file + ":" + u.line));
@@ -86,19 +91,9 @@ export async function planBundle(files: ReadonlyMap<string, Uint8Array>, options
     }),
   );
   const version = options.version ?? (await defaultVersion(list));
-  const fileBytes = list.reduce((n, f) => n + f.size, 0);
-  // totalBytes counts the manifest too, so it holds its own length: settle it by a few rounds.
-  let totalBytes = fileBytes;
-  let manifestText = "";
-  for (let i = 0; i < 4; i++) {
-    manifestText = encodeManifest({ name: options.name, version, entry, api: API_PREFIX, totalBytes, files: list });
-    const next = fileBytes + new TextEncoder().encode(manifestText).length;
-    if (next === totalBytes) break;
-    totalBytes = next;
-  }
-  const manifest: BundleManifest = { name: options.name, version, entry, api: API_PREFIX, totalBytes, files: list };
-  manifestText = encodeManifest(manifest);
-  if (fileBytes + new TextEncoder().encode(manifestText).length !== totalBytes) throw new Error("the manifest's size did not settle");
+  const manifest: BundleManifest = { name: options.name, version, entry, files: list };
+  const manifestText = encodeManifest(manifest);
+  const totalBytes = list.reduce((n, f) => n + f.size, 0) + new TextEncoder().encode(manifestText).length;
   if (totalBytes > maxBytes) throw new PackError(["the bundle is " + totalBytes + " bytes, over the cap of " + maxBytes]);
   return { manifest, manifestText, files, totalBytes, unchecked: scan.unchecked };
 }

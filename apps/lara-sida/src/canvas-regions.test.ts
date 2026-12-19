@@ -3,7 +3,7 @@ import type { Stroke } from "linje";
 import { rasterise, type Surface2D } from "lara-yta";
 import type { Region, RegionResult } from "./canvas-api.ts";
 import {
-  afterDot, bytesToBase64, CONVERT_CHOICES, dotOpens, goesLine, outlineLook, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanWords, makePortal, moreHint, parseAt, parsePendingPortal, parseShowModes, placeQuery,
+  afterDot, bytesToBase64, CONVERT_CHOICES, dotOpens, goesLine, outlineLook, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanPieces, leanWords, makePortal, portalWords, moreHint, parseAt, parsePendingPortal, parseShowModes, placeQuery,
   pngFits, pollDelay, rasterScale, regionName, resultPlace, sectionOf, showChoices, showName, stateChanges, stateWords, strokesInShape, portalEndAt,
   stillConverting,
 } from "./canvas-regions.ts";
@@ -90,9 +90,40 @@ test("fixing a doubt replaces its words and settles it; a hand edit of Lean is n
   expect(editResult({ kind: "latex", latex: "x", doubts: [{ text: "x" }] }, "y")).toEqual({ kind: "latex", latex: "y" });
   const lean = editResult({ kind: "lean", lean: { statement: "a", checked: "yes", by: "Lean 4" } }, "b");
   expect(lean.lean).toEqual({ statement: "b", checked: "not-run" });
-  expect(leanWords({ statement: "", checked: "yes" })).toBe("Checked by Lean.");
-  expect(leanWords({ statement: "", checked: "no", errors: ["e"] })).toBe("Lean found 1 error.");
-  expect(leanWords({ statement: "", checked: "not-run" })).toBe("Not checked by Lean.");
+});
+
+test("Lean's words say the true state: accepted but not proved, refused with its errors, or not checked and why", () => {
+  const cases: Array<[NonNullable<RegionResult["lean"]>, string | undefined, string]> = [
+    [{ statement: "theorem t : 2 + 2 = 4", checked: "yes", by: "Lean" }, undefined, "Lean accepts this statement. It is not proved."],
+    [{ statement: "t", checked: "no", errors: ["e"] }, undefined, "Lean found 1 error in this statement."],
+    [{ statement: "t", checked: "no", errors: ["e", "f"] }, undefined, "Lean found 2 errors in this statement."],
+    // A stored "no" with no errors (a check that ran out of time, before the server said so) never reads as a pass.
+    [{ statement: "t", checked: "no" }, undefined, "Lean did not accept this statement and gave no reason."],
+    [{ statement: "t", checked: "not-run" }, undefined, "Not checked by Lean."],
+    [{ statement: "t", checked: "not-run" }, "Lean did not check this: the math service is not ready.", "Not checked by Lean: the math service is not ready."],
+    [{ statement: "t", checked: "not-run" }, "Lean did not check this: it ran past its time limit. Lean is likely still warming up; convert again in a minute.", "Not checked by Lean: it ran past its time limit. Lean is likely still warming up; convert again in a minute."],
+  ];
+  for (const [lean, note, words] of cases) expect({ lean, note, words: leanWords(lean, note) }).toEqual({ lean, note, words });
+  for (const [lean, note] of cases) expect(/\b0 errors|Checked by Lean/.test(leanWords(lean, note))).toBe(false);
+});
+
+test("a portal's name says truly where it goes: a section or a place on this page, or another page by its name", () => {
+  const p = (to: { page: string; region?: string }, more: { label?: string; by?: "person" | "agent" } = {}) => ({ to: { x: 0, y: 0, ...to }, by: more.by ?? ("person" as const), ...(more.label ? { label: more.label } : {}) });
+  const names = { here: "p1", regionName: (id: string) => (id === "r2" ? "Section 2" : undefined), pageName: (id: string) => (id === "p2" ? "Algebra" : undefined) };
+  expect(portalWords(p({ page: "p1" }), names)).toBe("Portal to a place on this page");
+  expect(portalWords(p({ page: "p1", region: "r2" }), names)).toBe("Portal to Section 2 on this page");
+  expect(portalWords(p({ page: "p1", region: "gone" }), names)).toBe("Portal to a place on this page");
+  expect(portalWords(p({ page: "p2" }), names)).toBe("Portal to page Algebra");
+  expect(portalWords(p({ page: "p3" }), names)).toBe("Portal to page p3");
+  expect(portalWords(p({ page: "p2" }, { label: "proof", by: "agent" }), names)).toBe("Portal proof to page Algebra, made by the agent");
+});
+
+test("a Lean statement is cut into pieces that keep together: its name, each binder, and its claim", () => {
+  expect(leanPieces("theorem two_plus_two : 2 + 2 = 4")).toEqual(["theorem two_plus_two", ": 2 + 2 = 4"]);
+  expect(leanPieces("theorem sq (x : ℝ) (h : 0 < x) : x ^ 2 ≥ 0")).toEqual(["theorem sq", "(x : ℝ)", "(h : 0 < x)", ": x ^ 2 ≥ 0"]);
+  expect(leanPieces("theorem t {α : Type} [Group α] (f : α → α) : f = f")).toEqual(["theorem t", "{α : Type}", "[Group α]", "(f : α → α)", ": f = f"]);
+  expect(leanPieces("2 + 2 = 4")).toEqual(["2 + 2 = 4"]);
+  expect(leanPieces("")).toEqual([]);
 });
 
 test("a converted card's More hint names what More holds, in few words", () => {

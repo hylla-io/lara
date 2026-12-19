@@ -4,6 +4,22 @@
  * tests pass a fake one.
  */
 import { childrenOf, type GlyphFont, type GlyphMetrics, type GlyphSource, type MathLayout, type MathNode } from "kvot";
+import { displayLatex, latexRows } from "lara-delat";
+
+/**
+ * The LaTeX the renderer lays out: shown on its own, several written lines (a LaTeX break or a plain
+ * newline between them) are stacked and lined up at their relation signs, by the same line rule as
+ * "check my steps"; inside a sentence it is set as given.
+ */
+export function mathSource(latex: string, inline: boolean): string {
+  return inline ? latex : displayLatex(latex);
+}
+
+/** The pieces a screen reader says one after another: each written line. */
+export function mathSpeechSource(latex: string): string[] {
+  const rows = latexRows(latex).map((r) => r.replace(/(^|[^\\])&/g, "$1"));
+  return rows.length > 0 ? rows : [latex];
+}
 
 /** The math or serif font the system has; nothing is fetched. */
 export const MATH_FONT_FAMILY = '"STIX Two Math", "Cambria Math", "Latin Modern Math", ui-serif, "New York", "Times New Roman", serif';

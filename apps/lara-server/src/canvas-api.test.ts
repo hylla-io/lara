@@ -138,7 +138,7 @@ test("convert: 202 converting with the picture kept, then converted with the rea
   const blob = await s.call("GET", "/api/blob/" + started.image.blob);
   expect([blob.status, blob.type, blob.headers.get("x-content-type-options"), [...blob.bytes]]).toEqual([200, "image/png", "nosniff", [...png]]);
   const search = (await s.call("GET", "/api/search?q=momentum&mode=words")).json!;
-  expect(search).toEqual({ hits: [{ page: "p1", section: null, region: "r1", snippet: "Momentum is conserved", score: 2, by: "words" }], meaning: "off" });
+  expect(search).toEqual({ hits: [{ page: "p1", section: null, region: "r1", snippet: "Momentum is conserved", score: 2, by: "words" }], concepts: [], meaning: "off", fallback: null });
 });
 
 test("convert refusals: no reader, a bad PNG, a size that is not the PNG's, a busy region, an unknown want", async () => {

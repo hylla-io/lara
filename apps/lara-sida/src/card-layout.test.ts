@@ -1,5 +1,34 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, cardWidth, fitScale, NEAR_GAP, nearBox, overlaps, placeCards, wantedBox } from "./card-layout.ts";
+import { type Box, cardWidth, dotBox, fitScale, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, wantedBox } from "./card-layout.ts";
+
+describe("phoneCardSpot", () => {
+  const screen = { w: 390, h: 844 };
+  const size = { w: 374, h: 220 };
+  test("under its section when that is clear and on the screen", () => {
+    expect(phoneCardSpot({ section: box(22, 112, 162, 164), size, screen, blocked: () => [] })).toEqual({ box: box(8, 288, 374, 220), docked: false });
+  });
+  test("above its section when the space under it holds another section or its dot", () => {
+    const other = box(22, 462, 162, 164);
+    const blocked = (b: Box): Box[] => [other, dotBox(other)].filter((o) => overlaps(b, o));
+    expect(phoneCardSpot({ section: box(22, 300, 162, 100), size, screen, blocked })).toEqual({ box: box(8, 68, 374, 220), docked: false });
+  });
+  test("docked at the screen's foot, never pushed down beside another section, when neither side is free", () => {
+    const sec = box(22, 200, 162, 300);
+    const other = box(22, 520, 162, 120);
+    const blocked = (b: Box): Box[] => [other, dotBox(other)].filter((o) => overlaps(b, o));
+    const spot = phoneCardSpot({ section: sec, size, screen, blocked });
+    expect(spot).toEqual({ box: box(8, 616, 374, 220), docked: true });
+  });
+  test("a card too tall for the screen is docked and kept on it", () => {
+    expect(phoneCardSpot({ section: box(22, 400, 162, 100), size: { w: 374, h: 900 }, screen, blocked: () => [] })).toEqual({ box: box(8, 8, 374, 828), docked: true });
+  });
+});
+
+describe("dotBox", () => {
+  test("a section's dot: 44 by 44 round its top right corner", () => {
+    expect(dotBox(box(22, 112, 162, 164))).toEqual(box(162, 90, 44, 44));
+  });
+});
 
 const box = (x: number, y: number, w: number, h: number): Box => ({ x, y, w, h });
 

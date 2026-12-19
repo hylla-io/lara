@@ -147,12 +147,21 @@ answer holds are read from the file.
 
 ## Config
 
-- `GET /api/config` → 200 `{ reader, math, limits }`:
+- `GET /api/config` → 200 `{ reader, math, limits, embeddings }`:
   - `reader`: `{ ready: true, kind, model, providers }` or `{ ready: false, kind, why }`. `kind` is
     `"openrouter"` or `"claude-code"`, the reader the server was started with (`--reader`).
   - `math`: `{ ready: true }` only when FUNDERA_SECRET is set and the math service's
     `GET /health` answered 200 within the last 30 seconds; else `{ ready: false, why }`.
   - `limits`: `{ maxUsdPerDay, spentUsdToday }`.
+  - `embeddings` (search by meaning): `{ ready: true, on, model, via, providers, dimensions, limits:
+    { maxUsdPerDay, spentUsdToday, price }, indexed: { notes, concepts, pictures, updating } }` or
+    `{ ready: false, on, why }`. `on` is the person's switch (`PUT /api/search/meaning`). `via` is
+    `"openrouter"` or `"openai"`; `dimensions` is the size asked for, or `null`. `price` says where
+    today's cost comes from: `"reported"` (the replies' `usage.cost`), `"from-settings"` (the owner's
+    `--embed-usd-per-million`), `"not-known"` (a reply named no cost and no price is set; every
+    further call today is refused), or `"not-yet"` (no call today). `pictures` is `"sent"`,
+    `"left-out"` (the service refused pictures; notes are embedded by text and a caption) or
+    `"none"`. `why` names settings; a page shows it only under "For setting up". No key is ever in it.
 
 ## Reading
 
@@ -478,10 +487,14 @@ ready, nothing is called. With no statement from the model it first asks `/lean/
 (`{ latex, kind: "claim" }`) for one built by rule. A statement holding `#`, `:=` or a word
 such as `include_str`, `set_option`, `import`, `axiom`, `macro` or `IO` is not sent. Then
 `/lean/check-statement` (`{ lean }`): `elaborates: true` is `checked: "yes"` (Lean reads the
-statement; it is not a proof), `false` is `checked: "no"` with Lean's errors as `"line <n>:
-<message>"`; `by` is `"Lean, through the math service (/lean/check-statement)"`. Every other
-outcome (no service, no statement, a refused statement, any status but 200, an answer that does
-not read) is `checked: "not-run"`, with the reason added to `note`. The statement kept is the one
+statement; it is not a proof), `false` with at least one error is `checked: "no"` with Lean's
+errors as `"line <n>: <message>"`; `by` is `"Lean, through the math service (/lean/check-statement)"`.
+Every other outcome (no service, no statement, a refused statement, any status but 200, an answer
+that does not read, `timed_out: true` — the service's own Lean limit, 60 s by default, which the
+first check after it starts can pass while Mathlib loads — and `false` with no error) is
+`checked: "not-run"`, with the reason added to `note`. The page says each state in words: Lean
+accepts the statement and it is not proved; Lean found N errors (listed under More); not checked,
+and why. The statement kept is the one
 sent, never the service's printed form.
 
 **Pictures.** `GET /api/blob/<key>` answers only a sha256 key that some region's `image` names
@@ -507,8 +520,11 @@ kept or taught. A result whose `latex` differs from the stored one loses its `st
 
 **Check my steps.** `POST /api/canvas/region/<id>/check-steps` `{ page }` → 200 `{ pairs: [{
 from, to, verdict }], lines: string[], region }`. The region's LaTeX result is split into lines
-by lara-delat's `stepLines` (an aligned environment opened, rows split at `\\`, `&` dropped, a
-row that starts with a relation given the left side of the line above), kept to the notebook's
+by lara-delat's `stepLines` (the written lines of `latex-lines.ts`: a `\\`, a `\newline` or a
+plain newline between lines is a line break, at the top level and inside an aligned or similar
+environment, which is opened; a matrix, cases or array environment and anything in braces stay
+whole; `&` dropped, a row that starts with a relation given the left side of the line above; the
+page draws the same lines stacked), kept to the notebook's
 rule (two or more lines), and sent to the math service as `/api/math/check-steps` sends it, with
 the same answers: only each pair's verdict, never a reason or a counterexample; 422 `bad-steps`,
 503 `no-math` as there. The pairs are kept on the region as `result.steps` (at most 200, each
@@ -543,46 +559,99 @@ folded over the defaults. An entry that does not read is skipped, the rest still
 
 ## Search
 
-- `GET /api/search?q=<text>&mode=words|meaning|both` → 200 `{ hits: [{ page, section, reading?, region?, snippet, score, by }], meaning: "on" | "off" }`,
-  best first, at most 50; 400 `bad-request` when `q` is over 200 characters or has no word, or
+- `GET /api/search?q=<text>&mode=words|meaning|both` → 200 `{ hits: [{ page, section, reading?, region?, picture?, pictureLeftOut?, snippet, score, by }], concepts: [{ id, title, gist, score, by }], meaning: "on" | "off", fallback }`,
+  best first, at most 50 hits and 5 concepts; 400 `bad-request` when `q` is over 200 characters or has no word, or
   `mode` is another word. `mode` is `both` when absent.
+- `PUT /api/search/meaning` `{ on: true | false }` → 200 `{ on }`: the person's switch for search by
+  meaning, kept in `data/search/switch.json`; off until set. 400 `bad-request` for any other body.
 
 It searches every page: each text and explainer section's blocks (text and LaTeX), each
 reading's text and LaTeX (its newest correction when it has one), and each canvas region's result
 (its title, text, LaTeX, Lean statement, graph labels and note; a region keeps its last result
 while it converts again, and that result is searched). A reading's hit has `reading` and the
 `section` of the ink section whose `readingId` names it, else `"all-ink"` on a page with the
-implicit section, else `null`. A region's hit has `region` and `section: null`. `by` says
-which search found it: `"words"`, `"meaning"` or `"both"`.
+implicit section, else `null`. A region's hit has `region` and `section: null`, and, for a
+region kept as a picture, `picture`, the blob key of that picture (`GET /api/blob/<key>`); a
+region kept as a picture with no title or note is a document too (no word matches it; meaning
+can). `by` says which search found
+it: `"words"`, `"meaning"` or `"both"`. `concepts` are the course's concepts (title, aliases
+and one-line gist, from `course-graph.json`); a page opens one at `/course.html#/concept/<id>`.
+
+**What search holds** (search.ts, `searchContent`, the one rule for words and meaning alike;
+text is the truth for search, and handwriting itself is never sent for it):
+- a typed text or explainer section: its text;
+- handwriting converted to text, LaTeX or Lean (a reading, or a region's result): the converted
+  text only; the ink's picture the region keeps is never searched or sent;
+- a region converted to a graph: its text form, the node and edge labels; never its picture;
+- a region kept as a picture (result kind `image`, a diagram or a photo no model read): its
+  picture, with its title and note as the caption; the only picture search by meaning sends;
+- handwriting not converted yet (an ink section with no reading, a region with no result):
+  nothing, until it is converted.
 
 **Words.** Words are letters and digits (a LaTeX command such as `\frac` is the word `frac`),
 case-folded with accents set aside. Every word of `q` (at most 16) must match a word of the text
 exactly or as its start; each counts 2 exact or 1 prefix, plus 0.25 for each further match up to 4;
 ties go by page, section, reading and region. `snippet` is plain text around the first match, at
 most about 160 characters, with `…` where it is cut: the page puts it in as text, never as HTML,
-since a reading's and a region's text is model output.
+since a reading's and a region's text is model output. Concepts are matched by karta's
+`wordRank` over the same title, aliases and gist.
 
-**Meaning.** `meaning` is `"off"` unless the server was started with `--embed
-openai:<model>` or `--embed openrouter:<model>` and its key (`OPENAI_API_KEY` or
-`OPENROUTER_API_KEY`) was set at start; the key is read again at each call (uttag's `fromEnv`).
-With meaning off, every mode answers the word hits (`by: "words"`). With it on:
+**Meaning.** `meaning` is `"on"` only when both hold: the server was started with `--embed
+openrouter:<model>` (or `openai:<model>`) and its key (`OPENROUTER_API_KEY` or `OPENAI_API_KEY`,
+read again at each call), and the person switched search by meaning on. Until then nothing is
+sent anywhere: no index update and no query. With meaning off, every mode answers the word hits
+(`by: "words"`). With it on:
 - `words`: the word hits only, and nothing is sent anywhere.
-- `meaning`: the vector hits only (karta's `searchText` over the index): the query is sent to the
-  embedding service; `score` is the cosine, `snippet` the start of the text.
-- `both`: karta's `docSearch`: word and vector hits joined by reciprocal rank fusion, a word hit
-  never cut; `score` is the fused score.
-When the embedding call fails, the answer is the word hits. Every embed call goes through uttag's
-`withEmbedLimits` with its own ledger (`data/ledger-embed.jsonl`, today's entries only) and its
-own daily cap, `--embed-max-usd-per-day` (0.25 by default), each call counted at the cost the
-reply reports, else at `--embed-estimate-usd-per-call` (0.01 by default; OpenAI's embedding
-replies report no cost). These two amounts are flags, not prices. The `dimensions` field is never
-sent. The index is karta's stored form, `data/search/vectors.json` (with `bodySha256`, the
-sha256 of the body, added; a header beside another body is not used) and `data/search/vectors.bin`,
-each replaced whole (mode 0600). It is brought up to date 5 s after the last change (a section
-written or removed, a reading made or corrected, a region converted, its result set by hand, or
-the region removed) and once at start, one update at a time, never inside a request; only new
-or changed texts are embedded. An index of another model, or one that does not read, is built
-again. What is sent: the full text of every new or changed document, and each query.
+- `meaning`: the vector hits only: the query is sent to the embedding service as text; `score`
+  is the fused score of the vector ranking, `snippet` the start of the text.
+- `both`: word and vector hits joined by reciprocal rank fusion (karta's `hybridRank`), a word
+  hit never cut; `score` is the fused score. Concepts the same way.
+A vector hit is kept only when its cosine is above 0 and within 0.15 of the best hit's, of any
+kind (notes and concepts together).
+`fallback` is `null`, or says why the answer is word hits alone though meaning was asked for:
+`"not-ready"` (switched on, no embedder set up), `"building"` (nothing indexed yet),
+`"unreachable"` (the service did not answer, or answered an error, after the tries below),
+`"spent"` (today's cap, or a price not known) or `"failed"`.
+
+**The embedder.** `--embed openrouter:<model>` names the model (`up` gives
+`google/gemini-embedding-2`), `--embed-provider <slug>` (repeated) the providers allowed to serve
+it, sent as `provider: { only: [...], allow_fallbacks: false }`, and `--embed-dimensions <n>` the
+size asked for, sent as `dimensions` on every call (index and query); without it no
+`dimensions` is sent. A request is `POST https://openrouter.ai/api/v1/embeddings` with `{ model,
+input, encoding_format: "float", dimensions?, provider? }`, at most 32 inputs and 4,000,000
+characters (a picture counts its base64 length). An input is the text, or for a region kept as a
+picture `{ content: [{ type: "text", text }, { type: "image_url", image_url: { url:
+"data:image/png;base64,..." } }] }`, one joint vector of both (its caption and the picture). A
+picture over 1,500,000 bytes is not sent; the text and a caption go instead. When a call that holds pictures is refused with 400,
+415 or 422 and the same call with captions in place of the pictures is taken, pictures are counted
+as refused: that is kept in `state.json` beside the index, no picture is sent again for that model
+and size, and those hits carry `pictureLeftOut: true`. A call that fails for a passing reason
+(unreachable, or 408, 425, 429, 500, 502, 503, 504, 529) is tried twice more, after 1 s and 4 s.
+
+**Spending.** Every embed call goes through uttag's `withEmbedLimits` with its own ledger
+(`data/ledger-embed.jsonl`, today's entries only) and its own daily cap,
+`--embed-max-usd-per-day` (0.5 by default), each try counted. A call costs what its reply's
+`usage.cost` says; when the reply names no cost, the owner's price `--embed-usd-per-million`
+(dollars per million input tokens) times the reply's `usage.prompt_tokens`; with neither, its
+cost is not known and every further call that day is refused before it is sent. Before a call,
+the cap is checked against an estimate from the owner's price (a text's characters as tokens, a
+picture at most 1,500 tokens); with no price the estimate is 0. No price is ever guessed.
+
+**The index.** karta's stored form in a folder per model and size,
+`data/search/v1-<model>-<dimensions>/` (`/` in the model as `_`; `native` with no dimensions):
+`vectors.json` (with `bodySha256`, the sha256 of the body, added; a header beside another body is
+not used; an item may carry `pictureLeftOut: true`) and `vectors.bin`, each replaced whole (mode
+0600). Another model or size is another folder, so its vectors are never mixed with these, and
+an index there of another model or size, or one that does not read, is built again. Each item's
+hash covers its text and its picture's key, so nothing is embedded twice: an unchanged item, or
+the same content under another id, is not sent again. The index is brought up to date 5 s after
+the last change (a section written or removed, a reading made or corrected, a region converted,
+its result set by hand, or the region removed), at once when the switch is turned on, when the
+course's concepts change, and once at start; one update at a time, never inside a request.
+Turning the switch off stops an update between calls. What is sent: the text of every new or
+changed note and concept (for handwriting, its converted text), the picture of each new region
+kept as a picture, and each query. No picture of handwriting is sent, and handwriting not
+converted yet sends nothing.
 
 ## Export
 
@@ -643,7 +712,7 @@ is `haiku` when `--read-model` is not given. `--provider` does not go with it. B
 same daily cap (`--max-usd-per-day`), each call counted at the cost the provider or the program
 reports (claude's `total_cost_usd`), else at `--estimate-usd-per-call`. A canvas conversion is
 one such call (two with the repair round), tagged `lara-canvas-convert`. The embedder for search
-by meaning (`--embed`) is apart from the reader, with its own cap (see "Search").
+by meaning (`--embed`) is apart from the reader, with its own cap and its own switch (see "Search").
 
 ## The math service address
 

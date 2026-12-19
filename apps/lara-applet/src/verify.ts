@@ -43,7 +43,6 @@ export async function verifyFiles(files: ReadonlyMap<string, Uint8Array>, option
   const np = nameProblem(manifest.name);
   if (np !== null) problems.push(np);
   if (options.name !== undefined && options.name !== manifest.name) problems.push("the manifest's name " + manifest.name + " is not the paired name " + options.name);
-  if (manifest.totalBytes !== totalBytes) problems.push("the manifest says " + manifest.totalBytes + " bytes, the bundle holds " + totalBytes);
   const listed = new Set<string>();
   for (const f of manifest.files) {
     if (listed.has(f.path)) problems.push(f.path + " is listed twice");

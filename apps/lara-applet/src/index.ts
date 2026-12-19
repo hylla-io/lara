@@ -4,15 +4,32 @@
  */
 export { DEFAULT_MAX_BYTES, describeRef, PackError, type Plan, type PlanOptions, planBundle } from "./bundle.ts";
 export { contentType } from "./content-type.ts";
-export { AppletRuleError, createFakeHost, type FakeHost, type FakeServer, type PassedRequest, requestPathProblem } from "./fake-host.ts";
+export {
+  AppletRuleError,
+  BUSY_WORDS,
+  createFakeHost,
+  type FakeHost,
+  type FakeServer,
+  NOT_TEXT_WORDS,
+  type PassedRequest,
+  requestMethodProblem,
+  requestPathProblem,
+  TOO_LARGE_WORDS,
+  UNREACHABLE_WORDS,
+} from "./fake-host.ts";
 export {
   API_PREFIX,
   type BundleFile,
   type BundleManifest,
   decodeManifest,
   encodeManifest,
+  ENTRY,
   FormatError,
   MANIFEST_FILE,
+  MAX_FILE_BYTES,
+  MAX_FILES,
+  MAX_TOTAL_BYTES,
+  mediaTypeProblem,
   versionProblem,
 } from "./host-format.ts";
 export * from "./host.ts";

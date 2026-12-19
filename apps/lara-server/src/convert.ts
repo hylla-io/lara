@@ -65,11 +65,18 @@ export const CONVERT_SYSTEM = [
   "Answer with JSON in the given schema and nothing else.",
 ].join(" ");
 
+/**
+ * The one form asked for several written lines; the page and the checker also take \\\\ between
+ * lines and an aligned environment (lara-delat's latex-lines.ts), so an answer in another form is
+ * still read line by line.
+ */
+export const LINES_FORM = 'Write each written line as one line of LaTeX, top to bottom, with a newline ("\\n") between lines: no \\\\, no \\begin{aligned}, no & marks.';
+
 const WANT_TASK: Readonly<Record<Exclude<Want, "image">, string>> = {
   text: 'Give it as plain text: set kind to "text" and put the words in "text", line breaks kept; write a formula as you read it.',
-  latex: 'Give it as LaTeX: set kind to "latex" and put the mathematics in "latex" as LaTeX without $ signs, one line per written line; words outside the formulas go in "text".',
+  latex: 'Give it as LaTeX: set kind to "latex" and put the mathematics in "latex" as LaTeX without $ signs; words outside the formulas go in "text". ' + LINES_FORM,
   lean: [
-    'Set kind to "lean". Put the mathematics in "latex" as LaTeX without $ signs.',
+    'Set kind to "lean". Put the mathematics in "latex" as LaTeX without $ signs. ' + LINES_FORM,
     'In "lean" give one Lean 4 statement, with Mathlib names, that says the same claim: a header without a proof, such as theorem sq (x : ℝ) : x ^ 2 ≥ 0.',
     'No ":=", no proof, no commands. When it is not a claim Lean can state, give "" in "lean" and say why in "note".',
   ].join(" "),
@@ -77,7 +84,7 @@ const WANT_TASK: Readonly<Record<Exclude<Want, "image">, string>> = {
   auto: [
     'Choose the kind that fits best and set "kind" to it: "text" for prose, "latex" for writing that is mostly mathematics,',
     '"graph" for boxes or words joined by arrows or lines. Then fill that kind\'s field as follows.',
-    'text: the words in "text". latex: the mathematics in "latex" without $ signs, words outside formulas in "text".',
+    'text: the words in "text". latex: the mathematics in "latex" without $ signs, words outside formulas in "text". ' + LINES_FORM,
     'graph: "nodes" with short ids and labels as written, "edges" from and to by node id with their label or "".',
   ].join(" "),
 };
@@ -168,6 +175,15 @@ export interface LeanStep {
 
 const notRun = (statement: string, note: string): LeanStep => ({ lean: { statement, checked: "not-run" }, note });
 
+/**
+ * Lean ran past the math service's time limit (FUNDERA_LEAN_TIMEOUT, 60 s by default). The first
+ * check after the service starts loads Mathlib, about 35 s on an idle Mac and more on a busy one,
+ * so a cold start is the usual cause; the next check is quick.
+ */
+export const LEAN_TIMED_OUT_NOTE = "Lean did not check this: it ran past its time limit. Lean is likely still warming up; convert again in a minute.";
+/** Lean answered with no verdict and no error: it printed nothing about the statement, so nothing can be said of it. */
+export const LEAN_NO_VERDICT_NOTE = "Lean did not check this: Lean gave no verdict and no error. Convert again.";
+
 function parse(body: string): Record<string, unknown> | null {
   try {
     const v = JSON.parse(body) as unknown;
@@ -207,7 +223,10 @@ export async function leanStep(math: MathDoor, statement: string, latex: string)
   const doc = answer.status === 200 ? parse(answer.body) : null;
   if (doc === null || typeof doc.elaborates !== "boolean") return notRun(lean, "Lean did not check this: the math service answered " + answer.status + ".");
   if (doc.elaborates) return { lean: { statement: lean, checked: "yes", by: LEAN_BY } };
+  // "no" is kept for a statement Lean refused with its reasons; anything else says it was not checked.
+  if (doc.timed_out === true) return notRun(lean, LEAN_TIMED_OUT_NOTE);
   const errors = (Array.isArray(doc.errors) ? doc.errors : []).map(leanMessage).filter((m): m is string => m !== null).slice(0, 20);
+  if (errors.length === 0) return notRun(lean, LEAN_NO_VERDICT_NOTE);
   return { lean: { statement: lean, checked: "no", by: LEAN_BY, ...(errors.length > 0 ? { errors } : {}) } };
 }
 

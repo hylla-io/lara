@@ -28,7 +28,8 @@ const LEVELS = ["track", "concept", "problem", "game"] as const;
  * fourth unit of track "t"; "#/map" is today drawn as a map; anything else is today.
  */
 export function parseRoute(hash: string): Route {
-  const parts = hash.replace(/^#\/?/, "").split("/");
+  // "?view=…" after the level names the view (hashView); it is not part of the level.
+  const parts = (hash.split("?")[0] ?? "").replace(/^#\/?/, "").split("/");
   if (parts.length === 1 && parts[0] === "map") return { kind: "today", map: true };
   if (parts.length === 3 && parts[0] === "track" && /^(0|[1-9]\d{0,3})$/.test(parts[2] ?? "")) {
     const base = parseRoute("#/track/" + parts[1]);
@@ -64,8 +65,35 @@ export const tutorHref = (about?: { readonly concept?: string; readonly problem?
 // ---- the views of one content --------------------------------------------------------------------
 
 export const VIEW_KEY = "lara-course-view";
-export type ViewId = "read" | "map";
-export const parseView = (v: string | null | undefined): ViewId => (v === "map" ? "map" : "read");
+/**
+ * The views of one level, named after the explainer pages they follow (.hylla/explain/site):
+ * learn (option 1, the clear path), atlas (option 2, the map), walk (option 3, one stop at a
+ * time), wild (option 5, the surprise: one card in the hand, ways out, the whole shelf). Option 4,
+ * the machine (a run you play through stores and readers), has no course content to run.
+ */
+export type ViewId = "learn" | "atlas" | "walk" | "wild";
+export const VIEW_ORDER: readonly ViewId[] = ["learn", "atlas", "walk", "wild"];
+/** The plain word each view is listed under. */
+export const VIEW_LABELS: Readonly<Record<ViewId, string>> = { learn: "Learn", atlas: "Map", walk: "Walk", wild: "Surprise" };
+/** Older names, kept so a stored choice or an old link still opens its view. */
+const OLD_VIEWS: Readonly<Record<string, ViewId>> = { read: "learn", map: "atlas" };
+const asViewId = (v: string | null | undefined): ViewId | null => {
+  if (v === null || v === undefined) return null;
+  const id = OLD_VIEWS[v] ?? v;
+  return (VIEW_ORDER as readonly string[]).includes(id) ? (id as ViewId) : null;
+};
+export const parseView = (v: string | null | undefined): ViewId => asViewId(v) ?? "learn";
+/** The view a link names ("#/concept/x?view=walk"); null when it names none, or none we know. */
+export function hashView(hash: string): ViewId | null {
+  const q = hash.indexOf("?");
+  if (q < 0) return null;
+  const m = /(?:^|&)view=([a-z]+)/.exec(hash.slice(q + 1));
+  return m ? asViewId(m[1]) : null;
+}
+/** The address of a level shown in a view, so a link opens the same view. */
+export function hashWithView(r: Route, view: ViewId): string {
+  return routeHash(r.kind === "today" ? { kind: "today" } : r) + "?view=" + view;
+}
 
 export type Depth = "line" | "short" | "deep";
 export const DEPTHS: readonly { readonly id: Depth; readonly label: string }[] = [
@@ -470,3 +498,90 @@ export function linePath(a: Placed, b: Placed, w: number, h: number): string {
   const mid = (y1 + y2) / 2;
   return "M" + x1 + " " + y1 + " C" + x1 + " " + mid + " " + x2 + " " + mid + " " + x2 + " " + y2;
 }
+
+
+// ---- the levels as views draw them, and which views each level offers ----------------------------
+
+/** One level of the course, as the server sent it. A concept carries its track (read once, cached) for Walk and Surprise. */
+export type Screen =
+  | { readonly kind: "today"; readonly course: CourseView; readonly only: TrackBody | null }
+  | { readonly kind: "track"; readonly track: TrackBody; readonly unit: number | null }
+  | { readonly kind: "concept"; readonly concept: ConceptBody; readonly trackName: string | null; readonly track: TrackBody | null };
+
+/** The map model of a screen: what the Map view draws. Always a few nodes: never every concept at once. */
+export function modelOf(s: Screen, now: number): MapModel {
+  if (s.kind === "today") return mapOfCourse(s.course, s.only, now);
+  if (s.kind === "track") return s.unit === null ? mapOfUnits(s.track, now) : mapOfUnit(s.track, s.unit, now);
+  return mapOfConcept(s.concept, now);
+}
+
+/** One stop of a track's path: an idea, in the order the track teaches it. */
+export interface Stop {
+  readonly id: string;
+  readonly title: string;
+  readonly gist: string;
+  readonly state: "learned" | "due" | "";
+  /** Its unit, 0-based, and where in that unit it stands. */
+  readonly unit: number;
+  readonly inUnit: number;
+  readonly unitSize: number;
+}
+
+/** Every idea of a track as one path, unit after unit. */
+export function stopsOf(t: TrackBody, now: number): Stop[] {
+  return t.units.flatMap((u, unit) => u.concepts.map((c, inUnit): Stop => ({ id: c.id, title: c.title, gist: c.gist, state: stateClass(c.mastery, now), unit, inUnit, unitSize: u.concepts.length })));
+}
+
+/** Where a walk starts on a track: the unit asked for, else the first idea not yet known. */
+export function walkStart(stops: readonly Stop[], t: TrackBody, unit: number | null): number {
+  if (stops.length === 0) return -1;
+  if (unit !== null) {
+    const i = stops.findIndex((s) => s.unit === unit);
+    if (i >= 0) return i;
+  }
+  const known = new Set(t.units.flatMap((u) => u.concepts.filter((c) => c.mastery.state === "mastered").map((c) => c.id)));
+  const i = stops.findIndex((s) => !known.has(s.id));
+  return i < 0 ? 0 : i;
+}
+
+/** Another stop than the one in hand, picked by rand (0 to 1); -1 when there is no other. */
+export function otherStop(count: number, here: number, rand: number): number {
+  if (count < 2) return -1;
+  const k = Math.min(count - 2, Math.floor(Math.max(0, rand) * (count - 1)));
+  return k >= here && here >= 0 ? k + 1 : k;
+}
+
+/** A concept's neighbours, each once, never itself: what "A related idea" picks from. */
+export function relatedOf(c: ConceptBody): { id: string; title: string }[] {
+  const seen = new Set([c.id]);
+  return [...c.needs, ...c.opens].filter((n) => (seen.has(n.id) ? false : (seen.add(n.id), true)));
+}
+
+/**
+ * The views a level offers, in menu order. A view is listed only when it shows something the
+ * others do not: a map of one node, a walk of one stop or a shelf of two cards is left out.
+ */
+export function viewsFor(s: Screen, now: number): ViewId[] {
+  const out: ViewId[] = ["learn"];
+  if (s.kind === "today") {
+    if (s.course.ready && modelOf(s, now).nodes.length >= 2) out.push("atlas");
+    return out;
+  }
+  if (s.kind === "track") {
+    if (modelOf(s, now).nodes.length >= 2) out.push("atlas");
+    const stops = stopsOf(s.track, now).length;
+    if (stops >= 2) out.push("walk");
+    if (stops >= 3) out.push("wild");
+    return out;
+  }
+  const c = s.concept;
+  if (relatedOf(c).length > 0 || c.books.length >= 2) out.push("atlas");
+  const stops = s.track ? stopsOf(s.track, now) : [];
+  const here = stops.some((x) => x.id === c.id);
+  if (here && stops.length >= 2) out.push("walk");
+  if (here && stops.length >= 3) out.push("wild");
+  return out;
+}
+
+/** The view a level is drawn in: the chosen one when the level offers it, else Learn. */
+export const shownView = (chosen: ViewId, offered: readonly ViewId[]): ViewId => (offered.includes(chosen) ? chosen : "learn");

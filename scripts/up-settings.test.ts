@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { addresses, buildCommands, childEnv, DEFAULT_SETTINGS, featuresOff, parseSettings, secretFields, SettingsError, tailscaleLines } from "./up-settings.ts";
+import { addresses, buildCommands, childEnv, DEFAULT_SETTINGS, embedFlags, featuresOff, parseSettings, secretFields, SettingsError, tailscaleLines } from "./up-settings.ts";
 
 const ROOT = "/repo";
 const where = { bun: "/bin/bun", root: ROOT };
@@ -77,6 +77,8 @@ test("the command lines: the owner's two long commands, from the example", () =>
     "--reader", "openrouter", "--read-model", "qwen/qwen3.8-27b",
     "--provider", "wafer", "--provider", "sail-research", "--provider", "together",
     "--max-usd-per-day", "1", "--data", "/repo/data",
+    "--embed", "openrouter:google/gemini-embedding-2", "--embed-provider", "google-vertex", "--embed-provider", "google-ai-studio",
+    "--embed-dimensions", "1536", "--embed-max-usd-per-day", "0.5",
   ]);
   expect(c.voices).toEqual([
     "/bin/bun", "/repo/apps/lara-rost/src/serve.ts",
@@ -134,4 +136,25 @@ test("addresses and the tailscale serve lines", () => {
     voices: ["http://127.0.0.1:8791/", "https://a.example.ts.net:8791/"],
   });
   expect(tailscaleLines(s)).toEqual(["tailscale serve --bg --https=8790 http://127.0.0.1:8790", "tailscale serve --bg --https=8791 http://127.0.0.1:8791"]);
+});
+
+test("embeddings: off by default, so the server names no embedder; on, the flags name the model, its providers, its size, its cap and a price", () => {
+  expect(DEFAULT_SETTINGS.embeddings).toEqual({ on: false, model: "google/gemini-embedding-2", providers: ["google-vertex", "google-ai-studio"], dimensions: 1536, usdPerDay: 0.5, usdPerMillion: null });
+  expect(buildCommands(DEFAULT_SETTINGS, where).server.some((a) => a.startsWith("--embed"))).toBe(false);
+  const on = parseSettings('{"embeddings":{"on":true}}');
+  expect(buildCommands(on, where).server.slice(-10)).toEqual([
+    "--embed", "openrouter:google/gemini-embedding-2",
+    "--embed-provider", "google-vertex", "--embed-provider", "google-ai-studio",
+    "--embed-dimensions", "1536", "--embed-max-usd-per-day", "0.5",
+  ]);
+  const priced = parseSettings('{"embeddings":{"on":true,"model":"vendor/embed-1","providers":["vendor"],"dimensions":768,"usdPerDay":0.25,"usdPerMillion":0.15}}');
+  expect(embedFlags(priced.embeddings)).toEqual(["--embed", "openrouter:vendor/embed-1", "--embed-provider", "vendor", "--embed-dimensions", "768", "--embed-max-usd-per-day", "0.25", "--embed-usd-per-million", "0.15"]);
+  expect(featuresOff(on, {})).toContain("Search by meaning is off: OPENROUTER_API_KEY is not set. Search by words works.");
+  expect(featuresOff(on, { OPENROUTER_API_KEY: "v" }).some((l) => l.includes("meaning"))).toBe(false);
+  expect(refused('{"embeddings":{"on":"yes"}}')).toContain("embeddings.on");
+  expect(refused('{"embeddings":{"dimensions":0}}')).toContain("embeddings.dimensions");
+  expect(refused('{"embeddings":{"model":"bad model"}}')).toContain("embeddings.model");
+  expect(refused('{"embeddings":{"usdPerDay":101}}')).toContain("embeddings.usdPerDay");
+  expect(refused('{"embeddings":{"on":true,"providers":[]}}')).toContain("embeddings.providers");
+  expect(refused('{"embeddings":{"apiKey":"x"}}')).toContain("embeddings.apiKey");
 });

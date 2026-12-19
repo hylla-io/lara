@@ -3,28 +3,28 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeIndex, emptyIndex, encodeIndex, updateIndex } from "karta";
-import { type Embedder, fakeEmbedder, memoryLedger, ModelError } from "uttag";
-import { type IndexFiles, makeEmbedder, meaningSearcher, nodeIndexFiles, type Schedule, withoutDimensions, wordSearcher } from "./meaning.ts";
-import type { SearchDoc } from "./search.ts";
-
-/** An embedder that refuses the dimensions field, as text-embedding-ada-002 and many OpenRouter models do. */
-function noDimensions(inner: Embedder): Embedder {
-  return {
-    id: inner.id ?? "x",
-    embed: async (r) => {
-      if (r.dimensions !== undefined) throw new ModelError({ kind: "provider-error", status: 400, message: "this model does not take dimensions" });
-      return inner.embed(r);
-    },
-  };
-}
-
-test("withoutDimensions: a model that refuses dimensions is never sent them", async () => {
-  const docs = ["a", "b", "c"].map((t) => ({ id: t, kind: "section" as const, text: "text " + t }));
-  await expect(noDimensions(fakeEmbedder()).embed({ texts: ["a"], dimensions: 8 })).rejects.toBeInstanceOf(ModelError);
-  expect((await withoutDimensions(noDimensions(fakeEmbedder())).embed({ texts: ["a"], dimensions: 8 })).vectors.length).toBe(1);
-  const wrapped = await updateIndex(undefined, docs, withoutDimensions(noDimensions(fakeEmbedder())), { batchSize: 1 });
-  expect([wrapped.embedded, wrapped.error]).toEqual([["a", "b", "c"], undefined]);
-});
+import { type Embedder, fakeEmbedder, type LedgerEntry, memoryLedger, ModelError } from "uttag";
+import type { TextFile } from "./files.ts";
+import {
+  type ConceptDoc,
+  conceptSearchText,
+  type EmbedSettings,
+  estimateUsd,
+  indexFolder,
+  type IndexFiles,
+  isTransient,
+  makeEmbedder,
+  MAX_PICTURE_BYTES,
+  meaningSearcher,
+  meaningSwitch,
+  nodeIndexFiles,
+  PICTURE_CAPTION,
+  type Schedule,
+  withRetries,
+  wordSearcher,
+} from "./meaning.ts";
+import type { Region } from "./canvas.ts";
+import { regionDocs, type SearchDoc } from "./search.ts";
 
 function memoryIndexFiles(start: { header: string; body: Uint8Array } | null = null): IndexFiles & { writes: number; held: { header: string; body: Uint8Array } | null } {
   const files = {
@@ -39,6 +39,11 @@ function memoryIndexFiles(start: { header: string; body: Uint8Array } | null = n
   return files;
 }
 
+function memoryText(start: string | null = null): TextFile & { text: string | null } {
+  const f = { text: start, read: async () => f.text, write: async (t: string) => void (f.text = t) };
+  return f;
+}
+
 function manualClock() {
   const timers: Array<{ run: () => void; live: boolean; ms: number }> = [];
   const schedule: Schedule = (run, ms) => {
@@ -49,30 +54,66 @@ function manualClock() {
   const fire = () => {
     for (const t of timers.splice(0)) if (t.live) t.run();
   };
-  return { schedule, fire, live: () => timers.filter((t) => t.live).length };
+  return { schedule, fire, live: () => timers.filter((t) => t.live).length, last: () => timers.at(-1)?.ms };
 }
 
-// Vectors chosen so "impulse" is near the momentum text and far from the rest.
+// Vectors chosen so "impulse" is near the momentum text, "slope" near the derivative concept, and
+// "a sketched triangle" near the picture, each far from the rest.
+const axis = (i: number, lean = 0): number[] => Array.from({ length: 8 }, (_, k) => (k === i ? 1 : k === (i + 1) % 8 ? lean : 0));
 const VECTORS: Record<string, number[]> = {
-  "Newton's second law: force equals mass times acceleration": [1, 0, 0, 0, 0, 0, 0, 0],
-  "Momentum is conserved": [0, 1, 0, 0, 0, 0, 0, 0],
-  impulse: [0, 0.9, 0.1, 0, 0, 0, 0, 0],
-  force: [0.95, 0.05, 0, 0, 0, 0, 0, 0],
+  "Newton's second law: force equals mass times acceleration": axis(0),
+  "Momentum is conserved": axis(1),
+  impulse: axis(1, 0.1),
+  force: axis(0, 0.05),
+  slope: axis(4, 0.1),
+  "a sketched triangle": axis(5, 0.1),
+};
+const PICTURE = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+const PICTURE_B64 = Buffer.from(PICTURE).toString("base64");
+const vectorOf = (text: string, image: { data: string } | undefined): number[] | undefined => {
+  if (image?.data === PICTURE_B64) return axis(5);
+  if (text.startsWith("Derivative")) return axis(4);
+  return VECTORS[text];
 };
 const DOCS: SearchDoc[] = [
   { page: "p1", section: "s1", text: "Newton's second law: force equals mass times acceleration" },
   { page: "p2", section: null, region: "r1", text: "Momentum is conserved" },
+  { page: "p3", section: null, region: "r2", image: "blob-1", text: "" },
+];
+const CONCEPTS: ConceptDoc[] = [
+  { id: "c-derivative", title: "Derivative", gist: "The rate at which a function changes.", aliases: ["differential quotient"] },
+  { id: "c-limit", title: "Limit", gist: "The value a function approaches.", aliases: [] },
 ];
 
-async function searcher(files = memoryIndexFiles(), embedder: Embedder = fakeEmbedder({ vectors: VECTORS })) {
+async function searcher(options: { files?: ReturnType<typeof memoryIndexFiles>; embedder?: Embedder; on?: () => boolean; state?: TextFile; picture?: (k: string) => Promise<Uint8Array | null>; dimensions?: number } = {}) {
   const clock = manualClock();
   const lines: string[] = [];
+  const files = options.files ?? memoryIndexFiles();
+  const embedder = options.embedder ?? fakeEmbedder({ vectorOf });
   let reads = 0;
-  const s = await meaningSearcher({ embedder, files, docs: async () => (reads++, DOCS), schedule: clock.schedule, log: (l) => lines.push(l) });
-  return { s, clock, lines, files, reads: () => reads };
+  const s = await meaningSearcher({
+    embedder,
+    files,
+    docs: async () => (reads++, DOCS),
+    concepts: async () => CONCEPTS,
+    picture: options.picture ?? (async (k) => (k === "blob-1" ? PICTURE : null)),
+    ...(options.state !== undefined ? { state: options.state } : {}),
+    ...(options.on !== undefined ? { enabled: async () => options.on!() } : {}),
+    ...(options.dimensions !== undefined ? { dimensions: options.dimensions } : {}),
+    schedule: clock.schedule,
+    log: (l) => lines.push(l),
+  });
+  const indexed = async () => {
+    s.changed();
+    clock.fire();
+    await s.idle();
+  };
+  return { s, clock, lines, files, reads: () => reads, indexed, embedder };
 }
 
-test("changes are debounced on the given clock: many changes, one update, written once", async () => {
+const ask = (query: string, mode: "words" | "meaning" | "both" = "both") => ({ docs: DOCS, concepts: CONCEPTS, query, mode, limit: 10 });
+
+test("changes are debounced on the given clock: many changes, one update, written once; notes and concepts are indexed", async () => {
   const t = await searcher();
   t.s.changed();
   t.s.changed();
@@ -81,40 +122,158 @@ test("changes are debounced on the given clock: many changes, one update, writte
   t.clock.fire();
   await t.s.idle();
   expect([t.reads(), t.files.writes]).toEqual([1, 1]);
-  const stored = JSON.parse(t.files.held!.header) as { items: Array<{ id: string }>; bodySha256?: unknown };
-  expect(stored.items.map((i) => i.id)).toEqual(["section:p1/s1", "reading:region:p2/r1"]);
+  const stored = JSON.parse(t.files.held!.header) as { items: Array<{ id: string }> };
+  expect(stored.items.map((i) => i.id)).toEqual(["section:p1/s1", "reading:region:p2/r1", "reading:region:p3/r2", "concept:c-derivative", "concept:c-limit"]);
+  expect(t.s.status()).toEqual({ notes: 3, concepts: 2, pictures: "sent", updating: false });
 });
 
-test("search by meaning finds a region with no word in common, and names it as a region", async () => {
+test("search by meaning finds a region and a concept with no word in common, and names each in its group", async () => {
   const t = await searcher();
-  t.s.changed();
-  t.clock.fire();
-  await t.s.idle();
-  expect(t.s.meaning).toBe("on");
-  const meaning = await t.s.search(DOCS, "impulse", "meaning", 10);
-  expect(meaning[0]).toMatchObject({ page: "p2", section: null, region: "r1", snippet: "Momentum is conserved", by: "meaning" });
-  expect(await t.s.search(DOCS, "impulse", "words", 10)).toEqual([]);
-  const both = await t.s.search(DOCS, "impulse", "both", 10);
-  expect(both.map((h) => [h.region ?? h.section, h.by])[0]).toEqual(["r1", "meaning"]);
-  const force = await t.s.search(DOCS, "force", "both", 10);
-  expect(force[0]).toMatchObject({ page: "p1", section: "s1", by: "both" });
+  await t.indexed();
+  const meaning = await t.s.search(ask("impulse", "meaning"));
+  expect(meaning.hits[0]).toMatchObject({ page: "p2", section: null, region: "r1", snippet: "Momentum is conserved", by: "meaning" });
+  expect([meaning.meaning, meaning.fallback]).toEqual(["on", null]);
+  expect((await t.s.search(ask("impulse", "words"))).hits).toEqual([]);
+  const both = await t.s.search(ask("impulse"));
+  expect(both.hits.map((h) => [h.region ?? h.section, h.by])[0]).toEqual(["r1", "meaning"]);
+  const force = await t.s.search(ask("force"));
+  expect(force.hits[0]).toMatchObject({ page: "p1", section: "s1", by: "both" });
+  // "slope" shares no word with the derivative concept's title, gist or aliases.
+  const slope = await t.s.search(ask("slope"));
+  expect(slope.concepts.map((c) => [c.id, c.title, c.by])).toEqual([["c-derivative", "Derivative", "meaning"]]);
+  // The query leans a little toward the picture's axis: far from the best hit, so it is left out.
+  expect(slope.hits).toEqual([]);
+  expect(conceptSearchText(CONCEPTS[0]!)).toBe("Derivative (also: differential quotient). The rate at which a function changes.");
 });
 
-test("when the embedder fails at search time, words still answer", async () => {
-  const t = await searcher(memoryIndexFiles(), fakeEmbedder({ vectors: VECTORS, failOn: { 2: new ModelError({ kind: "unreachable", message: "offline" }), 3: new ModelError({ kind: "unreachable", message: "offline" }) } }));
-  t.s.changed();
-  t.clock.fire();
-  await t.s.idle();
-  expect((await t.s.search(DOCS, "force", "both", 10)).map((h) => [h.section, h.by])).toEqual([["s1", "words"]]);
-  expect((await t.s.search(DOCS, "force", "meaning", 10)).map((h) => [h.section, h.by])).toEqual([["s1", "words"]]);
+test("a picture section is embedded with its picture as base64, found by a query of words, and its hit carries the picture's key", async () => {
+  const fake = fakeEmbedder({ vectorOf });
+  const t = await searcher({ embedder: fake });
+  await t.indexed();
+  const first = fake.requests[0]!;
+  const at = first.texts.findIndex((_, i) => first.images?.[i] !== undefined);
+  expect(first.images?.[at]).toEqual({ mediaType: "image/png", data: PICTURE_B64 });
+  const hit = (await t.s.search(ask("a sketched triangle"))).hits[0];
+  expect(hit).toMatchObject({ page: "p3", region: "r2", picture: "blob-1", by: "meaning" });
+  expect(hit?.pictureLeftOut).toBeUndefined();
 });
 
-test("a stored index of another model, or one that does not read, is built again", async () => {
+test("a picture too large or gone is left out: its caption goes instead", async () => {
+  const fake = fakeEmbedder({ vectorOf });
+  const t = await searcher({ embedder: fake, picture: async () => new Uint8Array(MAX_PICTURE_BYTES + 1) });
+  await t.indexed();
+  const first = fake.requests[0]!;
+  expect(first.images).toBeUndefined();
+  expect(first.texts).toContain(PICTURE_CAPTION);
+  const stored = JSON.parse(t.files.held!.header) as { items: Array<{ id: string; pictureLeftOut?: true }> };
+  expect(stored.items.find((i) => i.id === "reading:region:p3/r2")?.pictureLeftOut).toBe(true);
+  expect(t.s.status().pictures).toBe("none");
+});
+
+test("pictures refused by the service: the batch is sent again with captions, remembered, and the hits say so", async () => {
+  const state = memoryText();
+  let calls = 0;
+  const refusing: Embedder = {
+    id: "mm",
+    async embed(r) {
+      calls++;
+      if (r.images?.some((i) => i !== undefined)) throw new ModelError({ kind: "provider-error", status: 400, message: "the endpoint answered 400" });
+      return fakeEmbedder({ id: "mm", vectorOf }).embed(r);
+    },
+  };
+  const t = await searcher({ embedder: refusing, state });
+  await t.indexed();
+  expect(calls).toBe(2);
+  expect(JSON.parse(state.text!)).toEqual({ picturesRefused: true });
+  expect(t.s.status().pictures).toBe("left-out");
+  expect(t.lines).toContain("lara-server: the embedding service refused pictures; notes are indexed by their text and a caption");
+  const words = await t.s.search(ask("caption", "both"));
+  expect(words.fallback).toBeNull();
+  // A searcher opened later remembers: no picture is sent again.
+  const later = await searcher({ embedder: refusing, state, files: memoryIndexFiles() });
+  calls = 0;
+  await later.indexed();
+  expect(calls).toBe(1);
+});
+
+test("when the embedder fails at search time, words still answer and the answer says why", async () => {
+  const offline = new ModelError({ kind: "unreachable", message: "offline" });
+  const t = await searcher({ embedder: fakeEmbedder({ vectorOf, failOn: { 2: offline, 3: offline } }) });
+  await t.indexed();
+  const a = await t.s.search(ask("force"));
+  expect([a.hits.map((h) => [h.section, h.by]), a.fallback]).toEqual([[["s1", "words"]], "unreachable"]);
+  const spent = await searcher({ embedder: fakeEmbedder({ vectorOf, failOn: { 2: new ModelError({ kind: "refused-by-limits", message: "cap" }) } }) });
+  await spent.indexed();
+  expect((await spent.s.search(ask("force"))).fallback).toBe("spent");
+});
+
+test("nothing is sent while the switch is off: no index update, no query; switching on indexes at once, off stops", async () => {
+  let on = false;
+  const fake = fakeEmbedder({ vectorOf });
+  const t = await searcher({ embedder: fake, on: () => on });
+  await t.indexed();
+  const off = await t.s.search(ask("impulse"));
+  expect([fake.requests.length, off.meaning, off.fallback, off.hits]).toEqual([0, "off", null, []]);
+  on = true;
+  t.s.switched(true);
+  expect(t.clock.last()).toBe(0);
+  t.clock.fire();
+  await t.s.idle();
+  expect(fake.requests.length).toBe(1);
+  expect((await t.s.search(ask("impulse"))).hits[0]?.region).toBe("r1");
+  on = false;
+  t.s.switched(false);
+  const before = fake.requests.length;
+  await t.indexed();
+  await t.s.search(ask("impulse"));
+  expect(fake.requests.length).toBe(before);
+});
+
+test("an empty index answers words and says it is still building", async () => {
+  const t = await searcher();
+  expect((await t.s.search(ask("force"))).fallback).toBe("building");
+});
+
+test("nothing is embedded twice: an unchanged update sends nothing; one changed text sends one", async () => {
+  const fake = fakeEmbedder({ vectorOf });
+  const t = await searcher({ embedder: fake });
+  await t.indexed();
+  const sent = fake.requests.flatMap((r) => r.texts).length;
+  expect(sent).toBe(5);
+  await t.indexed();
+  expect(fake.requests.flatMap((r) => r.texts).length).toBe(5);
+});
+
+test("a stored index of another model, another size, or one that does not read, is built again; model and size name the folder", async () => {
   const other = encodeIndex({ ...emptyIndex("another-model", 8), items: [] });
-  const a = await searcher(memoryIndexFiles(other));
+  const a = await searcher({ files: memoryIndexFiles(other) });
   expect(a.lines).toEqual(["lara-server: the search index holds another model's vectors; it is built again"]);
-  const b = await searcher(memoryIndexFiles({ header: "{", body: new Uint8Array() }));
+  const small = encodeIndex({ ...emptyIndex("fake-embedder", 8), items: [] });
+  const c = await searcher({ files: memoryIndexFiles(small), dimensions: 16 });
+  expect(c.lines).toEqual(["lara-server: the search index holds vectors of another size; it is built again"]);
+  const b = await searcher({ files: memoryIndexFiles({ header: "{", body: new Uint8Array() }) });
   expect(b.lines).toEqual(["lara-server: the search index does not read; it is built again"]);
+  expect(indexFolder("google/gemini-embedding-2", 1536)).toBe("v1-google_gemini-embedding-2-1536");
+  expect(indexFolder("google/gemini-embedding-2", 768)).not.toBe(indexFolder("google/gemini-embedding-2", 1536));
+  expect(indexFolder("openai/text-embedding-3-small", null)).toBe("v1-openai_text-embedding-3-small-native");
+});
+
+test("a model change re-embeds everything cleanly: the new model's index holds only its own vectors", async () => {
+  const first = await searcher({ embedder: fakeEmbedder({ id: "model-a", vectorOf }) });
+  await first.indexed();
+  const fakeB = fakeEmbedder({ id: "model-b", vectorOf });
+  const second = await searcher({ embedder: fakeB, files: memoryIndexFiles(first.files.held) });
+  await second.indexed();
+  expect(fakeB.requests.flatMap((r) => r.texts).length).toBe(5);
+  expect(decodeIndex(second.files.held!.header, second.files.held!.body)).toMatchObject({ ok: true, value: { model: "model-b" } });
+});
+
+test("dimensions are sent on every index and query call", async () => {
+  const fake = fakeEmbedder();
+  const t = await searcher({ embedder: fake, dimensions: 16 });
+  await t.indexed();
+  await t.s.search(ask("force"));
+  expect(fake.requests.map((r) => r.dimensions)).toEqual([16, 16]);
 });
 
 test("index files: written whole, read back; a header beside another body is not used", async () => {
@@ -134,42 +293,204 @@ test("index files: written whole, read back; a header beside another body is not
   }
 });
 
-test("makeEmbedder: off without the flag or the key; the key is read at each call and dimensions are never sent", async () => {
-  const base = { ledger: memoryLedger(), now: () => 0, maxUsdPerDay: 1, estimateUsdPerCall: 0.01, onLedgerError: () => undefined };
-  expect(makeEmbedder({ ...base, spec: null, env: () => undefined })).toMatchObject({ ok: false });
-  expect(makeEmbedder({ ...base, spec: { provider: "openai", model: "m" }, env: () => undefined })).toEqual({ ok: false, why: "OPENAI_API_KEY is not set in the server's environment" });
-  let key = "first-key-made-in-memory";
-  const seen: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = [];
-  const fetchFake = (async (url: string | URL | Request, init?: RequestInit) => {
-    seen.push({ url: String(url), auth: new Headers(init?.headers).get("authorization"), body: JSON.parse(String(init?.body)) as Record<string, unknown> });
-    return new Response(JSON.stringify({ data: [{ index: 0, embedding: [1, 0] }], model: "m", usage: { prompt_tokens: 1 } }), { status: 200 });
-  }) as typeof fetch;
-  const made = makeEmbedder({ ...base, spec: { provider: "openrouter", model: "m" }, env: (n) => (n === "OPENROUTER_API_KEY" ? key : undefined), fetch: fetchFake });
-  if (!made.ok) throw new Error(made.why);
-  await made.embedder.embed({ texts: ["a"], dimensions: 2 });
-  key = "second-key-made-in-memory";
-  await made.embedder.embed({ texts: ["b"] });
-  expect(seen.map((s) => [s.url, s.auth, "dimensions" in s.body])).toEqual([
-    ["https://openrouter.ai/api/v1/embeddings", "Bearer first-key-made-in-memory", false],
-    ["https://openrouter.ai/api/v1/embeddings", "Bearer second-key-made-in-memory", false],
-  ]);
+test("the switch: off until set, remembered in its file, and a damaged file reads as off", async () => {
+  const file = memoryText();
+  const s = meaningSwitch(file);
+  expect(await s.get()).toBe(false);
+  expect(await s.set(true)).toBe(true);
+  expect([await meaningSwitch(file).get(), file.text]).toEqual([true, '{"on":true}\n']);
+  expect(await meaningSwitch(memoryText("{")).get()).toBe(false);
 });
 
-test("makeEmbedder: its own daily cap refuses a call before it is sent", async () => {
-  let sent = 0;
-  const fetchFake = (async () => {
-    sent += 1;
-    return new Response(JSON.stringify({ data: [{ index: 0, embedding: [1] }], model: "m", usage: { prompt_tokens: 1 } }), { status: 200 });
-  }) as unknown as typeof fetch;
-  const made = makeEmbedder({ spec: { provider: "openai", model: "m" }, env: () => "k", ledger: memoryLedger(), now: () => 0, maxUsdPerDay: 0.015, estimateUsdPerCall: 0.01, onLedgerError: () => undefined, fetch: fetchFake });
+// ---- makeEmbedder: the request, the cap, the price and the retries, over a fake network ----------
+
+const GEMINI: EmbedSettings = { spec: { provider: "openrouter", model: "google/gemini-embedding-2" }, providers: ["google-vertex", "google-ai-studio"], dimensions: 1536, maxUsdPerDay: 0.5, usdPerMillionTokens: null };
+
+interface Seen {
+  url: string;
+  auth: string | null;
+  body: Record<string, unknown>;
+}
+
+/** Answers like OpenRouter's embeddings endpoint: one vector of the asked size per input, usage as given. */
+function network(answer: (n: number) => { status?: number; usage?: Record<string, unknown> } = () => ({})) {
+  const seen: Seen[] = [];
+  const fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    seen.push({ url: String(url), auth: new Headers(init?.headers).get("authorization"), body });
+    const a = answer(seen.length);
+    if (a.status !== undefined && a.status !== 200) return new Response("{}", { status: a.status });
+    const input = body.input as unknown[];
+    const size = (body.dimensions as number | undefined) ?? 4;
+    return new Response(JSON.stringify({ object: "list", data: input.map((_, index) => ({ object: "embedding", index, embedding: axis(0).concat(Array(size).fill(0)).slice(0, size) })), model: body.model, usage: a.usage ?? { prompt_tokens: 10, total_tokens: 10, cost: 0.0001 } }), { status: 200 });
+  }) as typeof globalThis.fetch;
+  return { seen, fetch };
+}
+
+const setup = (settings: EmbedSettings | null, more: Partial<Parameters<typeof makeEmbedder>[0]> = {}) => ({
+  settings,
+  env: (n: string) => (n === "OPENROUTER_API_KEY" ? "key-made-in-memory" : undefined),
+  ledger: memoryLedger(),
+  now: () => 0,
+  onLedgerError: () => undefined,
+  sleep: async () => undefined,
+  ...more,
+});
+
+test("makeEmbedder: off without settings or the key; the key is read at each call", async () => {
+  expect(makeEmbedder(setup(null))).toMatchObject({ ok: false });
+  expect(makeEmbedder(setup(GEMINI, { env: () => undefined }))).toEqual({ ok: false, why: "OPENROUTER_API_KEY is not set in the server's environment" });
+  let key = "first-key-made-in-memory";
+  const net = network();
+  const made = makeEmbedder(setup(GEMINI, { env: (n) => (n === "OPENROUTER_API_KEY" ? key : undefined), fetch: net.fetch }));
+  if (!made.ok) throw new Error(made.why);
+  await made.embedder.embed({ texts: ["a"], dimensions: 1536 });
+  key = "second-key-made-in-memory";
+  await made.embedder.embed({ texts: ["b"], dimensions: 1536 });
+  expect(net.seen.map((s) => s.auth)).toEqual(["Bearer first-key-made-in-memory", "Bearer second-key-made-in-memory"]);
+});
+
+test("makeEmbedder: the request names the model, pins the providers with no fallbacks, asks the size, and sends a picture as a data URI", async () => {
+  const net = network();
+  const made = makeEmbedder(setup(GEMINI, { fetch: net.fetch }));
+  if (!made.ok) throw new Error(made.why);
+  await made.embedder.embed({ texts: ["notes", "plain"], images: [{ mediaType: "image/png", data: "QUJD" }, undefined], dimensions: 1536, tag: "index" });
+  expect(net.seen[0]).toEqual({
+    url: "https://openrouter.ai/api/v1/embeddings",
+    auth: "Bearer key-made-in-memory",
+    body: {
+      model: "google/gemini-embedding-2",
+      input: [{ content: [{ type: "text", text: "notes" }, { type: "image_url", image_url: { url: "data:image/png;base64,QUJD" } }] }, "plain"],
+      encoding_format: "float",
+      dimensions: 1536,
+      provider: { only: ["google-vertex", "google-ai-studio"], allow_fallbacks: false },
+    },
+  });
+});
+
+test("makeEmbedder: many texts go in bounded batches", async () => {
+  const net = network();
+  const made = makeEmbedder(setup(GEMINI, { fetch: net.fetch }));
+  if (!made.ok) throw new Error(made.why);
+  const texts = Array.from({ length: 70 }, (_, i) => "text " + i);
+  const r = await made.embedder.embed({ texts, dimensions: 4 });
+  expect(net.seen.map((s) => (s.body.input as unknown[]).length)).toEqual([32, 32, 6]);
+  expect(r.vectors).toHaveLength(70);
+});
+
+test("makeEmbedder: the cost is the reply's; the cap refuses before sending", async () => {
+  const net = network(() => ({ usage: { prompt_tokens: 10, total_tokens: 10, cost: 0.3 } }));
+  const made = makeEmbedder(setup(GEMINI, { fetch: net.fetch }));
   if (!made.ok) throw new Error(made.why);
   await made.embedder.embed({ texts: ["a"] });
-  await expect(made.embedder.embed({ texts: ["b"] })).rejects.toMatchObject({ kind: "refused-by-limits" });
-  expect(sent).toBe(1);
+  await made.embedder.embed({ texts: ["b"] });
+  await expect(made.embedder.embed({ texts: ["c"] })).rejects.toMatchObject({ kind: "refused-by-limits" });
+  expect(net.seen).toHaveLength(2);
+  expect([await made.meter.spentToday(), await made.meter.price()]).toEqual([0.6, "reported"]);
 });
 
-test("the word searcher answers words, says meaning is off, and has nothing to update", async () => {
+test("makeEmbedder: with no cost in the reply, the owner's price counts; with neither, the price is not known and the rest of the day is refused", async () => {
+  const noCost = { usage: { prompt_tokens: 1_000, total_tokens: 1_000 } };
+  const net = network(() => noCost);
+  const priced = makeEmbedder(setup({ ...GEMINI, usdPerMillionTokens: 0.2 }, { fetch: net.fetch }));
+  if (!priced.ok) throw new Error(priced.why);
+  await priced.embedder.embed({ texts: ["a"] });
+  expect([await priced.meter.spentToday(), await priced.meter.price()]).toEqual([0.0002, "from-settings"]);
+  const ledger = memoryLedger();
+  const net2 = network(() => noCost);
+  const unpriced = makeEmbedder(setup(GEMINI, { fetch: net2.fetch, ledger }));
+  if (!unpriced.ok) throw new Error(unpriced.why);
+  expect(await unpriced.meter.price()).toBe("not-yet");
+  await unpriced.embedder.embed({ texts: ["a"] });
+  expect(await unpriced.meter.price()).toBe("not-known");
+  await expect(unpriced.embedder.embed({ texts: ["b"] })).rejects.toMatchObject({ kind: "refused-by-limits" });
+  expect(net2.seen).toHaveLength(1);
+  // A server started again the same day reads the ledger and refuses too.
+  const again = makeEmbedder(setup(GEMINI, { fetch: net2.fetch, ledger }));
+  if (!again.ok) throw new Error(again.why);
+  await expect(again.embedder.embed({ texts: ["c"] })).rejects.toMatchObject({ kind: "refused-by-limits" });
+  expect(net2.seen).toHaveLength(1);
+});
+
+test("makeEmbedder: a passing failure is tried again (each try in the ledger); a refusal is not", async () => {
+  const ledger = memoryLedger();
+  const net = network((n) => (n === 1 ? { status: 503 } : {}));
+  const waits: number[] = [];
+  const made = makeEmbedder(setup(GEMINI, { fetch: net.fetch, ledger, sleep: async (ms) => void waits.push(ms) }));
+  if (!made.ok) throw new Error(made.why);
+  await made.embedder.embed({ texts: ["a"] });
+  expect([net.seen.length, waits]).toEqual([2, [1_000]]);
+  expect(((await ledger.entries()) as LedgerEntry[]).map((e) => e.outcome)).toEqual(["provider-error", "ok"]);
+  const bad = network(() => ({ status: 400 }));
+  const made2 = makeEmbedder(setup(GEMINI, { fetch: bad.fetch }));
+  if (!made2.ok) throw new Error(made2.why);
+  await expect(made2.embedder.embed({ texts: ["a"] })).rejects.toMatchObject({ kind: "provider-error", status: 400 });
+  expect(bad.seen).toHaveLength(1);
+  const down = network(() => ({ status: 529 }));
+  const made3 = makeEmbedder(setup(GEMINI, { fetch: down.fetch }));
+  if (!made3.ok) throw new Error(made3.why);
+  await expect(made3.embedder.embed({ texts: ["a"] })).rejects.toMatchObject({ status: 529 });
+  expect(down.seen).toHaveLength(3);
+});
+
+test("isTransient, withRetries and estimateUsd, case by case", async () => {
+  const cases: Array<[unknown, boolean]> = [
+    [new ModelError({ kind: "unreachable", message: "x" }), true],
+    [new ModelError({ kind: "provider-error", status: 429, message: "x" }), true],
+    [new ModelError({ kind: "provider-error", status: 401, message: "x" }), false],
+    [new ModelError({ kind: "refused-by-limits", message: "x" }), false],
+    [new Error("x"), false],
+  ];
+  for (const [e, want] of cases) expect(isTransient(e)).toBe(want);
+  let n = 0;
+  const flaky: Embedder = { id: "f", embed: async (r) => (++n < 3 ? Promise.reject(new ModelError({ kind: "unreachable", message: "x" })) : fakeEmbedder().embed(r)) };
+  await withRetries(flaky, async () => undefined).embed({ texts: ["a"] });
+  expect(n).toBe(3);
+  expect(estimateUsd({ texts: ["abcd"] }, null)).toBe(0);
+  expect(estimateUsd({ texts: ["abcd", ""], images: [undefined, { mediaType: "image/png", data: "x" }] }, 1)).toBeCloseTo((4 + 1_500) / 1_000_000, 12);
+});
+
+test("the word searcher answers words for notes and concepts, says meaning is off, and has nothing to update", async () => {
   const w = wordSearcher();
-  expect(w.meaning).toBe("off");
-  expect(await w.search(DOCS, "momentum", "meaning", 10)).toEqual([{ page: "p2", section: null, region: "r1", snippet: "Momentum is conserved", score: 2, by: "words" }]);
+  const a = await w.search(ask("momentum"));
+  expect(a).toEqual({ hits: [{ page: "p2", section: null, region: "r1", snippet: "Momentum is conserved", score: 2, by: "words" }], concepts: [], meaning: "off", fallback: null });
+  expect((await w.search(ask("rate"))).concepts.map((c) => c.id)).toEqual(["c-derivative"]);
+});
+
+
+test("the embedder gets converted handwriting as text only, a kept picture as a picture, and nothing of unconverted ink", async () => {
+  const ink = { blob: "ink-png", width: 120, height: 90 };
+  const at = (id: string, more: Partial<Region>): Region => ({ id, page: "p9", rect: { x: 0, y: 0, w: 10, h: 10 }, state: "converted", strokeIds: ["s"], created: 0, changed: 0, ...more });
+  const docs = regionDocs("p9", [
+    at("latex", { image: ink, result: { kind: "latex", latex: "\\nabla \\cdot E = \\rho" } }),
+    at("graph", { image: ink, result: { kind: "graph", graph: { nodes: [{ id: "a", label: "charge" }, { id: "b", label: "field" }], edges: [{ from: "a", to: "b", label: "makes" }] } } }),
+    at("photo", { title: "Lab bench photo", image: { blob: "blob-1", width: 8, height: 8 }, result: { kind: "image" } }),
+    at("raw", { state: "ink" }),
+    at("failed", { state: "failed", image: { blob: "raw-ink", width: 8, height: 8 }, error: "the reader failed" }),
+  ]);
+  const asked: string[] = [];
+  const fake = fakeEmbedder();
+  const clock = manualClock();
+  const s = await meaningSearcher({
+    embedder: fake,
+    files: memoryIndexFiles(),
+    docs: async () => docs,
+    picture: async (k) => (asked.push(k), k === "blob-1" ? PICTURE : new Uint8Array([137, 80, 78, 71, 9])),
+    schedule: clock.schedule,
+    log: () => undefined,
+  });
+  s.changed();
+  clock.fire();
+  await s.idle();
+  const sent = fake.requests.flatMap((r) => r.texts.map((text, i) => ({ text, image: r.images?.[i]?.data })));
+  expect(sent).toEqual([
+    { text: "\\nabla \\cdot E = \\rho", image: undefined },
+    { text: "charge\nfield\nmakes", image: undefined },
+    { text: "Lab bench photo", image: PICTURE_B64 },
+  ]);
+  // Only the kept picture's bytes were ever read; the ink pictures were never even loaded.
+  expect(asked).toEqual(["blob-1"]);
+  const hit = (await s.search({ docs, concepts: [], query: "rho", mode: "both", limit: 10 })).hits[0];
+  expect(hit).toMatchObject({ page: "p9", region: "latex" });
+  expect(hit?.picture).toBeUndefined();
 });

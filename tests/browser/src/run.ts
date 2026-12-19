@@ -15,6 +15,7 @@ import { handSteps } from "./hand.ts";
 import { handPagesSteps } from "./hand-pages.ts";
 import { canvasMoreSteps } from "./canvas-more.ts";
 import { canvasCardSteps } from "./canvas-cards.ts";
+import { canvasLiveSteps } from "./canvas-live.ts";
 import { notebookMenuSteps } from "./notebook-menu.ts";
 import { inkSteps } from "./ink.ts";
 import { checkKeyboard } from "./keyboard.ts";
@@ -23,11 +24,13 @@ import { courseSteps } from "./course.ts";
 import { draw, notebookSteps } from "./notebook.ts";
 import { pajSteps } from "./paj.ts";
 import { plainAndSearchSteps } from "./plain-and-search.ts";
+import { meaningSteps } from "./meaning.ts";
 import { startServer } from "./server.ts";
 import { shellSteps } from "./shell.ts";
 import { penLine } from "./strokes.ts";
 import { voicesSteps } from "./voices.ts";
 import { explainerVoiceSteps } from "./explainer-voice.ts";
+import { appletSeamSteps } from "./applet-seam.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -152,8 +155,12 @@ async function main(): Promise<number> {
     await notebookMenuSteps(suite, browser, server.base, shots);
     // 6. Converted sections' cards and the ink under them: no overlap, a result fitted in place, the same ink after a reload.
     await canvasCardSteps(suite, browser, server.base, shots);
+    // 6. What the live check found: stacked lines and their check, marks beside lines, cards by their sections, arrows, Lean's words, portals.
+    await canvasLiveSteps(suite, browser, server.base, shots);
     // 6. Plain words on Settings and the convert sheet, and the panel's search with Back and Meaning, light and dark.
     await plainAndSearchSteps(suite, browser, server.base, shots);
+    // 6. Search by meaning on its own lara-server with a fake embedder: the switch, a concept and a picture found by meaning, offline and off.
+    await meaningSteps(suite, browser, shots);
     // 6. The course and the tutor, on their own server with a course folder the steps fill.
     await courseSteps(suite, browser, shots);
     // 6b. A big course on its own server: a small home, a long track as closed units, a map that fits.
@@ -162,6 +169,8 @@ async function main(): Promise<number> {
     await handPagesSteps(suite, browser, server.base, shots);
     // 7. The voice of Explainers on its own lara-server with fake speakers, iPad and phone: every voice control pressed.
     await explainerVoiceSteps(suite, browser, shots);
+    // 8. The page inside Zephium, with a fake appletHost: calls through request, and the needs-the-Mac line.
+    await appletSeamSteps(suite, browser, server.base, shots);
   } finally {
     await browser.close();
     await server.stop();

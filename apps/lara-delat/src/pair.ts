@@ -15,7 +15,10 @@ export interface Pairing {
   readonly secret: string;
 }
 
-/** Throws unless base is an https address on a .ts.net name, with no query, fragment or login. */
+/**
+ * Throws unless base is an https origin on a .ts.net name: no login, path, query or fragment (a
+ * trailing slash is allowed). Zephium refuses the same (zephium-mobile applet/link.rs Base::parse).
+ */
 export function checkBase(base: string): string {
   let url: URL;
   try {
@@ -25,7 +28,9 @@ export function checkBase(base: string): string {
   }
   if (url.protocol !== "https:") throw new ContractError("base must be https");
   if (!url.hostname.endsWith(".ts.net")) throw new ContractError("base must be a .ts.net name");
-  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") throw new ContractError("base must have no login, query or fragment");
+  // An empty "?" or "#" reads as no query in URL, but Zephium sees one and refuses it.
+  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || /[?#]/.test(base)) throw new ContractError("base must have no login, query or fragment");
+  if (url.pathname !== "/") throw new ContractError("base must be an origin with no path");
   return base.replace(/\/+$/, "");
 }
 

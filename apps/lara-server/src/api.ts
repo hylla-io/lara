@@ -9,7 +9,7 @@ import { type CanvasApi, canvasMethods, isCanvasPath, isConvertPath, MAX_CONVERT
 import { API_EXPORT, type Exporter } from "./export.ts";
 import { API_HAND, API_HAND_ADVISE, type HandApi, isHandPath, MAX_HAND_BODY } from "./hand-api.ts";
 import { isNotebookPath, type Notebook } from "./notebook.ts";
-import { isSectionsPath, sectionMethods, type SectionsApi } from "./sections-api.ts";
+import { API_SEARCH_MEANING, isSectionsPath, sectionMethods, type SectionsApi } from "./sections-api.ts";
 import { originAllowed } from "./rules.ts";
 import { MAX_OPS, StoreInputError, type StrokeStore } from "./store.ts";
 import { API_GRAPH, isStudyPath, type StudyApi } from "./study-api.ts";
@@ -59,7 +59,7 @@ export function bodyLimit(path: string): number {
 }
 
 /** Writes after which the searchable text may have changed. */
-const changesText = (path: string): boolean => isSectionsPath(path) || path === "/api/read" || path.startsWith("/api/readings/");
+const changesText = (path: string): boolean => (isSectionsPath(path) && path !== API_SEARCH_MEANING) || path === "/api/read" || path.startsWith("/api/readings/");
 
 const tooLarge = (limit: number): Response => refuse(413, "too-large", "the request is larger than " + limit + " bytes");
 
@@ -145,7 +145,7 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
     if (length > limit) return tooLarge(limit);
     const body = await request.text();
     if (body.length > limit) return tooLarge(limit);
-    if (request.method === "PUT") return (await deps.study.put(path, body)) ?? (await deps.hand.put(path, body)) ?? (await deps.canvas?.put(path, body)) ?? refuse(404, "not-found", "not found");
+    if (request.method === "PUT") return (await deps.study.put(path, body)) ?? (await deps.hand.put(path, body)) ?? (await deps.sections.put(path, body)) ?? (await deps.canvas?.put(path, body)) ?? refuse(404, "not-found", "not found");
     if (path === API_STROKES) {
       // With "never-store" the page keeps its ink in memory only; the server keeps none.
       if (deps.canvas !== undefined && !(await deps.canvas.inkStored())) return refuse(409, "ink-not-stored", "the settings say ink is never stored on the server");

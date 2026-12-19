@@ -75,8 +75,14 @@ Only the text sent to the embedding service:
   one line, short explanation).
 - At each search: the query as typed.
 
-Nothing else: no ids, no page names, no images, no vectors. The service and its keeper see that
-text. Choose the service with that in mind:
+- A picture, only for an item that carries one (`IndexText.picture`, for a multimodal model): its
+  bytes are loaded when the item is embedded and sent with its text as one input. With
+  `sendPictures: false`, or when `picturesRefused` says the service turned pictures away, the
+  picture's caption goes instead and the item is marked `pictureLeftOut`.
+
+Nothing else: no ids, no page names, no vectors. The service and its keeper see that text and
+those pictures. An item is kept under the hash of its text and its picture's key: a content
+already in the index, under any id, is not sent again. Choose the service with that in mind:
 - OpenAI (`OPENAI_API_KEY`, `text-embedding-3-small` or `-large`): text goes to OpenAI.
 - OpenRouter (`OPENROUTER_API_KEY`): text goes to OpenRouter and the host it routes to; pass
   `allowedProviders` to name the hosts.

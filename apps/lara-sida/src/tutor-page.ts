@@ -13,6 +13,7 @@ import { announce, el, getJson, must, postJson } from "./dom.ts";
 import { inlineMathNodes } from "./math-inline.ts";
 import { mathSvg } from "./math-view.ts";
 import { mountShell } from "./shell.ts";
+import { needsMacWords } from "./transport.ts";
 import { type About, aboutHash, API_TUTOR, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, followUps, parseAbout, proseOfMath, type TutorPiece, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
 
 const shell = mountShell({ place: "tutor", trail: [{ label: "Tutor" }] });
@@ -183,7 +184,7 @@ async function send(question: string): Promise<void> {
     turns = turns.filter((t) => t !== asked);
     drawThread();
     if (box.value.trim() === "") box.value = question.trim();
-    showOff(reply && !reply.on ? reply.reason : askFailure(res.status, res.body), true);
+    showOff(reply && !reply.on ? reply.reason : res.status === null ? needsMacWords(askFailure(res.status, res.body)) : askFailure(res.status, res.body), true);
     return;
   }
   box.value = "";
@@ -217,7 +218,7 @@ async function start(): Promise<void> {
   const s = state.status === 200 ? asTutorState(state.body) : null;
   on = s?.on === true;
   turns = s?.turns ?? [];
-  if (!on) lede.textContent = s === null ? "The tutor cannot be reached just now. Try again in a moment." : sentence(s.reason ?? "The tutor is not switched on on your Mac yet");
+  if (!on) lede.textContent = s === null ? needsMacWords("The tutor cannot be reached just now. Try again in a moment.") : sentence(s.reason ?? "The tutor is not switched on on your Mac yet");
   form.hidden = !on;
   drawAbout();
   drawThread();

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { ConceptBody, CourseView, MasteryView, NextThing, TrackView } from "lara-delat";
 import {
   answerInput, asConcept, asCourse, asGraph, asTrack, bookPlace, courseHref, dayWords, failureWords, fitMap, knowWords, linePath, mapOfConcept, mapOfCourse, mapOfUnit, mapOfUnits,
-  masteryWords, parseRoute, parseView, practiseTarget, recallNumbers, routeHash, routePath, sendFailure, sentence, splitMath, stateClass, summaryAfterGist, todayLede, trackWords,
+  hashView, hashWithView, masteryWords, otherStop, parseRoute, parseView, practiseTarget, relatedOf, type Screen, shownView, stopsOf, viewsFor, walkStart, recallNumbers, routeHash, routePath, sendFailure, sentence, splitMath, stateClass, summaryAfterGist, todayLede, trackWords,
   tutorHref, verdictWords, waitingWords,
 } from "./course-data.ts";
 
@@ -32,9 +32,24 @@ test("each level reads one path; ids are encoded for the server", () => {
   expect(tutorHref()).toBe("/tutor.html");
 });
 
-test("the remembered view is read or map, read by default", () => {
-  expect(parseView("map")).toBe("map");
-  for (const v of [null, undefined, "", "list", "MAP"]) expect(parseView(v)).toBe("read");
+test("the remembered view is one of the four, Learn by default; the old names still open theirs", () => {
+  for (const v of ["learn", "atlas", "walk", "wild"] as const) expect(parseView(v)).toBe(v);
+  expect(parseView("map")).toBe("atlas");
+  expect(parseView("read")).toBe("learn");
+  for (const v of [null, undefined, "", "list", "MAP", "machine"]) expect(parseView(v)).toBe("learn");
+});
+
+test("the address names the view, so a link opens the same one; the level is read without it", () => {
+  const r = { kind: "concept", id: "c/limit" } as const;
+  expect(hashWithView(r, "walk")).toBe("#/concept/c%2Flimit?view=walk");
+  expect(parseRoute(hashWithView(r, "walk"))).toEqual(r);
+  expect(hashView(hashWithView(r, "walk"))).toBe("walk");
+  expect(hashWithView({ kind: "track", id: "t", unit: 2 }, "wild")).toBe("#/track/t/2?view=wild");
+  expect(parseRoute("#/track/t/2?view=wild")).toEqual({ kind: "track", id: "t", unit: 2 });
+  // The old map address becomes today in Map, never "#/map?view=…", which would force Map again.
+  expect(hashWithView({ kind: "today", map: true }, "learn")).toBe("#/?view=learn");
+  for (const h of ["#/concept/x", "#/concept/x?view=", "#/concept/x?view=machine", "#/?v=walk"]) expect(hashView(h)).toBeNull();
+  expect(hashView("#/?x=1&view=map")).toBe("atlas");
 });
 
 const course = (over: Partial<CourseView> = {}): CourseView => ({
@@ -212,4 +227,61 @@ test("a map always fits its width: a phone wraps a band onto more rows, never pa
 test("lines go side to side in a row and bottom to top across rows", () => {
   expect(linePath({ id: "a", x: 0, y: 0 }, { id: "b", x: 120, y: 0 }, 100, 40)).toBe("M100 20 L120 20");
   expect(linePath({ id: "a", x: 0, y: 0 }, { id: "b", x: 0, y: 60 }, 100, 40)).toBe("M50 40 C50 50 50 50 50 60");
+});
+
+// ---- which views a level offers -------------------------------------------------------------------
+
+test("a walk is every idea of a track in order; it starts at the unit asked for, else the first not known", () => {
+  const t = realTrack();
+  const stops = stopsOf(t, NOW);
+  expect(stops.length).toBe(80);
+  expect(stops[7]).toMatchObject({ id: "c1-2", unit: 1, inUnit: 2, unitSize: 5 });
+  expect(stops[0]!.state).toBe("learned");
+  expect(walkStart(stops, t, null)).toBe(2);
+  expect(walkStart(stops, t, 3)).toBe(15);
+  expect(walkStart(stops, t, 99)).toBe(2);
+  expect(walkStart([], t, null)).toBe(-1);
+});
+
+test("a surprise is never the idea in hand; related ideas are each listed once, never the idea itself", () => {
+  for (const rand of [0, 0.2, 0.5, 0.999, 1]) {
+    const i = otherStop(5, 2, rand);
+    expect(i).not.toBe(2);
+    expect(i >= 0 && i < 5).toBe(true);
+  }
+  expect([0, 0.3, 0.6, 0.99].map((r) => otherStop(4, 0, r))).toEqual([1, 1, 2, 3]);
+  expect(otherStop(1, 0, 0.5)).toBe(-1);
+  const c = concept({ needs: [{ id: "a", title: "A" }, { id: "c/limit", title: "Limit" }], opens: [{ id: "a", title: "A" }, { id: "b", title: "B" }] });
+  expect(relatedOf(c).map((n) => n.id)).toEqual(["a", "b"]);
+});
+
+test("a level offers only the views that show something new", () => {
+  const t = realTrack();
+  const track: Screen = { kind: "track", track: t, unit: null };
+  expect(viewsFor(track, NOW)).toEqual(["learn", "atlas", "walk", "wild"]);
+  // A track of problems only (the puzzles): no ideas to map, walk or draw from, so Learn alone.
+  const puzzles: Screen = { kind: "track", track: { id: "pz", group: "fun", name: "Puzzles", progress: 0, units: [{ id: "u", title: "Wells", concepts: [], problems: [{ id: "p", title: "P", done: false }], readings: [] }] }, unit: null };
+  expect(viewsFor(puzzles, NOW)).toEqual(["learn"]);
+  // Two ideas: a walk has a Back and a Next, but a surprise would only swap the two.
+  const two: TrackBody = { ...t, units: [{ ...t.units[0]!, concepts: t.units[0]!.concepts.slice(0, 2) }] };
+  expect(viewsFor({ kind: "track", track: two, unit: null }, NOW)).toEqual(["learn", "walk"]);
+  // A concept with its track: all four; with no neighbours and one book, no map; with no track, no walk.
+  const inTrack = concept({ id: "c3-1" });
+  expect(viewsFor({ kind: "concept", concept: inTrack, trackName: "Proof writing", track: t }, NOW)).toEqual(["learn", "atlas", "walk", "wild"]);
+  const lone = concept({ needs: [], opens: [], books: [{ book: "a", section: null, title: "A" }] });
+  expect(viewsFor({ kind: "concept", concept: lone, trackName: null, track: null }, NOW)).toEqual(["learn"]);
+  // Joined across two books, the map is worth it for where it sits, even with no neighbours.
+  const twoBooks = concept({ needs: [], opens: [], books: [{ book: "a", section: null, title: "A" }, { book: "b", section: "2.1", title: "B" }] });
+  expect(viewsFor({ kind: "concept", concept: twoBooks, trackName: null, track: null }, NOW)).toEqual(["learn", "atlas"]);
+  // A concept its track does not hold (a stale read): no walk from nowhere.
+  expect(viewsFor({ kind: "concept", concept: concept({ id: "elsewhere" }), trackName: null, track: t }, NOW)).toEqual(["learn", "atlas"]);
+  // Today: Learn and Map; a course still being built has nothing to map.
+  const today: Screen = { kind: "today", course: course({ tracks: [{ id: "a", group: "new", name: "A", units: 1, concepts: 1, mastered: 0, progress: 0 }, { id: "b", group: "new", name: "B", units: 1, concepts: 1, mastered: 0, progress: 0 }] }), only: null };
+  expect(viewsFor(today, NOW)).toEqual(["learn", "atlas"]);
+  expect(viewsFor({ kind: "today", course: course({ ready: false }), only: null }, NOW)).toEqual(["learn"]);
+});
+
+test("a view the level does not offer falls back to Learn; the choice itself is kept", () => {
+  expect(shownView("wild", ["learn", "atlas"])).toBe("learn");
+  expect(shownView("atlas", ["learn", "atlas"])).toBe("atlas");
 });

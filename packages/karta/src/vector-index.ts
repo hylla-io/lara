@@ -15,19 +15,46 @@ export type VectorKind = (typeof VECTOR_KINDS)[number];
 export interface TextEmbedder {
   /** The model asked for. When present, an index of another model is refused before anything is sent. */
   readonly id?: string;
-  embed(request: { readonly texts: readonly string[]; readonly dimensions?: number; readonly tag?: string; readonly signal?: AbortSignal }): Promise<{
+  embed(request: {
+    readonly texts: readonly string[];
+    /** One place per text, present only when some text of the call has a picture. */
+    readonly images?: readonly (PictureBytes | undefined)[];
+    readonly dimensions?: number;
+    readonly tag?: string;
+    readonly signal?: AbortSignal;
+  }): Promise<{
     readonly vectors: readonly Float32Array[];
     readonly model: string;
   }>;
+}
+
+/** A picture's bytes as base64, the shape uttag's EmbedImage has. */
+export interface PictureBytes {
+  readonly mediaType: "image/png" | "image/jpeg" | "image/webp";
+  readonly data: string;
+}
+
+/**
+ * A picture that goes with a text (a marked page region, say). Its bytes are read only when the
+ * item is embedded; key names its content (a hash of the bytes), so a new picture is a new item.
+ */
+export interface IndexPicture {
+  readonly key: string;
+  /** null when the picture cannot or should not be sent (gone, too large); the caption is used then. */
+  readonly load: () => Promise<PictureBytes | null>;
+  /** Said in place of the picture when it is left out, added to the text. */
+  readonly caption: string;
 }
 
 /** One indexed piece of text. The vector has unit length, so a dot product is the cosine. */
 export interface VectorItem {
   readonly id: string;
   readonly kind: VectorKind;
-  /** textHash of the text the vector was made from. */
+  /** textHash of the text (and the picture's key) the vector was made from. */
   readonly textHash: string;
   readonly vector: Float32Array;
+  /** The item has a picture that was not sent: its vector is of the text and the caption. */
+  readonly pictureLeftOut?: true;
 }
 
 export interface VectorIndex {
@@ -42,6 +69,13 @@ export interface IndexText {
   readonly id: string;
   readonly kind: VectorKind;
   readonly text: string;
+  /** A picture embedded with the text, for a multimodal embedder; the text may then be empty. */
+  readonly picture?: IndexPicture;
+}
+
+/** The hash an item is kept under: its text's, or its text's and its picture's key together. */
+export function itemHash(item: Pick<IndexText, "text" | "picture">): string {
+  return item.picture === undefined ? textHash(item.text) : textHash(item.text + "\n[picture " + item.picture.key + "]");
 }
 
 export interface IndexHit {
@@ -93,6 +127,13 @@ export interface UpdateOptions {
   /** Passed to the embedder for its ledger. Default "index". */
   readonly tag?: string;
   readonly signal?: AbortSignal;
+  /** Send pictures with their texts. Default true; false sends each picture's caption instead. */
+  readonly sendPictures?: boolean;
+  /**
+   * Whether a failed call that held pictures is the service refusing pictures: the batch is then
+   * sent again with captions in place of pictures, and the update says picturesRefused.
+   */
+  readonly picturesRefused?: (error: unknown) => boolean;
 }
 
 export interface IndexUpdate {
@@ -104,6 +145,8 @@ export interface IndexUpdate {
   readonly kept: readonly string[];
   /** Ids dropped because they were no longer wanted, or their text is now empty. */
   readonly removed: readonly string[];
+  /** A call with pictures was refused and sent again without them (see UpdateOptions.picturesRefused). */
+  readonly picturesRefused?: true;
   /**
    * Set when an embed call failed. The index still holds every batch that succeeded; an item
    * that was not re-embedded keeps its old vector and old hash, so the next update tries it again.
@@ -139,16 +182,29 @@ export async function updateIndex(
   }
 
   const old = new Map((index?.items ?? []).map((item) => [item.id, item]));
-  const hashes = new Map(wanted.map((w) => [w.id, textHash(w.text)]));
+  const hashes = new Map(wanted.map((w) => [w.id, itemHash(w)]));
+  // Every stored vector by the hash of what it was made from: a text that moved to another id,
+  // or two items with one content, are embedded once.
+  const byHash = new Map<string, VectorItem>();
+  for (const item of index?.items ?? []) if (!byHash.has(item.textHash)) byHash.set(item.textHash, item);
   const fresh = new Map<string, VectorItem>();
   const kept: string[] = [];
   const todo: IndexText[] = [];
+  const reuse = (w: IndexText, from: VectorItem): VectorItem => ({
+    id: w.id,
+    kind: w.kind,
+    textHash: from.textHash,
+    vector: from.vector,
+    ...(from.pictureLeftOut ? { pictureLeftOut: true as const } : {}),
+  });
   for (const w of wanted) {
-    if (w.text.trim() === "") continue;
+    if (w.text.trim() === "" && w.picture === undefined) continue;
+    const hash = hashes.get(w.id) as string;
     const before = old.get(w.id);
-    if (before !== undefined && before.textHash === hashes.get(w.id)) {
+    const same = before !== undefined && before.textHash === hash ? before : byHash.get(hash);
+    if (same !== undefined) {
       kept.push(w.id);
-      fresh.set(w.id, before.kind === w.kind ? before : { ...before, kind: w.kind });
+      fresh.set(w.id, same === before && before.kind === w.kind ? before : reuse(w, same));
     } else todo.push(w);
   }
 
@@ -158,15 +214,49 @@ export async function updateIndex(
   const asked = options.dimensions;
   const embedded: string[] = [];
   let error: unknown;
-  for (let start = 0; start < todo.length; start += batchSize) {
-    const batch = todo.slice(start, start + batchSize);
+  let picturesRefused = false;
+  let sendPictures = options.sendPictures ?? true;
+  // One call per distinct content: a later item of the same hash takes the first one's vector.
+  const firstOf = new Map<string, IndexText>();
+  const unique = todo.filter((w) => {
+    const hash = hashes.get(w.id) as string;
+    if (firstOf.has(hash)) return false;
+    firstOf.set(hash, w);
+    return true;
+  });
+  const send = async (batch: readonly IndexText[], pictures: boolean) => {
+    const images: (PictureBytes | undefined)[] = [];
+    const leftOut: boolean[] = [];
+    const texts: string[] = [];
+    for (const b of batch) {
+      const bytes = pictures && b.picture !== undefined ? await b.picture.load() : null;
+      images.push(bytes ?? undefined);
+      const out = b.picture !== undefined && bytes === null;
+      leftOut.push(out);
+      texts.push(out ? (b.text.trim() === "" ? (b.picture as IndexPicture).caption : b.text + "\n" + (b.picture as IndexPicture).caption) : b.text);
+    }
+    const reply = await embedder.embed({
+      texts,
+      ...(images.some((i) => i !== undefined) ? { images } : {}),
+      tag: options.tag ?? "index",
+      ...(asked !== undefined ? { dimensions: asked } : {}),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    });
+    return { reply, leftOut, hadPictures: images.some((i) => i !== undefined) };
+  };
+  for (let start = 0; start < unique.length; start += batchSize) {
+    const batch = unique.slice(start, start + batchSize);
     try {
-      const reply = await embedder.embed({
-        texts: batch.map((b) => b.text),
-        tag: options.tag ?? "index",
-        ...(asked !== undefined ? { dimensions: asked } : {}),
-        ...(options.signal !== undefined ? { signal: options.signal } : {}),
+      const sent = await send(batch, sendPictures).catch(async (e: unknown) => {
+        if (!sendPictures || !batch.some((b) => b.picture !== undefined) || options.picturesRefused?.(e) !== true) throw e;
+        // The service may have turned the pictures away: the batch goes again with captions, and
+        // only when that is taken are the pictures counted as refused, for this batch and the rest.
+        const again = await send(batch, false);
+        picturesRefused = true;
+        sendPictures = false;
+        return again;
       });
+      const { reply, leftOut } = sent;
       const replyModel = embedder.id ?? reply.model;
       if (model !== undefined && replyModel !== model) {
         throw new VectorModelError(`the reply came from ${replyModel}; the index holds vectors of ${model}`);
@@ -180,12 +270,28 @@ export async function updateIndex(
       model = replyModel;
       dimensions = length;
       batch.forEach((b, i) => {
-        fresh.set(b.id, { id: b.id, kind: b.kind, textHash: hashes.get(b.id) as string, vector: unit(reply.vectors[i] as Float32Array) });
+        const item: VectorItem = {
+          id: b.id,
+          kind: b.kind,
+          textHash: hashes.get(b.id) as string,
+          vector: unit(reply.vectors[i] as Float32Array),
+          ...(leftOut[i] ? { pictureLeftOut: true as const } : {}),
+        };
+        fresh.set(b.id, item);
         embedded.push(b.id);
       });
     } catch (e) {
       error = e;
       break;
+    }
+  }
+  // The items that shared a content with one just embedded take its vector.
+  for (const w of todo) {
+    if (fresh.has(w.id)) continue;
+    const first = fresh.get((firstOf.get(hashes.get(w.id) as string) as IndexText).id);
+    if (first !== undefined && first.textHash === hashes.get(w.id)) {
+      fresh.set(w.id, reuse(w, first));
+      embedded.push(w.id);
     }
   }
   if (error !== undefined) {
@@ -198,10 +304,10 @@ export async function updateIndex(
   const removed = [...old.keys()].filter((id) => !fresh.has(id));
   if (model === undefined || dimensions === undefined) {
     // No index existed and nothing was embedded, so no model or length is known yet.
-    return { index: undefined, embedded, kept, removed, ...(error !== undefined ? { error } : {}) };
+    return { index: undefined, embedded, kept, removed, ...(picturesRefused ? { picturesRefused: true as const } : {}), ...(error !== undefined ? { error } : {}) };
   }
   const items = wanted.map((w) => fresh.get(w.id)).filter((x): x is VectorItem => x !== undefined);
-  return { index: { model, dimensions, items }, embedded, kept, removed, ...(error !== undefined ? { error } : {}) };
+  return { index: { model, dimensions, items }, embedded, kept, removed, ...(picturesRefused ? { picturesRefused: true as const } : {}), ...(error !== undefined ? { error } : {}) };
 }
 
 export interface SearchOptions {
@@ -321,7 +427,7 @@ export interface VectorHeader {
   readonly count: number;
   /** The body's layout: count rows of dimensions float32 numbers, little-endian, in the order of items. */
   readonly body: "float32-le";
-  readonly items: readonly { readonly id: string; readonly kind: VectorKind; readonly textHash: string }[];
+  readonly items: readonly { readonly id: string; readonly kind: VectorKind; readonly textHash: string; readonly pictureLeftOut?: true }[];
 }
 
 const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
@@ -335,7 +441,7 @@ export function encodeIndex(index: VectorIndex): { header: string; body: Uint8Ar
     dimensions: index.dimensions,
     count: index.items.length,
     body: "float32-le",
-    items: index.items.map(({ id, kind, textHash: hash }) => ({ id, kind, textHash: hash })),
+    items: index.items.map(({ id, kind, textHash: hash, pictureLeftOut }) => ({ id, kind, textHash: hash, ...(pictureLeftOut ? { pictureLeftOut } : {}) })),
   };
   const body = new Uint8Array(index.items.length * index.dimensions * 4);
   if (LITTLE_ENDIAN) {
@@ -395,7 +501,7 @@ export function decodeIndex(header: string, body: Uint8Array): Result<VectorInde
     }
     if (ids.has(id)) faults.push({ code: "bad-vectors", id, message: `${id}: the id is in the index twice` });
     ids.add(id);
-    items.push({ id, kind: kind as VectorKind, textHash: hash, vector: floats.subarray(row * dims, (row + 1) * dims) });
+    items.push({ id, kind: kind as VectorKind, textHash: hash, vector: floats.subarray(row * dims, (row + 1) * dims), ...(it.pictureLeftOut === true ? { pictureLeftOut: true as const } : {}) });
   });
   if (faults.length > 0) return { ok: false, faults };
   return { ok: true, value: { model: o.model, dimensions: dims, items } };

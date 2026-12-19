@@ -6,7 +6,7 @@
 import { isPageId, isRecord, isSectionId } from "lara-delat";
 import { foldCanvas } from "./canvas.ts";
 import type { ChangeLog } from "./changelog.ts";
-import { isSearchMode, type Searcher, type SearchMode, wordSearcher } from "./meaning.ts";
+import { type ConceptDoc, isSearchMode, type MeaningSwitch, type Searcher, type SearchMode, wordSearcher } from "./meaning.ts";
 import type { PageStore } from "./pages.ts";
 import { foldReadings } from "./readings.ts";
 import { MAX_HITS, MAX_QUERY, pageDocs, queryWords, regionDocs, type Search, type SearchDoc } from "./search.ts";
@@ -14,16 +14,19 @@ import { foldSections, SectionExistsError, SectionInputError, type SectionStore 
 
 export const API_SECTIONS = "/api/sections";
 export const API_SEARCH = "/api/search";
+/** The person's switch for search by meaning: PUT { on } (CONTRACT.md, "Search"). */
+export const API_SEARCH_MEANING = "/api/search/meaning";
 
 const json = (status: number, value: unknown): Response =>
   new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 const problem = (status: number, error: string, message: string): Response => json(status, { error, message });
 
-export const isSectionsPath = (path: string): boolean => path === API_SECTIONS || path.startsWith(API_SECTIONS + "/") || path === API_SEARCH;
+export const isSectionsPath = (path: string): boolean => path === API_SECTIONS || path.startsWith(API_SECTIONS + "/") || path === API_SEARCH || path === API_SEARCH_MEANING;
 
 /** The methods a path takes: a section by id is changed (POST) or removed (DELETE). */
 export function sectionMethods(path: string): readonly string[] {
   if (path === API_SEARCH) return ["GET"];
+  if (path === API_SEARCH_MEANING) return ["PUT"];
   if (path === API_SECTIONS) return ["GET", "POST"];
   return ["POST", "DELETE"];
 }
@@ -31,6 +34,8 @@ export function sectionMethods(path: string): readonly string[] {
 export interface SectionsApi {
   get(path: string, query: URLSearchParams): Promise<Response | null>;
   post(path: string, raw: string): Promise<Response | null>;
+  /** PUT /api/search/meaning; null for any other path. */
+  put(path: string, raw: string): Promise<Response | null>;
   delete(path: string, query: URLSearchParams): Promise<Response | null>;
   /** Every page's search documents, newest page first. */
   docs(): Promise<SearchDoc[]>;
@@ -44,6 +49,10 @@ export interface SectionsApiDeps {
   readonly search?: Search;
   /** The search: words, and meaning when an embedder is set up (meaning.ts). Word search only by default. */
   readonly searcher?: Searcher;
+  /** The course's concepts, searched beside the notes; none when absent. */
+  readonly concepts?: () => Promise<ConceptDoc[]>;
+  /** The person's switch for search by meaning; off when absent (and PUT answers 404). */
+  readonly meaningSwitch?: MeaningSwitch;
 }
 
 function parse(raw: string): { ok: true; body: unknown } | { ok: false } {
@@ -71,7 +80,7 @@ export function createSectionsApi(deps: SectionsApiDeps): SectionsApi {
   const searcher: Searcher =
     deps.searcher ??
     (plain !== undefined
-      ? { ...wordSearcher(), search: async (docs, q, _mode, limit) => plain(docs, q, limit).map((h) => ({ ...h, by: "words" as const })) }
+      ? { ...wordSearcher(), search: async ({ docs, query, limit }) => ({ hits: plain(docs, query, limit).map((h) => ({ ...h, by: "words" as const })), concepts: [], meaning: "off", fallback: null }) }
       : wordSearcher());
 
   const guarded = async (work: () => Promise<Response>): Promise<Response> => {
@@ -102,7 +111,11 @@ export function createSectionsApi(deps: SectionsApiDeps): SectionsApi {
         const asked = query.get("mode") ?? "both";
         if (!isSearchMode(asked)) return problem(400, "bad-request", "mode must be words, meaning or both");
         const mode: SearchMode = asked;
-        return json(200, { hits: await searcher.search(await docs(), q, mode, MAX_HITS), meaning: searcher.meaning });
+        const concepts = await (deps.concepts?.() ?? Promise.resolve([])).catch(() => []);
+        const answer = await searcher.search({ docs: await docs(), concepts, query: q, mode, limit: MAX_HITS });
+        // Switched on with no embedder set up: words answer, and the answer says meaning is not ready.
+        const notReady = answer.fallback === null && searcher.meaning === "off" && mode !== "words" && (await deps.meaningSwitch?.get()) === true;
+        return json(200, { ...answer, ...(notReady ? { fallback: "not-ready" } : {}) });
       }
       if (path !== API_SECTIONS) return null;
       const page = query.get("page") ?? "";
@@ -125,6 +138,15 @@ export function createSectionsApi(deps: SectionsApiDeps): SectionsApi {
         const section = await deps.sections.set(body.page as string, id, body.patch);
         return section === null ? problem(404, "not-found", "the page has no section " + id) : json(200, { section });
       });
+    },
+    async put(path, raw) {
+      if (path !== API_SEARCH_MEANING) return null;
+      if (deps.meaningSwitch === undefined) return problem(404, "not-found", "search by meaning has no switch on this server");
+      const parsed = parse(raw);
+      if (!parsed.ok || !isRecord(parsed.body) || typeof parsed.body.on !== "boolean" || Object.keys(parsed.body).length !== 1) return problem(400, "bad-request", "send { on: true } or { on: false }");
+      const on = await deps.meaningSwitch.set(parsed.body.on);
+      searcher.switched(on);
+      return json(200, { on });
     },
     async delete(path, query) {
       if (!path.startsWith(API_SECTIONS + "/")) return null;

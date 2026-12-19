@@ -14,11 +14,23 @@ import { type LoadDeps, loadText, TEXT_FORMATS, type TextFormat } from "./loader
 import { buildBookGraph, type Held } from "./pieces.ts";
 import { ingestProblemSets, parseProblemSet, type ProblemSet, SET_KINDS, type SetKind, setProblemId } from "./problem-sets.ts";
 
+const parseJson = (text: string | null): unknown => {
+  if (text === null) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+};
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
 /** One book of a course file: its text file (relative to the course folder) and its source record. */
 export interface CourseBookEntry {
   file: string;
   format?: TextFormat;
   source: Source;
+  /** The track the book belongs to (a track id); without it stage D reads the track from the book's title. */
+  track?: string;
 }
 
 export interface CourseSetEntry {
@@ -41,6 +53,8 @@ export interface CourseFile {
 export interface LoadedCourse {
   books: Book[];
   sets: ProblemSet[];
+  /** The track course.json names for a book, by source id. */
+  bookTracks?: ReadonlyMap<string, string>;
 }
 
 export function courseFile(dir: string): string {
@@ -70,6 +84,8 @@ export function readCourseFile(text: string): CourseFile {
   const format = (f: unknown): boolean => f === undefined || (TEXT_FORMATS as readonly unknown[]).includes(f);
   books.forEach((b, i) => {
     if (typeof b?.file !== "string" || !format(b.format) || !isSource(b.source)) faults.push("books[" + i + "] needs file, a source (id, title, authors, licence, redistributable) and a known format");
+    else if (b.track !== undefined && !LEARNER_TRACKS.some((t) => t.id === b.track && t.sets === undefined))
+      faults.push("books[" + i + "]: track must be one of " + LEARNER_TRACKS.filter((t) => t.sets === undefined).map((t) => t.id).join(", "));
   });
   sets.forEach((s, i) => {
     if (typeof s?.file !== "string" || !format(s.format) || !isSource(s.source) || typeof s.collection !== "string" || !(SET_KINDS as readonly unknown[]).includes(s.kind)
@@ -87,13 +103,17 @@ export function readCourseFile(text: string): CourseFile {
 export async function loadCourse(dir: string, deps: LoadDeps): Promise<LoadedCourse> {
   const file = readCourseFile(await deps.readText(courseFile(dir)));
   const books: Book[] = [];
-  for (const b of file.books) books.push({ source: b.source, text: await loadText(join(dir, b.file), deps, b.format) });
+  const bookTracks = new Map<string, string>();
+  for (const b of file.books) {
+    books.push({ source: b.source, text: await loadText(join(dir, b.file), deps, b.format) });
+    if (b.track !== undefined) bookTracks.set(b.source.id, b.track);
+  }
   const sets: ProblemSet[] = [];
   for (const s of file.problemSets) {
     const items = parseProblemSet(await loadText(join(dir, s.file), deps, s.format));
     sets.push({ source: s.source, collection: s.collection, kind: s.kind, ...(s.link !== undefined ? { link: s.link } : {}), items });
   }
-  return { books, sets };
+  return { books, sets, ...(bookTracks.size > 0 ? { bookTracks } : {}) };
 }
 
 /** Where each part of a course run lives inside the course folder. */
@@ -103,7 +123,8 @@ export function courseFiles(dir: string) {
     sonnetCalls: (book: string) => join(dir, "jobs", book, "sonnet-calls.jsonl"),
     bookGraph: (book: string) => join(dir, "books", book + ".json"),
     setsCalls: join(dir, "jobs", "sets-calls.jsonl"),
-    curriculumCalls: join(dir, "jobs", "curriculum-calls.jsonl"),
+    /** Stage D's calls, one per part of a track. The single-call curriculum of before wrote jobs/curriculum-calls.jsonl, left as it is. */
+    curriculumCalls: join(dir, "jobs", "curriculum-units-calls.jsonl"),
     gamesCalls: join(dir, "jobs", "games-calls.jsonl"),
     merged: join(dir, "merged.json"),
     graph: join(dir, "course-graph.json"),
@@ -135,6 +156,8 @@ export interface RunCourseOptions {
   retryLost?: boolean;
   onLost?: (lost: readonly LostCall[]) => Promise<void>;
   onStage?: (line: string) => void;
+  /** "D": skip stages A to C and build on the library as the last run left it (library.json), merged again by rule. */
+  from?: "D";
 }
 
 export interface CourseResult {
@@ -175,41 +198,54 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
   const books: CourseResult["books"] = [];
   const stopped: CourseResult["stopped"] = [];
   let library = await loadLibrary(o.store, o.dir);
-  for (const book of o.course.books) {
-    say("Stages A and B: " + book.source.title);
-    let r: Awaited<ReturnType<typeof buildBookGraph>>;
-    try {
-      r = await buildBookGraph({
-        ...common, book, savant: o.savant, sonnet: o.sonnet, savantCalls: files.savantCalls(book.source.id), sonnetCalls: files.sonnetCalls(book.source.id),
-        ...(o.maxRounds !== undefined ? { maxRounds: o.maxRounds } : {}), ...(o.maxQuestions !== undefined ? { maxQuestions: o.maxQuestions } : {}),
-        ...(o.maxChapters !== undefined ? { maxChapters: o.maxChapters } : {}),
-        ...(o.estimateSavantUsd ? { estimateSavantUsd: o.estimateSavantUsd } : {}), ...(o.estimateSonnetUsd ? { estimateSonnetUsd: o.estimateSonnetUsd } : {}),
-      });
-    } catch (e) {
-      // One call that could not be reached, after its retries, stops only its book: the answers it has are kept.
-      if (!isModelError(e, "unreachable")) throw e;
-      stopped.push({ id: book.source.id, title: book.source.title, reason: e.message });
-      say("Stopped " + book.source.title + ": " + e.message + ". Its finished answers are kept; going on to the next book.");
-      continue;
+  let joinedLibrary: typeof library;
+  if (o.from === "D") {
+    if (library.books.length === 0) throw new Error("lara-bok: --from D builds on the library of an earlier run, and " + o.dir + "/library.json holds no book");
+    const inLibrary = new Set(library.books.map((b) => b.source.id));
+    const missing = o.course.books.filter((b) => !inLibrary.has(b.source.id)).map((b) => b.source.title);
+    say("Stages A to C skipped (--from D): the library as the last run left it, " + library.books.length + " books" + (missing.length > 0 ? "; not in it, so not in this course: " + missing.join(", ") : ""));
+    // The held pieces of stages A and B stay in held.json: this run does not see them again.
+    const before = parseJson(await o.store.read(files.held));
+    if (isRecord(before) && Array.isArray(before.held)) held.push(...(before.held as Held[]).filter((h) => h.stage === "B"));
+    joinedLibrary = library;
+  } else {
+    for (const book of o.course.books) {
+      say("Stages A and B: " + book.source.title);
+      let r: Awaited<ReturnType<typeof buildBookGraph>>;
+      try {
+        r = await buildBookGraph({
+          ...common, book, savant: o.savant, sonnet: o.sonnet, savantCalls: files.savantCalls(book.source.id), sonnetCalls: files.sonnetCalls(book.source.id),
+          ...(o.maxRounds !== undefined ? { maxRounds: o.maxRounds } : {}), ...(o.maxQuestions !== undefined ? { maxQuestions: o.maxQuestions } : {}),
+          ...(o.maxChapters !== undefined ? { maxChapters: o.maxChapters } : {}),
+          ...(o.estimateSavantUsd ? { estimateSavantUsd: o.estimateSavantUsd } : {}), ...(o.estimateSonnetUsd ? { estimateSonnetUsd: o.estimateSonnetUsd } : {}),
+        });
+      } catch (e) {
+        // One call that could not be reached, after its retries, stops only its book: the answers it has are kept.
+        if (!isModelError(e, "unreachable")) throw e;
+        stopped.push({ id: book.source.id, title: book.source.title, reason: e.message });
+        say("Stopped " + book.source.title + ": " + e.message + ". Its finished answers are kept; going on to the next book.");
+        continue;
+      }
+      add(savantUsage, r.usage.savant);
+      add(sonnetUsage, r.usage.sonnet);
+      held.push(...r.held);
+      await o.store.write(files.bookGraph(book.source.id), toJson(r.graph));
+      books.push({ id: book.source.id, graph: r.graph, questions: r.questions });
+      library = addBook(library, r.graph, { replace: true });
     }
-    add(savantUsage, r.usage.savant);
-    add(sonnetUsage, r.usage.sonnet);
-    held.push(...r.held);
-    await o.store.write(files.bookGraph(book.source.id), toJson(r.graph));
-    books.push({ id: book.source.id, graph: r.graph, questions: r.questions });
-    library = addBook(library, r.graph, { replace: true });
+    if (books.length === 0 && stopped.length > 0) {
+      throw new Error("lara-bok: every book stopped on a call that could not reach its endpoint (" + stopped.map((s) => s.title).join(", ") + "); their finished answers are kept. Run again with --retry-lost to ask those calls again.");
+    }
+    if (books.length === 0) throw new Error("lara-bok: the course lists no book");
+    await saveLibrary(o.store, o.dir, library);
+    say("Stage C: the library join");
+    const joined = await joinLibrary({ ...common, ...sonnetCost, library, dir: o.dir, model: o.sonnet });
+    add(sonnetUsage, joined.usage);
+    joinedLibrary = joined.library;
   }
-  if (books.length === 0 && stopped.length > 0) {
-    throw new Error("lara-bok: every book stopped on a call that could not reach its endpoint (" + stopped.map((s) => s.title).join(", ") + "); their finished answers are kept. Run again with --retry-lost to ask those calls again.");
-  }
-  if (books.length === 0) throw new Error("lara-bok: the course lists no book");
-  await saveLibrary(o.store, o.dir, library);
-  say("Stage C: the library join");
-  const joined = await joinLibrary({ ...common, ...sonnetCost, library, dir: o.dir, model: o.sonnet });
-  add(sonnetUsage, joined.usage);
-  const merged = mergeLibrary(joined.library);
+  const merged = mergeLibrary(joinedLibrary);
   for (const r of merged.refused) held.push({ stage: "C", what: "join decision " + r.decision, faults: r.faults });
-  for (const d of joined.library.decisions) if (d.held !== undefined) held.push({ stage: "C", what: "join decision " + d.id, faults: [d.held] });
+  for (const d of joinedLibrary.decisions) if (d.held !== undefined) held.push({ stage: "C", what: "join decision " + d.id, faults: [d.held] });
   await o.store.write(files.merged, toJson(merged.graph));
 
   say("Problem sets");
@@ -222,7 +258,10 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
   for (const s of o.course.sets) for (const it of s.items) statements.set(setProblemId(s, it), it.statement);
 
   say("Stage D: the curriculum");
-  const cur = await planCurriculum({ ...common, ...sonnetCost, graph: sets.graph, model: o.sonnet, calls: files.curriculumCalls, setProblems, onSetAside: say, ...(o.tracks ? { tracks: o.tracks } : {}) });
+  const cur = await planCurriculum({
+    ...common, ...sonnetCost, graph: sets.graph, model: o.sonnet, calls: files.curriculumCalls, setProblems, onSetAside: say, ...(o.tracks ? { tracks: o.tracks } : {}),
+    ...(o.course.bookTracks ? { bookTracks: o.course.bookTracks } : {}),
+  });
   add(sonnetUsage, cur.usage);
   held.push(...cur.held);
   say("Stage E: the games");

@@ -46,7 +46,7 @@ describe("the course pipeline, end to end with fake Savant and fake Sonnet", () 
     const cur = r.curriculum!;
     expect(cur.tracks.map((t) => [t.id, t.units.length])).toEqual([
       ["precalculus", 0], ["trigonometry", 2], ["calculus-1", 0], ["calculus-2", 0], ["calculus-3", 0], ["differential-equations", 0],
-      ["proof-writing", 2], ["linear-algebra", 0], ["abstract-algebra", 0], ["applied-mathematics", 0], ["puzzles", 1], ["olympiad", 1],
+      ["proof-writing", 2], ["linear-algebra", 0], ["abstract-algebra", 0], ["real-analysis", 0], ["applied-mathematics", 0], ["puzzles", 1], ["olympiad", 1],
     ]);
     // No unit before what it needs: every prerequisite of a unit's concept is taught in an earlier unit or earlier in the same unit.
     for (const t of cur.tracks) {

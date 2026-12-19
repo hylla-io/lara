@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_LIMITS, emptyGraph, type Graph, simpleScheduler } from "karta";
-import { readCurriculum, reviewPoints, LEARNER_TRACKS } from "./curriculum.ts";
+import { reviewPoints } from "./curriculum.ts";
 import { fixtureFiles, proofSource } from "./course.test-support.ts";
 import { gameFaults, type OlympiadOfTheWeek, needGames } from "./games.ts";
 import { checkPieces, inNotes, numberInNotes, type PiecesContext } from "./pieces.ts";
@@ -73,34 +73,13 @@ describe("problem sets", () => {
   });
 });
 
-describe("curriculum rules", () => {
+describe("review points and games by rule", () => {
   const g: Graph = {
     ...emptyGraph(),
     sources: [proofSource],
     concepts: ["a", "b"].map((x) => ({ id: "proofs/" + x, title: x, kind: "definition" as const, one_line: x, short: "", deep: [], spans: [{ source: "proofs", chapter: "C", section: "S" }], evidence: "source" as const })),
     edges: [{ from: "proofs/a", to: "proofs/b", kind: "prereq", assertedBy: [{ by: "agent", id: "t" }] }],
   };
-  const tracks = LEARNER_TRACKS.filter((t) => t.id === "proof-writing" || t.id === "linear-algebra");
-  const unit = (concepts: string[]) => ({ title: "U", concepts, readings: [{ source: "proofs", chapter: "C", section: "S" }], problems: [] });
-
-  test("no unit before what it needs, unless a track this one follows teaches it", () => {
-    const bad = readCurriculum({ tracks: [{ id: "proof-writing", units: [unit(["proofs/b"]), unit(["proofs/a"])] }, { id: "linear-algebra", units: [] }] }, g, tracks, new Map());
-    expect(bad.ok ? [] : bad.faults).toEqual(["proof-writing unit 1: proofs/b needs proofs/a, which is not taught before it in this track or a track it comes after"]);
-    const viaAfter = readCurriculum({ tracks: [{ id: "proof-writing", units: [unit(["proofs/a"])] }, { id: "linear-algebra", units: [unit(["proofs/b"])] }] }, g, tracks, new Map());
-    expect(viaAfter.ok).toBe(true);
-  });
-
-  test("unknown ids, places and tracks are refused", () => {
-    const r = readCurriculum({ tracks: [{ id: "proof-writing", units: [{ title: "U", concepts: ["x"], readings: [{ source: "proofs", chapter: "C", section: "Z" }], problems: ["p"] }] }, { id: "knitting", units: [] }] }, g, tracks, new Map());
-    expect(r.ok ? [] : r.faults).toEqual([
-      "track linear-algebra is given 0 times; give it exactly once",
-      "track knitting is not one of the tracks",
-      "proof-writing unit 1: x is not a concept id",
-      'proof-writing unit 1: the reading ["proofs","C","Z"] is not a place in the graph',
-      "proof-writing unit 1: p is not a problem id",
-    ]);
-  });
-
   test("review points fall where the scheduler says a concept is due", () => {
     const points = reviewPoints([{ concepts: ["a"] }, { concepts: ["b"] }, { concepts: [] }, { concepts: [] }], simpleScheduler(), 1);
     expect(points).toEqual([[], ["a"], ["b"], []]);

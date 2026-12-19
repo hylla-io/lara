@@ -145,4 +145,50 @@ describe("course plan and course run", () => {
     expect(await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", "--retry-lost", ...prices], t.d)).toBe(1);
     expect(savant.requests.length).toBeGreaterThan(before);
   });
+
+  test("after a run the plan counts stage C from the library and stage D from merged.json, not by guess", async () => {
+    const t = deps(() => ({ savant: fakeSavant(), sonnet: fakeSonnet() }));
+    expect(await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", ...prices], t.d)).toBe(0);
+    t.lines.length = 0;
+    expect(await runCli(["course", "plan", "--library", "lib", ...prices], t.d)).toBe(0);
+    const out = t.lines.join("\n");
+    expect(out).toMatch(/D    sonnet the curriculum: 0 of 2 parts left, one call a part of a track \(at most 120 concepts\), counted from the graph in merged\.json: 7 concepts in 2 tracks; 2 answered in the call log: 0 calls/u);
+    expect(out).toContain("the library join, about 0 batches of up to 6 pairs (an estimate: 1 of 1 pairs of books already judged");
+  });
+
+  test("run --from D builds the curriculum and games on the library as it is: no Savant call, only the Sonnet prices", async () => {
+    const sonnet = fakeSonnet();
+    const t = deps(() => ({ savant: fakeSavant(), sonnet }));
+    expect(await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", ...prices], t.d)).toBe(0);
+    // The curriculum of before is gone; the rest of the folder stays.
+    t.store.files.delete("lib/jobs/curriculum-units-calls.jsonl");
+    const before = sonnet.requests.length;
+    const savant = savantCutOn("Angles and Circles");
+    const u = { ...t, d: { ...t.d, makeCourseModels: () => ({ savant: { id: "no-savant", complete: async () => Promise.reject(new Error("Savant must not be called")) }, sonnet }) } };
+    t.lines.length = 0;
+    expect(await runCli(["course", "run", "--library", "lib", "--from", "D", "--yes-spend-up-to", "1", "--sonnet-usd-in", "3", "--sonnet-usd-out", "15"], u.d)).toBe(0);
+    const out = t.lines.join("\n");
+    expect(out).toContain("Stages A to C skipped (--from D): the library as the last run left it, 2 books");
+    expect(out).toContain("stages A to C skipped (--from D)");
+    // Only the two parts of stage D were asked; stage E replayed.
+    expect(sonnet.requests.length - before).toBe(2);
+    expect(savant.requests).toHaveLength(0);
+    expect(out).toContain("6 units");
+    expect(await runCli(["course", "run", "--library", "lib", "--from", "E", "--yes-spend-up-to", "1", ...prices], u.d)).not.toBe(0);
+  });
+
+  test("plan-curriculum reads merged.json and lists every stage D call with its tokens, sending nothing", async () => {
+    const t = deps(() => ({ savant: fakeSavant(), sonnet: fakeSonnet() }));
+    expect(await runCli(["course", "plan-curriculum", "--library", "lib"], t.d)).toBe(1);
+    expect(t.lines.at(-1)).toContain("is not there or does not read");
+    expect(await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", ...prices], t.d)).toBe(0);
+    t.lines.length = 0;
+    expect(await runCli(["course", "plan-curriculum", "--library", "lib", "--sonnet-usd-in", "3", "--sonnet-usd-out", "15"], t.d)).toBe(0);
+    const out = t.lines.join("\n");
+    expect(out).toContain("Angles and Circles / Chapter 1. Angles -> trigonometry: the book's title \"Angles and Circles\" names trigonometry");
+    expect(out).toMatch(/  trigonometry part 1 of 1: 4 concepts, about \d+ tokens in, \d+ out/u);
+    expect(out).toMatch(/Total: 2 calls, about [\d,]+ tokens in and [\d,]+ out; \$[\d.]+ at \$3\/M in and \$15\/M out/u);
+    expect(out).toContain("Already answered in the call log: 2 of 2; a run asks 0.");
+    expect(t.lines.at(-1)).toBe("Nothing was sent.");
+  });
 });

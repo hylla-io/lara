@@ -2,11 +2,14 @@ import { join } from "node:path";
 import { type Model, type Request, withLimits } from "uttag";
 import { type CliDeps, type Flags, amount, need, printSpend, recordLost, spendOf, UsageError, whole } from "../cli-common.ts";
 import { DEFAULT_RETRIES, DEFAULT_RETRY_PAUSE_MS, retryUnreachable } from "../retry.ts";
-import { type CourseResult, courseFiles, loadCourse, runCourse } from "./course.ts";
+import type { Graph } from "karta";
+import { loadLibrary } from "../library.ts";
+import { joinCount, partTokens, readMerged, stageDCount } from "./counts.ts";
+import { type CourseResult, courseFiles, type LoadedCourse, loadCourse, runCourse } from "./course.ts";
 import { DEFAULT_MAX_CHAPTERS, OutlineRefused } from "./outline.ts";
 import { type CoursePrices, coursePlan, DEFAULT_SONNET_NOTIONAL_CAP, formatCoursePlan, planTotals, type SpentSoFar } from "./plan.ts";
 import { heldSummary } from "./pieces.ts";
-import { courseProgress } from "./progress.ts";
+import { type BookProgress, courseProgress } from "./progress.ts";
 
 /** The most one Savant request may take: a reasoning model reading half a million tokens took over five minutes. */
 export const DEFAULT_CALL_TIMEOUT_SECONDS = 1200;
@@ -26,6 +29,10 @@ export const COURSE_USAGE = [
   "      A Savant call that cannot reach the endpoint is sent again up to " + DEFAULT_RETRIES + " times, " + DEFAULT_RETRY_PAUSE_MS / 1000 + " seconds apart, each attempt in the ledger;",
   "      if it still fails, that book stops with its finished answers kept, the run goes on with the next book, says so at the end and exits 1.",
   "      The folder holds course.json (books and problem sets); answers are kept in its call logs, so a second run pays for nothing done.",
+  "      --from D skips stages A to C and builds the curriculum and games on the library as the last run left it (library.json); Savant is not called,",
+  "      so only the two Sonnet prices are needed. plan takes --from D too.",
+  "  lara-bok course plan-curriculum --library <course folder> [--sonnet-usd-in <per million> --sonnet-usd-out <per million>]",
+  "      Stage D read-only, from the graph of the last run (merged.json): where each chapter's concepts go and why, each call with its tokens, the total. Sends nothing.",
 ];
 
 function pricesOf(f: Flags): CoursePrices {
@@ -57,8 +64,11 @@ function costAt(r: Request, input: number, output: number): number {
 /** The course commands; resolves the exit code like runCli. */
 export async function runCourseCli(args: readonly string[], f: Flags, deps: CliDeps): Promise<number> {
   const [sub, ...rest] = args;
-  if (rest.length > 0 || (sub !== "plan" && sub !== "run")) throw new UsageError("give a course command: plan or run");
+  if (rest.length > 0 || (sub !== "plan" && sub !== "run" && sub !== "plan-curriculum")) throw new UsageError("give a course command: plan, run or plan-curriculum");
   const dir = need(f.library, "--library");
+  if (f.from !== undefined && f.from !== "D") throw new UsageError("--from takes only D: the curriculum and the games");
+  const from = f.from === "D" ? ("D" as const) : undefined;
+  if (sub === "plan-curriculum") return planCurriculumCli(dir, f, deps);
   if (sub === "run" && f["yes-spend-up-to"] === undefined) {
     deps.print("lara-bok: course run spends money and needs --yes-spend-up-to <usd>. Nothing was sent. See the plan with: lara-bok course plan --library " + dir);
     return 2;
@@ -71,9 +81,10 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
   const sonnetNotionalUsd = f["sonnet-notional-cap"] !== undefined ? amount(f["sonnet-notional-cap"], "--sonnet-notional-cap") : DEFAULT_SONNET_NOTIONAL_CAP;
   // The plan reads the call logs the run replays, so it counts only calls not yet answered.
   const progress = await courseProgress(deps.store, dir, course, options);
-  const plan = coursePlan(course, { ...options, progress });
-  const totals = planTotals(plan, prices, course);
   const files = courseFiles(dir);
+  const counted = await countedStages(deps, dir, course, progress, options.conceptsPerChapter, from);
+  const plan = coursePlan(course, { ...options, progress, ...counted });
+  const totals = planTotals(plan, prices, course);
   const soFar: SpentSoFar = { savant: spendOf(await deps.ledger(files.ledger).entries()), sonnet: spendOf(await deps.ledger(files.sonnetLedger).entries()) };
   if (sub === "plan") {
     for (const line of formatCoursePlan(plan, prices, course, { sonnetNotionalUsd, maxChapters, soFar })) deps.print(line);
@@ -81,10 +92,10 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
     return 0;
   }
   const maxUsd = amount(need(f["yes-spend-up-to"], "--yes-spend-up-to"), "--yes-spend-up-to");
-  if (prices.savant === undefined || prices.sonnet === undefined) throw new UsageError("course run needs all five price flags, so the cap can be checked before each call");
+  if (prices.sonnet === undefined || (prices.savant === undefined && from === undefined)) throw new UsageError("course run needs all five price flags (with --from D the two Sonnet prices), so the cap can be checked before each call");
   // The call caps hold the worst case with as many chapters a book as the bound allows; the dollar caps bind first.
   // The ledger's limits count every call in the ledger, so the call caps are the calls so far and the worst case of those left.
-  const bound = planTotals(coursePlan(course, { ...options, progress, atLeastChapters: maxChapters }), prices, course);
+  const bound = planTotals(coursePlan(course, { ...options, progress, ...counted, atLeastChapters: maxChapters }), prices, course);
   const savantCalls = soFar.savant.calls + bound.savant.worstCalls;
   const sonnetCalls = soFar.sonnet.calls + bound.sonnet.worstCalls;
   for (const line of formatCoursePlan(plan, prices, course, { maxUsd, sonnetNotionalUsd, maxChapters, savantCalls, sonnetCalls, soFar })) deps.print(line);
@@ -107,7 +118,8 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
   const ledger = deps.ledger(files.ledger);
   const sonnetLedger = deps.ledger(files.sonnetLedger);
-  const savantPrices = prices.savant;
+  // With --from D no Savant call is made; its limit still wraps it, at no price.
+  const savantPrices = prices.savant ?? { input: 0, cachedInput: 0, output: 0 };
   const sonnetPrices = prices.sonnet;
   const limit = (model: Model, on: typeof ledger, cap: { calls: number; usd: number }, input: number, output: number): Model => withLimits(model, {
     ledger: on, now: deps.now, maxCalls: cap.calls, maxCostUsd: cap.usd, estimateCostUsd: (r: Request) => costAt(r, input, output),
@@ -128,6 +140,7 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
       retryLost: f["retry-lost"] === true,
       onLost: (lost) => recordLost(deps, ledger, lost, "lara-bok:course"),
       onStage: (line) => deps.print(line),
+      ...(from !== undefined ? { from } : {}),
       ...options,
     });
   } catch (e) {
@@ -148,4 +161,65 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
     return 1;
   }
   return 0;
+}
+
+/**
+ * Stages C and D counted from what the course folder already holds: the join from library.json,
+ * the curriculum from merged.json when it holds every book of the course. Without them the plan
+ * guesses, and says so.
+ */
+async function countedStages(deps: CliDeps, dir: string, course: LoadedCourse, progress: ReadonlyMap<string, BookProgress>, perChapter: number | undefined, from: "D" | undefined) {
+  const files = courseFiles(dir);
+  const library = await loadLibrary(deps.store, dir);
+  const per = perChapter ?? 8;
+  const guess = (book: string): number => (progress.get(book)?.chapters ?? 10) * per;
+  const join = from === undefined && library.books.length > 0 ? joinCount(library, course, guess) : undefined;
+  const merged = await readMerged(deps.store, files.merged);
+  const covers = merged !== null && course.books.every((b) => merged.sources.some((s) => s.id === b.source.id));
+  const stageD = merged !== null && (covers || from === "D")
+    ? await stageDCount(deps.store, files.curriculumCalls, merged, "the graph in merged.json", course.bookTracks ? { bookTracks: course.bookTracks } : {})
+    : undefined;
+  return { ...(join !== undefined ? { join } : {}), ...(stageD !== undefined ? { stageD } : {}), ...(from !== undefined ? { from } : {}) };
+}
+
+/** course plan-curriculum: stage D from merged.json, read-only, every call with its tokens. */
+async function planCurriculumCli(dir: string, f: Flags, deps: CliDeps): Promise<number> {
+  const files = courseFiles(dir);
+  const merged = await readMerged(deps.store, files.merged);
+  if (merged === null) {
+    deps.print("lara-bok: " + files.merged + " is not there or does not read; run the course to stage C first. Nothing was sent.");
+    return 1;
+  }
+  const prices = pricesOf(f).sonnet;
+  let bookTracks: ReadonlyMap<string, string> | undefined;
+  try {
+    bookTracks = (await loadCourse(dir, { readText: deps.readText })).bookTracks;
+  } catch {
+    bookTracks = undefined;
+  }
+  const d = await stageDCount(deps.store, files.curriculumCalls, merged, files.merged, bookTracks ? { bookTracks } : {});
+  for (const line of formatStageD(merged, d, prices)) deps.print(line);
+  deps.print("Nothing was sent.");
+  return 0;
+}
+
+/** Stage D in lines: the routes of the chapters, the concepts of each track, every call with its tokens, the totals. */
+export function formatStageD(graph: Graph, d: Awaited<ReturnType<typeof stageDCount>>, prices?: { input: number; output: number }): string[] {
+  const n = (x: number): string => x.toLocaleString("en-US");
+  const titles = new Map(graph.sources.map((s) => [s.id, s.title]));
+  const lines = ["Stage D from " + d.from + ": " + n(d.concepts) + " concepts, " + n(graph.edges.filter((e) => e.kind === "prereq").length) + " prerequisite links.", "Where each chapter goes (by rule, no call):"];
+  for (const r of d.layout.routed.chapters) lines.push("  " + (titles.get(r.source) ?? r.source) + " / " + (r.chapter ?? "(no chapter)") + " -> " + (r.track ?? "held") + ": " + r.why);
+  lines.push("Concepts per track:");
+  for (const [t, ids] of d.layout.byTrack) lines.push("  " + t + ": " + n(ids.length) + " concepts in " + d.layout.parts.filter((p) => p.track === t).length + " part(s)");
+  lines.push("Held by rule: " + d.held + (d.held > 0 ? " (" + d.layout.held.slice(0, 5).map((h) => h.concept + ": " + h.reason).join("; ") + (d.held > 5 ? "; ..." : "") + ")" : ""));
+  const all = partTokens(d.layout);
+  lines.push("Calls (one per part; tokens at 4 characters a token, output guessed):");
+  for (const p of all) lines.push("  " + p.track + " part " + p.part + " of " + p.parts + ": " + p.concepts + " concepts, about " + n(p.inputTokens) + " tokens in, " + n(p.outputTokens) + " out");
+  const tin = all.reduce((k, p) => k + p.inputTokens, 0);
+  const tout = all.reduce((k, p) => k + p.outputTokens, 0);
+  const usd = (i: number, o: number): string => (prices === undefined ? "unknown (no prices given)" : "$" + ((i * prices.input + o * prices.output) / 1_000_000).toFixed(4));
+  lines.push("Total: " + all.length + " calls, about " + n(tin) + " tokens in and " + n(tout) + " out; " + usd(tin, tout) + (prices !== undefined ? " at $" + prices.input + "/M in and $" + prices.output + "/M out" : "")
+    + ". Worst case, every part asked twice: " + all.length * 2 + " calls, " + usd(2 * tin + tout + 300 * all.length, 2 * tout) + ".");
+  lines.push("Already answered in the call log: " + d.answered + " of " + d.parts + "; a run asks " + d.left.length + ".");
+  return lines;
 }

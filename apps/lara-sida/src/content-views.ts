@@ -192,15 +192,9 @@ function readToday(course: CourseView, ctx: ViewContext): Node[] {
   return out;
 }
 
-/** The games a course has, one entry a kind, in the order the course lists them. */
+/** The kinds of game the course has, as the server lists them (one entry a kind), those this page can name. */
 export function gameKinds(course: CourseView): { form: GameForm; first: string; count: number }[] {
-  const out: { form: GameForm; first: string; count: number }[] = [];
-  for (const g of course.games) {
-    const k = out.find((x) => x.form === g.form);
-    if (k) k.count += 1;
-    else if (GAME_WORDS[g.form] !== undefined) out.push({ form: g.form, first: g.id, count: 1 });
-  }
-  return out;
+  return course.games.filter((k) => GAME_WORDS[k.form] !== undefined);
 }
 
 function dateWords(now: number): string {
@@ -219,10 +213,10 @@ function readTrack(t: TrackBody, chosen: number | null, ctx: ViewContext): Node[
   const nextProblem = problems.find((p) => !p.done);
   const target = nextConcept ? { r: { kind: "concept", id: nextConcept.id } as Route, title: nextConcept.title } : nextProblem ? { r: { kind: "problem", id: nextProblem.id } as Route, title: nextProblem.title } : null;
   if (target) out.push(el("div", { class: "btns sect" }, [el("a", { class: "btn primary lg", text: "Continue: " + target.title, attrs: { href: link(target.r) } })]));
-  // Start high: every unit is one row; the unit he is at (or the one asked for) is open.
-  const at = chosen ?? Math.max(0, t.units.findIndex((u) => u.concepts.some((c) => c.id === nextConcept?.id) || (nextConcept === undefined && u.problems.some((p) => p.id === nextProblem?.id))));
+  // Start high: every unit is one closed row, however long the track; only the unit asked for (track/<id>/<n>) opens.
+  // A unit's rows are drawn the first time it opens, so a track of hundreds of concepts is a short page.
   const list = el("div", { class: "units sect" });
-  t.units.forEach((u, i) => {
+  const bodyOf = (u: TrackBody["units"][number]): Node[] => {
     const body: Node[] = [];
     if (u.concepts.length > 0) {
       body.push(el("ol", { class: "rows" }, u.concepts.map((c) => {
@@ -242,11 +236,26 @@ function readTrack(t: TrackBody, chosen: number | null, ctx: ViewContext): Node[
       for (const r of u.readings) books.set(r.title, [...(books.get(r.title) ?? []), bookPlace(r.section)].filter((x) => x !== ""));
       body.push(el("p", { class: "small muted more-h", text: "Read in your books" }), el("ul", { class: "rows" }, [...books].map(([title, places]) => el("li", { class: "row" }, [el("span", { class: "t" }, [el("b", { text: title }), ...places.map((p) => el("span", { text: p }))])]))));
     }
+    return body;
+  };
+  t.units.forEach((u, i) => {
     const known = u.concepts.filter((c) => c.mastery.state === "mastered").length;
     const note = u.concepts.length > 0 ? known + " of " + u.concepts.length + " learned" : u.problems.filter((p) => p.done).length + " of " + u.problems.length + " done";
-    const d = more((i + 1) + ". " + u.title, note, body);
+    const d = more((i + 1) + ". " + u.title, note, []);
     d.dataset.unit = String(i);
-    if (i === at) d.open = true;
+    let drawn = false;
+    const draw = (): void => {
+      if (drawn) return;
+      drawn = true;
+      d.querySelector(".body")!.append(...bodyOf(u));
+    };
+    d.addEventListener("toggle", () => {
+      if (d.open) draw();
+    });
+    if (i === chosen) {
+      draw();
+      d.open = true;
+    }
     list.append(d);
   });
   out.push(list);

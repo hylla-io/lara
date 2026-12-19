@@ -688,8 +688,8 @@ Shared pieces:
 ### Reading
 
 - `GET /api/course` → 200 `{ v: 1, ready, reason, books: [{ id, title, built }], tracks: [{ id,
-  group, name, units, concepts, mastered, progress }], waiting, today: { next, reviews }, games: [{ id,
-  form, title }] }`. `waiting` counts the tracks of the plan with nothing in them yet (their
+  group, name, units, concepts, mastered, progress }], waiting, today: { next, reviews }, games: [{ form,
+  count, first }] }`. `waiting` counts the tracks of the plan with nothing in them yet (their
   books are not read), so a page says so in one line instead of listing empty tracks. `books` from `course.json` (`built` true when `books/<id>.json`
   exists); `group` is `relearn`, `new` or `fun`; `units` and `concepts` are counts,
   `mastered` the count mastered, `progress` 0 to 1 (mastered concepts, or for a fun track
@@ -699,8 +699,10 @@ Shared pieces:
   wins; else, walking the tracks begun first and then the rest, each unit in order, its first
   concept not mastered, else its first problem not done. Without a plan, the first concept of
   karta's frontier. `today.reviews` = `[{ id, title, due }]`, concepts due
-  now, soonest first, at most 20. `games` lists every game a page can play; `title` is a plain
-  line by form. Games are read only through lara-bok's `publicGame`, so no answer, wrong step or
+  now, soonest first, at most 20. `games` has one entry a kind of game a page can play, never one a
+  game (a course may hold thousands): `count` how many, `first` the id of the first in the course's
+  order; each game names the next of its kind (`GET /api/course/game/<id>`, `next`), so a page walks
+  them one at a time and this answer stays small. Games are read only through lara-bok's `publicGame`, so no answer, wrong step or
   reason ever reaches the server's memory; a `spot-the-wrong-step` game is left out, since
   without its wrong step nothing here can check it.
 - `GET /api/course/track/<id>` → 200 `{ v: 1, ready, reason, track }`, `track` = `{ id,
@@ -722,13 +724,15 @@ Shared pieces:
   title, statement: Block[], concepts: [{ id, title }], difficulty, answer: { kind, options? },
   hintCount, book: BookRef | null, done, tries }`. No answer value, hint or solution (as
   `publicProblem` in "Study"). 404 `not-found` when ready and no such problem.
-- `GET /api/course/game/<id>` → 200 `{ v: 1, ready, reason, game }`, the game as a page may see
+- `GET /api/course/game/<id>` → 200 `{ v: 1, ready, reason, game, next }`, the game as a page may see
   it: `what-does-this-need` `{ form, id, concept: { id, title }, options: [{ id, title }] }`;
   `match-statement-to-name` `{ form, id, statements: string[], names: string[] }` (two lists in
   a fixed shuffled order); `spot-the-wrong-step` `{ form, id, concept, claim, steps }`;
   `daily-puzzle` `{ form, id, day, problem: ProblemRef }`; `olympiad-of-the-week` `{ form, id,
   week, problem: ProblemRef, hintCount }`. No answer, wrong step, reason or hint is in it. 404
-  `not-found` when ready and no such game (a `spot-the-wrong-step` game too).
+  `not-found` when ready and no such game (a `spot-the-wrong-step` game too). `next` is the id of the
+  next game of the same form in the course's order, round to the first after the last; `null` when it
+  is the only one of its form, or when not ready.
 
 ### Writing
 

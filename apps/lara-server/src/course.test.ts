@@ -32,7 +32,7 @@ describe("a course not built yet", () => {
     expect((await get("/api/course/track/calculus-1")).body).toEqual({ ...head, track: null });
     expect((await get("/api/course/concept/c%2Flimit")).body).toEqual({ ...head, concept: null });
     expect((await get("/api/course/problem/p%2Flimit-1")).body).toEqual({ ...head, problem: null });
-    expect((await get("/api/course/game/x")).body).toEqual({ ...head, game: null });
+    expect((await get("/api/course/game/x")).body).toEqual({ ...head, game: null, next: null });
   });
 
   test("one half-built book is listed as built, and the course is still not ready", async () => {
@@ -77,9 +77,12 @@ describe("the course", () => {
     ]);
     expect(r.today).toEqual({ next: { kind: "concept", id: "c/function", title: "Function", track: "calculus-1", unit: "unit/calculus-1/1", why: "Next in Calculus 1" }, reviews: [] });
     // The wrong-step game is left out: its wrong step never reaches the server, so nothing can check it.
-    expect(r.games.map((g: { id: string }) => g.id)).toEqual(["game/need/c/limit", "game/match/1", "game/daily/1", "game/olympiad/1"]);
+    // One entry a kind of game, with its count and first game, never the games themselves.
+    expect(r.games).toEqual([
+      { form: "what-does-this-need", count: 1, first: "game/need/c/limit" }, { form: "match-statement-to-name", count: 1, first: "game/match/1" },
+      { form: "daily-puzzle", count: 1, first: "game/daily/1" }, { form: "olympiad-of-the-week", count: 1, first: "game/olympiad/1" },
+    ]);
     expect(r.waiting).toBe(1);
-    expect(r.games[0].title).toBe("What does Limit need?");
   });
 
   test("a track gives its units with concept gists, problems and readings as book references", async () => {
@@ -233,6 +236,20 @@ describe("games", () => {
     const oly = (await get("/api/course/game/" + encodeURIComponent("game/olympiad/1"))).body.game;
     expect(oly).toEqual({ form: "olympiad-of-the-week", id: "game/olympiad/1", week: 1, problem: { id: "p/deriv-1", title: "Which is the derivative of x squared?", done: false }, hintCount: 3 });
     expect((await get("/api/course/game/" + encodeURIComponent("game/daily/2"))).status).toBe(404);
+    // The only game of its kind leads to no other.
+    expect((await get("/api/course/game/" + encodeURIComponent("game/olympiad/1"))).body.next).toBeNull();
+  });
+
+  test("a course of thousands of games keeps its home small: kinds with counts, and each game names the next of its kind", async () => {
+    const many = { format: "lara-bok-games", version: 1, games: Array.from({ length: 3000 }, (_, i) => ({ form: "daily-puzzle", id: "game/daily/" + (i + 1), day: i + 1, problem: "p/puzzle-1", check: "person" })) };
+    const files = builtCourse();
+    files.set(courseFiles("").games, JSON.stringify(many));
+    const { get } = setup(files);
+    const home = await get(API_COURSE);
+    expect(home.body.games).toEqual([{ form: "daily-puzzle", count: 3000, first: "game/daily/1" }]);
+    expect(JSON.stringify(home.body).length).toBeLessThan(4000);
+    expect((await get("/api/course/game/" + encodeURIComponent("game/daily/1"))).body.next).toBe("game/daily/2");
+    expect((await get("/api/course/game/" + encodeURIComponent("game/daily/3000"))).body.next).toBe("game/daily/1");
   });
 
   test("what does this need is graded by rule", async () => {

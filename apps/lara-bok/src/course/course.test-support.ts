@@ -148,6 +148,19 @@ export function idsByTitle(message: string): Map<string, string> {
   return out;
 }
 
+/** The numbered concepts of a stage D part message: number and title, in the order given. */
+export function partConcepts(message: string): { n: number; title: string }[] {
+  return [...message.matchAll(/^(\d+)\. (.+?)(?: \(needs [\d, ]+\))?$/gmu)].map((m) => ({ n: Number(m[1]), title: m[2]! }));
+}
+
+/** A careful answer to a stage D part: the numbers in the order given, size to a unit, each unit titled by its first concept. */
+export function unitsAnswer(message: string, size: number): { units: { title: string; concepts: number[] }[] } {
+  const all = partConcepts(message);
+  const units: { title: string; concepts: number[] }[] = [];
+  for (let i = 0; i < all.length; i += size) units.push({ title: all[i]!.title, concepts: all.slice(i, i + size).map((c) => c.n) });
+  return { units };
+}
+
 /** The fake Sonnet: answers every task of stages B to E, once each, as a careful model would. */
 export function fakeSonnet(): Model & { requests: Request[] } {
   return answering("fake-sonnet", (r) => {
@@ -180,29 +193,7 @@ export function fakeSonnet(): Model & { requests: Request[] } {
       };
       return json({ problems: refs.map((x) => ({ ref: x.ref, concepts: tagFor(x.name), difficulty: 3 })) });
     }
-    if (task.startsWith("Task: plan this learner's course")) {
-      const ids = idsByTitle(task.slice(task.indexOf("Concepts (id")));
-      const id = (t: string): string => ids.get(t)!;
-      const problems = [...task.slice(task.indexOf("Problems (id")).matchAll(/^- ([^\s:]+): ([^;]+); (\d); (\w+)$/gmu)].map((m) => ({ id: m[1]!, concepts: m[2]!.split(", "), kind: m[4]! }));
-      const of = (kind: string, concept?: string): string[] => problems.filter((p) => p.kind === kind && (concept === undefined || p.concepts.includes(concept))).map((p) => p.id);
-      const place = (source: string, chapter: string, section: string) => ({ source, chapter, section });
-      const empty = (tid: string) => ({ id: tid, units: [] });
-      return json({ tracks: [
-        empty("precalculus"),
-        { id: "trigonometry", units: [
-          { title: "Angles and the circle", concepts: [id("Function"), id("Radian"), id("Unit circle")], readings: [place("trig", "Chapter 1. Angles", "1.2 Radian measure"), place("trig", "Chapter 1. Angles", "1.3 The unit circle")], problems: [] },
-          { title: "The Pythagorean identity", concepts: [id("Pythagorean identity")], readings: [place("trig", "Chapter 2. Identities", "2.1 The Pythagorean identity")], problems: of("book", id("Pythagorean identity")) },
-        ] },
-        empty("calculus-1"), empty("calculus-2"), empty("calculus-3"), empty("differential-equations"),
-        { id: "proof-writing", units: [
-          { title: "Statements and direct proof", concepts: [id("Implication"), id("Direct proof")], readings: [place("proofs", "Chapter 1. Statements", "1.2 Direct proof")], problems: of("olympiad", id("Implication")) },
-          { title: "Induction", concepts: [id("Mathematical induction")], readings: [place("proofs", "Chapter 2. Induction", "2.1 Mathematical induction")], problems: of("book", id("Mathematical induction")) },
-        ] },
-        empty("linear-algebra"), empty("abstract-algebra"), empty("applied-mathematics"),
-        { id: "puzzles", units: [{ title: "Coins", concepts: [], readings: [], problems: of("puzzle") }] },
-        { id: "olympiad", units: [{ title: "Practice years", concepts: [], readings: [], problems: of("olympiad") }] },
-      ] });
-    }
+    if (task.startsWith("Task: group the concepts of the track")) return json(unitsAnswer(task, 2));
     if (task.startsWith("Task: for each concept below write")) {
       const concept = /^- ([^\s:]+):/mu.exec(task)![1]!;
       return json({ games: [{ concept, claim: "cos t is never 0.", steps: ["Take t = 0.", "Then cos 0 = 1.", "So cos t is never 0."], wrong_step: 2, why: "One value says nothing about every t." }] });

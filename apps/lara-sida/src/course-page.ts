@@ -99,16 +99,6 @@ const calm = (reason: string | null): Drawn => ({
   screen: null,
 });
 
-/** The game after this one of the same kind, so a game leads on; null when it is the only one. */
-async function anotherGame(id: string): Promise<string | null> {
-  const c = asCourse((await get(routePath({ kind: "today" }))).body);
-  const g = c?.games.find((x) => x.id === id);
-  if (!c || !g) return null;
-  const same = c.games.filter((x) => x.form === g.form);
-  const next = same[(same.indexOf(g) + 1) % same.length];
-  return next && next.id !== id ? next.id : null;
-}
-
 async function courseTracks(): Promise<Map<string, string>> {
   const c = asCourse((await get(routePath({ kind: "today" }))).body);
   return new Map((c?.tracks ?? []).map((t) => [t.id, t.name]));
@@ -164,8 +154,8 @@ async function read(r: Route): Promise<Drawn> {
       const g = a.status === 200 ? asGame(a.body) : null;
       if (!g) return failure(a, "game");
       if (!g.game) return calm(g.reason);
-      const another = await anotherGame(g.game.id);
-      return { nodes: drawGame(g.game, ctx, another), trail: [HOME, { label: GAME_WORDS[g.game.form] }], title: GAME_WORDS[g.game.form], screen: null };
+      // The server names the next game of the same kind, so a game leads on without the list of every game.
+      return { nodes: drawGame(g.game, ctx, typeof g.next === "string" ? g.next : null), trail: [HOME, { label: GAME_WORDS[g.game.form] }], title: GAME_WORDS[g.game.form], screen: null };
     }
   }
 }

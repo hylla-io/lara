@@ -155,12 +155,24 @@ file and karta `Source`). Every model is passed in; tests use fakes.
   only marks that the source answers a problem. A source that may not be shared keeps only the
   problem's name and link, never its text. A problem no concept fits is listed, not added.
 - Stage D (`planCurriculum`): the tracks of `LEARNER_TRACKS` (relearn: precalculus, trigonometry,
-  calculus 1 to 3, differential equations; new: proof writing, linear algebra, abstract algebra,
-  applied mathematics; fun: puzzles, olympiad problems) as units of concepts, readings and problems.
-  `readCurriculum` refuses a unit before what it needs (karta's prerequisites must be taught earlier in
-  the track or in a track it follows) and every unknown id; the units go into the graph as karta lessons
-  and tours and karta's checker runs. Review points (`reviewPoints`, karta's scheduler) and a
-  placement check per track (`placementProbes`, `skippableUnits` with karta's placement) are by rule.
+  calculus 1 to 3, differential equations; new: proof writing, linear algebra, abstract algebra, real analysis,
+  applied mathematics; fun: puzzles, olympiad problems) as units of concepts, readings and problems, in bounded calls.
+  First by rule, with no call (`curriculumLayout`): each concept's track from where the books teach it
+  (`routeConcepts`: a book's track from course.json's `track` or its title, a chapter moved to a track that takes it,
+  such as "Trigonometric Functions" of a precalculus book; a joined concept to the most basic of its tracks; a concept
+  with no place by its links), one teaching order of the whole graph that puts every concept after what it needs
+  (`teachingOrder`), and each track cut into parts of at most `DEFAULT_PART_CONCEPTS` (120). One call per part asks
+  the model to group its numbered concepts into named units of 5 to 12. `readUnits` checks an answer: a few dropped,
+  doubled or unknown numbers or a concept before its need are repaired by rule (`repairUnits`), more and the part is
+  asked again once with its faults; a part refused twice, or whose call was lost, is grouped by section
+  (`unitsByRule`) and noted in held. Every concept ends in exactly one unit, or in the curriculum's `held` with its
+  reason; `placementFaults` proves it, and each unit's `needsFrom` lists what it needs from other tracks. Book
+  problems go to the unit where the last of their concepts is taught (at most `MAX_UNIT_PROBLEMS` a unit, every
+  problem stays on its concepts' pages); a fun track's units are its sets' problems, by rule. A track with no content
+  is `empty`. The call log `jobs/curriculum-units-calls.jsonl` keys each part by the hash of its message, so a
+  stopped run asks only parts not answered. Review points (`reviewPoints`, karta's scheduler) and a placement check
+  per track (`placementProbes`, `skippableUnits` with karta's placement) are by rule; the units go into the graph as
+  karta lessons and tours and karta's checker runs.
 - Stage E (`generateGames`): "what does this need", "match statement to name" and a daily puzzle by
   rule; "spot the wrong step" and three-level hints for an olympiad problem of the week by the model,
   checked by `gameFaults` and marked for a person.
@@ -170,10 +182,18 @@ file and karta `Source`). Every model is passed in; tests use fakes.
 ```sh
 bun apps/lara-bok/src/cli.ts course plan --library <folder> [--savant-usd-in <p> --savant-usd-cached-in <p> --savant-usd-out <p>] [--sonnet-usd-in <p> --sonnet-usd-out <p>]
 bun apps/lara-bok/src/cli.ts course run --library <folder> --yes-spend-up-to <usd> <all five prices>
+bun apps/lara-bok/src/cli.ts course run --library <folder> --from D --yes-spend-up-to <usd> --sonnet-usd-in <p> --sonnet-usd-out <p> [--sonnet-notional-cap <usd>]
+bun apps/lara-bok/src/cli.ts course plan-curriculum --library <folder> [--sonnet-usd-in <p> --sonnet-usd-out <p>]
 ```
 
 `plan` lists every call per stage and model with token and cost guesses (prices only from the flags)
-and the caps, and sends nothing. `run` refuses without `--yes-spend-up-to`, needs all five prices,
+and the caps, and sends nothing. Stage C is estimated from the library's real concept counts when it exists
+(`joinCount`: pairs of books already judged are done, the rest at `CANDIDATES_PER_SMALLER_CONCEPT` 1.6 pairs per
+concept of the smaller book), and stage D is counted from the graph in `merged.json` when it holds every book
+(`stageDCount`: one call per part, parts answered in the log left out); otherwise each says it is a guess.
+`run --from D` skips stages A to C and builds stages D and E on `library.json` as the last run left it, merged again
+by rule; Savant is not called. `plan-curriculum` prints stage D read-only: each chapter's track and why, each
+call with its tokens, and the total. `run` refuses without `--yes-spend-up-to`, needs all five prices,
 refuses when the expected cost is over the cap, and wraps both models in `withLimits` over one ledger,
 `course-ledger.jsonl`, with that dollar cap and the plan's worst-case call count.
 

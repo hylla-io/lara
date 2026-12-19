@@ -197,6 +197,7 @@ export {
   GAME_FORMS,
   type GameBody,
   type GameForm,
+  type GameKind,
   type GameView,
   type GraphView,
   type HintReply,

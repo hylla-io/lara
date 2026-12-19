@@ -94,7 +94,15 @@ export interface CourseView extends CourseHead {
   /** Tracks of the plan with nothing in them yet, because their books are not read. */
   waiting: number;
   today: { next: NextThing | null; reviews: { id: string; title: string; due: number }[] };
-  games: { id: string; form: GameForm; title: string }[];
+  /** One entry a kind of game, never one a game: a course may hold thousands. Each game names the next of its kind (GameView.next). */
+  games: GameKind[];
+}
+
+/** A kind of game on the course home: how many there are and the id of the first to play. */
+export interface GameKind {
+  form: GameForm;
+  count: number;
+  first: string;
 }
 
 export interface UnitView {
@@ -165,6 +173,8 @@ export type GameBody =
 
 export interface GameView extends CourseHead {
   game: GameBody | null;
+  /** The id of the next game of the same kind, in the course's order and round to the first; null when it is the only one, or not ready. */
+  next: string | null;
 }
 
 export interface AnswerReply {

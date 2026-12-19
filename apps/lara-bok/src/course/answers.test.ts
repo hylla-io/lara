@@ -3,7 +3,6 @@ import { DEFAULT_LIMITS, emptyGraph, type Graph } from "karta";
 import { ANSWER_NOT_IN_BOOK } from "../answer-check.ts";
 import { SeenGrams } from "../seen.ts";
 import { fixtureFiles, proofSource } from "./course.test-support.ts";
-import { LEARNER_TRACKS, readCurriculum } from "./curriculum.ts";
 import { checkPieces, type PiecesContext } from "./pieces.ts";
 import { savantPlan } from "./savant.ts";
 
@@ -49,29 +48,5 @@ describe("stage B: Sonnet's answer enters the graph only when the book's notes g
   test("an answer only in the book's outline, not in the notes for this chapter, is not kept", () => {
     const placeNotes = "Implication (1.1). Exercise 1.4 asks for x.";
     expect(stored(problem("x=\\frac{1}{2}", "right after the exercise"), ctx(placeNotes + " Outline: x = 1/2 somewhere; " + notes, placeNotes)).value).toBe("");
-  });
-});
-
-describe("curriculum: a unit's problem needs all its concepts taught by then", () => {
-  const g: Graph = {
-    ...emptyGraph(),
-    sources: [proofSource],
-    concepts: ["a", "b"].map((x) => ({ id: "proofs/" + x, title: x, kind: "definition" as const, one_line: x, short: "", deep: [], spans: [{ source: "proofs", chapter: "C", section: "S" }], evidence: "source" as const })),
-    problems: [{
-      id: "proofs/p", statement: [{ kind: "text", text: "p" }], concepts: ["proofs/a", "proofs/b"], difficulty: 1,
-      answer: { kind: "free", value: "", check: { method: "person" } }, hints: [], solution: [],
-    }],
-  };
-  const tracks = LEARNER_TRACKS.filter((t) => t.id === "proof-writing" || t.id === "linear-algebra");
-  const unit = (concepts: string[], problems: string[]) => ({ title: "U", concepts, readings: [{ source: "proofs", chapter: "C", section: "S" }], problems });
-
-  test("one of two concepts taught is not enough", () => {
-    const r = readCurriculum({ tracks: [{ id: "proof-writing", units: [unit(["proofs/a"], ["proofs/p"]), unit(["proofs/b"], [])] }, { id: "linear-algebra", units: [] }] }, g, tracks, new Map());
-    expect(r.ok ? [] : r.faults).toEqual(["proof-writing unit 1: proofs/p needs proofs/b, not taught by now"]);
-  });
-
-  test("both taught by then: allowed", () => {
-    const r = readCurriculum({ tracks: [{ id: "proof-writing", units: [unit(["proofs/a"], []), unit(["proofs/b"], ["proofs/p"])] }, { id: "linear-algebra", units: [] }] }, g, tracks, new Map());
-    expect(r.ok).toBe(true);
   });
 });

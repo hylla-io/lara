@@ -18,6 +18,7 @@ import { canvasCardSteps } from "./canvas-cards.ts";
 import { notebookMenuSteps } from "./notebook-menu.ts";
 import { inkSteps } from "./ink.ts";
 import { checkKeyboard } from "./keyboard.ts";
+import { bigCourseSteps } from "./big-course.ts";
 import { courseSteps } from "./course.ts";
 import { draw, notebookSteps } from "./notebook.ts";
 import { pajSteps } from "./paj.ts";
@@ -155,6 +156,8 @@ async function main(): Promise<number> {
     await plainAndSearchSteps(suite, browser, server.base, shots);
     // 6. The course and the tutor, on their own server with a course folder the steps fill.
     await courseSteps(suite, browser, shots);
+    // 6b. A big course on its own server: a small home, a long track as closed units, a map that fits.
+    await bigCourseSteps(suite, browser, shots);
     // 6. My hand and Explainers on the shell, iPad and phone: every control pressed.
     await handPagesSteps(suite, browser, server.base, shots);
     // 7. The voice of Explainers on its own lara-server with fake speakers, iPad and phone: every voice control pressed.

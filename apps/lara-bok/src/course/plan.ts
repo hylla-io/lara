@@ -6,6 +6,7 @@ import type { LoadedCourse } from "./course.ts";
 import { estimateChapters } from "../split.ts";
 import { DEFAULT_MAX_CHAPTERS } from "./outline.ts";
 import { savantPlan } from "./savant.ts";
+import { DEFAULT_PART_CONCEPTS } from "./curriculum.ts";
 import type { BookProgress, Left } from "./progress.ts";
 
 export type CourseStage = "A" | "B" | "C" | "sets" | "D" | "E";
@@ -50,6 +51,37 @@ export interface CoursePlanOptions {
   atLeastChapters?: number;
   /** What each book's call logs already hold (courseProgress); without it every call is counted. */
   progress?: ReadonlyMap<string, BookProgress>;
+  /** Stage C counted from the library itself (joinCount); without it the join is guessed from chapters. */
+  join?: JoinCount;
+  /** Stage D counted from the graph itself (stageDCount); without it the curriculum is guessed. */
+  stageD?: StageDCount;
+  /** "D": stages A to C are skipped, the library as the last run left it (course run --from D). */
+  from?: "D";
+}
+
+/** Stage C's calls from the library: the batches of pairs not yet judged. */
+export interface JoinCount {
+  /** Batches still to ask. */
+  batches: number;
+  /** Fresh input tokens of one batch, on average. */
+  inputTokens: number;
+  /** True only for a count that is the run's own; joinCount always estimates. */
+  exact: boolean;
+  /** What the count rests on, in words. */
+  basis: string;
+}
+
+/** Stage D's calls from the graph: one per part of a track (curriculumLayout), those whose answer the call log holds left out. */
+export interface StageDCount {
+  parts: number;
+  answered: number;
+  /** Input and output tokens of each part still to ask. */
+  left: { track: string; part: number; parts: number; concepts: number; inputTokens: number; outputTokens: number }[];
+  concepts: number;
+  tracks: number;
+  held: number;
+  /** Where the graph was read from, in words. */
+  from: string;
 }
 
 /** A chapter label of a typical length, for the token guess of a chapter question. */
@@ -59,7 +91,20 @@ const TYPICAL_CHAPTER = "Chapter 10. A chapter title of typical length";
 export const DEFAULT_SONNET_NOTIONAL_CAP = 50;
 
 /** Output tokens guessed per answer; stated in the plan, not facts. */
-export const OUTPUT_GUESS = { outline: 1500, chapter: 4000, followUp: 800, pieces: 3000, joinPair: 150, tag: 40, curriculum: 6000, wrongStep: 1500, hints: 400 } as const;
+export const OUTPUT_GUESS = { outline: 1500, chapter: 4000, followUp: 800, pieces: 3000, joinPair: 150, tag: 40, wrongStep: 1500, hints: 400 } as const;
+
+/**
+ * Join candidates per concept of the smaller book, for each pair of books. From the real run of
+ * seven books (December 2026): 15,366 concept pairs judged over 9,456 concepts of the smaller book
+ * summed over the 21 pairs of books, so about 1.6. The plan of before took 1 and guessed 224
+ * batches where the run asked 2,564.
+ */
+export const CANDIDATES_PER_SMALLER_CONCEPT = 1.6;
+
+/** Output tokens guessed for one part of n concepts: the numbers, and a title for every eight or so. */
+export function partOutputGuess(n: number): number {
+  return 30 + Math.ceil(n * 3.5);
+}
 
 /** Every call the course run would make, stage by stage. Pure: no call is made. */
 export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): PlannedCall[] {
@@ -72,7 +117,7 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
   const sonnetSystem = tok(GRAPH_BUILDER_SYSTEM.length);
   let concepts = 0;
   const bookConcepts: number[] = [];
-  for (const book of course.books) {
+  for (const book of o.from === "D" ? [] : course.books) {
     const id = book.source.id;
     const done = o.progress?.get(id);
     if (done?.done === true) {
@@ -128,15 +173,25 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
     bookConcepts.push(n * perChapter);
     concepts += n * perChapter;
   }
-  let pairs = 0;
-  for (let i = 0; i < bookConcepts.length; i++) for (let j = i + 1; j < bookConcepts.length; j++) pairs += Math.min(bookConcepts[i]!, bookConcepts[j]!);
-  const batches = Math.ceil(pairs / 6);
-  if (batches > 0)
+  if (o.from === "D") {
+    out.push({ stage: "C", model: "sonnet", what: "stages A to C skipped (--from D): the library as the last run left it, merged again by rule", calls: 0, worstCalls: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 });
+  } else if (o.join !== undefined) {
+    const j = o.join;
     out.push({
-      stage: "C", model: "sonnet", what: "the library join, " + batches + " batches of up to 6 pairs", calls: batches, worstCalls: 2 * batches,
-      inputTokens: tok(JOIN_SYSTEM.length) + 6 * OUTPUT_GUESS.joinPair, cachedInputTokens: 0, outputTokens: 6 * OUTPUT_GUESS.joinPair,
-      guess: "pairs guessed as the smaller book's concepts for each pair of books, at " + perChapter + " concepts a chapter",
-    });
+        stage: "C", model: "sonnet", what: "the library join, about " + j.batches + " batches of up to 6 pairs (" + j.basis + ")", calls: j.batches, worstCalls: 2 * j.batches,
+        inputTokens: j.inputTokens, cachedInputTokens: 0, outputTokens: 6 * OUTPUT_GUESS.joinPair, ...(j.exact ? {} : { guess: "from real concept counts, not a candidate search; the run asks the pairs it finds" }),
+      });
+  } else {
+    let pairs = 0;
+    for (let i = 0; i < bookConcepts.length; i++) for (let j = i + 1; j < bookConcepts.length; j++) pairs += CANDIDATES_PER_SMALLER_CONCEPT * Math.min(bookConcepts[i]!, bookConcepts[j]!);
+    const batches = Math.ceil(pairs / 6);
+    if (batches > 0)
+      out.push({
+        stage: "C", model: "sonnet", what: "the library join, about " + batches + " batches of up to 6 pairs (a guess: no book is in the library yet)", calls: batches, worstCalls: 2 * batches,
+        inputTokens: tok(JOIN_SYSTEM.length) + 6 * 120, cachedInputTokens: 0, outputTokens: 6 * OUTPUT_GUESS.joinPair,
+        guess: "pairs guessed as " + CANDIDATES_PER_SMALLER_CONCEPT + " times the smaller book's concepts for each pair of books, at " + perChapter + " concepts a chapter",
+      });
+  }
   const menu = concepts * 25;
   for (const set of course.sets) {
     const n = Math.ceil(set.items.length / DEFAULT_TAG_BATCH);
@@ -147,11 +202,27 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
       inputTokens: sonnetSystem + menu + Math.ceil(tok(chars) / n), cachedInputTokens: 0, outputTokens: DEFAULT_TAG_BATCH * OUTPUT_GUESS.tag,
     });
   }
-  const problems = course.sets.reduce((k, s) => k + s.items.length, 0) + concepts;
-  out.push({
-    stage: "D", model: "sonnet", what: "the curriculum", calls: 1, worstCalls: 2, inputTokens: sonnetSystem + 800 + concepts * 40 + problems * 30, cachedInputTokens: 0,
-    outputTokens: OUTPUT_GUESS.curriculum,
-  });
+  if (o.stageD !== undefined) {
+    const d = o.stageD;
+    const n = d.left.length;
+    const avg = (f: (x: StageDCount["left"][number]) => number): number => (n === 0 ? 0 : Math.ceil(d.left.reduce((k, x) => k + f(x), 0) / n));
+    const most = d.left.reduce((k, x) => Math.max(k, x.inputTokens), 0);
+    out.push({
+      stage: "D", model: "sonnet",
+      what: "the curriculum: " + n + " of " + d.parts + " parts left, one call a part of a track (at most " + DEFAULT_PART_CONCEPTS + " concepts), counted from " + d.from + ": "
+        + d.concepts + " concepts in " + d.tracks + " tracks" + (d.held > 0 ? ", " + d.held + " held by rule" : "") + (d.answered > 0 ? "; " + d.answered + " answered in the call log" : "")
+        + (n > 0 ? "; the largest part about " + most.toLocaleString("en-US") + " tokens in" : ""),
+      calls: n, worstCalls: 2 * n, inputTokens: avg((x) => x.inputTokens), worstInputTokens: avg((x) => x.inputTokens + x.outputTokens) + 300, cachedInputTokens: 0, outputTokens: avg((x) => x.outputTokens),
+    });
+  } else {
+    const parts = Math.max(1, Math.ceil(concepts / (DEFAULT_PART_CONCEPTS * 0.8)));
+    const each = Math.min(concepts, DEFAULT_PART_CONCEPTS);
+    out.push({
+      stage: "D", model: "sonnet", what: "the curriculum: about " + parts + " parts, one call a part of a track", calls: parts, worstCalls: 2 * parts,
+      inputTokens: sonnetSystem + 300 + each * 14, worstInputTokens: sonnetSystem + 600 + each * 14 + partOutputGuess(each), cachedInputTokens: 0, outputTokens: partOutputGuess(each),
+      guess: "a guess of " + concepts + " concepts at " + perChapter + " a chapter; once the books are joined (merged.json) the plan counts the parts from the graph itself",
+    });
+  }
   out.push({ stage: "E", model: "sonnet", what: "spot-the-wrong-step games", calls: 1, worstCalls: 2, inputTokens: sonnetSystem + 600, cachedInputTokens: 0, outputTokens: OUTPUT_GUESS.wrongStep });
   const olympiad = course.sets.filter((s) => s.kind === "olympiad").reduce((k, s) => k + s.items.length, 0);
   const weeks = Math.min(o.weeks ?? 4, olympiad);

@@ -17,7 +17,7 @@ import { freePort, quietEnv } from "./server.ts";
 
 const REPO = join(import.meta.dir, "..", "..", "..");
 
-async function courseServer(): Promise<{ base: string; data: string; stop(): Promise<void> }> {
+export async function courseServer(): Promise<{ base: string; data: string; stop(): Promise<void> }> {
   const data = await mkdtemp(join(tmpdir(), "lara-course-data-"));
   const port = freePort();
   // The tutor stays off whatever this Mac's environment says: no model is ever called.
@@ -183,6 +183,9 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         await shot("concept");
         await page.locator(".crumbs a", { hasText: "Calculus 1" }).click().catch(async () => page.goto(base + "/course.html#/track/calculus-1"));
         await page.locator("h1", { hasText: "Calculus 1" }).waitFor();
+        // Every unit starts closed; opening one draws its rows.
+        assert((await page.locator(".units > details[open]").count()) === 0, "a unit is open before it is asked for");
+        await page.locator(".units > details > summary").first().click();
         await page.locator(".units > details[open] summary", { hasText: "Problems" }).first().click();
         await page.locator(".units > details > summary").nth(1).click();
         await shot("track");

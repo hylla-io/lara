@@ -101,7 +101,7 @@ describe("a course whose book list grows", () => {
     const t = folder(fakeSavant());
     t.books([trigEntry]);
     expect(await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", ...prices], t.d)).toBe(0);
-    const old = t.store.files.get("lib/jobs/curriculum-calls.jsonl");
+    const old = t.store.files.get("lib/jobs/curriculum-units-calls.jsonl");
     expect(old).toBeDefined();
     t.books([trigEntry, proofEntry]);
     t.lines.length = 0;
@@ -109,7 +109,7 @@ describe("a course whose book list grows", () => {
     const out = t.lines.join("\n");
     for (const what of ["curriculum", "games", "problem-set"])
       expect(out).toMatch(new RegExp("The " + what + " call log was written for a smaller library \\(pocket-puzzles, practice-olympiad, trig\\)|The " + what + " call log was written for a smaller library \\(trig\\)", "u"));
-    const kept = [...t.store.files.keys()].filter((p) => /^lib\/jobs\/curriculum-calls\.[0-9a-z]+\.jsonl$/u.test(p));
+    const kept = [...t.store.files.keys()].filter((p) => /^lib\/jobs\/curriculum-units-calls\.[0-9a-z]+\.jsonl$/u.test(p));
     expect(kept).toHaveLength(1);
     expect(t.store.files.get(kept[0]!)).toBe(old!);
     expect(out).toContain("6 units");

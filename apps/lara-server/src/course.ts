@@ -15,7 +15,7 @@ import {
 import { courseFiles, publicGame, type PublicGame } from "lara-bok";
 import {
   type AnswerReply, type BookRef, type ConceptView, COURSE_NO_PLAN, COURSE_NOT_BUILT, type CourseBlock, type CourseHead, type CourseView,
-  type GameBody, type GameForm, type GameView, type GraphView, type HintReply, isRecord, MAP_EDGE_KINDS, type MapEdgeKind, type MasteryView, type Named,
+  type GameBody, type GameKind, type GameView, type GraphView, type HintReply, isRecord, MAP_EDGE_KINDS, type MapEdgeKind, type MasteryView, type Named,
   type NextThing, type ProblemRef, type ProblemView, TRACK_GROUPS, type TrackGroup, type TrackView, type UnitView,
 } from "lara-delat";
 import { privateTextFile, type TextFile } from "./files.ts";
@@ -187,6 +187,17 @@ function readGames(value: unknown, graph: Graph): PlayGame[] {
     seen.add(shown.id);
     return [shown];
   });
+}
+
+/** The games as kinds, in the order the course lists them: how many of each and the first to play. */
+export function gameKinds(games: readonly PlayGame[]): GameKind[] {
+  const out: GameKind[] = [];
+  for (const g of games) {
+    const k = out.find((x) => x.form === g.form);
+    if (k) k.count += 1;
+    else out.push({ form: g.form, count: 1, first: g.id });
+  }
+  return out;
 }
 
 /** Reads the course folder again only when one of its files changed. */
@@ -412,15 +423,6 @@ export function createCourse(deps: CourseDeps): Course {
     return null;
   };
 
-  const gameTitle = (g: PlayGame, look: Look): string => {
-    switch (g.form) {
-      case "what-does-this-need": return "What does " + look.named(g.concept).title + " need?";
-      case "match-statement-to-name": return "Match each statement to its name";
-      case "daily-puzzle": return "Puzzle of day " + g.day;
-      case "olympiad-of-the-week": return "Olympiad problem of week " + g.week;
-    }
-  };
-
   const ready = async (): Promise<{ b: Built; graph: Graph; p: Progress; look: Look } | { b: Built; graph: null }> => {
     const b = await deps.built();
     if (b.graph === null) return { b, graph: null };
@@ -503,7 +505,7 @@ export function createCourse(deps: CourseDeps): Course {
         tracks: (b.tracks ?? []).map((t) => ({ id: t.id, group: t.group, name: t.name, units: t.units.length, ...trackProgress(t, look) })),
         today: { next: nextThing(b, graph, p, look), reviews: dueReviews(graph, p, look).slice(0, MAX_REVIEWS_LISTED) },
         waiting: b.waiting,
-        games: b.games.map((g) => ({ id: g.id, form: g.form as GameForm, title: gameTitle(g, look) })),
+        games: gameKinds(b.games),
       };
     },
     async track(id) {
@@ -574,9 +576,11 @@ export function createCourse(deps: CourseDeps): Course {
     },
     async game(id) {
       const r = await ready();
-      if (r.graph === null) return { ...head(r.b), game: null };
+      if (r.graph === null) return { ...head(r.b), game: null, next: null };
       const g = r.b.games.find((x) => x.id === id);
       if (g === undefined) return null;
+      const same = r.b.games.filter((x) => x.form === g.form);
+      const after = same[(same.indexOf(g) + 1) % same.length]!;
       const look = r.look;
       let game: GameBody;
       switch (g.form) {
@@ -585,7 +589,7 @@ export function createCourse(deps: CourseDeps): Course {
         case "daily-puzzle": game = { form: g.form, id: g.id, day: g.day, problem: look.ref(g.problem) }; break;
         case "olympiad-of-the-week": game = { form: g.form, id: g.id, week: g.week, problem: look.ref(g.problem), hintCount: g.hints.length }; break;
       }
-      return { ...head(r.b), game };
+      return { ...head(r.b), game, next: after.id === g.id ? null : after.id };
     },
     async answer(input) {
       const b = await deps.built();

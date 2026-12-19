@@ -64,10 +64,13 @@ export {
   SET_KINDS, type SetItem, type SetKind, setProblem, setProblemId, SETS_TAG, TAGS_SCHEMA,
 } from "./course/problem-sets.ts";
 export {
-  type Curriculum, CURRICULUM_SCHEMA, CURRICULUM_TAG, curriculumGraph, curriculumMessage, type CurriculumOptions, type CurriculumResult,
-  LEARNER_TRACKS, placementProbes, planCurriculum, type Reading, readCurriculum, reviewPoints, skippableUnits, type Track, TRACK_GROUPS,
-  type TrackGroup, type TrackSpec, type Unit,
+  type Curriculum, CURRICULUM_LOG_BASE, CURRICULUM_TAG, curriculumGraph, curriculumLayout, type CurriculumLayout, type CurriculumOptions, type CurriculumPart,
+  type CurriculumResult, DEFAULT_PART_CONCEPTS, FUN_UNIT_PROBLEMS, LEARNER_TRACKS, MAX_UNIT_CONCEPTS, MAX_UNIT_PROBLEMS, partMessage, placementFaults,
+  placementProbes, planCurriculum, type Reading, readUnits, repairUnits, reviewPoints, skippableUnits, type Track, TRACK_GROUPS, type TrackGroup,
+  type TrackSpec, type Unit, UNITS_SCHEMA, unitsByRule,
 } from "./course/curriculum.ts";
+export { bareChapter, type ChapterRoute, type Routed, routeConcepts, teachingOrder } from "./course/routing.ts";
+export { joinCount, partTokens, readMerged, stageDCount } from "./course/counts.ts";
 export {
   dailyPuzzles, type DailyPuzzle, type Game, type GameCheck, GAME_FORMS, gameFaults, type GameForm, type Games, GAMES_TAG, generateGames,
   type GamesOptions, type GamesResult, HINTS_SCHEMA, type MatchGame, matchGames, type NeedGame, needGames, type OlympiadOfTheWeek,
@@ -78,10 +81,10 @@ export {
   readCourseFile, runCourse, type RunCourseOptions,
 } from "./course/course.ts";
 export {
-  type CourseModel, type CoursePlanOptions, type CoursePrices, type CourseStage, coursePlan, formatCoursePlan, lineCost, OUTPUT_GUESS,
-  type PlanCost, type PlannedCall, type PlanTotals, planTotals,
+  CANDIDATES_PER_SMALLER_CONCEPT, type CourseModel, type CoursePlanOptions, type CoursePrices, type CourseStage, coursePlan, formatCoursePlan, type JoinCount,
+  lineCost, OUTPUT_GUESS, partOutputGuess, type PlanCost, type PlannedCall, type PlanTotals, planTotals, type StageDCount,
 } from "./course/plan.ts";
-export { COURSE_USAGE, runCourseCli } from "./course/cli.ts";
+export { COURSE_USAGE, formatStageD, runCourseCli } from "./course/cli.ts";
 export {
   type CachedPrices, estimateWholeBook, formatWholeBookEstimate, type WholeBookEstimate, type WholeBookEstimateOptions, wholeBookRefusal,
 } from "./whole-cost.ts";

@@ -5,6 +5,7 @@ import { JOIN_SYSTEM } from "../library-join.ts";
 import { memoryStore } from "../state.ts";
 import { ANSWER_NOT_IN_BOOK } from "../answer-check.ts";
 import { loadCourse, runCourse } from "./course.ts";
+import { UNSCORED } from "./problem-sets.ts";
 import { courseFolder, fakeSavant, fakeSonnet, savantCutOn } from "./course.test-support.ts";
 import { GRAPH_BUILDER_SYSTEM_LINES } from "./prompts.ts";
 
@@ -34,9 +35,13 @@ describe("the course pipeline, end to end with fake Savant and fake Sonnet", () 
     expect(r.courseGraph.merges).toHaveLength(1);
     // The olympiad's text may not be copied: only its name and link are kept; the puzzles' text is kept.
     const olympiad = r.courseGraph.problems.filter((p) => p.span?.source === "practice-olympiad");
-    expect(olympiad.map((p) => p.statement[0])).toContainEqual({ kind: "text", text: "Practice Olympiad 2001, problem 1. The text is not stored: its source does not allow copying. See https://example.org/practice-olympiad." });
-    for (const text of store.files.values()) expect(text).not.toContain("perfect square");
-    expect(r.untagged).toEqual([{ source: "pocket-puzzles", name: "Pocket Puzzles, problem 1" }]);
+    expect(olympiad.map((p) => p.statement[0])).toContainEqual({ kind: "text", text: "Practice Olympiad 2001, problem 2. The text is not stored: its source does not allow copying. See https://example.org/practice-olympiad." });
+    for (const text of store.files.values()) expect(text).not.toContain("unit square");
+    // Problems that share no telling word with any concept are not asked, and listed for a person.
+    expect(r.untagged).toEqual([
+      { source: "practice-olympiad", name: "Practice Olympiad 2001, problem 1", why: UNSCORED },
+      { source: "pocket-puzzles", name: "Pocket Puzzles, problem 1", why: UNSCORED },
+    ]);
     // No solution is invented for any problem.
     for (const p of r.courseGraph.problems) {
       expect(p.answer).toEqual({ kind: "free", value: "", check: { method: "person" } });

@@ -150,10 +150,18 @@ file and karta `Source`). Every model is passed in; tests use fakes.
   Its whole system prompt is `GRAPH_BUILDER_SYSTEM`, ten lines.
 - Stage C: the library join already here, then `mergeLibrary`.
 - Problem sets (`parseProblemSet`, `ingestProblemSets`): olympiad papers by year and number, puzzle
-  collections by number; each problem gets its source, year, number, topic tags (concept ids of the
-  graph, chosen by the model and checked), a difficulty, and no solution. A source's "Solutions" part
-  only marks that the source answers a problem. A source that may not be shared keeps only the
-  problem's name and link, never its text. A problem no concept fits is listed, not added.
+  collections by number; each problem gets its source, year, number, topic tags (concepts of the
+  graph, chosen by the model), a difficulty, and no solution. Each call carries one batch of 8 problems
+  and only that batch's shortlist (`tagLayout`, `shortlist.ts`): concepts found by word overlap
+  (BM25-like weights: a word's rarity in its set times its rarity among concepts, title words three
+  times, examples half), the best 10 a problem, at most 56 a batch, plus the broad tools the graph has
+  (induction, pigeonhole, contradiction, modular arithmetic, parity...), numbered; the model answers
+  numbers, and a number off the list is dropped. So a call stays under about 6,000 tokens however
+  large the library. Each call's window is the hash of its message: a rerun asks nothing, and a grown
+  library asks only the batches whose shortlist changed; the log is never set aside for it. A source's
+  "Solutions" part only marks that the source answers a problem. A source that may not be shared keeps
+  only the problem's name and link, never its text. A problem that shares no telling word with any
+  concept is not asked, and one the model fits nothing to is not added: both are listed as untagged.
 - Stage D (`planCurriculum`): the tracks of `LEARNER_TRACKS` (relearn: precalculus, trigonometry,
   calculus 1 to 3, differential equations; new: proof writing, linear algebra, abstract algebra, real analysis,
   applied mathematics; fun: puzzles, olympiad problems) as units of concepts, readings and problems, in bounded calls.

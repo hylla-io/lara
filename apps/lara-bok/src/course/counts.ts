@@ -6,7 +6,8 @@ import { hash53 } from "../seen.ts";
 import type { StateStore } from "../state.ts";
 import { CURRICULUM_LOG_BASE, curriculumLayout, type CurriculumLayout, LEARNER_TRACKS, type TrackSpec } from "./curriculum.ts";
 import type { LoadedCourse } from "./course.ts";
-import { CANDIDATES_PER_SMALLER_CONCEPT, type JoinCount, partOutputGuess, type StageDCount } from "./plan.ts";
+import { CANDIDATES_PER_SMALLER_CONCEPT, type JoinCount, partOutputGuess, type SetsCount, type StageDCount } from "./plan.ts";
+import { type ProblemSet, SETS_LOG_KEY, tagLayout, type TagLayout } from "./problem-sets.ts";
 import { GRAPH_BUILDER_SYSTEM } from "./prompts.ts";
 import { graphLogKey } from "./set-aside.ts";
 
@@ -91,5 +92,31 @@ export async function stageDCount(
   return {
     layout, parts: tokens.length, answered: tokens.length - left.length, left: left.map(({ key: _, ...rest }) => rest), concepts: graph.concepts.length,
     tracks: layout.byTrack.size, held: layout.held.length, from,
+  };
+}
+
+/**
+ * The sets stage's calls counted from the graph: the batches tagLayout makes, each with its real
+ * input tokens, those whose answer the call log holds (accepted, or refused twice and held) left
+ * out. A log of an earlier version counts nothing as answered: the run sets it aside.
+ */
+export async function setsCount(
+  store: StateStore, calls: string, graph: Graph, sets: readonly ProblemSet[], from: string, o: { bookTracks?: ReadonlyMap<string, string>; batchSize?: number } = {},
+): Promise<SetsCount & { layout: TagLayout }> {
+  const layout = tagLayout(graph, sets, o);
+  const lines = readCalls(await store.read(calls));
+  const ours = lines.every((l) => l.type !== "intent" || l.key === SETS_LOG_KEY);
+  const recorded = ours ? recordedAnswers(lines) : new Map();
+  const answered = (w: number): boolean => recorded.get(w + ":0")?.outcome === "ok" || recorded.has(w + ":1");
+  return {
+    layout, from, concepts: graph.concepts.length,
+    sets: sets.map((s, i) => {
+      const mine = layout.batches.filter((b) => b.set === i);
+      const left = mine.filter((b) => !answered(b.window));
+      return {
+        collection: s.collection, problems: s.items.length, unscored: layout.unscored.filter((u) => u.set === i).length, batches: mine.length,
+        answered: mine.length - left.length, all: mine.map((b) => b.inputTokens), left: left.map((b) => b.inputTokens),
+      };
+    }),
   };
 }

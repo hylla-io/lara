@@ -1,12 +1,14 @@
-import { baseId, type Block, checkGraph, type Graph, type Problem, shortHash, type Source, sourceMayShare } from "karta";
+import { baseId, type Block, checkGraph, type Concept, type Graph, type Problem, shortHash, type Source, sourceMayShare } from "karta";
 import { checkJson, type JsonSchema, type Model, type Request, type Response } from "uttag";
 import { jsonOf } from "../answer.ts";
 import { addUsage, askTwice, CallLog, type Checked, lostMessage, settleLost, type Usage, userMessage } from "../call-log.ts";
 import type { LostCall } from "../calls.ts";
+import { hash53 } from "../seen.ts";
 import type { StateStore } from "../state.ts";
 import type { Held } from "./pieces.ts";
 import { GRAPH_BUILDER_SYSTEM } from "./prompts.ts";
-import { graphLogKey, setAsideIfLibraryGrew } from "./set-aside.ts";
+import { setAsideEarlierVersion } from "./set-aside.ts";
+import { batchShortlist, candidateLine, conceptIndex, PER_PROBLEM, scoreProblem, setWeights } from "./shortlist.ts";
 
 export const SET_KINDS = ["olympiad", "puzzle"] as const;
 export type SetKind = (typeof SET_KINDS)[number];
@@ -112,50 +114,115 @@ export const TAGS_SCHEMA: JsonSchema = {
       type: "array",
       items: {
         type: "object", additionalProperties: false, required: ["ref", "concepts", "difficulty"],
-        properties: { ref: { type: "string" }, concepts: { type: "array", items: { type: "string" } }, difficulty: { type: "integer", enum: [1, 2, 3, 4, 5] } },
+        properties: { ref: { type: "string" }, concepts: { type: "array", items: { type: "integer" } }, difficulty: { type: "integer", enum: [1, 2, 3, 4, 5] } },
       },
     },
   },
 };
 
-interface TagAnswer {
+/** One problem's tags as read: the numbers of its shortlist that are real, and its difficulty. */
+export interface TagAnswer {
   ref: string;
-  concepts: string[];
+  concepts: number[];
   difficulty: number;
 }
 
 /** Problems tagged in one call. */
 export const DEFAULT_TAG_BATCH = 8;
+/** The most of a statement a tagging message shows: the tags need the gist, not every word of a long puzzle. */
+export const MAX_STATEMENT_CHARS = 1200;
 
-/** The concepts a tagger may choose from: id, title and one line each. */
-export function conceptMenu(graph: Graph): string {
-  return graph.concepts.map((c) => "- " + c.id + ": " + c.title + " (" + c.one_line + ")").join("\n");
+function shown(statement: string): string {
+  const s = statement.trim();
+  return s.length <= MAX_STATEMENT_CHARS ? s : s.slice(0, MAX_STATEMENT_CHARS).trimEnd() + " [...]";
 }
 
-export function tagMessage(set: ProblemSet, batch: readonly SetItem[], menu: string): string {
+/**
+ * The message of one batch: the batch's shortlist, numbered, then each problem. The model
+ * answers with numbers only, so it cannot name a concept that is not in the graph.
+ */
+export function tagMessage(set: Pick<ProblemSet, "collection">, batch: readonly SetItem[], candidates: readonly Concept[]): string {
   return [
-    "Task: tag each problem of " + set.collection + " with the concepts it needs, by id from the list, and a difficulty from 1 to 5.",
-    "Use only ids from the list. If no concept in the list fits a problem, give it an empty list. Do not solve the problems.",
-    "Concepts:\n" + menu,
-    ...batch.map((it, k) => "Problem p" + (k + 1) + " (" + itemName(set, it) + "):\n<<<\n" + it.statement + "\n>>>"),
+    "Task: tag each problem of " + set.collection + " with the concepts it needs, by number from the list, and a difficulty from 1 to 5.",
+    "The list is a word search's shortlist for these problems: use only its numbers. If no concept in the list fits a problem, give it an empty list. Do not solve the problems.",
+    "Concepts:\n" + candidates.map((c, i) => candidateLine(i + 1, c)).join("\n"),
+    ...batch.map((it, k) => "Problem p" + (k + 1) + " (" + itemName(set, it) + "):\n<<<\n" + (it.title !== undefined ? it.title + ". " : "") + shown(it.statement) + "\n>>>"),
   ].join("\n\n");
 }
 
-/** The tags of a batch, or what is wrong: the shape, a ref missing or twice, an id not in the graph. */
-export function readTags(json: unknown, count: number, ids: ReadonlySet<string>): Checked<TagAnswer[]> {
+/**
+ * The tags of a batch, or what is wrong: the shape, or a ref missing, twice or not asked. A
+ * number that is not on the list is dropped, not refused (dropped counts them); a problem left
+ * with none is untagged.
+ */
+export function readTags(json: unknown, count: number, listSize: number): Checked<{ tags: TagAnswer[]; dropped: number }> {
   const shape = checkJson(TAGS_SCHEMA, json);
   if (shape.length > 0) return { ok: false, faults: shape };
-  const tags = (json as { problems: TagAnswer[] }).problems;
+  const raw = (json as { problems: TagAnswer[] }).problems;
   const faults: string[] = [];
   for (let k = 1; k <= count; k++) {
-    const n = tags.filter((t) => t.ref === "p" + k).length;
+    const n = raw.filter((t) => t.ref === "p" + k).length;
     if (n !== 1) faults.push("problem p" + k + " is answered " + n + " times; answer it exactly once");
   }
-  for (const t of tags) {
-    if (!/^p\d+$/u.test(t.ref) || Number(t.ref.slice(1)) < 1 || Number(t.ref.slice(1)) > count) faults.push("ref " + t.ref.slice(0, 20) + " is not one of the problems asked");
-    for (const c of t.concepts) if (!ids.has(c)) faults.push(t.ref + ": " + c.slice(0, 60) + " is not an id from the list");
+  for (const t of raw) if (!/^p\d+$/u.test(t.ref) || Number(t.ref.slice(1)) < 1 || Number(t.ref.slice(1)) > count) faults.push("ref " + t.ref.slice(0, 20) + " is not one of the problems asked");
+  if (faults.length > 0) return { ok: false, faults };
+  let dropped = 0;
+  const tags = raw.map((t) => {
+    const known = [...new Set(t.concepts)].filter((n) => Number.isInteger(n) && n >= 1 && n <= listSize);
+    dropped += t.concepts.length - known.length;
+    return { ...t, concepts: known };
+  });
+  return { ok: true, value: { tags, dropped } };
+}
+
+/** One call of the sets stage: a batch of one set's problems and its shortlist. */
+export interface TagBatch {
+  /** Index of the set in the run's list. */
+  set: number;
+  items: SetItem[];
+  /** Concept ids, in the order numbered in the message (1 is the first). */
+  candidates: string[];
+  message: string;
+  /** The call-log window: the hash of the message, so the same batch with the same shortlist is never asked twice. */
+  window: number;
+  /** Input tokens of the call at 4 characters a token: system, message and reply schema. */
+  inputTokens: number;
+}
+
+export interface TagLayout {
+  batches: TagBatch[];
+  /** Problems for which no concept of the graph scores: not asked, listed as untagged. */
+  unscored: { set: number; item: SetItem }[];
+}
+
+/**
+ * The sets stage by rule, no call: each problem's shortlist (scoreProblem, weighted within its
+ * own set), batches of batchSize by position in the set with the unscored problems left out,
+ * and each batch's message. Pure, so the plan counts exactly the calls the run makes.
+ */
+export function tagLayout(graph: Graph, sets: readonly ProblemSet[], o: { batchSize?: number; bookTracks?: ReadonlyMap<string, string> } = {}): TagLayout {
+  const size = o.batchSize ?? DEFAULT_TAG_BATCH;
+  const index = conceptIndex(graph, o.bookTracks ? { bookTracks: o.bookTracks } : {});
+  const byId = new Map(graph.concepts.map((c) => [c.id, c]));
+  const fixed = Math.ceil((GRAPH_BUILDER_SYSTEM.length + JSON.stringify(TAGS_SCHEMA).length) / 4);
+  const batches: TagBatch[] = [];
+  const unscored: TagLayout["unscored"] = [];
+  for (const [si, set] of sets.entries()) {
+    const text = (it: SetItem): string => (it.title !== undefined ? it.title + ". " : "") + it.statement;
+    const weights = setWeights(set.items.map(text));
+    const found = set.items.map((it) => scoreProblem(index, text(it), weights, set.kind, PER_PROBLEM));
+    for (let b = 0; b * size < set.items.length; b++) {
+      const at = [...Array(Math.min(size, set.items.length - b * size)).keys()].map((k) => b * size + k);
+      for (const k of at) if (found[k]!.length === 0) unscored.push({ set: si, item: set.items[k]! });
+      const asked = at.filter((k) => found[k]!.length > 0);
+      if (asked.length === 0) continue;
+      const candidates = batchShortlist(index, asked.map((k) => found[k]!));
+      const items = asked.map((k) => set.items[k]!);
+      const message = tagMessage(set, items, candidates.map((id) => byId.get(id)!));
+      batches.push({ set: si, items, candidates, message, window: hash53(shortHash(message)), inputTokens: fixed + Math.ceil(message.length / 4) });
+    }
   }
-  return faults.length > 0 ? { ok: false, faults } : { ok: true, value: tags };
+  return { batches, unscored };
 }
 
 /**
@@ -181,6 +248,12 @@ export function setProblem(set: ProblemSet, item: SetItem, concepts: string[], d
 }
 
 export const SETS_TAG = "lara-bok:course-sets";
+/**
+ * The key of every call of the sets stage. It names no concept list and no source: each batch's
+ * window is the hash of its own message, so a grown library asks again only the batches whose
+ * shortlist (or problems) changed, and the log is never set aside for it.
+ */
+export const SETS_LOG_KEY = "sets-v2";
 
 export interface IngestOptions {
   graph: Graph;
@@ -189,10 +262,12 @@ export interface IngestOptions {
   store: StateStore;
   calls: string;
   batchSize?: number;
+  /** The track course.json names for a book, by source id: a hint for the shortlist. */
+  bookTracks?: ReadonlyMap<string, string>;
   estimateUsd?: (request: Request) => number;
   retryLost?: boolean;
   onLost?: (lost: readonly LostCall[]) => Promise<void>;
-  /** Told in one line when a call log written for a smaller library is set aside. */
+  /** Told in one line when a call log of an earlier version is set aside. */
   onSetAside?: (line: string) => void;
 }
 
@@ -201,64 +276,66 @@ export interface IngestResult {
   /** Per set, the ids of its problems now in the graph, in the set's order. */
   added: { source: string; kind: SetKind; problems: string[] }[];
   /** Problems no concept of the graph fits; kept out of the graph, for a person. */
-  untagged: { source: string; name: string }[];
+  untagged: { source: string; name: string; why: string }[];
   held: Held[];
   usage: Usage;
 }
 
-/** The call-log slot of one batch of one set. */
-export const setSlot = (set: number, batch: number): number => set * 10_000 + batch;
+/** Why a problem is untagged, in held.json. */
+export const UNSCORED = "no concept of the graph shares a telling word with it, so it was not asked";
+export const NONE_FIT = "the model found no concept of its shortlist that fits";
 
 /**
  * Puts each problem set into the graph: each problem with its source, year and number, its topic
- * tags from the graph (by the model, checked against the graph's ids), its difficulty, and no
- * solution. A batch refused twice is held; a problem with no fitting concept is listed, not added.
+ * tags from the graph, its difficulty, and no solution. Each call carries one batch and only its
+ * shortlist (tagLayout), numbered: the model answers numbers, unknown numbers are dropped. A batch
+ * refused twice is held; a problem nothing scores for, or the model fits nothing to, is listed as
+ * untagged, not added.
  */
 export async function ingestProblemSets(o: IngestOptions): Promise<IngestResult> {
-  const size = o.batchSize ?? DEFAULT_TAG_BATCH;
-  const menu = conceptMenu(o.graph);
-  const ids = new Set(o.graph.concepts.map((c) => c.id));
-  const given = o.sets.map((s) => [s.source, s.collection, s.kind, s.items]);
-  // The sets' own fingerprint stays in the key, so a log for other sets is never set aside as a grown library.
-  const settings = shortHash(JSON.stringify([given, size, "course-sets-v1"]));
-  const base = "sets-" + shortHash(JSON.stringify([menu, given, size, "course-sets-v1"]));
-  const logKey = graphLogKey(base + "-" + settings, o.graph);
-  await setAsideIfLibraryGrew({ store: o.store, path: o.calls, key: logKey, base, graph: o.graph, say: o.onSetAside ?? (() => {}), what: "problem-set", settings });
+  const layout = tagLayout(o.graph, o.sets, { ...(o.batchSize !== undefined ? { batchSize: o.batchSize } : {}), ...(o.bookTracks ? { bookTracks: o.bookTracks } : {}) });
+  await setAsideEarlierVersion({ store: o.store, path: o.calls, key: SETS_LOG_KEY, say: o.onSetAside ?? (() => {}), what: "problem-set" });
   const log = await CallLog.open({
-    store: o.store, path: o.calls, key: logKey, olderKeys: [base], model: o.model, tag: SETS_TAG,
-    otherJob: "lara-bok: the problem-set call log belongs to other sets or another graph; the sets or the graph changed since it was written",
+    store: o.store, path: o.calls, key: SETS_LOG_KEY, model: o.model, tag: SETS_TAG,
+    otherJob: "lara-bok: the problem-set call log belongs to another job",
     ...(o.estimateUsd ? { estimateUsd: o.estimateUsd } : {}),
   });
   const usage: Usage = { calls: 0, inputTokens: 0, outputTokens: 0 };
   await settleLost(log, usage, o.onLost, async () => {});
   let graph: Graph = { ...o.graph, sources: [...o.graph.sources, ...o.sets.map((s) => s.source).filter((s) => !o.graph.sources.some((x) => x.id === s.id))] };
+  const tagged = new Map<SetItem, { concepts: string[]; difficulty: number }>();
+  const untaggedItems = new Map<SetItem, string>();
+  for (const u of layout.unscored) untaggedItems.set(u.item, UNSCORED);
+  const held: Held[] = [];
+  for (const batch of layout.batches) {
+    const set = o.sets[batch.set]!;
+    if (log.blocked.has(batch.window) && o.retryLost !== true) throw new Error(lostMessage(batch.window));
+    const done = await askTwice(log, batch.window, { system: GRAPH_BUILDER_SYSTEM, json: { schema: TAGS_SCHEMA, name: "problem_tags" }, temperature: 0 },
+      userMessage(batch.message), (r: Response) => readTags(jsonOf(r), batch.items.length, batch.candidates.length), (u) => addUsage(usage, u));
+    if (!done.ok) {
+      held.push({ stage: "sets", what: set.collection + ": " + batch.items.map((it) => itemName(set, it)).join("; "), faults: done.faults });
+      continue;
+    }
+    for (const [k, item] of batch.items.entries()) {
+      const tag = done.value.tags.find((t) => t.ref === "p" + (k + 1))!;
+      const concepts = tag.concepts.map((n) => batch.candidates[n - 1]!);
+      if (concepts.length === 0) untaggedItems.set(item, NONE_FIT);
+      else tagged.set(item, { concepts, difficulty: tag.difficulty });
+    }
+  }
   const added: IngestResult["added"] = [];
   const untagged: IngestResult["untagged"] = [];
-  const held: Held[] = [];
-  for (const [si, set] of o.sets.entries()) {
+  for (const set of o.sets) {
     const mine: string[] = [];
-    for (let b = 0; b * size < set.items.length; b++) {
-      const batch = set.items.slice(b * size, (b + 1) * size);
-      const slot = setSlot(si, b);
-      if (log.blocked.has(slot) && o.retryLost !== true) throw new Error(lostMessage(slot));
-      const done = await askTwice(log, slot, { system: GRAPH_BUILDER_SYSTEM, json: { schema: TAGS_SCHEMA, name: "problem_tags" }, temperature: 0 },
-        userMessage(tagMessage(set, batch, menu)), (r: Response) => readTags(jsonOf(r), batch.length, ids), (u) => addUsage(usage, u));
-      if (!done.ok) {
-        held.push({ stage: "sets", what: set.collection + ": " + batch.map((it) => itemName(set, it)).join("; "), faults: done.faults });
-        continue;
-      }
-      for (const [k, item] of batch.entries()) {
-        const tag = done.value.find((t) => t.ref === "p" + (k + 1))!;
-        const concepts = [...new Set(tag.concepts)];
-        if (concepts.length === 0) {
-          untagged.push({ source: set.source.id, name: itemName(set, item) });
-          continue;
-        }
-        const p = setProblem(set, item, concepts, tag.difficulty);
-        if (graph.problems.some((x) => x.id === p.id)) continue;
-        graph = { ...graph, problems: [...graph.problems, p] };
-        mine.push(p.id);
-      }
+    for (const item of set.items) {
+      const why = untaggedItems.get(item);
+      if (why !== undefined) untagged.push({ source: set.source.id, name: itemName(set, item), why });
+      const t = tagged.get(item);
+      if (t === undefined) continue;
+      const p = setProblem(set, item, t.concepts, t.difficulty);
+      if (graph.problems.some((x) => x.id === p.id)) continue;
+      graph = { ...graph, problems: [...graph.problems, p] };
+      mine.push(p.id);
     }
     added.push({ source: set.source.id, kind: set.kind, problems: mine });
   }

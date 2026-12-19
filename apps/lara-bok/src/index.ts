@@ -60,9 +60,13 @@ export {
   TEXT_FORMATS, type TextFormat,
 } from "./course/loaders.ts";
 export {
-  conceptMenu, DEFAULT_TAG_BATCH, ingestProblemSets, type IngestOptions, type IngestResult, itemName, parseProblemSet, type ProblemSet, readTags,
-  SET_KINDS, type SetItem, type SetKind, setProblem, setProblemId, SETS_TAG, TAGS_SCHEMA,
+  DEFAULT_TAG_BATCH, ingestProblemSets, type IngestOptions, type IngestResult, itemName, MAX_STATEMENT_CHARS, NONE_FIT, parseProblemSet, type ProblemSet, readTags,
+  SET_KINDS, type SetItem, type SetKind, setProblem, setProblemId, SETS_LOG_KEY, SETS_TAG, type TagAnswer, type TagBatch, tagLayout, type TagLayout, tagMessage, TAGS_SCHEMA, UNSCORED,
 } from "./course/problem-sets.ts";
+export {
+  BATCH_FOUND, BROAD_CONCEPTS, batchShortlist, candidateLine, conceptIndex, type ConceptIndex, KIND_TRACK_WEIGHT, MAX_CANDIDATE_CHARS, MIN_SCORE, PER_PROBLEM, scoreProblem,
+  type Scored, setWeights, stem, terms, TITLE_WEIGHT,
+} from "./course/shortlist.ts";
 export {
   type Curriculum, CURRICULUM_LOG_BASE, CURRICULUM_TAG, curriculumGraph, curriculumLayout, type CurriculumLayout, type CurriculumOptions, type CurriculumPart,
   type CurriculumResult, DEFAULT_PART_CONCEPTS, FUN_UNIT_PROBLEMS, LEARNER_TRACKS, MAX_UNIT_CONCEPTS, MAX_UNIT_PROBLEMS, partMessage, placementFaults,
@@ -70,7 +74,7 @@ export {
   type TrackSpec, type Unit, UNITS_SCHEMA, unitsByRule,
 } from "./course/curriculum.ts";
 export { bareChapter, type ChapterRoute, type Routed, routeConcepts, teachingOrder } from "./course/routing.ts";
-export { joinCount, partTokens, readMerged, stageDCount } from "./course/counts.ts";
+export { joinCount, partTokens, readMerged, setsCount, stageDCount } from "./course/counts.ts";
 export {
   dailyPuzzles, type DailyPuzzle, type Game, type GameCheck, GAME_FORMS, gameFaults, type GameForm, type Games, GAMES_TAG, generateGames,
   type GamesOptions, type GamesResult, HINTS_SCHEMA, type MatchGame, matchGames, type NeedGame, needGames, type OlympiadOfTheWeek,

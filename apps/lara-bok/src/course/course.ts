@@ -169,7 +169,7 @@ export interface CourseResult {
   curriculum: Curriculum | null;
   games: Games;
   held: Held[];
-  untagged: { source: string; name: string }[];
+  untagged: { source: string; name: string; why: string }[];
   /** Books stopped by a call that could not reach its endpoint; their finished answers stay in their call logs. */
   stopped: { id: string; title: string; reason: string }[];
   usage: { savant: Usage; sonnet: Usage };
@@ -249,7 +249,9 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
   await o.store.write(files.merged, toJson(merged.graph));
 
   say("Problem sets");
-  const sets = await ingestProblemSets({ ...common, ...sonnetCost, graph: merged.graph, sets: o.course.sets, model: o.sonnet, calls: files.setsCalls, onSetAside: say });
+  const sets = await ingestProblemSets({
+    ...common, ...sonnetCost, graph: merged.graph, sets: o.course.sets, model: o.sonnet, calls: files.setsCalls, onSetAside: say, ...(o.course.bookTracks ? { bookTracks: o.course.bookTracks } : {}),
+  });
   add(sonnetUsage, sets.usage);
   held.push(...sets.held);
   const setProblems = new Map<string, SetKind>();

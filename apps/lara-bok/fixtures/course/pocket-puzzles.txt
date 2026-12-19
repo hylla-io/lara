@@ -6,7 +6,7 @@ One clock gains a minute an hour and another loses a minute an hour. Both show n
 
 2.--THE STACKED COINS.
 
-Five coins lie in a row. In each move you may turn over two neighbours. Can you turn every coin from heads to tails?
+Five coins lie in a row. In each move you may turn over two neighbours. Can you turn every coin from heads to tails? Give a direct proof either way.
 
 SOLUTIONS
 

@@ -148,6 +148,13 @@ export function idsByTitle(message: string): Map<string, string> {
   return out;
 }
 
+/** The numbered shortlist of a tagging message: title to number. */
+export function numberedTitles(message: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const m of message.matchAll(/^(\d+)\. (.+?)(?: \(also: [^)]*\))?: /gmu)) if (!out.has(m[2]!)) out.set(m[2]!, Number(m[1]));
+  return out;
+}
+
 /** The numbered concepts of a stage D part message: number and title, in the order given. */
 export function partConcepts(message: string): { n: number; title: string }[] {
   return [...message.matchAll(/^(\d+)\. (.+?)(?: \(needs [\d, ]+\))?$/gmu)].map((m) => ({ n: Number(m[1]), title: m[2]! }));
@@ -182,13 +189,14 @@ export function fakeSonnet(): Model & { requests: Request[] } {
       return json({ verdicts });
     }
     if (task.startsWith("Task: tag each problem")) {
-      const ids = idsByTitle(task);
+      const numbers = numberedTitles(task);
       const refs = [...task.matchAll(/^Problem (p\d+) \(([^)]+)\)/gmu)].map((m) => ({ ref: m[1]!, name: m[2]! }));
-      const tagFor = (name: string): string[] => {
-        if (name.endsWith("2001, problem 1")) return [ids.get("Implication")!];
-        if (name.endsWith("2001, problem 2")) return [ids.get("Direct proof")!];
-        if (name.endsWith("2002, problem 1")) return [ids.get("Mathematical induction")!];
-        if (name.endsWith("problem 2") && name.startsWith("Pocket")) return [ids.get("Implication")!];
+      // A careful tagger picks from its shortlist only; a concept not on it is not given.
+      const pick = (...titles: string[]): number[] => titles.flatMap((t) => (numbers.has(t) ? [numbers.get(t)!] : []));
+      const tagFor = (name: string): number[] => {
+        if (name.endsWith("2001, problem 2")) return pick("Direct proof");
+        if (name.endsWith("2002, problem 1")) return pick("Mathematical induction");
+        if (name.endsWith("problem 2") && name.startsWith("Pocket")) return pick("Direct proof");
         return [];
       };
       return json({ problems: refs.map((x) => ({ ref: x.ref, concepts: tagFor(x.name), difficulty: 3 })) });

@@ -14,4 +14,4 @@ Prove that among any five points inside a unit square, two are at most √2/2 ap
 
 ## Problem 1
 
-Prove that the sum of the first n odd numbers is n².
+Prove by induction that the sum of the first n odd numbers is n².

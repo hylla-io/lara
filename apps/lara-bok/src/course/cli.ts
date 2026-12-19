@@ -4,7 +4,7 @@ import { type CliDeps, type Flags, amount, need, printSpend, recordLost, spendOf
 import { DEFAULT_RETRIES, DEFAULT_RETRY_PAUSE_MS, retryUnreachable } from "../retry.ts";
 import type { Graph } from "karta";
 import { loadLibrary } from "../library.ts";
-import { joinCount, partTokens, readMerged, stageDCount } from "./counts.ts";
+import { joinCount, partTokens, readMerged, setsCount, stageDCount } from "./counts.ts";
 import { type CourseResult, courseFiles, type LoadedCourse, loadCourse, runCourse } from "./course.ts";
 import { DEFAULT_MAX_CHAPTERS, OutlineRefused } from "./outline.ts";
 import { type CoursePrices, coursePlan, DEFAULT_SONNET_NOTIONAL_CAP, formatCoursePlan, planTotals, type SpentSoFar } from "./plan.ts";
@@ -169,8 +169,8 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
 }
 
 /**
- * Stages C and D counted from what the course folder already holds: the join from library.json,
- * the curriculum from merged.json when it holds every book of the course. Without them the plan
+ * Stages C, sets and D counted from what the course folder already holds: the join from
+ * library.json, the sets' batches and the curriculum from merged.json when it holds every book of the course. Without them the plan
  * guesses, and says so.
  */
 async function countedStages(deps: CliDeps, dir: string, course: LoadedCourse, progress: ReadonlyMap<string, BookProgress>, perChapter: number | undefined, from: "D" | undefined) {
@@ -184,7 +184,11 @@ async function countedStages(deps: CliDeps, dir: string, course: LoadedCourse, p
   const stageD = merged !== null && (covers || from === "D")
     ? await stageDCount(deps.store, files.curriculumCalls, merged, "the graph in merged.json", course.bookTracks ? { bookTracks: course.bookTracks } : {})
     : undefined;
-  return { ...(join !== undefined ? { join } : {}), ...(stageD !== undefined ? { stageD } : {}), ...(from !== undefined ? { from } : {}) };
+  // The run tags the sets against merged.json's graph, so the plan's batches are the run's own when it holds every book.
+  const sets = merged !== null && (covers || from === "D") && course.sets.length > 0
+    ? await setsCount(deps.store, files.setsCalls, merged, course.sets, "the graph in merged.json", course.bookTracks ? { bookTracks: course.bookTracks } : {})
+    : undefined;
+  return { ...(join !== undefined ? { join } : {}), ...(stageD !== undefined ? { stageD } : {}), ...(sets !== undefined ? { sets } : {}), ...(from !== undefined ? { from } : {}) };
 }
 
 /** course held: what held.json holds, why, and what a rerun would do; replays the call logs in memory, sends and writes nothing. */

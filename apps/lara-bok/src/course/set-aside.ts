@@ -33,6 +33,33 @@ function oldSources(key: string, lines: readonly CallLine[]): Set<string> | unde
   return out.size > 0 ? out : undefined;
 }
 
+/** Renames a log beside itself with its old key's fingerprint, never over another file. */
+async function renameAside(store: StateStore, path: string, oldKey: string): Promise<string> {
+  const fingerprint = oldKey.split("@")[0]!.replace(/^[a-z]+-/u, "").split("-")[0]!.replace(/[^0-9a-z]/giu, "") || "old";
+  const stem = path.replace(/\.jsonl$/u, "");
+  let to = stem + "." + fingerprint + ".jsonl";
+  for (let n = 2; (await store.read(to)) !== null; n++) to = stem + "." + fingerprint + "-" + n + ".jsonl";
+  await store.rename(path, to);
+  return to;
+}
+
+/**
+ * A call log none of whose calls carry this job's key: it was written by an earlier version of
+ * the stage, whose calls this version cannot replay (the problem-set log of before, keyed by the
+ * whole concept list and the library's sources). It is renamed with its old fingerprint, never
+ * deleted, and its calls are asked again. A log with this job's key, even beside other keys, is
+ * left where it is. Resolves where it went, or undefined.
+ */
+export async function setAsideEarlierVersion(o: { store: StateStore; path: string; key: string; say: (line: string) => void; what: string }): Promise<string | undefined> {
+  const text = await o.store.read(o.path);
+  if (text === null) return undefined;
+  const keys = [...new Set(readCalls(text).flatMap((l) => (l.type === "intent" ? [l.key] : [])))];
+  if (keys.length === 0 || keys.includes(o.key)) return undefined;
+  const to = await renameAside(o.store, o.path, keys[0]!);
+  o.say("The " + o.what + " call log was written by an earlier version of this stage; it was set aside as " + basename(to) + " and its calls are asked again.");
+  return to;
+}
+
 export interface SetAsideOptions {
   store: StateStore;
   path: string;
@@ -68,11 +95,7 @@ export async function setAsideIfLibraryGrew(o: SetAsideOptions): Promise<string 
   const was = oldSources(old, lines);
   const now = new Set(sourceIds(o.graph));
   if (was === undefined || was.size >= now.size || ![...was].every((s) => now.has(s))) return undefined;
-  const fingerprint = old.split("@")[0]!.replace(/^[a-z]+-/u, "").split("-")[0]!;
-  const stem = o.path.replace(/\.jsonl$/u, "");
-  let to = stem + "." + fingerprint + ".jsonl";
-  for (let n = 2; (await o.store.read(to)) !== null; n++) to = stem + "." + fingerprint + "-" + n + ".jsonl";
-  await o.store.rename(o.path, to);
+  const to = await renameAside(o.store, o.path, old);
   const added = [...now].filter((s) => !was.has(s));
   o.say("The " + o.what + " call log was written for a smaller library (" + [...was].sort().join(", ") + "); the library now adds " + added.join(", ")
     + "; the log was set aside as " + basename(to) + " and its calls are asked again.");

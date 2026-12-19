@@ -1,5 +1,6 @@
 import { JOIN_SYSTEM } from "../library-join.ts";
-import { DEFAULT_TAG_BATCH } from "./problem-sets.ts";
+import { DEFAULT_TAG_BATCH, MAX_STATEMENT_CHARS, TAGS_SCHEMA } from "./problem-sets.ts";
+import { BATCH_FOUND, BROAD_CONCEPTS, MAX_CANDIDATE_CHARS } from "./shortlist.ts";
 import { DEFAULT_MAX_QUESTIONS, DEFAULT_MAX_ROUNDS, MAX_REPAIRS } from "./pieces.ts";
 import { GRAPH_BUILDER_SYSTEM, SAVANT_SYSTEM, chapterQuestion, outlineQuestion } from "./prompts.ts";
 import type { LoadedCourse } from "./course.ts";
@@ -55,8 +56,39 @@ export interface CoursePlanOptions {
   join?: JoinCount;
   /** Stage D counted from the graph itself (stageDCount); without it the curriculum is guessed. */
   stageD?: StageDCount;
+  /** The sets stage counted from the graph itself (setsCount); without it each set is bounded by rule. */
+  sets?: SetsCount;
   /** "D": stages A to C are skipped, the library as the last run left it (course run --from D). */
   from?: "D";
+}
+
+/** The sets stage's calls from the graph: per set, the batches of tagLayout and the input tokens of each. */
+export interface SetsCount {
+  sets: {
+    collection: string;
+    problems: number;
+    /** Problems nothing scores for: not asked, untagged. */
+    unscored: number;
+    batches: number;
+    answered: number;
+    /** Input tokens of each batch still to ask, and of every batch. */
+    left: number[];
+    all: number[];
+  }[];
+  concepts: number;
+  /** Where the graph was read from, in words. */
+  from: string;
+}
+
+/**
+ * The most input tokens one tagging call can take, by construction: the system and the schema,
+ * the instructions, BATCH_FOUND found concepts and the broad ones at MAX_CANDIDATE_CHARS each,
+ * and a full batch of statements cut at MAX_STATEMENT_CHARS with their names.
+ */
+export function tagCallBound(systemChars: number, batch = DEFAULT_TAG_BATCH): number {
+  const candidates = (BATCH_FOUND + BROAD_CONCEPTS.length) * (MAX_CANDIDATE_CHARS + 1);
+  const problems = batch * (MAX_STATEMENT_CHARS + 160);
+  return Math.ceil((systemChars + JSON.stringify(TAGS_SCHEMA).length + 400 + candidates + problems) / 4);
 }
 
 /** Stage C's calls from the library: the batches of pairs not yet judged. */
@@ -202,14 +234,33 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
         guess: "pairs guessed as " + CANDIDATES_PER_SMALLER_CONCEPT + " times the smaller book's concepts for each pair of books, at " + perChapter + " concepts a chapter",
       });
   }
-  const menu = concepts * 25;
-  for (const set of course.sets) {
+  const bound = tagCallBound(GRAPH_BUILDER_SYSTEM.length);
+  for (const [i, set] of course.sets.entries()) {
+    const counted = o.sets?.sets[i];
+    if (counted !== undefined && counted.collection === set.collection && counted.problems === set.items.length) {
+      const n = counted.left.length;
+      const mean = n === 0 ? 0 : Math.ceil(counted.left.reduce((k, x) => k + x, 0) / n);
+      const most = counted.all.reduce((k, x) => Math.max(k, x), 0);
+      out.push({
+        stage: "sets", model: "sonnet",
+        what: set.collection + ": tags of " + set.items.length + " problems, " + counted.batches + " batch" + (counted.batches === 1 ? "" : "es") + " of up to " + DEFAULT_TAG_BATCH
+          + ", each with its own shortlist of at most " + (BATCH_FOUND + BROAD_CONCEPTS.length) + " of the " + o.sets!.concepts.toLocaleString("en-US") + " concepts, counted from " + o.sets!.from
+          + (counted.unscored > 0 ? "; " + counted.unscored + " problem" + (counted.unscored === 1 ? " shares" : "s share") + " no telling word with any concept and " + (counted.unscored === 1 ? "is" : "are") + " listed untagged, not asked" : "")
+          + (counted.answered > 0 ? "; " + counted.answered + " answered in the call log" : "") + (counted.all.length > 0 ? "; the largest call about " + most.toLocaleString("en-US") + " tokens in" : ""),
+        calls: n, worstCalls: 2 * n, inputTokens: mean, worstInputTokens: n === 0 ? 0 : Math.max(...counted.left) + DEFAULT_TAG_BATCH * OUTPUT_GUESS.tag + 300,
+        cachedInputTokens: 0, outputTokens: DEFAULT_TAG_BATCH * OUTPUT_GUESS.tag,
+      });
+      continue;
+    }
     const n = Math.ceil(set.items.length / DEFAULT_TAG_BATCH);
     if (n === 0) continue;
-    const chars = set.items.reduce((k, it) => k + it.statement.length, 0);
+    const chars = set.items.reduce((k, it) => k + Math.min(MAX_STATEMENT_CHARS, it.statement.length) + 60, 0);
+    const typical = sonnetSystem + tok(400 + (BATCH_FOUND + BROAD_CONCEPTS.length) * 90) + Math.ceil(tok(chars) / n);
     out.push({
-      stage: "sets", model: "sonnet", what: set.collection + ": tags of " + set.items.length + " problems", calls: n, worstCalls: 2 * n,
-      inputTokens: sonnetSystem + menu + Math.ceil(tok(chars) / n), cachedInputTokens: 0, outputTokens: DEFAULT_TAG_BATCH * OUTPUT_GUESS.tag,
+      stage: "sets", model: "sonnet", what: set.collection + ": tags of " + set.items.length + " problems, at most " + n + " batches of up to " + DEFAULT_TAG_BATCH + ", each with its own shortlist", calls: n, worstCalls: 2 * n,
+      inputTokens: Math.min(typical, bound), worstInputTokens: bound + DEFAULT_TAG_BATCH * OUTPUT_GUESS.tag + 300, cachedInputTokens: 0, outputTokens: DEFAULT_TAG_BATCH * OUTPUT_GUESS.tag,
+      guess: "the shortlists are made from the joined graph (merged.json); until it holds every book, each call is counted at a typical shortlist line of 90 characters and bounded by rule at "
+        + bound.toLocaleString("en-US") + " tokens; problems that match no concept are not asked",
     });
   }
   if (o.stageD !== undefined) {

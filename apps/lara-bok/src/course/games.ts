@@ -3,11 +3,12 @@ import { checkJson, type JsonSchema, type Model, type Request, type Response } f
 import { jsonOf } from "../answer.ts";
 import { addUsage, askTwice, CallLog, type Checked, lostMessage, settleLost, type Usage, userMessage } from "../call-log.ts";
 import type { LostCall } from "../calls.ts";
+import { hash53 } from "../seen.ts";
 import type { StateStore } from "../state.ts";
 import type { Held } from "./pieces.ts";
 import type { SetKind } from "./problem-sets.ts";
 import { GRAPH_BUILDER_SYSTEM } from "./prompts.ts";
-import { graphLogKey, setAsideIfLibraryGrew } from "./set-aside.ts";
+import { setAsideEarlierVersion } from "./set-aside.ts";
 
 export const GAME_FORMS = ["what-does-this-need", "spot-the-wrong-step", "match-statement-to-name", "daily-puzzle", "olympiad-of-the-week"] as const;
 export type GameForm = (typeof GAME_FORMS)[number];
@@ -188,6 +189,13 @@ export const HINTS_SCHEMA: JsonSchema = {
 };
 
 export const GAMES_TAG = "lara-bok:course-games";
+/**
+ * The key of every call of stage E. It names no graph: each call's window is the hash of its own
+ * message, so a grown library asks again only the calls whose message changed (a new concept for
+ * the wrong-step game, an olympiad problem of the week whose tags changed), and the log is never
+ * set aside for it.
+ */
+export const GAMES_LOG_KEY = "games-v2";
 
 export interface GamesOptions {
   graph: Graph;
@@ -204,7 +212,7 @@ export interface GamesOptions {
   estimateUsd?: (request: Request) => number;
   retryLost?: boolean;
   onLost?: (lost: readonly LostCall[]) => Promise<void>;
-  /** Told in one line when a call log written for a smaller library is set aside. */
+  /** Told in one line when a call log of an earlier version is set aside. */
   onSetAside?: (line: string) => void;
 }
 
@@ -225,28 +233,27 @@ export async function generateGames(o: GamesOptions): Promise<GamesResult> {
   const puzzles = [...o.setProblems].filter(([, k]) => k === "puzzle").map(([id]) => id);
   const olympiad = [...o.setProblems].filter(([, k]) => k === "olympiad").map(([id]) => id);
   const wrongFor = o.wrongStepConcepts ?? o.graph.concepts.filter((c) => c.kind === "theorem" || c.kind === "technique").slice(0, 3).map((c) => c.id);
-  const base = "games-" + shortHash(JSON.stringify([o.graph.concepts.map((c) => [c.id, c.one_line]), olympiad, wrongFor, weeks, "course-games-v1"]));
-  const key = graphLogKey(base, o.graph);
-  await setAsideIfLibraryGrew({ store: o.store, path: o.calls, key, base, graph: o.graph, say: o.onSetAside ?? (() => {}), what: "games" });
+  await setAsideEarlierVersion({ store: o.store, path: o.calls, key: GAMES_LOG_KEY, say: o.onSetAside ?? (() => {}), what: "games" });
   const log = await CallLog.open({
-    store: o.store, path: o.calls, key, olderKeys: [base], model: o.model, tag: GAMES_TAG,
-    otherJob: "lara-bok: the games call log belongs to another graph; the graph changed since it was written",
+    store: o.store, path: o.calls, key: GAMES_LOG_KEY, model: o.model, tag: GAMES_TAG,
+    otherJob: "lara-bok: the games call log belongs to another job",
     ...(o.estimateUsd ? { estimateUsd: o.estimateUsd } : {}),
   });
   const usage: Usage = { calls: 0, inputTokens: 0, outputTokens: 0 };
   await settleLost(log, usage, o.onLost, async () => {});
   const held: Held[] = [];
   const games: Game[] = [...needGames(o.graph), ...matchGames(o.graph), ...dailyPuzzles(puzzles, days)];
-  const ask = async <T>(slot: number, schema: JsonSchema, name: string, message: string, check: (json: unknown) => Checked<T>): Promise<T | null> => {
-    if (log.blocked.has(slot) && o.retryLost !== true) throw new Error(lostMessage(slot));
-    const done = await askTwice(log, slot, { system: GRAPH_BUILDER_SYSTEM, json: { schema, name }, temperature: 0 }, userMessage(message),
+  const ask = async <T>(schema: JsonSchema, name: string, message: string, check: (json: unknown) => Checked<T>): Promise<T | null> => {
+    const window = hash53(shortHash(name + "\n" + message));
+    if (log.blocked.has(window) && o.retryLost !== true) throw new Error(lostMessage(window));
+    const done = await askTwice(log, window, { system: GRAPH_BUILDER_SYSTEM, json: { schema, name }, temperature: 0 }, userMessage(message),
       (r: Response) => check(jsonOf(r)), (u) => addUsage(usage, u));
     if (!done.ok) held.push({ stage: "E", what: name, faults: done.faults });
     return done.ok ? done.value : null;
   };
   if (wrongFor.length > 0) {
     const menu = wrongFor.map((id) => o.graph.concepts.find((c) => c.id === id)).filter((c) => c !== undefined).map((c) => "- " + c.id + ": " + c.title + ". " + c.one_line);
-    const made = await ask(0, WRONG_STEP_SCHEMA, "spot_the_wrong_step", [
+    const made = await ask(WRONG_STEP_SCHEMA, "spot_the_wrong_step", [
       "Task: for each concept below write one short worked argument of 3 to 8 steps about it with exactly one wrong step, for a spot-the-wrong-step game.",
       "Give the claim, the steps, the 0-based index of the wrong step and why it is wrong. Use the concept ids as given.",
       "Concepts:\n" + menu.join("\n"),
@@ -266,7 +273,7 @@ export async function generateGames(o: GamesOptions): Promise<GamesResult> {
     const statement = o.statements.get(problem);
     const p = o.graph.problems.find((x) => x.id === problem)!;
     const shown = statement ?? (p.statement[0]?.kind === "text" ? p.statement[0].text : problem);
-    const hints = await ask(week, HINTS_SCHEMA, "olympiad_hints_week_" + week, [
+    const hints = await ask(HINTS_SCHEMA, "olympiad_hints_week_" + week, [
       "Task: write three hints for this olympiad problem, for a learner who wants to solve it alone.",
       "Level 1 points to the idea, level 2 says more, level 3 says the most without solving it. Never give the answer or the solution.",
       "The concepts it needs: " + p.concepts.join(", "),

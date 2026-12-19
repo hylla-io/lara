@@ -97,22 +97,43 @@ describe("a course whose book list grows", () => {
     expect(plan.some((c) => c.what.startsWith("trig: the outline"))).toBe(false);
   });
 
-  test("a run after the book list grew sets the curriculum, games and problem-set logs of the smaller library aside, says so, and goes on", async () => {
+  test("a run after the book list grew sets the curriculum log of the smaller library aside; the problem-set and games logs stay and only changed calls are asked", async () => {
     const t = folder(fakeSavant());
     t.books([trigEntry]);
     expect(await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", ...prices], t.d)).toBe(0);
     const old = t.store.files.get("lib/jobs/curriculum-units-calls.jsonl");
+    const oldSets = t.store.files.get("lib/jobs/sets-calls.jsonl");
+    const oldGames = t.store.files.get("lib/jobs/games-calls.jsonl");
     expect(old).toBeDefined();
+    expect(oldSets).toBeDefined();
+    expect(oldGames).toBeDefined();
     t.books([trigEntry, proofEntry]);
     t.lines.length = 0;
     expect(await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", ...prices], t.d)).toBe(0);
     const out = t.lines.join("\n");
-    for (const what of ["curriculum", "games", "problem-set"])
-      expect(out).toMatch(new RegExp("The " + what + " call log was written for a smaller library \\(pocket-puzzles, practice-olympiad, trig\\)|The " + what + " call log was written for a smaller library \\(trig\\)", "u"));
+    expect(out).toMatch(/The curriculum call log was written for a smaller library \(pocket-puzzles, practice-olympiad, trig\)|The curriculum call log was written for a smaller library \(trig\)/u);
+    expect(out).not.toContain("problem-set call log");
+    expect(out).not.toContain("games call log");
+    // The two logs grow in place: every line of the smaller library's run is still there, first.
+    expect(t.store.files.get("lib/jobs/sets-calls.jsonl")!.startsWith(oldSets!)).toBe(true);
+    expect(t.store.files.get("lib/jobs/games-calls.jsonl")!.startsWith(oldGames!)).toBe(true);
     const kept = [...t.store.files.keys()].filter((p) => /^lib\/jobs\/curriculum-units-calls\.[0-9a-z]+\.jsonl$/u.test(p));
     expect(kept).toHaveLength(1);
     expect(t.store.files.get(kept[0]!)).toBe(old!);
     expect(out).toContain("6 units");
+  });
+
+  test("a problem-set or games log of the earlier version (keyed by the whole graph) is set aside once, said in one line", async () => {
+    const t = folder(fakeSavant());
+    const line = (key: string) => JSON.stringify({ v: 1, type: "intent", id: "w0-a0-0", key, window: 0, attempt: 0, requests: 1, estimateUsd: 0 }) + "\n"
+      + JSON.stringify({ v: 1, type: "result", id: "w0-a0-0", outcome: "ok", text: "{}", json: {}, usage: { requests: 1, inputTokens: 1, outputTokens: 1 } }) + "\n";
+    t.store.files.set("lib/jobs/sets-calls.jsonl", line("sets-0a1b2c3d-99887766@trig"));
+    t.store.files.set("lib/jobs/games-calls.jsonl", line("games-b31e97db@trig"));
+    expect(await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", ...prices], t.d)).toBe(0);
+    const out = t.lines.join("\n");
+    expect(out).toContain("The problem-set call log was written by an earlier version of this stage; it was set aside as sets-calls.0a1b2c3d.jsonl and its calls are asked again.");
+    expect(out).toContain("The games call log was written by an earlier version of this stage; it was set aside as games-calls.b31e97db.jsonl and its calls are asked again.");
+    expect(t.store.files.get("lib/jobs/sets-calls.0a1b2c3d.jsonl")).toBe(line("sets-0a1b2c3d-99887766@trig"));
   });
 });
 

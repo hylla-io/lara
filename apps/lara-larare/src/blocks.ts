@@ -1,4 +1,4 @@
-import { checkJson, type JsonSchema } from "uttag";
+import { checkJson, type JsonSchema } from "uttag/core";
 
 /** What a remembered note is about. */
 export const NOTE_KINDS = ["misconception", "worked", "preference"] as const;

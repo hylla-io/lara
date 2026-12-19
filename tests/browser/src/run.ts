@@ -34,6 +34,7 @@ import { appletSeamSteps } from "./applet-seam.ts";
 import { explainerSteps } from "./explainers.ts";
 import { appletLogSteps } from "./applet-log.ts";
 import { fixesSteps } from "./fixes.ts";
+import { deviceModelSteps } from "./device-models.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -178,6 +179,8 @@ async function main(): Promise<number> {
     await appletSeamSteps(suite, browser, server.base, shots);
     // 9. Inside Zephium the host's log is the source of truth: strokes in the log, a reload with IndexedDB wiped, the Mac away.
     await appletLogSteps(suite, browser, server.base, shots);
+    // 9b. Device models: inside Zephium with the Mac off, reading, the tutor and Settings through a connection.
+    await deviceModelSteps(suite, browser, server.base, shots);
     // 10. What the owner saw live, on its own server: Check again, numbered ideas, search rows, views, lines at "=", \lim, Start over.
     await fixesSteps(suite, browser, shots);
   } finally {

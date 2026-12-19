@@ -100,3 +100,11 @@ describe("buildContext", () => {
     expect(c.text).not.toContain("a line of my work 0\n");
   });
 });
+
+test("what the tutor cannot see this time is kept whole after the rules, whatever the budget", () => {
+  const ctx = buildContext(trigGraph(), { rules: turnRules({ problemId: null, given: 0, question: "what is a slope" }), unavailable: ["The Mac is off.", "No course map."], budget: 1 });
+  expect(ctx.text).toContain("Not available to you this time");
+  expect(ctx.text).toContain("- The Mac is off.");
+  expect(ctx.text.indexOf("Turn rules:")).toBeLessThan(ctx.text.indexOf("Not available"));
+  expect(ctx.kept.unavailable).toBe(2);
+});

@@ -117,6 +117,12 @@ export interface ContextInput {
   /** Most tokens for the context. Default 1500. */
   budget?: number;
   count?: (text: string) => number;
+  /**
+   * What the tutor cannot see this time, in plain lines (a device with the Mac off: the course,
+   * his books, his progress). Always kept whole, right after the turn's rules, so the tutor says
+   * so plainly instead of guessing.
+   */
+  unavailable?: readonly string[];
 }
 
 export interface BuiltContext extends Fitted {
@@ -206,6 +212,12 @@ export function buildContext(graph: Graph, input: ContextInput): BuiltContext {
           rules.answerAllowed ? "He asked plainly for the answer: you may give it in an answer block." : "Do not give the final answer.",
         ];
   parts.push({ key: "rules", priority: 0, header: "Turn rules:", lines: ruleLines });
+  if (input.unavailable !== undefined && input.unavailable.length > 0) {
+    parts.push({
+      key: "unavailable", priority: 0, header: "Not available to you this time (say so plainly when the question needs it; never guess it):",
+      lines: input.unavailable.map((l) => `- ${l}`),
+    });
+  }
   parts.push({ key: "where", priority: 1, header: "Where he is looking:", lines: looking });
 
   if (problem !== undefined) {

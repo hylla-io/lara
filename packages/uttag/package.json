@@ -5,6 +5,7 @@
   "description": "The model connection: one small interface to a language model, with adapters, limits and a local ledger.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./core": "./src/core.ts"
   }
 }

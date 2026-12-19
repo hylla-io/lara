@@ -27,6 +27,11 @@ export interface Request {
   readonly signal?: AbortSignal;
   /** What the call is for; the ledger groups spend by it. */
   readonly tag?: string;
+  /**
+   * With a client that streams: each piece of the answer's text as it arrives, for a page that
+   * shows progress. The response is still the whole answer, read and checked as before.
+   */
+  readonly onDelta?: (text: string) => void;
 }
 
 export interface Usage {

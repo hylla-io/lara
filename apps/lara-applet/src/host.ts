@@ -12,7 +12,9 @@
  * (calls.rs door_script, the settle function).
  *
  * Zephium's source was changing while this was written (calls.rs and connections.rs of Dec 18,
- * 21:17; app/applet_host.rs not yet calling the new send_api). In that newest calls.rs: request
+ * 21:17; app/applet_host.rs not yet calling the new send_api). The calls, connections and their
+ * contract (BRIDGE.md) have since moved to crates/zephium-applet/src; the glue is still
+ * crates/zephium-mobile/src/app/applet_host.rs. In that newest calls.rs: request
  * takes bytes (bodyBase64), answers bytes as bodyBase64, and is signed with the device key like a
  * sync request (calls.rs send_api); connections.* reaches an outside OpenAI-compatible API under a
  * key the page never sees (connections.rs). Line numbers below are of that file.
@@ -217,7 +219,30 @@ export interface AppletConnections {
   /** Whole: the AppletAnswer shape. With stream: {status, headers, streamId}, then applet-stream events. */
   request(request: OutsideRequest): Promise<AppletAnswer | { readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly streamId: number }>;
   cancel(streamId: number): Promise<unknown>;
+  /** Today's use of a connection and its daily caps (BRIDGE.md, "Daily caps"); missing in a Zephium built before them. */
+  usage?(connection: string): Promise<AppletConnectionUsage>;
 }
+
+/** connections.usage's answer: counts of this device's local day; a cap of 0 is no cap. */
+export interface AppletConnectionUsage {
+  readonly tokensToday: number;
+  readonly requestsToday: number;
+  readonly tokenCap: number;
+  readonly requestCap: number;
+  /** Epoch milliseconds of the next local midnight. */
+  readonly resetsAt: number;
+}
+
+/** The headers connections.request passes (BRIDGE.md; connections.rs PAGE_HEADERS). */
+export const CONNECTION_PAGE_HEADERS: readonly string[] = ["content-type", "accept", "openai-organization", "openai-project", "openai-beta", "http-referer", "x-title"];
+/** The headers of an outside answer the page sees (BRIDGE.md). */
+export const CONNECTION_ANSWER_HEADERS: readonly string[] = ["content-type", "retry-after", "x-request-id", "location"];
+/** Outside bounds (BRIDGE.md): 30 requests of an applet at once, 4 whole answers at once, 4 streams in the app, a part at most 64 KiB, 16 MiB of answer. */
+export const MAX_OUTSIDE_AT_ONCE = 30;
+export const MAX_OUTSIDE_WHOLE = 4;
+export const MAX_STREAMS = 4;
+export const MAX_STREAM_PART = 64 * 1024;
+export const MAX_CONNECTIONS = 8;
 
 /** The applet-stream event's detail (connections.rs pump, 603-655). */
 export type AppletStreamDetail =

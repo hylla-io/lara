@@ -31,6 +31,8 @@ import {
   type SettingsPatch,
 } from "./canvas.ts";
 
+/** The longest name of the reader's model kept on a reading. */
+export const MAX_READER_MODEL = 200;
 export const KIND_STROKE_ADD = "stroke.add";
 export const KIND_STROKE_HIDE = "stroke.hide";
 export const KIND_STROKE_SHOW = "stroke.show";
@@ -193,6 +195,8 @@ export type Change =
       readonly error?: string;
       /** Who set a converted result: the reader, or the person correcting it by hand. */
       readonly by?: "reader" | "person";
+      /** With by "reader": the model that read it, as the provider named it (a reading made on a device names it). */
+      readonly model?: string;
       readonly meta?: ChangeMeta;
     }
   | { readonly kind: "canvas.portal.set"; readonly v: 1; readonly page: string; readonly portal: PortalShape; readonly meta?: ChangeMeta }
@@ -353,13 +357,14 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       return withMeta({ kind, v: 1, page: page(p), region: readCanvasId(p.region, kind + ": region") }, meta(p.meta));
     }
     case "canvas.region.state": {
-      const p = exactKeys(payload, kind, ["v", "page", "region", "state"], ["want", "image", "result", "error", "by", "meta"]);
+      const p = exactKeys(payload, kind, ["v", "page", "region", "state"], ["want", "image", "result", "error", "by", "model", "meta"]);
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       if (!isRegionState(p.state)) throw new ContractError(kind + ": state must be ink, converting, converted or failed");
       checkStateFields(p.state, p, kind);
       if (p.want !== undefined && !isConvertWant(p.want)) throw new ContractError(kind + ": want must be text, latex, lean, graph, image or auto");
       if (p.error !== undefined && (typeof p.error !== "string" || p.error.length > MAX_REGION_ERROR)) throw new ContractError(kind + ": error must be text of at most " + MAX_REGION_ERROR + " characters");
       if (p.by !== undefined && p.by !== "reader" && p.by !== "person") throw new ContractError(kind + ': by must be "reader" or "person"');
+      if (p.model !== undefined && (p.by !== "reader" || typeof p.model !== "string" || p.model === "" || p.model.length > MAX_READER_MODEL)) throw new ContractError(kind + ': model is the reader\'s model, 1 to ' + MAX_READER_MODEL + ' characters, with by "reader"');
       const change = {
         kind,
         v: 1,
@@ -371,6 +376,7 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
         ...(p.result !== undefined ? { result: readRegionResult(p.result, kind + ": result") } : {}),
         ...(p.error !== undefined ? { error: p.error as string } : {}),
         ...(p.by !== undefined ? { by: p.by as "reader" | "person" } : {}),
+        ...(p.model !== undefined ? { model: p.model as string } : {}),
       } as const;
       return withMeta(change, meta(p.meta));
     }

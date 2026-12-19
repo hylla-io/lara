@@ -103,6 +103,9 @@ export async function fixesSteps(suite: Suite, browser: Browser, shots: string):
         assert(!/Theorem 1\.3/.test(await page.locator(".wild-card").innerText()), "Surprise offers the numbered idea");
         assert((await primaries(page)) === 1, "the track's Surprise has " + (await primaries(page)) + " primary actions");
         await page.goto(base + "/course.html#/concept/c%2Flimit?view=wild");
+        // Only the hash changed, so the track's Surprise stays on screen until the concept is read; slid to
+        // Limit, it too draws Limit's maths in a wild card, with Open as its primary. Wait for the concept's own heading.
+        await page.locator('main[data-view="wild"] .head h1', { hasText: "Limit" }).waitFor();
         await page.locator(".wild-card .index-gist .imath svg").first().waitFor();
         assert((await primaries(page)) === 1, "Surprise on a concept has " + (await primaries(page)) + " primary actions");
         assert((await page.locator("main .btn.primary:visible").innerText()).trim() === "Another idea", "the one primary action is not Another idea");

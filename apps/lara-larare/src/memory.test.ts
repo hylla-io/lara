@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import {
-  addNote, deleteNote, editNote, emptyNotes, fileNotesStore, MAX_NOTES, type Notes, type NotesFiles, notesPath, parseNotes,
-} from "./memory.ts";
+import { addNote, deleteNote, editNote, emptyNotes, MAX_NOTES, type Notes, parseNotes } from "./memory.ts";
+import { fileNotesStore, type NotesFiles, notesPath } from "./memory-file.ts";
 
 const ok = (r: ReturnType<typeof addNote>): Notes => {
   if (!r.ok) throw new Error(r.error);

@@ -10,6 +10,13 @@ import { mathRow, meaningFacts, parseOpenness, readerRow, type Row, setupLines, 
 /** The switch for search by meaning (CONTRACT.md, "Search"). */
 const API_SEARCH_MEANING = "/api/search/meaning";
 import { mountShell, parseTheme, setTheme, themeChoice } from "./shell.ts";
+import { appletParts } from "./applet-boot.ts";
+import { connectionsOf, type DeviceHost, deviceState, keptSettings, usedToday } from "./device-models.ts";
+import {
+  DEFAULT_READ_MODEL, DEFAULT_TUTOR_MODEL, hostCapWords, isModelId, KV_CAP_TOKENS, KV_CONNECTION, KV_READ_MODEL, KV_TUTOR_MODEL, NO_CONNECTION_LINE, readCapInput, usageWords,
+} from "./device-settings.ts";
+import { el } from "./dom.ts";
+import { inApplet } from "./transport.ts";
 
 const shell = mountShell({ place: "settings" });
 
@@ -119,3 +126,89 @@ meaningSwitch.addEventListener("click", async () => {
 
 retry.addEventListener("click", () => void load());
 void load();
+
+// ---- when the Mac is off (inside Zephium only) -------------------------------------------------------
+
+const awaySect = must<HTMLElement>("#away-sect");
+const awayNone = must<HTMLElement>("#away-none");
+const awayNoneWords = must<HTMLElement>("#away-none-words");
+const awaySet = must<HTMLElement>("#away-set");
+const awayConns = must<HTMLUListElement>("#away-conns");
+const awayRead = must<HTMLInputElement>("#away-read");
+const awayTutor = must<HTMLInputElement>("#away-tutor");
+const awayCap = must<HTMLInputElement>("#away-cap");
+const awayUsed = must<HTMLElement>("#away-used");
+const awaySpend = must<HTMLElement>("#away-spend");
+const awaySaid = must<HTMLElement>("#away-said");
+
+/** The section, drawn from kv and the host's connections; a browser has neither, and the section stays hidden. */
+async function loadAway(): Promise<void> {
+  const applet = appletParts();
+  if (applet === null || !inApplet()) return;
+  const host = applet.host as unknown as DeviceHost;
+  awaySect.hidden = false;
+  const state = await deviceState(host);
+  if (state.kind === "no-connections") {
+    awayNoneWords.textContent = NO_CONNECTION_LINE;
+    awayNone.hidden = false;
+    awaySet.hidden = true;
+    return;
+  }
+  awayNone.hidden = true;
+  awaySet.hidden = false;
+  const chosen = state.kind === "ready" ? state.connection : null;
+  awayConns.replaceChildren(
+    ...state.list.map((c) => {
+      const id = "away-conn-" + c.name;
+      const input = Object.assign(document.createElement("input"), { type: "radio", name: "away-conn", id, value: c.name, checked: c.name === chosen });
+      input.addEventListener("change", () => void saveAway(KV_CONNECTION, c.name, "Lära uses " + c.name + " when the Mac is off."));
+      const label = el("label", { attrs: { for: id } }, [el("b", { text: c.name }), el("span", { class: "muted", text: " · " + c.host })]);
+      return el("li", {}, [input, label]);
+    }),
+  );
+  if (chosen === null) awaySaid.textContent = "Choose a connection to use when the Mac is off.";
+  awayRead.value = state.settings.readModel;
+  awayTutor.value = state.settings.tutorModel;
+  awayCap.value = String(state.settings.capTokens);
+  await drawUsage(host, state.settings.capTokens, chosen);
+}
+
+async function drawUsage(host: DeviceHost, cap: number, connection: string | null): Promise<void> {
+  awayUsed.textContent = usageWords(await usedToday(host), cap);
+  const c = connectionsOf(host);
+  let counted: Parameters<typeof hostCapWords>[0] = null;
+  if (connection !== null && c?.usage !== undefined) counted = await c.usage(connection).catch(() => null);
+  awaySpend.textContent = hostCapWords(counted);
+}
+
+async function saveAway(key: string, value: string | number, said: string): Promise<void> {
+  const applet = appletParts();
+  if (applet === null) return;
+  try {
+    await applet.host.kv.set(key, value);
+    awaySaid.textContent = said;
+  } catch {
+    awaySaid.textContent = "That was not kept. Try again.";
+  }
+  const host = applet.host as unknown as DeviceHost;
+  const s = await keptSettings(host);
+  await drawUsage(host, s.capTokens, (await deviceState(host)).kind === "ready" ? s.connection : null);
+}
+
+awayRead.addEventListener("change", () => {
+  const v = awayRead.value.trim();
+  if (!isModelId(v)) return void (awaySaid.textContent = "A model id is like " + DEFAULT_READ_MODEL + ". The one before is kept.");
+  void saveAway(KV_READ_MODEL, v, "Handwriting is read by " + v + " when the Mac is off.");
+});
+awayTutor.addEventListener("change", () => {
+  const v = awayTutor.value.trim();
+  if (!isModelId(v)) return void (awaySaid.textContent = "A model id is like " + DEFAULT_TUTOR_MODEL + ". The one before is kept.");
+  void saveAway(KV_TUTOR_MODEL, v, "The tutor uses " + v + " when the Mac is off.");
+});
+awayCap.addEventListener("change", () => {
+  const n = readCapInput(awayCap.value);
+  if (n === null) return void (awaySaid.textContent = "Write a whole number of tokens, such as 200000. The number before is kept.");
+  void saveAway(KV_CAP_TOKENS, n, "Lära stops at " + n.toLocaleString("en-US") + " tokens a day.");
+});
+
+void loadAway();

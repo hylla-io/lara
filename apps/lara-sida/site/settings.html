@@ -50,6 +50,33 @@
     </details>
   </div>
 
+  <section class="sect" id="away-sect" aria-labelledby="away-h" hidden>
+    <h2 class="sect-h" id="away-h">When the Mac is off</h2>
+    <p class="small muted">With the Mac off, Lära can read handwriting, answer as the tutor and make explainers on this device, through a connection you added in Zephium. Its key stays in Zephium. Checking maths with SymPy and Lean waits for the Mac.</p>
+    <div class="note" id="away-none" role="status" hidden><p id="away-none-words"></p></div>
+    <div id="away-set" hidden>
+      <fieldset class="choices">
+        <legend class="sect-h">Connection</legend>
+        <ul class="options" id="away-conns"></ul>
+      </fieldset>
+      <div class="set">
+        <label class="t" for="away-read"><b>Model that reads handwriting</b><span>An OpenRouter model id. Asked of the same providers as on the Mac, in order.</span></label>
+      </div>
+      <div class="field"><input id="away-read" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="away-said"></div>
+      <div class="set">
+        <label class="t" for="away-tutor"><b>Model for the tutor and explainers</b><span>An OpenRouter model id.</span></label>
+      </div>
+      <div class="field"><input id="away-tutor" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="away-said"></div>
+      <div class="set">
+        <label class="t" for="away-cap"><b>Tokens a day</b><span>Lära counts each answer's tokens and stops at this number. 0 sends nothing.</span></label>
+      </div>
+      <div class="field"><input id="away-cap" type="text" inputmode="numeric" autocomplete="off" aria-describedby="away-used away-said"></div>
+      <p class="num" id="away-used"></p>
+      <p class="small" id="away-spend"></p>
+      <p class="small muted" id="away-said" role="status"></p>
+    </div>
+  </section>
+
   <section class="sect" aria-labelledby="look-h">
     <h2 class="sect-h" id="look-h">Appearance</h2>
     <div class="set">

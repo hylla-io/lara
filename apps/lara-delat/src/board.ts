@@ -94,6 +94,8 @@ export interface CanvasRegion {
   readonly error?: string;
   /** Who made the converted result: the reader, or the person (a typed or corrected result). */
   readonly by?: "reader" | "person";
+  /** The model that read it, when the reading named it (a reading made on a device does). */
+  readonly model?: string;
   /** Epoch milliseconds, as the writing device gave them. */
   readonly created: number;
   readonly changed: number;
@@ -130,6 +132,7 @@ interface LiveRegion {
   result?: RegionResult;
   error?: string;
   by?: "reader" | "person";
+  model?: string;
   created: number;
   changed: number;
   removed: boolean;
@@ -157,6 +160,7 @@ function toRegion(page: string, r: LiveRegion): CanvasRegion {
     ...(r.result !== undefined ? { result: r.result } : {}),
     ...(r.error !== undefined ? { error: r.error } : {}),
     ...(r.by !== undefined && r.result !== undefined ? { by: r.by } : {}),
+    ...(r.model !== undefined && r.by === "reader" && r.result !== undefined ? { model: r.model } : {}),
     created: r.created,
     changed: r.changed,
   };
@@ -201,10 +205,15 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
         if (change.image !== undefined) old.image = change.image;
         if (change.state === "converted" && change.result !== undefined) old.result = change.result;
         if (change.state === "converted" && change.by !== undefined) old.by = change.by;
+        if (change.state === "converted" && change.result !== undefined) {
+          if (change.model !== undefined) old.model = change.model;
+          else delete old.model;
+        }
         if (change.state === "ink") {
           delete old.result;
           delete old.image;
           delete old.by;
+          delete old.model;
         }
         if (change.state === "failed" && change.error !== undefined) old.error = change.error;
         else delete old.error;

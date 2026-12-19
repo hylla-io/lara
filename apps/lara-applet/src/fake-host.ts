@@ -3,7 +3,15 @@
  * (crates/zephium-mobile/src/applet/calls.rs, store.rs, app/applet_host.rs). The server is a
  * function the test gives; nothing reaches a network. Not modelled: the native rate bucket
  * (calls.rs Bucket), blobs fetched from the server on a miss, the signature headers the newest
- * Zephium adds to a request (the server here sees only the page's headers), and connections.*.
+ * Zephium adds to a request (the server here sees only the page's headers), the one-a-second
+ * refill of outside requests after the first 30, and the 30-events-a-second joining of parts.
+ *
+ * connections.* (crates/zephium-applet/src/BRIDGE.md, "connections"): list, request (whole and
+ * streamed), cancel and usage, with BRIDGE.md's checks and words. The outside endpoint is a
+ * function the test gives, as the server is; a streamed answer reaches the page as applet-stream
+ * events on the events target, after the call settles, cut at awkward places (inside a line,
+ * between "\r" and "\n", inside a character's bytes but never inside a character's text), one
+ * part an event loop turn, and exactly one done event.
  */
 import { sha256Hex } from "lara-delat";
 import {
@@ -36,6 +44,16 @@ import {
   PASSED_HEADERS,
   type PencilCapabilities,
   SINCE_BYTES,
+  APPLET_STREAM_EVENT,
+  type AppletConnectionUsage,
+  type AppletStreamDetail,
+  CONNECTION_ANSWER_HEADERS,
+  CONNECTION_PAGE_HEADERS,
+  MAX_CONNECTIONS,
+  MAX_OUTSIDE_AT_ONCE,
+  MAX_OUTSIDE_WHOLE,
+  MAX_STREAM_PART,
+  MAX_STREAMS,
 } from "./host.ts";
 
 /** What reaches the server: the request as the host checked it (method upper case, headers lower case, the body as bytes). */
@@ -59,6 +77,63 @@ export const NOT_TEXT_WORDS = "the server's answer is not text";
 export const TOO_LARGE_WORDS = "the applet's server sent an answer larger than allowed";
 export const BUSY_WORDS = "too many requests are running; try again shortly";
 
+/** What reaches an outside connection: the request as the host checked it, with the key the host added. */
+export interface OutsideSeen {
+  readonly connection: string;
+  /** The base's origin and prefix, then the path: what Zephium would ask for. */
+  readonly url: string;
+  readonly method: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: Uint8Array;
+  readonly stream: boolean;
+}
+
+/** One outside connection as the owner set it up in Settings › Applets. key absent: its key is missing. */
+export interface FakeConnection {
+  readonly name: string;
+  readonly base: string;
+  readonly key?: string;
+  /** Daily caps (BRIDGE.md, "Daily caps"); 0 or absent is no cap. */
+  readonly tokenCap?: number;
+  readonly requestCap?: number;
+}
+
+export type FakeOutside = (request: OutsideSeen) => Promise<Response> | Response;
+
+export interface FakeConnectionsOptions {
+  readonly list: readonly FakeConnection[];
+  readonly outside: FakeOutside;
+  /** How a streamed text is cut into parts; awkwardParts by default. */
+  readonly split?: (text: string) => string[];
+  /** false: connections.usage is missing, as in a Zephium built before the daily caps. */
+  readonly usage?: boolean;
+}
+
+export const OUTSIDE_UNREACHABLE = "the connection's server cannot be reached";
+export const STREAM_CANCELLED_WORDS = "the stream was cancelled";
+export const TOKEN_CAP_WORDS = "connections.request: this connection has used its tokens for today; the cap resets at midnight, this device's time";
+export const REQUEST_CAP_WORDS = "connections.request: this connection has made its requests for today; the cap resets at midnight, this device's time";
+
+/**
+ * Cuts a text at awkward places: lengths 1, 2, 3, 5, 8, 13, 1, 2... so a cut falls inside "data:",
+ * inside JSON, between "\r" and "\n" and between lines; never inside a UTF-16 surrogate pair, as
+ * the host's text never holds half a character.
+ */
+export function awkwardParts(text: string): string[] {
+  const steps = [1, 2, 3, 5, 8, 13];
+  const out: string[] = [];
+  let at = 0;
+  let i = 0;
+  while (at < text.length) {
+    let end = Math.min(text.length, at + steps[i++ % steps.length]!);
+    const code = text.charCodeAt(end - 1);
+    if (end < text.length && code >= 0xd800 && code <= 0xdbff) end += 1;
+    out.push(text.slice(at, end));
+    at = end;
+  }
+  return out;
+}
+
 export interface FakeHost extends AppletHost {
   /** Every request the server saw, in order. */
   readonly passed: readonly PassedRequest[];
@@ -68,6 +143,12 @@ export interface FakeHost extends AppletHost {
   setReachable(on: boolean): void;
   /** Changes the sync status and fires applet-sync on the events target, as a round's end does. */
   setSync(change: Partial<AppletSyncStatus>, pulled?: number): void;
+  /** Every request that reached an outside connection, in order. */
+  readonly outsidePassed: readonly OutsideSeen[];
+  /** false: every outside request fails as when the network is gone. */
+  setOutsideReachable(on: boolean): void;
+  /** Streams open now in the whole app. */
+  openStreams(): number;
   /** Entries a round pulled from the server (made on other devices). */
   pull(entries: readonly { readonly id: string; readonly device: string; readonly seq: number; readonly time: number; readonly kind: string; readonly payload: AppletJson }[]): void;
 }
@@ -138,7 +219,7 @@ async function bytesOf(d: unknown): Promise<Uint8Array> {
  * textOnly: answer as a Zephium built before bodyBase64 (calls.rs of Dec 18 03:38): body text
  * only, bodyBase64 and binary refused as unknown keys, a non-UTF-8 answer refused.
  */
-export function createFakeHost(options: { server: FakeServer; events?: EventTarget; device?: string; now?: () => number; name?: string; serverOrigin?: string; textOnly?: boolean }): FakeHost {
+export function createFakeHost(options: { server: FakeServer; events?: EventTarget; device?: string; now?: () => number; name?: string; serverOrigin?: string; textOnly?: boolean; connections?: FakeConnectionsOptions }): FakeHost {
   const device = options.device ?? "dGhpcy1pcy1hLWRldmljZQ";
   const now = options.now ?? (() => Date.now());
   const events = options.events ?? new EventTarget();
@@ -175,6 +256,7 @@ export function createFakeHost(options: { server: FakeServer; events?: EventTarg
   const pending = (): number => entries.filter((e) => e.mine && !e.sent).length;
 
   const caps: PencilCapabilities = { model: "unknown", hover: false, squeeze: false, roll: false, haptics: false };
+  const outside = makeConnections(options.connections, events, call, now);
 
   return {
     name: "zephium",
@@ -349,6 +431,10 @@ export function createFakeHost(options: { server: FakeServer; events?: EventTarg
         }),
     },
 
+    ...(outside !== null ? { connections: outside.connections } : {}),
+    outsidePassed: outside?.passed ?? [],
+    setOutsideReachable: (on: boolean) => outside?.setReachable(on),
+    openStreams: () => outside?.open() ?? 0,
     setReachable(on: boolean) {
       reachable = on;
     },
@@ -363,4 +449,221 @@ export function createFakeHost(options: { server: FakeServer; events?: EventTarg
       }
     },
   };
+}
+
+// ---- connections ------------------------------------------------------------------------------------
+
+const CONNECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** Zephium's plain path check (calls.rs is_plain_path), for a path relative to a connection's base. */
+function plainRelativePath(path: string): boolean {
+  const plain = [...path].every((c) => /^[A-Za-z0-9]$/.test(c) || "-._~!$&'()*+,;=:@/?%".includes(c));
+  const route = (path.split("?")[0] ?? "").toLowerCase();
+  return plain && byteLength(path) <= MAX_API_PATH && !path.includes("..") && !path.includes("//") && !["%2e", "%2f", "%5c"].some((e) => route.includes(e));
+}
+
+/** connections.request's checks, in connections.rs parse_request's order; the words of the first that fails. */
+export function outsideRequestProblem(a: Record<string, unknown>): string | null {
+  const OP = "connections.request";
+  if (typeof a.connection !== "string" || !CONNECTION_NAME.test(a.connection)) return OP + ": connection must be the name of a connection";
+  if (typeof a.method !== "string" || !(APPLET_METHODS as readonly string[]).includes(a.method.toUpperCase())) return OP + ": method must be GET, HEAD, POST, PUT or DELETE";
+  const raw = typeof a.path === "string" ? a.path : "";
+  const path = raw.startsWith("/") ? raw.slice(1) : raw;
+  const first = path.split(/[/?]/)[0] ?? "";
+  if (path === "" || path.startsWith("/") || first.includes(":") || !plainRelativePath(path)) return OP + ": path must be a plain relative API path, such as chat/completions";
+  for (const [n, v] of Object.entries((a.headers ?? {}) as Record<string, string>).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) {
+    const name = n.toLowerCase();
+    if (name === "authorization" || name === "proxy-authorization" || name === "cookie" || name.startsWith("x-zs-")) return OP + ": the header " + name + " is set by Zephium";
+    if (!CONNECTION_PAGE_HEADERS.includes(name)) return OP + ": the header " + name + " is not allowed";
+    if (byteLength(v) > 256 || !/^[\x20-\x7e]*$/.test(v)) return OP + ": the header " + name + " is not plain";
+  }
+  return null;
+}
+
+/** The total_tokens of a whole JSON answer, or of the last data line that has one (BRIDGE.md, "Daily caps"). */
+function answerTokens(text: string, stream: boolean): number {
+  const read = (s: string): number | null => {
+    try {
+      const v = JSON.parse(s) as { usage?: { total_tokens?: unknown }; response?: { usage?: { total_tokens?: unknown } } };
+      const t = v.usage?.total_tokens ?? v.response?.usage?.total_tokens;
+      return typeof t === "number" && Number.isFinite(t) ? t : null;
+    } catch {
+      return null;
+    }
+  };
+  if (!stream) return read(text) ?? 0;
+  let last = 0;
+  for (const line of text.split(/\r\n|\r|\n/)) if (line.startsWith("data:")) last = read(line.slice(5).trim()) ?? last;
+  return last;
+}
+
+function makeConnections(
+  options: FakeConnectionsOptions | undefined,
+  events: EventTarget,
+  call: <T>(work: () => Promise<T>) => Promise<T>,
+  now: () => number,
+): { connections: NonNullable<AppletHost["connections"]>; passed: OutsideSeen[]; setReachable(on: boolean): void; open(): number } | null {
+  if (options === undefined) return null;
+  if (options.list.length > MAX_CONNECTIONS) throw new Error("an applet can have at most " + MAX_CONNECTIONS + " connections");
+  const passed: OutsideSeen[] = [];
+  const split = options.split ?? awkwardParts;
+  let reachable = true;
+  let atOnce = 0;
+  let whole = 0;
+  let nextId = 1;
+  const streams = new Map<number, { cancelled: boolean; ended: boolean }>();
+  const used = new Map<string, { day: string; tokens: number; requests: number }>();
+  const dayOf = (ms: number): string => new Date(ms).toDateString();
+  const usageOf = (name: string) => {
+    const u = used.get(name);
+    const today = dayOf(now());
+    if (u === undefined || u.day !== today) {
+      const fresh = { day: today, tokens: 0, requests: 0 };
+      used.set(name, fresh);
+      return fresh;
+    }
+    return u;
+  };
+  const emit = (detail: AppletStreamDetail): void => void events.dispatchEvent(new CustomEvent(APPLET_STREAM_EVENT, { detail }));
+  const turn = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+  const connections: NonNullable<AppletHost["connections"]> = {
+    list: () => call(async () => [...options.list].sort((a, b) => (a.name < b.name ? -1 : 1)).map((c) => {
+      const u = new URL(c.base);
+      return { name: c.name, host: u.port !== "" && u.port !== "443" ? u.hostname + ":" + u.port : u.hostname };
+    })),
+
+    cancel: (streamId) =>
+      call(async () => {
+        const s = typeof streamId === "number" ? streams.get(streamId) : undefined;
+        if (s === undefined || s.ended || s.cancelled) return false;
+        s.cancelled = true;
+        return true;
+      }),
+
+    ...(options.usage === false
+      ? {}
+      : {
+          usage: (name: string) =>
+            call(async (): Promise<AppletConnectionUsage> => {
+              if (typeof name !== "string" || !CONNECTION_NAME.test(name)) throw new AppletRuleError("connections.usage: connection must be the name of a connection");
+              const c = options.list.find((x) => x.name === name);
+              if (c === undefined) throw new AppletRuleError("connections.usage: no connection is named " + name);
+              const u = usageOf(name);
+              const midnight = new Date(now());
+              midnight.setHours(24, 0, 0, 0);
+              return { tokensToday: u.tokens, requestsToday: u.requests, tokenCap: c.tokenCap ?? 0, requestCap: c.requestCap ?? 0, resetsAt: midnight.getTime() };
+            }),
+        }),
+
+    request: (r) =>
+      call(async () => {
+        const wire = r !== null && typeof r === "object" && isBytes(r.body) ? { ...r, body: undefined, bodyBase64: b64(await bytesOf(r.body)) } : r;
+        const a = argsOf(overJson(wire), ["connection", "method", "path"], ["headers", "body", "bodyBase64", "stream", "binary"]);
+        if (typeof a.connection !== "string" || typeof a.method !== "string" || typeof a.path !== "string") throw new AppletRuleError("bad arguments: connection, method and path must be text");
+        const headersIn = a.headers ?? {};
+        if (typeof headersIn !== "object" || headersIn === null || Array.isArray(headersIn) || Object.values(headersIn).some((v) => typeof v !== "string")) throw new AppletRuleError("bad arguments: headers must map text to text");
+        if (a.body !== undefined && a.body !== null && typeof a.body !== "string") throw new AppletRuleError("bad arguments: body must be text");
+        if (a.stream !== undefined && typeof a.stream !== "boolean") throw new AppletRuleError("bad arguments: stream must be true or false");
+        if (a.binary !== undefined && typeof a.binary !== "boolean") throw new AppletRuleError("bad arguments: binary must be true or false");
+        const problem = outsideRequestProblem(a);
+        if (problem !== null) throw new AppletRuleError(problem);
+        let body: Uint8Array;
+        if (typeof a.body === "string" && typeof a.bodyBase64 === "string") throw new AppletRuleError("connections.request: give body or bodyBase64, not both");
+        if (typeof a.bodyBase64 === "string") {
+          if (a.bodyBase64.length > Math.ceil(MAX_REQUEST_BODY / 3) * 4) throw new AppletRuleError("connections.request: the body is larger than 13 MB");
+          try {
+            body = unb64(a.bodyBase64);
+          } catch {
+            throw new AppletRuleError("connections.request: bodyBase64 does not read");
+          }
+        } else body = encoder.encode(typeof a.body === "string" ? a.body : "");
+        if (body.length > MAX_REQUEST_BODY) throw new AppletRuleError("connections.request: the body is larger than 13 MB");
+        const c = options.list.find((x) => x.name === a.connection);
+        if (c === undefined) throw new AppletRuleError("connections.request: no connection is named " + a.connection);
+        if (c.key === undefined || c.key === "") throw new AppletRuleError("connections.request: the key of " + c.name + " is missing; set it again in Settings");
+        const stream = a.stream === true;
+        const binary = a.binary === true;
+        if (atOnce >= MAX_OUTSIDE_AT_ONCE) throw new AppletRuleError("too many outside requests; try again shortly");
+        if (stream && [...streams.values()].filter((s) => !s.ended).length >= MAX_STREAMS) throw new AppletRuleError("too many streams are open; try again shortly");
+        if (!stream && whole >= MAX_OUTSIDE_WHOLE) throw new AppletRuleError(BUSY_WORDS);
+        const u = usageOf(c.name);
+        if ((c.tokenCap ?? 0) > 0 && u.tokens >= c.tokenCap!) throw new AppletRuleError(TOKEN_CAP_WORDS);
+        if ((c.requestCap ?? 0) > 0 && u.requests >= c.requestCap!) throw new AppletRuleError(REQUEST_CAP_WORDS);
+        u.requests += 1;
+        const headers: Record<string, string> = {};
+        for (const [n, v] of Object.entries(headersIn as Record<string, string>)) headers[n.toLowerCase()] = v;
+        headers.authorization = "Bearer " + c.key;
+        const path = a.path.startsWith("/") ? a.path.slice(1) : a.path;
+        const seen: OutsideSeen = { connection: c.name, url: c.base.replace(/\/$/, "") + "/" + path, method: a.method.toUpperCase(), headers, body, stream };
+        atOnce++;
+        if (!stream) whole++;
+        let res: Response;
+        try {
+          if (!reachable) throw new AppletRuleError(OUTSIDE_UNREACHABLE);
+          passed.push(seen);
+          try {
+            res = await options.outside(seen);
+          } catch {
+            throw new AppletRuleError(OUTSIDE_UNREACHABLE);
+          }
+        } finally {
+          atOnce--;
+          if (!stream) whole--;
+        }
+        const out: Record<string, string> = {};
+        for (const name of CONNECTION_ANSWER_HEADERS) {
+          const v = res.headers.get(name);
+          if (v !== null) out[name] = v;
+        }
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (!stream) {
+          if (bytes.length > MAX_API_ANSWER) throw new AppletRuleError("the connection's server sent an answer larger than allowed");
+          let text: string | null = null;
+          if (!binary) {
+            try {
+              text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+            } catch {
+              text = null;
+            }
+          }
+          u.tokens += answerTokens(text ?? "", false);
+          return text !== null ? { status: res.status, headers: out, body: text } : { status: res.status, headers: out, body: "", bodyBase64: b64(bytes) };
+        }
+        const id = nextId++;
+        const state = { cancelled: false, ended: false };
+        streams.set(id, state);
+        void (async () => {
+          // Events come after the call settles, one part a turn.
+          await turn();
+          const end = (error?: string): void => {
+            state.ended = true;
+            emit(error === undefined ? { streamId: id, done: true } : { streamId: id, done: true, error });
+          };
+          if (binary) {
+            for (let at = 0; at < bytes.length; at += MAX_STREAM_PART) {
+              if (state.cancelled) return end(STREAM_CANCELLED_WORDS);
+              emit({ streamId: id, done: false, chunkBase64: b64(bytes.subarray(at, at + MAX_STREAM_PART)) });
+              await turn();
+            }
+            return state.cancelled ? end(STREAM_CANCELLED_WORDS) : end();
+          }
+          let text: string;
+          try {
+            text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+          } catch {
+            return end("the stream is not text; ask with binary: true");
+          }
+          for (const part of split(text)) {
+            if (state.cancelled) return end(STREAM_CANCELLED_WORDS);
+            for (let at = 0; at < part.length; at += MAX_STREAM_PART) emit({ streamId: id, done: false, text: part.slice(at, at + MAX_STREAM_PART) });
+            await turn();
+          }
+          u.tokens += answerTokens(text, true);
+          return state.cancelled ? end(STREAM_CANCELLED_WORDS) : end();
+        })();
+        return { status: res.status, headers: out, streamId: id };
+      }),
+  };
+  return { connections, passed, setReachable: (on) => void (reachable = on), open: () => [...streams.values()].filter((s) => !s.ended).length };
 }

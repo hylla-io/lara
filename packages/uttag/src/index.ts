@@ -1,7 +1,14 @@
 export type { Message, Model, Part, Request, Response, Usage } from "./types.ts";
 export { isModelError, ModelError, type ModelErrorKind, type ModelErrorOptions, providerMessage } from "./errors.ts";
 export { checkJson, type JsonSchema, type JsonType } from "./schema.ts";
-export { openAiCompatible, type OpenAiCompatibleOptions } from "./openai.ts";
+export { buildBody, openAiChat, type OpenAiChatOptions, openAiCompatible, type OpenAiCompatibleOptions, streamedBody } from "./openai.ts";
+export { fetchTransport, type FetchTransportOptions } from "./fetch-transport.ts";
+export type { ChatAnswer, ChatCall, Transport } from "./transport.ts";
+export { createSseReader, type SseReader } from "./sse.ts";
+export {
+  CONNECTION_HEADERS, type ConnectionHost, connectionTransport, type ConnectionTransportOptions, hostError, STREAM_CANCELLED, STREAM_EVENT, type StreamEvents,
+} from "./connection-transport.ts";
+export { DAY_CAP_MESSAGE, type DayCount, type DayTokensOptions, tokensToday, withDayTokens } from "./day-tokens.ts";
 export { CLAUDE_IMAGE_TYPES, claudeCode, type ClaudeCodeIsolation, type ClaudeCodeOptions } from "./claude-code.ts";
 export {
   claudeCodeStripped, type ClaudeCodeStrippedOptions, LOADING_FLAGS, STRIPPED_EXTRA_ARGS, STRIPPED_MODELS, strippedArgFaults, strippedArgs,

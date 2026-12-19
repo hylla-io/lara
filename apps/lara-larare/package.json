@@ -5,9 +5,11 @@
   "description": "The tutor: a person asks questions about what they study; a stripped-down agent answers from the concept graph.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./core": "./src/core.ts"
   },
   "dependencies": {
+    "@hylla-io/paj": "workspace:*",
     "karta": "workspace:*",
     "uttag": "workspace:*",
     "kvot": "workspace:*"

@@ -1,6 +1,6 @@
 import type { Problem } from "karta";
 import { type BlockKind, blockText, REPLY_SCHEMA, type TutorBlock } from "./blocks.ts";
-import type { JsonSchema } from "uttag";
+import type { JsonSchema } from "uttag/core";
 
 /**
  * The hint ladder as data. While he works a problem, each turn may climb at most one level

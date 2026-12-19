@@ -33,6 +33,7 @@
       "name": "lara-larare",
       "version": "0.0.0",
       "dependencies": {
+        "@hylla-io/paj": "workspace:*",
         "karta": "workspace:*",
         "kvot": "workspace:*",
         "uttag": "workspace:*",
@@ -74,8 +75,10 @@
         "karta": "workspace:*",
         "kvot": "workspace:*",
         "lara-delat": "workspace:*",
+        "lara-larare": "workspace:*",
         "lara-yta": "workspace:*",
         "linje": "workspace:*",
+        "uttag": "workspace:*",
       },
     },
     "apps/lara-yta": {

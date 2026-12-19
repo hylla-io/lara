@@ -15,7 +15,11 @@ import { announce, el, getJson, must, postJson } from "./dom.ts";
 import { inlineMathNodes } from "./math-inline.ts";
 import { mathSvg } from "./math-view.ts";
 import { mountShell } from "./shell.ts";
-import { needsMacWords } from "./transport.ts";
+import { inApplet, needsMacWords } from "./transport.ts";
+import { appletParts } from "./applet-boot.ts";
+import { type DeviceHost, deviceModel, deviceState } from "./device-models.ts";
+import { deviceFailure } from "./device-settings.ts";
+import { askOnDevice, type DevicePlace, keptTurnsAt, OFFLINE_TUTOR_LEDE } from "./device-tutor.ts";
 import { type About, aboutHash, aboutPlace, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, explainAction, followUps, parseAbout, proseOfMath, statePath, type TutorPiece, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
 import { makeHref } from "./explainer-data.ts";
 
@@ -42,6 +46,18 @@ const books = new Map<string, string>();
 
 let turns: Turn[] = [];
 let on = false;
+/** Inside Zephium with the Mac off and a connection chosen: the tutor runs on this device. */
+let onDevice = false;
+/** The question being answered on this device; aborted when the page or the place is left, which cancels its stream. */
+let asking: AbortController | null = null;
+addEventListener("pagehide", () => asking?.abort());
+
+/** Where the page asks, as the device's tutor names it, with the name the page knows. */
+function devicePlace(): DevicePlace {
+  const p = aboutPlace(about);
+  if (p === null) return null;
+  return { kind: p.kind, id: p.id, title: p.kind === "unit" ? placeTitle : (titles.get(p.id) ?? null) };
+}
 
 /** One small line that opens an idea in the course, with where the books say it when they do. */
 function pointerLine(conceptId: string | null, text: string, where: string | null): HTMLElement {
@@ -112,7 +128,7 @@ function drawThread(): void {
   thread.replaceChildren(...turns.map((t, i) => turnNode(t, i === turns.length - 1)));
   thread.hidden = turns.length === 0;
   // Off, the one sentence says why and stays; on, the lede goes once there is a conversation.
-  lede.hidden = on && turns.length > 0;
+  lede.hidden = on && turns.length > 0 && !onDevice;
 }
 
 // ---- what it is about ----------------------------------------------------------------------------
@@ -197,6 +213,7 @@ async function send(question: string): Promise<void> {
   const waiting = el("li", { class: "msg tutor" }, [el("div", { class: "who", text: "Tutor" }), el("div", { class: "body thinking" }, [el("span", { class: "spin", attrs: { "aria-hidden": "true" } }), "Thinking…"])]);
   thread.append(waiting);
   waiting.scrollIntoView({ block: "nearest" });
+  if (onDevice) return sendOnDevice(question, asked, waiting);
   const res = await postJson(API_TUTOR_ASK, made.body);
   busy = false;
   ask.setAttribute("aria-disabled", "false");
@@ -216,6 +233,60 @@ async function send(question: string): Promise<void> {
   drawThread();
   thread.lastElementChild?.scrollIntoView({ block: "start" });
   announce(tutorWho(reply.blocks) + ": " + (thread.lastElementChild?.querySelector(".body")?.textContent ?? ""));
+}
+
+/** One question answered on this device: the answer streams in, and is drawn once it has passed the tutor's checks. */
+async function sendOnDevice(question: string, asked: Turn, waiting: HTMLLIElement): Promise<void> {
+  const applet = appletParts();
+  const state = applet === null ? null : await deviceState(applet.host as unknown as DeviceHost);
+  const body = waiting.querySelector(".body");
+  let written = 0;
+  const controller = new AbortController();
+  asking = controller;
+  let reply: Awaited<ReturnType<typeof askOnDevice>> | null = null;
+  let failure: string | null = null;
+  if (applet === null || state === null || state.kind !== "ready") failure = "The tutor cannot be reached just now. Try again in a moment.";
+  else {
+    const host = applet.host as unknown as DeviceHost;
+    try {
+      reply = await askOnDevice(
+        { model: deviceModel("tutor", { host, events: globalThis, connection: state.connection, settings: state.settings }), kv: host.kv },
+        {
+          question: question.trim(),
+          place: devicePlace(),
+          signal: controller.signal,
+          onDelta: (t) => {
+            written += t.length;
+            if (body !== null) body.lastChild!.textContent = "Writing the answer on this device… " + written.toLocaleString("en-US") + " characters";
+          },
+        },
+      );
+    } catch (e) {
+      failure = deviceFailure(e);
+    }
+  }
+  if (asking === controller) asking = null;
+  busy = false;
+  ask.setAttribute("aria-disabled", "false");
+  waiting.remove();
+  if (controller.signal.aborted) {
+    turns = turns.filter((t) => t !== asked);
+    drawThread();
+    return;
+  }
+  if (reply === null) {
+    turns = turns.filter((t) => t !== asked);
+    drawThread();
+    if (box.value.trim() === "") box.value = question.trim();
+    showOff(failure ?? "The tutor could not answer just now. Try again in a moment.", true);
+    return;
+  }
+  box.value = "";
+  drawExplain();
+  turns.push({ who: "tutor", blocks: reply.blocks as unknown as TutorBlockView[], hintLevel: reply.hintLevel, gaveAnswer: reply.gaveAnswer });
+  drawThread();
+  thread.lastElementChild?.scrollIntoView({ block: "start" });
+  announce(tutorWho(reply.blocks as unknown as TutorBlockView[]) + ": " + (thread.lastElementChild?.querySelector(".body")?.textContent ?? ""));
 }
 
 function showOff(words: string, loud: boolean): void {
@@ -238,7 +309,11 @@ box.addEventListener("keydown", (e) => {
 
 /** Asks the server whether the tutor is on and for the kept conversation; off, no input is shown. */
 async function start(): Promise<void> {
+  // A question still being answered for another place stops here.
+  asking?.abort();
   const [state] = await Promise.all([getJson(statePath(about)), names()]);
+  onDevice = false;
+  if (state.status === null && inApplet() && (await startOnDevice())) return;
   const s = state.status === 200 ? asTutorState(state.body) : null;
   const place = (state.body as { place?: { title?: unknown } } | null)?.place;
   placeTitle = typeof place?.title === "string" ? place.title : null;
@@ -250,6 +325,37 @@ async function start(): Promise<void> {
   drawThread();
   if (turns.length > 0) thread.lastElementChild?.scrollIntoView({ block: "start" });
 }
+/** The Mac does not answer: with a chosen connection, the tutor runs on this device; false when it cannot. */
+async function startOnDevice(): Promise<boolean> {
+  const applet = appletParts();
+  if (applet === null) return false;
+  const s = await deviceState(applet.host as unknown as DeviceHost);
+  if (s.kind !== "ready") {
+    lede.textContent = needsMacWords("The tutor cannot be reached just now.") + " " + (s.kind === "no-connections" ? "Add a connection in Zephium's Settings › Applets to ask the tutor with the Mac off." : "Choose a connection in Lära's Settings, under “When the Mac is off”, to ask the tutor with the Mac off.");
+    on = false;
+    turns = [];
+    form.hidden = true;
+    drawAbout();
+    drawThread();
+    return true;
+  }
+  onDevice = true;
+  on = true;
+  placeTitle = null;
+  const kept = await keptTurnsAt((applet.host as unknown as DeviceHost).kv, devicePlace());
+  turns = kept.flatMap((t): Turn[] => [{ who: "you", text: t.question }, { who: "tutor", blocks: t.blocks as unknown as TutorBlockView[], hintLevel: t.hintLevel, gaveAnswer: t.gaveAnswer }]);
+  lede.textContent = OFFLINE_TUTOR_LEDE;
+  // What goes where, on this device: the Mac's line (its model, its 50 a day) is not true here.
+  const goes = document.querySelector(".xr-under .goes");
+  if (goes !== null) goes.textContent = "Your question goes from this device to " + s.settings.tutorModel + ", through your connection " + s.connection + ". Lära stops at your number of tokens a day.";
+  form.hidden = false;
+  drawAbout();
+  drawThread();
+  // On this device the lede stays: it says what the tutor cannot see.
+  lede.hidden = false;
+  return true;
+}
+
 void start();
 // keep the about line's hash in step when the page was opened with one
 if (about !== null && location.hash !== aboutHash(about)) history.replaceState(null, "", location.pathname + aboutHash(about));

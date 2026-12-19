@@ -1,5 +1,5 @@
 import type { Graph } from "karta";
-import { isModelError, type JsonSchema, type Message, type Model, type Response } from "uttag";
+import { isModelError, type JsonSchema, type Message, type Model, type Response } from "uttag/core";
 import { BLOCK_KINDS, blockText, parseReply, REPLY_SCHEMA, type TutorBlock } from "./blocks.ts";
 import { buildContext, type Mastery, placeKey, type Where, type Work } from "./context.ts";
 import {
@@ -17,6 +17,10 @@ export interface AskOptions {
   /** His strength per concept now (karta's standings fit as they are). */
   mastery?: Mastery;
   signal?: AbortSignal;
+  /** What the tutor cannot see this time (context.ts ContextInput.unavailable). */
+  unavailable?: readonly string[];
+  /** With a streaming model: each piece of the first answer's text as it arrives, for progress only. */
+  onDelta?: (text: string) => void;
 }
 
 /** One question and its answer, as kept. */
@@ -158,6 +162,7 @@ export function createTutor(deps: TutorDeps, resumed?: TutorState): Tutor {
       ...(notes !== undefined ? { notes: notes.notes } : {}),
       ...(deps.budget !== undefined ? { budget: deps.budget } : {}),
       ...(deps.count !== undefined ? { count: deps.count } : {}),
+      ...(options.unavailable !== undefined ? { unavailable: options.unavailable } : {}),
     });
     const values = answerValues(ctx.problem);
     const messages: Message[] = [...history(where), { role: "user", parts: [{ type: "text", text: `${ctx.text}\n\nQuestion: ${question}` }] }];
@@ -166,6 +171,7 @@ export function createTutor(deps: TutorDeps, resumed?: TutorState): Tutor {
         system: TUTOR_SYSTEM_PROMPT, messages: msgs, json: { schema, name: tag === "tutor-math-fix" ? "math_fix" : "tutor_reply" }, tag,
         ...(deps.maxOutputTokens !== undefined ? { maxOutputTokens: deps.maxOutputTokens } : {}),
         ...(options.signal !== undefined ? { signal: options.signal } : {}),
+        ...(options.onDelta !== undefined && tag === "tutor" ? { onDelta: options.onDelta } : {}),
       });
 
     let calls = 1;

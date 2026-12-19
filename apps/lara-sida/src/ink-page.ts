@@ -24,6 +24,10 @@ import {
   resultPath, type Settings, settingsBody, type SettingsPatch, supportFor, type Want,
 } from "./canvas-api.ts";
 import { appletParts, isUnreachable, syncRound, SYNC_FIRST_MS, type AppletStatus } from "./applet-boot.ts";
+import { addLeanWaiting, convertOnDevice, LEAN_WAITING_KEY, readLeanWaiting } from "./device-convert.ts";
+import { type DeviceHost, deviceModel, deviceState } from "./device-models.ts";
+import { CHOOSE_CONNECTION_LINE, NO_CONNECTION_LINE } from "./device-settings.ts";
+import { foldSettings } from "lara-delat";
 import { DeviceInk, syncMark } from "./canvas-device.ts";
 import { appletSyncWords, LogInk, type PageInk } from "./log-ink.ts";
 import { inApplet, macReachable, mediaSrc, NEEDS_MAC, onMacChange, send, type SendInit } from "./transport.ts";
@@ -1893,27 +1897,30 @@ const makeSurface: MakeSurface = (width, height) => {
   };
 };
 
-async function convert(id: string, want: Want): Promise<void> {
-  const r = regions.get(id);
-  if (!r || r.state === "converting") return;
-  // Inside Zephium with the Mac known to be away: one calm line at once, and the ask is kept.
-  if (inApplet() && macReachable() === false) return convertLater(id, want);
+/** The section drawn as the picture a reader gets: dark ink on white, small enough to send; null when it cannot be. */
+async function rasterOf(r: Region, strokes: readonly Stroke[]): Promise<Awaited<ReturnType<typeof rasterise>> | null> {
   const get = (sid: string): Stroke | undefined => board.strokes.get(sid);
-  const strokes = r.strokeIds.map(get).filter((s): s is Stroke => s !== undefined);
-  if (strokes.length === 0) return say("This section holds no ink to convert.");
-  let raster: Awaited<ReturnType<typeof rasterise>> | null = null;
   try {
     for (const maxPixels of RASTER_TRIES) {
       // Dark ink on white, whatever the scheme: the reader always gets the same picture.
       const tried = await rasterise(sectionOf(r), get, { scale: rasterScale(strokes), background: "#ffffff", ink: () => "#000000", maxPixels }, makeSurface);
-      if (pngFits(tried.png.length)) {
-        raster = tried;
-        break;
-      }
+      if (pngFits(tried.png.length)) return tried;
     }
   } catch {
-    raster = null;
+    return null;
   }
+  return null;
+}
+
+async function convert(id: string, want: Want): Promise<void> {
+  const r = regions.get(id);
+  if (!r || r.state === "converting") return;
+  const get = (sid: string): Stroke | undefined => board.strokes.get(sid);
+  const strokes = r.strokeIds.map(get).filter((s): s is Stroke => s !== undefined);
+  // Inside Zephium with the Mac known to be away: read on this device when a connection is chosen, else one calm line and the ask is kept.
+  if (inApplet() && macReachable() === false) return convertAway(id, want, r, strokes);
+  if (strokes.length === 0) return say("This section holds no ink to convert.");
+  const raster = await rasterOf(r, strokes);
   if (!raster) return say("This section could not be drawn as a picture small enough to send. Make it smaller.");
   const name = nameOf(r);
   regions.set(id, { ...r, state: "converting" });
@@ -1924,7 +1931,7 @@ async function convert(id: string, want: Want): Promise<void> {
   if (!got) {
     regions.set(id, r);
     renderOverlay();
-    if (answer.status === null && inApplet()) return convertLater(id, want);
+    if (answer.status === null && inApplet()) return convertAway(id, want, r, strokes);
     return say(convertFailure(answer.status, errorCode(answer.body)));
   }
   forgetWaiting(id);
@@ -1932,6 +1939,66 @@ async function convert(id: string, want: Want): Promise<void> {
   renderOverlay();
   if (got.state === "converting") startPolling();
   else announce(name + ": " + stateWords(got) + ".");
+}
+
+/**
+ * The Mac is away. With a chosen connection, the section is read on this device (device-convert.ts)
+ * and its outcome is written into the host's log as the Mac would write it; a Lean reading waits for
+ * the Mac's check. With none, the ask is kept for when the Mac is back and one calm line says how to
+ * read with the Mac off.
+ */
+async function convertAway(id: string, want: Want, r: Region, strokes: readonly Stroke[]): Promise<void> {
+  const applet = appletParts();
+  const state = applet === null ? null : await deviceState(applet.host as unknown as DeviceHost);
+  if (applet === null || state === null || state.kind !== "ready") {
+    convertLater(id, want);
+    if (state?.kind === "no-connections") say(NO_CONNECTION_LINE);
+    else if (state?.kind === "not-chosen") say(CHOOSE_CONNECTION_LINE);
+    return;
+  }
+  if (strokes.length === 0 && want !== "image") return say("This section holds no ink to convert.");
+  const raster = await rasterOf(r, strokes);
+  if (!raster) return say("This section could not be drawn as a picture small enough to send. Make it smaller.");
+  const name = nameOf(r);
+  regions.set(id, { ...r, state: "converting" });
+  renderOverlay();
+  announce("Converting " + name + " on this device.");
+  const host = applet.host as unknown as DeviceHost;
+  const model = deviceModel("read", { host, events: globalThis, connection: state.connection, settings: state.settings });
+  const keep = foldSettings(applet.board.entries()).ink.keep;
+  let outcome: Awaited<ReturnType<typeof convertOnDevice>>;
+  try {
+    outcome = await convertOnDevice(
+      { model, append: (kind, payload) => applet.board.append(kind, payload), putBlob: (bytes) => applet.host.blobs.put(bytes) },
+      { page, region: id, want, png: raster.png, width: raster.width, height: raster.height, ...(keep === "drop-after-convert" ? { hideStrokes: r.strokeIds } : {}) },
+    );
+  } catch {
+    regions.set(id, r);
+    renderOverlay();
+    return say("The section could not be kept on this device. Try again.");
+  }
+  forgetWaiting(id);
+  if (outcome.ok && outcome.result.kind === "lean") localSet(LEAN_WAITING_KEY, JSON.stringify(addLeanWaiting(readLeanWaiting(localGet(LEAN_WAITING_KEY)), { page, region: id })));
+  if (keep === "drop-after-convert") await pullInk();
+  await refreshCanvas();
+}
+
+/** The Mac is back: the Lean readings made on this device are checked by Lean there, once each. */
+async function checkLeanWaiting(): Promise<void> {
+  const waiting = readLeanWaiting(localGet(LEAN_WAITING_KEY));
+  const here = waiting.filter((w) => w.page === page);
+  if (here.length === 0) return;
+  const applet = appletParts();
+  // The Mac must hold the readings first.
+  if (applet !== null && !(await syncRound(applet.host, SYNC_FIRST_MS))) return;
+  let left = waiting.filter((w) => w.page !== page);
+  for (const w of here) {
+    const answer = await postJson(checkLeanPath(w.region), checkStepsBody(page));
+    // Not reached: kept for the next time. Checked, gone or not a Lean region: done with it.
+    if (answer.status === null || answer.status === 503) left = addLeanWaiting(left, w);
+  }
+  localSet(LEAN_WAITING_KEY, left.length > 0 ? JSON.stringify(left) : null);
+  await refreshCanvas();
 }
 
 /** A picture of the board: its path in a browser; inside Zephium the host's blob, so it shows with the Mac off. */
@@ -3700,6 +3767,11 @@ function sayFirstOpen(s: AppletStatus | null): void {
 }
 
 if (appletParts() !== null) {
+  // The first-open line ("This needs the Mac.") goes once the notebook holds something: the person
+  // is writing, and the line must not sit over the convert sheet's button on a phone.
+  appletParts()!.board.onChange(() => {
+    if (offered === null && !appletNote.hidden && appletParts()!.board.entries().length > 0) hideAppletNote();
+  });
   addEventListener("applet-sync", (e) => {
     const d = (e as CustomEvent<AppletStatus>).detail;
     if (device instanceof LogInk) device.noteStatus(d);
@@ -3708,7 +3780,10 @@ if (appletParts() !== null) {
     showSync();
   });
   onMacChange((reachable) => {
-    if (reachable === true) offerWaiting();
+    if (reachable === true) {
+      offerWaiting();
+      void checkLeanWaiting();
+    }
   });
 }
 

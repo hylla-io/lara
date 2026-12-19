@@ -28,7 +28,12 @@ import { pageNarrator, stageOptions } from "./paj-choice.ts";
 import { inlineMathNodes } from "./math-inline.ts";
 import { mathSvg } from "./math-view.ts";
 import { mountShell } from "./shell.ts";
-import { needsMacWords } from "./transport.ts";
+import { inApplet, needsMacWords } from "./transport.ts";
+import { appletParts } from "./applet-boot.ts";
+import { type DeviceHost, deviceModel, deviceState } from "./device-models.ts";
+import { deviceFailure } from "./device-settings.ts";
+import { DEVICE_EXPLAINER_PREFIX, DEVICE_EXPLAINERS_KEY, type DevicePlace, explainOnDevice, OFFLINE_EXPLAIN_LINE } from "./device-tutor.ts";
+import { validateExplainer } from "@hylla-io/paj/explainer";
 
 const shell = mountShell({ place: "explainers" });
 const app = must<HTMLElement>("#app");
@@ -252,6 +257,11 @@ function readNode(x: KeptExplainer): void {
 
 async function showKept(id: string, as: ExplainerView, moved: boolean, mine0: number): Promise<void> {
   let x = kept.get(id);
+  if (x === undefined && id.startsWith(DEVICE_EXPLAINER_PREFIX)) {
+    x = (await deviceKept()).find((d) => d.id === id);
+    if (mine0 !== shown) return;
+    if (x !== undefined) kept.set(id, x);
+  }
   if (x === undefined) {
     const answer = await getJson(API_EXPLAINERS + "/" + encodeURIComponent(id));
     if (mine0 !== shown) return;
@@ -311,7 +321,8 @@ confirmBox.addEventListener("keydown", (e) => {
 confirmYes.addEventListener("click", async () => {
   const id = confirmBox.dataset["id"] ?? "";
   confirmYes.setAttribute("aria-disabled", "true");
-  const answer = await sendJson("DELETE", API_EXPLAINERS + "/" + encodeURIComponent(id));
+  if (id.startsWith(DEVICE_EXPLAINER_PREFIX)) await keepOnDevice((await deviceKept()).filter((d) => d.id !== id));
+  const answer = id.startsWith(DEVICE_EXPLAINER_PREFIX) ? { status: 200, body: null } : await sendJson("DELETE", API_EXPLAINERS + "/" + encodeURIComponent(id));
   confirmYes.setAttribute("aria-disabled", "false");
   if (!ok(answer) && answer.status !== 404) {
     confirmWords.textContent = needsMacWords("It could not be deleted just now. Try again in a moment.");
@@ -326,6 +337,81 @@ confirmYes.addEventListener("click", async () => {
 // ---- making one ------------------------------------------------------------------------------------
 
 let making = false;
+/** The Mac is off and a connection is chosen: a new explainer is made on this device. */
+let makeOnDevice = false;
+/** The making on this device; aborted when the page is left, which cancels its stream. */
+let makingOnDevice: AbortController | null = null;
+addEventListener("pagehide", () => makingOnDevice?.abort());
+
+async function awayState(): Promise<Awaited<ReturnType<typeof deviceState>> | null> {
+  const applet = appletParts();
+  return applet === null ? null : deviceState(applet.host as unknown as DeviceHost);
+}
+
+/** Explainers made on this device, kept in the host's kv (a few, newest first), never sent to the Mac. */
+async function deviceKept(): Promise<KeptExplainer[]> {
+  const applet = appletParts();
+  const v = applet === null ? null : await applet.host.kv.get(DEVICE_EXPLAINERS_KEY).catch(() => null);
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((x): KeptExplainer[] => {
+    const r = x as Partial<KeptExplainer> | null;
+    if (r === null || typeof r.id !== "string" || typeof r.madeAt !== "number" || typeof r.model !== "string") return [];
+    const doc = validateExplainer(r.doc);
+    return doc.ok ? [{ id: r.id, madeAt: r.madeAt, model: r.model, question: typeof r.question === "string" ? r.question : null, doc: doc.value, concepts: [] }] : [];
+  });
+}
+
+async function keepOnDevice(list: readonly KeptExplainer[]): Promise<void> {
+  const applet = appletParts();
+  if (applet === null) return;
+  // kv keeps 64 KB a value: the newest that fit.
+  let keep = list.slice(0, 5);
+  while (keep.length > 1 && JSON.stringify(keep).length > 60_000) keep = keep.slice(0, -1);
+  await applet.host.kv.set(DEVICE_EXPLAINERS_KEY, keep as never).catch(() => undefined);
+}
+
+function askPlace(ask: MakeAsk): DevicePlace {
+  if (ask.concept !== undefined) return { kind: "concept", id: ask.concept };
+  if (ask.problem !== undefined) return { kind: "problem", id: ask.problem };
+  if (ask.unit !== undefined) return { kind: "unit", id: ask.unit };
+  return null;
+}
+
+/** One explainer made on this device; shown at once and kept on this device. */
+async function makeHere(ask: MakeAsk, mine0: number): Promise<string | null> {
+  const s = await awayState();
+  const applet = appletParts();
+  if (s === null || s.kind !== "ready" || applet === null) return "The tutor cannot be reached just now. Try again in a moment.";
+  const controller = new AbortController();
+  makingOnDevice = controller;
+  let written = 0;
+  try {
+    const model = deviceModel("tutor", { host: applet.host as unknown as DeviceHost, events: globalThis, connection: s.connection, settings: s.settings });
+    const out = await explainOnDevice(model, {
+      place: askPlace(ask),
+      question: ask.question ?? null,
+      signal: controller.signal,
+      onDelta: (t) => {
+        written += t.length;
+        makeWaitWords.textContent = MAKING + " (on this device, " + written.toLocaleString("en-US") + " characters so far)";
+      },
+    });
+    if (!out.ok) return NOT_MADE_HERE;
+    const x: KeptExplainer = { id: DEVICE_EXPLAINER_PREFIX + Date.now().toString(36), madeAt: Date.now(), model: out.model, question: ask.question ?? null, doc: out.doc, concepts: [] };
+    await keepOnDevice([x, ...(await deviceKept())]);
+    kept.set(x.id, x);
+    announce("The explainer is ready.");
+    history.replaceState(null, "", keptHash(x.id));
+    if (mine0 === shown) void show(true);
+    return null;
+  } catch (e) {
+    return deviceFailure(e);
+  } finally {
+    if (makingOnDevice === controller) makingOnDevice = null;
+  }
+}
+
+const NOT_MADE_HERE = "The explainer did not come out right this time. Try again, or ask in other words.";
 
 async function showMake(ask: MakeAsk, moved: boolean, mine0: number): Promise<void> {
   makeView.hidden = false;
@@ -338,7 +424,19 @@ async function showMake(ask: MakeAsk, moved: boolean, mine0: number): Promise<vo
   if (mine0 !== shown) return;
   makeWhat.replaceChildren(...inlineMathNodes(what));
   const got = state.status === 200 ? asExplainerList(state.body) : null;
-  if (got === null || !got.on) {
+  makeOnDevice = false;
+  const away = state.status === null && inApplet() ? await awayState() : null;
+  if (mine0 !== shown) return;
+  if (away !== null && away.kind === "ready") {
+    // The Mac is off and a connection is chosen: made on this device, said plainly first.
+    makeOnDevice = true;
+    makeCost.textContent = OFFLINE_EXPLAIN_LINE;
+    makeCost.hidden = false;
+    makeActs.hidden = false;
+  } else if (away !== null) {
+    makeCost.textContent = needsMacWords("The tutor cannot be reached just now.") + " " + (away.kind === "no-connections" ? "Add a connection in Zephium's Settings › Applets to make explainers with the Mac off." : "Choose a connection in Lära's Settings, under “When the Mac is off”, to make explainers with the Mac off.");
+    makeCost.hidden = false;
+  } else if (got === null || !got.on) {
     // Nothing can be made: one plain line, and no button that would do nothing.
     makeCost.textContent = got === null ? needsMacWords("The tutor cannot be reached just now. Try again in a moment.") : (got.reason ?? "The tutor is not switched on on your Mac yet") + ".";
     makeCost.hidden = false;
@@ -371,6 +469,18 @@ async function make(ask: MakeAsk, mine0: number): Promise<void> {
   makeFail.hidden = true;
   makeWaitWords.textContent = MAKING;
   makeWait.hidden = false;
+  if (makeOnDevice) {
+    const failed = await makeHere(ask, mine0);
+    making = false;
+    makeWait.hidden = true;
+    if (failed === null) return;
+    makeFailWords.textContent = failed;
+    makeFail.hidden = false;
+    makeGo.textContent = "Try again";
+    makeActs.hidden = false;
+    makeGo.focus();
+    return;
+  }
   const answer = await postJson(API_EXPLAINERS_MAKE, makeBody(ask));
   making = false;
   makeWait.hidden = true;

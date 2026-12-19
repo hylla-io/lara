@@ -252,3 +252,8 @@ export {
   TUTOR_OFF,
   type UnitView,
 } from "./course.ts";
+export {
+  AgentReplyError, askChecked, AUTO_KINDS, type Checked, checkReply, CONVERT_MAX_OUTPUT_TOKENS, CONVERT_SYSTEM, CONVERT_TAG, convertSchema, convertTask, DEVICE_LEAN_NOTE,
+  deviceResult, LEAN_NOTE_START, LINES_FORM, type ModelReading, READ_WORDS, type ReaderMessage, type ReaderModel, type ReaderPart, type ReaderReply, type Reading, readRegion,
+  type Want,
+} from "./reading.ts";

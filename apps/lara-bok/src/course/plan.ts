@@ -170,6 +170,16 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
         guess: "each chapter asked once more with no question to the book; the worst case adds a retry and " + MAX_REPAIRS + " repairs of single pieces a chapter",
       });
     }
+    const split = done?.split;
+    if (split !== undefined && split.left.worst > 0) {
+      const k = split.chapters.length;
+      out.push({
+        stage: "B", model: "sonnet",
+        what: id + ": " + k + " chapter" + (k === 1 ? "" : "s") + " refused whole, asked again in parts of a few sections (" + split.chapters.join("; ") + "); no Savant call, their notes are in the call log",
+        calls: split.left.calls, worstCalls: split.left.worst, inputTokens: bIn, cachedInputTokens: 0, outputTokens: OUTPUT_GUESS.pieces,
+        guess: "one call a part; the worst case adds a retry and " + MAX_REPAIRS + " repairs of single pieces a part",
+      });
+    }
     bookConcepts.push(n * perChapter);
     concepts += n * perChapter;
   }

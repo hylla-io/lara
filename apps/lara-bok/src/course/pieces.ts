@@ -11,6 +11,7 @@ import type { Book, Justification, Window } from "../types.ts";
 import { placeWindow, type WholeBookPlan } from "../whole-book.ts";
 import { GRAPH_BUILDER_SYSTEM } from "./prompts.ts";
 import { DEFAULT_MAX_CHAPTERS, OutlineRefused } from "./outline.ts";
+import { inNotes, type NotesMatch, numberInNotes, plainTitle } from "./notes-match.ts";
 import { BookReader, MAX_QUESTIONS_LIMIT, sectionsOf } from "./savant.ts";
 
 /** The ledger tag of stage B's calls; each call adds its id. */
@@ -91,18 +92,7 @@ export interface PiecesContext {
   index: number;
 }
 
-/** Is the title found, word for word, in the notes? Case, accents and punctuation aside. */
-export function inNotes(title: string, notes: string): boolean {
-  return `-${normaliseTitle(notes)}-`.includes(`-${normaliseTitle(title)}-`);
-}
-
-/** Is the exercise number printed in the notes as a number of its own? */
-export function numberInNotes(number: string, notes: string): boolean {
-  const n = number.trim();
-  if (n === "") return false;
-  const escaped = n.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  return new RegExp("(^|[^\\w.])" + escaped + "(?![\\w]|\\.\\d)", "u").test(notes);
-}
+export { inNotes, labelledInNotes, mathKey, type NotesMatch, numberInNotes, plainTitle } from "./notes-match.ts";
 
 /** Why a piece, or a whole chapter, waits for a person. */
 export const HELD_REASONS = [
@@ -153,6 +143,9 @@ function labelOf(kind: ItemKind, item: DroppedItem["item"]): { label: string; ti
   return { label: `problem "${p.number}"`, title: "Exercise " + p.number.trim() };
 }
 
+/** karta's fault for a link from a concept to itself, as when "Divides" and ".divides()" name one concept. */
+const SELF_LINK = /: an edge from a concept to itself$/u;
+
 /** The pieces of a reply, without its kind and questions. */
 type ReplyItems = Pick<PiecesAnswer, "concepts" | "links" | "problems">;
 
@@ -172,9 +165,11 @@ interface ItemsChecked {
  * Pieces are added in the same groups as the whole-chapter rule, so an answer that rule
  * accepted gives the same graph.
  */
-function checkItems(graph: Graph, a: ReplyItems, ctx: PiecesContext): ItemsChecked {
+function checkItems(graph: Graph, a: ReplyItems, ctx: PiecesContext, how: NotesMatch = "words"): ItemsChecked {
   const dropped: DroppedItem[] = [];
   const drop = (kind: ItemKind, item: DroppedItem["item"], faults: string[]): void => {
+    // A link whose two ends name one concept says nothing: it is left out, and no person needs to see it.
+    if (kind === "link" && faults.length > 0 && faults.every((f) => SELF_LINK.test(f))) return;
     dropped.push({ kind, ...labelOf(kind, item), reason: reasonOf(faults), faults, item });
   };
   let g = graph;
@@ -215,7 +210,7 @@ function checkItems(graph: Graph, a: ReplyItems, ctx: PiecesContext): ItemsCheck
   const concepts: PlacedConcept[] = [];
   for (const c of a.concepts) {
     const f: string[] = [];
-    if (!inNotes(c.title, ctx.notes)) f.push(`concept "${clip(c.title)}" is not named in the reader's notes; give only what the notes say`);
+    if (!inNotes(c.title, ctx.notes, how)) f.push(`concept "${clip(c.title)}" is not named in the reader's notes; give only what the notes say`);
     if (badSection(c.section)) f.push(`concept "${clip(c.title)}": section "${clip(c.section ?? "")}" is not a section of this chapter`);
     if (f.length > 0) drop("concept", c, f);
     else concepts.push(c);
@@ -237,7 +232,7 @@ function checkItems(graph: Graph, a: ReplyItems, ctx: PiecesContext): ItemsCheck
   const problems: NumberedProblem[] = [];
   for (const p of a.problems) {
     const f: string[] = [];
-    if (!numberInNotes(p.number, ctx.notes)) f.push(`problem number "${clip(p.number)}" is not printed in the reader's notes`);
+    if (!numberInNotes(p.number, ctx.notes, how)) f.push(`problem number "${clip(p.number)}" is not printed in the reader's notes`);
     if (badSection(p.section)) f.push(`problem "${clip(p.number)}": section "${clip(p.section ?? "")}" is not a section of this chapter`);
     for (const t of p.concepts.filter(pointsAtGone)) f.push(`problem "${clip(p.number)}" points at "${clip(t)}", which was refused`);
     if (f.length > 0) drop("problem", p, f);
@@ -263,7 +258,7 @@ export const MORE_THAN_HALF = "more than half of the pieces fail, so the whole r
  * Checks one stage B reply. Questions are refused when none may be asked, too many, or empty.
  * Pieces are checked one by one (checkItems): a piece at fault is left out, with its faults,
  * and the rest is kept. The whole reply is refused only when it has the wrong shape, gives
- * questions with kind pieces, or more than half of its pieces fail.
+ * more than half of its pieces fail. Questions given with kind pieces are left unasked.
  */
 export function checkPieces(graph: Graph, json: unknown, ctx: PiecesContext): Checked<PiecesOutcome> {
   const shape = checkJson(PIECES_SCHEMA, json);
@@ -279,7 +274,7 @@ export function checkPieces(graph: Graph, json: unknown, ctx: PiecesContext): Ch
   }
   const r = checkItems(graph, a, ctx);
   const faults = r.dropped.flatMap((d) => d.faults);
-  if (a.questions.length > 0) return { ok: false, faults: ["kind is pieces, so questions must be empty", ...faults] };
+  // Questions given with kind pieces are not asked: the pieces are judged as they are.
   if (r.dropped.length * 2 > r.total) return { ok: false, faults: [...faults, `${r.dropped.length} of ${r.total} pieces fail: ${MORE_THAN_HALF}`] };
   return {
     ok: true, value: { kind: "pieces", graph: r.graph, justifications: r.justifications, dropped: r.dropped },
@@ -309,6 +304,28 @@ export const MAX_REPAIRS = 2;
 /** Call-log attempts of a chapter's round: 0 and 1, the whole-chapter rule's (replayed only); 2 and 3, the item rule's; then the repairs. */
 export const ITEM_RULE_ATTEMPT = 2;
 export const REPAIR_ATTEMPT = 4;
+/**
+ * A chapter refused whole twice is asked again in parts, a few sections a call. Part p takes
+ * attempts splitAttempt(p) and the next (the ask and its retry), then two more for its repairs.
+ */
+export const SPLIT_ATTEMPT = 10;
+export const SPLIT_STRIDE = 2 + MAX_REPAIRS;
+/** The most parts a chapter is asked in: its sections are grouped, in order, into at most this many. */
+export const MAX_SPLIT_PARTS = 8;
+export const splitAttempt = (part: number): number => SPLIT_ATTEMPT + part * SPLIT_STRIDE;
+
+/** A chapter's sections in at most max groups, in order, as even as can be; none for a chapter without sections. */
+export function splitParts(sections: readonly string[], max: number = MAX_SPLIT_PARTS): string[][] {
+  const n = Math.min(max, sections.length);
+  const out: string[][] = [];
+  let from = 0;
+  for (let p = 0; p < n; p++) {
+    const to = Math.round(((p + 1) * sections.length) / n);
+    out.push(sections.slice(from, to));
+    from = to;
+  }
+  return out;
+}
 
 /** The task of a repair: only the pieces left out, each with its exact faults. */
 export function repairMessage(asked: readonly DroppedItem[], source: Source, maxQuotedWords: number): string {
@@ -327,6 +344,8 @@ export interface Repaired {
   justifications: Justification[];
   /** The pieces asked about that are still left out, with their newest faults. */
   remaining: DroppedItem[];
+  /** Concepts the repair put in under a new title: the title asked about, then the title given. */
+  renamed: [from: string, to: string][];
 }
 
 /**
@@ -355,7 +374,55 @@ export function checkRepair(graph: Graph, json: unknown, ctx: PiecesContext, ask
     const again = refused.get(d.label);
     return again === undefined ? [] : [{ ...again, label: d.label }];
   });
-  return { ok: true, value: { graph: done.graph, justifications: done.justifications, remaining }, ...(remaining.length > 0 ? { itemsAtFault: remaining.length } : {}) };
+  const renamed: [string, string][] = [];
+  for (const c of items.concepts) {
+    const d = asked.find((x) => x.kind === "concept" && x.label === was.get(c));
+    if (d !== undefined && !refused.has(d.label) && normaliseTitle(d.title) !== normaliseTitle(c.title)) renamed.push([d.title, c.title]);
+  }
+  return {
+    ok: true, value: { graph: done.graph, justifications: done.justifications, remaining, renamed }, ...(remaining.length > 0 ? { itemsAtFault: remaining.length } : {}),
+  };
+}
+
+/**
+ * The pieces still left out after the repairs, checked once more against the graph as it now
+ * stands, with no call: a link or a problem that pointed at a concept a repair put in under a
+ * new title points at that title, a title in LaTeX is written plain (plainTitle), and the notes
+ * are read in any form (NotesMatch). Each that passes
+ * goes in; the rest remain with their newest faults and their first label.
+ */
+export function recheckRemaining(graph: Graph, remaining: readonly DroppedItem[], renamed: readonly (readonly [string, string])[], ctx: PiecesContext): Repaired {
+  if (remaining.length === 0) return { graph, justifications: [], remaining: [], renamed: [] };
+  const known = (t: string): boolean => graph.concepts.some((c) => [c.title, ...(c.aliases ?? [])].some((x) => normaliseTitle(x) === normaliseTitle(t)));
+  const to = new Map(renamed.map(([a, b]) => [normaliseTitle(a), b]));
+  const re = (t: string): string => (known(t) ? t : to.get(normaliseTitle(t)) ?? plainTitle(t));
+  const items: ReplyItems = { concepts: [], links: [], problems: [] };
+  const from = new Map<object, DroppedItem>();
+  for (const d of remaining) {
+    if (d.kind === "concept") {
+      const c = { ...(d.item as PlacedConcept), title: plainTitle((d.item as PlacedConcept).title) };
+      items.concepts.push(c);
+      from.set(c, d);
+    } else if (d.kind === "link") {
+      const l = d.item as LinkAnswer;
+      const x = { ...l, from: re(l.from), to: re(l.to) };
+      items.links.push(x);
+      from.set(x, d);
+    } else {
+      const p = d.item as NumberedProblem;
+      const x = { ...p, concepts: p.concepts.map(re) };
+      items.problems.push(x);
+      from.set(x, d);
+    }
+  }
+  const done = checkItems(graph, items, ctx, "any-form");
+  const refused = new Map<object, DroppedItem>(done.dropped.map((d) => [d.item, d]));
+  const left: DroppedItem[] = [];
+  for (const [item, d] of from) {
+    const again = refused.get(item);
+    if (again !== undefined) left.push({ ...again, label: d.label });
+  }
+  return { graph: done.graph, justifications: done.justifications, remaining: left, renamed: [] };
 }
 
 export interface PiecesMessageInput {
@@ -366,6 +433,8 @@ export interface PiecesMessageInput {
   chapterNotes: string;
   followUps: readonly { question: string; answer: string }[];
   titlesSoFar: readonly string[];
+  /** When a chapter is asked in parts: the sections this call covers. */
+  part?: readonly string[];
   round: number;
   maxRounds: number;
   maxQuestions: number;
@@ -389,6 +458,10 @@ export function piecesMessage(i: PiecesMessageInput): string {
       ? `Round ${i.round + 1} of at most ${i.maxRounds + 1}. If the notes leave something you need unclear, set kind to questions and ask at most ${i.maxQuestions} short questions; otherwise set kind to pieces.`
       : "No more questions may be asked: set kind to pieces and give what the notes support.",
     i.sections.length > 0 ? "Sections of this chapter, exactly:\n" + listed(i.sections) : "This chapter has no sections: set every section to null.",
+    ...(i.part !== undefined
+      ? ["This call covers only part of the chapter; other calls give the rest. Give only the pieces of these sections"
+        + (i.sections.length > 0 ? ", and set each piece's section to one of them" : " (keep every section null)") + ":\n" + listed(i.part)]
+      : []),
     i.titlesSoFar.length > 0 ? "Concepts of earlier chapters, by exact title:\n" + listed(i.titlesSoFar) : "No earlier concepts.",
     i.outline !== null ? "The reader's outline of the book:\n<<<\n" + i.outline + "\n>>>" : "No outline.",
     "The reader's notes on this chapter:\n<<<\n" + i.chapterNotes + "\n>>>",
@@ -411,6 +484,8 @@ export interface Held {
   /** Stage B, a piece: its kind and its title (a concept's title, a link's ends, an exercise's number). */
   item?: ItemKind;
   title?: string;
+  /** Stage B, a chapter asked in parts: the sections of the part that waits. */
+  sections?: string[];
 }
 
 /** Stage B's held entries in a person's words, one line a chapter: "3 ideas of Chapter 5. Trigonometric Functions wait for a look". */
@@ -481,10 +556,11 @@ const OTHER_PIECES = "lara-bok: the course's Sonnet call log belongs to another 
  * Stages A and B for one book. Savant answers the outline and each chapter; Sonnet turns each
  * chapter's answer into strict karta pieces, or asks up to maxQuestions questions, which are put
  * to Savant and answered, for at most maxRounds rounds. Pieces are held at the smallest grain:
- * a piece at fault is left out and repaired alone, at most MAX_REPAIRS rounds, and one that
- * still fails waits in held while the rest of the chapter goes in. A reply with the wrong
- * shape, or with more than half of its pieces at fault, is asked again once with its faults,
- * then the whole chapter is held.
+ * a piece at fault is left out and repaired alone, at most MAX_REPAIRS rounds, then checked
+ * once more with no call; one that still fails waits in held while the rest of the chapter goes
+ * in. A reply with the wrong shape, or with more than half of its pieces at fault, is asked again
+ * once with its faults; refused twice, the chapter is asked again in parts by section
+ * (splitParts), each part held alone if it fails twice. A chapter without sections is held.
  */
 export async function buildBookGraph(o: BookGraphOptions): Promise<BookGraphResult> {
   const maxRounds = o.maxRounds ?? DEFAULT_MAX_ROUNDS;
@@ -536,6 +612,38 @@ export async function buildBookGraph(o: BookGraphOptions): Promise<BookGraphResu
       continue;
     }
     const followUps: { question: string; answer: string }[] = [];
+    const request = { system: GRAPH_BUILDER_SYSTEM, temperature: 0 } as const;
+    /**
+     * Takes an accepted reply's pieces: each piece left out is repaired alone, at most MAX_REPAIRS
+     * rounds from attempt repairAt; then what is left is checked once more with no call, and what
+     * still fails waits for a person.
+     */
+    const take = async (value: Extract<PiecesOutcome, { kind: "pieces" }>, first: Message, text: string | null, slot: number, repairAt: number, ctx: PiecesContext, at: string): Promise<void> => {
+      graph = value.graph;
+      justifications.push(...value.justifications);
+      let remaining = value.dropped;
+      const renamed: [string, string][] = [];
+      const talk: Message[] = [first, { role: "assistant", parts: [{ type: "text", text: text ?? WITHHELD }] }];
+      for (let k = 0; k < MAX_REPAIRS && remaining.length > 0; k++) {
+        const ask = userMessage(repairMessage(remaining, o.book.source, maxQuotedWords));
+        const base = graph;
+        const asked = remaining;
+        const repaired = await log.ask(slot, repairAt + k, { ...request, json: { schema: REPAIR_SCHEMA, name: "graph_repair" }, messages: [...talk, ask] },
+          (r: Response) => checkRepair(base, jsonOf(r), ctx, asked));
+        addUsage(sonnetUsage, repaired.usage);
+        talk.push(ask, { role: "assistant", parts: [{ type: "text", text: repaired.text ?? WITHHELD }] });
+        if (!repaired.checked.ok) continue;
+        graph = repaired.checked.value.graph;
+        justifications.push(...repaired.checked.value.justifications);
+        remaining = repaired.checked.value.remaining;
+        renamed.push(...repaired.checked.value.renamed);
+      }
+      const again = recheckRemaining(graph, remaining, renamed, ctx);
+      graph = again.graph;
+      justifications.push(...again.justifications);
+      for (const d of again.remaining)
+        held.push({ stage: "B", what: at + ": " + d.label, faults: d.faults, grain: "item", reason: d.reason, book, chapter, item: d.kind, title: d.title });
+    };
     for (let round = 0; round <= maxRounds; round++) {
       const slot = piecesSlot(c, round);
       if (log.blocked.has(slot) && o.retryLost !== true) throw new Error(lostMessage(slot));
@@ -550,42 +658,44 @@ export async function buildBookGraph(o: BookGraphOptions): Promise<BookGraphResu
       const ctx: PiecesContext = {
         source: o.book.source, plan, chapter: local, notes: allNotes, placeNotes: [notes, ...followUps.map((f) => f.answer)].join("\n"), round: asRound, maxRounds, maxQuestions, maxQuotedWords, limits, index: c, ...(seen ? { seen } : {}),
       };
-      const message = piecesMessage({
+      const messageOf = (part?: readonly string[]): string => piecesMessage({
         source: o.book.source, chapter, sections, outline: read.text, chapterNotes: notes, followUps,
-        titlesSoFar: graph.concepts.map((x) => x.title), round: asRound, maxRounds, maxQuestions, maxQuotedWords, limits,
+        titlesSoFar: graph.concepts.map((x) => x.title), round: part !== undefined ? maxRounds : asRound, maxRounds, maxQuestions, maxQuotedWords, limits, ...(part !== undefined ? { part } : {}),
       });
       const before = graph;
-      const request = { system: GRAPH_BUILDER_SYSTEM, temperature: 0 } as const;
-      const first = userMessage(message);
+      const first = userMessage(messageOf());
       const done = await askTwiceAt(log, slot, oldOk ? 0 : ITEM_RULE_ATTEMPT, { ...request, json: { schema: PIECES_SCHEMA, name: "graph_pieces" } }, first,
         (r: Response) => checkPieces(before, jsonOf(r), ctx), (u) => addUsage(sonnetUsage, u));
       if (!done.checked.ok) {
         const faults = done.checked.faults;
-        held.push({ stage: "B", what: where, faults, grain: "chapter", reason: faults.some((f) => f.endsWith(MORE_THAN_HALF)) ? "more-than-half" : "malformed", book, chapter });
+        const reason = (fs: readonly string[]): HeldReason => (fs.some((f) => f.endsWith(MORE_THAN_HALF)) ? "more-than-half" : "malformed");
+        // The whole chapter was refused twice. Its answer is not kept, so a new call is needed: the chapter is
+        // asked again in parts, a few sections a call, each part on its own attempts of this slot, with no question.
+        // The local sections when the splitter found them, else the sections of Savant's outline (pieces then keep section null).
+        const parts = splitParts(sections.length > 0 ? sections : reader.sections(c));
+        if (parts.length < 2) {
+          held.push({ stage: "B", what: where, faults, grain: "chapter", reason: reason(faults), book, chapter });
+          break;
+        }
+        const partCtx: PiecesContext = { ...ctx, round: maxRounds };
+        for (const [p, part] of parts.entries()) {
+          const at = splitAttempt(p);
+          const base = graph;
+          const ask = userMessage(messageOf(part));
+          const got = await askTwiceAt(log, slot, at, { ...request, json: { schema: PIECES_SCHEMA, name: "graph_pieces" } }, ask,
+            (r: Response) => checkPieces(base, jsonOf(r), partCtx), (u) => addUsage(sonnetUsage, u));
+          const named = where + " (part " + (p + 1) + " of " + parts.length + ": " + part.join("; ") + ")";
+          if (!got.checked.ok) {
+            held.push({ stage: "B", what: named, faults: got.checked.faults, grain: "chapter", reason: reason(got.checked.faults), book, chapter, sections: part });
+            continue;
+          }
+          if (got.checked.value.kind === "pieces") await take(got.checked.value, ask, got.text, slot, at + 2, partCtx, where);
+        }
         break;
       }
       const value = done.checked.value;
       if (value.kind === "pieces") {
-        graph = value.graph;
-        justifications.push(...value.justifications);
-        // Each piece left out is repaired alone, at most MAX_REPAIRS rounds; what still fails waits for a person.
-        let remaining = value.dropped;
-        const talk: Message[] = [first, { role: "assistant", parts: [{ type: "text", text: done.text ?? WITHHELD }] }];
-        for (let k = 0; k < MAX_REPAIRS && remaining.length > 0; k++) {
-          const ask = userMessage(repairMessage(remaining, o.book.source, maxQuotedWords));
-          const base = graph;
-          const asked = remaining;
-          const repaired = await log.ask(slot, REPAIR_ATTEMPT + k, { ...request, json: { schema: REPAIR_SCHEMA, name: "graph_repair" }, messages: [...talk, ask] },
-            (r: Response) => checkRepair(base, jsonOf(r), ctx, asked));
-          addUsage(sonnetUsage, repaired.usage);
-          talk.push(ask, { role: "assistant", parts: [{ type: "text", text: repaired.text ?? WITHHELD }] });
-          if (!repaired.checked.ok) continue;
-          graph = repaired.checked.value.graph;
-          justifications.push(...repaired.checked.value.justifications);
-          remaining = repaired.checked.value.remaining;
-        }
-        for (const d of remaining)
-          held.push({ stage: "B", what: where + ": " + d.label, faults: d.faults, grain: "item", reason: d.reason, book, chapter, item: d.kind, title: d.title });
+        await take(value, first, done.text, slot, REPAIR_ATTEMPT, ctx, where);
         break;
       }
       for (const [q, question] of value.questions.entries()) {

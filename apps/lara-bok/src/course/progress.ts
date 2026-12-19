@@ -7,8 +7,9 @@ import type { Book } from "../types.ts";
 import type { LoadedCourse } from "./course.ts";
 import { courseFiles } from "./course.ts";
 import { parseOutline } from "./outline.ts";
-import { DEFAULT_MAX_QUESTIONS, DEFAULT_MAX_ROUNDS, ITEM_RULE_ATTEMPT, MAX_REPAIRS, piecesLogKey, piecesSlot, REPAIR_ATTEMPT } from "./pieces.ts";
-import { SAVANT_SLOTS, savantLogKey } from "./savant.ts";
+import { headingNumber } from "./outline.ts";
+import { DEFAULT_MAX_QUESTIONS, DEFAULT_MAX_ROUNDS, ITEM_RULE_ATTEMPT, MAX_REPAIRS, piecesLogKey, piecesSlot, REPAIR_ATTEMPT, splitAttempt, splitParts } from "./pieces.ts";
+import { SAVANT_SLOTS, savantLogKey, savantPlan, sectionsOf } from "./savant.ts";
 
 /** Calls still to make: the expected count (every answer accepted first time) and the worst. */
 export interface Left {
@@ -35,6 +36,11 @@ export interface BookProgress {
    * repairs included. No Savant call: their notes are in the call log.
    */
   rework: { chapters: string[]; left: Left };
+  /**
+   * Chapters refused whole twice, asked again in parts by section (splitParts): the parts not yet
+   * answered, each an ask, its retry and its repairs. No Savant call: their notes are in the call log.
+   */
+  split: { chapters: string[]; left: Left };
   /** No call is left for this book. */
   done: boolean;
 }
@@ -91,6 +97,32 @@ function pieceSlot(recorded: Recorded, window: number): PieceSlot {
   return { state: "open", left: first !== undefined ? { calls: 1, worst: 1 } : { calls: 1, worst: 2 }, rework };
 }
 
+/** What the parts of a chapter refused whole still have to ask: each part an ask and its retry, then its repairs. */
+function splitLeft(recorded: Recorded, window: number, parts: number): Left {
+  const left: Left = { calls: 0, worst: 0 };
+  for (let p = 0; p < parts; p++) {
+    const at = (k: number) => recorded.get(`${window}:${splitAttempt(p) + k}`);
+    const first = at(0);
+    const second = at(1);
+    const accepted = first?.outcome === "ok" ? first : second?.outcome === "ok" ? second : undefined;
+    if (accepted !== undefined) {
+      let fault = accepted.itemsAtFault ?? 0;
+      for (let k = 0; k < MAX_REPAIRS && fault > 0; k++) {
+        const r = at(2 + k);
+        if (r === undefined) {
+          add(left, { calls: 1, worst: MAX_REPAIRS - k });
+          break;
+        }
+        if (r.outcome === "ok") fault = r.itemsAtFault ?? 0;
+      }
+      continue;
+    }
+    if (second !== undefined) continue;
+    add(left, { calls: 1, worst: (first !== undefined ? 1 : 2) + MAX_REPAIRS });
+  }
+  return left;
+}
+
 const add = (into: Left, more: Left): void => {
   into.calls += more.calls;
   into.worst += more.worst;
@@ -117,7 +149,7 @@ export async function bookProgress(store: StateStore, dir: string, book: Book, o
   const sonnet: Recorded = recordedAnswers(linesOf(await store.read(files.sonnetCalls(id)), piecesLogKey(book, rounds, qs, DEFAULT_MAX_QUOTED_WORDS, DEFAULT_LIMITS)) ?? []);
   const p: BookProgress = {
     outline: { calls: 0, worst: 0 }, chapterNotes: { calls: 0, worst: 0 }, followUps: { calls: 0, worst: 0 }, pieces: { calls: 0, worst: 0 },
-    rework: { chapters: [], left: { calls: 0, worst: 0 } }, done: false,
+    rework: { chapters: [], left: { calls: 0, worst: 0 } }, split: { chapters: [], left: { calls: 0, worst: 0 } }, done: false,
   };
   const outline = slot(savant, SAVANT_SLOTS.outline);
   if (outline.state === "open") {
@@ -133,6 +165,14 @@ export async function bookProgress(store: StateStore, dir: string, book: Book, o
     return p;
   }
   p.chapters = parsed.value.length;
+  const plan = savantPlan(book);
+  /** The sections a chapter refused whole is asked in, as buildBookGraph splits it: the local ones, else the outline's. */
+  const partsOf = (c: number): number => {
+    const outlined = parsed.value[c]!;
+    const local = plan.chapters.find((l) => l !== undefined && headingNumber(l) === outlined.number);
+    const found = local !== undefined ? sectionsOf(plan, local) : [];
+    return splitParts(found.length > 0 ? found : outlined.sections).length;
+  };
   /** Stage B of a chapter from round r on, with nothing of it in the log. */
   const fresh = (r: number): void => {
     add(p.pieces, { calls: 1, worst: (rounds - r + 1) * 2 + MAX_REPAIRS });
@@ -149,7 +189,15 @@ export async function bookProgress(store: StateStore, dir: string, book: Book, o
     const label = parsed.value[c]!.label;
     for (let r = 0; r <= rounds; r++) {
       const piece = pieceSlot(sonnet, piecesSlot(c, r));
-      if (piece.state === "given-up") break;
+      if (piece.state === "given-up") {
+        const parts = partsOf(c);
+        const left = parts >= 2 ? splitLeft(sonnet, piecesSlot(c, r), parts) : { calls: 0, worst: 0 };
+        if (left.worst > 0) {
+          add(p.split.left, left);
+          p.split.chapters.push(label);
+        }
+        break;
+      }
       // A rework asks no question: its calls are the chapter's pieces, a retry and the repairs.
       if (piece.rework) {
         const left: Left = piece.state === "open" ? { calls: piece.left.calls, worst: piece.left.worst + MAX_REPAIRS } : piece.repairs;
@@ -174,7 +222,7 @@ export async function bookProgress(store: StateStore, dir: string, book: Book, o
       }
     }
   }
-  p.done = [p.outline, p.chapterNotes, p.followUps, p.pieces, p.rework.left].every((l) => l.worst === 0);
+  p.done = [p.outline, p.chapterNotes, p.followUps, p.pieces, p.rework.left, p.split.left].every((l) => l.worst === 0);
   return p;
 }
 

@@ -89,7 +89,7 @@ describe("a course whose book list grows", () => {
     const trig = await bookProgress(t.store, "lib", course.books[0]!);
     expect(trig).toEqual({
       chapters: 2, outline: { calls: 0, worst: 0 }, chapterNotes: { calls: 2, worst: 4 }, followUps: { calls: 0, worst: 24 }, pieces: { calls: 2, worst: 16 },
-      rework: { chapters: [], left: { calls: 0, worst: 0 } }, done: false,
+      rework: { chapters: [], left: { calls: 0, worst: 0 } }, split: { chapters: [], left: { calls: 0, worst: 0 } }, done: false,
     });
     expect((await bookProgress(t.store, "lib", course.books[1]!)).done).toBe(true);
     const plan = coursePlan(course, { progress: await courseProgress(t.store, "lib", course) });

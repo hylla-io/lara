@@ -106,13 +106,15 @@ describe("stage B holds a piece, not the chapter", () => {
     expect(again.graph).toEqual(r.graph);
   });
 
-  test("a reply with more than half of its pieces at fault is asked once more, then the chapter is held whole", async () => {
+  test("a reply with more than half of its pieces at fault is asked once more, then in parts by section; each part refused twice is held alone", async () => {
     const invented = pieces({ concepts: [concept("Converse", "x", "1.1 Implication"), concept("Contrapositive", "y", "1.1 Implication"), concept("Implication", "z", "1.1 Implication")] });
     const sonnet = answering("sonnet", (r) => json(chapterOf(r) === "Chapter 2. Induction" ? INDUCTION : invented));
     const r = await buildBookGraph({ book, savant: fakeSavant(), sonnet, store: memoryStore(), ...paths, maxRounds: 0 });
-    expect(sonnet.requests.filter((q) => chapterOf(q) === "Chapter 1. Statements")).toHaveLength(2);
-    expect(r.held).toHaveLength(1);
-    expect(r.held[0]).toMatchObject({ stage: "B", what: "proofs: Chapter 1. Statements", grain: "chapter", reason: "more-than-half", book: "proofs", chapter: "Chapter 1. Statements" });
+    // The chapter twice, then each of its three sections twice.
+    expect(sonnet.requests.filter((q) => chapterOf(q) === "Chapter 1. Statements")).toHaveLength(8);
+    expect(r.held).toHaveLength(3);
+    expect(r.held.map((h) => h.what)).toEqual(["1.1 Implication", "1.2 Direct proof", "1.3 Functions"].map((s, i) => "proofs: Chapter 1. Statements (part " + (i + 1) + " of 3: " + s + ")"));
+    expect(r.held[0]).toMatchObject({ stage: "B", grain: "chapter", reason: "more-than-half", book: "proofs", chapter: "Chapter 1. Statements", sections: ["1.1 Implication"] });
     expect(r.held[0]!.faults.at(-1)).toBe("2 of 3 pieces fail: more than half of the pieces fail, so the whole reply is refused");
     expect(r.graph.concepts.map((c) => c.title)).toEqual(["Mathematical induction"]);
   });

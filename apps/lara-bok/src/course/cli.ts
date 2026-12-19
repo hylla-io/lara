@@ -8,7 +8,8 @@ import { joinCount, partTokens, readMerged, stageDCount } from "./counts.ts";
 import { type CourseResult, courseFiles, type LoadedCourse, loadCourse, runCourse } from "./course.ts";
 import { DEFAULT_MAX_CHAPTERS, OutlineRefused } from "./outline.ts";
 import { type CoursePrices, coursePlan, DEFAULT_SONNET_NOTIONAL_CAP, formatCoursePlan, planTotals, type SpentSoFar } from "./plan.ts";
-import { heldSummary } from "./pieces.ts";
+import { formatHeld, heldReport } from "./held.ts";
+import { type Held, heldSummary } from "./pieces.ts";
 import { type BookProgress, courseProgress } from "./progress.ts";
 
 /** The most one Savant request may take: a reasoning model reading half a million tokens took over five minutes. */
@@ -31,6 +32,9 @@ export const COURSE_USAGE = [
   "      The folder holds course.json (books and problem sets); answers are kept in its call logs, so a second run pays for nothing done.",
   "      --from D skips stages A to C and builds the curriculum and games on the library as the last run left it (library.json); Savant is not called,",
   "      so only the two Sonnet prices are needed. plan takes --from D too.",
+  "  lara-bok course held --library <course folder> [--max-rounds <n>] [--max-questions <n>]",
+  "      What waits for a person in held.json, by book and chapter: why, and what a rerun would do about each piece (taken from the call log",
+  "      with no call, asked again with so many calls, or needs a person). Replays the call logs in memory; sends nothing and writes nothing.",
   "  lara-bok course plan-curriculum --library <course folder> [--sonnet-usd-in <per million> --sonnet-usd-out <per million>]",
   "      Stage D read-only, from the graph of the last run (merged.json): where each chapter's concepts go and why, each call with its tokens, the total. Sends nothing.",
 ];
@@ -64,11 +68,12 @@ function costAt(r: Request, input: number, output: number): number {
 /** The course commands; resolves the exit code like runCli. */
 export async function runCourseCli(args: readonly string[], f: Flags, deps: CliDeps): Promise<number> {
   const [sub, ...rest] = args;
-  if (rest.length > 0 || (sub !== "plan" && sub !== "run" && sub !== "plan-curriculum")) throw new UsageError("give a course command: plan, run or plan-curriculum");
+  if (rest.length > 0 || (sub !== "plan" && sub !== "run" && sub !== "plan-curriculum" && sub !== "held")) throw new UsageError("give a course command: plan, run, held or plan-curriculum");
   const dir = need(f.library, "--library");
   if (f.from !== undefined && f.from !== "D") throw new UsageError("--from takes only D: the curriculum and the games");
   const from = f.from === "D" ? ("D" as const) : undefined;
   if (sub === "plan-curriculum") return planCurriculumCli(dir, f, deps);
+  if (sub === "held") return heldCli(dir, f, deps);
   if (sub === "run" && f["yes-spend-up-to"] === undefined) {
     deps.print("lara-bok: course run spends money and needs --yes-spend-up-to <usd>. Nothing was sent. See the plan with: lara-bok course plan --library " + dir);
     return 2;
@@ -180,6 +185,27 @@ async function countedStages(deps: CliDeps, dir: string, course: LoadedCourse, p
     ? await stageDCount(deps.store, files.curriculumCalls, merged, "the graph in merged.json", course.bookTracks ? { bookTracks: course.bookTracks } : {})
     : undefined;
   return { ...(join !== undefined ? { join } : {}), ...(stageD !== undefined ? { stageD } : {}), ...(from !== undefined ? { from } : {}) };
+}
+
+/** course held: what held.json holds, why, and what a rerun would do; replays the call logs in memory, sends and writes nothing. */
+async function heldCli(dir: string, f: Flags, deps: CliDeps): Promise<number> {
+  const files = courseFiles(dir);
+  const text = await deps.store.read(files.held);
+  let held: Held[];
+  try {
+    const v = JSON.parse(text ?? "null") as { held?: unknown } | null;
+    if (v === null || !Array.isArray(v.held)) throw new Error("no list");
+    held = v.held as Held[];
+  } catch {
+    deps.print("lara-bok: " + files.held + " is not there or does not read; run the course first. Nothing was sent.");
+    return 1;
+  }
+  const course = await loadCourse(dir, { readText: deps.readText });
+  const { maxRounds, maxQuestions } = planOptions(f);
+  const report = await heldReport(deps.store, dir, course, held, { ...(maxRounds !== undefined ? { maxRounds } : {}), ...(maxQuestions !== undefined ? { maxQuestions } : {}) });
+  for (const line of formatHeld(report, held, files.held)) deps.print(line);
+  deps.print("Nothing was sent.");
+  return 0;
 }
 
 /** course plan-curriculum: stage D from merged.json, read-only, every call with its tokens. */

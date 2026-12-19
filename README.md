@@ -74,4 +74,4 @@ Not built yet:
 
 ## Licence
 
-No licence has been chosen yet. Until one is, all rights are reserved.
+Apache License, Version 2.0. See `LICENSE` and `NOTICE`. The licence covers the code in this repository; books, notes and course data are never part of it.

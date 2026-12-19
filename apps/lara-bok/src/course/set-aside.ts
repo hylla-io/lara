@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import type { Graph } from "karta";
 import { type CallLine, readCalls } from "../calls.ts";
 import type { StateStore } from "../state.ts";
+import { TOPICS_SOURCE } from "./topics.ts";
 
 /**
  * The key of a call log over the whole course graph (stages D and E): the content's key, then
@@ -11,8 +12,12 @@ export function graphLogKey(base: string, graph: Graph): string {
   return base + "@" + sourceIds(graph).join("+");
 }
 
+/**
+ * The graph's source ids, the topic list's left out: it is fixed text of this code, its nodes are
+ * in no track and change no call's message, so a course that gains the topics keeps its logs.
+ */
 function sourceIds(graph: Graph): string[] {
-  return [...new Set(graph.sources.map((s) => s.id))].sort();
+  return [...new Set(graph.sources.map((s) => s.id))].filter((id) => id !== TOPICS_SOURCE.id).sort();
 }
 
 /** A whole JSON string that is an id of the form source/slug, as concept and problem ids are. */

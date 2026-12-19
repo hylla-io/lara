@@ -83,6 +83,22 @@ export interface MountOptions {
   readonly caption?: (sentence: string) => readonly Node[];
   /** False when the page itself says that a scene has no narration yet, so the player does not say it twice. */
   readonly noteUnmade?: boolean;
+  /** A scene chip's words; by default "2. " and the scene's title. The full title stays the chip's tooltip. */
+  readonly chipLabel?: (scene: Scene, index: number) => string;
+  /** One element of the page's own, placed right under the controls (such as a line about the voice). */
+  readonly slot?: HTMLElement;
+  /** What a paused scene's finished picture captions; see PlayerOptions.posterSentence. */
+  readonly posterSentence?: "first" | "last";
+}
+
+/**
+ * The chip row's new scrollLeft so the chip shown is inside the row (centred when it was not), or null when it already
+ * is. Only the row scrolls: nothing around it moves. Positions are the row's and the chip's client boxes.
+ */
+export function chipScrollLeft(row: { readonly left: number; readonly width: number; readonly scrollLeft: number }, chip: { readonly left: number; readonly width: number }): number | null {
+  const right = chip.left + chip.width;
+  if (chip.left >= row.left && right <= row.left + row.width) return null;
+  return Math.max(0, row.scrollLeft + chip.left - row.left - (row.width - chip.width) / 2);
 }
 
 export interface MountedPlayer {
@@ -129,7 +145,13 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
   let theme = dark ? pair.dark : pair.light;
   const narrator = options.narrator ?? createAutoNarrator();
 
-  const player = createPlayer({ scenes: options.scenes, narrator, reducedMotion: reducedAtStart, muted: options.muted ?? false });
+  const player = createPlayer({
+    scenes: options.scenes,
+    narrator,
+    reducedMotion: reducedAtStart,
+    muted: options.muted ?? false,
+    ...(options.posterSentence === undefined ? {} : { posterSentence: options.posterSentence }),
+  });
 
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] => {
     const e = doc.createElement(tag);
@@ -182,7 +204,8 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
   const list = el("ol");
   const chips = options.scenes.map((s, i) => {
     const li = el("li");
-    const b = el("button", { type: "button", "data-scene": String(i) }, i + 1 + ". " + s.title);
+    const b = el("button", { type: "button", "data-scene": String(i) }, options.chipLabel ? options.chipLabel(s, i) : i + 1 + ". " + s.title);
+    if (options.chipLabel) b.setAttribute("title", s.title);
     li.appendChild(b);
     list.appendChild(li);
     return b;
@@ -198,7 +221,7 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
   // sentence once. It stays quiet when a voice already reads the narration aloud.
   const announcer = el("p", { class: "paj-sr", "aria-live": narrator.gates && !(options.muted ?? false) ? "off" : "polite" });
 
-  root.append(style, svg, controls, status, nav, captions, announcer);
+  root.append(style, svg, controls, status, ...(options.slot ? [options.slot] : []), nav, captions, announcer);
   host.appendChild(root);
 
   const shapes = createSvgDomRenderer({ container: layer, document: doc });
@@ -267,6 +290,14 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
         if (i === v.sceneIndex) b.setAttribute("aria-current", "step");
         else b.removeAttribute("aria-current");
       });
+      // The chip shown is moved into sight within its row only (scrollIntoView would scroll the page and the stage).
+      const chip = chips[v.sceneIndex];
+      if (chip !== undefined && list.scrollWidth > list.clientWidth) {
+        const r = list.getBoundingClientRect();
+        const c = chip.getBoundingClientRect();
+        const left = chipScrollLeft({ left: r.left, width: r.width, scrollLeft: list.scrollLeft }, { left: c.left, width: c.width });
+        if (left !== null) list.scrollLeft = left;
+      }
       svgDesc.textContent = v.scene.description ?? "";
     }
     const ck = v.sceneIndex + ":" + v.sentenceIndex;

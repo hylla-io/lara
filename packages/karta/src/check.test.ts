@@ -8,6 +8,12 @@ describe("checkGraph", () => {
     expect(checkGraph(linearAlgebra())).toEqual([]);
   });
 
+  test("a source under this repository's own licence, apache-2.0, may be marked redistributable", () => {
+    const g = linearAlgebra();
+    g.sources[0] = { ...g.sources[0]!, licence: "apache-2.0", redistributable: true };
+    expect(checkGraph(g)).toEqual([]);
+  });
+
   const cases: { name: string; breakIt: (g: Graph) => void; code: string; message: string }[] = [
     { name: "dangling edge end", breakIt: (g) => g.edges.push(edge("lin/vector", "uses", "lin/nope")), code: "dangling-id",
       message: 'edge lin/vector -uses-> lin/nope: to names "lin/nope", which does not exist' },

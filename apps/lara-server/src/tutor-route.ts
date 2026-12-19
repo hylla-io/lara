@@ -69,6 +69,15 @@ export interface TutorRouteDeps {
   readonly log: (line: string) => void;
   /** The tutor's ledger, so an answer can say what it cost and the page today's total; none in tests that need none. */
   readonly cost?: CostMeter;
+  /** The tutor's model and who serves it, in words ("Claude Opus, through Claude Code"), for a page's "Sends … to" line; none when not known. */
+  readonly who?: string | null;
+}
+
+/** The tutor's model and who serves it, in words, from LARA_TUTOR as lara-larare's tutorChoice read it; null for a refused choice. */
+export function tutorWhoWords(choice: { kind: "claude-code"; model: string } | { kind: "openrouter"; model: string; providers: readonly string[] } | { error: string }): string | null {
+  if ("error" in choice) return null;
+  if (choice.kind === "claude-code") return "Claude " + choice.model.charAt(0).toUpperCase() + choice.model.slice(1) + ", through Claude Code";
+  return choice.model + ", through OpenRouter" + (choice.providers.length > 0 ? " on " + choice.providers.join(", ") : "");
 }
 
 /** What the server adds for a unit: its title, and its concepts' and problems' ids. */
@@ -205,7 +214,8 @@ export function createTutorRoute(deps: TutorRouteDeps): TutorRoute {
     // The place's name, for a page that cannot read it from the graph (a unit's title is the plan's).
     const title = asked.place === null || graph === null ? null : "concept" in asked.place ? (graph.concepts.find((c) => c.id === (asked.place as { concept: string }).concept)?.title ?? null) : "unit" in asked.place ? ((await deps.unit?.((asked.place as { unit: string }).unit))?.title ?? null) : null;
     const today = await todayCost(deps.cost);
-    return json(200, { v: 1, on: reason === null, reason, turns, ...(today !== null ? { today } : {}), ...(title !== null ? { place: { title } } : {}) } satisfies TutorStateView & { place?: { title: string } });
+    const who = deps.who ?? null;
+    return json(200, { v: 1, on: reason === null, reason, turns, ...(today !== null ? { today } : {}), ...(title !== null ? { place: { title } } : {}), ...(who !== null ? { who } : {}) } satisfies TutorStateView & { place?: { title: string }; who?: string });
   };
 
   const ask = async (raw: string): Promise<Response> => {

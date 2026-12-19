@@ -9,8 +9,11 @@ import { DEFAULT_MAX_CHAPTERS } from "./outline.ts";
 import { savantPlan } from "./savant.ts";
 import { DEFAULT_PART_CONCEPTS } from "./curriculum.ts";
 import type { BookProgress, Left } from "./progress.ts";
+import type { DryRun, DryStage } from "./dry-run.ts";
+import { DEFAULT_RETAG_BATCH, RETAG_FOUND } from "./retag.ts";
+import { TOPICS } from "./topics.ts";
 
-export type CourseStage = "A" | "B" | "C" | "sets" | "D" | "E";
+export type CourseStage = "A" | "B" | "C" | "sets" | "retag" | "D" | "E";
 export type CourseModel = "savant" | "sonnet";
 
 /** One kind of call the run would make: how many, and the tokens of each. Tokens are guesses at 4 characters a token. */
@@ -60,6 +63,18 @@ export interface CoursePlanOptions {
   sets?: SetsCount;
   /** "D": stages A to C are skipped, the library as the last run left it (course run --from D). */
   from?: "D";
+  /**
+   * The calls of stages C to E counted by a dry run of the run itself over its call logs
+   * (dryRunCourse): when given, it replaces every estimate of those stages. Made only when no
+   * book has a call of stages A and B left, so the library is the one the run will join.
+   */
+  dryRun?: DryRun;
+  /**
+   * A book still has calls of stage B (a chapter worked again, or asked in parts): its new
+   * concepts change the join, and so every stage after it may ask again in full. The worst case
+   * then counts every window of the sets, the second pass, the curriculum and the games.
+   */
+  upstreamChanges?: boolean;
 }
 
 /** The sets stage's calls from the graph: per set, the batches of tagLayout and the input tokens of each. */
@@ -136,6 +151,24 @@ export const CANDIDATES_PER_SMALLER_CONCEPT = 1.6;
 /** Output tokens guessed for one part of n concepts: the numbers, and a title for every eight or so. */
 export function partOutputGuess(n: number): number {
   return 30 + Math.ceil(n * 3.5);
+}
+
+/**
+ * One stage's line from the dry run: its calls are the windows the run would ask, its worst the
+ * requests the stand-ins saw, or every window of the stage twice when the join may change them all.
+ */
+function dryLine(dry: DryRun, stage: CourseStage, what: string, outputTokens: number, all?: number): PlannedCall {
+  const s: DryStage | undefined = dry.stages.find((x) => x.stage === stage);
+  const calls = s?.calls ?? 0;
+  const mean = calls === 0 ? 0 : Math.ceil(s!.inputTokens.reduce((k, x) => k + x, 0) / calls);
+  const most = s === undefined ? 0 : Math.max(0, ...s.inputTokens);
+  const worst = Math.max(s?.worstCalls ?? 0, all !== undefined ? 2 * all : 0);
+  return {
+    stage, model: s?.model ?? "sonnet",
+    what: what + "; counted by a dry run of the run over its call logs: " + calls + " window" + (calls === 1 ? "" : "s") + " not answered in them"
+      + (all !== undefined ? "; answers asked before it may change all " + all + " windows of this stage, so the worst case asks each" : ""),
+    calls, worstCalls: worst, inputTokens: mean, worstInputTokens: most + outputTokens + 300, cachedInputTokens: 0, outputTokens,
+  };
 }
 
 /** Every call the course run would make, stage by stage. Pure: no call is made. */
@@ -215,8 +248,11 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
     bookConcepts.push(n * perChapter);
     concepts += n * perChapter;
   }
+  const dry = o.dryRun;
   if (o.from === "D") {
     out.push({ stage: "C", model: "sonnet", what: "stages A to C skipped (--from D): the library as the last run left it, merged again by rule", calls: 0, worstCalls: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 });
+  } else if (dry !== undefined) {
+    out.push(dryLine(dry, "C", "the library join: batches of up to 6 pairs not yet judged, found by the run's own candidate search", 6 * OUTPUT_GUESS.joinPair));
   } else if (o.join !== undefined) {
     const j = o.join;
     out.push({
@@ -235,6 +271,18 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
       });
   }
   const bound = tagCallBound(GRAPH_BUILDER_SYSTEM.length);
+  if (dry !== undefined) {
+    const n = course.sets.reduce((k, s) => k + s.items.length, 0);
+    const b = dry.downstreamBound;
+    if (course.sets.length > 0) {
+      out.push(dryLine(dry, "sets", "tags of the " + n.toLocaleString("en-US") + " problems of " + course.sets.length + " sets, first pass, batches of up to " + DEFAULT_TAG_BATCH, DEFAULT_TAG_BATCH * OUTPUT_GUESS.tag, b?.sets));
+      out.push(dryLine(dry, "retag", "second pass: the problems the first left untied, batches of up to " + DEFAULT_RETAG_BATCH + " with the " + TOPICS.length + " topics and up to " + RETAG_FOUND + " concepts of the books", DEFAULT_RETAG_BATCH * OUTPUT_GUESS.tag, b?.retag));
+    }
+    out.push(dryLine(dry, "D", "the curriculum: one call a part of a track (at most " + DEFAULT_PART_CONCEPTS + " concepts)", partOutputGuess(DEFAULT_PART_CONCEPTS), b?.D));
+    out.push(dryLine(dry, "E", "games: spot the wrong step and the hints of the olympiad problems of the week", OUTPUT_GUESS.wrongStep, b?.E));
+    return out;
+  }
+  const again = (n: number): number => (o.upstreamChanges === true ? Math.max(n, 0) : 0);
   for (const [i, set] of course.sets.entries()) {
     const counted = o.sets?.sets[i];
     if (counted !== undefined && counted.collection === set.collection && counted.problems === set.items.length) {
@@ -247,7 +295,7 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
           + ", each with its own shortlist of at most " + (BATCH_FOUND + BROAD_CONCEPTS.length) + " of the " + o.sets!.concepts.toLocaleString("en-US") + " concepts, counted from " + o.sets!.from
           + (counted.unscored > 0 ? "; " + counted.unscored + " problem" + (counted.unscored === 1 ? " shares" : "s share") + " no telling word with any concept and " + (counted.unscored === 1 ? "is" : "are") + " listed untagged, not asked" : "")
           + (counted.answered > 0 ? "; " + counted.answered + " answered in the call log" : "") + (counted.all.length > 0 ? "; the largest call about " + most.toLocaleString("en-US") + " tokens in" : ""),
-        calls: n, worstCalls: 2 * n, inputTokens: mean, worstInputTokens: n === 0 ? 0 : Math.max(...counted.left) + DEFAULT_TAG_BATCH * OUTPUT_GUESS.tag + 300,
+        calls: n, worstCalls: 2 * Math.max(n, again(counted.batches)), inputTokens: mean, worstInputTokens: (n === 0 && o.upstreamChanges !== true ? 0 : Math.max(0, ...counted.all)) + DEFAULT_TAG_BATCH * OUTPUT_GUESS.tag + 300,
         cachedInputTokens: 0, outputTokens: DEFAULT_TAG_BATCH * OUTPUT_GUESS.tag,
       });
       continue;
@@ -263,6 +311,16 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
         + bound.toLocaleString("en-US") + " tokens; problems that match no concept are not asked",
     });
   }
+  if (course.sets.length > 0) {
+    // Without a dry run the second pass is bounded by rule: every problem of every set in batches.
+    const most = course.sets.reduce((k, s) => k + Math.ceil(s.items.length / DEFAULT_RETAG_BATCH), 0);
+    const each = sonnetSystem + tok(600 + (TOPICS.length + RETAG_FOUND) * (MAX_CANDIDATE_CHARS * 0.7) + DEFAULT_RETAG_BATCH * Math.min(MAX_STATEMENT_CHARS, 500));
+    out.push({
+      stage: "retag", model: "sonnet", what: "second pass: the problems the first leaves untied, at most " + most + " batches of up to " + DEFAULT_RETAG_BATCH + " with the topics", calls: most, worstCalls: 2 * most,
+      inputTokens: each, worstInputTokens: each + DEFAULT_RETAG_BATCH * OUTPUT_GUESS.tag + 300, cachedInputTokens: 0, outputTokens: DEFAULT_RETAG_BATCH * OUTPUT_GUESS.tag,
+      guess: "until no book has a call of stages A and B left, the plan cannot replay the first pass, so every problem is counted as untied and none as answered in the call log",
+    });
+  }
   if (o.stageD !== undefined) {
     const d = o.stageD;
     const n = d.left.length;
@@ -273,7 +331,7 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
       what: "the curriculum: " + n + " of " + d.parts + " parts left, one call a part of a track (at most " + DEFAULT_PART_CONCEPTS + " concepts), counted from " + d.from + ": "
         + d.concepts + " concepts in " + d.tracks + " tracks" + (d.held > 0 ? ", " + d.held + " held by rule" : "") + (d.answered > 0 ? "; " + d.answered + " answered in the call log" : "")
         + (n > 0 ? "; the largest part about " + most.toLocaleString("en-US") + " tokens in" : ""),
-      calls: n, worstCalls: 2 * n, inputTokens: avg((x) => x.inputTokens), worstInputTokens: avg((x) => x.inputTokens + x.outputTokens) + 300, cachedInputTokens: 0, outputTokens: avg((x) => x.outputTokens),
+      calls: n, worstCalls: 2 * Math.max(n, again(d.parts)), inputTokens: avg((x) => x.inputTokens), worstInputTokens: avg((x) => x.inputTokens + x.outputTokens) + 300, cachedInputTokens: 0, outputTokens: avg((x) => x.outputTokens),
     });
   } else {
     const parts = Math.max(1, Math.ceil(concepts / (DEFAULT_PART_CONCEPTS * 0.8)));
@@ -284,7 +342,8 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
       guess: "a guess of " + concepts + " concepts at " + perChapter + " a chapter; once the books are joined (merged.json) the plan counts the parts from the graph itself",
     });
   }
-  out.push({ stage: "E", model: "sonnet", what: "spot-the-wrong-step games", calls: 1, worstCalls: 2, inputTokens: sonnetSystem + 600, cachedInputTokens: 0, outputTokens: OUTPUT_GUESS.wrongStep });
+  out.push({ stage: "E", model: "sonnet", what: "spot-the-wrong-step games", calls: 1, worstCalls: 2, inputTokens: sonnetSystem + 600, cachedInputTokens: 0, outputTokens: OUTPUT_GUESS.wrongStep,
+    guess: "counted as new: until no book has a call of stages A and B left, the plan does not replay the games' call log" });
   const olympiad = course.sets.filter((s) => s.kind === "olympiad").reduce((k, s) => k + s.items.length, 0);
   const weeks = Math.min(o.weeks ?? 4, olympiad);
   if (weeks > 0)

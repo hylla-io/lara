@@ -5,7 +5,7 @@ import { fakeModel, type FakeStep, ModelError, type Request } from "uttag";
 import { type ApiDeps, handleApi } from "./api.ts";
 import { courseGraph } from "./course-fixture.ts";
 import {
-  API_EXPLAINERS, API_EXPLAINERS_GRAPH, API_EXPLAINERS_MAKE, createExplainersRoute, EXPLAINER_SYSTEM_LINES, explainerContext, explainerSearchDocs, type ExplainerFiles, NOT_MADE, parseRecord,
+  API_EXPLAINERS, API_EXPLAINERS_GRAPH, API_EXPLAINERS_MAKE, createExplainersRoute, EXPLAINER_SYSTEM_LINES, explainerContext, explainerMeaningText, explainerSearchDocs, type ExplainerFiles, NOT_MADE, parseRecord,
 } from "./explainers.ts";
 import { explainerSearch } from "./search.ts";
 
@@ -235,5 +235,20 @@ describe("through handleApi", () => {
     expect((await call(d, "POST", API_EXPLAINERS_MAKE, { "content-type": "application/json", origin: "http://127.0.0.1:8000" }, { concept: "c/limit" })).status).toBe(200);
     expect((await call(d, "DELETE", API_EXPLAINERS + "/x1", { origin: "https://evil.example" })).status).toBe(403);
     expect((await call(d, "DELETE", API_EXPLAINERS + "/x1", { origin: "http://127.0.0.1:8000" })).status).toBe(200);
+  });
+});
+
+describe("explainers made from a note", () => {
+  test("link back to the page or section in the graph, and give search by meaning their title, gist and step ideas only", async () => {
+    const s = setup([answer(good()), answer(good({ title: "Of the page" }))]);
+    expect((await s.make({ note: { page: "p1", section: "r1", text: "f(x) = x^2" } })).status).toBe(200);
+    expect((await s.make({ note: { page: "p2", text: "The whole page" } })).status).toBe(200);
+    const edges = (await s.get(API_EXPLAINERS_GRAPH)).body.edges as { from: string; to: string }[];
+    expect(edges.filter((e) => e.to.startsWith("note:")).map((e) => e.from + " " + e.to).sort()).toEqual(["explainer:x1 note:p1/r1", "explainer:x2 note:p2"]);
+    const docs = explainerSearchDocs(await s.route.records());
+    const doc = docs.find((d) => d.id === "x1")!;
+    const made = good();
+    expect(doc.meaning).toBe([made.title, made.gist, ...made.steps.map((x: { idea: string }) => x.idea)].join("\n"));
+    expect(explainerMeaningText(made as never)).toBe(doc.meaning!);
   });
 });

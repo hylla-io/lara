@@ -41,6 +41,13 @@ import {
 export const API_EXPLAINER_VOICE = "/api/explainer-voice";
 export const API_EXPLAINER_VOICES = "/api/explainer-voice/voices";
 export const API_EXPLAINER_CHOOSE = "/api/explainer-voice/choose";
+/** The voice a new explainer is made with: the switch on the making view, its price, and the person's last setting. */
+export const API_EXPLAINER_NEW = "/api/explainer-voice/new";
+/** A made voice whose explainer changed is brought up to date without asking when the new sentences cost less. */
+export const AUTO_UPDATE_USD = 0.01;
+/** A typical explainer's narration, for the price shown before one is made: this many sentences of this length. */
+export const TYPICAL_SENTENCES = 19;
+export const TYPICAL_SENTENCE_CHARS = 72;
 /** Where the joined scene files and clips are served; a narration's file names are joined to it. */
 export const CLIP_BASE = "/api/narration/clip/";
 /** The developer's voice, used until another is chosen. */
@@ -76,7 +83,38 @@ export interface VoiceName {
 
 export type ExplainerVoice =
   | { readonly setUp: false; readonly voice: VoiceName; readonly message: string }
-  | { readonly setUp: true; readonly voice: VoiceName; readonly narration: NarrationWire | null; readonly estimateUsd: number; readonly where: string };
+  | {
+      readonly setUp: true;
+      readonly voice: VoiceName;
+      readonly narration: NarrationWire | null;
+      readonly estimateUsd: number;
+      readonly where: string;
+      /** The explainer had a voice that no longer fits its sentences, and the new ones cost AUTO_UPDATE_USD or more. */
+      readonly older?: true;
+      /** The voice is being brought up to date now (a narration job this server started): its id and sentence count. */
+      readonly updating?: { readonly id: string; readonly total: number };
+    };
+
+/** The voice for a new explainer, before it is made. */
+export type NewExplainerVoice =
+  | { readonly setUp: false; readonly voice: VoiceName; readonly message: string }
+  | { readonly setUp: true; readonly voice: VoiceName; readonly on: boolean; readonly aboutUsd: number; readonly where: string; readonly sentences: readonly string[] };
+
+/** The narration kept with an explainer: which one, in which voice, and the sentences it was made for. */
+export interface VoiceRef {
+  readonly narration: string;
+  readonly voice: string;
+  readonly sentences: readonly string[];
+}
+
+/** The kept explainers as the voice sees them (lara-server's explainers.ts gives one). */
+export interface ExplainerVoiceStore {
+  /** null when no explainer has this id; else its kept narration, if any, and when it was made (epoch ms). */
+  read(id: string): Promise<{ readonly ref: VoiceRef | null; readonly madeAt: number } | null>;
+  write(id: string, ref: VoiceRef): Promise<void>;
+  /** The sentence lists of narrations kept with explainers, for a typical price. */
+  voiced(): Promise<readonly (readonly string[])[]>;
+}
 
 export interface VoiceRow {
   readonly voice: string;
@@ -109,6 +147,44 @@ export interface NarrationRouteDeps {
   readonly log: (line: string) => void;
   /** A new narration's id; random unless a test gives one. */
   readonly newId?: () => string;
+  /** The kept explainers, so a made voice stays with its explainer. */
+  readonly explainers?: ExplainerVoiceStore;
+}
+
+/** Explainers made from this moment on keep their narration with them; only older ones are looked up by olderFit. */
+export const VOICE_KEPT_SINCE = Date.parse("2026-12-20T00:00:00Z");
+
+/**
+ * The newest older narration in this voice that was made for these sentences cut another way: made after the explainer
+ * was, at least half of its clips say one of these sentences, and it covers at least half of them. It is how an
+ * explainer voiced before its narration was kept with it finds its voice again (a migration that runs at the first
+ * play); an explainer made since VOICE_KEPT_SINCE never takes another's narration.
+ */
+export function olderFit(
+  narrations: readonly { readonly id: string; readonly voice: string; readonly texts: readonly string[]; readonly at: number | null }[],
+  voice: string,
+  spoken: readonly string[],
+  madeAt: number,
+): { readonly id: string; readonly texts: readonly string[] } | null {
+  if (!(madeAt < VOICE_KEPT_SINCE)) return null;
+  const want = new Set(spoken);
+  for (const n of [...narrations].sort((a, b) => (a.id < b.id ? 1 : -1))) {
+    if (n.voice !== voice || n.texts.length === 0 || n.at === null || n.at < madeAt) continue;
+    const hits = n.texts.filter((t) => want.has(t)).length;
+    const have = new Set(n.texts);
+    const covered = spoken.filter((s) => have.has(s)).length;
+    if (hits * 2 >= n.texts.length && covered * 2 >= spoken.length) return { id: n.id, texts: n.texts };
+  }
+  return null;
+}
+
+/** Sentences as long as a typical explainer's, for a price before one exists: from the voiced ones, else a default. */
+export function typicalSentences(voiced: readonly (readonly string[])[]): string[] {
+  const lists = voiced.filter((l) => l.length > 0);
+  const count = lists.length === 0 ? TYPICAL_SENTENCES : Math.max(1, Math.round(lists.reduce((n, l) => n + l.length, 0) / lists.length));
+  const chars = lists.length === 0 ? TYPICAL_SENTENCE_CHARS : Math.max(8, Math.round(lists.reduce((n, l) => n + l.reduce((m, s) => m + s.length, 0), 0) / lists.reduce((n, l) => n + l.length, 0)));
+  const words = "about the idea we look at one step at a time and see why it holds ";
+  return Array.from({ length: count }, (_, i) => (String(i + 1) + " " + words.repeat(Math.ceil(chars / words.length))).slice(0, chars - 1).trim() + ".");
 }
 
 const HEADERS = { "Cache-Control": "no-store", "Content-Type": "application/json" };
@@ -209,14 +285,67 @@ export function createNarrationRoute(deps: NarrationRouteDeps): (request: Reques
     return null;
   };
 
-  const status = async (sentences: string[]): Promise<Response> => {
+  /** Every narration kept in the folder, with its voice and its clips' spoken words. */
+  const keptNarrations = async (): Promise<{ id: string; voice: string; texts: string[]; at: number | null }[]> => {
+    let names: string[];
+    try {
+      names = await readdir(narrationsDir);
+    } catch {
+      return [];
+    }
+    const out: { id: string; voice: string; texts: string[]; at: number | null }[] = [];
+    for (const id of names.filter((n) => NARRATION_ID.test(n))) {
+      try {
+        const n = JSON.parse(await readFile(join(narrationsDir, id, "narration.json"), "utf8")) as { voice?: unknown; clips?: unknown };
+        if (typeof n.voice !== "string" || !Array.isArray(n.clips)) continue;
+        // When it was made, from its receipt; a narration with none is never taken for an explainer.
+        let at: number | null = null;
+        try {
+          const receipt = JSON.parse(await readFile(join(narrationsDir, id, "receipt.json"), "utf8")) as { at?: unknown };
+          at = typeof receipt.at === "string" && Number.isFinite(Date.parse(receipt.at)) ? Date.parse(receipt.at) : null;
+        } catch {
+          at = null;
+        }
+        out.push({ id, voice: n.voice, texts: (n.clips as { text?: unknown }[]).map((c) => (typeof c.text === "string" ? c.text : "")), at });
+      } catch {
+        // a damaged narration is left out
+      }
+    }
+    return out;
+  };
+
+  /** Narration jobs this route started to bring an explainer's voice up to date, by explainer. */
+  const updating = new Map<string, { id: string; total: number } | "starting">();
+
+  const jobState = async (id: string): Promise<string | null> => {
+    const { api } = await ready();
+    const r = await api(new Request("http://lara.local/api/narration/" + id));
+    if (r === null || !r.ok) return null;
+    const body = (await r.json()) as { state?: unknown };
+    return typeof body.state === "string" ? body.state : null;
+  };
+
+  const status = async (sentences: string[], explainer: string | null): Promise<Response> => {
     const { voice: id, speed } = await choice();
     const voice = { id, name: nameOf(id) };
     const parsed = parseVoiceId(id);
+    const store = explainer === null ? undefined : deps.explainers;
+    const kept = store === undefined || explainer === null ? null : await store.read(explainer);
     const found = parsed === null ? null : await findNarration(id, sentences, speed);
-    // A narration already made plays from this Mac: it needs no key and sends nothing.
-    if (found !== null) return json(200, { setUp: true, voice, narration: found, estimateUsd: 0, where: CAPTIONS_GO[parsed!.provider] } satisfies ExplainerVoice);
+    if (found !== null) {
+      // The narration that fits is kept with its explainer, so a later change in how sentences are cut finds it.
+      if (kept !== null && kept.ref?.narration !== found.id && explainer !== null) await store!.write(explainer, { narration: found.id, voice: id, sentences });
+      if (explainer !== null) updating.delete(explainer);
+      // A narration already made plays from this Mac: it needs no key and sends nothing.
+      return json(200, { setUp: true, voice, narration: found, estimateUsd: 0, where: CAPTIONS_GO[parsed!.provider] } satisfies ExplainerVoice);
+    }
     if (parsed === null || !keyPresent(id)) return json(200, { setUp: false, voice, message: NOT_SET_UP } satisfies ExplainerVoice);
+    const where = CAPTIONS_GO[parsed.provider];
+    const running = explainer === null ? undefined : updating.get(explainer);
+    if (running !== undefined && running !== "starting" && (await jobState(running.id)) === "making") {
+      return json(200, { setUp: true, voice, narration: null, estimateUsd: 0, where, updating: running } satisfies ExplainerVoice);
+    }
+    if (running !== "starting" && explainer !== null) updating.delete(explainer);
     let row: PlanRow | undefined;
     try {
       row = (await planFor(sentences, speed)).rows.find((r) => r.voice === id);
@@ -225,7 +354,61 @@ export function createNarrationRoute(deps: NarrationRouteDeps): (request: Reques
       row = undefined;
     }
     if (row === undefined || !row.available) return json(200, { setUp: false, voice, message: NOT_SET_UP } satisfies ExplainerVoice);
-    return json(200, { setUp: true, voice, narration: null, estimateUsd: row.estimateUsd, where: CAPTIONS_GO[row.provider] } satisfies ExplainerVoice);
+    // The explainer had a voice in this voice: its own kept one, or (made before voices were kept with explainers) an
+    // older narration of most of these sentences. Its clips are cached by sentence, so only the new ones cost.
+    const hadVoice = kept === null ? false : kept.ref !== null ? kept.ref.voice === id : olderFit(await keptNarrations(), id, sentences.map(spokenText), kept.madeAt) !== null;
+    if (hadVoice && explainer !== null) {
+      if (row.estimateUsd < AUTO_UPDATE_USD && running !== "starting") {
+        updating.set(explainer, "starting");
+        try {
+          const { api } = await ready();
+          const r = await api(
+            new Request("http://lara.local/api/narration/make", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ voice: id, sentences, speed, confirm: { estimateUsd: row.estimateUsd } }),
+            }),
+          );
+          const body = r === null ? null : ((await r.json()) as { id?: unknown; total?: unknown });
+          if (r !== null && r.status === 202 && typeof body?.id === "string") {
+            const job = { id: body.id, total: typeof body.total === "number" ? body.total : sentences.length };
+            updating.set(explainer, job);
+            deps.log("lara-server: an explainer's voice is brought up to date (" + priceWords(row.estimateUsd) + ")");
+            return json(200, { setUp: true, voice, narration: null, estimateUsd: row.estimateUsd, where, updating: job } satisfies ExplainerVoice);
+          }
+          deps.log("lara-server: an explainer's voice could not be brought up to date: " + (r === null ? "no answer" : r.status));
+        } finally {
+          if (updating.get(explainer) === "starting") updating.delete(explainer);
+        }
+      }
+      return json(200, { setUp: true, voice, narration: null, estimateUsd: row.estimateUsd, where, older: true } satisfies ExplainerVoice);
+    }
+    return json(200, { setUp: true, voice, narration: null, estimateUsd: row.estimateUsd, where } satisfies ExplainerVoice);
+  };
+
+  /** The voice a new explainer would be made with; on is the person's last setting, else whether a voice was ever used. */
+  const forNew = async (body: Record<string, unknown>): Promise<Response> => {
+    const before = await readChoice(settingsPath);
+    if (body.on !== undefined && typeof body.on !== "boolean") return refuse(400, "bad-request", "on must be true or false");
+    if (typeof body.on === "boolean") {
+      await writeChoice(settingsPath, { voice: before?.voice ?? DEFAULT_VOICE, speed: before?.speed ?? 1, chosenAt: before?.chosenAt ?? deps.clock().toISOString(), withNewExplainers: body.on });
+    }
+    const { voice: id, speed } = await choice();
+    const voice = { id, name: nameOf(id) };
+    const parsed = parseVoiceId(id);
+    if (parsed === null || !keyPresent(id)) return json(200, { setUp: false, voice, message: NOT_SET_UP } satisfies NewExplainerVoice);
+    const setting = typeof body.on === "boolean" ? body.on : before?.withNewExplainers;
+    const on = setting ?? (before !== null || (await keptNarrations()).length > 0);
+    let row: PlanRow | undefined;
+    const typical = typicalSentences((await deps.explainers?.voiced()) ?? []);
+    try {
+      row = (await planFor(typical, speed)).rows.find((r) => r.voice === id);
+    } catch (e) {
+      deps.log("lara-server: the voices could not be listed: " + (e as Error).message);
+    }
+    if (row === undefined || !row.available) return json(200, { setUp: false, voice, message: NOT_SET_UP } satisfies NewExplainerVoice);
+    // The typical sentences go with it, so the chooser prices each voice for the same.
+    return json(200, { setUp: true, voice, on, aboutUsd: row.estimateUsd, where: CAPTIONS_GO[parsed.provider], sentences: typical } satisfies NewExplainerVoice);
   };
 
   const voices = async (sentences: string[]): Promise<Response> => {
@@ -265,7 +448,7 @@ export function createNarrationRoute(deps: NarrationRouteDeps): (request: Reques
     const known = (await engine.catalog()).some((g) => g.voices.some((v) => v.id === voice));
     if (!known) return refuse(404, "not-found", "no such voice");
     const kept = await readChoice(settingsPath);
-    await writeChoice(settingsPath, { voice, speed: kept?.speed ?? 1, chosenAt: deps.clock().toISOString() });
+    await writeChoice(settingsPath, { voice, speed: kept?.speed ?? 1, chosenAt: deps.clock().toISOString(), ...(kept?.withNewExplainers === undefined ? {} : { withNewExplainers: kept.withNewExplainers }) });
     return json(200, { voice: { id: voice, name: nameOf(voice) } });
   };
 
@@ -289,6 +472,7 @@ export function createNarrationRoute(deps: NarrationRouteDeps): (request: Reques
       const body = await readBody(request);
       if (body instanceof Response) return body;
       if (path === API_EXPLAINER_CHOOSE) return choose(body);
+      if (path === API_EXPLAINER_NEW) return forNew(body);
       if (path !== API_EXPLAINER_VOICE && path !== API_EXPLAINER_VOICES) return refuse(404, "not-found", "not found");
       let sentences: string[];
       try {
@@ -296,7 +480,9 @@ export function createNarrationRoute(deps: NarrationRouteDeps): (request: Reques
       } catch (e) {
         return refuse(400, "bad-request", (e as Error).message);
       }
-      return path === API_EXPLAINER_VOICE ? status(sentences) : voices(sentences);
+      const explainer = body.explainer;
+      if (explainer !== undefined && (typeof explainer !== "string" || !/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(explainer))) return refuse(400, "bad-request", "explainer must be an explainer id");
+      return path === API_EXPLAINER_VOICE ? status(sentences, explainer ?? null) : voices(sentences);
     }
     // Clips and kept narrations are read from the folder; making and sampling need the key.
     const { api } = await ready();

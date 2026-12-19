@@ -9,12 +9,16 @@ import { makeCayleyTable, makeSymmetries } from "./group.ts";
 import { makeDerivative, makeLimit, makeRiemann } from "./calculus.ts";
 import type { ExplainScene } from "./kit.ts";
 import { makeMatrix } from "./linear.ts";
-import { labelEvery, makeNumberLine } from "./line.ts";
+import { labelEvery, makeNumberLine, pointMarks } from "./line.ts";
 import { proofRows } from "./proof.ts";
 import { laidOut } from "./kit.ts";
 import { makeProof } from "./proof.ts";
 import { MAKER_NAMES, MAKERS } from "./spec.ts";
-import { makeUnitCircle } from "./trig.ts";
+import { END_ANGLE, makeUnitCircle, unitCircleSweep } from "./trig.ts";
+import { placedLabels } from "./kit.ts";
+import { createPen } from "../pen.ts";
+import { sceneTimeline } from "../scene.ts";
+import { mapper } from "../vec.ts";
 
 /** Every maker on its example, and a few on harder data: an asymptote, open-ended intervals, a flip, a custom group. */
 const scenes: readonly ExplainScene[] = [
@@ -194,3 +198,67 @@ test("rewrite rows are as tall as their lines: a tall fraction never runs into t
   expect(baselines[lines.length - 1]! + at30[lines.length - 1]!.depth * k).toBeLessThanOrEqual(570);
 });
 
+
+
+/** The pen after drawing a scene at progress p. */
+function penAt(s: ExplainScene, p: number) {
+  const pen = createPen({ map: mapper(s.view ?? { origin: [0, 0], scale: 75 }), timeline: sceneTimeline(s), reducedMotion: false });
+  s.draw(pen, p);
+  return pen;
+}
+
+describe("crowded points on a number line", () => {
+  // The Cauchy line: 1/4, 1/5 and 1/6 lie a few pixels apart on a phone.
+  const pts = [{ at: 1 }, { at: 0.5 }, { at: 0.3333 }, { at: 0.25 }, { at: 0.2 }, { at: 0.1667 }];
+  test("pointMarks: dots shrink so none touch, and labels too close go down a row", () => {
+    expect(pointMarks([0, 100], [null, null]).radius).toBe(8);
+    expect(pointMarks([0, 10], [null, null]).radius).toBe(4);
+    expect(pointMarks([0, 4], [null, null]).radius).toBe(3);
+    expect(pointMarks([0, 10, 20, 200], [30, 30, 30, 30]).rows).toEqual([0, 1, 2, 0]);
+    expect(pointMarks([0, 10], [null, 30]).rows).toEqual([0, 0]);
+  });
+  test("compact frame: no two dots overlap and no two point labels intersect", () => {
+    const labelled = pts.map((p, i) => ({ ...p, label: "\\frac{1}{" + (i + 1) + "}" }));
+    for (const points of [pts, labelled]) {
+      for (const frame of ["compact", "wide"] as const) {
+        const s = makeNumberLine({ range: [-0.2, 1.2], intervals: [{ from: 0, to: 0.25, left: "open" }], points }, { frame });
+        const pen = penAt(s, 1);
+        const dots = pen.shapes().filter((x): x is Extract<Shape, { kind: "dot" }> => x.kind === "dot" && x.key.includes(".p"));
+        expect(dots.length).toBe(6);
+        const xs = dots.map((d) => d.at[0]).sort((a, b) => a - b);
+        for (let i = 1; i < xs.length; i += 1) expect(xs[i]! - xs[i - 1]!).toBeGreaterThanOrEqual(2 * dots[0]!.radius);
+        const boxes = placedLabels(pen).filter((l) => l.key.includes(".pl")).map((l) => l.rect);
+        expect(boxes.length).toBe(points === pts ? 0 : 6);
+        for (let i = 0; i < boxes.length; i += 1) {
+          for (let j = i + 1; j < boxes.length; j += 1) {
+            const a = boxes[i]!;
+            const b = boxes[j]!;
+            expect(a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1).toBe(false);
+          }
+          expect(boxes[i]!.y1).toBeLessThanOrEqual(s.stage.height);
+        }
+      }
+    }
+  });
+});
+
+describe("the unit circle ends where its angle shows", () => {
+  test("a whole number of turns sweeps on to 50 degrees; a part turn ends where it stops", () => {
+    expect(unitCircleSweep(1)).toBeCloseTo(2 * Math.PI + END_ANGLE, 9);
+    expect(unitCircleSweep(2)).toBeCloseTo(4 * Math.PI + END_ANGLE, 9);
+    expect(unitCircleSweep(0.25)).toBeCloseTo(Math.PI / 2, 9);
+    expect(unitCircleSweep(0.99)).toBeCloseTo(2 * Math.PI + END_ANGLE, 9);
+  });
+  test("the last frame names the angle, both frames, and its waves and their ends stay on the stage", () => {
+    for (const frame of ["wide", "compact"] as const) {
+      const s = makeUnitCircle({ angle: "x" }, { frame });
+      const pen = penAt(s, 1);
+      expect(placedLabels(pen).some((l) => l.key.endsWith(".theta") && l.tex === "x")).toBe(true);
+      for (const sh of pen.shapes()) {
+        if (sh.kind === "dot") expect(sh.at[0] + sh.radius).toBeLessThanOrEqual(s.stage.width);
+        if (sh.kind === "path") for (const p of sh.points) expect(p[0]).toBeLessThanOrEqual(s.stage.width);
+      }
+      for (const l of placedLabels(pen)) expect(l.rect.x1).toBeLessThanOrEqual(s.stage.width);
+    }
+  });
+});

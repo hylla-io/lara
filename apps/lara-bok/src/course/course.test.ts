@@ -5,7 +5,7 @@ import { JOIN_SYSTEM } from "../library-join.ts";
 import { memoryStore } from "../state.ts";
 import { ANSWER_NOT_IN_BOOK } from "../answer-check.ts";
 import { loadCourse, runCourse } from "./course.ts";
-import { UNSCORED } from "./problem-sets.ts";
+import { NONE_FIT_TWICE } from "./retag.ts";
 import { courseFolder, fakeSavant, fakeSonnet, savantCutOn } from "./course.test-support.ts";
 import { GRAPH_BUILDER_SYSTEM_LINES } from "./prompts.ts";
 
@@ -39,10 +39,10 @@ describe("the course pipeline, end to end with fake Savant and fake Sonnet", () 
     expect(olympiad.map((p) => p.local?.key)).toEqual(["2001#1", "2001#2", "2002#1"]);
     expect(olympiad.every((p) => p.local?.set === "practice-olympiad" && p.local.line > 0)).toBe(true);
     for (const text of store.files.values()) expect(text).not.toContain("unit square");
-    // Problems that share no telling word with any concept are not asked, and listed for a person; they are in the graph with no concept.
+    // Problems neither pass ties (the first shares no telling word with a concept; the second, with the topics, finds none) are listed for a person; they are in the graph with no concept.
     expect(r.untagged).toEqual([
-      { source: "practice-olympiad", name: "Practice Olympiad 2001, problem 1", why: UNSCORED },
-      { source: "pocket-puzzles", name: "Pocket Puzzles, problem 1", why: UNSCORED },
+      { source: "practice-olympiad", name: "Practice Olympiad 2001, problem 1", why: NONE_FIT_TWICE },
+      { source: "pocket-puzzles", name: "Pocket Puzzles, problem 1", why: NONE_FIT_TWICE },
     ]);
     // No solution is invented for any problem.
     for (const p of r.courseGraph.problems) {

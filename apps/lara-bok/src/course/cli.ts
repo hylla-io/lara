@@ -5,6 +5,7 @@ import { DEFAULT_RETRIES, DEFAULT_RETRY_PAUSE_MS, retryUnreachable } from "../re
 import type { Graph } from "karta";
 import { loadLibrary } from "../library.ts";
 import { joinCount, partTokens, readMerged, setsCount, stageDCount } from "./counts.ts";
+import { dryRunCourse } from "./dry-run.ts";
 import { type CourseResult, courseFiles, type LoadedCourse, loadCourse, runCourse, tidyFromLogs } from "./course.ts";
 import { DEFAULT_MAX_CHAPTERS, OutlineRefused } from "./outline.ts";
 import { type CoursePrices, coursePlan, DEFAULT_SONNET_NOTIONAL_CAP, formatCoursePlan, planTotals, type SpentSoFar } from "./plan.ts";
@@ -87,7 +88,8 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
   // The plan reads the call logs the run replays, so it counts only calls not yet answered.
   const progress = await courseProgress(deps.store, dir, course, options);
   const files = courseFiles(dir);
-  const counted = await countedStages(deps, dir, course, progress, options.conceptsPerChapter, from);
+  const counted = await countedStages(deps, dir, course, progress, { ...options, maxChapters, retryLost: f["retry-lost"] === true }, from);
+  if ("dryRunFailed" in counted && counted.dryRunFailed !== undefined) deps.print("lara-bok: the plan could not replay the run over its call logs (" + counted.dryRunFailed + "); stages C to E are estimated.");
   const plan = coursePlan(course, { ...options, progress, ...counted });
   const totals = planTotals(plan, prices, course);
   const soFar: SpentSoFar = { savant: spendOf(await deps.ledger(files.ledger).entries()), sonnet: spendOf(await deps.ledger(files.sonnetLedger).entries()) };
@@ -169,16 +171,43 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
 }
 
 /**
- * Stages C, sets and D counted from what the course folder already holds: the join from
- * library.json, the sets' batches and the curriculum from merged.json when it holds every book of the course. Without them the plan
- * guesses, and says so.
+ * Stages C to E counted from what the course folder already holds. When no book has a call of
+ * stages A and B left (or with --from D), by a dry run of the run itself over every call log it
+ * reads (dryRunCourse): the exact windows it would ask. Otherwise estimated: the join from
+ * library.json, with the books whose chapters stage B still works on counted as new; the sets'
+ * batches and the curriculum from merged.json when it holds every book; and the worst case of
+ * every later stage in full, as the new concepts may change them all.
  */
-async function countedStages(deps: CliDeps, dir: string, course: LoadedCourse, progress: ReadonlyMap<string, BookProgress>, perChapter: number | undefined, from: "D" | undefined) {
+async function countedStages(
+  deps: CliDeps, dir: string, course: LoadedCourse, progress: ReadonlyMap<string, BookProgress>,
+  o: { conceptsPerChapter?: number; maxRounds?: number; maxQuestions?: number; weeks?: number; maxChapters: number; retryLost: boolean }, from: "D" | undefined,
+) {
   const files = courseFiles(dir);
+  const settled = from === "D" || course.books.every((b) => progress.get(b.source.id)?.done === true);
+  let dryRunFailed: string | undefined;
+  if (settled) {
+    try {
+      const dryRun = await dryRunCourse({
+        dir, course, store: deps.store, maxChapters: o.maxChapters, retryLost: o.retryLost, ...(from !== undefined ? { from } : {}),
+        ...(o.maxRounds !== undefined ? { maxRounds: o.maxRounds } : {}), ...(o.maxQuestions !== undefined ? { maxQuestions: o.maxQuestions } : {}), ...(o.weeks !== undefined ? { weeks: o.weeks } : {}),
+      });
+      return { dryRun, ...(from !== undefined ? { from } : {}) };
+    } catch (e) {
+      dryRunFailed = e instanceof Error ? e.message : String(e);
+    }
+  }
   const library = await loadLibrary(deps.store, dir);
-  const per = perChapter ?? 8;
+  const per = o.conceptsPerChapter ?? 8;
   const guess = (book: string): number => (progress.get(book)?.chapters ?? 10) * per;
-  const join = from === undefined && library.books.length > 0 ? joinCount(library, course, guess) : undefined;
+  // A chapter stage B still works on brings concepts the join has not judged, though its books' pairs are judged.
+  const changed = new Map<string, number>();
+  for (const b of course.books) {
+    const p = progress.get(b.source.id);
+    const k = (p?.rework.left.worst ?? 0) > 0 || (p?.split.left.worst ?? 0) > 0 ? (p?.rework.chapters.length ?? 0) + (p?.split.chapters.length ?? 0) : 0;
+    if (k > 0) changed.set(b.source.id, k * per);
+  }
+  const upstreamChanges = !settled;
+  const join = from === undefined && library.books.length > 0 ? joinCount(library, course, guess, changed) : undefined;
   const merged = await readMerged(deps.store, files.merged);
   const covers = merged !== null && course.books.every((b) => merged.sources.some((s) => s.id === b.source.id));
   const stageD = merged !== null && (covers || from === "D")
@@ -188,7 +217,10 @@ async function countedStages(deps: CliDeps, dir: string, course: LoadedCourse, p
   const sets = merged !== null && (covers || from === "D") && course.sets.length > 0
     ? await setsCount(deps.store, files.setsCalls, merged, course.sets, "the graph in merged.json", course.bookTracks ? { bookTracks: course.bookTracks } : {})
     : undefined;
-  return { ...(join !== undefined ? { join } : {}), ...(stageD !== undefined ? { stageD } : {}), ...(sets !== undefined ? { sets } : {}), ...(from !== undefined ? { from } : {}) };
+  return {
+    ...(join !== undefined ? { join } : {}), ...(stageD !== undefined ? { stageD } : {}), ...(sets !== undefined ? { sets } : {}), ...(from !== undefined ? { from } : {}),
+    ...(upstreamChanges ? { upstreamChanges } : {}), ...(dryRunFailed !== undefined ? { dryRunFailed } : {}),
+  };
 }
 
 /** course held: what held.json holds, why, and what a rerun would do; replays the call logs in memory, sends and writes nothing. */

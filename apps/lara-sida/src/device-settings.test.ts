@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ModelError } from "uttag/core";
 import {
-  CAP_USED_LINE, chosenConnection, DEFAULT_CAP_TOKENS, DEFAULT_READ_MODEL, DEFAULT_TUTOR_MODEL, deviceFailure, hostCapWords, isModelId, KV_CAP_TOKENS, KV_CONNECTION, KV_READ_MODEL, KV_TUTOR_MODEL,
+  CAP_USED_LINE, chosenConnection, DEFAULT_CAP_TOKENS, DEFAULT_READ_MODEL, DEFAULT_TUTOR_MODEL, deviceFailure, hostCapSentence, hostCapWords, isModelId, KV_CAP_TOKENS, KV_CONNECTION, KV_READ_MODEL, KV_TUTOR_MODEL,
   localDay, NO_CONNECTION_LINE, readCapInput, readDeviceSettings, readUsage, usageWords,
 } from "./device-settings.ts";
 
@@ -33,21 +33,36 @@ test("the day, the kept count and its words", () => {
   expect(localDay(new Date(2026, 11, 19, 0, 1).getTime())).toBe("2026-12-19");
   expect(readUsage({ day: "2026-12-18", tokens: 12.4 })).toEqual({ day: "2026-12-18", tokens: 12 });
   expect(readUsage({ day: "yesterday", tokens: 1 })).toBeNull();
-  expect(usageWords(12340, 200000)).toBe("12,340 of 200,000 tokens used today. 187,660 left.");
-  expect(usageWords(250000, 200000)).toBe("250,000 of 200,000 tokens used today. Nothing more is sent today.");
-  expect(usageWords(0, 0)).toContain("nothing is sent");
+  expect(usageWords(12340, 200000)).toBe("Lära's count: 12,340 of 200,000 tokens used today. 187,660 left.");
+  expect(usageWords(250000, 200000)).toBe("Lära's count: 250,000 of 200,000 tokens used today. Lära sends nothing more today.");
+  expect(usageWords(0, 0)).toBe("Lära's count: 0 tokens used today. Lära's limit is 0, so nothing is sent.");
 });
 
 test("the honest line: what Zephium counts, or that it caps nothing; never a cap in money", () => {
-  expect(hostCapWords(null)).toContain("sets no cap");
-  expect(hostCapWords({ tokensToday: 1500, tokenCap: 2000000, requestsToday: 3, requestCap: 0 })).toBe("Zephium's own count for this connection today: 1,500 of 2,000,000 tokens, 3 requests (no request cap set). There is no cap in money.");
+  expect(hostCapWords(null)).toBe("This Zephium sets no cap on these calls, and there is no cap in money. Lära's own limit is the only stop.");
+  expect(hostCapWords({ tokensToday: 1500, tokenCap: 2000000, requestsToday: 3, requestCap: 0 })).toBe("Zephium's own count for this connection today: 1,500 of 2,000,000 tokens, 3 requests (no request cap set). It goes back to 0 at midnight. There is no cap in money.");
+  expect(hostCapWords({ tokensToday: 0, tokenCap: 0, requestsToday: 2, requestCap: 2000 })).toContain("0 tokens (no token cap set), 2 of 2,000 requests");
   expect(NO_CONNECTION_LINE).toBe("Add a connection in Zephium's Settings › Applets to read handwriting with the Mac off.");
 });
 
 test("a failure in plain words, from the error's kind; nothing of the request is quoted", () => {
   expect(deviceFailure(new ModelError({ kind: "refused-by-limits", message: "today's token cap is used up" }))).toBe(CAP_USED_LINE);
-  expect(deviceFailure(new ModelError({ kind: "refused-by-limits", message: "connections.request: this connection has used its tokens for today; the cap resets at midnight, this device's time" }))).toContain("allowance");
+  expect(deviceFailure(new ModelError({ kind: "refused-by-limits", message: "connections.request: this connection has used its tokens for today; the cap resets at midnight, this device's time" }))).toBe("This connection has used its tokens for today; the cap resets at midnight, this device's time.");
+  expect(deviceFailure(new ModelError({ kind: "refused-by-limits", message: "connections.request: this connection has made its requests for today; the cap resets at midnight, this device's time" }))).toBe("This connection has made its requests for today; the cap resets at midnight, this device's time.");
   expect(deviceFailure(new ModelError({ kind: "provider-error", status: 401, message: "the endpoint answered 401", detail: "secret" }))).toContain("key was not accepted");
   expect(deviceFailure(new ModelError({ kind: "unreachable", message: "the connection's server cannot be reached" }))).toContain("could not be reached");
   expect(deviceFailure(new ModelError({ kind: "aborted", message: "x" }))).toBe("Stopped.");
+});
+
+test("Zephium's over-cap sentence is shown as it is, its call name taken off; other words are not taken for it", () => {
+  const cases: [string, string | null][] = [
+    ["connections.request: this connection has used its tokens for today; the cap resets at midnight, this device's time", "This connection has used its tokens for today; the cap resets at midnight, this device's time."],
+    ["connections.request: this connection has made its requests for today; the cap resets at midnight, this device's time", "This connection has made its requests for today; the cap resets at midnight, this device's time."],
+    ["connections.request: today's use could not be saved", null],
+    ["today's token cap is used up", null],
+    ["connections.request: this connection has used its tokens for today; the cap resets at midnight, this device's time and more", null],
+    ["", null],
+  ];
+  for (const [words, want] of cases) expect(hostCapSentence(words), words).toBe(want);
+  expect(deviceFailure(new ModelError({ kind: "refused-by-limits", message: "something else" }))).toBe(CAP_USED_LINE);
 });

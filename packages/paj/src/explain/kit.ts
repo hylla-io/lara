@@ -56,6 +56,8 @@ export interface ExplainScene extends Scene {
   /** The role of every part, defaults and overrides together. */
   readonly roles: Readonly<Record<string, ExplainRole>>;
   readonly narration: Narration;
+  /** Slots whose own words only count what is drawn ("And 6 points are marked."): a document's words take them first. */
+  readonly generic?: readonly string[];
   readonly description: string;
   /** The frame the scene is laid out for; a player shows it at this size. */
   readonly stage: Stage;
@@ -70,6 +72,8 @@ export interface Slot {
   readonly name: string;
   /** The default sentence. */
   readonly say: string;
+  /** Its words only count what is drawn, so a document's own words are better there. */
+  readonly generic?: boolean;
 }
 
 /** The wide stage every maker lays out for by default. */
@@ -202,6 +206,7 @@ export function explainScene<P extends string>(spec: MakeSpec<P>, options: Expla
     maker: spec.maker,
     theme: options.theme ?? "stage",
     slots: spec.slots.map((s) => s.name),
+    ...(spec.slots.some((s) => s.generic === true) ? { generic: spec.slots.filter((s) => s.generic === true).map((s) => s.name) } : {}),
     roles,
     title: options.title ?? spec.title,
     description: options.description ?? spec.description,

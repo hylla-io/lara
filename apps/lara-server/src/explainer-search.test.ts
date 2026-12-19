@@ -18,7 +18,7 @@ async function api(explainers?: () => Promise<{ id: string; title: string; text:
 test("an explainer's steps are found by their words; the answer names it by id and title", async () => {
   const search = await api(async () => [{ id: "x1", title: "Limits", text: "Limits\nValues head for a number.\nNear the point, not at it." }]);
   const answer = await search("near point");
-  expect(answer.explainers).toEqual([{ id: "x1", title: "Limits", snippet: expect.stringContaining("Near the point, not at it."), score: expect.any(Number) }]);
+  expect(answer.explainers).toEqual([{ id: "x1", title: "Limits", snippet: expect.stringContaining("Near the point, not at it."), score: expect.any(Number), by: "words" }]);
   expect((await search("giraffe")).explainers).toEqual([]);
 });
 

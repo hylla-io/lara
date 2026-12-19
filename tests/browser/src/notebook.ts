@@ -97,13 +97,22 @@ export async function openCard(page: Page, region: string): Promise<void> {
 
 export async function chooseTool(page: Page, tool: string): Promise<void> {
   await openMenu(page);
+  // Marking a section is in the daily row; the other tools are behind the panel's closed More.
+  if (!(await page.locator(PANEL + ' [data-tool="' + tool + '"]').isVisible())) await openMore(page);
   await page.click(PANEL + ' [data-tool="' + tool + '"]');
   await closeMenu(page);
 }
 
-/** Opens one of the panel's closed rows (pages, page-more, settings). */
+/** Opens the notebook panel's closed More (the other tools, colours, the pill, this page, pen and paper); the panel opens first. */
+export async function openMore(page: Page): Promise<void> {
+  await openMenu(page);
+  if (!(await page.locator("#nb-more").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#nb-more > summary");
+}
+
+/** Opens one of the panel's closed rows (pages, page-more, settings); page-more and settings are inside More. */
 export async function openRow(page: Page, id: string): Promise<void> {
   await openMenu(page);
+  if (id !== "pages") await openMore(page);
   if (!(await page.locator("#" + id).evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#" + id + " > summary");
 }
 
@@ -150,6 +159,7 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
     await openMenu(page);
     await page.click("#undo");
     await eventually("two strokes after undo", async () => (await drawnCount(page)) === 2 && (await storedCount(page, base, "p1")) === 2);
+    await openMore(page);
     await page.click("#redo");
     await eventually("three strokes after redo", async () => (await drawnCount(page)) === 3 && (await storedCount(page, base, "p1")) === 3);
     await closeMenu(page);

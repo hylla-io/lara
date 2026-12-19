@@ -24,6 +24,20 @@ const WAVE_LEN = 4.6;
 
 const arc = (r: number, from: number, to: number, n: number): Vec2[] => Array.from({ length: n + 1 }, (_, i) => polar(O, r, from + ((to - from) * i) / n));
 
+/** The angle the sweep stops at when whole turns would end it at 0, where its name has no room: 50 degrees on. */
+export const END_ANGLE = (50 * Math.PI) / 180;
+
+/**
+ * How far the angle sweeps, in radians: its turns, and when they end within 10 degrees of the positive x axis (a whole
+ * turn), on to END_ANGLE, so the last picture shows the angle, its arc and its name.
+ */
+export function unitCircleSweep(turns: number): number {
+  const total = 2 * Math.PI * turns;
+  const rest = ((total % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  const near = (10 * Math.PI) / 180;
+  return rest < near || rest > 2 * Math.PI - near ? total - rest + 2 * Math.PI * (rest > Math.PI ? 1 : 0) + END_ANGLE : total;
+}
+
 /** A point goes round the unit circle; its height and its run are traced to the right as the sine and cosine waves. */
 export function makeUnitCircle(data: UnitCircleData = {}, options: ExplainOptions = {}): ExplainScene {
   const d = checked<UnitCircleData>(UNIT_CIRCLE_SCHEMA, data);
@@ -36,7 +50,7 @@ export function makeUnitCircle(data: UnitCircleData = {}, options: ExplainOption
   if (bad !== null) fail("data.angle", bad);
   // The angle drawn as mathematics in the caption, and said in words.
   const name = "$" + th + "$";
-  const total = 2 * Math.PI * turns;
+  const total = unitCircleSweep(turns);
   const k = WAVE_LEN / total;
   const slots: Slot[] = [
     { name: "circle", say: "Here is the unit circle: every point on it is one unit from the centre." },
@@ -60,7 +74,8 @@ export function makeUnitCircle(data: UnitCircleData = {}, options: ExplainOption
     description: "A point turns " + fmt(turns) + " times round a circle of radius one. " + (hasSin ? "Its height is traced to the right as the sine wave. " : "") + (hasCos ? "Its horizontal position is traced as the cosine wave." : ""),
     slots,
     parts: UNIT_CIRCLE_PARTS,
-    view: strip ? { origin: [92, 150], scale: 57 } : { origin: [200, 260], scale: 120 },
+    // Wide: the circle sits far enough left, at a scale small enough, that the waves and their names end inside the stage.
+    view: strip ? { origin: [92, 150], scale: 57 } : { origin: [160, 260], scale: 110 },
     stage,
     draw(c) {
       const { pen } = c;

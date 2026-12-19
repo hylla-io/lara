@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { keyAction, mountPlayer, type FocusKind, type FrameScheduler, type KeyAction } from "./mount.ts";
+import { chipScrollLeft, keyAction, mountPlayer, type FocusKind, type FrameScheduler, type KeyAction } from "./mount.ts";
 import type { Narrator } from "./narrator.ts";
 import type { Scene } from "./scene.ts";
 import { FakeDocument, FakeMediaQuery, type FakeElement } from "./testing/fake-dom.ts";
@@ -59,7 +59,7 @@ const manual = () => {
   return { scheduler, frame, pending: () => queue.size };
 };
 
-const mount = (opts: { reduced?: FakeMediaQuery; narrator?: Narrator } = {}) => {
+const mount = (opts: { reduced?: FakeMediaQuery; narrator?: Narrator; extra?: Partial<Parameters<typeof mountPlayer>[1]> } = {}) => {
   const doc = new FakeDocument();
   const host = doc.createElement("div");
   const s = manual();
@@ -69,6 +69,7 @@ const mount = (opts: { reduced?: FakeMediaQuery; narrator?: Narrator } = {}) => 
     scheduler: s.scheduler,
     matchMedia: () => query as unknown as MediaQueryList,
     ...(opts.narrator === undefined ? {} : { narrator: opts.narrator }),
+    ...opts.extra,
   });
   const root = host.children[0] as FakeElement;
   const byLabel = (label: string) => root.find((e) => e.getAttribute("aria-label") === label) as FakeElement;
@@ -387,4 +388,28 @@ test("without a caption drawer, a caption with mathematics shows its spoken word
   const { byClass } = mountWith({ scenes });
   expect(byClass("paj-captions").textContent).toContain("See x squared.");
   expect(byClass("paj-captions").textContent).not.toContain("$");
+});
+
+test("a page's chip words and its own element under the controls; the full title stays the chip's tooltip", () => {
+  const doc = new FakeDocument();
+  const slot = doc.createElement("p");
+  slot.setAttribute("class", "page-slot");
+  const { root } = mount({ extra: { chipLabel: (_s, i) => String(i + 1) + " short", slot: slot as unknown as HTMLElement } });
+  const chip = root.find((e) => e.getAttribute("data-scene") === "1") as FakeElement;
+  expect(chip.textContent).toBe("2 short");
+  expect(chip.getAttribute("title")).toBe("Two");
+  const order = root.children.map((c) => (c as FakeElement).getAttribute("class"));
+  expect(order.indexOf("page-slot")).toBe(order.indexOf("paj-controls") + 2);
+  expect(order.indexOf("page-slot")).toBeLessThan(order.indexOf("paj-chips"));
+});
+
+test("the chip row scrolls only when the chip shown is outside it, and then centres it", () => {
+  const row = { left: 0, width: 300, scrollLeft: 0 };
+  expect(chipScrollLeft(row, { left: 10, width: 80 })).toBe(null);
+  expect(chipScrollLeft(row, { left: 220, width: 80 })).toBe(null);
+  // Off to the right: brought to the middle of the row.
+  expect(chipScrollLeft(row, { left: 400, width: 80 })).toBe(400 - 110);
+  // Off to the left, already scrolled: back, never below 0.
+  expect(chipScrollLeft({ left: 0, width: 300, scrollLeft: 500 }, { left: -200, width: 80 })).toBe(500 - 200 - 110);
+  expect(chipScrollLeft({ left: 0, width: 300, scrollLeft: 50 }, { left: -40, width: 80 })).toBe(0);
 });

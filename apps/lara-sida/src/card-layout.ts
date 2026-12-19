@@ -59,9 +59,11 @@ export interface CardSpot {
  * else docked at the screen's foot. It is never pushed down past other sections, so it never ends
  * beside another section, and `blocked` (ink, sections, results and every section's dot) keeps it
  * off another section's dot wherever there is room. A card taller than the screen is docked and
- * cut to it (it scrolls inside).
+ * cut to it (it scrolls inside). A docked card covers no dot in `dots` either: it docks at the
+ * foot, else at the top, else is cut short (it scrolls inside) to the taller of the two spans
+ * clear of every dot, so a section's dot can always be pressed.
  */
-export function phoneCardSpot(o: { readonly section: Box; readonly size: { readonly w: number; readonly h: number }; readonly screen: { readonly w: number; readonly h: number }; readonly blocked: (box: Box) => readonly Box[] }): CardSpot {
+export function phoneCardSpot(o: { readonly section: Box; readonly size: { readonly w: number; readonly h: number }; readonly screen: { readonly w: number; readonly h: number }; readonly blocked: (box: Box) => readonly Box[]; readonly dots?: readonly Box[] }): CardSpot {
   const { section, screen } = o;
   const h = Math.min(o.size.h, Math.max(0, screen.h - 2 * EDGE));
   const w = o.size.w;
@@ -73,7 +75,31 @@ export function phoneCardSpot(o: { readonly section: Box; readonly size: { reado
     const above = { x, y: section.y - CARD_GAP - h, w, h };
     if (free(above)) return { box: above, docked: false };
   }
-  return { box: { x, y: screen.h - EDGE - h, w, h }, docked: true };
+  return { box: dockClear({ x, y: screen.h - EDGE - h, w, h }, o.dots ?? [], screen.h), docked: true };
+}
+
+/** The least height a docked card is cut to: its head and a line or two of its body. */
+const DOCK_MIN = 120;
+
+/**
+ * A docked card moved off the dots: the lowest place on the screen where it fits whole between
+ * the dots, else cut to the tallest gap between them, where that leaves DOCK_MIN; else at the foot.
+ */
+function dockClear(foot: Box, dots: readonly Box[], screenH: number): Box {
+  const inCol = dots.filter((d) => d.x < foot.x + foot.w && foot.x < d.x + d.w).sort((a, b) => a.y - b.y);
+  if (!inCol.some((d) => overlaps(foot, d))) return foot;
+  // The gaps between dots, from the top of the screen to its foot.
+  const gaps: { top: number; end: number }[] = [];
+  let top = EDGE;
+  for (const d of inCol) {
+    gaps.push({ top, end: d.y - CARD_GAP });
+    top = Math.max(top, d.y + d.h + CARD_GAP);
+  }
+  gaps.push({ top, end: screenH - EDGE });
+  const whole = gaps.filter((g) => g.end - g.top >= foot.h).pop();
+  if (whole) return { ...foot, y: whole.end - foot.h };
+  const tallest = gaps.reduce((a, b) => (b.end - b.top > a.end - a.top ? b : a));
+  return tallest.end - tallest.top >= DOCK_MIN ? { ...foot, y: tallest.top, h: tallest.end - tallest.top } : foot;
 }
 
 /**

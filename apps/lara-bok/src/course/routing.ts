@@ -1,5 +1,9 @@
 import type { Graph, Span } from "karta";
 import type { TrackSpec } from "./curriculum.ts";
+import { isTopicNode } from "./topics.ts";
+
+/** Why a topic node is in no track: the fun tracks reach it through their topics, and no unit teaches it. */
+export const TOPIC_HELD_REASON = "a topic of the problem sets: the Olympiad and Puzzles tracks reach it by topic, and no unit teaches it";
 
 /** Where one chapter of one book goes, and why: the first pass of stage D, by rule, no call. */
 export interface ChapterRoute {
@@ -132,7 +136,13 @@ export function routeConcepts(graph: Graph, tracks: readonly TrackSpec[], bookTr
   const place = new Map<string, Span>();
   const unplaced: string[] = [];
   const reasons = new Map<string, string>();
+  const topics: Routed["held"] = [];
   for (const c of graph.concepts) {
+    // A topic node has no book: the link votes below would put it in a teaching track and change that track's units.
+    if (isTopicNode(c)) {
+      topics.push({ concept: c.id, reason: TOPIC_HELD_REASON });
+      continue;
+    }
     const routes = c.spans.map((s) => ofChapter(s.source, s.chapter ?? null));
     const own = routes[0]?.track ?? null;
     const joined = joinedSources(graph, c);
@@ -155,7 +165,7 @@ export function routeConcepts(graph: Graph, tracks: readonly TrackSpec[], bookTr
     }
   }
   // The link structure places what the books could not: the track most of its links go to, when one leads.
-  const held: Routed["held"] = [];
+  const held: Routed["held"] = [...topics];
   for (const id of unplaced) {
     const votes = new Map<string, number>();
     for (const e of graph.edges) {

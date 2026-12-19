@@ -156,6 +156,11 @@ test("a converted card's More hint names what More holds, in few words", () => {
   expect(moreHint({ source: true, edit: true, convertAgain: true })).toBe("source, edit, convert again, remove");
   expect(moreHint({ source: false, edit: false, convertAgain: true })).toBe("convert again, remove");
   expect(moreHint({ source: false, edit: false, convertAgain: false })).toBe("remove");
+  // Asking the tutor is named after the source when the hint still fits one short line.
+  expect(moreHint({ source: true, edit: false, ask: true, convertAgain: true })).toBe("source, ask, convert again, remove");
+  expect(moreHint({ source: false, edit: false, ask: true, convertAgain: true })).toBe("ask, convert again, remove");
+  expect(moreHint({ source: true, edit: true, ask: true, convertAgain: true })).toBe("source, edit, convert again, remove");
+  expect(moreHint({ source: true, edit: false, ask: true, convertAgain: true }).length).toBeLessThanOrEqual(36);
   // The longest hint stays short enough for one line in a card on a phone.
   expect(moreHint({ source: true, edit: true, convertAgain: true }).length).toBeLessThanOrEqual(36);
 });

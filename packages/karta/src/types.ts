@@ -3,7 +3,8 @@
 export const FORMAT = "karta" as const;
 export const FORMAT_VERSION = 1 as const;
 
-export const LICENCES = ["owned-private", "public-domain", "cc-by", "cc-by-sa", "cc-by-nc", "unknown"] as const;
+/** apache-2.0: text written for this repository under its own licence, such as the course's topic list. */
+export const LICENCES = ["owned-private", "public-domain", "cc-by", "cc-by-sa", "cc-by-nc", "apache-2.0", "unknown"] as const;
 export type Licence = (typeof LICENCES)[number];
 
 /** A book or document. `redistributable` says whether text taken from it may be shared. */

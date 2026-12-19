@@ -27,6 +27,7 @@ import {
   withRetries,
   wordSearcher,
   conceptHits,
+  explainerMeaning,
 } from "./meaning.ts";
 import type { Region } from "./canvas.ts";
 import { regionDocs, type SearchDoc } from "./search.ts";
@@ -610,4 +611,26 @@ test("the embedder gets converted handwriting as text only, a kept picture as a 
   const hit = (await s.search({ docs, concepts: [], query: "rho", mode: "both", limit: 10 })).hits[0];
   expect(hit).toMatchObject({ page: "p9", region: "latex" });
   expect(hit?.picture).toBeUndefined();
+});
+
+test("kept explainers are indexed as a group of their own, by title, gist and step ideas (text only), and found by meaning", async () => {
+  const clock = manualClock();
+  const X = [{ id: "x1", title: "Chain rule", text: "Chain rule\nx^2\nsaid aloud", meaning: "Rates multiply along a chain" }];
+  const seen: string[] = [];
+  const vectors = (text: string, image: { data: string } | undefined): number[] | undefined => (seen.push(text), text === "Rates multiply along a chain" ? axis(6) : text === "gears turning" ? axis(6, 0.1) : vectorOf(text, image));
+  const s = await meaningSearcher({ embedder: fakeEmbedder({ vectorOf: vectors }), files: memoryIndexFiles(), docs: async () => DOCS, concepts: async () => CONCEPTS, explainers: async () => X, schedule: clock.schedule, log: () => undefined });
+  s.changed();
+  clock.fire();
+  await s.idle();
+  expect(seen).toContain("Rates multiply along a chain");
+  expect(seen).not.toContain("Chain rule\nx^2\nsaid aloud");
+  // An explainer is not a note in the status (the picture region, with no picture reader here, has nothing to send).
+  expect(s.status()).toMatchObject({ notes: 2, concepts: 2 });
+  const found = await s.search({ ...ask("gears turning", "meaning"), explainers: X });
+  expect(found.explainers).toEqual([{ id: "x1", title: "Chain rule", snippet: "Rates multiply along a chain", score: expect.any(Number), by: "meaning" }]);
+  expect(found.hits).toEqual([]);
+  // By words, its words are found; an answer asked with no explainers has no such group.
+  expect((await s.search({ ...ask("chain", "words"), explainers: X })).explainers?.map((x) => [x.id, x.by])).toEqual([["x1", "words"]]);
+  expect("explainers" in (await s.search(ask("gears turning", "meaning")))).toBe(false);
+  expect(explainerMeaning({ id: "y", title: "Only a title", text: "" })).toBe("Only a title");
 });

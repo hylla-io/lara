@@ -303,6 +303,8 @@ export interface IngestResult {
   added: { source: string; kind: SetKind; problems: string[] }[];
   /** Problems no concept of the graph fits: in the graph with no concept, and listed here for a person. */
   untagged: { source: string; name: string; why: string }[];
+  /** Every problem of the sets as placed in the graph: its set, its item and its id. */
+  placed: { set: number; item: SetItem; id: string }[];
   held: Held[];
   usage: Usage;
 }
@@ -354,7 +356,8 @@ export async function ingestProblemSets(o: IngestOptions): Promise<IngestResult>
   const untagged: IngestResult["untagged"] = [];
   const given = new Set(o.graph.problems.map((p) => p.id));
   const taken = new Set<string>();
-  for (const set of o.sets) {
+  const placed: IngestResult["placed"] = [];
+  for (const [si, set] of o.sets.entries()) {
     const mine: string[] = [];
     for (const item of set.items) {
       const why = untaggedItems.get(item);
@@ -371,10 +374,11 @@ export async function ingestProblemSets(o: IngestOptions): Promise<IngestResult>
       taken.add(p.id);
       graph = { ...graph, problems: [...graph.problems, p] };
       mine.push(p.id);
+      placed.push({ set: si, item, id: p.id });
     }
     added.push({ source: set.source.id, kind: set.kind, problems: mine });
   }
   const faults = checkGraph(graph);
   if (faults.length > 0) throw new Error("lara-bok: the problem sets broke the graph: " + faults[0]!.message);
-  return { graph, added, untagged, held, usage };
+  return { graph, added, untagged, placed, held, usage };
 }

@@ -1,8 +1,11 @@
 /**
- * The voice under an explainer's player: one quiet line. With no narration made for the scene in the chosen voice it
- * holds one button, "Add voice: af_heart, $0.0012", and a closed More row that says where the captions go; pressing
- * it makes the narration (progress in plain words), then the player plays with the voice. With one made it says
- * which voice. "Change voice" opens a compact chooser below: the chosen voice first, the recommended few, the rest
+ * The voice of an explainer's player: one quiet line placed inside the player, right under Play (MountOptions.slot), so
+ * it is on screen whenever Play is. With no narration made for the scene in the chosen voice it says "No voice yet."
+ * beside one button, "Add voice: af_heart, $0.0012", and a closed More that says where the captions go; pressing it
+ * makes the narration (progress in the same place, "Making the voice: 7 of 19"), then the player plays with the
+ * voice and the line says once what it cost. With one made it says which voice. A voice made for an earlier version
+ * of the explainer is brought up to date by the server when the new sentences cost under a cent ("Updating the
+ * voice: 3 of 24", then "Voice updated." once); else the line says so and offers "Update voice" at its price. "Change voice" opens a compact chooser below: the chosen voice first, the recommended few, the rest
  * behind chips; each row plays a sample and chooses; one small player stays at the top while the list scrolls.
  *
  * Sound starts inside the tap: Add voice unlocks the player's own audio element before any await, and a sample's
@@ -13,6 +16,12 @@ import { type Answer, el } from "./dom.ts";
 import { mediaSrc, needsMacWords } from "./transport.ts";
 import {
   addLabel,
+  NO_VOICE_YET,
+  OLDER_VOICE,
+  updateLabel,
+  updatingWords,
+  voiceMadeWords,
+  type MakeJob,
   API_EXPLAINER_CHOOSE,
   API_EXPLAINER_VOICE,
   API_EXPLAINER_VOICES,
@@ -36,7 +45,7 @@ import {
 import { UNLOCK_SRC } from "./paj-choice.ts";
 
 export interface VoiceViewOptions {
-  /** The empty element under the player. */
+  /** The empty element under the player: the chooser opens there. */
   readonly root: HTMLElement;
   readonly get: (path: string) => Promise<Answer>;
   readonly post: (path: string, body: string) => Promise<Answer>;
@@ -50,9 +59,20 @@ export interface VoiceViewOptions {
   readonly wait?: (ms: number) => Promise<void>;
 }
 
+export interface ShowVoice {
+  /** The kept explainer these sentences are of, so its made voice stays with it. */
+  readonly explainer?: string;
+  /** Make the narration at once (the explainer was just made with "With voice" on); it does not start playing. */
+  readonly makeNow?: boolean;
+}
+
 export interface VoiceView {
+  /** The line to place inside the player, under Play. */
+  readonly line: HTMLElement;
   /** A scene opened: asks for its voice. */
-  show(sentences: readonly string[]): void;
+  show(sentences: readonly string[], options?: ShowVoice): void;
+  /** Opens the chooser alone, priced for these sentences (the making view's typical ones); chosen runs after Choose. */
+  pick(sentences: readonly string[], chosen: () => void): void;
   /** Back to the list. */
   hide(): void;
   /** The player started: a sample stops. */
@@ -95,17 +115,23 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
   const list = el("ul", { class: "rows ev-list", attrs: { "aria-label": "Other voices" } });
   const pickSay = el("p", { class: "ev-pick-say" });
   const pick = el("section", { class: "ev-pick", attrs: { id: "ev-pick", "aria-label": "Choose a voice" } }, [nowPlaying, pin, chips, list, pickSay]);
-  root.replaceChildren(el("p", { class: "ev-line" }, [say, add, change]), more, pick);
+  const line = el("div", { class: "ev ev-line" }, [say, add, change, more]);
+  root.replaceChildren(pick);
 
   let token = 0;
   let sentences: readonly string[] = [];
+  let explainer: string | undefined;
+  /** Said once in place of the usual line: what a voice just made cost, or that it was updated. */
+  let note: string | null = null;
   let state: VoiceState | null = null;
   let voices: VoiceList | null = null;
   let press = 0;
   let sampling: string | null = null;
+  /** Set while the chooser was opened alone (pick): what runs after Choose instead of asking for the scene's voice. */
+  let afterChoose: (() => void) | null = null;
 
   const render = (): void => {
-    root.hidden = state === null;
+    line.hidden = state === null;
     add.hidden = true;
     more.hidden = true;
     change.hidden = true;
@@ -116,14 +142,31 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
     }
     change.hidden = false;
     if (state.narration !== null) {
-      say.textContent = voiceLine(state.voice.name);
+      say.textContent = note ?? voiceLine(state.voice.name);
       return;
     }
-    say.textContent = "";
-    add.textContent = addLabel(state.voice.name, state.estimateUsd);
+    if (state.updating !== undefined) {
+      change.hidden = true;
+      return;
+    }
+    say.textContent = state.older === true ? OLDER_VOICE : NO_VOICE_YET;
+    add.textContent = (state.older === true ? updateLabel : addLabel)(state.voice.name, state.estimateUsd);
     add.hidden = false;
     where.textContent = state.where;
     more.hidden = false;
+  };
+
+  /** Follows a narration job in the line until it ends; the job as it ended, or null when the view moved on. */
+  const follow = async (id: string, mine: number, words: (job: MakeJob) => string): Promise<MakeJob | null> => {
+    for (;;) {
+      await wait(400);
+      if (mine !== token) return null;
+      const job = readJob((await options.get(API_JOB + id)).body);
+      if (mine !== token) return null;
+      if (job === null || job.state === "failed") return job ?? { state: "failed", total: 0, progress: [] };
+      say.textContent = words(job);
+      if (job.state === "done") return job;
+    }
   };
 
   const closePick = (): void => {
@@ -135,7 +178,7 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
   /** Asks for the scene's voice; play is true right after a narration was made. */
   const refresh = async (play: boolean): Promise<void> => {
     const mine = token;
-    const answer = await options.post(API_EXPLAINER_VOICE, JSON.stringify({ sentences }));
+    const answer = await options.post(API_EXPLAINER_VOICE, JSON.stringify(explainer === undefined ? { sentences } : { sentences, explainer }));
     if (mine !== token) return;
     const read = answer.status === 200 ? readState(answer.body) : null;
     if (read === null) {
@@ -150,9 +193,24 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
     const had = before !== null && before.setUp ? before.narration : null;
     const now = read.setUp ? read.narration : null;
     if (play || had?.id !== now?.id) options.useNarration(now, play && now !== null);
+    if (read.setUp && read.narration === null && read.updating !== undefined) {
+      // The server brings the voice up to date (it costs under a cent): progress here, then "Voice updated." once.
+      say.textContent = updatingWords({ state: "making", total: read.updating.total, progress: [] });
+      const job = await follow(read.updating.id, mine, updatingWords);
+      if (job === null) return;
+      if (job.state === "failed") {
+        const { updating: _gone, ...rest } = read;
+        state = rest;
+        render();
+        say.textContent = MAKE_FAILED;
+        return;
+      }
+      note = updatingWords(job);
+      await refresh(false);
+    }
   };
 
-  const make = async (): Promise<void> => {
+  const make = async (play = true): Promise<void> => {
     if (state === null || !state.setUp) return;
     const mine = token;
     const { voice, estimateUsd } = state;
@@ -160,7 +218,7 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
     more.hidden = true;
     say.textContent = "Making the voice.";
     // The pressed button went away: focus stays near, on the line that reports progress.
-    say.focus({ preventScroll: true });
+    if (play) say.focus({ preventScroll: true });
     const started = await options.post(API_MAKE, JSON.stringify({ voice: voice.id, sentences, confirm: { estimateUsd } }));
     if (mine !== token) return;
     const id = started.status === 202 && typeof (started.body as { id?: unknown } | null)?.id === "string" ? (started.body as { id: string }).id : null;
@@ -170,20 +228,16 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
       if (mine === token) say.textContent = words;
       return;
     }
-    for (;;) {
-      await wait(400);
-      if (mine !== token) return;
-      const job = readJob((await options.get(API_JOB + id)).body);
-      if (mine !== token) return;
-      if (job === null || job.state === "failed") {
-        await refresh(false);
-        if (mine === token) say.textContent = MAKE_FAILED;
-        return;
-      }
-      say.textContent = progressWords(job);
-      if (job.state === "done") break;
+    const job = await follow(id, mine, progressWords);
+    if (job === null) return;
+    if (job.state === "failed") {
+      await refresh(false);
+      if (mine === token) say.textContent = MAKE_FAILED;
+      return;
     }
-    await refresh(true);
+    // What it really cost is said once, in the line, until another scene is opened.
+    note = voiceMadeWords(job.chargedUsd);
+    await refresh(play);
   };
 
   add.addEventListener("click", () => {
@@ -282,6 +336,10 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
       return;
     }
     closePick();
+    if (afterChoose !== null) {
+      afterChoose();
+      return;
+    }
     change.focus({ preventScroll: true });
     await refresh(false);
   };
@@ -339,21 +397,39 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
   });
 
   pick.hidden = true;
-  root.hidden = true;
+  line.hidden = true;
+  // The root holds only the chooser, which opens on request.
+  root.hidden = false;
 
   return {
-    show(next) {
+    line,
+    show(next, opts = {}) {
       token += 1;
       sentences = next;
+      explainer = opts.explainer;
+      afterChoose = null;
+      note = null;
       state = null;
       voices = null;
       closePick();
       render();
-      void refresh(false);
+      const mine = token;
+      void refresh(false).then(() => {
+        // Made with "With voice" on: the narration is made now, at the price the line shows; nothing starts playing.
+        if (opts.makeNow === true && mine === token && state !== null && state.setUp && state.narration === null && state.updating === undefined) void make(false);
+      });
+    },
+    pick(next, chosen) {
+      token += 1;
+      sentences = next;
+      afterChoose = chosen;
+      voices = null;
+      void openPick();
     },
     hide() {
       token += 1;
       state = null;
+      note = null;
       closePick();
       render();
     },

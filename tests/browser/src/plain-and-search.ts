@@ -12,7 +12,7 @@
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
-import { closeMenu, draw, openCard, openMenu, PANEL } from "./notebook.ts";
+import { closeMenu, draw, openCard, openMenu, openMore, PANEL } from "./notebook.ts";
 import { penLine } from "./strokes.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
@@ -172,7 +172,7 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         await card.locator(".fix textarea").waitFor();
         await card.locator(".fix").getByRole("button", { name: "Cancel" }).click();
         await card.locator(".fix").waitFor({ state: "detached" });
-        // With no reader, a typed card's More holds only what the dot opened before converting: convert again, remove.
+        // With no reader, a typed card's More holds the tutor's asks and what the dot opened before converting: convert again, remove.
         await card.locator("details.more > summary").click();
         const more = (await card.locator("details.more .body").textContent()) ?? "";
         assert(more.includes("Convert again") && more.includes("Remove the section") && !more.includes("Read by"), "More holds: " + more);
@@ -188,7 +188,7 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         await page.screenshot({ path: join(shots, name + "-" + scheme + "-card.png") });
         await noSideways(page, "card");
         // The two closed rows of the panel.
-        await openMenu(page);
+        await openMore(page);
         for (const row of ["page-more", "settings"]) {
           if (!(await page.locator("#" + row).evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#" + row + " > summary");
         }

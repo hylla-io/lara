@@ -30,13 +30,16 @@ import { shellSteps } from "./shell.ts";
 import { penLine } from "./strokes.ts";
 import { voicesSteps } from "./voices.ts";
 import { explainerVoiceSteps } from "./explainer-voice.ts";
+import { explainerVoiceMakeSteps } from "./explainer-voice-make.ts";
 import { appletSeamSteps } from "./applet-seam.ts";
 import { explainerSteps } from "./explainers.ts";
 import { appletLogSteps } from "./applet-log.ts";
 import { fixesSteps } from "./fixes.ts";
 import { liveCheckSteps } from "./livecheck.ts";
+import { explainSceneSteps } from "./explain-scenes.ts";
 import { deviceModelSteps } from "./device-models.ts";
 import { problemSetSteps } from "./problem-sets.ts";
+import { noteAgentSteps } from "./note-agent.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -175,6 +178,8 @@ async function main(): Promise<number> {
     await handPagesSteps(suite, browser, server.base, shots);
     // 7. The voice of Explainers on its own lara-server with fake speakers, iPad and phone: every voice control pressed.
     await explainerVoiceSteps(suite, browser, shots);
+    // 7a. The voice of the explainers the tutor makes: chosen at creation, never silent without a word, kept with its explainer.
+    await explainerVoiceMakeSteps(suite, browser, shots);
     // 7b. Explainers the tutor makes and the tutor at a place, on their own lara-server with a fake tutor model.
     await explainerSteps(suite, browser, shots);
     // 8. The page inside Zephium, with a fake appletHost: calls through request, and the needs-the-Mac line.
@@ -187,8 +192,12 @@ async function main(): Promise<number> {
     await fixesSteps(suite, browser, shots);
     // 10b. What a real-model check found, on its own server: Watch by steps, maths not money, titles, Lean's truth, cost.
     await liveCheckSteps(suite, browser, shots);
+    // 10c. Weak points found in pictures: the Cauchy step's own words, crowded points, the unit circle's last angle, a phone card off every dot.
+    await explainSceneSteps(suite, browser, shots);
     // 11. Problem sets on their own server: a contest-year unit, a statement from his own copy, a concept's puzzles and olympiad problems.
     await problemSetSteps(suite, browser, shots);
+    // 12. The notebook's agent on its own server with a fake tutor and embedder: the thinned menu, the tutor beside a page or section, explainers of a note.
+    await noteAgentSteps(suite, browser, shots);
   } finally {
     await browser.close();
     await server.stop();

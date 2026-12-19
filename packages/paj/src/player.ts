@@ -50,6 +50,11 @@ export interface PlayerOptions {
   readonly startAtEnd?: boolean;
   /** Start with sound off: captions run on the clock. */
   readonly muted?: boolean;
+  /**
+   * The caption a paused scene shows on its finished picture (the poster): "last" (the default) the sentence that
+   * ends it, "first" the scene's first sentence, so a step opened paused says what it is about.
+   */
+  readonly posterSentence?: "first" | "last";
 }
 
 /** What is reading the narration aloud now. */
@@ -156,6 +161,8 @@ export function createPlayer(options: PlayerOptions): Player {
   const timeline = (): Timeline => timelines[index] as Timeline;
   const duration = (): number => sceneDuration(scene(), { rate });
   let clock = options.startAtEnd === false ? 0 : duration();
+  /** True while a paused scene shows its finished picture because it was opened, not played or moved to the end. */
+  let atPoster = options.startAtEnd !== false;
 
   const progress = (): number => clamp(clock / duration());
 
@@ -172,7 +179,7 @@ export function createPlayer(options: PlayerOptions): Player {
       progress: p,
       frame: reduced && pinned ? 1 : p,
       playing,
-      sentenceIndex: holding && !audio ? speech.sentence : timeline().sentenceAt(p),
+      sentenceIndex: holding && !audio ? speech.sentence : atPoster && !playing && options.posterSentence === "first" ? timeline().sentenceAt(0) : timeline().sentenceAt(p),
       reducedMotion: reduced,
       speaking: holding,
       voice: speech.active ? speech.mode : "none",
@@ -312,6 +319,7 @@ export function createPlayer(options: PlayerOptions): Player {
     // A scene stepped to while paused shows its finished picture, as the first one does at the start; playing, it
     // starts from its beginning. Play from the end starts the scene again.
     clock = !playing && options.startAtEnd !== false ? duration() : 0;
+    atPoster = !playing && options.startAtEnd !== false;
     hold = 0;
     pinned = reduced;
     if (playing) speakFrom(0);
@@ -323,6 +331,7 @@ export function createPlayer(options: PlayerOptions): Player {
     play() {
       if (playing) return;
       playing = true;
+      atPoster = false;
       // Play is a person's act: sound the browser blocked before may start now.
       soundBlocked = false;
       if (clock >= duration() - 0.01) clock = 0;
@@ -394,6 +403,7 @@ export function createPlayer(options: PlayerOptions): Player {
     },
     seek(p, seekOptions = {}) {
       stopSpeech();
+      atPoster = false;
       clock = clamp(p) * duration();
       hold = 0;
       pinned = false;

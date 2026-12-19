@@ -9,6 +9,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
+import type { Model } from "../../../packages/uttag/src/index.ts";
 import { createVoiceEngine } from "../../../apps/lara-rost/src/engine.ts";
 import { envWith, fakeFetch, fakeMacRunner, fixedClock } from "../../../apps/lara-rost/src/testing/fakes.ts";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
@@ -17,15 +18,28 @@ import { silentMp3 } from "./voices.ts";
 
 interface VoiceServer {
   readonly base: string;
+  /** The server's data folder. */
+  readonly data: string;
   readonly paidCalls: () => number;
   stop(): Promise<void>;
+}
+
+export interface VoiceServerOptions {
+  readonly withKey?: boolean;
+  /** The tutor's model; none by default. */
+  readonly tutorModel?: Model | null;
+  /** Fills the data folder before the server starts (a course, kept explainers, made narrations). */
+  readonly seed?: (data: string) => Promise<void>;
 }
 
 const KEY = { OPENROUTER_API_KEY: "fake-key-for-the-browser-test" };
 
 /** lara-server on a free loopback port, a fresh data folder, a key that is only a name, and fake speakers. */
-export async function startVoiceServer(withKey = true): Promise<VoiceServer> {
+export async function startVoiceServer(given: boolean | VoiceServerOptions = true): Promise<VoiceServer> {
+  const opts: VoiceServerOptions = typeof given === "boolean" ? { withKey: given } : given;
+  const withKey = opts.withKey ?? true;
   const data = await mkdtemp(join(tmpdir(), "lara-voice-browser-"));
+  await opts.seed?.(data);
   // About two seconds of silence a sentence, and the fake probe says two seconds: captions move every two seconds.
   const mp3 = silentMp3(77);
   const fetch = fakeFetch(() => new Response(mp3, { status: 200, headers: { "content-type": "audio/mpeg" } }));
@@ -43,11 +57,12 @@ export async function startVoiceServer(withKey = true): Promise<VoiceServer> {
     fetch: (async () => {
       throw new Error("no network in the browser test");
     }) as unknown as typeof globalThis.fetch,
-    tutorModel: null,
+    tutorModel: opts.tutorModel ?? null,
     voiceEngine,
   });
   return {
     base: "http://127.0.0.1:" + running.port,
+    data,
     paidCalls: () => fetch.requests.length,
     async stop() {
       running.stop();
@@ -73,11 +88,11 @@ interface Seen {
 function seen(page: Page): Promise<Seen> {
   return page.evaluate(() => {
     const audio = (k: string) => document.querySelector<HTMLAudioElement>('audio[data-audio="' + k + '"]');
-    const add = document.querySelector<HTMLButtonElement>("#voice .ev-add");
+    const add = document.querySelector<HTMLButtonElement>(".ev-line .ev-add");
     const n = audio("narration");
     const s = audio("sample");
     return {
-      line: (document.querySelector("#voice .ev-say")?.textContent ?? "").trim(),
+      line: (document.querySelector(".ev-line .ev-say")?.textContent ?? "").trim(),
       add: add && !add.hidden && add.getClientRects().length > 0 ? (add.textContent ?? "").trim() : null,
       scrollTop: Math.round(document.getElementById("main")!.scrollTop),
       overflow: document.documentElement.scrollWidth - innerWidth,
@@ -89,9 +104,9 @@ function seen(page: Page): Promise<Seen> {
 }
 
 /** Every visible button and summary in the voice part is at least 44 px each way. */
-async function bigEnough(page: Page, where: string): Promise<void> {
+export async function bigEnough(page: Page, where: string): Promise<void> {
   const small = await page.evaluate(() =>
-    [...document.querySelectorAll("#voice button, #voice summary")]
+    [...document.querySelectorAll("#voice button, #voice summary, .ev-line button, .ev-line summary")]
       .filter((e) => e.getClientRects().length > 0)
       .filter((e) => {
         const r = e.getBoundingClientRect();
@@ -100,6 +115,20 @@ async function bigEnough(page: Page, where: string): Promise<void> {
       .map((e) => (e.getAttribute("aria-label") ?? e.textContent ?? "").trim().slice(0, 30)),
   );
   assert(small.length === 0, where + ": targets under 44 px: " + small.join(", "));
+}
+
+/** Each of these is inside the viewport as the page opens: seen without scrolling. */
+export async function onScreen(page: Page, selectors: readonly string[], where: string): Promise<void> {
+  const off = await page.evaluate((sels) => {
+    const main = document.getElementById("main");
+    return sels.flatMap((s) => {
+      const e = document.querySelector(s);
+      if (e === null || e.getClientRects().length === 0) return [s + " (not shown)"];
+      const r = e.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && (main === null || main.scrollTop === 0) ? [] : [s + " " + JSON.stringify([Math.round(r.top), Math.round(r.bottom)]) + " of " + innerHeight];
+    });
+  }, selectors);
+  assert(off.length === 0, where + ": not on screen without scrolling: " + off.join(", "));
 }
 
 const SIZES = [
@@ -117,24 +146,27 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
     await page.screenshot({ path: join(shots, name + "-voice-" + what + ".png") });
   };
   try {
-    await suite.step("explainer voice " + name + ": one quiet line with one button and its price; More says where the captions go", async () => {
+    await suite.step("explainer voice " + name + ": under Play, \"No voice yet.\" with one button and its price; More says where the captions go", async () => {
       await page.goto(server.base + "/paj.html#scene-1");
       await eventually("the Add voice button", async () => /^Add voice: af_heart, \$0\.\d+$/.test((await seen(page)).add ?? ""));
-      assert(!(await page.locator("#voice .ev-more").evaluate((d) => (d as HTMLDetailsElement).open)), "More is open at first");
+      assert((await seen(page)).line === "No voice yet.", "the line says: " + (await seen(page)).line);
+      await onScreen(page, [".paj-play", ".ev-line .ev-say", ".ev-line .ev-add", ".ev-line .ev-more summary"], name + " no voice yet");
+      assert(!(await page.locator(".ev-line .ev-more").evaluate((d) => (d as HTMLDetailsElement).open)), "More is open at first");
       assert((await page.locator("#voice .ev-pick").isHidden()), "the chooser is open at first");
-      await page.click("#voice .ev-more summary");
-      const where = (await page.locator("#voice .ev-more .body").innerText()).trim();
+      await page.click(".ev-line .ev-more summary");
+      const where = (await page.locator(".ev-line .ev-more .body").innerText()).trim();
       assert(where === "The captions are sent to OpenRouter, which passes them only to Together.", "More says: " + where);
       await shot("add");
-      await page.click("#voice .ev-more summary");
+      await page.click(".ev-line .ev-more summary");
       assert(server.paidCalls() === 0, "something was paid before Add voice");
       await bigEnough(page, name + " add");
       assert((await seen(page)).overflow === 0, "the page scrolls sideways");
     });
 
     await suite.step("explainer voice " + name + ": Add voice makes it, then the player plays the voice and the captions move", async () => {
-      await page.click("#voice .ev-add");
-      await eventually("made", async () => (await seen(page)).line === "Voice: af_heart", 20_000);
+      await page.click(".ev-line .ev-add");
+      // What it cost is said once, in the same place.
+      await eventually("made", async () => /^Voice made for \$0\.\d+\.$/.test((await seen(page)).line), 20_000);
       assert(server.paidCalls() > 0, "the fake paid speaker was never asked");
       assert((await seen(page)).add === null, "Add voice is still offered");
       await eventually("the narration playing", async () => {
@@ -169,11 +201,11 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
     });
 
     await suite.step("explainer voice " + name + ": Change voice opens the chooser; a sample plays in place; the small player pauses and plays", async () => {
-      await page.click("#voice .ev-change");
+      await page.click(".ev-line .ev-change");
       await page.locator("#voice .ev-pin .voice").first().waitFor();
       const pinned = await page.locator("#voice .ev-pin .voice").getAttribute("data-voice");
       assert(pinned === "openrouter:hexgrad/kokoro-82m:af_heart", "the first voice is " + pinned);
-      assert((await page.getAttribute("#voice .ev-change", "aria-expanded")) === "true", "Change voice is not marked open");
+      assert((await page.getAttribute(".ev-line .ev-change", "aria-expanded")) === "true", "Change voice is not marked open");
       const rec = await page.locator('#voice .ev-chips .chip[aria-pressed="true"]').getAttribute("data-key");
       assert(rec === "rec", "the chip on at open is " + rec);
       const shownRec = await page.locator("#voice .ev-list li:not([hidden])").count();
@@ -214,16 +246,16 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       await eventually("bf_emma offered", async () => /^Add voice: bf_emma, \$0\.\d+$/.test((await seen(page)).add ?? ""));
       assert(await page.locator("#voice .ev-pick").isHidden(), "the chooser stayed open");
       assert((await seen(page)).sample?.paused === true, "the sample plays on after Choose");
-      await page.click("#voice .ev-change");
+      await page.click(".ev-line .ev-change");
       await page.locator("#voice .ev-pin .voice").first().waitFor();
       assert((await page.locator("#voice .ev-pin .voice").getAttribute("data-voice")) === "openrouter:hexgrad/kokoro-82m:bf_emma", "bf_emma is not first");
       await page.click('#voice .ev-chips .chip[data-key="all"]');
       await page.locator('#voice .voice[data-voice="openrouter:hexgrad/kokoro-82m:af_heart"] button[data-action="choose"]').click();
       await eventually("af_heart made again", async () => (await seen(page)).line === "Voice: af_heart");
       // The Change voice link closes the chooser too.
-      await page.click("#voice .ev-change");
+      await page.click(".ev-line .ev-change");
       await page.locator("#voice .ev-pin .voice").first().waitFor();
-      await page.click("#voice .ev-change");
+      await page.click(".ev-line .ev-change");
       assert(await page.locator("#voice .ev-pick").isHidden(), "Change voice did not close the chooser");
       await shot("chosen");
       noErrors(watch, "choose");
@@ -244,7 +276,7 @@ async function notSetUp(suite: Suite, browser: Browser, shots: string): Promise<
     await suite.step("explainer voice phone: without the key, one plain line says voice is not set up, with no button", async () => {
       await page.goto(server.base + "/paj.html#scene-1");
       await eventually("the line", async () => (await seen(page)).line === "Voice is not set up on this computer yet.");
-      const buttons = await page.locator("#voice button:visible, #voice summary:visible").count();
+      const buttons = await page.locator("#voice button:visible, #voice summary:visible, .ev-line button:visible, .ev-line summary:visible").count();
       assert(buttons === 0, buttons + " controls under the player without the key");
       assert(server.paidCalls() === 0, "something was paid without the key");
       noErrors(watch, "not set up");

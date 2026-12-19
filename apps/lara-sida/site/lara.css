@@ -734,17 +734,21 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 /* explainers: the list, then one scene on the dark stage; paj reads the --paj-* properties */
 .view>.stage{min-height:100%;justify-content:center}
 .explainer{padding:12px calc(16px + var(--sar)) calc(16px + var(--sab)) calc(16px + var(--sal))}
-.explainer-player{width:100%;max-width:min(1100px,calc((100dvh - 300px) * 1.73));margin:0 auto}
+/* the room left under the stage holds the caption, the controls, the voice's line and the one row of step chips */
+.explainer-player{width:100%;max-width:min(1100px,calc((100dvh - 380px) * 1.73));margin:0 auto}
 .explainer .paj-player{--paj-surface:transparent;--paj-line:transparent;--paj-shadow:none;--paj-pad:0;--paj-ink:var(--stage-ink);--paj-ink2:var(--stage-mute);--paj-muted:var(--stage-mute);--paj-button:rgba(255,255,255,.05);--paj-line2:rgba(255,255,255,.22);--paj-accent:var(--stage-ink);--paj-on-accent:var(--stage);--paj-play-size:56px;--paj-caption-size:clamp(17px,2cqi,20px)}
 /* one scene a player (a demo): its scene chips and previous and next would lead nowhere. A kept explainer plays one
    scene a step (data-steps=many): its step chips and previous and next are shown, so a learner can go to any step */
 .explainer:not([data-steps=many]) .paj-chips,.explainer:not([data-steps=many]) .paj-controls button[aria-label="Previous scene"],.explainer:not([data-steps=many]) .paj-controls button[aria-label="Next scene"]{display:none}
+/* the step chips: one row that scrolls sideways at every size, never wrapping; paj moves the step shown into sight */
 .explainer .paj-chips{order:4;margin-top:4px}
-.explainer .paj-chips button{min-height:44px;font-size:15px}
+.explainer .paj-chips ol{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:0 0 4px;scroll-padding:0 24px}
+.explainer .paj-chips ol::-webkit-scrollbar{display:none}
+.explainer .paj-chips li{flex:none}
+.explainer .paj-chips button{min-height:44px;font-size:15px;white-space:nowrap}
 .explainer .paj-controls button[aria-label="Previous scene"],.explainer .paj-controls button[aria-label="Next scene"]{flex:none;min-width:44px;min-height:44px}
 @container app (max-width:599px){
-  .explainer .paj-chips ol{flex-wrap:nowrap;overflow-x:auto;padding:0 calc(12px + var(--sar)) 4px calc(12px + var(--sal));scroll-padding:0 24px}
-  .explainer .paj-chips button{white-space:nowrap}
+  .explainer .paj-chips ol{padding:0 calc(12px + var(--sar)) 4px calc(12px + var(--sal))}
 }
 .explainer .paj-captions{order:1;min-height:3.2em;text-align:center}
 .explainer .paj-captions p{text-wrap:balance}
@@ -756,6 +760,8 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .explainer .paj-player:has(.paj-status[data-narration=none]) .paj-sound{display:none}
 .explainer .paj-controls input[type=range]{min-width:0}
 .explainer .paj-status{order:3;text-align:center}
+/* the voice's line sits in the player right under Play (explainer-voice-view.ts): "No voice yet." and Add voice */
+.explainer .paj-player>.ev-line{order:3}
 .explainer .xr-cost{text-align:center;color:var(--stage-mute);margin:8px auto 0}
 /* a phone keeps the last two crumbs; the first one shown has no mark before it */
 @container app (max-width:599px){.crumbs li:nth-last-child(2):before{content:none}}
@@ -771,11 +777,17 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
   .explainer .paj-player{--paj-caption-size:17px}
   .explainer .paj-captions,.explainer .paj-controls,.explainer .paj-status{padding:0 calc(12px + var(--sar)) 0 calc(12px + var(--sal))}
   .explainer .ev{padding:0 calc(12px + var(--sar)) 0 calc(12px + var(--sal))}
+  .explainer .ev-line{gap:0 4px}
   .explainer .paj-stage{border-radius:0}
 }
 /* explainers: the voice under the player, one quiet line, and the voice chooser it opens (explainer-voice-view.ts) */
 .ev{width:100%;max-width:640px;margin:4px auto 0;color:var(--stage-mute);font-size:14.5px}
-.ev-line{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 10px;margin:0;text-align:center}
+.ev-line{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0 10px;margin:0 auto;text-align:center}
+.ev-line[hidden]{display:none}
+.ev.ev-line .more{margin:0;max-width:none;border:0;background:none}
+.ev.ev-line .more[open]{flex-basis:100%}
+.ev.ev-line .more>summary{padding:0 10px}
+.ev.ev-line .more>.body{padding:0 0 6px}
 .ev-say:empty{display:none}
 .ev-say:focus{outline:none}
 .ev .btn.quiet{background:transparent;border-color:transparent;color:var(--stage-mute);text-decoration:underline;text-underline-offset:3px;padding:0 10px}
@@ -825,3 +837,20 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .tutor-page .about .chip a{color:inherit;font-weight:560;text-decoration:none}
 .tutor-page .about .chip .btn{min-height:40px;min-width:40px;padding:0;border-radius:20px}
 .composer .xr-show{margin-left:auto}
+
+/* explainers, the making view: one quiet line under Make it, the voice as a switch with its price, and Change voice */
+.mk-voice[hidden],.mk-pick[hidden]{display:none}
+.mk-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:10px 0 0}
+.mk-switch{display:inline-flex;align-items:center;gap:10px;min-height:44px;padding:0 6px 0 0;border:0;background:none;color:var(--ink-2);font:inherit;font-size:15px;text-align:left;cursor:pointer}
+.mk-switch .switch{margin:0}
+.mk-switch[aria-checked=true] .switch{background:var(--ok)}
+.mk-switch[aria-checked=true] .switch:after{transform:translateX(20px)}
+.mk-voice .btn.quiet{text-decoration:underline;text-underline-offset:3px;padding:0 10px}
+.mk-pick{max-width:640px;margin:8px 0 0;color:var(--ink)}
+.mk-pick .ev-pick{color:var(--ink)}
+.mk-pick .ev-pick .nowplaying{background:var(--sunk);border-color:var(--line)}
+.mk-pick .ev-pick .nowplaying .t span,.mk-pick .ev-pick .voice .t span,.mk-pick .ev-pick .voice .end{color:var(--ink-3)}
+.mk-pick .ev-pick .rows,.mk-pick .ev-pick .rows>li{border-color:var(--line)}
+.mk-pick .ev-pick .chip{background:var(--surface);border-color:var(--line-2);color:var(--ink)}
+.mk-pick .ev-pick .chip[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--surface)}
+.mk-pick .ev-pick .voice.on{background:var(--sunk)}

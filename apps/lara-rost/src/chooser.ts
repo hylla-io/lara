@@ -132,7 +132,9 @@ export function createChooser(options: ChooserOptions): (request: Request) => Pr
     if (path === "/api/choose") {
       const groups = await options.engine.catalog();
       if (findVoice(groups, voice) === undefined) return fail(400, "no such voice");
-      const choice = { voice, speed, chosenAt: options.clock().toISOString() };
+      // The explainers' switch for new ones is kept as the person left it.
+      const before = (await readChoice(options.settingsPath))?.withNewExplainers;
+      const choice = { voice, speed, chosenAt: options.clock().toISOString(), ...(before === undefined ? {} : { withNewExplainers: before }) };
       await writeChoice(options.settingsPath, choice);
       return json({ choice, message: choiceText(choice, groups) });
     }

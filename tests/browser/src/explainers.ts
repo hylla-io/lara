@@ -119,7 +119,7 @@ export async function explainerSteps(suite: Suite, browser: Browser, shots: stri
         await page.getByRole("button", { name: "Play" }).click();
         await eventually("the next caption", async () => ((await caption.textContent()) ?? "") !== first, 9000);
         await page.getByRole("button", { name: "Pause" }).click();
-        const said = ((await page.locator("#voice .ev-say").textContent()) ?? "").trim();
+        const said = ((await page.locator(".ev-line .ev-say").textContent()) ?? "").trim();
         assert(said !== "", "no voice line under the player");
         await noSideways(page, "watch");
         // Two stills to look at: the graph built, and the last step's number line.
@@ -172,6 +172,8 @@ export async function explainerSteps(suite: Suite, browser: Browser, shots: stri
         await shot("list");
         await page.locator("#my-explainers a.row").first().click();
         await page.locator(".paj-player svg").first().waitFor();
+        // Settled: the voice's line has answered (its request done), so leaving next cancels nothing.
+        await eventually("the voice line", async () => ((await page.locator(".ev-line .ev-say").textContent()) ?? "").trim() !== "");
         noErrors(watch, "finding it");
       });
 

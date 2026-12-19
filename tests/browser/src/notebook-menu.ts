@@ -12,7 +12,7 @@
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
-import { chooseTool, closeMenu, draw, MENU, openCard, openMenu, openRow, PANEL } from "./notebook.ts";
+import { chooseTool, closeMenu, draw, MENU, openCard, openMenu, openMore, openRow, PANEL } from "./notebook.ts";
 import { penLine } from "./strokes.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
@@ -51,7 +51,7 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
         await chooseTool(page, t);
         assert(await pressed(page, PANEL + ' [data-tool="' + t + '"]'), t + " is not marked as the tool");
       }
-      await openMenu(page);
+      await openMore(page);
       await page.click(PANEL + ' [data-ink="red"]');
       await page.click(PANEL + ' [data-width="bold"]');
       assert((await pressed(page, PANEL + ' [data-ink="red"]')) && (await pressed(page, PANEL + ' [data-width="bold"]')), "red and bold are not marked");
@@ -61,7 +61,7 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
         const last = (await stored(page, base, pg)).at(-1);
         return last?.color === "var(--pen-red)" && (last.baseWidth ?? 0) > 4;
       });
-      await openMenu(page);
+      await openMore(page);
       await page.click(PANEL + ' [data-ink="ink"]');
       await page.click(PANEL + ' [data-width="medium"]');
       await page.click("#undo");
@@ -83,6 +83,7 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       assert(!(await page.locator("#rename-form").isVisible()), "Cancel left the rename form open");
       await page.screenshot({ path: join(shots, name + "-notebook-menu.png") });
       // Tools on the page: the pill shows, and each of its controls works.
+      await openMore(page);
       await page.click("#tools-switch");
       await closeMenu(page);
       await page.locator("#toolpill").waitFor({ state: "visible" });
@@ -102,7 +103,7 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       await eventually("pill redo", async () => (await count(page)) === 4);
       await page.screenshot({ path: join(shots, name + "-notebook-pill.png") });
       await noSideways(page, "pill");
-      await openMenu(page);
+      await openMore(page);
       await page.click("#tools-switch");
       await closeMenu(page);
       assert(!(await page.locator("#toolpill").isVisible()), "zen did not take the pill away");

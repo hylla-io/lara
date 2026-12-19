@@ -266,9 +266,15 @@ function withText(result: RegionResult, f: (s: string) => string): RegionResult 
  * The hint beside a converted card's closed More row: what opening it gives. Short enough to stay on
  * one line in a card at iPad and phone widths; the source's kind is named inside, not here.
  */
-export function moreHint(o: { readonly source: boolean; readonly edit: boolean; readonly convertAgain: boolean }): string {
-  return [o.source ? "source" : "", o.edit ? "edit" : "", o.convertAgain ? "convert again, remove" : "remove"].filter((s) => s !== "").join(", ");
+export function moreHint(o: { readonly source: boolean; readonly edit: boolean; readonly convertAgain: boolean; readonly ask?: boolean }): string {
+  // In the order the More holds them: the source first, then asking the tutor, then the section's own actions. The hint
+  // stays one short line: "ask" is named only when it still fits.
+  const words = (ask: boolean): string => [o.source ? "source" : "", o.edit ? "edit" : "", ask ? "ask" : "", o.convertAgain ? "convert again, remove" : "remove"].filter((s) => s !== "").join(", ");
+  return o.ask === true && words(true).length <= MORE_HINT_MAX ? words(true) : words(false);
 }
+
+/** The longest a card's closed More hint may be, so it stays on one line at phone width. */
+export const MORE_HINT_MAX = 36;
 
 /** Lean read the statement and no truth attempt was made (an older check, or the service did not try). */
 export const LEAN_READ_ONLY = "Lean can read this statement. It has not checked whether it is true.";

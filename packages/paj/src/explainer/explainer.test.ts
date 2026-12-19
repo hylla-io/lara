@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { render } from "../scene.ts";
 import { EXPLAINER_LIMITS, explainerText, formatSpec, parseExplainer, SCENE_EXAMPLES, SCENE_KINDS, sentencesOfSay, validateExplainer, type ExplainerDoc, type ExplainerScene } from "./document.ts";
-import { angleOf, buildStep, explainerScene, explainerSteps, STEP_TITLE_CHARS, stepTitle } from "./render.ts";
+import { angleOf, buildStep, ownWords, explainerScene, explainerSteps, STEP_TITLE_CHARS, stepTitle } from "./render.ts";
 import { sentencesOf } from "../scene.ts";
 import { wordLines } from "../explain/plain.ts";
 
@@ -131,6 +131,21 @@ describe("the renderer", () => {
     // One sentence for each of its beats replaces the kit's own words, so nothing generic is said.
     const own = buildStep({ idea: "x", say: "The line. One open stretch.", scene: { kind: "numberLine", range: [0, 6], intervals: [{ from: 2, to: 4, left: "open", right: "open" }] } }, 2, "wide");
     expect(own.narration.sentences).toEqual(["The line.", "One open stretch."]);
+  });
+
+  test("fewer sentences than beats: the step's own words replace the kit's bare count of points", () => {
+    // The Cauchy explainer's step: two sentences, three beats (the line, the strip, the points).
+    const say = "Here are the first terms of one over n. From the fourth term on, every term lies in the shaded strip, so any two of them are less than a quarter apart.";
+    const scene = { kind: "numberLine" as const, range: [-0.2, 1.2] as const, intervals: [{ from: 0, to: 0.25, left: "open" as const }], points: [1, 0.5, 0.3333, 0.25, 0.2, 0.1667].map((at) => ({ at })) };
+    const s = buildStep({ idea: "Try it.", say, scene }, 3, "wide");
+    expect(s.slots).toEqual(["line", "interval1", "points"]);
+    expect(s.narration.sentences[0]).toBe("Here are the first terms of one over n.");
+    expect(s.narration.sentences[2]).toBe("From the fourth term on, every term lies in the shaded strip, so any two of them are less than a quarter apart.");
+    expect(s.narration.sentences.some((x) => /points are marked/.test(x))).toBe(false);
+    // One sentence still opens the picture; a kit with no generic beat keeps its own words.
+    expect(ownWords(["One."], s)).toBeNull();
+    expect(ownWords(["One.", "Two."], { slots: ["a", "b", "c"] })).toBeNull();
+    expect(ownWords(["One.", "Two.", "Three."], { slots: ["a", "b", "c", "d"], generic: ["d"] })).toEqual({ a: "One.", d: "Two. Three." });
   });
 
   test("a step of words alone writes its formula, and its words, so the stage is never empty", () => {

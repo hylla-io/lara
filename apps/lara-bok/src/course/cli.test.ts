@@ -146,14 +146,14 @@ describe("course plan and course run", () => {
     expect(savant.requests.length).toBeGreaterThan(before);
   });
 
-  test("after a run the plan counts stage C from the library and stage D from merged.json, not by guess", async () => {
+  test("after a run the plan counts stages C to E by a dry run over the call logs, not by guess", async () => {
     const t = deps(() => ({ savant: fakeSavant(), sonnet: fakeSonnet() }));
     expect(await runCli(["course", "run", "--library", "lib", "--yes-spend-up-to", "50", ...prices], t.d)).toBe(0);
     t.lines.length = 0;
     expect(await runCli(["course", "plan", "--library", "lib", ...prices], t.d)).toBe(0);
     const out = t.lines.join("\n");
-    expect(out).toMatch(/D    sonnet the curriculum: 0 of 2 parts left, one call a part of a track \(at most 120 concepts\), counted from the graph in merged\.json: 7 concepts in 2 tracks; 2 answered in the call log: 0 calls/u);
-    expect(out).toContain("the library join, about 0 batches of up to 6 pairs (an estimate: 1 of 1 pairs of books already judged");
+    expect(out).toMatch(/D    sonnet the curriculum: one call a part of a track \(at most 120 concepts\); counted by a dry run of the run over its call logs: 0 windows not answered in them: 0 calls/u);
+    expect(out).toMatch(/C    sonnet the library join: .*; counted by a dry run of the run over its call logs: 0 windows not answered in them: 0 calls/u);
   });
 
   test("run --from D builds the curriculum and games on the library as it is: no Savant call, only the Sonnet prices", async () => {

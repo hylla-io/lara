@@ -6,13 +6,15 @@ export interface VoiceChoice {
   readonly voice: string;
   readonly speed: number;
   readonly chosenAt: string;
+  /** Whether a new explainer is made with its voice; absent until the person turns the switch either way. */
+  readonly withNewExplainers?: boolean;
 }
 
 export async function readChoice(path: string): Promise<VoiceChoice | null> {
   try {
     const value = JSON.parse(await readFile(path, "utf8")) as Partial<VoiceChoice>;
     if (typeof value.voice !== "string" || typeof value.speed !== "number" || typeof value.chosenAt !== "string") return null;
-    return { voice: value.voice, speed: value.speed, chosenAt: value.chosenAt };
+    return { voice: value.voice, speed: value.speed, chosenAt: value.chosenAt, ...(typeof value.withNewExplainers === "boolean" ? { withNewExplainers: value.withNewExplainers } : {}) };
   } catch {
     return null;
   }

@@ -73,8 +73,8 @@ import { nodeLauncherEdges, runUp, startMath } from "./launcher.ts";
 import { type Scheduler, simpleScheduler } from "karta";
 import { createCourse, createCourseApi, courseReader, nodeCourseFiles } from "./course.ts";
 import { withLocalStatements } from "./set-text.ts";
-import { createTutorRoute, larareTutorMaker, TUTOR_MAX_CALLS_PER_DAY, tutorSessionFile, type UnitPlace } from "./tutor-route.ts";
-import { createExplainersRoute, explainerSearchDocs, nodeExplainerFiles } from "./explainers.ts";
+import { createTutorRoute, larareTutorMaker, TUTOR_MAX_CALLS_PER_DAY, tutorSessionFile, tutorWhoWords, type UnitPlace } from "./tutor-route.ts";
+import { createExplainersRoute, explainerSearchDocs, explainerVoiceStore, nodeExplainerFiles } from "./explainers.ts";
 import { tutorChoice, tutorModel } from "lara-larare";
 import { ENV_KEYS, type Model } from "uttag";
 import { TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
@@ -603,6 +603,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       state: privateTextFile(join(folder, "state.json")),
       docs: () => sectionsApi.docs(),
       concepts,
+      explainers: () => explainerDocs(),
       picture: (key) => stores.sync.blobs.get(key),
       enabled: () => switchFile.get(),
       schedule: (run, ms) => {
@@ -662,11 +663,14 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   // The tutor's ledger, today's part: its daily cap, and what an answer or an explainer cost (spend.ts).
   const tutorLedger = todayLedger({ ledger: jsonlLedger({ path: join(options.dataDir, "ledger-tutor.jsonl") }), now });
   let tutorCost: CostMeter | undefined = options.tutorCost;
+  // The tutor's model in words, for the notebook's "Sends the text of this section to …" line.
+  let tutorWho: string | null = options.tutorModel?.id ?? null;
   if (options.tutorModel === undefined && (env("LARA_TUTOR") ?? "").trim() !== "") {
     try {
       const vars: Record<string, string | undefined> = { LARA_TUTOR: env("LARA_TUTOR"), LARA_TUTOR_PROVIDERS: env("LARA_TUTOR_PROVIDERS") };
       for (const k of ENV_KEYS) vars[k] = env(k);
       const choice = tutorChoice(vars);
+      tutorWho = tutorWhoWords(choice);
       // Claude Code runs on his subscription (safe-mode isolation) and reports a list price; OpenRouter reports its charge.
       tutorCost = { kind: "kind" in choice && choice.kind === "claude-code" ? "list-price-subscription" : "reported", entries: () => tutorLedger.entries(), now };
       tutorAt = tutorModel(vars, {
@@ -698,6 +702,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     strengths: () => course.strengths(),
     unit: unitById,
     sessionFile: tutorSessionFile(options.dataDir),
+    who: tutorWho,
     log,
     ...(tutorCost !== undefined ? { cost: tutorCost } : {}),
   });
@@ -768,6 +773,8 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     staticRoot,
     narration: createNarrationRoute({
       dir: join(resolve(options.dataDir), "rost"),
+      // A made voice stays with its explainer: its narration is kept in the explainer's own file.
+      explainers: explainerVoiceStore(nodeExplainerFiles(join(options.dataDir, "explainers"))),
       env,
       clock: () => new Date(now()),
       log,

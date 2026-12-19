@@ -43,3 +43,12 @@ test("the trail goes up to the list in the page; the scene is the last step and 
   expect(explainerTrail("Circle")).toEqual([{ label: "Explainers", href: LIST_HASH }, { label: "Circle" }]);
   expect(sceneOfHash(LIST_HASH, 5)).toBeNull();
 });
+
+import { stepChipLabel } from "./explainer-list.ts";
+test("a step chip is its number and at most three words", () => {
+  expect(stepChipLabel("Watch the values of two x as x comes close to 3", 0)).toBe("1 Watch the values");
+  expect(stepChipLabel("From both sides…", 1)).toBe("2 From both sides");
+  expect(stepChipLabel("Near the point, not at it", 2)).toBe("3 Near the point");
+  expect(stepChipLabel("Why?", 3)).toBe("4 Why");
+  expect(stepChipLabel(" — ", 4)).toBe("5");
+});

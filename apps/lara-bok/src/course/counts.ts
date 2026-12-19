@@ -20,7 +20,7 @@ const tok = (chars: number): number => Math.ceil(chars / 4);
  * CANDIDATES_PER_SMALLER_CONCEPT, in batches of six, a book not read yet counted by
  * guessConcepts. Always an estimate, and it says on what it rests.
  */
-export function joinCount(library: Library, course: LoadedCourse, guessConcepts: (book: string) => number): JoinCount {
+export function joinCount(library: Library, course: LoadedCourse, guessConcepts: (book: string) => number, changed: ReadonlyMap<string, number> = new Map()): JoinCount {
   const known = new Map(library.books.map((b) => [b.source.id, b.graph.concepts.length]));
   const ids = [...new Set([...library.books.map((b) => b.source.id), ...course.books.map((b) => b.source.id)])];
   const judged = new Set(library.decisions.map((d) => [d.a.book, d.b.book].sort().join("+")));
@@ -29,7 +29,12 @@ export function joinCount(library: Library, course: LoadedCourse, guessConcepts:
   let open = 0;
   for (let i = 0; i < ids.length; i++)
     for (let j = i + 1; j < ids.length; j++) {
-      if (judged.has([ids[i]!, ids[j]!].sort().join("+"))) continue;
+      if (judged.has([ids[i]!, ids[j]!].sort().join("+"))) {
+        // A pair of books already judged still has the new concepts of a chapter stage B works on again.
+        const fresh = (changed.get(ids[i]!) ?? 0) + (changed.get(ids[j]!) ?? 0);
+        if (fresh > 0) pairs += CANDIDATES_PER_SMALLER_CONCEPT * Math.min(fresh, Math.max(size(ids[i]!), size(ids[j]!)));
+        continue;
+      }
       open++;
       pairs += CANDIDATES_PER_SMALLER_CONCEPT * Math.min(size(ids[i]!), size(ids[j]!));
     }
@@ -39,6 +44,7 @@ export function joinCount(library: Library, course: LoadedCourse, guessConcepts:
   return {
     batches, inputTokens: tok(JOIN_SYSTEM.length) + 6 * 120, exact: false,
     basis: "an estimate: " + (all - open) + " of " + all + " pairs of books already judged (" + library.decisions.length + " concept pairs) are taken as done"
+      + (changed.size > 0 ? "; the new concepts of " + [...changed.keys()].join(", ") + " (chapters stage B works on again, about " + [...changed.values()].reduce((a, b) => a + b, 0) + " concepts) at " + CANDIDATES_PER_SMALLER_CONCEPT + " candidate pairs each against every other book" : "")
       + (open > 0 ? "; the other " + open + " at " + CANDIDATES_PER_SMALLER_CONCEPT + " candidate pairs per concept of the smaller book, from the real concept counts"
         + (unread.length > 0 ? " (guessed for " + unread.join(", ") + ", not read yet)" : "") : ""),
   };

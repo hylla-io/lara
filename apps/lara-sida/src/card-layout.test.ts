@@ -19,6 +19,27 @@ describe("phoneCardSpot", () => {
     const spot = phoneCardSpot({ section: sec, size, screen, blocked });
     expect(spot).toEqual({ box: box(8, 616, 374, 220), docked: true });
   });
+  test("a docked card covers no section's dot: at the top when the foot holds one, else cut short", () => {
+    // The Lean case on a phone: a tall card under section 1 would cover section 2's dot, above it runs off the top.
+    const sec = box(30, 150, 200, 70);
+    const other = box(30, 420, 200, 70);
+    const dots = [dotBox(sec), dotBox(other)];
+    const blocked = (b: Box): Box[] => [other, ...dots].filter((o) => overlaps(b, o));
+    const tall = { w: 374, h: 430 };
+    const spot = phoneCardSpot({ section: sec, size: tall, screen, blocked, dots });
+    expect(spot.docked).toBe(true);
+    for (const d of dots) expect(overlaps(spot.box, d)).toBe(false);
+    expect(spot.box.y).toBeGreaterThanOrEqual(8);
+    expect(spot.box.y + spot.box.h).toBeLessThanOrEqual(screen.h - 8);
+    // A dot near the foot and one near the top: the card is cut to the span between them.
+    const low = box(30, 760, 200, 40);
+    const high = box(30, 60, 200, 40);
+    const dots2 = [dotBox(high), dotBox(low), dotBox(sec)];
+    const cut = phoneCardSpot({ section: sec, size: { w: 374, h: 900 }, screen, blocked: () => [], dots: dots2 });
+    expect(cut.docked).toBe(true);
+    for (const d of dots2) expect(overlaps(cut.box, d)).toBe(false);
+    expect(cut.box.h).toBeGreaterThanOrEqual(120);
+  });
   test("a card too tall for the screen is docked and kept on it", () => {
     expect(phoneCardSpot({ section: box(22, 400, 162, 100), size: { w: 374, h: 900 }, screen, blocked: () => [] })).toEqual({ box: box(8, 8, 374, 828), docked: true });
   });

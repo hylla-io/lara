@@ -7,7 +7,9 @@
  * refill of outside requests after the first 30, and the 30-events-a-second joining of parts.
  *
  * connections.* (crates/zephium-applet/src/BRIDGE.md, "connections"): list, request (whole and
- * streamed), cancel and usage, with BRIDGE.md's checks and words. The outside endpoint is a
+ * streamed), cancel and usage, with BRIDGE.md's checks and words, the daily caps (Settings' defaults
+ * when a test gives none) and the fixed over-cap sentences. Not modelled there: a damaged kept list
+ * ("the list of connections cannot be read") and the local day following a change of time zone. The outside endpoint is a
  * function the test gives, as the server is; a streamed answer reaches the page as applet-stream
  * events on the events target, after the call settles, cut at awkward places (inside a line,
  * between "\r" and "\n", inside a character's bytes but never inside a character's text), one
@@ -49,6 +51,8 @@ import {
   type AppletStreamDetail,
   CONNECTION_ANSWER_HEADERS,
   CONNECTION_PAGE_HEADERS,
+  DEFAULT_REQUEST_CAP,
+  DEFAULT_TOKEN_CAP,
   MAX_CONNECTIONS,
   MAX_OUTSIDE_AT_ONCE,
   MAX_OUTSIDE_WHOLE,
@@ -93,7 +97,7 @@ export interface FakeConnection {
   readonly name: string;
   readonly base: string;
   readonly key?: string;
-  /** Daily caps (BRIDGE.md, "Daily caps"); 0 or absent is no cap. */
+  /** Daily caps (BRIDGE.md, "Daily caps"); absent: Settings' defaults (2,000,000 tokens, 2,000 requests); 0: no cap. */
   readonly tokenCap?: number;
   readonly requestCap?: number;
 }
@@ -107,12 +111,15 @@ export interface FakeConnectionsOptions {
   readonly split?: (text: string) => string[];
   /** false: connections.usage is missing, as in a Zephium built before the daily caps. */
   readonly usage?: boolean;
+  /** true: today's count cannot be written, so every request is refused unsent (USAGE_UNSAVED_WORDS). */
+  readonly usageUnsaved?: boolean;
 }
 
 export const OUTSIDE_UNREACHABLE = "the connection's server cannot be reached";
 export const STREAM_CANCELLED_WORDS = "the stream was cancelled";
 export const TOKEN_CAP_WORDS = "connections.request: this connection has used its tokens for today; the cap resets at midnight, this device's time";
 export const REQUEST_CAP_WORDS = "connections.request: this connection has made its requests for today; the cap resets at midnight, this device's time";
+export const USAGE_UNSAVED_WORDS = "connections.request: today's use could not be saved";
 
 /**
  * Cuts a text at awkward places: lengths 1, 2, 3, 5, 8, 13, 1, 2... so a cut falls inside "data:",
@@ -480,21 +487,45 @@ export function outsideRequestProblem(a: Record<string, unknown>): string | null
   return null;
 }
 
-/** The total_tokens of a whole JSON answer, or of the last data line that has one (BRIDGE.md, "Daily caps"). */
-function answerTokens(text: string, stream: boolean): number {
-  const read = (s: string): number | null => {
+/** One usage object's counts (BRIDGE.md, "Daily caps"): its total_tokens, or its input, cache input and output tokens; at the top, in response or in message. */
+function usageCounts(v: unknown): { total: number | null; input: number; output: number } | null {
+  if (typeof v !== "object" || v === null) return null;
+  const r = v as { usage?: unknown; response?: { usage?: unknown }; message?: { usage?: unknown } };
+  const u = [r.usage, r.response?.usage, r.message?.usage].find((x) => typeof x === "object" && x !== null) as Record<string, unknown> | undefined;
+  if (u === undefined) return null;
+  const n = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : 0);
+  const total = typeof u.total_tokens === "number" && Number.isFinite(u.total_tokens) ? u.total_tokens : null;
+  return { total, input: n(u.input_tokens) + n(u.cache_creation_input_tokens) + n(u.cache_read_input_tokens), output: n(u.output_tokens) };
+}
+
+/**
+ * The tokens an answer adds: a whole JSON answer's usage; for a stream, of the data lines that carry
+ * one, the last total, or else the largest input and output counts seen added. 0 with no usage.
+ */
+export function answerTokens(text: string, stream: boolean): number {
+  const read = (s: string): ReturnType<typeof usageCounts> => {
     try {
-      const v = JSON.parse(s) as { usage?: { total_tokens?: unknown }; response?: { usage?: { total_tokens?: unknown } } };
-      const t = v.usage?.total_tokens ?? v.response?.usage?.total_tokens;
-      return typeof t === "number" && Number.isFinite(t) ? t : null;
+      return usageCounts(JSON.parse(s));
     } catch {
       return null;
     }
   };
-  if (!stream) return read(text) ?? 0;
-  let last = 0;
-  for (const line of text.split(/\r\n|\r|\n/)) if (line.startsWith("data:")) last = read(line.slice(5).trim()) ?? last;
-  return last;
+  if (!stream) {
+    const c = read(text);
+    return c === null ? 0 : (c.total ?? c.input + c.output);
+  }
+  let total: number | null = null;
+  let input = 0;
+  let output = 0;
+  for (const line of text.split(/\r\n|\r|\n/)) {
+    if (!line.startsWith("data:")) continue;
+    const c = read(line.slice(5).trim());
+    if (c === null) continue;
+    if (c.total !== null) total = c.total;
+    input = Math.max(input, c.input);
+    output = Math.max(output, c.output);
+  }
+  return total ?? input + output;
 }
 
 function makeConnections(
@@ -524,6 +555,8 @@ function makeConnections(
     }
     return u;
   };
+  const tokenCapOf = (c: FakeConnection): number => c.tokenCap ?? DEFAULT_TOKEN_CAP;
+  const requestCapOf = (c: FakeConnection): number => c.requestCap ?? DEFAULT_REQUEST_CAP;
   const emit = (detail: AppletStreamDetail): void => void events.dispatchEvent(new CustomEvent(APPLET_STREAM_EVENT, { detail }));
   const turn = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
@@ -552,7 +585,7 @@ function makeConnections(
               const u = usageOf(name);
               const midnight = new Date(now());
               midnight.setHours(24, 0, 0, 0);
-              return { tokensToday: u.tokens, requestsToday: u.requests, tokenCap: c.tokenCap ?? 0, requestCap: c.requestCap ?? 0, resetsAt: midnight.getTime() };
+              return { tokensToday: u.tokens, requestsToday: u.requests, tokenCap: tokenCapOf(c), requestCap: requestCapOf(c), resetsAt: midnight.getTime() };
             }),
         }),
 
@@ -588,8 +621,10 @@ function makeConnections(
         if (stream && [...streams.values()].filter((s) => !s.ended).length >= MAX_STREAMS) throw new AppletRuleError("too many streams are open; try again shortly");
         if (!stream && whole >= MAX_OUTSIDE_WHOLE) throw new AppletRuleError(BUSY_WORDS);
         const u = usageOf(c.name);
-        if ((c.tokenCap ?? 0) > 0 && u.tokens >= c.tokenCap!) throw new AppletRuleError(TOKEN_CAP_WORDS);
-        if ((c.requestCap ?? 0) > 0 && u.requests >= c.requestCap!) throw new AppletRuleError(REQUEST_CAP_WORDS);
+        if (tokenCapOf(c) > 0 && u.tokens >= tokenCapOf(c)) throw new AppletRuleError(TOKEN_CAP_WORDS);
+        if (requestCapOf(c) > 0 && u.requests >= requestCapOf(c)) throw new AppletRuleError(REQUEST_CAP_WORDS);
+        // Counted when admitted, before it is sent; a count that cannot be written sends nothing.
+        if (options.usageUnsaved === true) throw new AppletRuleError(USAGE_UNSAVED_WORDS);
         u.requests += 1;
         const headers: Record<string, string> = {};
         for (const [n, v] of Object.entries(headersIn as Record<string, string>)) headers[n.toLowerCase()] = v;
@@ -654,12 +689,16 @@ function makeConnections(
           } catch {
             return end("the stream is not text; ask with binary: true");
           }
+          // Tokens are read from the parts that passed: a stream cancelled before its usage counts as a request only.
+          let passedText = "";
+          const count = (): void => void (u.tokens += answerTokens(passedText, true));
           for (const part of split(text)) {
-            if (state.cancelled) return end(STREAM_CANCELLED_WORDS);
+            if (state.cancelled) return (count(), end(STREAM_CANCELLED_WORDS));
             for (let at = 0; at < part.length; at += MAX_STREAM_PART) emit({ streamId: id, done: false, text: part.slice(at, at + MAX_STREAM_PART) });
+            passedText += part;
             await turn();
           }
-          u.tokens += answerTokens(text, true);
+          count();
           return state.cancelled ? end(STREAM_CANCELLED_WORDS) : end();
         })();
         return { status: res.status, headers: out, streamId: id };

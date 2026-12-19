@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { asExplainerList, asKeptExplainer, explainersCount, keptHash, makeBody, makeFailure, makeHref, madeWords, parsePajHash } from "./explainer-data.ts";
+import { asExplainerList, asKeptExplainer, explainersCount, keptHash, makeBody, makeFailure, makeHref, madeWords, NOTE_TEXT_MAX, parsePajHash } from "./explainer-data.ts";
 import { aboutHash, explainAction, parseAbout, statePath, tutorPlaceHref } from "./tutor-data.ts";
 
 const doc = { lara: "explainer", v: 1, title: "Limits", concepts: ["c/limit"], gist: "Where values head.", steps: [{ idea: "Watch $2x$ near 3." }] };
@@ -68,4 +68,20 @@ describe("the tutor at a place", () => {
     expect(explainAction("why", null)).toEqual({ label: "Show me", ask: { question: "why" } });
     expect(explainAction("  ", null)).toBeNull();
   });
+});
+
+test("the make address carries a note (page, section, text) and makeBody sends it as the server reads it", () => {
+  const note = { page: "p1", section: "r 2", text: "f(x) = x^2 & more" };
+  const href = makeHref({ note });
+  expect(href.startsWith("/paj.html#make?")).toBe(true);
+  expect(parsePajHash(href.slice("/paj.html".length), 3)).toEqual({ kind: "make", ask: { note } });
+  expect(JSON.parse(makeBody({ note }))).toEqual({ note });
+  // A whole page: no section.
+  expect(parsePajHash(makeHref({ note: { page: "p1", text: "All of it" } }).slice(9), 3)).toEqual({ kind: "make", ask: { note: { page: "p1", text: "All of it" } } });
+  // A note with no text is no place; a note and a concept together are two places.
+  expect(parsePajHash("#make?note=p1&text=", 3)).toEqual({ kind: "list" });
+  expect(parsePajHash("#make?note=p1&text=x&concept=c", 3)).toEqual({ kind: "list" });
+  // The text is cut at the server's limit.
+  const long = (parsePajHash(makeHref({ note: { page: "p1", text: "a".repeat(5000) } }).slice(9), 3) as { ask: { note: { text: string } } }).ask.note.text;
+  expect(long.length).toBe(NOTE_TEXT_MAX);
 });

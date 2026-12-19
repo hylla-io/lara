@@ -8,6 +8,7 @@ import { type NarrationResult, type Scene, withNarration, withNarrationParts } f
 export const API_EXPLAINER_VOICE = "/api/explainer-voice";
 export const API_EXPLAINER_VOICES = "/api/explainer-voice/voices";
 export const API_EXPLAINER_CHOOSE = "/api/explainer-voice/choose";
+export const API_EXPLAINER_NEW = "/api/explainer-voice/new";
 export const API_MAKE = "/api/narration/make";
 export const API_SAMPLE = "/api/narration/sample";
 export const API_JOB = "/api/narration/";
@@ -26,7 +27,22 @@ export interface NarrationWire extends NarrationResult {
 
 export type VoiceState =
   | { readonly setUp: false; readonly voice: VoiceName; readonly message: string }
-  | { readonly setUp: true; readonly voice: VoiceName; readonly narration: NarrationWire | null; readonly estimateUsd: number; readonly where: string };
+  | {
+      readonly setUp: true;
+      readonly voice: VoiceName;
+      readonly narration: NarrationWire | null;
+      readonly estimateUsd: number;
+      readonly where: string;
+      /** A voice was made for an earlier version of this explainer; the new sentences cost a cent or more. */
+      readonly older?: boolean;
+      /** The server is bringing the voice up to date now: the narration job's id and sentence count. */
+      readonly updating?: { readonly id: string; readonly total: number };
+    };
+
+/** The voice a new explainer is made with, as the making view shows it. */
+export type NewVoice =
+  | { readonly setUp: false; readonly voice: VoiceName; readonly message: string }
+  | { readonly setUp: true; readonly voice: VoiceName; readonly on: boolean; readonly aboutUsd: number; readonly where: string; readonly sentences: readonly string[] };
 
 export interface VoiceRow {
   readonly voice: string;
@@ -49,6 +65,8 @@ export interface MakeJob {
   readonly state: "making" | "done" | "failed";
   readonly total: number;
   readonly progress: readonly unknown[];
+  /** What the making cost, from its receipt, once done. */
+  readonly chargedUsd?: number;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -61,7 +79,18 @@ export function readState(body: unknown): VoiceState | null {
   const n = body.narration;
   const narration = isObj(n) && typeof n.id === "string" && Array.isArray(n.clips) && isObj(n.audio) ? (n as unknown as NarrationWire) : null;
   if (n !== null && narration === null) return null;
-  return { setUp: true, voice: body.voice, narration, estimateUsd: body.estimateUsd, where: body.where };
+  const u = body.updating;
+  const updating = isObj(u) && typeof u.id === "string" && typeof u.total === "number" ? { id: u.id, total: u.total } : null;
+  return { setUp: true, voice: body.voice, narration, estimateUsd: body.estimateUsd, where: body.where, ...(body.older === true ? { older: true } : {}), ...(updating === null ? {} : { updating }) };
+}
+
+export function readNewVoice(body: unknown): NewVoice | null {
+  if (!isObj(body) || !isName(body.voice)) return null;
+  if (body.setUp === false) return typeof body.message === "string" ? { setUp: false, voice: body.voice, message: body.message } : null;
+  if (body.setUp !== true || typeof body.on !== "boolean" || typeof body.aboutUsd !== "number" || typeof body.where !== "string") return null;
+  const sentences = Array.isArray(body.sentences) ? body.sentences.filter((s): s is string => typeof s === "string" && s.trim() !== "") : [];
+  if (sentences.length === 0) return null;
+  return { setUp: true, voice: body.voice, on: body.on, aboutUsd: body.aboutUsd, where: body.where, sentences };
 }
 
 export function readList(body: unknown): VoiceList | null {
@@ -75,7 +104,10 @@ export function readList(body: unknown): VoiceList | null {
 
 export function readJob(body: unknown): MakeJob | null {
   if (!isObj(body) || (body.state !== "making" && body.state !== "done" && body.state !== "failed") || typeof body.total !== "number" || !Array.isArray(body.progress)) return null;
-  return { state: body.state, total: body.total, progress: body.progress };
+  const made = body.made;
+  const receipt = isObj(made) && isObj(made.receipt) ? made.receipt : null;
+  const charged = receipt !== null && typeof receipt.chargedUsd === "number" ? receipt.chargedUsd : null;
+  return { state: body.state, total: body.total, progress: body.progress, ...(charged === null ? {} : { chargedUsd: charged }) };
 }
 
 /** A price as a person reads it: "free", or dollars with no trailing zeros ("$0.0012", "$0.001"). */
@@ -84,6 +116,27 @@ export function priceText(usd: number): string {
   const fixed = Math.max(usd, 0.0001).toFixed(4).replace(/0+$/, "");
   return "$" + (fixed.endsWith(".") ? fixed + "00" : fixed);
 }
+
+/** A price said before anything is made, at a glance: "about $0.006"; "less than $0.001"; "free". */
+export function aboutPrice(usd: number): string {
+  if (!(usd > 0)) return "free";
+  if (usd < 0.001) return "less than $0.001";
+  return "about $" + (Math.round(usd * 1000) / 1000).toFixed(3).replace(/0+$/, "").replace(/\.$/, ".00");
+}
+
+/** The switch on the making view: a new explainer is made with this voice. */
+export const newVoiceLabel = (name: string, usd: number): string => "With voice: " + name + " · " + aboutPrice(usd);
+/** The making view without a key: the explainer is made, silent, and the line says why. */
+export const NEW_NOT_SET_UP = "Voice is not set up on this computer yet, so the explainer is made without a voice.";
+
+/** The caption area's line for an explainer with no voice yet; the Add voice button stands beside it. */
+export const NO_VOICE_YET = "No voice yet.";
+/** The line for a voice made before the explainer changed, when the new sentences cost a cent or more. */
+export const OLDER_VOICE = "The voice was made for an earlier version.";
+export const updateLabel = (name: string, usd: number): string => "Update voice: " + name + ", " + priceText(usd);
+export const VOICE_UPDATED = "Voice updated.";
+/** Said once, right after a voice was made: what it cost. */
+export const voiceMadeWords = (usd: number | undefined): string => (usd === undefined ? "Voice made." : usd > 0 ? "Voice made for " + priceText(usd) + "." : "Voice made, at no cost.");
 
 /** The one button under a scene with no narration yet. */
 export const addLabel = (name: string, usd: number): string => "Add voice: " + name + ", " + priceText(usd);
@@ -94,7 +147,14 @@ export const voiceLine = (name: string): string => "Voice: " + name;
 export function progressWords(job: MakeJob): string {
   if (job.state === "done") return "Voice made.";
   if (job.state === "failed") return MAKE_FAILED;
-  return "Making the voice: " + Math.min(job.progress.length, job.total) + " of " + job.total + (job.total === 1 ? " sentence." : " sentences.");
+  return "Making the voice: " + Math.min(job.progress.length, job.total) + " of " + job.total;
+}
+
+/** The same progress while the server brings a made voice up to date. */
+export function updatingWords(job: MakeJob): string {
+  if (job.state === "done") return VOICE_UPDATED;
+  if (job.state === "failed") return MAKE_FAILED;
+  return "Updating the voice: " + Math.min(job.progress.length, job.total) + " of " + job.total;
 }
 
 export const MAKE_FAILED = "The voice could not be made just now. Try again later.";

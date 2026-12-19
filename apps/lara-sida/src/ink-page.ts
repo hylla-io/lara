@@ -66,6 +66,9 @@ import { asksWhy, type CorrectionReason, correctionBody } from "./canvas-correct
 import { handBox, reasonAsk, stepsList, textBlockContent } from "./canvas-extra-views.ts";
 import { parseOpenness, readerName } from "./settings-data.ts";
 import { CORNER_KEY, mountShell } from "./shell.ts";
+import { createNoteTutor } from "./note-tutor.ts";
+import { noteExplainers, pageNote, sectionNote } from "./note-ask.ts";
+import { EXPLAINERS_PAGE, explainersCount, keptHash, makeHref } from "./explainer-data.ts";
 import { AS_READ_KEY, DEFAULT_HAND_CHOICE, forgetAsRead, HAND_CHOICE_KEY, parseAsRead, parseHandChoices, rememberAsRead } from "./canvas-hand.ts";
 import {
   clearQuestion, FINGER_KEY, fingerDraws, INK_KEY, ONE_FINGER_PAN_KEY, PAPER_KEY, paperMarks, paperStep, parseFinger, parseOneFingerPan, parsePaper, parsePenInUse, PEN_IN_USE_KEY, touchPenSeen, WIDTH_KEY,
@@ -121,6 +124,28 @@ function seedCorner(): void {
   if (side !== null) localSet(CORNER_KEY, side);
 }
 const menuButton = shell.button;
+
+/** The notebook's agent: the tutor in a side sheet at this page or one of its sections, opened on request (note-tutor.ts). */
+const noteTutor = createNoteTutor(must<HTMLElement>("#app"));
+/** The explainers kept, as their graph (GET /api/explainers/graph), so a section's card can count the ones made from it. */
+let explainerGraph: unknown = null;
+
+/** Opens the tutor at this page (null) or at one section, sending only its converted text. */
+function openNoteTutor(sectionId: string | null): void {
+  const r = sectionId === null ? undefined : regions.get(sectionId);
+  const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : menuButton;
+  if (r === undefined) return noteTutor.open({ page, read: pageNote([...regions.values()]) }, sectionId === null ? menuButton : opener);
+  // The sheet now holds the work: the card closes, and closing the sheet goes back to the section's dot.
+  closeCard(false);
+  noteTutor.open({ page, section: r.id, read: sectionNote(r) }, handles.get(r.id) ?? opener);
+}
+
+async function loadExplainerGraph(): Promise<void> {
+  const res = await getJson("/api/explainers/graph");
+  if (res.status !== 200) return;
+  explainerGraph = res.body;
+  renderOverlay();
+}
 
 /** The input surface: it takes every pointer and key and names the canvas; the layers below it are drawn. */
 const canvasEl = must<HTMLCanvasElement>("#ink");
@@ -912,7 +937,7 @@ function renderOverlay(): void {
     h.setAttribute("aria-expanded", String(opens === "card" ? cardFor === r.id : menuFor === r.id));
     const mode = showOf(r);
     const place = cardPlace(r, mode);
-    const sig = place === null ? "" : JSON.stringify([r.changed, r.result, r.image, mode, checkedSteps.get(r.id)?.latex ?? null, checking.has(r.id), support, reader?.ready ?? null, nameOf(r)]);
+    const sig = place === null ? "" : JSON.stringify([r.changed, r.result, r.image, mode, checkedSteps.get(r.id)?.latex ?? null, checking.has(r.id), support, reader?.ready ?? null, nameOf(r), noteExplainers(explainerGraph, page, r.id).length]);
     const had = cards.get(r.id);
     if (editing === r.id) continue;
     if (place === null) {
@@ -1080,7 +1105,7 @@ function placeCardsOnScreen(width: number, height: number, s: number): void {
   let at: Box | undefined;
   if (width < NARROW) {
     // On a phone: under its section, else above it, else docked at the foot; never beside another section.
-    const spot = phoneCardSpot({ section: sec, size: { w: card.offsetWidth, h: card.offsetHeight }, screen: { w: width, h: height }, blocked: cardBlocked });
+    const spot = phoneCardSpot({ section: sec, size: { w: card.offsetWidth, h: card.offsetHeight }, screen: { w: width, h: height }, blocked: cardBlocked, dots });
     card.classList.toggle("docked", spot.docked);
     if (spot.docked) card.style.maxHeight = spot.box.h.toFixed(0) + "px";
     at = spot.box;
@@ -1347,7 +1372,7 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
   card.append(head);
   // Showing only the ink, the card is its head and, closed under it, what the dot opened before converting.
   if (mode === "ink") {
-    card.append(moreRow(r, [sectionActions(r)], ["convert again, remove"]));
+    card.append(moreRow(r, [askRow(r), sectionActions(r)], ["ask, convert again, remove"]));
     return { card, plate: null };
   }
 
@@ -1453,8 +1478,8 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
   if (who.length > 0) extra.push(el("p", { class: "small muted", text: who.join(" ") }));
   // A Lean note that the summary already says is not said again.
   if (res.note && !(res.kind === "lean" && res.lean && leanReason(res.note) !== null)) extra.push(el("p", { class: "small muted", text: res.note }));
-  extra.push(sectionActions(r));
-  card.append(moreRow(r, extra, [moreHint({ source: source !== undefined, edit: checks && canEdit, convertAgain: r.strokeIds.length > 0 })]));
+  extra.push(askRow(r), sectionActions(r));
+  card.append(moreRow(r, extra, [moreHint({ source: source !== undefined, edit: checks && canEdit, ask: true, convertAgain: r.strokeIds.length > 0 })]));
   return { card, plate };
 }
 
@@ -1464,6 +1489,28 @@ function moreRow(r: Region, body: HTMLElement[], what: string[]): HTMLDetailsEle
   more.open = moreOpen.has(r.id);
   more.addEventListener("toggle", () => (more.open ? moreOpen.add(r.id) : moreOpen.delete(r.id)));
   return more;
+}
+
+/**
+ * The tutor at this section, in its card's More: "Ask about this" opens the side sheet; "Explain this to me" makes an
+ * explainer of its text (a picture has none); "Explainers: 1" opens the ones made from it.
+ */
+function askRow(r: Region): HTMLElement {
+  const name = nameOf(r);
+  const ask = el("button", { class: "btn", text: "Ask about this", attrs: { type: "button", "data-act": "ask", "aria-label": "Ask the tutor about " + name } });
+  ask.addEventListener("click", () => openNoteTutor(r.id));
+  const parts: HTMLElement[] = [ask];
+  const note = sectionNote(r);
+  if (note.kind === "text") parts.push(el("a", { class: "btn", text: "Explain this to me", attrs: { href: makeHref({ note: { page, section: r.id, text: note.text } }), "data-act": "explain", "aria-label": "Explain " + name + " to me" } }));
+  const made = noteExplainers(explainerGraph, page, r.id);
+  const count = explainersCount(made.length);
+  const row = el("div", { class: "ask-row" }, [el("div", { class: "btns" }, parts)]);
+  if (count !== null) {
+    // One opens at once; several are listed by title.
+    if (made.length === 1) row.append(el("a", { class: "small", text: count, attrs: { href: EXPLAINERS_PAGE + keptHash(made[0]!.id), "data-act": "explainers", "aria-label": count + ": " + made[0]!.title } }));
+    else row.append(el("p", { class: "small", text: count, attrs: { id: "explainers-of-" + r.id } }), el("ul", { class: "small", attrs: { "aria-labelledby": "explainers-of-" + r.id } }, made.slice(0, 8).map((x) => el("li", {}, [el("a", { text: x.title, attrs: { href: EXPLAINERS_PAGE + keptHash(x.id) } })]))));
+  }
+  return row;
 }
 
 /** What the dot opened before the section was converted, kept in its card: convert it again, or remove it. */
@@ -2969,8 +3016,8 @@ function selectOf(id: string, options: readonly (readonly [string, string])[]): 
 function toolButton(t: CanvasTool, inPill: boolean): HTMLButtonElement {
   const b = inPill
     ? el("button", { class: "tool", attrs: { type: "button", "data-tool": t, "aria-pressed": String(tool === t), "aria-label": TOOL_NAMES[t] } }, [canvasIcon(TOOL_ICONS[t])])
-    : t === "text" || t === "portal"
-      ? el("button", { class: "btn", attrs: { type: "button", "data-tool": t, "aria-pressed": String(tool === t) } }, [canvasIcon(TOOL_ICONS[t], true), TOOL_NAMES[t]])
+    : t === "text" || t === "portal" || t === "section"
+      ? el("button", { class: "btn", attrs: { type: "button", "data-tool": t, "aria-pressed": String(tool === t) } }, [canvasIcon(TOOL_ICONS[t], true), t === "section" ? "Mark to convert" : TOOL_NAMES[t]])
       : el("button", { class: "tool", attrs: { type: "button", "data-tool": t, "aria-pressed": String(tool === t) } }, [canvasIcon(TOOL_ICONS[t]), TOOL_NAMES[t]]);
   b.addEventListener("click", () => {
     if (b.getAttribute("aria-disabled") === "true") return say(t === "portal" && support === "unreachable" ? "Portals wait until Lära on your Mac answers." : "Sections, portals and text blocks need a newer Lära on your Mac.");
@@ -2993,8 +3040,8 @@ function undoRedo(kind: "undo" | "redo", inPill: boolean): HTMLButtonElement {
   return b;
 }
 
-// "Write with": the tools, the colour and width, then undo, redo, text and portal.
-const toolGrid = el("div", { class: "tools", attrs: { role: "group", "aria-label": "Tool" } }, (["pen", "pencil", "eraser", "select", "section"] as const).map((t) => toolButton(t, false)));
+// Behind More, "Write with": the tools, the colour and width, then redo, text and portal.
+const toolGrid = el("div", { class: "tools", attrs: { role: "group", "aria-label": "Tool" } }, (["pen", "pencil", "eraser", "select"] as const).map((t) => toolButton(t, false)));
 const swatches = el("div", { class: "swatches", attrs: { role: "group", "aria-label": "Ink colour and line width" } });
 for (const c of INK_CHOICES) {
   const b = el("button", { class: "sw", attrs: { type: "button", "data-ink": c.id, "aria-pressed": "false", "aria-label": c.label } }, [el("i")]);
@@ -3012,7 +3059,7 @@ for (const w of WIDTH_CHOICES) {
   });
   swatches.append(b);
 }
-const editRow = el("div", { class: "btns write-btns" }, [undoRedo("undo", false), undoRedo("redo", false), toolButton("text", false), toolButton("portal", false)]);
+const editRow = el("div", { class: "btns write-btns" }, [undoRedo("redo", false), toolButton("text", false), toolButton("portal", false)]);
 
 function pickInk(id: string): void {
   inkPick = inkChoice(id);
@@ -3100,16 +3147,25 @@ const settingsMore = el("details", { class: "more", attrs: { id: "settings" } },
   ]),
 ]);
 
-shell.tools(
-  [
+// What is used daily is open: the pages, marking a section to convert, undo, and asking the tutor about the page (search
+// and Settings are the shell's). The rest is behind one closed More: the other tools, colours, the pill, this page, pen and paper.
+const askPage = el("button", { class: "btn", text: "Ask about this page", attrs: { type: "button", id: "ask-page" } });
+askPage.addEventListener("click", () => {
+  shell.close();
+  openNoteTutor(null);
+});
+const dailyRow = el("div", { class: "btns daily-btns" }, [toolButton("section", false), undoRedo("undo", false), askPage]);
+const notebookMore = el("details", { class: "more", attrs: { id: "nb-more" } }, [
+  el("summary", {}, [el("span", { class: "t" }, [el("b", { text: "More" }), el("span", { class: "muted small", text: "pens, colours, this page, pen and paper" })])]),
+  el("div", { class: "body" }, [
+    el("h3", { class: "sect-h", text: "Write with" }),
     toolGrid,
     swatches,
     editRow,
-    el("h2", { text: "This notebook" }),
-    el("ul", { class: "rows nb-rows" }, [el("li", {}, [pagesMore]), el("li", {}, [toolsSwitch.row]), el("li", {}, [pageMore]), el("li", {}, [settingsMore])]),
-  ],
-  "Write with",
-);
+    el("ul", { class: "rows nb-rows" }, [el("li", {}, [toolsSwitch.row]), el("li", {}, [pageMore]), el("li", {}, [settingsMore])]),
+  ]),
+]);
+shell.tools([el("ul", { class: "rows nb-rows" }, [el("li", {}, [pagesMore]), el("li", {}, [dailyRow]), el("li", {}, [notebookMore])])], "This notebook");
 
 // The pill on the page: the tools used while writing, the ink colour, undo and redo.
 const pill = must<HTMLElement>("#toolpill");
@@ -3820,7 +3876,12 @@ async function start(): Promise<void> {
   initialView(state, (await device?.loadView()) ?? null);
   if ([...regions.values()].some((r) => r.state === "converting")) startPolling();
   if (applet !== null) offerWaiting();
+  // The explainers made from this page's notes, for each card's count; read again when the page is shown again (back from making one).
+  if (support === "canvas") void loadExplainerGraph();
 }
+addEventListener("pageshow", (e) => {
+  if ((e as PageTransitionEvent).persisted && support === "canvas") void loadExplainerGraph();
+});
 
 canvasEl.dataset.view = "0.00,0.00,1.0000";
 must<HTMLButtonElement>("#select-done").append(canvasIcon("close", true));

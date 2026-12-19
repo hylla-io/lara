@@ -6,7 +6,7 @@ import { type ApiDeps, handleApi } from "./api.ts";
 import { courseReader, createCourse, createCourseApi } from "./course.ts";
 import { builtCourse, courseGraph } from "./course-fixture.ts";
 import { memoryTextFile } from "./test-fakes.ts";
-import { API_TUTOR, API_TUTOR_ASK, createTutorRoute, larareTutorMaker, type TutorLike, type TutorMaker, type UnitPlace } from "./tutor-route.ts";
+import { API_TUTOR, API_TUTOR_ASK, createTutorRoute, larareTutorMaker, type TutorLike, type TutorMaker, tutorWhoWords, type UnitPlace } from "./tutor-route.ts";
 import { simpleScheduler } from "karta";
 
 type B = Record<string, unknown>;
@@ -223,4 +223,13 @@ test("an answer says what its calls cost, as the tutor's ledger recorded them, a
   const plain = createTutorRoute({ make, graph: async () => courseGraph(), strengths: async () => ({}), sessionFile: memoryTextFile(), log: () => undefined });
   const quiet = (await (await plain.post(API_TUTOR_ASK, JSON.stringify({ question: "Is it?" })))!.json()) as any;
   expect(quiet.cost).toBeUndefined();
+});
+
+test("GET names the tutor's model and who serves it, for the notebook's sends line; nothing when it is not known", async () => {
+  const base = { make: null, graph: async () => courseGraph(), strengths: async () => ({}), sessionFile: memoryTextFile(), log: () => undefined };
+  expect((await (await createTutorRoute({ ...base, who: "Claude Opus, through Claude Code" }).get(API_TUTOR))!.json()).who).toBe("Claude Opus, through Claude Code");
+  expect("who" in (await (await createTutorRoute(base).get(API_TUTOR))!.json())).toBe(false);
+  expect(tutorWhoWords({ kind: "claude-code", model: "opus" })).toBe("Claude Opus, through Claude Code");
+  expect(tutorWhoWords({ kind: "openrouter", model: "moonshotai/kimi-k2", providers: ["wafer", "groq"] })).toBe("moonshotai/kimi-k2, through OpenRouter on wafer, groq");
+  expect(tutorWhoWords({ error: "no" })).toBeNull();
 });

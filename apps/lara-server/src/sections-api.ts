@@ -114,10 +114,12 @@ export function createSectionsApi(deps: SectionsApiDeps): SectionsApi {
         if (!isSearchMode(asked)) return problem(400, "bad-request", "mode must be words, meaning or both");
         const mode: SearchMode = asked;
         const concepts = await (deps.concepts?.() ?? Promise.resolve([])).catch(() => []);
-        const answer = await searcher.search({ docs: await docs(), concepts, query: q, mode, limit: MAX_HITS });
+        // The kept explainers are a group of their own: by words, and by meaning when it is on.
+        const explainerDocs = deps.explainers === undefined ? undefined : await deps.explainers().catch(() => []);
+        const answer = await searcher.search({ docs: await docs(), concepts, ...(explainerDocs !== undefined ? { explainers: explainerDocs } : {}), query: q, mode, limit: MAX_HITS });
         // Switched on with no embedder set up: words answer, and the answer says meaning is not ready.
         const notReady = answer.fallback === null && searcher.meaning === "off" && mode !== "words" && (await deps.meaningSwitch?.get()) === true;
-        const explainers = deps.explainers === undefined ? undefined : explainerSearch(await deps.explainers().catch(() => []), q);
+        const explainers = explainerDocs === undefined ? undefined : (answer.explainers ?? explainerSearch(explainerDocs, q));
         return json(200, { ...answer, ...(notReady ? { fallback: "not-ready" } : {}), ...(explainers !== undefined ? { explainers } : {}) });
       }
       if (path !== API_SECTIONS) return null;

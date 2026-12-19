@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { demoScenes } from "@hylla-io/paj/demo";
 import { sentencesOf } from "@hylla-io/paj";
-import { addLabel, CLIP_BASE, MAKE_FAILED, narratedScene, NO_ANSWER, priceText, progressWords, readJob, readList, readState, refusalWords, shownUnder, voiceLine } from "./explainer-voice.ts";
+import { aboutPrice, newVoiceLabel, readNewVoice, updateLabel, updatingWords, voiceMadeWords, VOICE_UPDATED, addLabel, CLIP_BASE, MAKE_FAILED, narratedScene, NO_ANSWER, priceText, progressWords, readJob, readList, readState, refusalWords, shownUnder, voiceLine } from "./explainer-voice.ts";
 
 const voice = { id: "openrouter:hexgrad/kokoro-82m:af_heart", name: "af_heart" };
 
@@ -19,8 +19,8 @@ describe("explainer voice words", () => {
   });
 
   test("progress and refusals in plain words", () => {
-    expect(progressWords({ state: "making", total: 5, progress: [1, 2] })).toBe("Making the voice: 2 of 5 sentences.");
-    expect(progressWords({ state: "making", total: 1, progress: [] })).toBe("Making the voice: 0 of 1 sentence.");
+    expect(progressWords({ state: "making", total: 5, progress: [1, 2] })).toBe("Making the voice: 2 of 5");
+    expect(progressWords({ state: "making", total: 1, progress: [] })).toBe("Making the voice: 0 of 1");
     expect(progressWords({ state: "done", total: 1, progress: [1] })).toBe("Voice made.");
     expect(progressWords({ state: "failed", total: 1, progress: [] })).toBe(MAKE_FAILED);
     expect(refusalWords(null, null)).toBe(NO_ANSWER);
@@ -60,5 +60,44 @@ describe("explainer voice words", () => {
     expect(shownUnder("en-gb rec", "rec")).toBe(true);
     expect(shownUnder("en-gb", "en-us")).toBe(false);
     expect(shownUnder("other mac", "all")).toBe(true);
+  });
+});
+
+describe("voice at creation, updates and the price after", () => {
+  test("the price before making is said at a glance", () => {
+    expect(aboutPrice(0.0055)).toBe("about $0.006");
+    expect(aboutPrice(0.006)).toBe("about $0.006");
+    expect(aboutPrice(0.0123)).toBe("about $0.012");
+    expect(aboutPrice(0.02)).toBe("about $0.02");
+    expect(aboutPrice(1)).toBe("about $1.00");
+    expect(aboutPrice(0.0004)).toBe("less than $0.001");
+    expect(aboutPrice(0)).toBe("free");
+    expect(newVoiceLabel("af_heart", 0.0055)).toBe("With voice: af_heart · about $0.006");
+  });
+
+  test("the new voice's answer is read, or refused", () => {
+    expect(readNewVoice({ setUp: true, voice: { id: "v", name: "af_heart" }, on: true, aboutUsd: 0.005, where: "w", sentences: ["A."] })).toEqual({ setUp: true, voice: { id: "v", name: "af_heart" }, on: true, aboutUsd: 0.005, where: "w", sentences: ["A."] });
+    expect(readNewVoice({ setUp: true, voice: { id: "v", name: "af_heart" }, on: true, aboutUsd: 0.005, where: "w" })).toBe(null);
+    expect(readNewVoice({ setUp: false, voice: { id: "v", name: "af_heart" }, message: "m" })).toEqual({ setUp: false, voice: { id: "v", name: "af_heart" }, message: "m" });
+    expect(readNewVoice({ setUp: true, voice: { id: "v", name: "af_heart" }, on: "yes", aboutUsd: 0.005, where: "w" })).toBe(null);
+    expect(readNewVoice(null)).toBe(null);
+  });
+
+  test("a state that is being updated, or older, is read; the job's real price comes from its receipt", () => {
+    const base = { setUp: true, voice: { id: "v", name: "af_heart" }, narration: null, estimateUsd: 0.001, where: "w" };
+    expect(readState({ ...base, updating: { id: "n-1", total: 19 } })).toMatchObject({ updating: { id: "n-1", total: 19 } });
+    expect(readState({ ...base, older: true })).toMatchObject({ older: true });
+    expect(readState(base)).not.toHaveProperty("updating");
+    expect(readJob({ state: "done", total: 2, progress: [1, 2], made: { receipt: { chargedUsd: 0.0052 } } })).toMatchObject({ chargedUsd: 0.0052 });
+    expect(readJob({ state: "making", total: 2, progress: [] })).not.toHaveProperty("chargedUsd");
+  });
+
+  test("the words of an update and of a voice just made", () => {
+    expect(updatingWords({ state: "making", total: 24, progress: [1, 2, 3] })).toBe("Updating the voice: 3 of 24");
+    expect(updatingWords({ state: "done", total: 24, progress: [] })).toBe(VOICE_UPDATED);
+    expect(updateLabel("af_heart", 0.0123)).toBe("Update voice: af_heart, $0.0123");
+    expect(voiceMadeWords(0.0052)).toBe("Voice made for $0.0052.");
+    expect(voiceMadeWords(0)).toBe("Voice made, at no cost.");
+    expect(voiceMadeWords(undefined)).toBe("Voice made.");
   });
 });

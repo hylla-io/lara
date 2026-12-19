@@ -38,7 +38,7 @@ import { EMBED_INPUT_SHAPE, type Embedder, type EmbedRequest, fromEnv, isModelEr
 import type { TextFile } from "./files.ts";
 import { spent } from "./reader.ts";
 import type { EmbedSpec } from "./rules.ts";
-import { type SearchDoc, type SearchHit, textSearch } from "./search.ts";
+import { type ExplainerHit, explainerSearch, type ExplainerSearchDoc, type SearchDoc, type SearchHit, textSearch } from "./search.ts";
 
 export const SEARCH_MODES = ["words", "meaning", "both"] as const;
 export type SearchMode = (typeof SEARCH_MODES)[number];
@@ -105,6 +105,8 @@ export interface ConceptHit {
 export interface SearchInput {
   readonly docs: readonly SearchDoc[];
   readonly concepts: readonly ConceptDoc[];
+  /** The kept explainers, a group of their own in the answer; none (and no group) when absent. */
+  readonly explainers?: readonly ExplainerSearchDoc[];
   readonly query: string;
   readonly mode: SearchMode;
   readonly limit: number;
@@ -113,10 +115,17 @@ export interface SearchInput {
 export interface SearchAnswer {
   readonly hits: AnswerHit[];
   readonly concepts: ConceptHit[];
+  /** The kept explainers found, by words and by meaning, when the input named explainers. */
+  readonly explainers?: AnswerExplainer[];
   /** "on" when an embedder is set up and the person switched search by meaning on. */
   readonly meaning: "on" | "off";
   /** Set when meaning was on and asked for, but the answer is word hits alone. */
   readonly fallback: Fallback | null;
+}
+
+/** An explainer found, and how. */
+export interface AnswerExplainer extends ExplainerHit {
+  readonly by: "words" | "meaning" | "both";
 }
 
 export interface IndexStatus {
@@ -433,6 +442,26 @@ export function conceptSearchText(c: ConceptDoc): string {
 }
 
 const CONCEPT_MARK = "concept:";
+// An explainer is indexed as karta's "passage" kind (text only) with its own mark, so it is found as a group of its own.
+const EXPLAINER_MARK = "explainer:";
+/** What the index embeds of an explainer: its title, gist and step ideas. */
+export const explainerMeaning = (x: ExplainerSearchDoc): string => x.meaning ?? x.title;
+
+/** Explainer hits from a word ranking and a meaning ranking (ids), fused; at most MAX_EXPLAINER_HITS (search.ts's word rule). */
+export function explainerHits(docs: readonly ExplainerSearchDoc[], words: readonly ExplainerHit[], meaning: readonly string[]): AnswerExplainer[] {
+  const byId = new Map(docs.map((d) => [d.id, d]));
+  const wordById = new Map(words.map((w) => [w.id, w]));
+  const fused = hybridRank({ words: words.map((w) => w.id), vectors: meaning, limit: Math.max(words.length, 5) });
+  return fused.slice(0, 5).flatMap((f) => {
+    const d = byId.get(f.id);
+    if (d === undefined) return [];
+    const by: AnswerExplainer["by"] = f.wordRank !== undefined && f.vectorRank !== undefined ? "both" : f.vectorRank !== undefined ? "meaning" : "words";
+    const snippet = wordById.get(f.id)?.snippet ?? leadSnippet(explainerMeaning(d));
+    return [{ id: d.id, title: d.title, snippet, score: Math.round(f.score * 1e6) / 1e6, by }];
+  });
+}
+const wordExplainers = (docs: readonly ExplainerSearchDoc[] | undefined, query: string): AnswerExplainer[] | undefined =>
+  docs === undefined ? undefined : explainerSearch(docs, query).map((h) => ({ ...h, by: "words" as const }));
 const conceptsKey = (concepts: readonly ConceptDoc[]): string => JSON.stringify(concepts.map((c) => [c.id, conceptSearchText(c)]));
 
 /**
@@ -458,12 +487,16 @@ const wordConceptIds = (concepts: readonly ConceptDoc[], query: string): string[
 export function wordSearcher(): Searcher {
   return {
     meaning: "off",
-    search: async ({ docs, concepts, query, limit }) => ({
-      hits: textSearch(docs, query, limit).map((h) => withPicture(h, docs, "words")),
-      concepts: conceptHits(concepts, wordConceptIds(concepts, query), []),
-      meaning: "off",
-      fallback: null,
-    }),
+    search: async ({ docs, concepts, explainers, query, limit }) => {
+      const xs = wordExplainers(explainers, query);
+      return {
+        hits: textSearch(docs, query, limit).map((h) => withPicture(h, docs, "words")),
+        concepts: conceptHits(concepts, wordConceptIds(concepts, query), []),
+        ...(xs !== undefined ? { explainers: xs } : {}),
+        meaning: "off",
+        fallback: null,
+      };
+    },
     changed: () => undefined,
     switched: () => undefined,
     status: () => ({ notes: 0, concepts: 0, pictures: "none", updating: false }),
@@ -528,6 +561,8 @@ export interface MeaningDeps {
   readonly docs: () => Promise<SearchDoc[]>;
   /** The course's concepts now; none when absent. */
   readonly concepts?: () => Promise<ConceptDoc[]>;
+  /** The kept explainers now, indexed by their meaning text (title, gist, step ideas) as a group of their own; none when absent. */
+  readonly explainers?: () => Promise<ExplainerSearchDoc[]>;
   /** A kept picture's bytes by its blob key (only a region kept as a picture names one); pictures are not sent when absent. */
   readonly picture?: (key: string) => Promise<Uint8Array | null>;
   /** The person's switch, read before every update and every search; on when absent. */
@@ -597,6 +632,7 @@ export async function meaningSearcher(deps: MeaningDeps): Promise<Searcher> {
       return key !== undefined && deps.picture !== undefined ? { ...item, picture: pictureOf(key) } : item;
     });
     for (const c of concepts) items.push({ id: CONCEPT_MARK + c.id, kind: "concept", text: conceptSearchText(c) });
+    for (const x of (await deps.explainers?.()) ?? []) items.push({ id: EXPLAINER_MARK + x.id, kind: "passage", text: explainerMeaning(x) });
     let reason = "";
     const refused = (e: unknown): boolean => {
       const why = pictureRefusalReason(e);
@@ -674,22 +710,25 @@ export async function meaningSearcher(deps: MeaningDeps): Promise<Searcher> {
       let concepts = 0;
       for (const item of index?.items ?? []) {
         if (item.kind === "concept") concepts++;
-        else notes++;
+        else if (!item.id.startsWith(EXPLAINER_MARK)) notes++;
       }
       return { notes, concepts, pictures: picturesRefused ? "left-out" : picturesSent ? "sent" : "none", updating: running !== null };
     },
     async idle() {
       while (running !== null) await running;
     },
-    async search({ docs, concepts, query, mode, limit }) {
+    async search({ docs, concepts, explainers, query, mode, limit }) {
       const on = await enabled();
       const kdocs = docs.map(toKarta);
       const wordHits = textSearch(kdocs, query, limit);
       const conceptWords = wordConceptIds(concepts, query);
       const leftOut = leftOutPlaces();
+      const explainerWords = explainers === undefined ? undefined : explainerSearch(explainers, query);
+      const xWords = wordExplainers(explainers, query);
       const words = (fallback: Fallback | null): SearchAnswer => ({
         hits: wordHits.map((h) => withPicture(fromKarta(h), docs, "words", leftOut)),
         concepts: conceptHits(concepts, conceptWords, []),
+        ...(xWords !== undefined ? { explainers: xWords } : {}),
         meaning: on ? "on" : "off",
         fallback,
       });
@@ -737,7 +776,13 @@ export async function meaningSearcher(deps: MeaningDeps): Promise<Searcher> {
       const conceptMeaning = near(["concept"], MAX_CONCEPT_HITS * 2)
         .map((h) => h.id.slice(CONCEPT_MARK.length))
         .filter((id) => live.has(id));
-      return { hits, concepts: conceptHits(concepts, mode === "both" ? conceptWords : [], conceptMeaning), meaning: "on", fallback: null };
+      const liveX = new Set((explainers ?? []).map((x) => x.id));
+      const xMeaning = near(["passage"], 10)
+        .filter((h) => h.id.startsWith(EXPLAINER_MARK))
+        .map((h) => h.id.slice(EXPLAINER_MARK.length))
+        .filter((id) => liveX.has(id));
+      const xs = explainers === undefined || explainerWords === undefined ? undefined : explainerHits(explainers, mode === "both" ? explainerWords : [], xMeaning);
+      return { hits, concepts: conceptHits(concepts, mode === "both" ? conceptWords : [], conceptMeaning), ...(xs !== undefined ? { explainers: xs } : {}), meaning: "on", fallback: null };
     },
   };
 }

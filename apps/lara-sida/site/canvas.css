@@ -191,3 +191,27 @@ button.doubt::after { content: ""; position: absolute; left: 50%; top: 50%; widt
 #refused.note { position: absolute; z-index: 35; display: block; left: calc(12px + var(--sal)); bottom: calc(78px + var(--sab)); max-width: min(34rem, calc(100% - 24px)); }
 #refused p { margin: 0 0 8px; }
 #refused textarea { width: 100%; font: 12px/1.4 var(--mono); color: var(--ink); background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-s); }
+
+/* The notebook's agent (note-tutor.ts): the tutor beside the page, the right third on an iPad so the canvas stays usable, a bottom sheet on a phone; never on the canvas at rest. */
+.note-tutor { position: absolute; z-index: 25; top: 0; right: 0; bottom: 0; width: max(320px, 33.4%); display: flex; flex-direction: column; gap: 10px; padding: calc(14px + var(--sat)) calc(16px + var(--sar)) calc(14px + var(--sab)) 16px; background: var(--bg); border-left: 1px solid var(--line); box-shadow: var(--shadow-lift); }
+.note-tutor[hidden] { display: none; }
+.note-tutor .nt-head { display: flex; align-items: center; gap: 10px; }
+.note-tutor .nt-head h2 { margin: 0; font-size: 19px; }
+.note-tutor .nt-head .chip { min-height: 32px; margin-right: auto; }
+.note-tutor .nt-lede { margin: 0; color: var(--ink-2); }
+.note-tutor .nt-thread { flex: 1; min-height: 0; overflow: auto; gap: 14px; }
+.note-tutor .msg { max-width: 100%; }
+.note-tutor .msg.tutor .body { font-size: 16px; }
+.note-tutor .nt-form { margin-top: auto; }
+.note-tutor .goes { margin: 0; }
+/* The ≡ button stays reachable beside the sheet. */
+.app.tutor-open .menu-btn.float:not([data-side]), .app.tutor-open .menu-btn.float[data-side="bottom-right"] { right: calc(max(320px, 33.4%) + 14px); }
+@container app (max-width: 599px) {
+  .note-tutor { top: auto; left: 0; width: auto; max-height: 62%; border-left: 0; border-top: 1px solid var(--line); border-radius: var(--r-l) var(--r-l) 0 0; }
+  .app.tutor-open .menu-btn.float:not([data-side]), .app.tutor-open .menu-btn.float[data-side="bottom-right"] { right: calc(14px + var(--sar)); }
+}
+/* The panel's daily row, and a card's ask row. */
+.daily-btns { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 6px; }
+.ask-row { display: flex; flex-direction: column; gap: 6px; }
+.ask-row ul { margin: 0; padding-left: 18px; }
+.ask-row > a, .ask-row > p { margin: 2px 2px 4px; }

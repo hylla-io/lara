@@ -10,7 +10,8 @@ import type { StateStore } from "../state.ts";
 import type { Held } from "./pieces.ts";
 import type { SetKind } from "./problem-sets.ts";
 import { GRAPH_BUILDER_SYSTEM } from "./prompts.ts";
-import { type Routed, routeConcepts, teachingOrder } from "./routing.ts";
+import { type Routed, routeConcepts, TOPIC_HELD_REASON, teachingOrder } from "./routing.ts";
+import { topicLayout } from "./topics.ts";
 import { graphLogKey, setAsideIfLibraryGrew } from "./set-aside.ts";
 
 export const TRACK_GROUPS = ["relearn", "new", "fun"] as const;
@@ -101,6 +102,23 @@ export interface Track {
   placement: string[];
   /** True when no book or set of the library covers the track yet. */
   empty: boolean;
+  /**
+   * A fun track's problems by topic, a second view of the same problems as its units: each topic of
+   * the course's list (topics.ts) its problems are tied to, and each other concept tied to at least
+   * MIN_TOPIC_PROBLEMS of them; the group with the most problems first. A problem tied to two
+   * topics is in both. Absent for a teaching track.
+   */
+  topics?: TopicGroup[];
+  /** A fun track's problems in no topic group, in the track's order. Absent for a teaching track. */
+  topicless?: string[];
+}
+
+/** One topic of a fun track: the concept and the track's problems tied to it, in the track's order. */
+export interface TopicGroup {
+  concept: string;
+  problems: string[];
+  /** True for a topic of the course's list (its own node, or the book concept that is the idea). */
+  topic: boolean;
 }
 
 export interface Curriculum {
@@ -139,6 +157,27 @@ const yearOf = (chapter: string | undefined): number | null => {
   return m ? Number(m[1]) : null;
 };
 const numberOf = (p: Graph["problems"][number]): string => /^Problem\s+(.+)$/u.exec(p.span?.section ?? "")?.[1] ?? p.id.split("/").pop()!;
+
+/**
+ * A fun track's problems by topic (Track.topics): the groups and the problems in none. A concept
+ * of the topic list (topicIds) makes a group from one problem, any other concept from
+ * MIN_TOPIC_PROBLEMS. Most problems first; equal groups by the first problem's place.
+ */
+export function topicGroups(problems: readonly Graph["problems"][number][], topicIds: ReadonlySet<string>): { topics: TopicGroup[]; topicless: string[] } {
+  const by = new Map<string, string[]>();
+  const first = new Map<string, number>();
+  problems.forEach((p, i) => {
+    for (const c of new Set(p.concepts)) {
+      by.set(c, [...(by.get(c) ?? []), p.id]);
+      if (!first.has(c)) first.set(c, i);
+    }
+  });
+  const topics = [...by].filter(([c, ps]) => topicIds.has(c) || ps.length >= MIN_TOPIC_PROBLEMS)
+    .sort((a, b) => b[1].length - a[1].length || first.get(a[0])! - first.get(b[0])!)
+    .map(([concept, ps]) => ({ concept, problems: ps, topic: topicIds.has(concept) }));
+  const grouped = new Set(topics.flatMap((g) => g.problems));
+  return { topics, topicless: problems.filter((p) => !grouped.has(p.id)).map((p) => p.id) };
+}
 
 /** The concepts some problems are tied to, most often first, ties by first seen, at most MAX_UNIT_TIES. */
 export function unitTies(problems: readonly Graph["problems"][number][]): string[] {
@@ -696,7 +735,8 @@ export async function planCurriculum(o: CurriculumOptions): Promise<CurriculumRe
     unitsOf.set(part.track, list);
     o.onPart?.(i + 1, layout.parts.length);
   }
-  for (const h of layout.held) held.push({ stage: "D", what: "concept " + h.concept, faults: [h.reason] });
+  // A topic node is held by design (the fun tracks reach it by topic): nothing waits for a person.
+  for (const h of layout.held) if (h.reason !== TOPIC_HELD_REASON) held.push({ stage: "D", what: "concept " + h.concept, faults: [h.reason] });
   const curriculum = assemble(o.graph, tracks, layout, unitsOf, o.setProblems, scheduler, daysPerUnit);
   const faults = placementFaults(o.graph, curriculum);
   if (faults.length > 0) throw new Error("lara-bok: the curriculum broke its own rules, a bug: " + faults.slice(0, 5).join("; "));
@@ -737,9 +777,14 @@ function assemble(
     const sorted = [...ids].sort((a, b) => difficulty.get(a)! - difficulty.get(b)! || (a < b ? -1 : 1));
     return Array.from({ length: MAX_UNIT_PROBLEMS }, (_, i) => sorted[Math.floor((i * (sorted.length - 1)) / (MAX_UNIT_PROBLEMS - 1))]!);
   };
+  const known = new Set(graph.concepts.map((c) => c.id));
+  const topicIds = new Set([...topicLayout(graph).resolved.values()].filter((id) => known.has(id)));
   const out: Track[] = tracks.map((spec) => {
     let given: Omit<Unit, "id" | "reviews">[];
+    let byTopic: { topics: TopicGroup[]; topicless: string[] } | undefined;
     if (spec.sets !== undefined) {
+      const mine = new Set(spec.sets);
+      byTopic = topicGroups(graph.problems.filter((p) => mine.has(setProblems.get(p.id)!)), topicIds);
       given = spec.sets.flatMap((kind) => setUnits(graph, graph.problems.filter((p) => setProblems.get(p.id) === kind), kind)).map((u) => ({
         title: title(u.title, spec.name), concepts: [], readings: [], problems: u.problems, needsFrom: [], group: u.group, ties: u.ties,
       }));
@@ -761,7 +806,10 @@ function assemble(
     }
     const reviews = reviewPoints(given, scheduler, daysPerUnit);
     const units: Unit[] = given.map((u, n) => ({ id: "unit/" + spec.id + "/" + (n + 1), ...u, reviews: reviews[n]! }));
-    return { id: spec.id, group: spec.group, name: spec.name, units, placement: spec.sets !== undefined ? [] : placementProbes(graph, units), empty: units.length === 0 };
+    return {
+      id: spec.id, group: spec.group, name: spec.name, units, placement: spec.sets !== undefined ? [] : placementProbes(graph, units), empty: units.length === 0,
+      ...(byTopic !== undefined ? byTopic : {}),
+    };
   });
   return { format: "lara-bok-curriculum", version: 1, reviews: { scheduler: scheduler.name, daysPerUnit }, tracks: out, held: layout.held };
 }

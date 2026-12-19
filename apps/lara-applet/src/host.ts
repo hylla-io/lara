@@ -218,7 +218,8 @@ export interface AppletConnections {
   list(): Promise<readonly { readonly name: string; readonly host: string }[]>;
   /** Whole: the AppletAnswer shape. With stream: {status, headers, streamId}, then applet-stream events. */
   request(request: OutsideRequest): Promise<AppletAnswer | { readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly streamId: number }>;
-  cancel(streamId: number): Promise<unknown>;
+  /** true: the stream of this document was ended; false: unknown, ended already, or another document's (BRIDGE.md, "Streaming"). */
+  cancel(streamId: number): Promise<boolean>;
   /** Today's use of a connection and its daily caps (BRIDGE.md, "Daily caps"); missing in a Zephium built before them. */
   usage?(connection: string): Promise<AppletConnectionUsage>;
 }
@@ -243,6 +244,11 @@ export const MAX_OUTSIDE_WHOLE = 4;
 export const MAX_STREAMS = 4;
 export const MAX_STREAM_PART = 64 * 1024;
 export const MAX_CONNECTIONS = 8;
+/** Daily caps of a connection (BRIDGE.md, "Daily caps"): the defaults Settings gives a new one, and the largest; 0 is no cap. */
+export const DEFAULT_TOKEN_CAP = 2_000_000;
+export const DEFAULT_REQUEST_CAP = 2_000;
+export const MAX_TOKEN_CAP = 1_000_000_000_000;
+export const MAX_REQUEST_CAP = 10_000_000;
 
 /** The applet-stream event's detail (connections.rs pump, 603-655). */
 export type AppletStreamDetail =

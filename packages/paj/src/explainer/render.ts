@@ -41,6 +41,9 @@ export function buildStep(step: ExplainerStep, index: number, frame: FrameKind):
   const made = kitStep(s, first, step);
   // Words for every beat of the picture, one sentence each, replace the kit's own: nothing generic is said.
   if (made !== null && sentences.length > 1 && sentences.length === made.slots.length) return kitStep(s, () => ({ ...base, narration: sentences }), step)!;
+  // Fewer words than beats: the first opens the picture, the rest replace the kit's generic counts.
+  const own = made === null ? null : ownWords(sentences, made);
+  if (own !== null) return kitStep(s, () => ({ ...base, narration: own }), step)!;
   if (made !== null) return made;
   // No picture: the stage shows the step's idea and its formula, large and calm, never an empty dark stage.
   if (s === undefined) return makeCard({ words: step.idea, ...(step.math === undefined ? {} : { math: [step.math] }) }, plain);
@@ -57,6 +60,23 @@ export function buildStep(step: ExplainerStep, index: number, frame: FrameKind):
 }
 
 type KitOptions = (slot: string) => ExplainOptions;
+
+/**
+ * A step's words for a kit picture with more beats than sentences: the first sentence opens it, and the next ones take
+ * the beats whose kit words only count what is drawn (the last such beat takes all that is left), so a step that says
+ * what its points mean is not closed by "And 6 points are marked." Null when there is nothing to replace.
+ */
+export function ownWords(sentences: readonly string[], made: Pick<ExplainScene, "slots" | "generic">): Record<string, string> | null {
+  const open = made.slots[0];
+  const generic = (made.generic ?? []).filter((n) => n !== open);
+  if (open === undefined || sentences.length < 2 || sentences.length >= made.slots.length || generic.length === 0) return null;
+  const rest = sentences.slice(1);
+  const out: Record<string, string> = { [open]: sentences[0]! };
+  generic.forEach((n, i) => {
+    if (i < rest.length) out[n] = i === generic.length - 1 ? rest.slice(i).join(" ") : rest[i]!;
+  });
+  return out;
+}
 
 /**
  * The angle's name for a unit circle: the scene's own, else the variable the step's words already use after a sine,

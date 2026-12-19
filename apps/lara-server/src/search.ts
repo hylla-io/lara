@@ -134,6 +134,8 @@ export interface ExplainerSearchDoc {
   readonly id: string;
   readonly title: string;
   readonly text: string;
+  /** What search by meaning indexes of it: title, gist and step ideas, text only; its title alone when absent. */
+  readonly meaning?: string;
 }
 
 /** An explainer found: the page opens it at /paj.html#x/<id>. */

@@ -55,3 +55,10 @@ export function sceneOfHash(hash: string, count: number): number | null {
 export function explainerTrail(title: string | null): readonly TrailStep[] {
   return title === null ? [{ label: "Explainers" }] : [{ label: "Explainers", href: LIST_HASH }, { label: title }];
 }
+
+/** A step chip's words: its number and at most three words of its title, so the chips stay one short row. */
+export function stepChipLabel(title: string, index: number): string {
+  const words = title.replace(/[…]/g, " ").split(/\s+/).filter((w) => w !== "" && /[\p{L}\p{N}]/u.test(w));
+  const short = words.slice(0, 3).join(" ").replace(/[.,:;!?]+$/, "");
+  return String(index + 1) + (short === "" ? "" : " " + short);
+}

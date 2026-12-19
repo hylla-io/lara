@@ -13,7 +13,7 @@ import type { TutorBlockView } from "lara-delat";
 import { API_COURSE_GRAPH, asCourse, asGraph, asProblem, courseHref, routePath, sentence } from "./course-data.ts";
 import { announce, el, getJson, must, postJson } from "./dom.ts";
 import { inlineMathNodes } from "./math-inline.ts";
-import { mathSvg } from "./math-view.ts";
+import { pieceNode, type ReplyNames } from "./tutor-blocks.ts";
 import { mountShell } from "./shell.ts";
 import { inApplet, needsMacWords } from "./transport.ts";
 import { appletParts } from "./applet-boot.ts";
@@ -21,7 +21,7 @@ import { type DeviceHost, deviceModel, deviceState } from "./device-models.ts";
 import { deviceFailure } from "./device-settings.ts";
 import { askOnDevice, type DevicePlace, keptTurnsAt, OFFLINE_TUTOR_LEDE } from "./device-tutor.ts";
 import type { CostView } from "lara-delat";
-import { type About, aboutHash, aboutPlace, addCost, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, costWords, explainAction, followUps, parseAbout, proseOfMath, statePath, todayCostWords, type TutorPiece, tutorPieces, type Turn, tutorWho, unitHref } from "./tutor-data.ts";
+import { type About, aboutHash, aboutPlace, addCost, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, costWords, explainAction, followUps, parseAbout, statePath, todayCostWords, tutorPieces, type Turn, tutorWho, unitHref } from "./tutor-data.ts";
 import { makeHref } from "./explainer-data.ts";
 
 const shell = mountShell({ place: "tutor", trail: [{ label: "Tutor" }] });
@@ -42,6 +42,7 @@ const explain = must<HTMLAnchorElement>("#explain");
 let about: About = parseAbout(location.hash);
 const titles = new Map<string, string>();
 const books = new Map<string, string>();
+const replyNames: ReplyNames = { concept: (id) => titles.get(id), book: (id) => books.get(id) };
 
 // ---- the thread: the server keeps it ------------------------------------------------------------
 
@@ -60,60 +61,11 @@ function devicePlace(): DevicePlace {
   return { kind: p.kind, id: p.id, title: p.kind === "unit" ? placeTitle : (titles.get(p.id) ?? null) };
 }
 
-/** One small line that opens an idea in the course, with where the books say it when they do. */
-function pointerLine(conceptId: string | null, text: string, where: string | null): HTMLElement {
-  if (conceptId === null) return el("p", { class: "ref small muted", text: "In your books: " + text });
-  const link = el("a", { text, attrs: { href: courseHref({ kind: "concept", id: conceptId }) } });
-  return el("p", { class: "ref small" }, where === null ? [link] : [link, el("span", { class: "muted", text: " · " + where })]);
-}
-
-function blockNode(b: TutorBlockView, hints: number): HTMLElement {
-  switch (b.kind) {
-    case "text":
-      return el("p", {}, inlineMathNodes(b.text));
-    case "math": {
-      // A sentence sent as mathematics reads as a sentence, its symbols set inline.
-      const prose = proseOfMath(b.latex);
-      if (prose !== null) return el("p", {}, inlineMathNodes(prose));
-      const svg = mathSvg({ latex: b.latex, em: 19 });
-      return el("div", { class: "bmath" }, [svg ?? el("code", { text: b.latex })]);
-    }
-    case "concept":
-      return pointerLine(b.conceptId, b.text && b.text.trim() !== "" ? b.text : (titles.get(b.conceptId) ?? "Open the idea"), null);
-    case "section":
-      return pointerLine(null, [books.get(b.source) ?? b.source, b.chapter, b.section].filter((x) => x).join(", ") + (b.text ? ". " + b.text : ""), null);
-    case "hint": {
-      // The line above already says it is a hint; a number shows only when there are several.
-      const text = el("p", {}, inlineMathNodes(b.text));
-      return el("div", { class: "hint" }, hints > 1 ? [el("p", { class: "hint-n", text: "Hint " + b.level }), text] : [text]);
-    }
-    case "answer":
-      return el("div", { class: "answer" }, [el("p", {}, inlineMathNodes(b.text))]);
-    case "next": {
-      const p = el("p", {}, ["Next: ", ...inlineMathNodes(b.text)]);
-      return b.conceptId ? el("div", {}, [p, pointerLine(b.conceptId, titles.get(b.conceptId) ?? "Open the idea", null)]) : p;
-    }
-    case "check": {
-      const parts: Node[] = [el("p", {}, inlineMathNodes(b.question))];
-      if (b.answer) parts.push(el("details", { class: "more" }, [el("summary", { text: "Show the answer" }), el("div", { class: "body" }, [el("p", {}, inlineMathNodes(b.answer))])]));
-      return el("div", { class: "check" }, parts);
-    }
-    case "unsure":
-      return el("p", { class: "muted" }, inlineMathNodes(b.text));
-    case "remember":
-      return el("p", { class: "small muted" }, ["Noted: ", ...inlineMathNodes(b.text)]);
-  }
-}
-
-function pieceNode(p: TutorPiece, hints: number): HTMLElement {
-  return p.kind === "pointer" ? pointerLine(p.conceptId, p.text, p.where) : blockNode(p.block, hints);
-}
-
 function turnNode(t: Turn, last: boolean): HTMLLIElement {
   if (t.who === "you") return el("li", { class: "msg you" }, [el("div", { class: "who", text: "You" }), el("div", { class: "body" }, inlineMathNodes(t.text))]);
   const hints = t.blocks.filter((b) => b.kind === "hint").length;
   const pieces = tutorPieces(t.blocks, { concept: (id) => titles.get(id), book: (id) => books.get(id) });
-  const body = el("div", { class: "body" }, pieces.map((p) => pieceNode(p, hints)));
+  const body = el("div", { class: "body" }, pieces.map((p) => pieceNode(p, hints, replyNames)));
   if (last && on) {
     const asks = followUps(t, about).map((f, i) => {
       const b = el("button", { class: "btn", text: f.label, attrs: { type: "button" } });

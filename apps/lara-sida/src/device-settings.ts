@@ -84,26 +84,36 @@ export function readUsage(v: unknown): { day: string; tokens: number } | null {
 
 const fmt = (n: number): string => Math.round(n).toLocaleString("en-US");
 
-/** The count as the Settings page says it. */
+/** Lära's own count as the Settings page says it, named as Lära's so it is not taken for Zephium's. */
 export function usageWords(used: number, cap: number): string {
-  if (cap <= 0) return fmt(used) + " tokens used today. The number is 0, so nothing is sent.";
+  if (cap <= 0) return "Lära's count: " + fmt(used) + " tokens used today. Lära's limit is 0, so nothing is sent.";
   const left = Math.max(0, cap - used);
-  return fmt(used) + " of " + fmt(cap) + " tokens used today" + (left === 0 ? ". Nothing more is sent today." : ". " + fmt(left) + " left.");
+  return "Lära's count: " + fmt(used) + " of " + fmt(cap) + " tokens used today" + (left === 0 ? ". Lära sends nothing more today." : ". " + fmt(left) + " left.");
 }
 
 /** What Zephium itself counts for the connection (connections.usage), when this Zephium has it. */
 export function hostCapWords(u: { tokensToday: number; tokenCap: number; requestsToday: number; requestCap: number } | null): string {
-  if (u === null) return "This Zephium sets no cap on these calls, and there is no cap in money. Lära's own count below is the only stop.";
+  if (u === null) return "This Zephium sets no cap on these calls, and there is no cap in money. Lära's own limit is the only stop.";
   const tokens = u.tokenCap > 0 ? fmt(u.tokensToday) + " of " + fmt(u.tokenCap) + " tokens" : fmt(u.tokensToday) + " tokens (no token cap set)";
   const requests = u.requestCap > 0 ? fmt(u.requestsToday) + " of " + fmt(u.requestCap) + " requests" : fmt(u.requestsToday) + " requests (no request cap set)";
-  return "Zephium's own count for this connection today: " + tokens + ", " + requests + ". There is no cap in money.";
+  return "Zephium's own count for this connection today: " + tokens + ", " + requests + ". It goes back to 0 at midnight. There is no cap in money.";
+}
+
+/**
+ * Zephium's fixed sentence when a connection is over a daily cap (BRIDGE.md, "connections.request"),
+ * as the person reads it: the call's name in front taken off, a capital first letter, a full stop.
+ * No other words are added. Null for any other words.
+ */
+export function hostCapSentence(message: string): string | null {
+  const m = /^(?:connections\.request: )?(this connection has (?:used its tokens|made its requests) for today; the cap resets at midnight, this device's time)$/.exec(message);
+  return m === null ? null : m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1) + ".";
 }
 
 /** The plain words of a failed Mac-off call, from the error's kind and message (host words are fixed text). */
 export function deviceFailure(e: unknown): string {
   const kind = (e as { kind?: unknown } | null)?.kind;
   const message = e instanceof Error ? e.message : "";
-  if (kind === "refused-by-limits") return /today's token cap is used up/.test(message) ? CAP_USED_LINE : "The connection has used its allowance for today in Zephium. It starts again at midnight.";
+  if (kind === "refused-by-limits") return hostCapSentence(message) ?? CAP_USED_LINE;
   if (kind === "aborted") return "Stopped.";
   if (kind === "provider-error") {
     const status = (e as { status?: unknown }).status;

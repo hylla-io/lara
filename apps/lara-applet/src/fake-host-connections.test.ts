@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { awkwardParts, createFakeHost, type FakeConnectionsOptions, OUTSIDE_UNREACHABLE, outsideRequestProblem, STREAM_CANCELLED_WORDS, TOKEN_CAP_WORDS } from "./fake-host.ts";
+import { answerTokens, awkwardParts, createFakeHost, type FakeConnectionsOptions, OUTSIDE_UNREACHABLE, outsideRequestProblem, REQUEST_CAP_WORDS, STREAM_CANCELLED_WORDS, TOKEN_CAP_WORDS, USAGE_UNSAVED_WORDS } from "./fake-host.ts";
 import { APPLET_STREAM_EVENT, type AppletStreamDetail } from "./host.ts";
 
 const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff;
@@ -120,7 +120,7 @@ test("limits: four streams in the app; a fifth is refused; an unreachable server
   await expect(r.request({ connection: "openrouter", method: "POST", path: "chat/completions" })).rejects.toThrow(OUTSIDE_UNREACHABLE);
   const capped = host({ list: [{ name: "c", base: "https://x.example", key: "k", tokenCap: 10 }], outside: () => json({ usage: { total_tokens: 10 } }) }).host;
   await capped.connections!.request({ connection: "c", method: "POST", path: "chat/completions" });
-  expect(await capped.connections!.usage!("c")).toMatchObject({ tokensToday: 10, requestsToday: 1, tokenCap: 10, requestCap: 0 });
+  expect(await capped.connections!.usage!("c")).toMatchObject({ tokensToday: 10, requestsToday: 1, tokenCap: 10, requestCap: 2000 });
   await expect(capped.connections!.request({ connection: "c", method: "POST", path: "chat/completions" })).rejects.toThrow(TOKEN_CAP_WORDS);
 });
 
@@ -129,4 +129,55 @@ test("awkward parts: every cut keeps the text, and never splits a character's tw
   const parts = awkwardParts(t);
   expect(parts.join("")).toBe(t);
   for (const p of parts) expect(isLow(p.charCodeAt(0))).toBe(false);
+});
+
+test("daily caps: Settings' defaults, a request cap, no cap at 0, a count that cannot be saved, local midnight", async () => {
+  let t = new Date(2026, 11, 19, 23, 59).getTime();
+  const list = [
+    { name: "d", base: "https://x.example", key: "k" },
+    { name: "r", base: "https://x.example", key: "k", requestCap: 1 },
+    { name: "z", base: "https://x.example", key: "k", tokenCap: 0, requestCap: 0 },
+  ];
+  const h = createFakeHost({ server, now: () => t, connections: { list, outside: () => json({ usage: { total_tokens: 5 } }) } }).connections!;
+  expect(await h.usage!("d")).toEqual({ tokensToday: 0, requestsToday: 0, tokenCap: 2_000_000, requestCap: 2_000, resetsAt: new Date(2026, 11, 20).getTime() });
+  await h.request({ connection: "r", method: "POST", path: "chat/completions" });
+  // Over the cap: the fixed sentence, nothing sent, nothing more counted.
+  await expect(h.request({ connection: "r", method: "POST", path: "chat/completions" })).rejects.toThrow(REQUEST_CAP_WORDS);
+  expect(await h.usage!("r")).toMatchObject({ tokensToday: 5, requestsToday: 1 });
+  for (let i = 0; i < 3; i++) await h.request({ connection: "z", method: "POST", path: "chat/completions" });
+  expect(await h.usage!("z")).toMatchObject({ requestsToday: 3, tokenCap: 0, requestCap: 0 });
+  // After local midnight the counts are 0 and the capped connection answers again.
+  t = new Date(2026, 11, 20, 0, 1).getTime();
+  expect(await h.usage!("r")).toMatchObject({ tokensToday: 0, requestsToday: 0 });
+  await h.request({ connection: "r", method: "POST", path: "chat/completions" });
+  await expect(h.usage!("Bad")).rejects.toThrow("connections.usage: connection must be the name of a connection");
+  await expect(h.usage!("gone")).rejects.toThrow("connections.usage: no connection is named gone");
+  const unsaved = host({ usageUnsaved: true });
+  await expect(unsaved.host.connections!.request({ connection: "openrouter", method: "POST", path: "chat/completions" })).rejects.toThrow(USAGE_UNSAVED_WORDS);
+  expect(unsaved.host.outsidePassed.length).toBe(0);
+});
+
+test("tokens an answer adds: a total, Anthropic's parts, usage in response or message, a stream's last total or largest parts", () => {
+  expect(answerTokens(JSON.stringify({ usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7 } }), false)).toBe(7);
+  expect(answerTokens(JSON.stringify({ usage: { input_tokens: 10, cache_creation_input_tokens: 2, cache_read_input_tokens: 3, output_tokens: 5 } }), false)).toBe(20);
+  expect(answerTokens(JSON.stringify({ response: { usage: { total_tokens: 9 } } }), false)).toBe(9);
+  expect(answerTokens(JSON.stringify({ message: { usage: { input_tokens: 1, output_tokens: 1 } } }), false)).toBe(2);
+  expect(answerTokens(JSON.stringify({ choices: [] }), false)).toBe(0);
+  expect(answerTokens("not json", false)).toBe(0);
+  const sse = (xs: unknown[]) => xs.map((x) => "data: " + JSON.stringify(x) + "\r\n\r\n").join("") + "data: [DONE]\r\n\r\n";
+  expect(answerTokens(sse([{ choices: [] }, { usage: { total_tokens: 4 } }, { usage: { total_tokens: 11 } }]), true)).toBe(11);
+  expect(answerTokens(sse([{ type: "message_start", message: { usage: { input_tokens: 30, output_tokens: 1 } } }, { type: "message_delta", usage: { output_tokens: 12 } }]), true)).toBe(42);
+});
+
+test("a stream cancelled before its usage counts as a request only", async () => {
+  const events = new EventTarget();
+  const text = "data: " + JSON.stringify({ choices: [{ delta: { content: "hej" } }] }) + "\n\n" + "data: " + JSON.stringify({ choices: [], usage: { total_tokens: 50 } }) + "\n\n";
+  const { host: h } = host({ list: [{ name: "c", base: "https://x.example", key: "k" }], outside: () => new Response(text), split: (t) => [t.slice(0, 20), t.slice(20)] }, events);
+  let id: number | null = null;
+  const done = collect(events, () => id);
+  const head = await h.connections!.request({ connection: "c", method: "POST", path: "chat/completions", stream: true });
+  id = (head as { streamId: number }).streamId;
+  expect(await h.connections!.cancel(id)).toBe(true);
+  expect((await done).at(-1)).toEqual({ streamId: id, done: true, error: STREAM_CANCELLED_WORDS });
+  expect(await h.connections!.usage!("c")).toMatchObject({ tokensToday: 0, requestsToday: 1 });
 });

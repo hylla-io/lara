@@ -18,6 +18,9 @@ import { penLine } from "./strokes.ts";
 
 const UNREACHABLE = "the applet's server cannot be reached; check that Tailscale is on";
 const NO_CONNECTION_LINE = "Add a connection in Zephium's Settings › Applets to read handwriting with the Mac off.";
+/** Zephium's fixed words over a daily cap (BRIDGE.md), and the same sentence as the person reads it. */
+const OVER_CAP = "connections.request: this connection has made its requests for today; the cap resets at midnight, this device's time";
+const OVER_CAP_SHOWN = "This connection has made its requests for today; the cap resets at midnight, this device's time.";
 const PASSED = ["content-type", "accept", "openai-organization", "openai-project", "openai-beta", "http-referer", "x-title"];
 const IPAD = { width: 1180, height: 820 };
 const PHONE = { width: 390, height: 844 };
@@ -32,6 +35,10 @@ class HostState {
   blobs = new Map<string, string>();
   connections: { name: string; host: string }[] = [{ name: "openrouter", host: "openrouter.ai" }];
   outside: Outside[] = [];
+  /** Zephium's own count for a connection (connections.usage). */
+  usage = { tokensToday: 0, requestsToday: 0, tokenCap: 2000000, requestCap: 2000 };
+  /** Set: connections.request rejects with these words, as over a daily cap, and sends nothing. */
+  refusal: string | null = null;
   status() {
     return { name: "lara", server: "https://mac.tail1.ts.net", pendingEntries: this.entries.filter((e) => e.mine && !e.sent).length, refusedEntries: 0, pendingBlobs: 0, lastSync: null, lastError: UNREACHABLE, cursor: "", syncing: false };
   }
@@ -161,13 +168,15 @@ async function hostPage(browser: Browser, state: HostState, viewport: { width: n
         case "connList":
           return { value: state.connections };
         case "connUsage":
-          return { value: { tokensToday: state.outside.length * 960, requestsToday: state.outside.length, tokenCap: 2000000, requestCap: 2000, resetsAt: Date.now() + 3600000 } };
+          return { value: { ...state.usage, resetsAt: Date.now() + 3600000 } };
         case "connRequest": {
           if (!state.connections.some((c) => c.name === a.connection)) return { error: "connections.request: no connection is named " + String(a.connection) };
+          if (state.refusal !== null) return { error: state.refusal };
           const headers = a.headers as Record<string, string>;
           for (const n of Object.keys(headers)) if (!PASSED.includes(n.toLowerCase())) return { error: "connections.request: the header " + n.toLowerCase() + " is not allowed" };
           const body = JSON.parse(String(a.body)) as Record<string, unknown>;
           state.outside.push({ path: String(a.path), headers, body, stream: a.stream === true });
+          state.usage = { ...state.usage, tokensToday: state.usage.tokensToday + 960, requestsToday: state.usage.requestsToday + 1 };
           const got = answer(body);
           return { value: a.stream === true ? { status: got.status, headers: { "content-type": "text/event-stream" }, parts: awkward(got.text) } : { status: got.status, headers: { "content-type": "application/json" }, text: got.text } };
         }
@@ -246,6 +255,25 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       await close();
     });
 
+    await suite.step(name + ": Mac off and over Zephium's daily cap: the tutor shows Zephium's one sentence as it is", async () => {
+      const state = new HostState();
+      state.kv.set("lara.device.connection", JSON.stringify("openrouter"));
+      state.refusal = OVER_CAP;
+      const { page, close } = await hostPage(browser, state, viewport);
+      const watch = watchPage(page);
+      await page.goto(base + "/tutor.html");
+      await eventually("the Mac-off line", async () => ((await page.textContent("#lede")) ?? "").includes("The Mac is off."));
+      await page.fill("#q", "What is a slope?");
+      await page.keyboard.press("Enter");
+      await eventually("the sentence is shown", async () => ((await page.textContent("#off-words").catch(() => "")) ?? "") === OVER_CAP_SHOWN);
+      assert(await page.isVisible("#off"), "the sentence is hidden");
+      assert(state.outside.length === 0, "something was sent over the cap");
+      assert((await page.inputValue("#q")) === "What is a slope?", "the question was lost");
+      await page.screenshot({ path: join(shots, name + "-device-over-cap.png") });
+      noErrors(watch, name + " device over cap");
+      await close();
+    });
+
     await suite.step(name + ": Mac off and no connection: converting says the one calm line, and nothing is sent", async () => {
       const state = new HostState();
       state.connections = [];
@@ -270,6 +298,7 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       const state = new HostState();
       state.connections = [{ name: "openrouter", host: "openrouter.ai" }, { name: "work", host: "llm.example.com:8443" }];
       state.kv.set("lara.device.usage", JSON.stringify({ day: new Date().toISOString().slice(0, 10), tokens: 0 }));
+      state.usage = { tokensToday: 1234, requestsToday: 7, tokenCap: 2000000, requestCap: 2000 };
       const { page, close } = await hostPage(browser, state, viewport);
       const watch = watchPage(page);
       await page.goto(base + "/settings.html");
@@ -281,8 +310,11 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       await page.fill("#away-cap", "150,000");
       await page.press("#away-cap", "Tab");
       await eventually("the cap is kept", async () => state.kv.get("lara.device.capTokens") === "150000");
-      await eventually("the count is shown", async () => ((await page.textContent("#away-used")) ?? "").includes("of 150,000 tokens used today"));
-      assert(((await page.textContent("#away-spend")) ?? "").includes("There is no cap in money"), "no honest line");
+      await eventually("Lära's count is shown, named as Lära's", async () => ((await page.textContent("#away-used")) ?? "").startsWith("Lära's count: 0 of 150,000 tokens used today"));
+      // Zephium's own count and cap, from connections.usage.
+      const zephium = (await page.textContent("#away-spend")) ?? "";
+      assert(zephium.startsWith("Zephium's own count for this connection today: 1,234 of 2,000,000 tokens, 7 of 2,000 requests.") && zephium.includes("There is no cap in money"), "Zephium's line is " + JSON.stringify(zephium));
+      assert(((await page.textContent('label[for="away-cap"]')) ?? "").includes("Lära's own limit"), "the cap is not named as Lära's");
       await page.locator("#away-sect").scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(shots, name + "-device-settings.png") });
       // Settings with no connection: the calm line.

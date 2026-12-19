@@ -13,6 +13,7 @@ import { type Games, generateGames } from "./games.ts";
 import { type LoadDeps, loadText, TEXT_FORMATS, type TextFormat } from "./loaders.ts";
 import { buildBookGraph, type Held } from "./pieces.ts";
 import { ingestProblemSets, parseProblemSet, type ProblemSet, SET_KINDS, type SetKind, setProblemId } from "./problem-sets.ts";
+import { retagProblemSets } from "./retag.ts";
 import { answersOfCallLog, type Tidied, tidyConcepts } from "./titles.ts";
 
 const parseJson = (text: string | null): unknown => {
@@ -124,6 +125,8 @@ export function courseFiles(dir: string) {
     sonnetCalls: (book: string) => join(dir, "jobs", book, "sonnet-calls.jsonl"),
     bookGraph: (book: string) => join(dir, "books", book + ".json"),
     setsCalls: join(dir, "jobs", "sets-calls.jsonl"),
+    /** The second tagging pass, with the topics: its own log, so the first pass's log stays as it is. */
+    retagCalls: join(dir, "jobs", "retag-calls.jsonl"),
     /** Stage D's calls, one per part of a track. The single-call curriculum of before wrote jobs/curriculum-calls.jsonl, left as it is. */
     curriculumCalls: join(dir, "jobs", "curriculum-units-calls.jsonl"),
     gamesCalls: join(dir, "jobs", "games-calls.jsonl"),
@@ -255,13 +258,22 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
   });
   add(sonnetUsage, sets.usage);
   held.push(...sets.held);
+  say("Problem sets, second pass: the untied problems with the topics");
+  const retag = await retagProblemSets({
+    ...common, ...sonnetCost, graph: sets.graph, sets: o.course.sets, placed: sets.placed, model: o.sonnet, calls: files.retagCalls, onSetAside: say,
+    ...(o.course.bookTracks ? { bookTracks: o.course.bookTracks } : {}),
+  });
+  add(sonnetUsage, retag.usage);
+  held.push(...retag.held);
+  say("The second pass tied " + retag.tied + " of " + retag.asked + " untied problems in " + retag.batches + " batches; the topics add " + retag.topics.nodes.length
+    + " concepts, and " + retag.topics.mapped.length + " topics are concepts of the books");
   const setProblems = new Map<string, SetKind>();
   for (const a of sets.added) for (const id of a.problems) setProblems.set(id, a.kind);
   const statements = new Map<string, string>();
   for (const s of o.course.sets) for (const it of s.items) statements.set(setProblemId(s, it), it.statement);
 
   // After the sets, whose shortlists quote titles and gists, so their logged answers still hold; before D and E.
-  const tidied = await tidyFromLogs(o.store, o.dir, sets.graph);
+  const tidied = await tidyFromLogs(o.store, o.dir, retag.graph);
   const named = tidied.titles.filter((t) => t.how === "named").length;
   say("Names and mathematics by rule: " + named + " numbered results named from the notes, " + (tidied.titles.length - named) + " marked numbered, " + tidied.math.length + " with mathematics put between $ signs");
   const ready = tidied.graph;
@@ -285,9 +297,9 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
   await o.store.write(files.graph, toJson(courseGraph));
   if (cur.curriculum !== null) await o.store.write(files.curriculum, JSON.stringify(cur.curriculum, null, 2) + "\n");
   await o.store.write(files.games, JSON.stringify(games.games, null, 2) + "\n");
-  await o.store.write(files.held, JSON.stringify({ held, untagged: sets.untagged }, null, 2) + "\n");
+  await o.store.write(files.held, JSON.stringify({ held, untagged: retag.untagged }, null, 2) + "\n");
   return {
-    books, graph: ready, courseGraph, curriculum: cur.curriculum, games: games.games, held, untagged: sets.untagged, stopped,
+    books, graph: ready, courseGraph, curriculum: cur.curriculum, games: games.games, held, untagged: retag.untagged, stopped,
     usage: { savant: savantUsage, sonnet: sonnetUsage },
   };
 }

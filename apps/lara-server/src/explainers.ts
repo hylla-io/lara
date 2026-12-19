@@ -38,6 +38,22 @@ export interface ExplainerRecord {
   readonly model: string;
   readonly for: { readonly place: Place | null; readonly question: string | null };
   readonly doc: ExplainerDoc;
+  /** Its narration, once one is made: the narration's id, its voice and the sentences it was made for. */
+  readonly voice?: ExplainerVoiceRef;
+}
+
+/** The narration kept with an explainer (narration-route.ts VoiceRef). */
+export interface ExplainerVoiceRef {
+  readonly narration: string;
+  readonly voice: string;
+  readonly sentences: readonly string[];
+}
+
+/** A kept narration reference read back; a damaged one reads as none, so the explainer itself is still shown. */
+export function readVoiceRef(v: unknown): ExplainerVoiceRef | null {
+  if (!isRecord(v) || typeof v.narration !== "string" || !/^[a-z0-9][a-z0-9-]{7,63}$/.test(v.narration) || typeof v.voice !== "string" || v.voice.length > 200) return null;
+  if (!Array.isArray(v.sentences) || v.sentences.length > 400 || !v.sentences.every((s) => typeof s === "string" && s.length <= 2000)) return null;
+  return { narration: v.narration, voice: v.voice, sentences: v.sentences as string[] };
 }
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
@@ -58,7 +74,8 @@ export function parseRecord(text: string | null): ExplainerRecord | null {
   if (!place.ok || (question !== null && typeof question !== "string")) return null;
   const doc = validateExplainer(v.doc);
   if (!doc.ok) return null;
-  return { v: 1, id: v.id, madeAt: v.madeAt, model: v.model, for: { place: place.place, question: question as string | null }, doc: doc.value };
+  const voice = readVoiceRef(v.voice);
+  return { v: 1, id: v.id, madeAt: v.madeAt, model: v.model, for: { place: place.place, question: question as string | null }, doc: doc.value, ...(voice === null ? {} : { voice }) };
 }
 
 /** Where the records live: one file each. Tests pass a memory one. */
@@ -113,17 +130,27 @@ export function nodeExplainerFiles(dir: string): ExplainerFiles {
   };
 }
 
-/** The explainer node and its "explains" edges, beside the course graph: one node per kept explainer. */
+/**
+ * The explainer node and its "explains" edges, beside the course graph: one node per kept explainer, an edge to each
+ * of its concepts, and, for one made from a note, an edge back to that page or section, named as the tutor keys the
+ * place ("note:<page>" or "note:<page>/<section>"), so the notebook can count and open the explainers of its notes.
+ */
 export function explainerLinks(records: readonly ExplainerRecord[], graph: Graph | null): { nodes: { id: string; kind: "explainer"; title: string }[]; edges: { from: string; to: string; kind: "explains" }[] } {
   const known = new Set((graph?.concepts ?? []).map((c) => c.id));
+  const noteEdge = (r: ExplainerRecord): { from: string; to: string; kind: "explains" }[] =>
+    r.for.place !== null && "note" in r.for.place ? [{ from: "explainer:" + r.id, to: keyOfPlace(r.for.place), kind: "explains" }] : [];
   return {
     nodes: records.map((r) => ({ id: "explainer:" + r.id, kind: "explainer", title: r.doc.title })),
-    edges: records.flatMap((r) => r.doc.concepts.filter((id) => graph === null || known.has(id)).map((id) => ({ from: "explainer:" + r.id, to: id, kind: "explains" as const }))),
+    edges: records.flatMap((r) => [...r.doc.concepts.filter((id) => graph === null || known.has(id)).map((id) => ({ from: "explainer:" + r.id, to: id, kind: "explains" as const })), ...noteEdge(r)]),
   };
 }
 
-/** What search holds of the kept explainers: one document each, its title, gist and steps. */
-export const explainerSearchDocs = (records: readonly ExplainerRecord[]): ExplainerSearchDoc[] => records.map((r) => ({ id: r.id, title: r.doc.title, text: explainerText(r.doc) }));
+/** What an explainer means, for search by meaning: its title, gist and each step's idea, text only (no formula, no narration). */
+export const explainerMeaningText = (doc: ExplainerDoc): string => [doc.title, doc.gist, ...doc.steps.map((s) => s.idea)].join("\n");
+
+/** What search holds of the kept explainers: one document each, its title, gist and steps, and its meaning text. */
+export const explainerSearchDocs = (records: readonly ExplainerRecord[]): ExplainerSearchDoc[] =>
+  records.map((r) => ({ id: r.id, title: r.doc.title, text: explainerText(r.doc), meaning: explainerMeaningText(r.doc) }));
 
 export interface ExplainersDeps {
   readonly files: ExplainerFiles;
@@ -259,6 +286,46 @@ export function createExplainersRoute(deps: ExplainersDeps): ExplainersRoute {
       if (!isExplainerId(id) || !(await deps.files.remove(id))) return refuse(404, "not-found", "no explainer has this id");
       deps.changed?.();
       return json(200, { deleted: id });
+    },
+  };
+}
+
+/**
+ * The kept explainers as the voice sees them: an explainer's kept narration, written into its own file beside the
+ * document (every other field kept as it was), and the sentence lists of the voiced ones.
+ */
+export function explainerVoiceStore(files: ExplainerFiles): {
+  read(id: string): Promise<{ readonly ref: ExplainerVoiceRef | null; readonly madeAt: number } | null>;
+  write(id: string, ref: ExplainerVoiceRef): Promise<void>;
+  voiced(): Promise<(readonly string[])[]>;
+} {
+  let turn: Promise<unknown> = Promise.resolve();
+  return {
+    async read(id) {
+      if (!isExplainerId(id)) return null;
+      const r = parseRecord(await files.read(id));
+      return r === null ? null : { ref: r.voice ?? null, madeAt: r.madeAt };
+    },
+    async write(id, ref) {
+      if (!isExplainerId(id)) return;
+      // One write at a time, each reading the file afresh, so two plays never lose a field.
+      const run = turn.then(async () => {
+        const text = await files.read(id);
+        if (parseRecord(text) === null) return;
+        const raw = JSON.parse(text!) as Record<string, unknown>;
+        await files.write(id, JSON.stringify({ ...raw, voice: { narration: ref.narration, voice: ref.voice, sentences: [...ref.sentences] } }) + "\n");
+      });
+      turn = run.catch(() => undefined);
+      await run;
+    },
+    async voiced() {
+      const ids = await files.ids();
+      const out: (readonly string[])[] = [];
+      for (const id of ids) {
+        const r = parseRecord(await files.read(id));
+        if (r?.voice !== undefined) out.push(r.voice.sentences);
+      }
+      return out;
     },
   };
 }

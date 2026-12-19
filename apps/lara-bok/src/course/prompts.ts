@@ -40,7 +40,8 @@ export function chapterQuestion(chapter: string | undefined, sections: readonly 
     "- each concept, with its definition as the book states it;",
     "- each theorem, with its statement;",
     "- each worked example, in a line;",
-    "- each exercise and problem, with its number as printed, and whether and where the book gives its answer;",
+    // The statement with its mathematics: without it stage B can only name an exercise ("Evaluate the limit of a polynomial"), never pose it.
+    "- each exercise and problem, with its number as printed, its whole statement with every expression, equation and value it gives in the book's notation, and whether and where the book gives its answer;",
     "- for each item, what it needs from earlier in the book, by name;",
     "- for each item, its section and page.",
     ...(sections.length > 0 ? ["The sections are:", ...sections.map((s) => `- ${s}`)] : []),

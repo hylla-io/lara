@@ -486,3 +486,22 @@ test("a scene that is one part of a longer file starts at its offset and stops a
   expect(t.cancelled).toBe(true);
   expect(p.view().voice).toBe("none");
 });
+
+describe("the poster's caption", () => {
+  test("by default a scene opened paused captions its last sentence; with posterSentence first, its first", () => {
+    expect(createPlayer({ scenes }).view().sentenceIndex).toBe(3);
+    const p = createPlayer({ scenes, posterSentence: "first" });
+    expect(p.view()).toMatchObject({ progress: 1, sentenceIndex: 0 });
+    p.goTo(2);
+    expect(p.view()).toMatchObject({ sceneIndex: 2, progress: 1, sentenceIndex: 0 });
+    // Moved to the end on purpose, the end's own sentence shows.
+    p.seek(1);
+    expect(p.view().sentenceIndex).toBe(3);
+    // Played to its end and paused, too.
+    p.goTo(1);
+    p.play();
+    p.pause();
+    p.seek(1);
+    expect(p.view().sentenceIndex).toBe(3);
+  });
+});

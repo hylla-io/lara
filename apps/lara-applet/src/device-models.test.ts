@@ -7,7 +7,7 @@ import { DEVICE_LEAN_NOTE, foldCanvas, type Json, READ_WORDS } from "lara-delat"
 import { LogBoard, MemoryBoardCache } from "../../lara-sida/src/log-board.ts";
 import { convertOnDevice } from "../../lara-sida/src/device-convert.ts";
 import { type DeviceHost, deviceModel, deviceState, usedToday } from "../../lara-sida/src/device-models.ts";
-import { CAP_USED_LINE, KV_CAP_TOKENS, KV_CONNECTION, KV_USAGE, localDay, READ_PROVIDERS } from "../../lara-sida/src/device-settings.ts";
+import { CAP_USED_LINE, deviceFailure, KV_CAP_TOKENS, KV_CONNECTION, KV_USAGE, localDay, READ_PROVIDERS } from "../../lara-sida/src/device-settings.ts";
 import { askOnDevice, DEVICE_TUTOR_KEY, explainOnDevice, keptTurnsAt } from "../../lara-sida/src/device-tutor.ts";
 import { createFakeHost, type FakeConnectionsOptions, type OutsideSeen } from "./fake-host.ts";
 
@@ -108,6 +108,20 @@ describe("converting a section on the device", () => {
     expect(foldCanvas(s.board.entries(), "p1").regions[0]).toMatchObject({ state: "failed", error: READ_WORDS.cap });
     expect(CAP_USED_LINE).toContain("used up");
   });
+
+  test("over Zephium's own daily cap: the section fails with Zephium's one sentence, as it is", async () => {
+    const s = await setup({ connections: { list: [{ name: "openrouter", base: "https://openrouter.ai/api/v1", key: "k", tokenCap: 100 }] } });
+    await s.board.append("canvas.region.set", { v: 1, page: "p1", region: { id: "r4", rect: { x: 0, y: 0, w: 10, h: 10 }, strokeIds: [] } } as unknown as Json);
+    const deps = async () => ({ model: await readyModel(s, "read"), append: (k: string, p: Json) => s.board.append(k, p), putBlob: (b: Uint8Array) => s.host.blobs.put(b) });
+    expect((await convertOnDevice(await deps(), { page: "p1", region: "r4", want: "text", png: PNG, width: 1, height: 1 })).ok).toBe(true);
+    // 150 tokens counted by Zephium: at or over its cap of 100, the next request is refused unsent.
+    expect(await s.host.connections!.usage!("openrouter")).toMatchObject({ tokensToday: 150, requestsToday: 1, tokenCap: 100 });
+    const SENTENCE = "This connection has used its tokens for today; the cap resets at midnight, this device's time.";
+    const out = await convertOnDevice(await deps(), { page: "p1", region: "r4", want: "text", png: PNG, width: 1, height: 1 });
+    expect(out).toEqual({ ok: false, error: SENTENCE });
+    expect(s.ep.seen.length).toBe(1);
+    expect(foldCanvas(s.board.entries(), "p1").regions[0]).toMatchObject({ state: "failed", error: SENTENCE });
+  });
 });
 
 describe("the tutor and explainers on the device", () => {
@@ -139,6 +153,16 @@ describe("the tutor and explainers on the device", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(s.host.openStreams()).toBe(0);
     expect(await s.host.kv.get(DEVICE_TUTOR_KEY)).toBeNull();
+  });
+
+  test("Zephium counts a streamed answer's tokens (stream_options.include_usage), and over its request cap the tutor says its sentence", async () => {
+    const s = await setup({ connections: { list: [{ name: "openrouter", base: "https://openrouter.ai/api/v1", key: "k", requestCap: 1 }] } });
+    await askOnDevice({ model: await readyModel(s, "tutor"), kv: s.dh.kv }, { question: "What is a slope?", place: null });
+    expect(await s.host.connections!.usage!("openrouter")).toMatchObject({ tokensToday: 150, requestsToday: 1, requestCap: 1 });
+    const e = await askOnDevice({ model: await readyModel(s, "tutor"), kv: s.dh.kv }, { question: "And a curve?", place: null }).catch((x: unknown) => x);
+    expect((e as { kind?: string }).kind).toBe("refused-by-limits");
+    expect(deviceFailure(e)).toBe("This connection has made its requests for today; the cap resets at midnight, this device's time.");
+    expect(s.ep.seen.length).toBe(1);
   });
 
   test("an explainer is made with the Mac's maker and checked by paj", async () => {

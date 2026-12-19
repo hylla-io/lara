@@ -8,6 +8,7 @@
  */
 import { deviceResult, type ReaderModel, readRegion, type RegionResult, type Want } from "lara-delat";
 import type { Json } from "lara-delat";
+import { hostCapSentence } from "./device-settings.ts";
 
 export interface DeviceConvertDeps {
   readonly model: ReaderModel;
@@ -47,8 +48,20 @@ export async function convertOnDevice(deps: DeviceConvertDeps, job: DeviceConver
   let outcome: DeviceConvertOutcome;
   if (job.want === "image") outcome = { ok: true, result: { kind: "image" }, model: null };
   else {
-    const read = await readRegion({ model: deps.model, want: job.want, base64: base64(job.png), ...(deps.signal ? { signal: deps.signal } : {}) });
-    outcome = read.ok ? { ok: true, result: deviceResult(read.reading), model: read.model !== "" ? read.model.slice(0, 200) : null } : { ok: false, error: read.error };
+    // Zephium's fixed sentence for a connection over its daily cap is shown as it is, not in the reader's words.
+    let overCap: string | null = null;
+    const model: ReaderModel = {
+      complete: async (request) => {
+        try {
+          return await deps.model.complete(request);
+        } catch (e) {
+          overCap = hostCapSentence(e instanceof Error ? e.message : "") ?? overCap;
+          throw e;
+        }
+      },
+    };
+    const read = await readRegion({ model, want: job.want, base64: base64(job.png), ...(deps.signal ? { signal: deps.signal } : {}) });
+    outcome = read.ok ? { ok: true, result: deviceResult(read.reading), model: read.model !== "" ? read.model.slice(0, 200) : null } : { ok: false, error: overCap ?? read.error };
   }
   if (!outcome.ok) {
     await deps.append("canvas.region.state", { ...base, state: "failed", error: outcome.error });

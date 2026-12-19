@@ -20,9 +20,9 @@ import {
   API_EXPLAINERS, API_EXPLAINERS_MAKE, asExplainerList, asKeptExplainer, EXPLAINER_VIEWS, type ExplainerView, type KeptExplainer, keptHash, listLede, MAKE_COST, makeBody, makeFailure, madeWords,
   type MakeAsk, MAKING, NONE_YET, type PajRoute, parsePajHash,
 } from "./explainer-data.ts";
-import { narratedScene, narratedSteps } from "./explainer-voice.ts";
+import { API_EXPLAINER_NEW, narratedScene, narratedSteps, NEW_NOT_SET_UP, newVoiceLabel, type NewVoice, readNewVoice } from "./explainer-voice.ts";
 import { mountVoiceView } from "./explainer-voice-view.ts";
-import { explainerRows, explainerTrail, LIST_HASH } from "./explainer-list.ts";
+import { explainerRows, explainerTrail, LIST_HASH, stepChipLabel } from "./explainer-list.ts";
 import { singleFrameScheduler } from "./frames.ts";
 import { pageNarrator, stageOptions } from "./paj-choice.ts";
 import { inlineMathNodes, plainTitle, setInlineText } from "./math-inline.ts";
@@ -52,6 +52,8 @@ const makeWhat = must<HTMLElement>("#make-what");
 const makeActs = must<HTMLElement>("#make-acts");
 const makeGo = must<HTMLButtonElement>("#make-go");
 const makeCost = must<HTMLElement>("#make-cost");
+const makeVoice = must<HTMLElement>("#make-voice");
+const makePick = must<HTMLElement>("#make-pick");
 const makeWait = must<HTMLElement>("#make-wait");
 const makeWaitWords = must<HTMLElement>("#make-wait-words");
 const makeFail = must<HTMLElement>("#make-fail");
@@ -151,6 +153,12 @@ function mountScenes(scenes: readonly Scene[], scene: Scene, play: boolean): voi
   closePlayer();
   stageView.dataset["steps"] = scenes.length > 1 ? "many" : "one";
   mounted = mountPlayer(host, {
+    // The voice's line sits right under Play, so a silent explainer says why where the person presses.
+    slot: voice.line,
+    // A step chip is its number and a few words; the full title is its tooltip, the step's caption its words.
+    ...(scenes.length > 1 ? { chipLabel: (s: Scene, i: number) => stepChipLabel(plainTitle(s.title), i) } : {}),
+    // A step opened paused shows its finished picture with its first sentence: what the step is about.
+    posterSentence: "first",
     scenes,
     narrator,
     ...stageOptions(),
@@ -163,21 +171,9 @@ function mountScenes(scenes: readonly Scene[], scene: Scene, play: boolean): voi
     noteUnmade: false,
   });
   host.dataset["frame"] = scene.stage !== undefined && scene.stage.height > scene.stage.width ? "tall" : "wide";
-  let shownStep = -1;
+  // The chips are one row that scrolls sideways; paj moves the step shown into sight within that row only.
   mounted.player.subscribe((v) => {
     if (v.playing) voice.pauseSample();
-    if (v.sceneIndex !== shownStep) {
-      shownStep = v.sceneIndex;
-      // On a phone the chips scroll sideways: the step shown is moved into sight within the chip row only. (scrollIntoView
-      // would also scroll the stage's clipped boxes sideways and push the picture off the screen.)
-      const row = host.querySelector<HTMLElement>(".paj-chips");
-      const chip = row?.querySelector<HTMLElement>('[aria-current="step"]');
-      if (row && chip && row.scrollWidth > row.clientWidth) {
-        const r = row.getBoundingClientRect();
-        const c = chip.getBoundingClientRect();
-        if (c.left < r.left || c.right > r.right) row.scrollLeft += c.left - r.left - (r.width - c.width) / 2;
-      }
-    }
   });
   // A new voice for the same steps keeps the step the person was on.
   if (scenes.length > 1 && at > 0 && at < scenes.length) mounted.player.goTo(at);
@@ -185,13 +181,14 @@ function mountScenes(scenes: readonly Scene[], scene: Scene, play: boolean): voi
   if (focused || play) host.querySelector<HTMLButtonElement>(".paj-play")?.focus({ preventScroll: true });
 }
 
+const sampleAudio = document.body.appendChild(el("audio", { attrs: { "data-audio": "sample", preload: "auto" } }));
 const voice = mountVoiceView({
   root: voiceRoot,
   get: getJson,
   post: postJson,
   unlock: () => narrator.unlock?.(),
   pausePlayer: () => mounted?.player.pause(),
-  sampleAudio: document.body.appendChild(el("audio", { attrs: { "data-audio": "sample", preload: "auto" } })),
+  sampleAudio,
   useNarration: (narration, play) => {
     if (current === null) return;
     // A scene the person already started keeps playing as it is, unless the voice was just made for it.
@@ -233,7 +230,7 @@ function setTitle(title: string | null): void {
 }
 
 /** The stage, with a scene: the demo's or a kept explainer's. */
-function showStage(scene: Scene, moved: boolean, steps: readonly Scene[] | null = null): void {
+function showStage(scene: Scene, moved: boolean, steps: readonly Scene[] | null = null, voiceFor: { readonly explainer?: string; readonly makeNow?: boolean } = {}): void {
   stageView.hidden = false;
   currentSteps = steps;
   stepsUnvoiced = steps;
@@ -242,7 +239,7 @@ function showStage(scene: Scene, moved: boolean, steps: readonly Scene[] | null 
   current = scene;
   mountScene(scene, false);
   // The voice is made from the words said aloud, mathematics in a teacher's words.
-  voice.show(spokenOf(scene.narration));
+  voice.show(spokenOf(scene.narration), voiceFor);
   // The trail names the scene; the heading is for a screen reader's headings list and is not shown twice.
   setInlineText(stageHeading, scene.title);
   setTitle(scene.title);
@@ -357,7 +354,10 @@ async function showKept(id: string, as: ExplainerView, moved: boolean, mine0: nu
     return;
   }
   // One scene a step for the player; the whole is what the voice is made for, so its sentences stay one narration.
-  showStage(explainerScene(doc.doc, { frame: frameNow() }), moved, explainerSteps(doc.doc, { frame: frameNow() }));
+  // A device-made explainer has no voice on the Mac to keep; a kept one names itself so its voice stays with it.
+  const makeNow = voiceAfterMake === id;
+  voiceAfterMake = null;
+  showStage(explainerScene(doc.doc, { frame: frameNow() }), moved, explainerSteps(doc.doc, { frame: frameNow() }), id.startsWith(DEVICE_EXPLAINER_PREFIX) ? {} : { explainer: id, makeNow });
   showMadeCost(id, stageCost);
 }
 
@@ -394,6 +394,55 @@ confirmYes.addEventListener("click", async () => {
 // ---- making one ------------------------------------------------------------------------------------
 
 let making = false;
+/** The explainer just made with "With voice" on: its narration is made when it opens. */
+let voiceAfterMake: string | null = null;
+/** The voice a new explainer is made with, as the making view shows it; null until read, or on this device. */
+let newVoice: NewVoice | null = null;
+
+// The making view's chooser: the same one as under the player, opened alone, priced for a typical explainer.
+const makeChooser = mountVoiceView({ root: makePick, get: getJson, post: postJson, unlock: () => undefined, pausePlayer: () => undefined, useNarration: () => undefined, sampleAudio });
+
+/** The one quiet line under Make it: a switch "With voice: af_heart · about $0.006" and Change voice; or why not. */
+function renderNewVoice(): void {
+  makeVoice.hidden = newVoice === null;
+  if (newVoice === null) return;
+  if (!newVoice.setUp) {
+    makeVoice.replaceChildren(el("p", { class: "small muted", text: NEW_NOT_SET_UP }));
+    return;
+  }
+  const nv = newVoice;
+  const sw = el("button", { class: "mk-switch", attrs: { type: "button", role: "switch", "aria-checked": String(nv.on), "data-action": "voice-switch" } }, [
+    el("span", { class: "switch", attrs: { "aria-hidden": "true" } }),
+    el("span", { text: newVoiceLabel(nv.voice.name, nv.aboutUsd) }),
+  ]);
+  sw.addEventListener("click", async () => {
+    const want = sw.getAttribute("aria-checked") !== "true";
+    sw.setAttribute("aria-checked", String(want));
+    // Remembered on the Mac, so the next explainer starts the way this one was left.
+    const answer = await postJson(API_EXPLAINER_NEW, JSON.stringify({ on: want }));
+    const got = answer.status === 200 ? readNewVoice(answer.body) : null;
+    if (got !== null && got.setUp) newVoice = got;
+    else sw.setAttribute("aria-checked", String(!want));
+  });
+  const change = el("button", { class: "btn quiet mk-change", text: "Change voice", attrs: { type: "button", "aria-controls": "make-pick" } });
+  change.addEventListener("click", () => {
+    if (!makePick.hidden && makePick.querySelector(".ev-pick:not([hidden])") !== null) {
+      makeChooser.hide();
+      return;
+    }
+    makePick.hidden = false;
+    makeChooser.pick(nv.sentences, () => {
+      void loadNewVoice().then(() => makeVoice.querySelector<HTMLElement>(".mk-change")?.focus({ preventScroll: true }));
+    });
+  });
+  makeVoice.replaceChildren(el("p", { class: "mk-line" }, [sw, change]));
+}
+
+async function loadNewVoice(): Promise<void> {
+  const answer = await postJson(API_EXPLAINER_NEW, "{}");
+  newVoice = answer.status === 200 ? readNewVoice(answer.body) : null;
+  renderNewVoice();
+}
 /** The Mac is off and a connection is chosen: a new explainer is made on this device. */
 let makeOnDevice = false;
 /** The making on this device; aborted when the page is left, which cancels its stream. */
@@ -476,6 +525,9 @@ async function showMake(ask: MakeAsk, moved: boolean, mine0: number): Promise<vo
   makeWait.hidden = true;
   makeActs.hidden = true;
   makeCost.hidden = true;
+  makeVoice.hidden = true;
+  makeChooser.hide();
+  newVoice = null;
   setTitle("A new explainer");
   const [state, what] = await Promise.all([getJson(API_EXPLAINERS + "?concept=-"), whatWords(ask)]);
   if (mine0 !== shown) return;
@@ -501,6 +553,9 @@ async function showMake(ask: MakeAsk, moved: boolean, mine0: number): Promise<vo
     makeCost.textContent = MAKE_COST;
     makeCost.hidden = false;
     makeActs.hidden = false;
+    // The voice is chosen here, before anything is made, with its price.
+    await loadNewVoice();
+    if (mine0 !== shown) return;
   }
   makeGo.onclick = () => void make(ask, mine0);
   if (moved) makeHeading.focus({ preventScroll: true });
@@ -515,6 +570,7 @@ async function whatWords(ask: MakeAsk): Promise<string> {
     const p = await getJson(routePath({ kind: "problem", id: ask.problem }));
     place = "Of the idea behind: " + ((p.status === 200 ? asProblem(p.body)?.problem?.title : null) ?? "this problem") + ".";
   } else if (ask.unit !== undefined) place = "Of this unit of your course.";
+  else if (ask.note !== undefined) place = ask.note.section !== undefined ? "Of this section of your notes." : "Of this page of your notes.";
   return [place, ask.question !== undefined ? "Your question: " + ask.question : ""].filter((s) => s !== "").join(" ");
 }
 
@@ -523,6 +579,8 @@ async function make(ask: MakeAsk, mine0: number): Promise<void> {
   making = true;
   makeActs.hidden = true;
   makeCost.hidden = true;
+  makeVoice.hidden = true;
+  makeChooser.hide();
   makeFail.hidden = true;
   makeWaitWords.textContent = MAKING;
   makeWait.hidden = false;
@@ -545,6 +603,7 @@ async function make(ask: MakeAsk, mine0: number): Promise<void> {
   if (answer.status === 200 && body?.on === true && typeof body.explainer?.id === "string") {
     const words = costWords(asCost(body.cost));
     madeCost = words === null ? null : { id: body.explainer.id, words };
+    voiceAfterMake = newVoice !== null && newVoice.setUp && newVoice.on ? body.explainer.id : null;
     announce("The explainer is ready." + (words === null ? "" : " " + words));
     // The making is done: the address becomes the explainer's, so Back and a reload do not make another.
     history.replaceState(null, "", keptHash(body.explainer.id));
@@ -555,6 +614,7 @@ async function make(ask: MakeAsk, mine0: number): Promise<void> {
   makeFail.hidden = false;
   makeGo.textContent = "Try again";
   makeActs.hidden = false;
+  renderNewVoice();
   makeGo.focus();
 }
 

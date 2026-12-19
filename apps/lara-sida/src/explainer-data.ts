@@ -58,8 +58,13 @@ export function asKeptExplainer(v: unknown): KeptExplainer | null {
   return { id: x.id, madeAt: x.madeAt, model: x.model, question: typeof x.for.question === "string" ? x.for.question : null, doc: doc.value, concepts: conceptsOf(x.concepts) };
 }
 
-/** What a new explainer is made of: a place, a question, or both. */
-export type MakeAsk = { readonly concept?: string; readonly problem?: string; readonly unit?: string; readonly question?: string };
+/** A part of the notebook an explainer is made from: its page, the section when it is one, and its converted text (at most NOTE_TEXT_MAX). */
+export type NotePlace = { readonly page: string; readonly section?: string; readonly text: string };
+/** The most text of a note sent with an asking (the server's MAX_NOTE_TEXT). */
+export const NOTE_TEXT_MAX = 4000;
+
+/** What a new explainer is made of: a place (a concept, a problem, a unit or a note), a question, or both. */
+export type MakeAsk = { readonly concept?: string; readonly problem?: string; readonly unit?: string; readonly note?: NotePlace; readonly question?: string };
 
 /** The views of one explainer, in the View slot. */
 export type ExplainerView = "watch" | "read";
@@ -101,14 +106,19 @@ export function parsePajHash(hash: string, demos: number): PajRoute {
   }
   if (hash.startsWith("#make?")) {
     const q = new URLSearchParams(hash.slice("#make?".length));
-    const ask: { concept?: string; problem?: string; unit?: string; question?: string } = {};
+    const ask: { concept?: string; problem?: string; unit?: string; note?: NotePlace; question?: string } = {};
     for (const k of ["concept", "problem", "unit"] as const) {
       const v = q.get(k);
       if (v !== null && v !== "") ask[k] = v;
     }
+    // A note: note=<page>, section=<id> when it is one, text=<its converted text>; a note with no text is no place.
+    const page = q.get("note");
+    const text = q.get("text");
+    const section = q.get("section");
+    if (page !== null && page !== "" && text !== null && text.trim() !== "") ask.note = { page, ...(section !== null && section !== "" ? { section } : {}), text: text.slice(0, NOTE_TEXT_MAX) };
     const question = q.get("q");
     if (question !== null && question.trim() !== "") ask.question = question.trim().slice(0, 2000);
-    const places = ["concept", "problem", "unit"].filter((k) => k in ask).length;
+    const places = ["concept", "problem", "unit", "note"].filter((k) => k in ask).length;
     if (places <= 1 && (places === 1 || ask.question !== undefined)) return { kind: "make", ask };
   }
   const demo = /^#scene-(\d{1,4})$/.exec(hash);
@@ -126,6 +136,11 @@ export const conceptExplainersHref = (id: string): string => EXPLAINERS_PAGE + "
 export function makeHref(ask: MakeAsk): string {
   const q = new URLSearchParams();
   for (const k of ["concept", "problem", "unit"] as const) if (ask[k] !== undefined) q.set(k, ask[k]!);
+  if (ask.note !== undefined) {
+    q.set("note", ask.note.page);
+    if (ask.note.section !== undefined) q.set("section", ask.note.section);
+    q.set("text", ask.note.text.slice(0, NOTE_TEXT_MAX));
+  }
   if (ask.question !== undefined && ask.question.trim() !== "") q.set("q", ask.question.trim());
   return EXPLAINERS_PAGE + "#make?" + q.toString();
 }

@@ -4,7 +4,7 @@
  * map model every level of the course can be drawn as. No DOM here; course-page.ts and
  * content-views.ts draw from these.
  */
-import { hasMathSign } from "./math-inline.ts";
+import { splitInlineMath } from "./math-inline.ts";
 import type { AnswerReply, ConceptBody, ConceptView, CourseView, GameBody, GameView, GraphView, HintReply, MasteryView, NextThing, ProblemBody, ProblemView, TrackView } from "lara-delat";
 
 export const COURSE_PAGE = "/course.html";
@@ -217,22 +217,8 @@ export function waitingWords(n: number): string | null {
   return n === 1 ? "One more track comes when its book is read." : n + " more tracks come when their books are read.";
 }
 
-/** Course text split into plain words and LaTeX between $…$, $$…$$, \(…\) or \[…\]; text without them is one plain part. */
-export function splitMath(text: string): { readonly math: boolean; readonly text: string }[] {
-  const out: { math: boolean; text: string }[] = [];
-  const re = /\$\$([^$]+)\$\$|\$([^$\n]+)\$|\\\(([\s\S]+?)\\\)|\\\[([\s\S]+?)\\\]/g;
-  let at = 0;
-  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
-    const latex = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").trim();
-    // "$5 and $6" is money, not math: a part must hold more than a number, or a sign only maths uses ("$2 \cdot 3$").
-    if (m[2] !== undefined && !hasMathSign(m[2]) && (/^\s|\s$/.test(m[2]) || /^[\d.,\s]+$/.test(m[2]))) continue;
-    if (m.index > at) out.push({ math: false, text: text.slice(at, m.index) });
-    if (latex !== "") out.push({ math: true, text: latex });
-    at = m.index + m[0].length;
-  }
-  if (at < text.length) out.push({ math: false, text: text.slice(at) });
-  return out;
-}
+/** Course text split into plain words and LaTeX between $…$, $$…$$, \(…\) or \[…\]: the pages' one splitter (kvot splitInlineMath). */
+export const splitMath = (text: string): { readonly math: boolean; readonly text: string }[] => splitInlineMath(text);
 
 export const percent = (x: number): number => Math.max(0, Math.min(100, Math.round(x * 100)));
 

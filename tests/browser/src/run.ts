@@ -34,7 +34,9 @@ import { appletSeamSteps } from "./applet-seam.ts";
 import { explainerSteps } from "./explainers.ts";
 import { appletLogSteps } from "./applet-log.ts";
 import { fixesSteps } from "./fixes.ts";
+import { liveCheckSteps } from "./livecheck.ts";
 import { deviceModelSteps } from "./device-models.ts";
+import { problemSetSteps } from "./problem-sets.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -183,6 +185,10 @@ async function main(): Promise<number> {
     await deviceModelSteps(suite, browser, server.base, shots);
     // 10. What the owner saw live, on its own server: Check again, numbered ideas, search rows, views, lines at "=", \lim, Start over.
     await fixesSteps(suite, browser, shots);
+    // 10b. What a real-model check found, on its own server: Watch by steps, maths not money, titles, Lean's truth, cost.
+    await liveCheckSteps(suite, browser, shots);
+    // 11. Problem sets on their own server: a contest-year unit, a statement from his own copy, a concept's puzzles and olympiad problems.
+    await problemSetSteps(suite, browser, shots);
   } finally {
     await browser.close();
     await server.stop();

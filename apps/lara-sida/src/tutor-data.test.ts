@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { aboutHash, askBody, askFailure, asTutorReply, asTutorState, followUps, parseAbout, QUESTION_MAX, tutorWho, proseOfMath, tutorPieces } from "./tutor-data.ts";
+import { aboutHash, addCost, askBody, askFailure, asCost, asTutorReply, asTutorState, costWords, dollars, followUps, parseAbout, QUESTION_MAX, todayCostWords, tutorWho, proseOfMath, tutorPieces, unitHref } from "./tutor-data.ts";
 
 test("what a question is about comes from the hash, and goes back into it", () => {
   expect(parseAbout("#concept=c%2Flimit")).toEqual({ concept: "c/limit" });
@@ -43,13 +43,13 @@ test("the kept conversation comes from the server, his question then the reply, 
     ],
   });
   expect(state).toEqual({
-    on: true, reason: null,
+    on: true, reason: null, today: null,
     turns: [
       { who: "you", text: "Why?" }, { who: "tutor", blocks: [{ kind: "text", text: "Because." }], hintLevel: 0, gaveAnswer: false },
       { who: "you", text: "Stuck" }, { who: "tutor", blocks: [{ kind: "hint", level: 1, text: "Look." }], hintLevel: 1, gaveAnswer: false },
     ],
   });
-  expect(asTutorState({ v: 1, on: false, reason: "The tutor is not switched on on your Mac yet", turns: [] })).toEqual({ on: false, reason: "The tutor is not switched on on your Mac yet", turns: [] });
+  expect(asTutorState({ v: 1, on: false, reason: "The tutor is not switched on on your Mac yet", turns: [] })).toEqual({ on: false, reason: "The tutor is not switched on on your Mac yet", turns: [], today: null });
   for (const bad of [null, {}, { v: 1, on: "yes", turns: [] }, { v: 1, on: true }]) expect(asTutorState(bad)).toBeNull();
 });
 
@@ -87,4 +87,33 @@ test("a book section and the idea it backs are one pointer line, in the reply's 
     ["c/even", "Even, odd, divides", "Book of Proof, 4, 4.2"],
     [null, "other, 1", null],
   ]);
+});
+
+test("cost is shown as the ledger recorded it, and says what kind of number it is; nothing is guessed", () => {
+  const r = (usd: number | null, calls = 1, unknownCalls = 0) => ({ usd, calls, unknownCalls, kind: "reported" as const });
+  const s = (usd: number | null, calls = 1, unknownCalls = 0) => ({ usd, calls, unknownCalls, kind: "list-price-subscription" as const });
+  const cases: [Parameters<typeof costWords>[0], string | null][] = [
+    [r(0.0412), "This cost about $0.04."],
+    [s(0.0412), "This cost about $0.04 at list price, on your subscription."],
+    [r(0.001), "This cost about less than $0.01."],
+    [r(0.04, 2, 1), "This cost about $0.04; one call did not report its cost."],
+    [r(null), "Its cost was not reported."],
+    [r(null, 2, 2), "Their cost was not reported."],
+    [r(0, 0), null],
+    [null, null],
+  ];
+  for (const [c, words] of cases) expect({ c, words: costWords(c) }).toEqual({ c, words });
+  expect(todayCostWords(s(0.31, 7))).toBe("Today: 7 calls, about $0.31 at list price, on your subscription.");
+  expect(todayCostWords(r(null, 1, 1))).toBe("Today: 1 call, cost not reported.");
+  expect(todayCostWords(r(0, 0))).toBeNull();
+  expect(addCost(r(0.1, 2), r(null, 1, 1))).toEqual(r(0.1, 3, 1));
+  expect(dollars(1.2)).toBe("$1.20");
+  expect(asCost({ usd: 0.02, calls: 1, unknownCalls: 0, kind: "reported" })).toEqual(r(0.02));
+  for (const bad of [null, { usd: -1, calls: 1, unknownCalls: 0, kind: "reported" }, { usd: 1, calls: 1, unknownCalls: 0, kind: "guess" }]) expect(asCost(bad)).toBeNull();
+  expect(asTutorReply({ on: true, blocks: [], cost: { usd: 0.02, calls: 1, unknownCalls: 0, kind: "reported" } })).toMatchObject({ cost: r(0.02) });
+});
+
+test("a unit's chip goes to the unit in its track", () => {
+  expect(unitHref("unit/calculus-1/7")).toBe("/course.html#/track/calculus-1/7");
+  expect(unitHref("odd")).toBe("/course.html#/");
 });

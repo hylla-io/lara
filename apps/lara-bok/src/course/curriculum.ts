@@ -86,6 +86,10 @@ export interface Unit {
   reviews: string[];
   /** What the unit's concepts need from other tracks: the concept and its track (null when it is held). */
   needsFrom: { concept: string; track: string | null }[];
+  /** A fun track's unit: the contest or book it belongs to, for a page that groups units. */
+  group?: string;
+  /** A fun track's unit: the concepts its problems are tied to, most often first. It teaches none of them (concepts stays empty). */
+  ties?: string[];
 }
 
 export interface Track {
@@ -115,8 +119,118 @@ export const DEFAULT_PART_CONCEPTS = 120;
 export const MAX_UNIT_CONCEPTS = 14;
 /** Book problems a unit lists at most; every problem stays on its concepts' pages. */
 export const MAX_UNIT_PROBLEMS = 6;
-/** Problems of a fun track's unit. */
-export const FUN_UNIT_PROBLEMS = 8;
+/** Problems of a fun track's unit at most, when it is cut by rule (a run of a puzzle book, a long heading or topic). */
+export const FUN_UNIT_PROBLEMS = 10;
+/** A puzzle book's topic (its problems' most common tied concept) makes a unit of its own from this many problems. */
+export const MIN_TOPIC_PROBLEMS = 3;
+/** Concepts a fun unit lists as its ties at most. */
+export const MAX_UNIT_TIES = 6;
+
+/** A fun track's unit by rule, before its id: a title, its group, its problems in order and the concepts they are tied to. */
+export interface SetUnit {
+  title: string;
+  group: string;
+  problems: string[];
+  ties: string[];
+}
+
+const yearOf = (chapter: string | undefined): number | null => {
+  const m = /\b((?:19|20)\d{2})$/u.exec(chapter ?? "");
+  return m ? Number(m[1]) : null;
+};
+const numberOf = (p: Graph["problems"][number]): string => /^Problem\s+(.+)$/u.exec(p.span?.section ?? "")?.[1] ?? p.id.split("/").pop()!;
+
+/** The concepts some problems are tied to, most often first, ties by first seen, at most MAX_UNIT_TIES. */
+export function unitTies(problems: readonly Graph["problems"][number][]): string[] {
+  const n = new Map<string, number>();
+  for (const p of problems) for (const c of new Set(p.concepts)) n.set(c, (n.get(c) ?? 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1]).slice(0, MAX_UNIT_TIES).map(([c]) => c);
+}
+
+/**
+ * A fun track's units by rule, every problem in exactly one. Problems keep the order of their
+ * sets (the course file's order). Olympiad problems: one unit per contest and year ("IMO
+ * 1976"), contests in the course's order, years ascending, grouped by contest. Puzzles: grouped
+ * by book; within a book, by the book's own headings where its file has them (cut into runs of
+ * FUN_UNIT_PROBLEMS); else a topic of at least MIN_TOPIC_PROBLEMS problems (each tied problem
+ * counted under its concept most common in the book) is a unit named by the concept, and the
+ * rest go in runs of at most FUN_UNIT_PROBLEMS in the book's order ("Problems 11–20"). A book's
+ * units follow the place of their first problem. Each unit lists its ties (unitTies).
+ */
+export function setUnits(graph: Graph, problems: readonly Graph["problems"][number][], kind: SetKind): SetUnit[] {
+  const titleOf = new Map(graph.concepts.map((c) => [c.id, c.title]));
+  const bySource = new Map<string, Graph["problems"][number][]>();
+  for (const p of problems) {
+    const s = p.span?.source ?? "";
+    bySource.set(s, [...(bySource.get(s) ?? []), p]);
+  }
+  const out: SetUnit[] = [];
+  const cut = (title: string, group: string, ps: readonly Graph["problems"][number][]): SetUnit[] => {
+    const parts: SetUnit[] = [];
+    for (let i = 0; i < ps.length; i += FUN_UNIT_PROBLEMS) parts.push({ title, group, problems: ps.slice(i, i + FUN_UNIT_PROBLEMS).map((p) => p.id), ties: unitTies(ps.slice(i, i + FUN_UNIT_PROBLEMS)) });
+    if (parts.length > 1) parts.forEach((u, k) => (u.title = title + " (" + (k + 1) + ")"));
+    return parts;
+  };
+  for (const [source, ps] of bySource) {
+    const sourceTitle = graph.sources.find((s) => s.id === source)?.title ?? source;
+    if (kind === "olympiad") {
+      const byChapter = new Map<string, Graph["problems"][number][]>();
+      for (const p of ps) {
+        const c = p.span?.chapter ?? sourceTitle;
+        byChapter.set(c, [...(byChapter.get(c) ?? []), p]);
+      }
+      const chapters = [...byChapter.keys()];
+      const order = chapters.map((c, i) => ({ c, i, y: yearOf(c) })).sort((a, b) => (a.y ?? Infinity) - (b.y ?? Infinity) || a.i - b.i);
+      const group = (chapters[0] ?? sourceTitle).replace(/\s+(?:19|20)\d{2}$/u, "");
+      for (const { c } of order) {
+        const mine = byChapter.get(c)!;
+        out.push({ title: c, group, problems: mine.map((p) => p.id), ties: unitTies(mine) });
+      }
+      continue;
+    }
+    const group = (ps[0]?.span?.chapter ?? sourceTitle);
+    const at = new Map(ps.map((p, i) => [p.id, i]));
+    const units: SetUnit[] = [];
+    if (ps.some((p) => p.local?.heading !== undefined)) {
+      let run: Graph["problems"][number][] = [];
+      let heading: string | undefined;
+      const flush = (): void => {
+        if (run.length > 0) units.push(...cut(heading ?? "Problems " + numberOf(run[0]!) + "–" + numberOf(run[run.length - 1]!), group, run));
+        run = [];
+      };
+      for (const p of ps) {
+        if (p.local?.heading !== heading) (flush(), (heading = p.local?.heading));
+        run.push(p);
+      }
+      flush();
+    } else {
+      const freq = new Map<string, number>();
+      for (const p of ps) for (const c of new Set(p.concepts)) freq.set(c, (freq.get(c) ?? 0) + 1);
+      const topicOf = (p: Graph["problems"][number]): string | null => p.concepts.reduce<string | null>((best, c) => (best === null || (freq.get(c) ?? 0) > (freq.get(best) ?? 0) ? c : best), null);
+      const byTopic = new Map<string, Graph["problems"][number][]>();
+      for (const p of ps) {
+        const t = topicOf(p);
+        if (t !== null) byTopic.set(t, [...(byTopic.get(t) ?? []), p]);
+      }
+      const inTopic = new Set<string>();
+      for (const [t, mine] of byTopic) {
+        if (mine.length < MIN_TOPIC_PROBLEMS) continue;
+        units.push(...cut(titleOf.get(t) ?? t, group, mine));
+        for (const p of mine) inTopic.add(p.id);
+      }
+      const rest = ps.filter((p) => !inTopic.has(p.id));
+      for (let i = 0; i < rest.length; i += FUN_UNIT_PROBLEMS) {
+        const run = rest.slice(i, i + FUN_UNIT_PROBLEMS);
+        const a = numberOf(run[0]!);
+        const b = numberOf(run[run.length - 1]!);
+        units.push({ title: a === b ? "Problem " + a : "Problems " + a + "–" + b, group, problems: run.map((p) => p.id), ties: unitTies(run) });
+      }
+    }
+    units.sort((x, y) => at.get(x.problems[0]!)! - at.get(y.problems[0]!)!);
+    out.push(...units);
+  }
+  return out;
+}
 
 export const UNITS_SCHEMA: JsonSchema = {
   type: "object", additionalProperties: false, required: ["units"],
@@ -626,14 +740,9 @@ function assemble(
   const out: Track[] = tracks.map((spec) => {
     let given: Omit<Unit, "id" | "reviews">[];
     if (spec.sets !== undefined) {
-      const kinds = spec.sets;
-      const ps = graph.problems.filter((p) => kinds.includes(setProblems.get(p.id)!));
-      given = [];
-      for (let i = 0; i < ps.length; i += FUN_UNIT_PROBLEMS) {
-        const slice = ps.slice(i, i + FUN_UNIT_PROBLEMS);
-        const src = graph.sources.find((s) => s.id === slice[0]!.span?.source)?.title ?? spec.name;
-        given.push({ title: title(src.split(/\s+/u).slice(0, 4).join(" ") + " " + (i + 1) + "–" + (i + slice.length), spec.name), concepts: [], readings: [], problems: slice.map((p) => p.id), needsFrom: [] });
-      }
+      given = spec.sets.flatMap((kind) => setUnits(graph, graph.problems.filter((p) => setProblems.get(p.id) === kind), kind)).map((u) => ({
+        title: title(u.title, spec.name), concepts: [], readings: [], problems: u.problems, needsFrom: [], group: u.group, ties: u.ties,
+      }));
     } else {
       given = (unitsOf.get(spec.id) ?? []).map((u, k) => {
         const places = new Map<string, Reading>();

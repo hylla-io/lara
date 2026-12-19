@@ -27,7 +27,7 @@
  * rate was, and so the same picture.
  */
 import { silentNarrator, type Narrator, type SpeechHandle, type TrackHandle, type VoiceFailure } from "./narrator.ts";
-import { sceneDuration, sceneTimeline, sentencesOf, spokenOf, usableAudio, type Scene, type Timeline } from "./scene.ts";
+import { audioSeconds, sceneDuration, sceneTimeline, sentencesOf, spokenOf, usableAudio, type NarrationAudio, type Scene, type Timeline } from "./scene.ts";
 import { clamp } from "./time.ts";
 
 export interface PlayerOptions {
@@ -245,7 +245,7 @@ export function createPlayer(options: PlayerOptions): Player {
   };
 
   /** Plays the scene's audio from where the picture is; the clock waits for it, then follows it. */
-  const playTrack = (src: string, track: NonNullable<Narrator["track"]>): void => {
+  const playTrack = (audio: NarrationAudio, track: NonNullable<Narrator["track"]>): void => {
     const token = speech.token;
     const sceneAt = index;
     speech.active = true;
@@ -253,8 +253,9 @@ export function createPlayer(options: PlayerOptions): Player {
     speech.heard = false;
     speech.startedAt = now;
     const handle = track.call(narrator, {
-      src,
-      from: clock * rate,
+      src: audio.src,
+      // A scene that is one part of a longer file starts at its offset in that file.
+      from: (audio.offset ?? 0) + clock * rate,
       rate,
       onStart: () => {
         if (token !== speech.token) return;
@@ -294,7 +295,7 @@ export function createPlayer(options: PlayerOptions): Player {
     if (!narrator.gates || muted || soundBlocked) return;
     const audio = usableAudio(scene().narration);
     if (audio !== null && narrator.track !== undefined && !brokenAudio.has(index)) {
-      playTrack(audio.src, narrator.track);
+      playTrack(audio, narrator.track);
       return;
     }
     const sentences = sentencesOf(scene().narration);
@@ -308,7 +309,9 @@ export function createPlayer(options: PlayerOptions): Player {
 
   const enter = (i: number): void => {
     index = Math.max(0, Math.min(scenes.length - 1, Math.floor(i)));
-    clock = 0;
+    // A scene stepped to while paused shows its finished picture, as the first one does at the start; playing, it
+    // starts from its beginning. Play from the end starts the scene again.
+    clock = !playing && options.startAtEnd !== false ? duration() : 0;
     hold = 0;
     pinned = reduced;
     if (playing) speakFrom(0);
@@ -353,8 +356,18 @@ export function createPlayer(options: PlayerOptions): Player {
       const d = duration();
       if (speech.active && speech.mode === "audio") {
         // The audio is the clock: hold until sound starts, then follow the file.
-        const t = speech.heard ? speech.track?.time() : null;
-        if (t !== null && t !== undefined && Number.isFinite(t)) clock = Math.min(d, quantizeSeconds(Math.max(0, t) / rate));
+        const file = speech.heard ? speech.track?.time() : null;
+        const part = usableAudio(scene().narration);
+        const offset = part?.offset ?? 0;
+        const t = file === null || file === undefined ? null : file - offset;
+        if (t !== null && Number.isFinite(t)) clock = Math.min(d, quantizeSeconds(Math.max(0, t) / rate));
+        // A part of a longer file ends at its own length: the next part's voice is the next scene's.
+        if (t !== null && part !== null && part.offset !== undefined && t >= (part.duration ?? audioSeconds(part))) {
+          speech.track?.cancel();
+          speech.track = null;
+          speech.active = false;
+          speech.mode = "none";
+        }
       } else clock = quantizeSeconds(clock + step);
       if (!speech.active && speech.retryFrom >= 0 && speech.retryFrom < timeline().sentenceCount) {
         if (clock >= timeline().at(speech.retryFrom) * d) speakFrom(speech.retryFrom);

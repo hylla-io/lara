@@ -4,7 +4,7 @@
  * hints to POST /api/course/hint; the server never sends an answer value, so none is shown before
  * it is earned. Course text goes in as text, never as HTML.
  */
-import type { AnswerReply, GameBody, ProblemBody } from "lara-delat";
+import type { AnswerReply, CourseBlock, GameBody, ProblemBody, SetSource } from "lara-delat";
 import { blocksView } from "./content-views.ts";
 import { API_COURSE_ANSWER, API_COURSE_HINT, answerInput, asAnswer, asHint, bookPlace, GAME_WORDS, hintsLeft, nextRoute, routeHash, sendFailure, tutorHref, verdictWords } from "./course-data.ts";
 import { el, postJson } from "./dom.ts";
@@ -71,16 +71,47 @@ function hintsBox(body: (n: number) => Record<string, unknown>, count: number, c
   return el("div", { class: "sect" }, [list, el("div", { class: "btns" }, [button]), status]);
 }
 
+// ---- a problem set's text --------------------------------------------------------------------------
+
+/** A link's host for its words: "imo-official.org"; the address itself when it does not read. */
+function hostOf(link: string): string {
+  try {
+    return new URL(link).host.replace(/^www\./u, "");
+  } catch {
+    return link;
+  }
+}
+
+/**
+ * The statement of a problem set's problem, as the server read it: from his own copy, from the
+ * course when the source may be shared, or, when the file is not on the Mac, its name and where
+ * the text is. Then one quiet line: where it comes from, and where it is published.
+ */
+export function setStatement(statement: readonly CourseBlock[], from: SetSource, name: string): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  if (statement.length > 0) out.push(...blocksView(statement));
+  else {
+    out.push(el("p", { text: name }));
+    out.push(el("p", { class: "muted", text: from.copy === "changed" ? "Your copy, " + from.file + ", no longer holds this problem." : "The text is in " + from.file + ", which is not on this Mac." }));
+  }
+  const line = el("p", { class: "small muted set-from", text: (from.copy === "own" ? "From your own copy of " : "From ") + from.title });
+  if (from.link !== null) line.append(" · ", el("a", { text: hostOf(from.link), attrs: { href: from.link, target: "_blank", rel: "noopener noreferrer" } }));
+  out.push(line);
+  return out;
+}
+
 // ---- a problem -----------------------------------------------------------------------------------
 
 export function drawProblem(p: ProblemBody, ctx: WorkContext): Node[] {
   const titleId = uid("p");
   const tabs = el("div", { class: "tabs", attrs: { "aria-hidden": "true" } }, [el("span", { class: "on", text: p.done ? "Problem · done" : "Problem" })]);
-  if (p.book) tabs.append(el("span", { text: p.book.section ? p.book.title + " · " + bookPlace(p.book.section.split(" / ").pop() ?? null) : p.book.title }));
+  // A set's problem is named by its place ("IMO 1976 · Problem 2"); its source is said once, under the statement.
+  if (p.from) tabs.append(el("span", { text: p.title }));
+  else if (p.book) tabs.append(el("span", { text: p.book.section ? p.book.title + " · " + bookPlace(p.book.section.split(" / ").pop() ?? null) : p.book.title }));
   const card = el("section", { class: "index problem-card", attrs: { "aria-labelledby": titleId } }, [
     tabs,
     el("h1", { class: "sr", text: "Problem: " + p.title, attrs: { id: titleId, tabindex: "-1" } }),
-    el("div", { class: "q" }, blocksView(p.statement)),
+    el("div", { class: "q" }, p.from ? setStatement(p.statement, p.from, p.title) : blocksView(p.statement)),
   ]);
   const out: Node[] = [card];
   const verdict = verdictBox();
@@ -205,7 +236,10 @@ export function drawGame(g: GameBody, ctx: WorkContext, another: string | null =
     }
     case "daily-puzzle":
     case "olympiad-of-the-week": {
-      out.push(el("p", { class: "lede sect", text: g.problem.title }));
+      // The problem's real statement, read as the problem page reads it; its name alone when the server sent none.
+      if (g.statement !== undefined && g.from !== undefined) {
+        out.push(el("p", { class: "small muted sect", text: g.problem.title }), el("div", { class: "card q game-q" }, setStatement(g.statement, g.from, g.problem.title)));
+      } else out.push(el("p", { class: "lede sect", text: g.problem.title }));
       out.push(el("div", { class: "btns sect" }, [el("a", { class: "btn primary lg", text: g.problem.done ? "Open it again" : "Open the problem", attrs: { href: routeHash({ kind: "problem", id: g.problem.id }) } })]));
       if (g.form === "olympiad-of-the-week") {
         const hints = hintsBox((n) => ({ game: g.id, n }), g.hintCount, ctx);

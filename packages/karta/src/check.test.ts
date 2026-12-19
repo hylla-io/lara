@@ -90,6 +90,15 @@ describe("checkGraph", () => {
     expect(faults.map((f) => f.id)).toEqual(["lin/linear-map", "lin/lesson-1", "lin/tour", "scene/span-plane"]);
   });
 
+  test("a problem of a problem set, which points to its text in a local file, may wait untied; any other problem may not", () => {
+    const g = linearAlgebra();
+    g.problems[0]!.concepts = [];
+    g.problems[0]!.local = { set: "lin", key: "#1", file: "../sets/lin.md", line: 3 };
+    expect(checkGraph(g)).toEqual([]);
+    delete g.problems[0]!.local;
+    expect(checkGraph(g).map((f) => f.code)).toEqual(["problem-without-concept"]);
+  });
+
   test("assertGraph throws every fault in one plain message", () => {
     const g = linearAlgebra();
     g.problems[0]!.concepts = [];

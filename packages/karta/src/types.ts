@@ -119,6 +119,22 @@ export interface Problem {
   solution: Block[];
   span?: Span;
   redistributable?: boolean;
+  /** For a problem of a problem set: where its text sits in the learner's own copy. */
+  local?: LocalText;
+}
+
+/**
+ * A pointer to a problem's text in a local file, never the text: the set (its source id), the
+ * problem's key in the set ("1976#2", "#12"), the file as the course file names it, the 1-based
+ * line where the problem starts, and the heading it sits under when the file has one. A reader
+ * on the learner's own machine reads the text at view time; the graph stays shareable.
+ */
+export interface LocalText {
+  set: string;
+  key: string;
+  file: string;
+  line: number;
+  heading?: string;
 }
 
 export interface Scene {

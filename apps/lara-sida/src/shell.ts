@@ -402,7 +402,9 @@ export function mountShell(options: ShellOptions): Shell {
     ol.replaceChildren(
       ...trail.map((s, i) => {
         const last = i === trail.length - 1;
-        return last || !s.href ? make("li", last ? { "aria-current": "page" } : {}, [s.label]) : make("li", {}, [make("a", { href: s.href }, [s.label])]);
+        // A step's label may hold mathematics ("Why $\sqrt{2}$ is irrational"): drawn, never shown as raw LaTeX.
+        const label = inlineMathNodes(s.label, 15);
+        return last || !s.href ? make("li", last ? { "aria-current": "page" } : {}, label) : make("li", {}, [make("a", { href: s.href }, label)]);
       }),
     );
   };

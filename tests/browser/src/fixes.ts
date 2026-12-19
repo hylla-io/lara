@@ -234,7 +234,9 @@ export async function fixesSteps(suite: Suite, browser: Browser, shots: string):
       await suite.step("fixes " + name + ": a kept explainer draws \\lim as one upright word", async () => {
         await page.goto(base + "/paj.html#x/" + explainer);
         await page.locator(".paj-player svg").first().waitFor();
-        // The second step writes \\lim on its card: scrub through the scene until it is on the stage.
+        // The second step writes \\lim on its card: go to it (one scene a step), then scrub until it is on the stage.
+        await page.getByRole("button", { name: "Next scene" }).click();
+        await eventually("the second step", async () => (await page.locator('.paj-chips [aria-current="step"]').getAttribute("data-scene")) === "1");
         const scrub = page.getByLabel("Position in scene");
         const max = Number((await scrub.getAttribute("max")) ?? "0");
         assert(max > 0, "the scrubber has no length");

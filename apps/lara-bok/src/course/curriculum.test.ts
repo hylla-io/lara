@@ -6,7 +6,7 @@ import { memoryStore } from "../state.ts";
 import { answering, json, partConcepts, unitsAnswer } from "./course.test-support.ts";
 import { joinCount, stageDCount } from "./counts.ts";
 import {
-  splitUnrelatedBooks, type Curriculum, curriculumLayout, LEARNER_TRACKS, MAX_UNIT_CONCEPTS, MAX_UNIT_PROBLEMS, placementFaults, planCurriculum, readUnits, repairUnits, type TrackSpec,
+  splitUnrelatedBooks, type Curriculum, curriculumLayout, LEARNER_TRACKS, MAX_UNIT_CONCEPTS, MAX_UNIT_PROBLEMS, placementFaults, planCurriculum, readUnits, repairUnits, setUnits, type TrackSpec, unitTies,
 } from "./curriculum.ts";
 import { CANDIDATES_PER_SMALLER_CONCEPT, coursePlan } from "./plan.ts";
 import { routeConcepts, teachingOrder } from "./routing.ts";
@@ -309,8 +309,54 @@ describe("fun tracks and tracks with no content", () => {
     const r = await planCurriculum({ graph: g, model, store: memoryStore(), calls: "j/c.jsonl", tracks, setProblems: new Map(g.problems.map((p) => [p.id, "puzzle" as const])) });
     expect(model.requests).toHaveLength(1);
     expect(r.held).toEqual([]);
-    expect(r.curriculum!.tracks.map((t) => [t.id, t.empty, t.units.map((u) => u.problems.length)])).toEqual([["proof-writing", false, [0]], ["linear-algebra", true, []], ["puzzles", false, [8, 2]]]);
-    expect(r.curriculum!.tracks[2]!.units[0]!.title).toBe("Pocket Puzzles 1–8");
+    expect(r.curriculum!.tracks.map((t) => [t.id, t.empty, t.units.map((u) => u.problems.length)])).toEqual([["proof-writing", false, [0]], ["linear-algebra", true, []], ["puzzles", false, [10]]]);
+    // All ten share one tied concept: one topic unit named by it, in its book's group, the concept listed as its tie, none taught.
+    expect(r.curriculum!.tracks[2]!.units[0]).toMatchObject({ title: "Idea a", group: "Pocket Puzzles", ties: ["pf/a"], concepts: [] });
+  });
+});
+
+describe("fun units by rule (setUnits)", () => {
+  type P = Graph["problems"][number];
+  const setP = (src: string, chapter: string, n: number, concepts: string[] = [], heading?: string): P => ({
+    ...problem(src + "/" + chapter.replace(/\s+/gu, "-") + "-" + n, ["x"]), concepts,
+    span: { source: src, chapter, section: "Problem " + n }, local: { set: src, key: n + "", file: src + ".md", line: n, ...(heading !== undefined ? { heading } : {}) },
+  });
+  const g = (problems: P[], concepts = ["c/a", "c/b", "c/c"]): Graph => ({
+    ...emptyGraph(), sources: [source("imo", "IMO problems"), source("put", "Putnam problems"), source("bk", "A Puzzle Book")], concepts: concepts.map((c) => concept(c, "Chapter 1")), problems,
+  });
+
+  test("olympiad: one unit per contest and year, contests in the course's order, years ascending, grouped by contest; untied problems too", () => {
+    const ps = [setP("imo", "IMO 1977", 1, ["c/a"]), setP("imo", "IMO 1976", 1), setP("imo", "IMO 1976", 2, ["c/a", "c/b"]), setP("put", "Putnam 1990", 1, ["c/b"]), setP("put", "Putnam 1985", 3)];
+    const units = setUnits(g(ps), ps, "olympiad");
+    expect(units.map((u) => [u.group, u.title, u.problems.length, u.ties])).toEqual([
+      ["IMO", "IMO 1976", 2, ["c/a", "c/b"]], ["IMO", "IMO 1977", 1, ["c/a"]], ["Putnam", "Putnam 1985", 1, []], ["Putnam", "Putnam 1990", 1, ["c/b"]],
+    ]);
+    expect(units.flatMap((u) => u.problems).sort()).toEqual(ps.map((p) => p.id).sort());
+  });
+
+  test("puzzles: by the book's own headings, cut into runs of ten", () => {
+    const ps = [...Array.from({ length: 12 }, (_, i) => setP("bk", "A Puzzle Book", i + 1, [], "Money puzzles")), setP("bk", "A Puzzle Book", 13, ["c/a"], "Clock puzzles")];
+    expect(setUnits(g(ps), ps, "puzzle").map((u) => [u.title, u.problems.length])).toEqual([["Money puzzles (1)", 10], ["Money puzzles (2)", 2], ["Clock puzzles", 1]]);
+  });
+
+  test("puzzles without headings: a topic of three or more is a unit named by its concept; the rest in runs of at most ten in the book's order", () => {
+    const tied = [2, 5, 9].map((n) => setP("bk", "A Puzzle Book", n, ["c/b", "c/a"]));
+    const untied = [1, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15].map((n) => setP("bk", "A Puzzle Book", n));
+    const lone = setP("bk", "A Puzzle Book", 16, ["c/c"]);
+    const ps = [...tied, ...untied, lone].sort((a, b) => a.local!.line - b.local!.line);
+    const units = setUnits(g(ps, ["c/a", "c/b", "c/c"]), ps, "puzzle");
+    // Units follow the place of their first problem; a lone topic goes with the runs.
+    expect(units.map((u) => [u.title, u.problems.length, u.ties])).toEqual([
+      ["Problems 1–13", 10, []], ["Idea b", 3, ["c/b", "c/a"]], ["Problems 14–16", 3, ["c/c"]],
+    ]);
+    // Every problem placed once: the sum of the units is the set.
+    expect(units.reduce((n, u) => n + u.problems.length, 0)).toBe(ps.length);
+    expect(new Set(units.flatMap((u) => u.problems)).size).toBe(ps.length);
+  });
+
+  test("a unit's ties: most often first, at most six", () => {
+    const ps = Array.from({ length: 8 }, (_, i) => setP("bk", "A Puzzle Book", i + 1, ["c/" + i, ...(i < 3 ? ["c/z"] : [])]));
+    expect(unitTies(ps)).toEqual(["c/z", "c/0", "c/1", "c/2", "c/3", "c/4"]);
   });
 });
 

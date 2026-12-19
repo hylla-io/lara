@@ -207,6 +207,59 @@ export function batchShortlist(index: ConceptIndex, found: readonly (readonly Sc
   return [...ranked, ...index.broad.filter((id) => !ranked.includes(id))];
 }
 
+/**
+ * Families of concepts an olympiad problem or a puzzle names by its topic words, not by a concept's
+ * own words: "divides", "remainder", "f(x)", "how many ways". words is matched against the
+ * problem's text, title against the graph's concept titles. One look at the sets, not a
+ * measurement. Used to find candidates for problems the word-overlap shortlist gave none that
+ * fit (familyCandidates); the tagging run itself does not use them, so its logged calls hold.
+ */
+export const TOPIC_FAMILIES: readonly { name: string; words: RegExp; title: RegExp }[] = [
+  { name: "divisibility", words: /\bdivis|\bdivides?\b|\bmultiples? of\b|\bfactors?\b/iu, title: /divisib|^divides$|division algorithm|greatest common divisor|least common multiple/iu },
+  { name: "primes", words: /\bprimes?\b/iu, title: /^primes?(?: numbers?)?$|^prime factori[sz]ation|fundamental theorem of arithmetic/iu },
+  { name: "congruences", words: /\bmod(?:ulo)?\b|congruen|\bremainders?\b/iu, title: /congruen|modular arithmetic|^integers modulo/iu },
+  { name: "inequalities", words: /inequalit|≥|≤|\\geq?\b|\\leq?\b|\bmaximum\b|\bminimum\b/iu, title: /^inequalit|am-gm|cauchy.schwarz|^triangle inequality|arithmetic mean/iu },
+  { name: "polynomials", words: /polynomial|\broots?\b|coefficients?/iu, title: /^polynomials?$|factor theorem|remainder theorem|(?:roots?|zeros?) of (?:a )?polynomial/iu },
+  { name: "functional equations", words: /functional equation|\bf\s*\(\s*[xyn]\s*\)|\bfunctions? f\b/iu, title: /functional equation|^functions?$|composition of functions|injective|surjective|one-to-one/iu },
+  { name: "sequences", words: /\bsequences?\b|recurren|\ba_\{?n|\bterms?\b/iu, title: /^sequences?$|recurrence|arithmetic sequence|geometric sequence/iu },
+  { name: "counting", words: /how many|number of (?:ways|subsets|arrangements)|\barrangements?\b|permutations?|combinations?/iu, title: /combinatori|counting principle|multiplication principle|^permutations?|^combinations?|binomial coefficient/iu },
+  { name: "pigeonhole", words: /pigeon|\bat least two\b|\bamong any\b|\bmust (?:contain|have)\b/iu, title: /pigeon-?hole/iu },
+  { name: "induction", words: /\bfor (?:all|every|each) (?:positive )?integers?\b|\bfor every n\b|\bn\s*(?:≥|\\geq?)\s*\d/iu, title: /\binduction\b/iu },
+  { name: "graphs", words: /\bvertices\b|\bedges?\b|\btournament\b|\bfriends?\b|\bacquainted\b|\bconnected\b/iu, title: /^graphs?$|graph theory|^vertex|^trees?$|^paths?$/iu },
+  { name: "triangles", words: /\btriangles?\b/iu, title: /^triangles?$|pythagorean|law of (?:sines|cosines)|similar triangles|right triangle/iu },
+  { name: "circles", words: /\bcircles?\b|circum|\bradius\b|\btangent\b/iu, title: /^circles?$|equation of a circle|unit circle|inscribed angle|^tangent lines?$/iu },
+  { name: "angles", words: /\bangles?\b|∠|\bdegrees?\b/iu, title: /^angles?$|radian|degree measure|angle measure/iu },
+  { name: "probability", words: /probabilit|\brandom(?:ly)?\b|\bchance\b|\bexpected\b|\bdice\b|\bcoins?\b/iu, title: /probabilit|expected value|random variable/iu },
+  { name: "parity", words: /\beven\b|\bodd\b|\bparity\b/iu, title: /\bparity\b|^even and odd|even function|odd function/iu },
+  { name: "linear equations", words: /how much|how many|\bshare\b|\bcost\b|\bprice\b|\byears? old\b|\bolder\b|\byounger\b|\bshillings?\b|\bpence\b|\bdollars?\b/iu, title: /systems? of (?:linear )?equations|^linear equations?|solving (?:linear )?equations/iu },
+  { name: "ratio and percent", words: /\bper cent|percent|%|\bratio\b|\bproportion|times as (?:many|much)/iu, title: /^percent|^ratios?$|proportion/iu },
+  { name: "logic", words: /\bsyllogism|\bpremiss|\bpremise|\bconclusion\b|\bno \w+ (?:are|is)\b|\ball \w+ are\b/iu, title: /syllogism|^logic$|propositional|implication|quantifier|conditional statement|logical equivalence/iu },
+];
+
+/** Concepts a family offers at most: the shortest titles that match, the most general. */
+export const PER_FAMILY = 2;
+
+/** Each family's concepts in a graph: the PER_FAMILY live concepts with the shortest matching titles. */
+export function familyIndex(graph: Graph): Map<string, string[]> {
+  const folded = canonicalIds(graph);
+  const out = new Map<string, string[]>();
+  for (const f of TOPIC_FAMILIES) {
+    // Distinct titles: two books' "Function" is one candidate, not two.
+    const seen = new Set<string>();
+    const ids = graph.concepts.filter((c) => !folded.has(c.id) && f.title.test(c.title)).sort((x, y) => x.title.length - y.title.length || cmp(x.id, y.id))
+      .filter((c) => !seen.has(c.title.toLowerCase()) && (seen.add(c.title.toLowerCase()), true)).slice(0, PER_FAMILY).map((c) => c.id);
+    if (ids.length > 0) out.set(f.name, ids);
+  }
+  return out;
+}
+
+/** The concepts of every family a problem's text names, in family order, each once. */
+export function familyCandidates(families: ReadonlyMap<string, readonly string[]>, problem: string): string[] {
+  const out: string[] = [];
+  for (const f of TOPIC_FAMILIES) if (f.words.test(problem)) for (const id of families.get(f.name) ?? []) if (!out.includes(id)) out.push(id);
+  return out;
+}
+
 /** The longest line one concept takes in a tagging message. */
 export const MAX_CANDIDATE_CHARS = 160;
 

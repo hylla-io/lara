@@ -16,6 +16,7 @@ import { COURSE_NOT_BUILT, isRecord, TUTOR_OFF, type TutorBlockView, type TutorR
 import { createTutor, fileNotesStore, parseTutorState, placeKey, type Tutor, type TutorState, type Where } from "lara-larare";
 import type { Model } from "uttag";
 import { privateTextFile, type TextFile } from "./files.ts";
+import { type CostMeter, isExplainerCall, metered, todayCost } from "./spend.ts";
 
 export const API_TUTOR = "/api/tutor";
 export const API_TUTOR_ASK = "/api/tutor/ask";
@@ -66,6 +67,8 @@ export interface TutorRouteDeps {
   readonly unit?: (id: string) => Promise<UnitPlace | null>;
   readonly sessionFile: TextFile;
   readonly log: (line: string) => void;
+  /** The tutor's ledger, so an answer can say what it cost and the page today's total; none in tests that need none. */
+  readonly cost?: CostMeter;
 }
 
 /** What the server adds for a unit: its title, and its concepts' and problems' ids. */
@@ -201,7 +204,8 @@ export function createTutorRoute(deps: TutorRouteDeps): TutorRoute {
     const turns = await turn.then(async () => keptTurns(await saved(), keyOfPlace(asked.place)));
     // The place's name, for a page that cannot read it from the graph (a unit's title is the plan's).
     const title = asked.place === null || graph === null ? null : "concept" in asked.place ? (graph.concepts.find((c) => c.id === (asked.place as { concept: string }).concept)?.title ?? null) : "unit" in asked.place ? ((await deps.unit?.((asked.place as { unit: string }).unit))?.title ?? null) : null;
-    return json(200, { v: 1, on: reason === null, reason, turns, ...(title !== null ? { place: { title } } : {}) } satisfies TutorStateView & { place?: { title: string } });
+    const today = await todayCost(deps.cost);
+    return json(200, { v: 1, on: reason === null, reason, turns, ...(today !== null ? { today } : {}), ...(title !== null ? { place: { title } } : {}) } satisfies TutorStateView & { place?: { title: string } });
   };
 
   const ask = async (raw: string): Promise<Response> => {
@@ -222,12 +226,13 @@ export function createTutorRoute(deps: TutorRouteDeps): TutorRoute {
     if (!found.ok) return refuse(404, "not-found", found.message);
     const where = found.where;
     // One question at a time, so the kept conversation is never written by two at once.
-    const run = turn.then(async () => {
+    // What this answer cost: the tutor's own calls in the ledger while it was answered (an explainer made meanwhile is not counted).
+    const run = turn.then(() => metered(deps.cost, (e) => !isExplainerCall(e), async () => {
       const tutor = await tutorFor(graph);
       const reply = await tutor.ask(body.question as string, { ...(where !== undefined ? { where } : {}), mastery: await deps.strengths() });
       await deps.sessionFile.write(JSON.stringify(tutor.state()) + "\n");
       return reply;
-    });
+    }));
     turn = run.catch(() => undefined);
     let reply;
     try {
@@ -236,7 +241,8 @@ export function createTutorRoute(deps: TutorRouteDeps): TutorRoute {
       deps.log("lara-server: the tutor failed: " + (e as Error).message);
       return refuse(503, "tutor", "The tutor could not answer just now. Try again in a moment.");
     }
-    return json(200, { on: true, blocks: reply.blocks as TutorBlockView[], hintLevel: reply.hintLevel, gaveAnswer: reply.gaveAnswer } satisfies TutorReplyView);
+    const cost = reply.cost;
+    return json(200, { on: true, blocks: reply.value.blocks as TutorBlockView[], hintLevel: reply.value.hintLevel, gaveAnswer: reply.value.gaveAnswer, ...(cost !== null ? { cost } : {}) } satisfies TutorReplyView);
   };
 
   return {

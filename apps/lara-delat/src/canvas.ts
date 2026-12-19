@@ -82,11 +82,23 @@ export interface RegionImage {
   readonly height: number;
 }
 
+/** Whether Lean decided the statement, after it read it: "proved" (a tactic of a fixed list proved it), "refuted" (one proved its negation), "unknown" (neither). */
+export const LEAN_TRUTH = ["proved", "refuted", "unknown"] as const;
+export type LeanTruthVerdict = (typeof LEAN_TRUTH)[number];
+
+export interface LeanTruth {
+  readonly verdict: LeanTruthVerdict;
+  /** The tactic that closed it ("norm_num"), for "proved" and "refuted" only. */
+  readonly tactic?: string;
+}
+
 export interface LeanResult {
   readonly statement: string;
   readonly checked: LeanChecked;
   readonly by?: string;
   readonly errors?: readonly string[];
+  /** Only with checked "yes", from a service that tried: what Lean established about its truth, never more. */
+  readonly truth?: LeanTruth;
 }
 
 export interface GraphResult {
@@ -227,7 +239,7 @@ export function readRegionImage(v: unknown, where: string): RegionImage {
 }
 
 function readLean(v: unknown, where: string): LeanResult {
-  const r = exactKeys(v, where, ["statement", "checked"], ["by", "errors"]);
+  const r = exactKeys(v, where, ["statement", "checked"], ["by", "errors", "truth"]);
   if (!oneOf(LEAN_CHECKED, r.checked)) throw new ContractError(where + '.checked must be "yes", "no" or "not-run"');
   const by = optionalText(r.by, where + ".by", MAX_LEAN_BY);
   let errors: string[] | undefined;
@@ -235,7 +247,20 @@ function readLean(v: unknown, where: string): LeanResult {
     if (!Array.isArray(r.errors) || r.errors.length > MAX_LEAN_ERRORS) throw new ContractError(where + ".errors must be at most " + MAX_LEAN_ERRORS + " texts");
     errors = r.errors.map((e) => text(e, where + ".errors[]", MAX_LEAN_ERROR));
   }
-  return { statement: text(r.statement, where + ".statement", MAX_RESULT_TEXT), checked: r.checked, ...(by !== undefined ? { by } : {}), ...(errors !== undefined ? { errors } : {}) };
+  const truth = r.truth === undefined ? undefined : readTruth(r.truth, where + ".truth");
+  if (truth !== undefined && r.checked !== "yes") throw new ContractError(where + '.truth goes only with checked "yes"');
+  return { statement: text(r.statement, where + ".statement", MAX_RESULT_TEXT), checked: r.checked, ...(by !== undefined ? { by } : {}), ...(errors !== undefined ? { errors } : {}), ...(truth !== undefined ? { truth } : {}) };
+}
+
+/** The longest tactic name a truth may carry. */
+export const MAX_LEAN_TACTIC = 40;
+
+function readTruth(v: unknown, where: string): LeanTruth {
+  const r = exactKeys(v, where, ["verdict"], ["tactic"]);
+  if (!oneOf(LEAN_TRUTH, r.verdict)) throw new ContractError(where + '.verdict must be "proved", "refuted" or "unknown"');
+  const tactic = optionalText(r.tactic, where + ".tactic", MAX_LEAN_TACTIC);
+  if (tactic !== undefined && r.verdict === "unknown") throw new ContractError(where + ".tactic goes only with proved or refuted");
+  return { verdict: r.verdict, ...(tactic !== undefined ? { tactic } : {}) };
 }
 
 function readGraph(v: unknown, where: string): GraphResult {

@@ -28,6 +28,8 @@ MAX_IMPORTS = 20
 DEFAULT_IMPORTS = ("Mathlib",)
 STATEMENT_NAME = "fundera_statement"
 TRY_PREFIX = "fundera_try_"
+# The copies that try to prove the statement's negation: only for a closed statement (see is_closed).
+NEG_PREFIX = "fundera_neg_"
 # The fixed list /lean/try runs, in this order, each alone on its own copy.
 TACTICS = ("rfl", "norm_num", "simp", "ring", "linarith", "nlinarith", "positivity", "decide", "omega")
 # Each tactic gets this many heartbeats (Lean's deterministic work counter; its default is 200000).
@@ -179,8 +181,32 @@ def statement_layout(statement: Statement, imports: tuple[str, ...], opens: tupl
     return Layout("\n".join(lines) + "\n", (block,), (count - 1, count), ())
 
 
-def try_layout(statement: Statement, imports: tuple[str, ...], opens: tuple[str, ...], tactics: tuple[str, ...]) -> Layout:
-    """The /lean/try file: the statement with "sorry" (block 0), then one copy per tactic."""
+def is_closed(statement: Statement) -> bool:
+    """No free variables in the header: a bare proposition, or a header with no binders before its colon.
+
+    Only a closed statement has a negation fundera can write as it stands ("¬ (2 + 2 = 5)"); a header
+    with binders ("theorem t (x : ℝ) : ...") is tried as stated only.
+    """
+    return statement.bare or statement.rest.lstrip().startswith(":")
+
+
+def negated(statement: Statement) -> Statement:
+    """A closed statement's negation, "¬ (P)": P is one balanced term (lean_term), so the parentheses hold it."""
+    if not is_closed(statement):
+        raise ValueError("only a closed statement is negated")
+    proposition = statement.rest.lstrip()[1:]
+    return Statement(statement.text, None, " : ¬ (" + proposition + ")", statement.lead)
+
+
+def try_layout(
+    statement: Statement, imports: tuple[str, ...], opens: tuple[str, ...], tactics: tuple[str, ...], *, negate: bool = False
+) -> Layout:
+    """The /lean/try file: the statement with "sorry" (block 0), then one copy per tactic.
+
+    With negate (a closed statement only) the file then holds one copy of "¬ (P)" per tactic,
+    named fundera_neg_<i>, each after its own heartbeat cap and with no "intros" (that would
+    take P itself as a hypothesis and leave False, a goal most of these tactics cannot see through).
+    """
     lines = _header(imports, opens)
     blocks = [_block(lines, STATEMENT_NAME, statement, [":= by sorry"], [])]
     lines.append(f"#check {STATEMENT_NAME}")
@@ -193,6 +219,13 @@ def try_layout(statement: Statement, imports: tuple[str, ...], opens: tuple[str,
         blocks.append(_block(lines, name, statement, proof, [f"set_option maxHeartbeats {TRY_HEARTBEATS} in"]))
         lines.append(f"#print axioms {name}")
         axiom_lines.append(len(lines))
+    if negate:
+        opposite = negated(statement)
+        for index, tactic in enumerate(tactics):
+            name = f"{NEG_PREFIX}{index}"
+            blocks.append(_block(lines, name, opposite, [":= by", f"  {tactic}"], [f"set_option maxHeartbeats {TRY_HEARTBEATS} in"]))
+            lines.append(f"#print axioms {name}")
+            axiom_lines.append(len(lines))
     return Layout("\n".join(lines) + "\n", tuple(blocks), checks, tuple(axiom_lines))
 
 
@@ -356,10 +389,8 @@ def read_statement(result: Mapping[str, Any], layout: Layout, statement: Stateme
     }
 
 
-def read_try(result: Mapping[str, Any], layout: Layout, statement: Statement, tactics: tuple[str, ...]) -> dict[str, Any]:
-    """The /lean/try answer: the statement check, then which tactics closed the goal."""
-    messages = list(result["messages"])
-    answer = read_statement(result, layout, statement)
+def _axioms_of(messages: list[dict[str, Any]], layout: Layout) -> dict[str, list[str]]:
+    """What each "#print axioms" line said: the axioms of each copy's proof, by the copy's name."""
     axioms: dict[str, list[str]] = {}
     for message in messages:
         if message.get("line") in layout.axiom_lines and message["severity"] == "info":
@@ -367,28 +398,38 @@ def read_try(result: Mapping[str, Any], layout: Layout, statement: Statement, ta
             if found:
                 listed = found["list"]
                 axioms[found["name"]] = [a.strip() for a in listed.split(",") if a.strip()] if listed else []
-    outcomes = []
-    for index, tactic in enumerate(tactics, start=1):
-        name = f"{TRY_PREFIX}{index - 1}"
-        errors = [m for m in messages if m["severity"] == "error" and _block_of(m, layout, index)]
-        used = axioms.get(name)
-        closed = (
-            answer["elaborates"] and not result["timed_out"] and not errors and used is not None
-            and set(used) <= STANDARD_AXIOMS
-        )
-        if not answer["elaborates"]:
-            reason = "the statement does not elaborate"
-        elif result["timed_out"]:
-            reason = "Lean ran past its time limit"
-        elif errors:
-            reason = _redact(errors[0]["message"])[:300]
-        elif used is None:
-            reason = "Lean did not report the axioms of this proof"
-        elif not set(used) <= STANDARD_AXIOMS:
-            reason = "the proof uses " + ", ".join(sorted(set(used) - STANDARD_AXIOMS))
-        else:
-            reason = None
-        outcomes.append({"tactic": tactic, "closed": closed, "reason": reason, "axioms": used})
+    return axioms
+
+
+def _outcome(result: Mapping[str, Any], layout: Layout, answer: Mapping[str, Any], axioms: Mapping[str, list[str]], index: int, name: str, tactic: str) -> dict[str, Any]:
+    """Whether the copy in block index, named name, closed its goal: no error in it and only the standard axioms."""
+    messages = list(result["messages"])
+    errors = [m for m in messages if m["severity"] == "error" and _block_of(m, layout, index)]
+    used = axioms.get(name)
+    closed = bool(
+        answer["elaborates"] and not result["timed_out"] and not errors and used is not None
+        and set(used) <= STANDARD_AXIOMS
+    )
+    if not answer["elaborates"]:
+        reason = "the statement does not elaborate"
+    elif result["timed_out"]:
+        reason = "Lean ran past its time limit"
+    elif errors:
+        reason = _redact(errors[0]["message"])[:300]
+    elif used is None:
+        reason = "Lean did not report the axioms of this proof"
+    elif not set(used) <= STANDARD_AXIOMS:
+        reason = "the proof uses " + ", ".join(sorted(set(used) - STANDARD_AXIOMS))
+    else:
+        reason = None
+    return {"tactic": tactic, "closed": closed, "reason": reason, "axioms": used}
+
+
+def read_try(result: Mapping[str, Any], layout: Layout, statement: Statement, tactics: tuple[str, ...]) -> dict[str, Any]:
+    """The /lean/try answer: the statement check, then which tactics closed the goal."""
+    answer = read_statement(result, layout, statement)
+    axioms = _axioms_of(list(result["messages"]), layout)
+    outcomes = [_outcome(result, layout, answer, axioms, index, f"{TRY_PREFIX}{index - 1}", tactic) for index, tactic in enumerate(tactics, start=1)]
     closing = [o["tactic"] for o in outcomes if o["closed"]]
     answer.update({
         "tactics": outcomes,
@@ -397,3 +438,50 @@ def read_try(result: Mapping[str, Any], layout: Layout, statement: Statement, ta
         "heartbeats_per_tactic": TRY_HEARTBEATS,
     })
     return answer
+
+
+def read_truth(result: Mapping[str, Any], layout: Layout, statement: Statement, tactics: tuple[str, ...], *, negate: bool) -> dict[str, Any]:
+    """Whether Lean proved the statement, or (closed statements only) proved its negation, from a run of
+    try_layout(..., negate=negate). Never more than Lean established:
+
+    - "proved": a tactic closed the statement as stated, with only the standard axioms;
+    - "refuted": a tactic closed "¬ (P)" the same way;
+    - "unknown": neither, or (which a sound Lean never gives) both.
+    "by" names the tactic; "tried" the tactics; "negation_tried" whether "¬ (P)" was tried at all.
+    """
+    answer = read_try(result, layout, statement, tactics)
+    axioms = _axioms_of(list(result["messages"]), layout)
+    first_neg = 1 + len(tactics)
+    against = (
+        [_outcome(result, layout, answer, axioms, first_neg + i, f"{NEG_PREFIX}{i}", tactic) for i, tactic in enumerate(tactics)]
+        if negate
+        else []
+    )
+    proved = answer["closed_by"]
+    refuted = [o["tactic"] for o in against if o["closed"]]
+    if proved and not refuted:
+        verdict, by = "proved", proved[0]
+    elif refuted and not proved:
+        verdict, by = "refuted", refuted[0]
+    else:
+        verdict, by = "unknown", None
+    if verdict != "unknown":
+        reason = None
+    elif proved and refuted:
+        reason = "Lean closed both the statement and its negation; nothing is claimed"
+    elif result["timed_out"]:
+        reason = "Lean ran past its time limit"
+    elif not answer["elaborates"]:
+        reason = "the statement does not elaborate"
+    else:
+        reason = "no tactic of the fixed list closed it" + (" or its negation" if negate else "")
+    return {
+        "verdict": verdict,
+        "by": by,
+        "reason": reason,
+        "tried": list(tactics),
+        "negation_tried": negate,
+        "heartbeats_per_tactic": TRY_HEARTBEATS,
+        "tactics": answer["tactics"],
+        "negation": against,
+    }

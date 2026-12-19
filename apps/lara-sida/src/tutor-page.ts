@@ -20,7 +20,8 @@ import { appletParts } from "./applet-boot.ts";
 import { type DeviceHost, deviceModel, deviceState } from "./device-models.ts";
 import { deviceFailure } from "./device-settings.ts";
 import { askOnDevice, type DevicePlace, keptTurnsAt, OFFLINE_TUTOR_LEDE } from "./device-tutor.ts";
-import { type About, aboutHash, aboutPlace, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, explainAction, followUps, parseAbout, proseOfMath, statePath, type TutorPiece, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
+import type { CostView } from "lara-delat";
+import { type About, aboutHash, aboutPlace, addCost, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, costWords, explainAction, followUps, parseAbout, proseOfMath, statePath, todayCostWords, type TutorPiece, tutorPieces, type Turn, tutorWho, unitHref } from "./tutor-data.ts";
 import { makeHref } from "./explainer-data.ts";
 
 const shell = mountShell({ place: "tutor", trail: [{ label: "Tutor" }] });
@@ -121,7 +122,23 @@ function turnNode(t: Turn, last: boolean): HTMLLIElement {
     });
     if (asks.length > 0) body.append(el("div", { class: "btns", attrs: { role: "group", "aria-label": "Ask on" } }, asks));
   }
+  // What this answer cost, said once, quietly, under the answer just given; a reload or the next question drops it.
+  if (fresh !== null && fresh.turn === t) body.append(el("p", { class: "small muted cost", text: fresh.words }));
   return el("li", { class: "msg tutor" }, [el("div", { class: "who", text: tutorWho(t.blocks) }), body]);
+}
+
+/** The answer just given and the words of what it cost; null once another question is asked. */
+let fresh: { readonly turn: Turn; readonly words: string } | null = null;
+/** Today's calls and their cost, from GET /api/tutor, with each answer since added. */
+let today: CostView | null = null;
+const GOES = "Your question, and the idea it is about, go to the tutor's model. At most 50 questions a day.";
+
+/** The line under the box: where a question goes, the daily limit, and today's total cost behind them. */
+function drawGoes(): void {
+  const goes = document.querySelector(".xr-under .goes");
+  if (goes === null || onDevice) return;
+  const t = todayCostWords(today);
+  goes.textContent = t === null ? GOES : GOES + " " + t;
 }
 
 function drawThread(): void {
@@ -146,7 +163,7 @@ function drawAbout(): void {
   }
   const name = (p.kind === "unit" ? placeTitle : titles.get(p.id)) ?? placeTitle ?? (p.kind === "concept" ? "an idea" : p.kind === "problem" ? "a problem" : "a unit");
   aboutName.textContent = name;
-  aboutName.href = p.kind === "unit" ? "/course.html" : courseHref({ kind: p.kind, id: p.id });
+  aboutName.href = p.kind === "unit" ? unitHref(p.id) : courseHref({ kind: p.kind, id: p.id });
   aboutDrop.setAttribute("aria-label", "Remove " + name + ": ask about anything");
   aboutLine.hidden = false;
   drawExplain();
@@ -205,6 +222,7 @@ async function send(question: string): Promise<void> {
     return;
   }
   busy = true;
+  fresh = null;
   ask.setAttribute("aria-disabled", "true");
   off.hidden = true;
   const asked: Turn = { who: "you", text: question.trim() };
@@ -229,8 +247,13 @@ async function send(question: string): Promise<void> {
   }
   box.value = "";
   drawExplain();
-  turns.push({ who: "tutor", blocks: reply.blocks, hintLevel: reply.hintLevel, gaveAnswer: reply.gaveAnswer });
+  const answered: Turn = { who: "tutor", blocks: reply.blocks, hintLevel: reply.hintLevel, gaveAnswer: reply.gaveAnswer };
+  turns.push(answered);
+  const words = costWords(reply.cost);
+  fresh = words === null ? null : { turn: answered, words };
+  if (reply.cost !== undefined) today = addCost(today, reply.cost);
   drawThread();
+  drawGoes();
   thread.lastElementChild?.scrollIntoView({ block: "start" });
   announce(tutorWho(reply.blocks) + ": " + (thread.lastElementChild?.querySelector(".body")?.textContent ?? ""));
 }
@@ -319,6 +342,9 @@ async function start(): Promise<void> {
   placeTitle = typeof place?.title === "string" ? place.title : null;
   on = s?.on === true;
   turns = s?.turns ?? [];
+  fresh = null;
+  today = s?.today ?? null;
+  drawGoes();
   if (!on) lede.textContent = s === null ? needsMacWords("The tutor cannot be reached just now. Try again in a moment.") : sentence(s.reason ?? "The tutor is not switched on on your Mac yet");
   form.hidden = !on;
   drawAbout();

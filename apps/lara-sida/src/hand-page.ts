@@ -324,6 +324,8 @@ function drawTrain(): void {
   restartLetter.textContent = "Start over with " + charFor(key);
   restartLetter.hidden = handle.state().entries[key] === undefined;
   restartAll.hidden = trainedKeys().length === 0;
+  // An empty hand has nothing to start over: the More row goes too, rather than opening on no button.
+  restartMore.hidden = restartLetter.hidden && restartAll.hidden && restarting === null;
   drawBoxes();
   drawLetters();
 }

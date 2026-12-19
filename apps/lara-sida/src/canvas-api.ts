@@ -40,6 +40,8 @@ export interface LeanResult {
   readonly checked: "yes" | "no" | "not-run";
   readonly by?: string;
   readonly errors?: readonly string[];
+  /** With "yes" only: what Lean's truth attempt established (CONTRACT.md, "Lean"). */
+  readonly truth?: { readonly verdict: "proved" | "refuted" | "unknown"; readonly tactic?: string };
 }
 
 export interface GraphResult {
@@ -215,7 +217,11 @@ function parseLean(v: unknown): LeanResult | undefined {
   if (statement === undefined || checked === undefined) return undefined;
   const by = str(o?.by, 200);
   const errors = strings(o?.errors, 200);
-  return { statement, checked, ...(by !== undefined ? { by } : {}), ...(errors ? { errors } : {}) };
+  const t = rec(o?.truth);
+  const verdict = checked === "yes" ? oneOf(t?.verdict, ["proved", "refuted", "unknown"] as const) : undefined;
+  const tactic = verdict !== undefined && verdict !== "unknown" ? str(t?.tactic, 40) : undefined;
+  const truth = verdict === undefined ? undefined : { verdict, ...(tactic !== undefined ? { tactic } : {}) };
+  return { statement, checked, ...(by !== undefined ? { by } : {}), ...(errors ? { errors } : {}), ...(truth ? { truth } : {}) };
 }
 
 function parseGraph(v: unknown): GraphResult | undefined {

@@ -112,7 +112,7 @@ export async function loadCourse(dir: string, deps: LoadDeps): Promise<LoadedCou
   const sets: ProblemSet[] = [];
   for (const s of file.problemSets) {
     const items = parseProblemSet(await loadText(join(dir, s.file), deps, s.format));
-    sets.push({ source: s.source, collection: s.collection, kind: s.kind, ...(s.link !== undefined ? { link: s.link } : {}), items });
+    sets.push({ source: s.source, collection: s.collection, kind: s.kind, ...(s.link !== undefined ? { link: s.link } : {}), file: s.file, items });
   }
   return { books, sets, ...(bookTracks.size > 0 ? { bookTracks } : {}) };
 }

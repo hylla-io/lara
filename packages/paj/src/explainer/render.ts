@@ -11,6 +11,7 @@ import { makeCard, makeFigure, makeNodes, makePlot } from "../explain/plain.ts";
 import { makeProof } from "../explain/proof.ts";
 import { sequence, type SequenceScene } from "../explain/sequence.ts";
 import { makeUnitCircle } from "../explain/trig.ts";
+import { textToSpeech } from "kvot";
 import { type ExplainerDoc, type ExplainerScene, type ExplainerStep, sentencesOfSay } from "./document.ts";
 
 /** The words of a step: its say, else its idea, as sentences. */
@@ -37,11 +38,12 @@ export function buildStep(step: ExplainerStep, index: number, frame: FrameKind):
   const s: ExplainerScene | undefined = step.scene;
   // A kit maker's first beat gets the step's words, joined into one caption.
   const first = (slot: string) => ({ ...base, narration: { [slot]: sentences.join(" ") } });
-  const made = kitStep(s, first);
+  const made = kitStep(s, first, step);
   // Words for every beat of the picture, one sentence each, replace the kit's own: nothing generic is said.
-  if (made !== null && sentences.length > 1 && sentences.length === made.slots.length) return kitStep(s, () => ({ ...base, narration: sentences }))!;
+  if (made !== null && sentences.length > 1 && sentences.length === made.slots.length) return kitStep(s, () => ({ ...base, narration: sentences }), step)!;
   if (made !== null) return made;
-  if (s === undefined) return makeCard(step.math === undefined ? {} : { math: [step.math] }, plain);
+  // No picture: the stage shows the step's idea and its formula, large and calm, never an empty dark stage.
+  if (s === undefined) return makeCard({ words: step.idea, ...(step.math === undefined ? {} : { math: [step.math] }) }, plain);
   switch (s.kind) {
     case "graph":
       return makePlot(rest(s), plain);
@@ -56,10 +58,22 @@ export function buildStep(step: ExplainerStep, index: number, frame: FrameKind):
 
 type KitOptions = (slot: string) => ExplainOptions;
 
+/**
+ * The angle's name for a unit circle: the scene's own, else the variable the step's words already use after a sine,
+ * cosine or tangent ("$\cos x$" gives x, "$\sin\theta$" gives \theta), else the maker's default (\theta).
+ */
+export function angleOf(step: Pick<ExplainerStep, "idea" | "say" | "math">, named?: string): string | undefined {
+  if (named !== undefined) return named;
+  const text = [step.idea, step.say ?? "", step.math ?? ""].join(" ");
+  const m = /\\(?:sin|cos|tan)(?:\^\{?\d\}?)?\s*\(?\s*(\\[a-zA-Z]+|[a-zA-Z])(?![a-zA-Z])/.exec(text);
+  return m?.[1];
+}
+
 /** A picture the explain kit's own makers draw, or null for a plain one. */
-function kitStep(s: ExplainerScene | undefined, options: KitOptions): ExplainScene | null {
+function kitStep(s: ExplainerScene | undefined, options: KitOptions, step?: ExplainerStep): ExplainScene | null {
   const first = options;
   if (s === undefined) return null;
+  const angle = s.kind === "unitCircle" ? angleOf(step ?? { idea: "" }, s.angle) : undefined;
   switch (s.kind) {
     case "graph":
     case "figure":
@@ -78,8 +92,31 @@ function kitStep(s: ExplainerScene | undefined, options: KitOptions): ExplainSce
     case "vectors":
       return makeVectors(rest(s), first("a"));
     case "unitCircle":
-      return makeUnitCircle(s.show === undefined ? {} : { show: s.show }, first("circle"));
+      return makeUnitCircle({ ...(s.show === undefined ? {} : { show: s.show }), ...(angle === undefined ? {} : { angle }) }, first("circle"));
   }
+}
+
+/** The longest step title on a chip, in characters. */
+export const STEP_TITLE_CHARS = 34;
+
+/**
+ * A step's short name for its chip and caption heading: its idea as plain spoken words (a chip is text, so a formula
+ * is said, never shown as LaTeX), cut at a word to STEP_TITLE_CHARS with "…". "Try $x_n = \frac{1}{n}$." is
+ * "Try x sub n equals one over n."
+ */
+export function stepTitle(step: ExplainerStep): string {
+  const words = textToSpeech(step.idea, { locale: "en", style: "teacher" }).replace(/\s+/g, " ").trim();
+  const first = words.split(/(?<=[.!?:])\s/)[0] ?? words;
+  const short = first.length <= STEP_TITLE_CHARS ? first : first.slice(0, STEP_TITLE_CHARS + 1).replace(/\s+\S*$/, "") + "…";
+  return short.replace(/[.:]$/, "");
+}
+
+/**
+ * The explainer as one scene a step, for a player that shows each step's chip and lets a person go back and forth:
+ * the same scenes the whole (explainerScene) is made of, in order, each titled by its step.
+ */
+export function explainerSteps(doc: ExplainerDoc, options: { readonly frame?: FrameKind } = {}): ExplainScene[] {
+  return doc.steps.map((s, i) => ({ ...buildStep(s, i, options.frame ?? "wide"), title: stepTitle(s) }));
 }
 
 /** The whole explainer as one scene: its steps in order, faded one into the next, titled by the document. */

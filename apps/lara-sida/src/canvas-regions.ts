@@ -270,13 +270,23 @@ export function moreHint(o: { readonly source: boolean; readonly edit: boolean; 
   return [o.source ? "source" : "", o.edit ? "edit" : "", o.convertAgain ? "convert again, remove" : "remove"].filter((s) => s !== "").join(", ");
 }
 
+/** Lean read the statement and no truth attempt was made (an older check, or the service did not try). */
+export const LEAN_READ_ONLY = "Lean can read this statement. It has not checked whether it is true.";
+/** Lean read the statement and its tactics could not decide it either way. */
+export const LEAN_UNDECIDED = "Lean can read this statement. It could not decide whether it is true.";
+
 /**
- * The words that say how a Lean statement stands, and never more: "yes" means Lean reads the
- * statement, which is not a proof; "no" counts Lean's errors (the card lists them under More);
- * "not-run" gives the server's reason from its note ("Lean did not check this: …") when it has one.
+ * The words that say how a Lean statement stands, and never more. "yes" means Lean reads the
+ * statement; reading is not truth, so a learner who sees it is never told "accepts". Only a truth
+ * attempt that Lean finished says more: "proved" (a tactic of a fixed short list proved it),
+ * "refuted" (one proved its negation), "unknown" (neither). "no" counts Lean's errors (the card lists
+ * them under More); "not-run" gives the server's reason from its note ("Lean did not check this: …").
  */
 export function leanWords(lean: NonNullable<RegionResult["lean"]>, note?: string): string {
-  if (lean.checked === "yes") return "Lean accepts this statement. It is not proved.";
+  if (lean.checked === "yes") {
+    const v = lean.truth?.verdict;
+    return v === "proved" ? "Lean proved this." : v === "refuted" ? "Lean shows this is false." : v === "unknown" ? LEAN_UNDECIDED : LEAN_READ_ONLY;
+  }
   const n = lean.errors?.length ?? 0;
   if (lean.checked === "no") return n === 0 ? "Lean did not accept this statement and gave no reason." : "Lean found " + n + (n === 1 ? " error" : " errors") + " in this statement.";
   const why = leanReason(note);
@@ -285,10 +295,23 @@ export function leanWords(lean: NonNullable<RegionResult["lean"]>, note?: string
 
 const NOT_CHECKED = "Lean did not check this: ";
 
-/** "Check again" is offered on a converted Lean result that Lean did not check, with a statement to check. */
+/**
+ * "Check again" is offered on a converted Lean result with a statement to check that Lean has not
+ * settled: not checked, or read but not decided (no truth attempt yet, or one that came back unknown).
+ */
 export function canCheckLean(r: { state: string; result?: RegionResult }): boolean {
   const res = r.result;
-  return r.state === "converted" && res?.kind === "lean" && res.lean?.checked === "not-run" && res.lean.statement.trim() !== "";
+  const lean = res?.lean;
+  if (r.state !== "converted" || res?.kind !== "lean" || lean === undefined || lean.statement.trim() === "") return false;
+  return lean.checked === "not-run" || (lean.checked === "yes" && (lean.truth === undefined || lean.truth.verdict === "unknown"));
+}
+
+/** Who settled it, for the card's More: "Lean proved it with norm_num.", or null when Lean decided nothing. */
+export function leanTruthBy(lean: NonNullable<RegionResult["lean"]>): string | null {
+  const t = lean.checked === "yes" ? lean.truth : undefined;
+  if (t === undefined || t.verdict === "unknown") return null;
+  const what = t.verdict === "proved" ? "Lean proved it" : "Lean proved its negation";
+  return what + (t.tactic ? " with the tactic " + t.tactic : "") + ", one of a short fixed list it tries on every statement.";
 }
 
 /** The path and body of "Check again" for a Lean result. */

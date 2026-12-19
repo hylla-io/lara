@@ -1,4 +1,5 @@
 /** The tree as plain spoken words, for screen readers: "x squared plus two x plus one". */
+import { splitInlineMath } from "./inline.ts";
 import { parseTolerant } from "./parse.ts";
 import {
   ACCENT_WORDS, BAR_WORDS, BIGOP_WORDS, CUSTOM_FUNC_WORDS, FENCE_WORDS, FONT_WORDS, FUNC_WORDS, OP_WORDS, PREFIX_WORDS,
@@ -36,11 +37,10 @@ export function toSpeech(tree: MathNode, options: SpeechOptions = { locale: "en"
  * "Here is the graph of $y = \frac{x^2}{2}$." in the teacher style is "Here is the graph of y equals x squared over two."
  */
 export function textToSpeech(text: string, options: SpeechOptions = { locale: "en" }): string {
-  const parts = text.split("$");
-  // An odd count of dollar signs leaves the last one as text.
-  const said = parts.map((p, i) =>
-    i % 2 === 1 && i < parts.length - (parts.length % 2 === 0 ? 1 : 0) ? toSpeech(parseTolerant(p).tree, options) : p,
-  );
+  // The pages' own splitter (inline.ts): a money amount such as "$5 and $6" stays words; a lone $ stays text.
+  // A voice never gets a dollar sign: money is said as "5 dollars", any other lone sign is left out.
+  const prose = (s: string): string => s.replace(/\$((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)/g, "$1 dollars").replace(/\$/g, "");
+  const said = splitInlineMath(text).map((p) => (p.math ? " " + toSpeech(parseTolerant(p.text).tree, options) + " " : prose(p.text)));
   return said.join("").replace(/\s+/g, " ").replace(/ ([,.;:!?])/g, "$1").trim();
 }
 

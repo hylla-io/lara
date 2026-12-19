@@ -195,3 +195,32 @@ describe("through handleApi", () => {
     expect(await (await call(d, "POST", "/api/tutor/ask", { question: "q" })).json()).toEqual({ on: false, reason: TUTOR_OFF });
   });
 });
+
+test("an answer says what its calls cost, as the tutor's ledger recorded them, and GET gives today's total", async () => {
+  let clock = 1000;
+  const ledger: import("uttag").LedgerEntry[] = [{ at: 10, model: "m", inputTokens: 1, outputTokens: 1, outcome: "ok", costUsd: 0.1, tag: "tutor" }];
+  const make: TutorMaker = () => ({
+    async ask() {
+      ledger.push({ at: 1001, model: "m", inputTokens: 1, outputTokens: 1, outcome: "ok", costUsd: 0.04, tag: "tutor" });
+      // An explainer made at the same time is the explainer route's to count.
+      ledger.push({ at: 1002, model: "m", inputTokens: 1, outputTokens: 1, outcome: "ok", costUsd: 0.5, tag: "explainer" });
+      clock = 1005;
+      return { blocks: [{ kind: "text", text: "Yes." }], hintLevel: 0, gaveAnswer: false };
+    },
+    state: () => ({}),
+  });
+  const r = createTutorRoute({
+    make, graph: async () => courseGraph(), strengths: async () => ({}), sessionFile: memoryTextFile(), log: () => undefined,
+    cost: { kind: "list-price-subscription", now: () => clock, entries: async () => ledger },
+  });
+  const res = (await r.post(API_TUTOR_ASK, JSON.stringify({ question: "Is it?" })))!;
+  const body = (await res.json()) as any;
+  expect(body.cost).toEqual({ usd: 0.04, calls: 1, unknownCalls: 0, kind: "list-price-subscription" });
+  const state = (await (await r.get(API_TUTOR))!.json()) as any;
+  expect(state.today.calls).toBe(3);
+  expect(state.today.usd).toBeCloseTo(0.64, 9);
+  // Without a ledger nothing is said: no cost is invented.
+  const plain = createTutorRoute({ make, graph: async () => courseGraph(), strengths: async () => ({}), sessionFile: memoryTextFile(), log: () => undefined });
+  const quiet = (await (await plain.post(API_TUTOR_ASK, JSON.stringify({ question: "Is it?" })))!.json()) as any;
+  expect(quiet.cost).toBeUndefined();
+});

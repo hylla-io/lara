@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from . import lean_goal, lean_statement
-from .errors import InputError
+from .errors import Busy, InputError
 from .lean_filter import code_words
 from .limits import Gate
 
@@ -211,7 +211,28 @@ class LeanService:
         answer = self._statement(payload)
         if answer["timed_out"] and self._warm != "warming":
             self.warm_in_background()
+        if payload.get("truth") is True:
+            answer["truth"] = self._truth(payload) if answer["elaborates"] else None
         return answer
+
+    def _truth(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """After the statement elaborates: does a fixed short tactic list prove it, or prove its negation.
+
+        A second Lean run of its own, so a slow tactic can never cost the elaboration verdict: each
+        copy has its own heartbeat cap and the whole run the service's time limit. The negation is
+        tried only for a closed statement (lean_statement.is_closed). A busy Lean, a time-out or no
+        closing tactic is "unknown", never a guess.
+        """
+        statement, imports, opens = lean_statement.read_request(payload)
+        tactics = lean_statement.TACTICS
+        negate = lean_statement.is_closed(statement)
+        layout = lean_statement.try_layout(statement, imports, opens, tactics, negate=negate)
+        try:
+            result = self._check(layout.source)
+        except Busy:
+            return {"verdict": "unknown", "by": None, "reason": "Lean was busy", "tried": [], "negation_tried": False,
+                    "heartbeats_per_tactic": lean_statement.TRY_HEARTBEATS, "tactics": [], "negation": []}
+        return lean_statement.read_truth(result, layout, statement, tactics, negate=negate)
 
     def _statement(self, payload: Mapping[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
         statement, imports, opens = lean_statement.read_request(payload)

@@ -120,7 +120,7 @@ describe("a course whose book list grows", () => {
     const kept = [...t.store.files.keys()].filter((p) => /^lib\/jobs\/curriculum-units-calls\.[0-9a-z]+\.jsonl$/u.test(p));
     expect(kept).toHaveLength(1);
     expect(t.store.files.get(kept[0]!)).toBe(old!);
-    expect(out).toContain("6 units");
+    expect(out).toContain("7 units");
   });
 
   test("a problem-set or games log of the earlier version (keyed by the whole graph) is set aside once, said in one line", async () => {

@@ -4,5 +4,5 @@ export {
   sentencesOfSay, validateExplainer,
 } from "./document.ts";
 export type { ExplainerDoc, ExplainerResult, ExplainerScene, ExplainerStep, SceneKind } from "./document.ts";
-export { buildStep, explainerScene, stepSentences } from "./render.ts";
+export { angleOf, buildStep, explainerScene, explainerSteps, STEP_TITLE_CHARS, stepSentences, stepTitle } from "./render.ts";
 export type { ExplainIssue } from "../explain/check.ts";

@@ -150,6 +150,14 @@ def test_check_statement_finds_an_unknown_name_at_its_place(lean: LeanService) -
     assert "foo" in answer["errors"][0]["message"]
 
 
+def test_the_truth_attempt_proves_refutes_and_says_unknown(lean: LeanService) -> None:
+    verdicts = {
+        text: (lean.check_statement({"lean": text, "truth": True})["truth"] or {}).get("verdict")
+        for text in ("2 + 2 = 4", "2 + 2 = 5", "theorem t (x : ℝ) : x ^ 2 > 0")
+    }
+    assert verdicts == {"2 + 2 = 4": "proved", "2 + 2 = 5": "refuted", "theorem t (x : ℝ) : x ^ 2 > 0": "unknown"}
+
+
 def test_a_skeleton_is_checked_by_ring(lean: LeanService) -> None:
     built = skeleton({"latex": "(a+b)^2 = a^2 + 2ab + b^2", "kind": "identity"})
     answer = lean.try_tactics({"lean": built["lean"], "tactics": ["simp", "ring", "positivity"]})

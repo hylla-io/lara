@@ -91,7 +91,7 @@ export type {
   TrackRequest,
   VoiceFailure,
 } from "./narrator.ts";
-export { NarrationMismatchError, withNarration } from "./voiced.ts";
+export { NarrationMismatchError, withNarration, withNarrationParts } from "./voiced.ts";
 export type { NarratedClipInput, NarrationResult, WithNarrationOptions } from "./voiced.ts";
 export { createPlayer, quantizeSeconds } from "./player.ts";
 export type { Player, PlayerOptions, PlayerView, SeekOptions, VoiceKind } from "./player.ts";

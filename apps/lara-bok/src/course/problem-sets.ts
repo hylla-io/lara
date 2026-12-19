@@ -1,4 +1,4 @@
-import { baseId, type Block, checkGraph, type Concept, type Graph, type Problem, shortHash, type Source, sourceMayShare } from "karta";
+import { baseId, type Block, checkGraph, type Concept, type Graph, type LocalText, type Problem, shortHash, type Source, sourceMayShare } from "karta";
 import { checkJson, type JsonSchema, type Model, type Request, type Response } from "uttag";
 import { jsonOf } from "../answer.ts";
 import { addUsage, askTwice, CallLog, type Checked, lostMessage, settleLost, type Usage, userMessage } from "../call-log.ts";
@@ -22,6 +22,10 @@ export interface SetItem {
   statement: string;
   /** Where the source prints its answer, when it does; the answer itself is never kept. */
   answerWhere?: string;
+  /** The 1-based line of the loaded text where the problem starts. */
+  line?: number;
+  /** The heading ("## Money puzzles") the problem sits under, when the text has one besides its title, years and solutions. */
+  heading?: string;
 }
 
 /** A collection of problems that is not a book: an olympiad by year and number, or a puzzle collection. */
@@ -32,6 +36,8 @@ export interface ProblemSet {
   kind: SetKind;
   /** Where the problems are published, for a source whose text may not be copied. */
   link?: string;
+  /** The set's file as the course file names it, for the pointer each problem keeps to its text. */
+  file: string;
   items: SetItem[];
 }
 
@@ -46,11 +52,14 @@ const SOLUTIONS = /^(?:#{1,3}\s*)?(?:solutions?|answers?)\s*\.?\s*$/iu;
  * "Problem 3", "## Problem 3" or a numbered line ("12.", "12.--THE TWO CLOCKS.") starts a problem,
  * and its text runs to the next heading. After a line "Solutions" or "Answers", numbered items
  * are the source's answers: only that the source answers them is kept, never the answer.
+ * Each problem keeps the line it starts on and the last "##" heading above it that is not a
+ * year or "Solutions" (a "#" heading is the set's title).
  */
 export function parseProblemSet(text: string): SetItem[] {
   const items: SetItem[] = [];
   let year: number | undefined;
-  let current: { number: string; title: string; lines: string[]; year?: number } | null = null;
+  let heading: string | undefined;
+  let current: { number: string; title: string; lines: string[]; year?: number; line: number; heading?: string } | null = null;
   let inSolutions = false;
   const answered = new Set<string>();
   const close = (): void => {
@@ -58,11 +67,14 @@ export function parseProblemSet(text: string): SetItem[] {
     const statement = current.lines.join("\n").replace(/\n{3,}/gu, "\n\n").trim();
     if (statement !== "") {
       const title = current.title.replace(/[.\s]+$/u, "").trim();
-      items.push({ ...(current.year !== undefined ? { year: current.year } : {}), number: current.number, ...(title !== "" ? { title } : {}), statement });
+      items.push({
+        ...(current.year !== undefined ? { year: current.year } : {}), number: current.number, ...(title !== "" ? { title } : {}), statement, line: current.line,
+        ...(current.heading !== undefined ? { heading: current.heading } : {}),
+      });
     }
     current = null;
   };
-  for (const raw of text.replace(/\r\n?/gu, "\n").split("\n")) {
+  for (const [at, raw] of text.replace(/\r\n?/gu, "\n").split("\n").entries()) {
     const line = raw.trim();
     if (SOLUTIONS.test(line)) {
       close();
@@ -80,11 +92,13 @@ export function parseProblemSet(text: string): SetItem[] {
     if (m) {
       close();
       if (inSolutions) answered.add(key(year, m[1]!));
-      else current = { number: m[1]!, title: m[2] ?? "", lines: [], ...(year !== undefined ? { year } : {}) };
+      else current = { number: m[1]!, title: m[2] ?? "", lines: [], line: at + 1, ...(year !== undefined ? { year } : {}), ...(heading !== undefined ? { heading } : {}) };
       continue;
     }
     if (/^#{1,6}\s/u.test(line)) {
       close();
+      const h = /^#{2,6}\s+(.+)$/u.exec(line)?.[1]?.trim();
+      if (h !== undefined && h !== "") heading = h;
       continue;
     }
     if (current !== null) current.lines.push(raw);
@@ -95,6 +109,11 @@ export function parseProblemSet(text: string): SetItem[] {
 
 function key(year: number | undefined, number: string): string {
   return (year ?? "") + "#" + number;
+}
+
+/** A problem's key in its set, from its year and number: "1976#2", "#12". The pointer names it. */
+export function itemKey(item: Pick<SetItem, "year" | "number">): string {
+  return key(item.year, item.number);
 }
 
 /** A problem's place in its set, in words: "IMO 2001, problem 3". */
@@ -225,16 +244,22 @@ export function tagLayout(graph: Graph, sets: readonly ProblemSet[], o: { batchS
   return { batches, unscored };
 }
 
+/** The difficulty a problem no call has judged gets: the middle of karta's 1 to 5. */
+export const UNJUDGED_DIFFICULTY = 3;
+
 /**
  * The karta problem of a set item. Its statement is the source's text only when the source may
- * be shared; otherwise only its name and link are kept, so no protected text is stored. The
- * answer is empty and checked by a person, and no solution is ever written.
+ * be shared; otherwise only its name is kept, so no protected text is stored. Either way the
+ * problem keeps a pointer to its text in the set's file (karta's LocalText): the
+ * server on the learner's own Mac reads the text from his copy at view time. The answer is empty
+ * and checked by a person, and no solution is ever written.
  */
 export function setProblem(set: ProblemSet, item: SetItem, concepts: string[], difficulty: number): Problem {
   const name = itemName(set, item);
   const statement: Block[] = sourceMayShare(set.source)
     ? [{ kind: "text", text: name + (item.title !== undefined ? " (" + item.title + ")" : "") + ": " + item.statement }]
-    : [{ kind: "text", text: name + ". The text is not stored: its source does not allow copying." + (set.link !== undefined ? " See " + set.link + "." : "") }];
+    : [{ kind: "text", text: name + "." }];
+  const local: LocalText = { set: set.source.id, key: itemKey(item), file: set.file, line: item.line ?? 1, ...(item.heading !== undefined ? { heading: item.heading } : {}) };
   return {
     id: setProblemId(set, item),
     statement,
@@ -244,6 +269,7 @@ export function setProblem(set: ProblemSet, item: SetItem, concepts: string[], d
     hints: [],
     solution: item.answerWhere !== undefined ? [{ kind: "text", text: "The source gives the answer: " + item.answerWhere + "." }] : [],
     span: { source: set.source.id, chapter: set.collection + (item.year !== undefined ? " " + item.year : ""), section: "Problem " + item.number },
+    local,
   };
 }
 
@@ -275,7 +301,7 @@ export interface IngestResult {
   graph: Graph;
   /** Per set, the ids of its problems now in the graph, in the set's order. */
   added: { source: string; kind: SetKind; problems: string[] }[];
-  /** Problems no concept of the graph fits; kept out of the graph, for a person. */
+  /** Problems no concept of the graph fits: in the graph with no concept, and listed here for a person. */
   untagged: { source: string; name: string; why: string }[];
   held: Held[];
   usage: Usage;
@@ -289,8 +315,9 @@ export const NONE_FIT = "the model found no concept of its shortlist that fits";
  * Puts each problem set into the graph: each problem with its source, year and number, its topic
  * tags from the graph, its difficulty, and no solution. Each call carries one batch and only its
  * shortlist (tagLayout), numbered: the model answers numbers, unknown numbers are dropped. A batch
- * refused twice is held; a problem nothing scores for, or the model fits nothing to, is listed as
- * untagged, not added.
+ * refused twice is held. Every problem of every set is added: one nothing scores for, or the
+ * model fits nothing to, goes in with no concept and the middle difficulty, and is listed as
+ * untagged for a person.
  */
 export async function ingestProblemSets(o: IngestOptions): Promise<IngestResult> {
   const layout = tagLayout(o.graph, o.sets, { ...(o.batchSize !== undefined ? { batchSize: o.batchSize } : {}), ...(o.bookTracks ? { bookTracks: o.bookTracks } : {}) });
@@ -325,15 +352,23 @@ export async function ingestProblemSets(o: IngestOptions): Promise<IngestResult>
   }
   const added: IngestResult["added"] = [];
   const untagged: IngestResult["untagged"] = [];
+  const given = new Set(o.graph.problems.map((p) => p.id));
+  const taken = new Set<string>();
   for (const set of o.sets) {
     const mine: string[] = [];
     for (const item of set.items) {
       const why = untaggedItems.get(item);
       if (why !== undefined) untagged.push({ source: set.source.id, name: itemName(set, item), why });
-      const t = tagged.get(item);
-      if (t === undefined) continue;
-      const p = setProblem(set, item, t.concepts, t.difficulty);
-      if (graph.problems.some((x) => x.id === p.id)) continue;
+      const t = tagged.get(item) ?? { concepts: [], difficulty: UNJUDGED_DIFFICULTY };
+      let p = setProblem(set, item, t.concepts, t.difficulty);
+      if (given.has(p.id)) continue;
+      // Two problems whose numbers differ only in case ("A1" and "a1") get one slug: the later one is numbered on, so none is lost.
+      if (taken.has(p.id)) {
+        let n = 2;
+        while (taken.has(p.id + "-" + n)) n++;
+        p = { ...p, id: p.id + "-" + n };
+      }
+      taken.add(p.id);
       graph = { ...graph, problems: [...graph.problems, p] };
       mine.push(p.id);
     }

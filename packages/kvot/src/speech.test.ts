@@ -179,6 +179,7 @@ describe("teacher speech", () => {
   test("a sentence keeps its words and says its mathematics", () => {
     expect(textToSpeech("Here is the graph of $y = \\frac{x^2}{2}$.", { locale: "en", style: "teacher" })).toBe("Here is the graph of y equals x squared over two.");
     expect(textToSpeech("Plain words, no math.")).toBe("Plain words, no math.");
-    expect(textToSpeech("It costs $5 today.", { locale: "en", style: "teacher" })).toBe("It costs 5 today.");
+    expect(textToSpeech("It costs $5 today.", { locale: "en", style: "teacher" })).toBe("It costs 5 dollars today.");
+    expect(textToSpeech("If $7x + 9$ is even, then $x$ is odd; $5 and $6.", { locale: "en", style: "teacher" })).toBe("If seven x plus nine is even, then x is odd; 5 dollars and 6 dollars.");
   });
 });

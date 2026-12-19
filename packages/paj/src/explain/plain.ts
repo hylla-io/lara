@@ -9,9 +9,10 @@ import { math } from "../math/object.ts";
 import type { Vec2 } from "../vec.ts";
 import { clamp } from "../time.ts";
 import { checked, fail, ordered, S, type Schema } from "./check.ts";
+import { splitInlineMath } from "kvot";
 import { formula, texReads, texWords } from "./expr.ts";
 import {
-  arrow, autoRange, clipLine, drawAxes, drawRuns, explainScene, fitView, fmt, layoutOf, plane, sampleRuns, slopeAt, type ExplainOptions, type ExplainRole, type ExplainScene,
+  arrow, autoRange, clipLine, drawAxes, drawRuns, explainScene, fitView, fmt, laidOut, layoutOf, placeFormula, plane, sampleRuns, slopeAt, type ExplainOptions, type ExplainRole, type ExplainScene,
   type Frame, type Slot,
 } from "./kit.ts";
 
@@ -378,12 +379,98 @@ export function makeNodes(data: NodesData, options: ExplainOptions = {}): Explai
 // ---- a card of mathematics ----
 
 export interface CardData {
-  /** Up to three lines of LaTeX, written on one after another; none leaves the stage quiet for the words. */
+  /** Up to three lines of LaTeX, written on one after another. */
   readonly math?: readonly string[];
+  /**
+   * The step's idea in plain words, mathematics between dollar signs, set large and calm above the formulas, so a
+   * step with no picture still shows what it says instead of an empty stage.
+   */
+  readonly words?: string;
 }
 
-export const CARD_SCHEMA: Schema = S.obj({ math: S.list(S.str(200), 3) }, ["math"]);
-export const CARD_PARTS = { line: "ink" } as const satisfies Record<string, ExplainRole>;
+export const CARD_SCHEMA: Schema = S.obj({ math: S.list(S.str(200), 3), words: S.str(400) }, ["math", "words"]);
+export const CARD_PARTS = { line: "ink", words: "ink" } as const satisfies Record<string, ExplainRole>;
+
+/** One word or formula of a card's words: its LaTeX, and whether a space came before it. */
+interface WordToken {
+  readonly tex: string;
+  readonly math: boolean;
+  readonly space: boolean;
+}
+
+/** Words as kvot text, safe inside \text{…}: braces, backslashes and the signs LaTeX gives a meaning become plain ones. */
+const textSafe = (s: string): string => s.replace(/\\/g, "/").replace(/\{/g, "(").replace(/\}/g, ")").replace(/[#%&_^~$]/g, " ");
+
+function wordTokens(words: string): WordToken[] {
+  const out: WordToken[] = [];
+  let space = false;
+  for (const part of splitInlineMath(words)) {
+    if (part.math) {
+      if (texReads(part.text) === null) out.push({ tex: part.text, math: true, space });
+      else out.push({ tex: textSafe(part.text), math: false, space });
+      space = false;
+      continue;
+    }
+    const pieces = part.text.split(/(\s+)/);
+    for (const p of pieces) {
+      if (p === "") continue;
+      if (/^\s+$/.test(p)) {
+        space = true;
+        continue;
+      }
+      out.push({ tex: textSafe(p), math: false, space });
+      space = false;
+    }
+  }
+  return out;
+}
+
+/** A line of tokens as one LaTeX string: runs of words in one \text{…}, a formula between them as it is. */
+function lineTex(tokens: readonly WordToken[]): string {
+  let out = "";
+  let run = "";
+  const flush = (): void => {
+    if (run !== "") out += "\\text{" + run + "}";
+    run = "";
+  };
+  tokens.forEach((t, i) => {
+    const gap = i > 0 && t.space ? " " : "";
+    if (t.math) {
+      run += gap;
+      flush();
+      out += "{" + t.tex + "}";
+    } else run += gap + t.tex;
+  });
+  flush();
+  return out;
+}
+
+/**
+ * The words broken into lines no wider than width at size, a word never split; at most maxLines, the size made
+ * smaller (to minSize) until they fit, and the last line ending in "…" if they still do not.
+ */
+export function wordLines(words: string, width: number, size: number, maxLines = 5, minSize = 20): { readonly lines: readonly string[]; readonly size: number } {
+  const tokens = wordTokens(words);
+  if (tokens.length === 0) return { lines: [], size };
+  const measure = (tex: string, s: number): number => laidOut(tex, s, "middle").width;
+  for (let s = size; ; s = Math.max(minSize, s - 2)) {
+    const lines: WordToken[][] = [];
+    let cur: WordToken[] = [];
+    for (const t of tokens) {
+      const next = [...cur, t];
+      if (cur.length > 0 && measure(lineTex(next), s) > width) {
+        lines.push(cur);
+        cur = [{ ...t, space: false }];
+      } else cur = next;
+    }
+    if (cur.length > 0) lines.push(cur);
+    if (lines.length <= maxLines || s === minSize) {
+      const kept = lines.slice(0, maxLines).map(lineTex);
+      if (lines.length > maxLines) kept[maxLines - 1] = kept[maxLines - 1] + "\\text{ …}";
+      return { lines: kept, size: s };
+    }
+  }
+}
 
 /** The step's mathematics, large and centred, written on line by line over the beats. */
 export function makeCard(data: CardData, options: ExplainOptions = {}): ExplainScene {
@@ -392,24 +479,39 @@ export function makeCard(data: CardData, options: ExplainOptions = {}): ExplainS
   lines.forEach((t, i) => texOk(t, "data.math[" + i + "]"));
   const L = layoutOf(options);
   const key = options.id ?? "card";
-  const rows = lines.map((t, i) => {
+  // The words first, calm and large, then the formulas under them; the whole block centred on the stage.
+  const said = d.words === undefined ? { lines: [] as readonly string[], size: 0 } : wordLines(d.words, L.width - 120, 30 * L.text, L.kind === "compact" ? 7 : 5);
+  const wordGap = said.size * 1.45;
+  const sizes = lines.map((t) => {
     const probe = math(t, { at: [0, 0], size: 40 });
-    const size = Math.max(18, Math.min(40 * L.text, (40 * (L.width - 80)) / Math.max(1, probe.width)));
-    const gap = size * 2;
-    const top = L.height / 2 - ((lines.length - 1) * gap) / 2;
-    return math(t, { at: [L.width / 2, top + i * gap + size * 0.35], size, align: "middle", key: key + ".m" + i });
+    return Math.max(18, Math.min((said.lines.length > 0 ? 34 : 40) * L.text, (40 * (L.width - 80)) / Math.max(1, probe.width)));
+  });
+  const mathGap = (s: number): number => s * 2;
+  const wordsHeight = said.lines.length * wordGap;
+  const mathHeight = sizes.reduce((h, s, i) => h + (i === 0 ? s : mathGap(s)), 0);
+  const between = said.lines.length > 0 && lines.length > 0 ? Math.max(28, (sizes[0] ?? 30) * 1.2) : 0;
+  const top = L.height / 2 - (wordsHeight + between + mathHeight) / 2;
+  // Words are set as labels are, in the page's own font, so their letters are spaced as text, not as formula symbols.
+  const wordRows = said.lines.map((t, i) => ({ obj: laidOut(t, said.size, "middle"), at: [L.width / 2, top + i * wordGap + said.size * 0.5] as Vec2, key: key + ".w" + i }));
+  let y = top + wordsHeight + between;
+  const rows = lines.map((t, i) => {
+    const size = sizes[i] ?? 30;
+    y += i === 0 ? size * 0.8 : mathGap(size);
+    return math(t, { at: [L.width / 2, y], size, align: "middle", key: key + ".m" + i });
   });
   const slots = slotsOf(options, lines.length > 0 ? "$" + lines[0] + "$" : "Think about it this way.");
   const when = beatsFor(rows.length, Math.max(1, slots.length));
   return explainScene({
     maker: "card",
     title: "A step",
-    description: lines.length === 0 ? "Words only." : lines.map(texWords).join("; ") + ".",
+    description: lines.length === 0 ? (d.words === undefined ? "Words only." : "The step's words.") : lines.map(texWords).join("; ") + ".",
     slots,
     parts: CARD_PARTS,
     view: { origin: [0, 0], scale: 1 },
     draw(c) {
       const look = { ink: c.hue("line"), reducedMotion: c.reduced, ease: c.pen.ease };
+      // The words are there from the start, as on a page: a step opened while paused already shows what it says.
+      for (const w of wordRows) c.pen.add(placeFormula(w.obj, w.at, w.key, c.hue("words"), 1));
       rows.forEach((r, i) => {
         // The first line is written at once; with one beat the rest follow within it.
         const w = i === 0 ? { beat: 0, a: 0, b: 0.5 } : slots.length > 1 ? when[i - 1] ?? { beat: 0, a: 0.3, b: 0.8 } : { beat: 0, a: 0.3 + 0.2 * i, b: 0.6 + 0.2 * i };

@@ -108,6 +108,8 @@ math{font-family:var(--math);font-size:1.1em}
 /* breadcrumbs (option 1) */
 .crumbs ol{list-style:none;margin:0;padding:0;display:flex;align-items:center;flex-wrap:nowrap;overflow:hidden;font-size:14.5px;color:var(--ink-3)}
 .crumbs li{display:flex;align-items:center;min-width:0;white-space:nowrap}
+/* only the page's own crumb gives up room: a long title never runs over the crumb before it */
+.crumbs li:not([aria-current]){flex-shrink:0}
 .crumbs li+li:before{content:"\203a";margin:0 8px;color:var(--line-2)}
 .crumbs a{display:inline-flex;align-items:center;min-height:44px;padding:0 4px;border-radius:8px;text-decoration:none}
 .crumbs [aria-current]{color:var(--ink);font-weight:600;overflow:hidden;text-overflow:ellipsis}
@@ -734,8 +736,16 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .explainer{padding:12px calc(16px + var(--sar)) calc(16px + var(--sab)) calc(16px + var(--sal))}
 .explainer-player{width:100%;max-width:min(1100px,calc((100dvh - 300px) * 1.73));margin:0 auto}
 .explainer .paj-player{--paj-surface:transparent;--paj-line:transparent;--paj-shadow:none;--paj-pad:0;--paj-ink:var(--stage-ink);--paj-ink2:var(--stage-mute);--paj-muted:var(--stage-mute);--paj-button:rgba(255,255,255,.05);--paj-line2:rgba(255,255,255,.22);--paj-accent:var(--stage-ink);--paj-on-accent:var(--stage);--paj-play-size:56px;--paj-caption-size:clamp(17px,2cqi,20px)}
-/* one scene a player: its scene chips and previous and next would lead nowhere */
-.explainer .paj-chips,.explainer .paj-controls button[aria-label="Previous scene"],.explainer .paj-controls button[aria-label="Next scene"]{display:none}
+/* one scene a player (a demo): its scene chips and previous and next would lead nowhere. A kept explainer plays one
+   scene a step (data-steps=many): its step chips and previous and next are shown, so a learner can go to any step */
+.explainer:not([data-steps=many]) .paj-chips,.explainer:not([data-steps=many]) .paj-controls button[aria-label="Previous scene"],.explainer:not([data-steps=many]) .paj-controls button[aria-label="Next scene"]{display:none}
+.explainer .paj-chips{order:4;margin-top:4px}
+.explainer .paj-chips button{min-height:44px;font-size:15px}
+.explainer .paj-controls button[aria-label="Previous scene"],.explainer .paj-controls button[aria-label="Next scene"]{flex:none;min-width:44px;min-height:44px}
+@container app (max-width:599px){
+  .explainer .paj-chips ol{flex-wrap:nowrap;overflow-x:auto;padding:0 calc(12px + var(--sar)) 4px calc(12px + var(--sal));scroll-padding:0 24px}
+  .explainer .paj-chips button{white-space:nowrap}
+}
 .explainer .paj-captions{order:1;min-height:3.2em;text-align:center}
 .explainer .paj-captions p{text-wrap:balance}
 .explainer .paj-captions h3{display:none}
@@ -746,6 +756,7 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .explainer .paj-player:has(.paj-status[data-narration=none]) .paj-sound{display:none}
 .explainer .paj-controls input[type=range]{min-width:0}
 .explainer .paj-status{order:3;text-align:center}
+.explainer .xr-cost{text-align:center;color:var(--stage-mute);margin:8px auto 0}
 /* a phone keeps the last two crumbs; the first one shown has no mark before it */
 @container app (max-width:599px){.crumbs li:nth-last-child(2):before{content:none}}
 /* explainers, the list: a title and one line each */

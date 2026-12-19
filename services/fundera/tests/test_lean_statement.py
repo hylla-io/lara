@@ -10,8 +10,11 @@ from fundera.lean_statement import (
     STATEMENT_NAME,
     TACTICS,
     TRY_HEARTBEATS,
+    is_closed,
+    negated,
     read_request,
     read_statement,
+    read_truth,
     read_try,
     split_statement,
     statement_layout,
@@ -423,3 +426,130 @@ def test_a_check_that_timed_out_starts_a_warm_up_in_the_background(work_root: Pa
     lean.warm_in_background = lambda: started.append(True)  # type: ignore[method-assign]
     answer = lean.check_statement({"lean": "theorem eq : 2 + 2 = 4"})
     assert (answer["verdict"], started) == ("timed-out", [True])
+
+
+# The truth attempt: the statement as stated, and for a closed one its negation too.
+
+
+@pytest.mark.parametrize(
+    ("text", "closed"),
+    [
+        ("2 + 2 = 5", True),
+        ("theorem t : 2 + 2 = 4", True),
+        ("∀ x : ℝ, x ^ 2 ≥ 0", True),
+        ("theorem t (x : ℝ) : x ^ 2 ≥ 0", False),
+        ("example {n : ℕ} : n = n", False),
+    ],
+)
+def test_only_a_statement_without_binders_is_closed(text: str, closed: bool) -> None:
+    assert is_closed(split_statement(text)) is closed
+
+
+def test_the_negation_wraps_the_whole_proposition() -> None:
+    assert negated(split_statement("theorem t : 2 + 2 = 5")).rest == " : ¬ ( 2 + 2 = 5)"
+    assert negated(split_statement("2 + 2 = 5")).rest == " : ¬ ( 2 + 2 = 5)"
+    with pytest.raises(ValueError):
+        negated(split_statement("theorem t (x : ℝ) : x = x"))
+
+
+def truth_case(text: str, tactics: tuple[str, ...], negate: bool):
+    statement = split_statement(text)
+    layout = try_layout(statement, ("Mathlib",), (), tactics, negate=negate)
+    checks = [
+        message("info", layout.check_lines[0], 0, f"{STATEMENT_NAME} : 2 + 2 = 5"),
+        message("info", layout.check_lines[1], 0, f"{STATEMENT_NAME} : 2 + 2 = 5"),
+    ]
+    return statement, layout, checks
+
+
+def named_axioms(layout, line_index: int, name: str, names: str | None) -> dict:
+    text = f"'{name}' " + (f"depends on axioms: [{names}]" if names is not None else "does not depend on any axioms")
+    return message("info", layout.axiom_lines[line_index], 0, text)
+
+
+def test_the_negation_copies_have_no_intros_and_their_own_cap() -> None:
+    _, layout, _ = truth_case("2 + 2 = 5", ("decide",), True)
+    assert layout.source.count(f"set_option maxHeartbeats {TRY_HEARTBEATS} in") == 2
+    assert "theorem fundera_neg_0 : ¬ ( 2 + 2 = 5)\n:= by\n  decide\n#print axioms fundera_neg_0" in layout.source
+    _, plain, _ = truth_case("theorem t (x : ℝ) : x ^ 2 ≥ 0", ("decide",), False)
+    assert "fundera_neg_" not in plain.source
+
+
+def test_a_closed_negation_is_refuted_and_names_its_tactic() -> None:
+    tactics = ("norm_num", "decide")
+    statement, layout, checks = truth_case("2 + 2 = 5", tactics, True)
+    messages = checks + [
+        message("error", layout.blocks[1][0] + 2, 2, "norm_num failed"),
+        message("error", layout.blocks[2][0] + 2, 2, "decide failed"),
+        named_axioms(layout, 0, "fundera_try_0", "propext"),
+        named_axioms(layout, 1, "fundera_try_1", None),
+        named_axioms(layout, 2, "fundera_neg_0", "propext, Classical.choice, Quot.sound"),
+        named_axioms(layout, 3, "fundera_neg_1", None),
+    ]
+    truth = read_truth({**RUN, "messages": messages}, layout, statement, tactics, negate=True)
+    assert (truth["verdict"], truth["by"], truth["reason"]) == ("refuted", "norm_num", None)
+    assert [o["closed"] for o in truth["tactics"]] == [False, False]
+    assert [o["closed"] for o in truth["negation"]] == [True, True]
+
+
+def test_a_proof_is_proved_and_a_sorry_in_the_negation_counts_for_nothing() -> None:
+    tactics = ("ring",)
+    statement, layout, checks = truth_case("2 + 2 = 4", tactics, True)
+    messages = checks + [
+        named_axioms(layout, 0, "fundera_try_0", "propext"),
+        named_axioms(layout, 1, "fundera_neg_0", "sorryAx"),
+    ]
+    truth = read_truth({**RUN, "messages": messages}, layout, statement, tactics, negate=True)
+    assert (truth["verdict"], truth["by"]) == ("proved", "ring")
+
+
+@pytest.mark.parametrize(
+    ("closes", "timed_out", "reason"),
+    [
+        ((False, False), False, "no tactic of the fixed list closed it or its negation"),
+        ((True, True), False, "both"),
+        ((False, False), True, "time limit"),
+    ],
+)
+def test_unknown_says_why_and_claims_nothing(closes: tuple[bool, bool], timed_out: bool, reason: str) -> None:
+    tactics = ("simp",)
+    statement, layout, checks = truth_case("2 + 2 = 5", tactics, True)
+    messages = list(checks)
+    for index, (name, ok) in enumerate(zip(("fundera_try_0", "fundera_neg_0"), closes)):
+        if not ok:
+            messages.append(message("error", layout.blocks[index + 1][0] + 1, 2, "simp made no progress"))
+        messages.append(named_axioms(layout, index, name, "propext"))
+    truth = read_truth({**RUN, "timed_out": timed_out, "messages": messages}, layout, statement, tactics, negate=True)
+    assert truth["verdict"] == "unknown"
+    assert truth["by"] is None
+    assert reason in truth["reason"]
+
+
+def test_a_statement_with_free_variables_is_tried_only_as_stated() -> None:
+    tactics = ("positivity",)
+    statement = split_statement("theorem t (x : ℝ) : x ^ 2 > 0")
+    layout = try_layout(statement, ("Mathlib",), (), tactics)
+    checks = [message("info", line, 0, f"{STATEMENT_NAME} (x : ℝ) : x ^ 2 > 0") for line in layout.check_lines]
+    messages = checks + [message("error", layout.blocks[1][0] + 2, 2, "failed to prove positivity"), named_axioms(layout, 0, "fundera_try_0", None)]
+    truth = read_truth({**RUN, "messages": messages}, layout, statement, tactics, negate=False)
+    assert (truth["verdict"], truth["negation_tried"], truth["negation"]) == ("unknown", False, [])
+    assert truth["reason"] == "no tactic of the fixed list closed it"
+
+
+def test_check_statement_with_truth_runs_a_second_lean_only_after_it_elaborates(work_root: Path) -> None:
+    statement = split_statement("1 + 1 = 2")
+    layout = statement_layout(statement, ("Mathlib",), ())
+    out = "\n".join(json_line("information", line, 0, f"{STATEMENT_NAME} : 1 + 1 = 2") for line in layout.check_lines)
+    runner = FakeRunner(programs={"lean": "/bin/lean"}, lean_result=RunResult(0, out, "", False))
+    answer = service(runner, work_root).check_statement({"lean": "1 + 1 = 2", "truth": True})
+    runs = [run for run in runner.runs if "source" in run]
+    assert len(runs) == 2
+    assert "fundera_neg_0" in runs[1]["source"]
+    # The fake answers the second file with the first file's lines: nothing closes, so nothing is claimed.
+    assert answer["truth"]["verdict"] == "unknown"
+    refused = FakeRunner(programs={"lean": "/bin/lean"}, lean_result=RunResult(1, json_line("error", layout.blocks[0][0], 8, "type mismatch"), "", False))
+    answer = service(refused, work_root).check_statement({"lean": "1 + 1 = 2", "truth": True})
+    assert answer["truth"] is None
+    assert len([run for run in refused.runs if "source" in run]) == 1
+    plain = FakeRunner(programs={"lean": "/bin/lean"}, lean_result=RunResult(0, out, "", False))
+    assert "truth" not in service(plain, work_root).check_statement({"lean": "1 + 1 = 2"})

@@ -119,6 +119,21 @@ describe("making an explainer", () => {
     expect(doc.newIdeas).toEqual([{ name: "Squeeze theorem" }]);
   });
 
+  test("new ideas match titles in any case, singular or plural; a kept explainer is matched again when it is read", async () => {
+    const s = setup([answer(good({ newIdeas: [{ name: "Functions" }, { name: "The Limit" }, { name: "Squeeze theorem" }] }))]);
+    await s.make({ concept: "c/limit" });
+    const doc = JSON.parse(s.files.map.get("x1")!).doc;
+    expect(doc.concepts).toEqual(["c/limit", "c/function"]);
+    expect(doc.newIdeas).toEqual([{ name: "Squeeze theorem" }]);
+    // One kept before the matching knew "function": read now, it is linked and not listed as new; the file stays.
+    const old = { v: 1, id: "old1", madeAt: 5, model: "m", for: { place: null, question: "q" }, doc: good({ concepts: [], newIdeas: [{ name: "FUNCTION" }, { name: "Squeeze theorem" }] }) };
+    s.files.map.set("old1", JSON.stringify(old));
+    const one = await s.get(API_EXPLAINERS + "/old1");
+    expect(one.body.explainer.doc.newIdeas).toEqual([{ name: "Squeeze theorem" }]);
+    expect(one.body.explainer.concepts.map((c: { id: string }) => c.id)).toEqual(["c/function"]);
+    expect(JSON.parse(s.files.map.get("old1")!).doc.newIdeas.length).toBe(2);
+  });
+
   test("from a problem: its statement and concepts, never its answer, hints or solution", async () => {
     const s = setup([answer(good())]);
     expect((await s.make({ problem: "p/limit-1" })).status).toBe(200);

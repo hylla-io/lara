@@ -46,9 +46,26 @@ export interface BookRef {
 
 export interface ProblemRef {
   id: string;
-  /** The start of the statement's text, at most 80 characters. */
+  /** The start of the statement's text, at most 80 characters; a problem set's problem is named by its place: "IMO 1976 · Problem 2". */
   title: string;
   done: boolean;
+  /** A problem of a problem set: its kind, so a page can list puzzles and olympiad problems apart from a book's problems. */
+  set?: "puzzle" | "olympiad";
+}
+
+/** Where a problem set's problem comes from, and whether its text was read from his own copy. */
+export interface SetSource {
+  /** The source's title. */
+  title: string;
+  link: string | null;
+  /**
+   * shared: the source may be copied and its text is in the course; own: read from his own copy on
+   * the Mac at view time, never stored; missing: that file is not on the Mac; changed: the file no
+   * longer holds this problem.
+   */
+  copy: "shared" | "own" | "missing" | "changed";
+  /** The file under the data folder: "sets/imo.md". */
+  file: string;
 }
 
 export interface Named {
@@ -112,6 +129,10 @@ export interface UnitView {
   concepts: { id: string; title: string; gist: string; mastery: MasteryView; numbered?: boolean }[];
   problems: ProblemRef[];
   readings: BookRef[];
+  /** A fun track's unit: the contest or book it belongs to; a page may group units by it. */
+  group?: string;
+  /** A fun track's unit: the concepts its problems are tied to, most often first; it teaches none of them. */
+  ties?: Named[];
 }
 
 export interface TrackView extends CourseHead {
@@ -159,6 +180,8 @@ export interface ProblemBody {
   book: BookRef | null;
   done: boolean;
   tries: number;
+  /** A problem set's problem: its source, and where its statement was read. */
+  from?: SetSource;
 }
 
 export interface ProblemView extends CourseHead {
@@ -169,8 +192,8 @@ export type GameBody =
   | { form: "what-does-this-need"; id: string; concept: Named; options: Named[] }
   | { form: "match-statement-to-name"; id: string; statements: string[]; names: string[] }
   | { form: "spot-the-wrong-step"; id: string; concept: Named; claim: string; steps: string[] }
-  | { form: "daily-puzzle"; id: string; day: number; problem: ProblemRef }
-  | { form: "olympiad-of-the-week"; id: string; week: number; problem: ProblemRef; hintCount: number };
+  | { form: "daily-puzzle"; id: string; day: number; problem: ProblemRef; statement?: CourseBlock[]; from?: SetSource }
+  | { form: "olympiad-of-the-week"; id: string; week: number; problem: ProblemRef; hintCount: number; statement?: CourseBlock[]; from?: SetSource };
 
 export interface GameView extends CourseHead {
   game: GameBody | null;
@@ -207,7 +230,21 @@ export type TutorBlockView =
   | { kind: "unsure"; text: string }
   | { kind: "remember"; note: string; text: string; conceptId?: string; noteId?: string };
 
-export type TutorReplyView = { on: true; blocks: TutorBlockView[]; hintLevel: number; gaveAnswer: boolean } | { on: false; reason: string };
+export type TutorReplyView = { on: true; blocks: TutorBlockView[]; hintLevel: number; gaveAnswer: boolean; cost?: CostView } | { on: false; reason: string };
+
+/**
+ * What model calls cost, from the tutor's ledger (data/ledger-tutor.jsonl), never estimated: usd is the sum of the
+ * costs the calls reported, null when none reported one; unknownCalls counts the calls that reported none. kind says
+ * what the number is: "reported", the charge the provider reported (OpenRouter); "list-price-subscription", the list
+ * price Claude Code reports for a call made on the person's subscription, which is not billed per call.
+ */
+export interface CostView {
+  usd: number | null;
+  calls: number;
+  unknownCalls: number;
+  kind: CostKind;
+}
+export type CostKind = "reported" | "list-price-subscription";
 
 /** One kept turn of the conversation: his question and the tutor's reply. */
 export interface TutorTurnView {
@@ -226,4 +263,6 @@ export interface TutorStateView {
   /** null when on; else one plain sentence for a learner. */
   reason: string | null;
   turns: TutorTurnView[];
+  /** Today's tutor calls and what they cost, explainers included; absent when the server keeps no ledger. */
+  today?: CostView;
 }

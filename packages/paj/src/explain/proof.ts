@@ -32,6 +32,26 @@ const asText = (s: string): string => "\\text{" + s.replace(/\\/g, "/").replace(
 
 const recolor = (s: Shape, color: string): Shape => (s.kind === "polygon" ? { ...s, stroke: color } : { ...s, color });
 
+/**
+ * Where each line's baseline goes: every row as tall as its own line measures (a tall fraction gets a tall row), a
+ * gap between the bottom of one line and the top of the next, the first line at least 70 pixels down. When the rows
+ * do not fit the stage the size steps down, to 16 at the least. at30 holds the lines laid out at size 30.
+ */
+export function proofRows(at30: readonly { readonly height: number; readonly depth: number }[], start: number, stageHeight: number): { readonly size: number; readonly baselines: readonly number[] } {
+  for (let size = start; ; size = Math.max(16, size - 2)) {
+    const k = size / 30;
+    const gap = Math.max(14, size * 0.6);
+    const baselines: number[] = [];
+    let bottom = 0;
+    at30.forEach((o, i) => {
+      const b = i === 0 ? Math.max(70, 36 + o.height * k) : bottom + gap + o.height * k;
+      baselines.push(b);
+      bottom = b + o.depth * k;
+    });
+    if (bottom <= stageHeight - 30 || size <= 16) return { size, baselines };
+  }
+}
+
 /** Steps of a proof, each a line morphing out of the one above, its change highlighted and its reason beside it. */
 export function makeProof(data: ProofData, options: ExplainOptions = {}): ExplainScene {
   const d = checked<ProofData>(PROOF_SCHEMA, data);
@@ -41,18 +61,17 @@ export function makeProof(data: ProofData, options: ExplainOptions = {}): Explai
   });
   const n = d.steps.length;
   const left = 60;
-  const top = 70;
   const L = layoutOf(options);
-  const row = Math.min(60, (L.height - top - 40) / Math.max(1, n - 1));
   // Size lines so the widest line and the widest reason fit side by side.
   const reasonSize = 18;
   const reasonW = Math.max(0, ...d.steps.map((s) => (s.reason === undefined ? 0 : laidOut(asText(s.reason), reasonSize, "start").width)));
-  const raw = Math.max(1, ...d.steps.map((s) => laidOut(s.tex, 30, "start").width));
+  const at30 = d.steps.map((s) => laidOut(s.tex, 30, "start"));
+  const raw = Math.max(1, ...at30.map((o) => o.width));
   const room = L.width - left - 40 - (reasonW > 0 ? reasonW + 50 : 0);
-  const size = Math.max(16, Math.min(32, row * 0.6, (30 * room) / raw));
+  const { size, baselines } = proofRows(at30, Math.max(16, Math.min(32, (30 * room) / raw)), L.height);
   const lineW = (raw * size) / 30;
   const reasonX = left + lineW + 50;
-  const y = (i: number): number => top + i * row;
+  const y = (i: number): number => baselines[i] ?? 0;
   const key = options.id ?? "proof";
   const rows: MathObject[] = [];
   const ghosts: (MathObject | null)[] = [];

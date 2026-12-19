@@ -136,7 +136,8 @@ export function checkGraph(graph: Graph, options: CheckOptions = {}): Fault[] {
   }
 
   for (const p of graph.problems) {
-    if (p.concepts.length === 0) add("problem-without-concept", p.id, `${p.id}: the problem exercises no concept`);
+    // A problem of a problem set (it points to its text in a local file) may wait untied: it is in its set's unit, not on a concept.
+    if (p.concepts.length === 0 && p.local === undefined) add("problem-without-concept", p.id, `${p.id}: the problem exercises no concept`);
     for (const c of p.concepts) expect(c, "concept", p.id, "concepts");
     if (!Number.isInteger(p.difficulty) || p.difficulty < 1 || p.difficulty > 5)
       add("bad-difficulty", p.id, `${p.id}: difficulty ${p.difficulty} is not an integer from 1 to 5`);

@@ -2,7 +2,8 @@
 import type { Vec2 } from "../vec.ts";
 import { checked, fail, ordered, S, type Schema } from "./check.ts";
 import { texReads, texWords } from "./expr.ts";
-import { arrow, explainScene, fitView, fmt, layoutOf, niceStep, ring, ticksOf, type ExplainOptions, type ExplainRole, type ExplainScene, type Slot } from "./kit.ts";
+import { math } from "../math/object.ts";
+import { arrow, explainScene, fmt, layoutOf, niceStep, ring, ticksOf, type ExplainOptions, type ExplainRole, type ExplainScene, type Slot } from "./kit.ts";
 
 export interface IntervalData {
   /** null for minus infinity. */
@@ -40,6 +41,24 @@ export function intervalTex(iv: IntervalData): string {
 const endWords = (v: number | null, end: "open" | "closed" | undefined, inf: string): string =>
   v === null ? inf : fmt(v) + ((end ?? "closed") === "open" ? ", not included" : ", included");
 
+/** Pixels from the line up to the first interval, and between intervals. */
+const LEVEL_PX = 54;
+const LEVEL_STEP_PX = 60;
+/** Room the picture takes above the line (four intervals and their labels) and below it (tick and point labels). */
+const ABOVE_PX = 312;
+const BELOW_PX = 144;
+
+/**
+ * Which tick labels a line of ticks shows: every one when they have room, else every 2nd, 5th or 10th (a tick at 0
+ * always among them), the fewest left out so that no two labels at size come closer than 10 pixels. A label's width
+ * is measured as the formula kvot lays out.
+ */
+export function labelEvery(ticks: readonly number[], step: number, scale: number, size: number): number {
+  const widest = ticks.reduce((w, v) => Math.max(w, math(fmt(v), { at: [0, 0], size }).width), 0);
+  for (const k of [1, 2, 5, 10, 20]) if (step * k * scale >= widest + 10) return k;
+  return 40;
+}
+
 /** A number line; intervals are laid on it one by one, each with its ends shown open or closed, then points. */
 export function makeNumberLine(data: NumberLineData, options: ExplainOptions = {}): ExplainScene {
   const d = checked<NumberLineData>(NUMBER_LINE_SCHEMA, data);
@@ -58,8 +77,15 @@ export function makeNumberLine(data: NumberLineData, options: ExplainOptions = {
   });
   const [lo, hi] = d.range;
   const L = layoutOf(options);
-  const view = fitView([lo, hi], [-1.2, 2.6], { left: 60, top: 40, width: L.width - 120, height: L.height - 80 });
   const step = niceStep(hi - lo, L.xTicks + 2);
+  // The line spans the stage's width whatever its range; heights above and below it are in pixels (LEVEL_PX), not
+  // in the line's units, so a short range such as [-0.2, 1.2] is not squeezed into a stub with its labels on top of
+  // one another.
+  const scale = (L.width - 120) / (hi - lo + step * 0.8);
+  const lineY = 40 + (L.height - 80) / 2 + (ABOVE_PX - BELOW_PX) / 2;
+  const view = { origin: [L.width / 2 - (scale * (lo + hi)) / 2, lineY] as Vec2, scale };
+  const ticks = ticksOf(lo, hi, step);
+  const every = labelEvery(ticks, step, scale, 17);
   const slots: Slot[] = [{ name: "line", say: "Here is the number line from " + fmt(lo) + " to " + fmt(hi) + "." }];
   ivs.forEach((iv, i) => slots.push({ name: "interval" + (i + 1), say: "This interval, " + texWords(iv.label ?? intervalTex(iv)) + ", runs from " + endWords(iv.from, iv.left, "minus infinity") + ", to " + endWords(iv.to, iv.right, "infinity") + "." }));
   if (pts.length > 0) slots.push({ name: "points", say: pts.length === 1 ? "And one point is marked." : "And " + pts.length + " points are marked." });
@@ -78,15 +104,16 @@ export function makeNumberLine(data: NumberLineData, options: ExplainOptions = {
       arrow(c, [(lo + hi) / 2, 0], [hi + step * 0.4, 0], "right", { color: c.hue("line"), width: lw.active, fraction: ln });
       arrow(c, [(lo + hi) / 2, 0], [lo - step * 0.4, 0], "left", { color: c.hue("line"), width: lw.active, fraction: ln });
       const half = 6 / c.unit;
-      for (const v of ticksOf(lo, hi, step)) {
+      for (const v of ticks) {
         const o = c.beat(0, 0.3, 1);
         pen.line([v, -half], [v, half], { color: c.hue("line"), width: lw.stroke, opacity: o, key: c.key("t" + v) });
-        c.label(fmt(v), [v, 0], "tl" + v, { size: 17, offset: [0, 22], color: c.role("muted"), opacity: o, fixed: true });
+        // Dense ticks keep a label on every few only (labelEvery), so no two labels touch.
+        if (Math.round(v / step) % every === 0) c.label(fmt(v), [v, 0], "tl" + v, { size: 17, offset: [0, 22], color: c.role("muted"), opacity: o, fixed: true });
       }
       ivs.forEach((iv, i) => {
         const part = ORDER[i] ?? "first";
         const color = c.hue(part);
-        const level = 0.45 + i * 0.5;
+        const level = (LEVEL_PX + i * LEVEL_STEP_PX) / c.unit;
         const a = iv.from === null ? lo - step * 0.4 : iv.from;
         const b = iv.to === null ? hi + step * 0.4 : iv.to;
         const grow = c.beat(i + 1, 0, 0.7);

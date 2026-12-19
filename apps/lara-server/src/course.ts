@@ -16,9 +16,10 @@ import { courseFiles, publicGame, type PublicGame } from "lara-bok";
 import {
   type AnswerReply, type BookRef, type ConceptView, COURSE_NO_PLAN, COURSE_NOT_BUILT, type CourseBlock, type CourseHead, type CourseView,
   type GameBody, type GameKind, type GameView, type GraphView, type HintReply, isRecord, MAP_EDGE_KINDS, type MapEdgeKind, type MasteryView, type Named,
-  type NextThing, type ProblemRef, type ProblemView, TRACK_GROUPS, type TrackGroup, type TrackView, type UnitView,
+  type NextThing, type ProblemRef, type ProblemView, type SetSource, TRACK_GROUPS, type TrackGroup, type TrackView, type UnitView,
 } from "lara-delat";
 import { privateTextFile, type TextFile } from "./files.ts";
+import { readSetEntries, type SetEntry, setTextOf, setTextReader, type SetTexts, sentenceCase, statementBlocks } from "./set-text.ts";
 import type { MathDoor } from "./math.ts";
 import { checkAnswer } from "./study-api.ts";
 import { GRADES, type GradeName, isGradeName } from "./study.ts";
@@ -87,6 +88,10 @@ interface Unit {
   concepts: string[];
   readings: Reading[];
   problems: string[];
+  /** A fun track's unit: its contest or book. */
+  group?: string;
+  /** A fun track's unit: the concepts its problems are tied to. */
+  ties?: string[];
 }
 
 interface Track {
@@ -115,6 +120,10 @@ export interface Built {
   /** Tracks of the plan with nothing in them yet: their books are not read. */
   waiting: number;
   games: PlayGame[];
+  /** The problem sets course.json lists, by source id. */
+  sets: ReadonlyMap<string, SetEntry>;
+  /** Each set's problems read from his own copy on this Mac (null: the file is not here). Never stored. */
+  setTexts: SetTexts;
 }
 
 const isString = (v: unknown): v is string => typeof v === "string";
@@ -154,6 +163,8 @@ function readTracks(value: unknown, graph: Graph): { tracks: Track[]; waiting: n
         title: u.title,
         concepts: isStrings(u.concepts) ? u.concepts.filter((c) => concepts.has(c)) : [],
         problems: isStrings(u.problems) ? u.problems.filter((p) => problems.has(p)) : [],
+        ...(isString(u.group) ? { group: u.group } : {}),
+        ...(isStrings(u.ties) ? { ties: u.ties.filter((c) => concepts.has(c)) } : {}),
         readings: Array.isArray(u.readings)
           ? u.readings.flatMap((r) => (isRecord(r) && isString(r.source) && sources.has(r.source) ? [{ source: r.source, chapter: nullable(r.chapter), section: nullable(r.section) }] : []))
           : [],
@@ -204,13 +215,15 @@ export function gameKinds(games: readonly PlayGame[]): GameKind[] {
 export function courseReader(files: CourseFiles): () => Promise<Built> {
   const NAMES = ["course.json", NAMED.graph, NAMED.curriculum, NAMED.games] as const;
   let key: string | null = null;
-  let cached: Omit<Built, "books"> & { books: { id: string; title: string }[] } = { books: [], graph: null, tracks: null, waiting: 0, games: [] };
+  let cached: Omit<Built, "books" | "setTexts"> & { books: { id: string; title: string }[] } = { books: [], graph: null, tracks: null, waiting: 0, games: [], sets: new Map() };
+  const setTexts = setTextReader(files);
   return async () => {
     const stamps = await Promise.all(NAMES.map((n) => files.stamp(n)));
     const now = JSON.stringify(stamps);
     if (now !== key) {
       const [course, graphText, curriculum, games] = await Promise.all(NAMES.map((n) => files.read(n)));
-      const books = readBooks(parseJson(course ?? null));
+      const courseJson = parseJson(course ?? null);
+      const books = readBooks(courseJson);
       const read = readGraph(parseJson(graphText ?? null));
       const graph = read.ok && read.value.concepts.length > 0 && checkGraph(read.value).length === 0 ? read.value : null;
       const plan = graph === null ? null : readTracks(parseJson(curriculum ?? null), graph);
@@ -220,11 +233,13 @@ export function courseReader(files: CourseFiles): () => Promise<Built> {
         tracks: plan?.tracks ?? null,
         waiting: plan?.waiting ?? 0,
         games: graph === null ? [] : readGames(parseJson(games ?? null), graph),
+        sets: readSetEntries(courseJson),
       };
       key = now;
     }
     const built = await Promise.all(cached.books.map(async (b) => SAFE_NAME.test(b.id) && (await files.stamp(NAMED.bookGraph(b.id))) !== null));
-    return { ...cached, books: cached.books.map((b, i) => ({ ...b, built: built[i]! })) };
+    const texts = cached.graph === null ? new Map() : await setTexts(cached.sets);
+    return { ...cached, books: cached.books.map((b, i) => ({ ...b, built: built[i]! })), setTexts: texts };
   };
 }
 
@@ -271,6 +286,11 @@ export function progressText(p: Progress): string {
 }
 
 // ---- Views ----
+
+/** A title of at most MAX_TITLE characters, cut at the end with an ellipsis. */
+function cutTitle(line: string): string {
+  return line.length <= MAX_TITLE ? line : line.slice(0, MAX_TITLE - 1).trimEnd() + "…";
+}
 
 /** The start of a problem's statement as one plain line. */
 export function problemTitle(statement: readonly Block[]): string {
@@ -372,7 +392,24 @@ export function createCourse(deps: CourseDeps): Course {
     const done = new Set(p.attempts.filter((a) => a.right).map((a) => a.problem));
     const named = (id: string): Named => ({ id, title: concepts.get(id)?.title ?? id });
     const mastery = (id: string) => masteryOf(p, id, now);
-    const ref = (id: string): ProblemRef => ({ id, title: problemTitle(problems.get(id)?.statement ?? []), done: done.has(id) });
+    /** A problem set's problem: its set and its text from his copy; null for a book's problem. */
+    const setText = (x: Problem) => setTextOf(x, b.sets, b.setTexts);
+    /** A set problem is named by its place ("IMO 1976 · Problem 2"), and a puzzle's printed title after it; never by a sentence about its text. */
+    const ref = (id: string): ProblemRef => {
+      const x = problems.get(id);
+      const t = x === undefined ? null : setText(x);
+      if (x === undefined || t === null) return { id, title: problemTitle(x?.statement ?? []), done: done.has(id) };
+      const place = [x.span?.chapter, x.span?.section].filter((s): s is string => typeof s === "string" && s !== "").join(" · ");
+      const printed = t.item?.title;
+      return { id, title: cutTitle(printed !== undefined ? place + ": " + sentenceCase(printed) : place), done: done.has(id), set: t.entry.kind };
+    };
+    /** A set problem's statement and source: the text from his own copy, else the graph's when it may be shared, else none (the page says where it is). */
+    const setView = (x: Problem): { statement: CourseBlock[]; from: SetSource } | null => {
+      const t = setText(x);
+      if (t === null) return null;
+      const statement: CourseBlock[] = t.item !== null ? statementBlocks(t.item.statement) : t.copy === "shared" ? x.statement.map(sentBlock) : [];
+      return { statement, from: { title: t.entry.title, link: t.entry.link, copy: t.copy, file: t.file } };
+    };
     const bookRef = (source: string, chapter: string | null | undefined, section: string | null | undefined): BookRef => ({
       book: source, section: sectionLine(chapter, section), title: sources.get(source)?.title ?? source,
     });
@@ -380,7 +417,7 @@ export function createCourse(deps: CourseDeps): Course {
       for (const track of b.tracks ?? []) for (const unit of track.units) if (unit.concepts.includes(id)) return { track, unit };
       return null;
     };
-    return { now, concepts, problems, done, named, mastery, ref, bookRef, placeOf };
+    return { now, concepts, problems, done, named, mastery, ref, setView, bookRef, placeOf };
   };
   type Look = ReturnType<typeof lookups>;
 
@@ -520,6 +557,8 @@ export function createCourse(deps: CourseDeps): Course {
         concepts: u.concepts.map((c) => ({ id: c, title: look.named(c).title, gist: look.concepts.get(c)!.one_line, mastery: look.mastery(c), ...(look.concepts.get(c)!.numbered === true ? { numbered: true } : {}) })),
         problems: u.problems.map(look.ref),
         readings: u.readings.map((x) => look.bookRef(x.source, x.chapter, x.section)),
+        ...(u.group !== undefined ? { group: u.group } : {}),
+        ...(u.ties !== undefined && u.ties.length > 0 ? { ties: u.ties.map(look.named) } : {}),
       }));
       return { ...head(r.b), track: { id: t.id, group: t.group, name: t.name, progress: trackProgress(t, look).progress, units } };
     },
@@ -562,15 +601,17 @@ export function createCourse(deps: CourseDeps): Course {
       const x = r.look.problems.get(id);
       if (x === undefined) return null;
       const a = x.answer;
+      const set = r.look.setView(x);
       return {
         ...head(r.b),
         problem: {
-          id, title: problemTitle(x.statement), statement: x.statement.map(sentBlock), concepts: x.concepts.map(r.look.named), difficulty: x.difficulty,
+          id, title: r.look.ref(id).title, statement: set?.statement ?? x.statement.map(sentBlock), concepts: x.concepts.map(r.look.named), difficulty: x.difficulty,
           answer: a.kind === "choice" ? { kind: a.kind, options: a.options.map((o) => ({ id: o.id, blocks: o.blocks.map(sentBlock) })) } : { kind: a.kind },
           hintCount: x.hints.length,
           book: x.span === undefined ? null : r.look.bookRef(x.span.source, x.span.chapter, x.span.section),
           done: r.look.done.has(id),
           tries: r.p.attempts.filter((t) => t.problem === id).length,
+          ...(set !== null ? { from: set.from } : {}),
         },
       };
     },
@@ -580,14 +621,20 @@ export function createCourse(deps: CourseDeps): Course {
       const g = r.b.games.find((x) => x.id === id);
       if (g === undefined) return null;
       const same = r.b.games.filter((x) => x.form === g.form);
+      // A puzzle or olympiad game shows its problem's real statement, read from his own copy as the problem page reads it.
+      const setOf = (id: string): { statement?: CourseBlock[]; from?: SetSource } => {
+        const x = r.look.problems.get(id);
+        const s = x === undefined ? null : r.look.setView(x);
+        return s === null ? {} : { statement: s.statement, from: s.from };
+      };
       const after = same[(same.indexOf(g) + 1) % same.length]!;
       const look = r.look;
       let game: GameBody;
       switch (g.form) {
         case "what-does-this-need": game = { form: g.form, id: g.id, concept: look.named(g.concept), options: g.options.map(look.named) }; break;
         case "match-statement-to-name": game = { form: g.form, id: g.id, statements: [...g.statements], names: [...g.names] }; break;
-        case "daily-puzzle": game = { form: g.form, id: g.id, day: g.day, problem: look.ref(g.problem) }; break;
-        case "olympiad-of-the-week": game = { form: g.form, id: g.id, week: g.week, problem: look.ref(g.problem), hintCount: g.hints.length }; break;
+        case "daily-puzzle": game = { form: g.form, id: g.id, day: g.day, problem: look.ref(g.problem), ...setOf(g.problem) }; break;
+        case "olympiad-of-the-week": game = { form: g.form, id: g.id, week: g.week, problem: look.ref(g.problem), hintCount: g.hints.length, ...setOf(g.problem) }; break;
       }
       return { ...head(r.b), game, next: after.id === g.id ? null : after.id };
     },

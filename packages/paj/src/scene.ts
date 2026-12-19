@@ -27,8 +27,14 @@ export interface NarrationAudio {
   readonly src: string;
   /** One mark per sentence. */
   readonly marks: readonly VoiceMark[];
-  /** Length of the file in seconds, when known. */
+  /** Length of the file in seconds, when known; for a part (offset set), the part's own length. */
   readonly duration?: number;
+  /**
+   * Seconds into the file where this scene's part starts, when the scene plays one part of a longer file (one step
+   * of an explainer narrated as a whole). Its marks are then counted from there, and the player stops the file at
+   * the part's end, so the next part's voice belongs to the next scene.
+   */
+  readonly offset?: number;
 }
 
 /** Narration with optional prepared audio. */

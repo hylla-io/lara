@@ -10,10 +10,11 @@ import { mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { explainerText, validateExplainer, type ExplainerDoc } from "@hylla-io/paj/explainer";
 import type { Graph } from "karta";
-import { COURSE_NOT_BUILT, isRecord, TUTOR_OFF } from "lara-delat";
-import { askForExplainer, type MakeOutcome } from "lara-larare";
+import { COURSE_NOT_BUILT, type CostView, isRecord, TUTOR_OFF } from "lara-delat";
+import { askForExplainer, joinKnownIdeas, type MakeOutcome } from "lara-larare";
 import type { Model } from "uttag";
 import type { ExplainerSearchDoc } from "./search.ts";
+import { type CostMeter, isExplainerCall, metered } from "./spend.ts";
 import { keyOfPlace, MAX_QUESTION, type Place, readPlace, type TutorRouteDeps, whereOf } from "./tutor-route.ts";
 
 export const API_EXPLAINERS = "/api/explainers";
@@ -136,6 +137,8 @@ export interface ExplainersDeps {
   /** Told after one is kept or deleted, so search can index it again. */
   readonly changed?: () => void;
   readonly log: (line: string) => void;
+  /** The tutor's ledger, so a made explainer says what it cost. */
+  readonly cost?: CostMeter;
 }
 
 export interface ExplainersRoute {
@@ -159,10 +162,14 @@ const refuse = (status: number, error: string, message: string): Response => jso
 export function createExplainersRoute(deps: ExplainersDeps): ExplainersRoute {
   let turn: Promise<unknown> = Promise.resolve();
 
+  // A kept explainer's new ideas are matched against the course each time it is read: one the course holds is linked
+  // as a concept, never listed as "not in your course yet". The file stays as it was made.
+  const joined = (r: ExplainerRecord, graph: Graph | null): ExplainerRecord => (graph === null ? r : { ...r, doc: joinKnownIdeas(r.doc, graph) });
   const records = async (): Promise<ExplainerRecord[]> => {
     const ids = await deps.files.ids();
     const read = await Promise.all(ids.map(async (id) => parseRecord(await deps.files.read(id))));
-    return read.filter((r): r is ExplainerRecord => r !== null).sort((a, b) => b.madeAt - a.madeAt || (a.id < b.id ? -1 : 1));
+    const graph = await deps.graph();
+    return read.filter((r): r is ExplainerRecord => r !== null).map((r) => joined(r, graph)).sort((a, b) => b.madeAt - a.madeAt || (a.id < b.id ? -1 : 1));
   };
 
   const titles = async (): Promise<Map<string, string>> => new Map(((await deps.graph())?.concepts ?? []).map((c) => [c.id, c.title]));
@@ -183,8 +190,9 @@ export function createExplainersRoute(deps: ExplainersDeps): ExplainersRoute {
 
   const one = async (id: string): Promise<Response> => {
     if (!isExplainerId(id)) return refuse(404, "not-found", "no explainer has this id");
-    const r = parseRecord(await deps.files.read(id));
-    if (r === null) return refuse(404, "not-found", "no explainer has this id");
+    const read = parseRecord(await deps.files.read(id));
+    if (read === null) return refuse(404, "not-found", "no explainer has this id");
+    const r = joined(read, await deps.graph());
     const names = await titles();
     return json(200, { v: 1, explainer: { ...r, concepts: r.doc.concepts.map((c) => ({ id: c, title: names.get(c) ?? c })) } });
   };
@@ -212,11 +220,14 @@ export function createExplainersRoute(deps: ExplainersDeps): ExplainersRoute {
     if ((await deps.files.ids()).length >= MAX_EXPLAINERS) return refuse(507, "full", "At most " + MAX_EXPLAINERS + " explainers are kept. Delete one to make room.");
     const model = deps.model;
     // One making at a time.
-    const run = turn.then(() => askForExplainer(model, graph, found.where, question));
+    const run = turn.then(() => metered(deps.cost, isExplainerCall, () => askForExplainer(model, graph, found.where, question)));
     turn = run.catch(() => undefined);
     let outcome: MakeOutcome;
+    let cost: CostView | null = null;
     try {
-      outcome = await run;
+      const done = await run;
+      outcome = done.value;
+      cost = done.cost;
     } catch (e) {
       deps.log("lara-server: an explainer could not be made: " + (e as Error).message);
       return refuse(503, "tutor", MAKER_FAILED);
@@ -228,7 +239,7 @@ export function createExplainersRoute(deps: ExplainersDeps): ExplainersRoute {
     const record: ExplainerRecord = { v: 1, id: deps.newId(), madeAt: deps.now(), model: outcome.model, for: { place: asked.place, question }, doc: outcome.doc };
     await deps.files.write(record.id, JSON.stringify(record) + "\n");
     deps.changed?.();
-    return json(200, { on: true, explainer: summary(record, await titles()), placeKey: keyOfPlace(asked.place) });
+    return json(200, { on: true, explainer: summary(record, await titles()), placeKey: keyOfPlace(asked.place), ...(cost !== null ? { cost } : {}) });
   };
 
   return {

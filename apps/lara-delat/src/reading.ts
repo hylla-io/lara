@@ -231,7 +231,7 @@ export function checkReply(want: Exclude<Want, "image">, reply: unknown): Checke
 /** The start of every note a Lean check adds; what comes before it is the reader's own note. */
 export const LEAN_NOTE_START = "Lean did not check this";
 /** The note of a Lean reading made away from the Mac: the Mac checks it when it is back (its own check replaces this note). */
-export const DEVICE_LEAN_NOTE = "Lean did not check this yet: it is checked when the Mac is back.";
+export const DEVICE_LEAN_NOTE = "Lean did not check this yet: when the Mac is back, Lean reads it there and tries to decide whether it is true.";
 
 export const READ_WORDS = {
   cap: "converting this would pass the spending cap for today",

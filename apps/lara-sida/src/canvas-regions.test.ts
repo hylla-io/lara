@@ -3,7 +3,7 @@ import type { Stroke } from "linje";
 import { rasterise, type Surface2D } from "lara-yta";
 import type { Region, RegionResult } from "./canvas-api.ts";
 import {
-  afterDot, bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, dotOpens, goesLine, outlineLook, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanPieces, leanWords, makePortal, portalWords, moreHint, parseAt, parsePendingPortal, parseShowModes, placeQuery,
+  afterDot, bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, dotOpens, goesLine, outlineLook, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanPieces, leanTruthBy, leanWords, makePortal, portalWords, moreHint, parseAt, parsePendingPortal, parseShowModes, placeQuery,
   pngFits, pollDelay, rasterScale, regionName, resultPlace, sectionOf, showChoices, showName, stateChanges, stateWords, strokesInShape, portalEndAt,
   stillConverting,
 } from "./canvas-regions.ts";
@@ -92,9 +92,12 @@ test("fixing a doubt replaces its words and settles it; a hand edit of Lean is n
   expect(lean.lean).toEqual({ statement: "b", checked: "not-run" });
 });
 
-test("Lean's words say the true state: accepted but not proved, refused with its errors, or not checked and why", () => {
+test("Lean's words say the true state: read, proved, false or undecided, refused with its errors, or not checked and why", () => {
   const cases: Array<[NonNullable<RegionResult["lean"]>, string | undefined, string]> = [
-    [{ statement: "theorem t : 2 + 2 = 4", checked: "yes", by: "Lean" }, undefined, "Lean accepts this statement. It is not proved."],
+    [{ statement: "theorem t : 2 + 2 = 4", checked: "yes", by: "Lean" }, undefined, "Lean can read this statement. It has not checked whether it is true."],
+    [{ statement: "theorem t : 2 + 2 = 4", checked: "yes", truth: { verdict: "proved", tactic: "rfl" } }, undefined, "Lean proved this."],
+    [{ statement: "theorem t : 2 + 2 = 5", checked: "yes", truth: { verdict: "refuted", tactic: "norm_num" } }, undefined, "Lean shows this is false."],
+    [{ statement: "theorem t (x : ℝ) : x ^ 2 > 0", checked: "yes", truth: { verdict: "unknown" } }, undefined, "Lean can read this statement. It could not decide whether it is true."],
     [{ statement: "t", checked: "no", errors: ["e"] }, undefined, "Lean found 1 error in this statement."],
     [{ statement: "t", checked: "no", errors: ["e", "f"] }, undefined, "Lean found 2 errors in this statement."],
     // A stored "no" with no errors (a check that ran out of time, before the server said so) never reads as a pass.
@@ -104,14 +107,20 @@ test("Lean's words say the true state: accepted but not proved, refused with its
     [{ statement: "t", checked: "not-run" }, "Lean did not check this: it ran past its time limit. Lean is likely still warming up; convert again in a minute.", "Not checked by Lean: it ran past its time limit. Lean is likely still warming up; convert again in a minute."],
   ];
   for (const [lean, note, words] of cases) expect({ lean, note, words: leanWords(lean, note) }).toEqual({ lean, note, words });
-  for (const [lean, note] of cases) expect(/\b0 errors|Checked by Lean/.test(leanWords(lean, note))).toBe(false);
+  for (const [lean, note] of cases) expect(/\b0 errors|Checked by Lean|accepts/.test(leanWords(lean, note))).toBe(false);
+  expect(leanTruthBy({ statement: "t", checked: "yes", truth: { verdict: "refuted", tactic: "norm_num" } })).toBe("Lean proved its negation with the tactic norm_num, one of a short fixed list it tries on every statement.");
+  expect(leanTruthBy({ statement: "t", checked: "yes", truth: { verdict: "unknown" } })).toBeNull();
+  expect(leanTruthBy({ statement: "t", checked: "yes" })).toBeNull();
 });
 
-test("Check again is offered only on a converted Lean result Lean did not check, with a statement", () => {
-  const lean = (checked: "yes" | "no" | "not-run", statement = "theorem t : 2 + 2 = 4") => ({ kind: "lean" as const, lean: { statement, checked } });
+test("Check again is offered only on a converted Lean result Lean did not settle, with a statement", () => {
+  const lean = (checked: "yes" | "no" | "not-run", statement = "theorem t : 2 + 2 = 4", truth?: "proved" | "refuted" | "unknown") => ({ kind: "lean" as const, lean: { statement, checked, ...(truth ? { truth: { verdict: truth } } : {}) } });
   const cases: Array<[string, { state: string; result?: RegionResult }, boolean]> = [
     ["not-run", { state: "converted", result: lean("not-run") }, true],
-    ["yes", { state: "converted", result: lean("yes") }, false],
+    ["yes, no truth tried", { state: "converted", result: lean("yes") }, true],
+    ["yes, undecided", { state: "converted", result: lean("yes", undefined, "unknown") }, true],
+    ["yes, proved", { state: "converted", result: lean("yes", undefined, "proved") }, false],
+    ["yes, refuted", { state: "converted", result: lean("yes", undefined, "refuted") }, false],
     ["no", { state: "converted", result: lean("no") }, false],
     ["empty statement", { state: "converted", result: lean("not-run", "  ") }, false],
     ["converting", { state: "converting", result: lean("not-run") }, false],

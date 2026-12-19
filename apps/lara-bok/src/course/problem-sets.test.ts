@@ -8,7 +8,7 @@ import { answering, json, numberedTitles } from "./course.test-support.ts";
 import { coursePlan, tagCallBound } from "./plan.ts";
 import { DEFAULT_TAG_BATCH, ingestProblemSets, NONE_FIT, type ProblemSet, readTags, SETS_LOG_KEY, tagLayout, UNSCORED } from "./problem-sets.ts";
 import { GRAPH_BUILDER_SYSTEM } from "./prompts.ts";
-import { BATCH_FOUND, BROAD_CONCEPTS, conceptIndex, scoreProblem, setWeights, stem, terms } from "./shortlist.ts";
+import { BATCH_FOUND, BROAD_CONCEPTS, conceptIndex, familyCandidates, familyIndex, scoreProblem, setWeights, stem, terms } from "./shortlist.ts";
 
 const book: Source = { id: "nt", title: "Elementary Number Theory and Proofs", authors: ["Test"], licence: "public-domain", redistributable: true };
 const concept = (slug: string, title: string, one_line: string, aliases?: string[]): Concept => ({
@@ -43,7 +43,7 @@ const PROBLEMS = [
   "Prove that the product of any four consecutive whole numbers plus one is a square.",
 ];
 const setOf = (statements: readonly string[], source = olympiad): ProblemSet => ({
-  source, collection: "Test Olympiad", kind: "olympiad", link: "https://example.org/olympiad",
+  source, collection: "Test Olympiad", kind: "olympiad", link: "https://example.org/olympiad", file: "../sets/olymp.md",
   items: statements.map((statement, i) => ({ year: 2001, number: String(i + 1), statement })),
 });
 const top = (problem: string, set: ProblemSet, graph: Graph, k = 5): string[] => {
@@ -128,6 +128,17 @@ describe("bounded calls", () => {
   });
 });
 
+describe("topic families (candidates for problems the word overlap found none for)", () => {
+  test("a problem's topic words offer each family's most general concepts; a family the graph lacks offers none", () => {
+    const g = graphOf([...CONCEPTS, concept("congruence", "Congruence modulo n", "Two integers with the same remainder."), concept("divides", "Divides", "a divides b when b is a multiple of a.")]);
+    const fam = familyIndex(g);
+    expect(fam.get("primes")).toEqual(["nt/prime"]);
+    expect(fam.has("graphs")).toBe(false);
+    expect(familyCandidates(fam, "Show that 7 divides n^7 - n, and find the remainder of 2^100 on division by 7.")).toEqual(["nt/divides", "nt/gcd", "nt/modular", "nt/congruence"]);
+    expect(familyCandidates(fam, "A frog sits on a lily pad.")).toEqual([]);
+  });
+});
+
 describe("numbers-only answers", () => {
   test("refs are checked; numbers off the list are dropped, not refused; ids in place of numbers are refused", () => {
     expect(readTags({ problems: [{ ref: "p1", concepts: [2, 0, 9, 2], difficulty: 2 }, { ref: "p2", concepts: [], difficulty: 1 }] }, 2, 3))
@@ -159,9 +170,19 @@ describe("ingesting a set", () => {
       { source: "olymp", name: "Test Olympiad 2001, problem 2", why: UNSCORED },
       { source: "olymp", name: "Test Olympiad 2001, problem 3", why: NONE_FIT },
     ]);
-    expect(r.graph.problems.map((p) => [p.id, p.concepts])).toEqual([["olymp/2001-problem-1", ["nt/prime"]]]);
+    // Every problem is in the graph: an untagged one with no concept, the middle difficulty, and a pointer to its text in the set's file.
+    expect(r.graph.problems.map((p) => [p.id, p.concepts, p.difficulty])).toEqual([["olymp/2001-problem-1", ["nt/prime"], 2], ["olymp/2001-problem-2", [], 3], ["olymp/2001-problem-3", [], 3]]);
+    expect(r.graph.problems[1]!.statement).toEqual([{ kind: "text", text: "Test Olympiad 2001, problem 2." }]);
+    expect(r.graph.problems[1]!.local).toEqual({ set: "olymp", key: "2001#2", file: "../sets/olymp.md", line: 1 });
     expect(JSON.stringify(r.graph)).not.toContain("primes p such");
     expect([...store.files.values()].join("")).not.toContain("primes p such");
+  });
+
+  test("every problem of a set is added, even two whose numbers differ only in case", async () => {
+    const set: ProblemSet = { ...setOf([PROBLEMS[0]!, PROBLEMS[1]!]), items: [{ number: "A1", statement: PROBLEMS[0]! }, { number: "a1", statement: PROBLEMS[1]! }] };
+    const r = await ingestProblemSets({ graph: graphOf(CONCEPTS), sets: [set], model: carefulTagger(), store: memoryStore(), calls: "j/sets.jsonl" });
+    expect(r.graph.problems.map((p) => [p.id, p.local?.key])).toEqual([["olymp/problem-a1", "#A1"], ["olymp/problem-a1-2", "#a1"]]);
+    expect(r.added[0]!.problems).toHaveLength(2);
   });
 
   test("a second run asks nothing; a grown library asks only the batches whose shortlist changed; the log key names no graph", async () => {

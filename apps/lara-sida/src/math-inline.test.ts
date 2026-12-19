@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { splitInlineMath } from "./math-inline.ts";
+import { plainTitle, splitInlineMath } from "./math-inline.ts";
 
 const CASES: readonly [string, readonly { math: boolean; text: string }[]][] = [
   ["The answer is $2$.", [{ math: false, text: "The answer is " }, { math: true, text: "2" }, { math: false, text: "." }]],
@@ -13,6 +13,12 @@ const CASES: readonly [string, readonly { math: boolean; text: string }[]][] = [
   ["And $2 + 3$ is five, not $5 and $6.", [{ math: false, text: "And " }, { math: true, text: "2 + 3" }, { math: false, text: " is five, not $5 and $6." }]],
   ["A \\$ sign.", [{ math: false, text: "A $ sign." }]],
   ["Plain words.", [{ math: false, text: "Plain words." }]],
+  // The real contrapositive explainer's sentence: a formula that starts with a number is still a formula.
+  ["If $7x + 9$ is even, then $x$ is odd.", [{ math: false, text: "If " }, { math: true, text: "7x + 9" }, { math: false, text: " is even, then " }, { math: true, text: "x" }, { math: false, text: " is odd." }]],
+  ["$5", [{ math: false, text: "$5" }]],
+  ["costs $3.50 today", [{ math: false, text: "costs $3.50 today" }]],
+  ["$3$", [{ math: true, text: "3" }]],
+  ["$x$ and $y$", [{ math: true, text: "x" }, { math: false, text: " and " }, { math: true, text: "y" }]],
   ["An empty $$ pair.", [{ math: false, text: "An empty $$ pair." }]],
   ["<b>$x$</b>", [{ math: false, text: "<b>" }, { math: true, text: "x" }, { math: false, text: "</b>" }]],
 ];
@@ -22,3 +28,8 @@ for (const [text, parts] of CASES) {
     expect(splitInlineMath(text)).toEqual(parts as { math: boolean; text: string }[]);
   });
 }
+
+test("a title as plain words keeps its formulas' LaTeX without the dollar signs", () => {
+  expect(plainTitle("Why $\\sqrt{2}$ is  irrational")).toBe("Why \\sqrt{2} is irrational");
+  expect(plainTitle("It costs $5")).toBe("It costs $5");
+});

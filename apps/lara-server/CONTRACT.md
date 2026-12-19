@@ -493,15 +493,26 @@ without a proof). The server then calls the math service through the same door a
 ready, nothing is called. With no statement from the model it first asks `/lean/skeleton`
 (`{ latex, kind: "claim" }`) for one built by rule. A statement holding `#`, `:=` or a word
 such as `include_str`, `set_option`, `import`, `axiom`, `macro` or `IO` is not sent. Then
-`/lean/check-statement` (`{ lean }`): `elaborates: true` is `checked: "yes"` (Lean reads the
-statement; it is not a proof), `false` with at least one error is `checked: "no"` with Lean's
+`/lean/check-statement` (`{ lean, truth: true }`): `elaborates: true` is `checked: "yes"` (Lean reads the
+statement; reading is not truth), `false` with at least one error is `checked: "no"` with Lean's
 errors as `"line <n>: <message>"`; `by` is `"Lean, through the math service (/lean/check-statement)"`.
 Every other outcome (no service, no statement, a refused statement, any status but 200, an answer
 that does not read, `timed_out: true` — the service's own Lean limit, 60 s by default, which the
 first check after it starts can pass while Mathlib loads — and `false` with no error) is
-`checked: "not-run"`, with the reason added to `note`. The page says each state in words: Lean
-accepts the statement and it is not proved; Lean found N errors (listed under More); not checked,
-and why. The statement kept is the one
+`checked: "not-run"`, with the reason added to `note`. With `checked: "yes"` the service has also tried to decide the statement
+(fundera's truth attempt: a fixed list of tactics, each under its own heartbeat cap, proves the
+statement as stated, and for a closed statement with no binders before its colon also its negation;
+a proof counts only with Lean's three standard axioms). Its verdict is kept as
+`lean.truth`: `{ verdict: "proved" | "refuted", tactic }` or `{ verdict: "unknown" }` (no tactic
+closed either, Lean ran past its limit, or it was busy); a service that sent no truth leaves
+`truth` out. `truth` goes only with `checked: "yes"`. The page says each state in words, and
+never more than Lean established: "Lean proved this." (proved); "Lean shows this is false."
+(refuted); "Lean can read this statement. It could not decide whether it is true." (unknown);
+"Lean can read this statement. It has not checked whether it is true." (no truth); Lean found N
+errors (listed under More); not checked, and why. More names the tactic ("Lean proved it with the
+tactic norm_num, one of a short fixed list it tries on every statement."). A reading made on a
+device away from the Mac is kept `not-run` with the note "Lean did not check this yet: when the
+Mac is back, Lean reads it there and tries to decide whether it is true."; the Mac checks it then. The statement kept is the one
 sent, never the service's printed form.
 
 **Check again (Lean).** `POST /api/canvas/region/<id>/check-lean` `{ page }` → 200 `{ region }`.
@@ -511,7 +522,7 @@ of `note` are replaced (one Lean note, never two). 404 `not-found` for no region
 when the region is not `converted` or holds no Lean statement; 409 `busy` while a conversion or
 another check holds the region, or when the result changed during the check (nothing is kept
 then). The page offers it as the card's one primary action, "Check again", when the statement was
-`checked: "not-run"`. Inside Zephium the call goes to the Mac after a sync round; when the Mac
+`checked: "not-run"`, or `checked: "yes"` with no truth or truth `unknown`. Inside Zephium the call goes to the Mac after a sync round; when the Mac
 does not answer the page says one line that it needs the Mac.
 
 **Pictures.** `GET /api/blob/<key>` answers only a sha256 key that some region's `image` names
@@ -852,7 +863,7 @@ whole and atomically; at most 8 MiB, else 507 `full`. The writes follow "Writes 
 
 ### The tutor
 
-- `GET /api/tutor[?concept=<id> | ?problem=<id> | ?unit=<id> | ?note=<page>[&section=<id>]]` → 200 `{ v: 1, on, reason, turns, place? }`: whether the tutor can be asked, said
+- `GET /api/tutor[?concept=<id> | ?problem=<id> | ?unit=<id> | ?note=<page>[&section=<id>]]` → 200 `{ v: 1, on, reason, turns, today?, place? }`: whether the tutor can be asked, said
   before anything is asked, so a page shows no question box and no "Ask the tutor" while it is
   off. `reason` is `null` when on, else one plain sentence for a learner (never a setting's
   name): off, `"The tutor is not switched on on your Mac yet"`; a tutor choice it cannot use,
@@ -861,9 +872,11 @@ whole and atomically; at most 8 MiB, else 507 `full`. The writes follow "Writes 
   conversation **of the place asked** (none named: the questions asked about nothing in particular), oldest first, at most 20: `[{ question, about: { concept } | { problem } | { unit } | { note: { page, section? } } | null,
   blocks: TutorBlock[], hintLevel, gaveAnswer }]`, so leaving the page and coming back loses
   nothing. `place: { title }` names a concept or a unit asked about (a unit's title is the plan's, not the graph's). 400 for more than one place.
+  `today` is a `Cost` of every call in today's tutor ledger, explainers included (see **Cost** below).
 - `POST /api/tutor/ask` `{ question, concept? | problem? | unit? | note? }` (`question` 1 to 2000
   characters; at most one place: `concept` and `problem` ids of the course graph, `unit` an id of the plan's units, `note` `{ page, section?, text }` with `text` at most 4000 characters) → 200 `{ on:
-  true, blocks: TutorBlock[], hintLevel, gaveAnswer }` or `{ on: false, reason }`.
+  true, blocks: TutorBlock[], hintLevel, gaveAnswer, cost? }` or `{ on: false, reason }`. `cost` is a `Cost` of the tutor's
+  own calls for this answer (see **Cost**).
   `TutorBlock` is lara-larare's (`text`, `math`, `concept` pointer `{ conceptId, text? }`,
   `section` pointer `{ source, chapter?, section?, text? }`, `hint` `{ level 1 to 3, text }`,
   `answer`, `next`, `check`, `unsure`, `remember`). On a problem the tutor gives hints
@@ -876,6 +889,17 @@ whole and atomically; at most 8 MiB, else 507 `full`. The writes follow "Writes 
   course graph does not hold is 404 `not-found`. A model failure is 503 `tutor` with a plain
   message. One question is answered at a time. The conversation is kept in
   `data/tutor/session.json` (at most 120 turns over every place) and the tutor's notes in `data/tutor/me.notes.json`.
+- **Cost.** The owner's rule is that cost is shown, and never guessed. `Cost` = `{ usd, calls, unknownCalls, kind }`,
+  read from `data/ledger-tutor.jsonl` as the calls recorded it: `usd` the sum of the costs the calls reported (`null`
+  when none reported one), `unknownCalls` the calls that reported none; refused calls are not counted and an estimate
+  made before a call is never shown as its cost. One answer is the tutor route's calls (every tag but `explainer` and
+  `explainer-repair`) between its start and end; one explainer is the explainer route's calls; each route answers one
+  at a time. `kind` says what the number is: `"reported"`, the charge OpenRouter reported; `"list-price-subscription"`,
+  the list price Claude Code reports (`total_cost_usd`) for a call on his subscription (safe-mode isolation), which is
+  not billed per call. With no tutor ledger (the tutor off) no cost is sent. The page says it quietly, once, under the
+  answer or the new explainer: "This cost about $0.04." (reported) or "This cost about $0.04 at list price, on your
+  subscription."; "Its cost was not reported." when no call reported one; and on the Tutor page, behind the daily
+  limit, "Today: 7 calls, about $0.31 at list price, on your subscription."
 - **Places.** A question is asked at a place, and the server adds that place's own data to the context: a concept
   (its gist, short note, prerequisites, book sections), a problem (its statement; hints before answers), a unit (its
   title, its first four concepts as the focus and the rest named), or a note, a marked part of a notebook page (its
@@ -905,7 +929,7 @@ dollar signs, nesting past 7, text past 24,000 characters, and a picture its mak
 range), each at its path with a plain reason. No code, HTML or link is ever drawn.
 
 **Making one.** `POST /api/explainers/make` `{ concept? | problem? | unit? | note?, question? }` (a place, a question
-of 1 to 2000 characters, or both; any other field is 400) → 200 `{ on: true, explainer: Summary, placeKey }` or
+of 1 to 2000 characters, or both; any other field is 400) → 200 `{ on: true, explainer: Summary, placeKey, cost? }` (`cost` a `Cost` of this explainer's calls, see **Cost** under the tutor) or
 `{ on: false, reason }` (the tutor's reasons: off, or the course not built). The tutor's model (the same model,
 ledger and daily cap as the tutor, `data/ledger-tutor.jsonl`, tags `explainer` and `explainer-repair`) is asked once
 with a six-line system prompt, the format, and the place's own data: a concept's gist, short note, prerequisites and
@@ -914,8 +938,10 @@ text; and the course concepts it may name (the place's, their neighbours, and th
 most 24). A reply that fails the check, or names a concept id the course does not hold, is sent back once with every
 problem listed; a second failure is 422 `not-made` ("The explainer did not come out right this time. Try again, or
 ask in other words.") and nothing is kept. A model failure is 503 `tutor`. One making at a time. 404 for a place the
-course does not hold; 507 `full` past 500 kept. A new idea named exactly as a concept's title or alias is linked to
-that concept, not listed as new; the rest stay `newIdeas` ("Not in your course yet"); no concept is ever made.
+course does not hold; 507 `full` past 500 kept. A new idea named as a concept's title or alias (any case,
+punctuation and a leading "the" or "a" left out, singular or plural: "Spans" is the concept "span") is linked to
+that concept, not listed as new, when it is made and again each time a kept one is read or listed (the file is not
+rewritten); the rest stay `newIdeas` ("Not in your course yet"); no concept is ever made.
 
 **Keeping.** One file each, `data/explainers/<id>.json` (mode 0600, written whole): `{ v: 1, id, madeAt, model, for:
 { place, question }, doc }`. A file that does not read or check is left out of every list.
@@ -965,3 +991,22 @@ voice is chosen it is `openrouter:hexgrad/kokoro-82m:af_heart`. Refusals here ar
   /api/narration/<id>` → `{ state: "making" | "done" | "failed", total, progress, made? }`; `GET
   /api/narration/clip/<file>` → the audio, one byte range honoured (206), as iOS needs. `POST /api/prices/refresh` is
   off here (404). Its refusals are lara-rost's `{ error }`.
+
+## Problem sets' text (course, read at view time)
+
+A problem of a problem set (an olympiad or a puzzle collection) carries karta's `local` pointer: `{ set, key,
+file, line, heading? }`, its set's source id, its key in the set ("1976#2", "#12"), the set file as course.json names
+it, and its line there. The course graph holds its statement only when its source may be shared; otherwise only its
+name ("IMO 1976, problem 2."). The server reads the statement from that file on this Mac at view time (lara-bok's
+`parseProblemSet`, cached per file by its stamp; Markdown and plain text only) and never writes it anywhere.
+
+- A set problem's `ProblemRef` has `set: "puzzle" | "olympiad"` and is named by its place: `"IMO 1976 · Problem 2"`,
+  a puzzle's printed title after it (`"Amusements in Mathematics · Problem 1: A post-office perplexity"`).
+- `GET /api/course/problem/<id>` adds `from: { title, link, copy, file }` for a set problem. `copy` is `shared`
+  (the source may be copied), `own` (read from his own copy), `missing` (the file is not on this Mac: `statement`
+  is `[]`, `file` names where it would be, "sets/imo.md") or `changed` (the file no longer holds the problem).
+- A daily puzzle and an olympiad-of-the-week game add the same `statement` and `from`.
+- A fun track's unit may add `group` (its contest or book) and `ties` (`Named[]`, the concepts its problems are tied
+  to, most often first; it teaches none of them).
+- The tutor's graph in memory holds each set problem's statement from his copy; only the problem he asks about goes
+  into its prompt. Explainers get the graph as stored.

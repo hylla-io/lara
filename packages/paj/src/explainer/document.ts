@@ -28,7 +28,7 @@ export type ExplainerScene =
   | { readonly kind: "figure"; readonly points: readonly { readonly name: string; readonly at: Range }[]; readonly segments?: readonly (readonly [string, string])[]; readonly polygons?: readonly (readonly string[])[]; readonly circles?: readonly { readonly center: string; readonly radius: number }[] }
   | { readonly kind: "nodes"; readonly nodes: readonly { readonly id: string; readonly label: string }[]; readonly edges?: readonly { readonly from: string; readonly to: string; readonly label?: string }[]; readonly directed?: boolean }
   | { readonly kind: "vectors"; readonly a: Range; readonly b: Range; readonly scale?: number }
-  | { readonly kind: "unitCircle"; readonly show?: readonly ("sin" | "cos")[] };
+  | { readonly kind: "unitCircle"; readonly show?: readonly ("sin" | "cos")[]; readonly angle?: string };
 
 export type SceneKind = ExplainerScene["kind"];
 
@@ -97,7 +97,7 @@ export const SCENE_SCHEMAS: Readonly<Record<SceneKind, Schema>> = {
     directed: S.bool,
   }, ["edges", "directed"]),
   vectors: S.obj({ kind: S.oneOf("vectors"), a: S.pair(S.num(-8, 8)), b: S.pair(S.num(-8, 8)), scale: S.num(-4, 4) }, ["scale"]),
-  unitCircle: S.obj({ kind: S.oneOf("unitCircle"), show: S.list(S.oneOf("sin", "cos"), 2, 1) }, ["show"]),
+  unitCircle: S.obj({ kind: S.oneOf("unitCircle"), show: S.list(S.oneOf("sin", "cos"), 2, 1), angle: TEX_LABEL }, ["show", "angle"]),
 };
 
 export const SCENE_KINDS = Object.keys(SCENE_SCHEMAS) as SceneKind[];
@@ -113,7 +113,7 @@ export const SCENE_ABOUT: Readonly<Record<SceneKind, string>> = {
   figure: "named points (x, y) joined by segments, polygons and circles: simple geometry",
   nodes: "2 to 10 named nodes round a circle and the edges between them (arrows when directed)",
   vectors: "two vectors added tip to tail, and one scaled",
-  unitCircle: "the unit circle, an angle, and sine and cosine traced as waves",
+  unitCircle: "the unit circle, an angle, and sine and cosine traced as waves; angle names the angle in LaTeX as the document writes it (\"x\" or \"\\theta\", the default)",
 };
 
 /** A small example of each kind, that draws; copied into the format's description. */
@@ -127,7 +127,7 @@ export const SCENE_EXAMPLES: Readonly<Record<SceneKind, ExplainerScene>> = {
   figure: { kind: "figure", points: [{ name: "A", at: [0, 0] }, { name: "B", at: [4, 0] }, { name: "C", at: [0, 3] }], polygons: [["A", "B", "C"]] },
   nodes: { kind: "nodes", nodes: [{ id: "a", label: "limit" }, { id: "b", label: "derivative" }], edges: [{ from: "a", to: "b" }], directed: true },
   vectors: { kind: "vectors", a: [3, 1], b: [1, 2] },
-  unitCircle: { kind: "unitCircle", show: ["sin"] },
+  unitCircle: { kind: "unitCircle", show: ["sin"], angle: "x" },
 };
 
 const CONCEPT_ID = S.str(120);

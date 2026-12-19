@@ -13,19 +13,20 @@
  */
 import { type MountedPlayer, mountPlayer, type Scene, spokenOf } from "@hylla-io/paj";
 import { demoScenes, demoScenesFor, type FrameKind } from "@hylla-io/paj/demo";
-import { explainerScene } from "@hylla-io/paj/explainer";
+import { explainerScene, explainerSteps } from "@hylla-io/paj/explainer";
 import { asConcept, asProblem, courseHref, routePath } from "./course-data.ts";
 import { announce, el, getJson, must, ok, postJson, sendJson } from "./dom.ts";
 import {
   API_EXPLAINERS, API_EXPLAINERS_MAKE, asExplainerList, asKeptExplainer, EXPLAINER_VIEWS, type ExplainerView, type KeptExplainer, keptHash, listLede, MAKE_COST, makeBody, makeFailure, madeWords,
   type MakeAsk, MAKING, NONE_YET, type PajRoute, parsePajHash,
 } from "./explainer-data.ts";
-import { narratedScene } from "./explainer-voice.ts";
+import { narratedScene, narratedSteps } from "./explainer-voice.ts";
 import { mountVoiceView } from "./explainer-voice-view.ts";
 import { explainerRows, explainerTrail, LIST_HASH } from "./explainer-list.ts";
 import { singleFrameScheduler } from "./frames.ts";
 import { pageNarrator, stageOptions } from "./paj-choice.ts";
-import { inlineMathNodes } from "./math-inline.ts";
+import { inlineMathNodes, plainTitle, setInlineText } from "./math-inline.ts";
+import { asCost, costWords } from "./tutor-data.ts";
 import { mathSvg } from "./math-view.ts";
 import { mountShell } from "./shell.ts";
 import { inApplet, needsMacWords } from "./transport.ts";
@@ -65,6 +66,20 @@ const host = must<HTMLElement>("#player");
 const stageHeading = must<HTMLElement>("#stage-h");
 const voiceRoot = must<HTMLElement>("#voice");
 const confirmBox = must<HTMLElement>("#confirm");
+const readCost = must<HTMLElement>("#read-cost");
+const stageCost = must<HTMLElement>("#stage-cost");
+/** What the explainer just made cost, in words; shown once, under the first view of it, then dropped. */
+let madeCost: { readonly id: string; readonly words: string } | null = null;
+
+/** The cost line under a view: only for the explainer just made, and only the first time it is shown. */
+function showMadeCost(id: string, where: HTMLElement): void {
+  readCost.hidden = true;
+  stageCost.hidden = true;
+  if (madeCost === null || madeCost.id !== id) return;
+  where.textContent = madeCost.words;
+  where.hidden = false;
+  madeCost = null;
+}
 const confirmWords = must<HTMLElement>("#confirm-words");
 const confirmYes = must<HTMLButtonElement>("#confirm-yes");
 const confirmNo = must<HTMLButtonElement>("#confirm-no");
@@ -94,7 +109,7 @@ const chevron = (): SVGSVGElement => {
   return svg;
 };
 const row = (href: string, title: string, gist: string, attrs: Record<string, string> = {}): HTMLLIElement =>
-  el("li", {}, [el("a", { class: "row", attrs: { href, ...attrs } }, [el("span", { class: "t" }, [el("b", { text: title }), ...(gist ? [el("span", { text: gist })] : [])]), chevron()])]);
+  el("li", {}, [el("a", { class: "row", attrs: { href, ...attrs } }, [el("span", { class: "t" }, [setInlineText(el("b"), title), ...(gist ? [setInlineText(el("span"), gist)] : [])]), chevron()])]);
 
 list.replaceChildren(...explainerRows(demoScenes).map((r) => row(r.href, r.title, r.gist, { "data-scene-link": String(r.index) })));
 
@@ -108,8 +123,12 @@ const narrationAudio = (): HTMLAudioElement => document.body.appendChild(el("aud
 const narrator = pageNarrator({ makeAudio: narrationAudio });
 let mounted: MountedPlayer | null = null;
 let muted = false;
-/** The scene open on the stage. */
+/** The scene open on the stage: a demo's, or a kept explainer's whole (its voice is made for the whole). */
 let current: Scene | null = null;
+/** A kept explainer's step scenes as played, its narration's parts in them when one is made; null for a demo. */
+let currentSteps: readonly Scene[] | null = null;
+/** The same steps with no narration, so a new voice is laid on them afresh. */
+let stepsUnvoiced: readonly Scene[] | null = null;
 
 function closePlayer(): void {
   if (mounted) muted = mounted.player.view().muted;
@@ -118,15 +137,25 @@ function closePlayer(): void {
 }
 
 function mountScene(scene: Scene, play: boolean): void {
+  mountScenes(currentSteps ?? [scene], scene, play);
+}
+
+/**
+ * The player with scenes: a demo is one scene (its chips and previous and next are hidden, they would lead nowhere);
+ * a kept explainer is one scene a step, with a chip for each step and previous and next (arrow keys too), so a learner
+ * can go to any step. The whole scene names the player.
+ */
+function mountScenes(scenes: readonly Scene[], scene: Scene, play: boolean): void {
   const focused = host.contains(document.activeElement);
+  const at = mounted?.player.view().sceneIndex ?? 0;
   closePlayer();
-  // One scene a player: its chips and previous and next would lead nowhere, so the page hides them.
+  stageView.dataset["steps"] = scenes.length > 1 ? "many" : "one";
   mounted = mountPlayer(host, {
-    scenes: [scene],
+    scenes,
     narrator,
     ...stageOptions(),
     reducedMotion: "system",
-    label: scene.title,
+    label: plainTitle(scene.title),
     scheduler,
     muted,
     caption: (sentence) => inlineMathNodes(sentence, 19),
@@ -134,9 +163,24 @@ function mountScene(scene: Scene, play: boolean): void {
     noteUnmade: false,
   });
   host.dataset["frame"] = scene.stage !== undefined && scene.stage.height > scene.stage.width ? "tall" : "wide";
+  let shownStep = -1;
   mounted.player.subscribe((v) => {
     if (v.playing) voice.pauseSample();
+    if (v.sceneIndex !== shownStep) {
+      shownStep = v.sceneIndex;
+      // On a phone the chips scroll sideways: the step shown is moved into sight within the chip row only. (scrollIntoView
+      // would also scroll the stage's clipped boxes sideways and push the picture off the screen.)
+      const row = host.querySelector<HTMLElement>(".paj-chips");
+      const chip = row?.querySelector<HTMLElement>('[aria-current="step"]');
+      if (row && chip && row.scrollWidth > row.clientWidth) {
+        const r = row.getBoundingClientRect();
+        const c = chip.getBoundingClientRect();
+        if (c.left < r.left || c.right > r.right) row.scrollLeft += c.left - r.left - (r.width - c.width) / 2;
+      }
+    }
   });
+  // A new voice for the same steps keeps the step the person was on.
+  if (scenes.length > 1 && at > 0 && at < scenes.length) mounted.player.goTo(at);
   if (play) mounted.player.play();
   if (focused || play) host.querySelector<HTMLButtonElement>(".paj-play")?.focus({ preventScroll: true });
 }
@@ -150,9 +194,15 @@ const voice = mountVoiceView({
   sampleAudio: document.body.appendChild(el("audio", { attrs: { "data-audio": "sample", preload: "auto" } })),
   useNarration: (narration, play) => {
     if (current === null) return;
-    const scene = narration === null ? current : (narratedScene(current, narration) ?? current);
     // A scene the person already started keeps playing as it is, unless the voice was just made for it.
     if (!play && mounted?.player.view().playing) return;
+    if (currentSteps !== null) {
+      const base = stepsUnvoiced ?? currentSteps;
+      currentSteps = narration === null ? base : (narratedSteps(base, narration) ?? base);
+      mountScenes(currentSteps, current, play);
+      return;
+    }
+    const scene = narration === null ? current : (narratedScene(current, narration) ?? current);
     mountScene(scene, play);
   },
 });
@@ -166,6 +216,8 @@ let shown = 0;
 function hideAll(): void {
   closePlayer();
   current = null;
+  currentSteps = null;
+  stepsUnvoiced = null;
   voice.hide();
   app.classList.remove("stage-app");
   for (const v of [listView, makeView, readView, stageView]) v.hidden = true;
@@ -176,21 +228,23 @@ function hideAll(): void {
 
 function setTitle(title: string | null): void {
   shell.trail(explainerTrail(title));
-  document.title = title === null ? "Explainers · Lära" : title + " · Explainers · Lära";
-  if (title !== null) document.querySelector(".bar .crumbs [aria-current]")?.setAttribute("title", title);
+  document.title = title === null ? "Explainers · Lära" : plainTitle(title) + " · Explainers · Lära";
+  if (title !== null) document.querySelector(".bar .crumbs [aria-current]")?.setAttribute("title", plainTitle(title));
 }
 
 /** The stage, with a scene: the demo's or a kept explainer's. */
-function showStage(scene: Scene, moved: boolean): void {
+function showStage(scene: Scene, moved: boolean, steps: readonly Scene[] | null = null): void {
   stageView.hidden = false;
-  stageView.setAttribute("aria-label", "Explainer: " + scene.title);
+  currentSteps = steps;
+  stepsUnvoiced = steps;
+  stageView.setAttribute("aria-label", "Explainer: " + plainTitle(scene.title));
   app.classList.add("stage-app");
   current = scene;
   mountScene(scene, false);
   // The voice is made from the words said aloud, mathematics in a teacher's words.
   voice.show(spokenOf(scene.narration));
   // The trail names the scene; the heading is for a screen reader's headings list and is not shown twice.
-  stageHeading.textContent = scene.title;
+  setInlineText(stageHeading, scene.title);
   setTitle(scene.title);
   view.scrollTop = 0;
   if (moved) host.querySelector<HTMLButtonElement>(".paj-play")?.focus({ preventScroll: true });
@@ -231,8 +285,8 @@ async function showList(concept: string | null, moved: boolean, mine0: number): 
 }
 
 function readNode(x: KeptExplainer): void {
-  readHeading.textContent = x.doc.title;
-  readGist.replaceChildren(...inlineMathNodes(x.doc.gist));
+  setInlineText(readHeading, x.doc.title);
+  setInlineText(readGist, x.doc.gist);
   readSteps.replaceChildren(
     ...x.doc.steps.map((s) => {
       const parts: Node[] = [el("p", {}, inlineMathNodes(s.idea))];
@@ -296,16 +350,19 @@ async function showKept(id: string, as: ExplainerView, moved: boolean, mine0: nu
   if (as === "read") {
     readView.hidden = false;
     readNode(doc);
+    showMadeCost(id, readCost);
     setTitle(doc.doc.title);
     view.scrollTop = 0;
     if (moved) readHeading.focus({ preventScroll: true });
     return;
   }
-  showStage(explainerScene(doc.doc, { frame: frameNow() }), moved);
+  // One scene a step for the player; the whole is what the voice is made for, so its sentences stay one narration.
+  showStage(explainerScene(doc.doc, { frame: frameNow() }), moved, explainerSteps(doc.doc, { frame: frameNow() }));
+  showMadeCost(id, stageCost);
 }
 
 function askDelete(x: KeptExplainer): void {
-  confirmWords.textContent = "Delete “" + x.doc.title + "”? It cannot be undone.";
+  confirmWords.textContent = "Delete “" + plainTitle(x.doc.title) + "”? It cannot be undone.";
   confirmBox.hidden = false;
   confirmBox.dataset["id"] = x.id;
   confirmNo.focus();
@@ -484,9 +541,11 @@ async function make(ask: MakeAsk, mine0: number): Promise<void> {
   const answer = await postJson(API_EXPLAINERS_MAKE, makeBody(ask));
   making = false;
   makeWait.hidden = true;
-  const body = answer.body as { on?: boolean; reason?: string; explainer?: { id?: string } } | null;
+  const body = answer.body as { on?: boolean; reason?: string; explainer?: { id?: string }; cost?: unknown } | null;
   if (answer.status === 200 && body?.on === true && typeof body.explainer?.id === "string") {
-    announce("The explainer is ready.");
+    const words = costWords(asCost(body.cost));
+    madeCost = words === null ? null : { id: body.explainer.id, words };
+    announce("The explainer is ready." + (words === null ? "" : " " + words));
     // The making is done: the address becomes the explainer's, so Back and a reload do not make another.
     history.replaceState(null, "", keptHash(body.explainer.id));
     if (mine0 === shown) void show(true);

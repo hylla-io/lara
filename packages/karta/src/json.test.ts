@@ -22,6 +22,16 @@ describe("versioned JSON", () => {
     });
   }
 
+  test("a problem's pointer to its local text survives a round trip, and a bad one is named", () => {
+    const g = linearAlgebra();
+    g.problems[0]!.local = { set: "lin", key: "2001#3", file: "../sets/lin.md", line: 12, heading: "Money puzzles" };
+    expect(parseGraph(toJson(g))).toEqual({ ok: true, value: g });
+    const bad = JSON.parse(toJson(g)) as { problems: { local: unknown }[] };
+    bad.problems[0]!.local = { set: "lin", key: "2001#3", file: "../sets/lin.md", line: "12" };
+    const r = parseGraph(JSON.stringify(bad));
+    expect(r.ok ? [] : r.faults.map((f) => f.message)).toEqual(['lin/p1: "line" must be a number']);
+  });
+
   test("names the item and field of a bad shape", () => {
     const g = JSON.parse(toJson(linearAlgebra())) as Record<string, unknown>;
     const concepts = g.concepts as Record<string, unknown>[];

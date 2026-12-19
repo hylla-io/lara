@@ -19,7 +19,7 @@ export function playerStyles(theme: Theme): string {
   const ease = "cubic-bezier(" + x1 + "," + y1 + "," + x2 + "," + y2 + ")";
   const ty = theme.type;
   return `
-.paj-player{position:relative;color:var(--paj-ink,${c.ink});background:var(--paj-surface,${c.surface});font:${ty.size.body}px/1.5 ${ty.body};display:grid;gap:12px;padding:var(--paj-pad,12px);border-radius:var(--paj-radius,${r.card}px);border:1px solid var(--paj-line,${c.line});box-shadow:var(--paj-shadow,${c.shadow});color-scheme:${theme.scheme}}
+.paj-player{position:relative;color:var(--paj-ink,${c.ink});background:var(--paj-surface,${c.surface});font:${ty.size.body}px/1.5 ${ty.body};display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:var(--paj-pad,12px);border-radius:var(--paj-radius,${r.card}px);border:1px solid var(--paj-line,${c.line});box-shadow:var(--paj-shadow,${c.shadow});color-scheme:${theme.scheme}}
 .paj-player *{box-sizing:border-box}
 .paj-stage{display:block;width:100%;height:auto;background:${theme.background};border-radius:${r.chip}px}
 .paj-player .paj-text,.paj-player .paj-label,.paj-player .paj-equation,.paj-player .paj-math{font-family:${ty.math}}
@@ -36,6 +36,7 @@ export function playerStyles(theme: Theme): string {
 .paj-player :focus-visible{outline:3px solid ${c.focus};outline-offset:2px;border-radius:${r.focus}px}
 .paj-status{margin:0;min-height:1.5em;font-size:${ty.size.small + 1}px;color:var(--paj-ink2,${c.ink2})}
 .paj-status[data-sound="off"]{color:var(--paj-warn,${c.warn})}
+.paj-chips{min-width:0}
 .paj-chips ol{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
 .paj-chips button{border-radius:${r.pill}px;color:var(--paj-ink2,${c.ink2})}
 .paj-captions{min-height:9em}

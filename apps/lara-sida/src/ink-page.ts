@@ -45,7 +45,7 @@ import { type Box, type CardAsk, cardWidth, dotBox, fitScale, NARROW, NEAR_GAP, 
 import { Measures } from "./canvas-measures.ts";
 import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
-  bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, KIND_NAMES, leanPieces, leanReason, leanWords, makePortal, portalWords as portalWordsFor, moreHint, parseAt, parsePendingPortal, parseShowModes,
+  bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, KIND_NAMES, leanPieces, leanReason, leanTruthBy, leanWords, makePortal, portalWords as portalWordsFor, moreHint, parseAt, parsePendingPortal, parseShowModes,
   PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, type ReaderSaid, regionName, resultPlace, afterDot, dotOpens, outlineLook, sectionOf, SHOW_KEY, showChoices, showName, type ShowMode,
   stateChanges, stateWords, stillConverting, strokesInShape, portalEndAt,
 } from "./canvas-regions.ts";
@@ -1448,6 +1448,8 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
   if (r.strokeIds.length > 0 && res.kind !== "image" && reader?.ready) who.push("Read by " + reader.name + ".");
   if (steps) who.push("Steps checked by the math service on your Mac. It says only whether each line follows.");
   if (res.kind === "image") who.push("Kept on your Mac as a picture; no model read it.");
+  const settled = res.kind === "lean" && res.lean ? leanTruthBy(res.lean) : null;
+  if (settled !== null) who.push(settled);
   if (who.length > 0) extra.push(el("p", { class: "small muted", text: who.join(" ") }));
   // A Lean note that the summary already says is not said again.
   if (res.note && !(res.kind === "lean" && res.lean && leanReason(res.note) !== null)) extra.push(el("p", { class: "small muted", text: res.note }));

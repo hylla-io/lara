@@ -68,3 +68,43 @@ function withoutDuration(scene: Scene): Scene {
   const { duration: _rule, ...rest } = scene;
   return rest;
 }
+
+/**
+ * Scenes played one after another (one explainer's steps) with one narration made for them all, as one scene would
+ * be (their spoken sentences in order): each scene gets its own part of the joined file, so its voice starts and ends
+ * with its own sentences, and a person who jumps to a step hears that step. A part runs from halfway through the
+ * silence before its first sentence to halfway through the silence after its last; the first starts at 0 and the
+ * last runs to the end of the file. Any mismatch throws NarrationMismatchError, as withNarration does.
+ */
+export function withNarrationParts(parts: readonly Scene[], narration: NarrationResult, options: WithNarrationOptions = {}): Scene[] {
+  const counts = parts.map((p) => spokenOf(p.narration).length);
+  const whole: Scene = {
+    title: parts.map((p) => p.title).join(", "),
+    narration: { sentences: parts.flatMap((p) => spokenOf(p.narration)) },
+    draw: () => {},
+  };
+  const narrated = withNarration(whole, narration, options);
+  const audio = usableAudio(narrated.narration);
+  if (audio === null) throw new NarrationMismatchError("paj: the narration's marks do not give one window per sentence");
+  const marks = audio.marks;
+  const end = audio.duration ?? (marks[marks.length - 1]?.end ?? 0);
+  let first = 0;
+  return parts.map((part, i) => {
+    const count = counts[i] ?? 0;
+    const last = first + count;
+    const before = marks[first - 1];
+    const own = marks.slice(first, last);
+    const after = marks[last];
+    const from = before === undefined || own[0] === undefined ? 0 : (before.end + own[0].start) / 2;
+    const to = after === undefined || own[own.length - 1] === undefined ? end : ((own[own.length - 1] as VoiceMark).end + after.start) / 2;
+    first = last;
+    if (count === 0) return part;
+    const slice: NarrationAudio = {
+      src: audio.src,
+      offset: from,
+      duration: Math.max(0.1, to - from),
+      marks: own.map((m, k) => ({ sentence: k, start: m.start - from, end: m.end - from })),
+    };
+    return { ...withoutDuration(part), narration: { ...narrationOf(part.narration), audio: slice } };
+  });
+}

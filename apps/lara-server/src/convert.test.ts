@@ -5,7 +5,7 @@ import { openBlobStore } from "./blobs.ts";
 import { createCanvasStore } from "./canvas.ts";
 import { createCanvasApi } from "./canvas-api.ts";
 import { openChangeLog } from "./changelog.ts";
-import { checkReply, convertPicture, convertSchema, convertTask, createConverter, LEAN_BUSY_NOTE, LEAN_BY, LEAN_NO_VERDICT_NOTE, LEAN_TIMED_OUT_NOTE, leanNoVerdictNote, leanStep, LINES_FORM, RESTART_MESSAGE, type Timers, timeoutMessage, withLeanNote } from "./convert.ts";
+import { checkReply, convertPicture, convertSchema, convertTask, createConverter, LEAN_BUSY_NOTE, LEAN_BY, LEAN_NO_VERDICT_NOTE, LEAN_TIMED_OUT_NOTE, leanNoVerdictNote, leanStep, leanTruth, LINES_FORM, RESTART_MESSAGE, type Timers, timeoutMessage, withLeanNote } from "./convert.ts";
 import type { LeanRoute, MathAnswer, MathDoor } from "./math.ts";
 import { counterIds, memoryBlobFiles, memoryLogFiles } from "./test-fakes.ts";
 
@@ -82,9 +82,29 @@ test("the daily cap, a broken reply and a failing reader each fail with a messag
 test("lean: a statement that elaborates is checked yes; one that does not is no, with Lean's errors", async () => {
   const yes = fakeMath({ answers: { "check-statement": { kind: "passed", status: 200, body: JSON.stringify({ elaborates: true, errors: [], statement: "theorem x : printed by Lean" }) } } });
   expect(await leanStep(yes.door, "theorem sq (x : ℝ) : x ^ 2 ≥ 0", "x^2 \\ge 0")).toEqual({ lean: { statement: "theorem sq (x : ℝ) : x ^ 2 ≥ 0", checked: "yes", by: LEAN_BY } });
-  expect(yes.sent).toEqual([{ route: "check-statement", body: { lean: "theorem sq (x : ℝ) : x ^ 2 ≥ 0" } }]);
+  expect(yes.sent).toEqual([{ route: "check-statement", body: { lean: "theorem sq (x : ℝ) : x ^ 2 ≥ 0", truth: true } }]);
   const no = fakeMath({ answers: { "check-statement": { kind: "passed", status: 200, body: JSON.stringify({ elaborates: false, errors: [{ line: 1, column: 4, message: "unknown identifier 'foo'" }, 7] }) } } });
   expect(await leanStep(no.door, "theorem t : foo", "")).toEqual({ lean: { statement: "theorem t : foo", checked: "no", by: LEAN_BY, errors: ["line 1: unknown identifier 'foo'"] } });
+});
+
+test("lean: the service's truth attempt is kept as proved, refuted or unknown, never more than it said", async () => {
+  const cases: Array<[unknown, unknown]> = [
+    [{ verdict: "proved", by: "norm_num" }, { verdict: "proved", tactic: "norm_num" }],
+    [{ verdict: "refuted", by: "decide" }, { verdict: "refuted", tactic: "decide" }],
+    [{ verdict: "unknown", by: null, reason: "no tactic of the fixed list closed it" }, { verdict: "unknown" }],
+    // A tactic name that is not a plain tactic word is left out; the verdict stays.
+    [{ verdict: "proved", by: "simp; sorry" }, { verdict: "proved" }],
+    [{ verdict: "true" }, undefined],
+    [null, undefined],
+    [undefined, undefined],
+  ];
+  for (const [truth, want] of cases) {
+    const m = fakeMath({ answers: { "check-statement": { kind: "passed", status: 200, body: JSON.stringify({ elaborates: true, truth }) } } });
+    const step = await leanStep(m.door, "theorem t : 2 + 2 = 5", "");
+    expect({ truth, got: step.lean.truth }).toEqual({ truth, got: want as never });
+    expect(step.lean.checked).toBe("yes");
+  }
+  expect(leanTruth({ verdict: "refuted", by: "norm_num" })).toEqual({ verdict: "refuted", tactic: "norm_num" });
 });
 
 test("lean: a check that ran past Lean's time limit, or gave no verdict and no error, is not checked, and says why", async () => {
@@ -154,7 +174,7 @@ test("Check again runs only the Lean check: the reading stays, the verdict and t
   const s = await leanRegion([yes]);
   const out = await s.converter.checkLeanAgain("p1", "r1");
   expect(out.ok).toBe(true);
-  expect(s.sent).toEqual(['check-statement {"lean":"theorem eq : 2 + 2 = 4"}']);
+  expect(s.sent).toEqual(['check-statement {"lean":"theorem eq : 2 + 2 = 4","truth":true}']);
   expect(s.models()).toBe(0);
   const region = await s.canvas.region("p1", "r1");
   expect(region).toMatchObject({ state: "converted", result: { kind: "lean", text: "2 + 2 = 4", latex: "2 + 2 = 4", lean: { statement: "theorem eq : 2 + 2 = 4", checked: "yes", by: LEAN_BY }, note: "Read from a faint line." } });

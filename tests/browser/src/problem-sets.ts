@@ -1,0 +1,191 @@
+/**
+ * Problem sets in the course, on their own lara-server with a made-up course: a book, a made-up
+ * olympiad whose text may not be copied (read from the set file on this Mac at view time) and a
+ * made-up public-domain puzzle book. The Olympiad track starts high (one closed row a contest), a
+ * contest-year unit opens, a problem shows its statement and "From your own copy"; a missing
+ * file says where the text is; a concept lists a puzzle and an olympiad problem as short closed
+ * groups; the daily puzzle shows its statement. At 1180x820 and 390x844, console clean, nothing
+ * sideways. Run alone: bun src/problem-sets.ts [--shots <folder>].
+ */
+import { mkdir, mkdtemp, rename, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { type Browser, type Page, webkit } from "playwright";
+import { courseFiles, parseProblemSet, type ProblemSet, setProblem, setUnits } from "../../../apps/lara-bok/src/index.ts";
+import { courseGraph, curriculum } from "../../../apps/lara-server/src/course-fixture.ts";
+import { courseServer } from "./course.ts";
+import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
+
+/** Every word of these sets is made up for this test. */
+const OLYMP = [
+  "# Practice Olympiad", "", "## 2001", "", "Problem 1", "", "Show that the square of an odd integer leaves remainder one on division by eight.", "",
+  "Problem 2", "", "Find every prime p for which p squared plus two is also prime.", "", "## 2002", "", "Problem 1", "", "A frog jumps along a row of lily pads, one or two at a time. In how many ways can it cross ten pads?", "",
+].join("\n");
+const PUZZLES = [
+  "# Pocket Puzzles", "", "1.--THE TWO CLOCKS.", "", "Two clocks start together at noon. One gains a minute an hour. When do they next agree?", "",
+  "2.--A QUEER COIN.", "", "A coin is tossed until it shows heads twice in a row. How many tosses should you expect?", "",
+].join("\n");
+const OLYMP_FILE = "../sets/practice-olympiad.md";
+const PUZZLE_FILE = "../sets/pocket-puzzles.md";
+
+/** The course folder's files and the set files, by path under the data folder. */
+export function problemSetFiles(): Map<string, string> {
+  const base = courseGraph();
+  const olymp: ProblemSet = {
+    source: { id: "practice-olympiad", title: "Practice Olympiad problems", authors: ["Test Fixture"], licence: "unknown", redistributable: false },
+    collection: "Practice Olympiad", kind: "olympiad", link: "https://example.org/practice-olympiad", file: OLYMP_FILE, items: parseProblemSet(OLYMP),
+  };
+  const puzzles: ProblemSet = {
+    source: { id: "pocket-puzzles", title: "Pocket Puzzles", authors: ["Test Fixture"], licence: "public-domain", redistributable: true },
+    collection: "Pocket Puzzles", kind: "puzzle", link: "https://example.org/pocket-puzzles", file: PUZZLE_FILE, items: parseProblemSet(PUZZLES),
+  };
+  const o = [setProblem(olymp, olymp.items[0]!, [], 3), setProblem(olymp, olymp.items[1]!, ["c/limit"], 3), setProblem(olymp, olymp.items[2]!, ["c/function"], 3)];
+  const z = [setProblem(puzzles, puzzles.items[0]!, ["c/limit"], 2), setProblem(puzzles, puzzles.items[1]!, [], 3)];
+  const graph: Graph = { ...base, sources: [...base.sources, olymp.source, puzzles.source], problems: [...base.problems, ...o, ...z] };
+  const fun = (id: string, name: string, kind: "olympiad" | "puzzle", ps: Graph["problems"]) => ({
+    id, group: "fun", name, placement: [], empty: false,
+    units: setUnits(graph, ps, kind).map((u, n) => ({ id: "unit/" + id + "/" + (n + 1), title: u.title, concepts: [], readings: [], problems: u.problems, reviews: [], needsFrom: [], group: u.group, ties: u.ties })),
+  });
+  const plan = curriculum();
+  plan.tracks = [...plan.tracks.filter((t: { group: string }) => t.group !== "fun"), fun("puzzles", "Puzzles", "puzzle", z), fun("olympiad", "Olympiad problems", "olympiad", o)];
+  const entry = (s: ProblemSet) => ({ file: s.file, format: "markdown", source: s.source, collection: s.collection, kind: s.kind, link: s.link });
+  const games = {
+    format: "lara-bok-games", version: 1,
+    games: [
+      { form: "daily-puzzle", id: "game/daily/1", day: 1, problem: z[0]!.id, check: "rule" },
+      { form: "olympiad-of-the-week", id: "game/olympiad/1", week: 1, problem: o[1]!.id, hints: ["Think small.", "Try p equal to three.", "Look at remainders on division by three."], check: "person" },
+    ],
+  };
+  return new Map([
+    ["course/course.json", JSON.stringify({ format: "lara-bok-course", version: 1, books: [{ file: "calc.md", source: base.sources[0] }], problemSets: [entry(olymp), entry(puzzles)] })],
+    ["course/books/calc.json", "{}"],
+    ["course/course-graph.json", toJson(graph)],
+    ["course/curriculum.json", JSON.stringify(plan)],
+    ["course/" + courseFiles("").games, JSON.stringify(games)],
+    ["sets/practice-olympiad.md", OLYMP],
+    ["sets/pocket-puzzles.md", PUZZLES],
+  ]);
+}
+
+type Graph = ReturnType<typeof courseGraph>;
+const toJson = (g: Graph): string => JSON.stringify(g, null, 2) + "\n";
+const sideways = (page: Page): Promise<number> => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+
+export async function problemSetSteps(suite: Suite, browser: Browser, shots: string): Promise<void> {
+  const server = await courseServer();
+  const { base } = server;
+  try {
+    for (const [name, text] of problemSetFiles()) {
+      const path = join(server.data, name);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, text);
+    }
+    // The graph the server holds never carries the olympiad's text.
+    assert(!problemSetFiles().get("course/course-graph.json")!.includes("p squared plus two"), "the fixture graph holds protected text");
+    for (const [name, viewport] of [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const) {
+      const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2 });
+      const page = await ctx.newPage();
+      const watch = watchPage(page);
+      const shot = async (n: string, fullPage = true): Promise<void> => {
+        await page.screenshot({ path: join(shots, name + "-sets-" + n + ".png"), fullPage, animations: "disabled" });
+        assert((await sideways(page)) === 0, n + ": the page scrolls sideways at " + name + " size");
+      };
+
+      await suite.step("problem sets " + name + ": the Olympiad track starts high, a contest-year unit opens, a problem shows its statement from his own copy", async () => {
+        await page.goto(base + "/course.html#/track/olympiad");
+        await page.locator("h1", { hasText: "Olympiad problems" }).waitFor();
+        const groups = page.locator(".units > details.unit-group");
+        assert((await groups.count()) === 1, "the track shows " + (await groups.count()) + " contest rows");
+        assert((await page.locator(".units details[open]").count()) === 0, "a row is open before it is asked for");
+        await page.locator(".units > details.unit-group > summary", { hasText: "Practice Olympiad" }).waitFor();
+        await page.locator(".units > details.unit-group > summary .muted", { hasText: "2 units" }).waitFor();
+        await shot("olympiad-track");
+        await groups.first().locator(":scope > summary").click();
+        const year = page.locator(".unit-group details > summary", { hasText: "Practice Olympiad 2001" });
+        await year.click();
+        const rows = page.locator(".unit-group details[open] .rows .row b");
+        await eventually("the year's two problems", async () => (await rows.count()) === 2);
+        const titles = await rows.allInnerTexts();
+        // A row says only what its unit does not.
+        assert(titles.join(" | ") === "Problem 1 | Problem 2", "the rows are " + titles.join(" | "));
+        await page.locator(".unit-group details[open] .chips .chip", { hasText: "Limit" }).waitFor();
+        await shot("olympiad-unit", false);
+        await page.locator(".unit-group details[open] .rows a", { hasText: "Problem 2" }).click();
+        await page.locator(".problem-card .q p", { hasText: "Find every prime p for which p squared plus two is also prime." }).waitFor();
+        await page.locator(".problem-card .set-from", { hasText: "From your own copy of Practice Olympiad problems" }).waitFor();
+        assert((await page.locator(".problem-card .set-from a").getAttribute("href")) === "https://example.org/practice-olympiad", "the source's link is missing");
+        assert(!(await page.locator("main").innerText()).includes("not stored"), "the page still speaks of storage");
+        await shot("olympiad-problem");
+        noErrors(watch, "the olympiad track");
+      });
+
+      if (name === "ipad") {
+        await suite.step("problem sets: with his copy not on this Mac, the problem says where its text is", async () => {
+          const at = join(server.data, "sets", "practice-olympiad.md");
+          await rename(at, at + ".away");
+          try {
+            // A fresh page: the course page keeps each answer it read for the visit.
+            await page.goto("about:blank");
+            await page.goto(base + "/course.html#/problem/" + encodeURIComponent("practice-olympiad/2001-problem-2"));
+            await page.locator(".problem-card .q p", { hasText: "The text is in sets/practice-olympiad.md, which is not on this Mac." }).waitFor();
+            await page.locator(".problem-card .q p", { hasText: "Practice Olympiad 2001 · Problem 2" }).first().waitFor();
+            await shot("olympiad-missing", false);
+          } finally {
+            await rename(at + ".away", at);
+          }
+          noErrors(watch, "the missing copy");
+        });
+      }
+
+      await suite.step("problem sets " + name + ": a concept lists a puzzle and an olympiad problem as short closed groups", async () => {
+        await page.goto(base + "/course.html#/concept/c%2Flimit");
+        await page.locator("h1", { hasText: "Limit" }).waitFor();
+        await page.locator("main .more-h", { hasText: "Problems that use this" }).waitFor();
+        const group = (label: string) => page.locator("details.more", { has: page.locator(":scope > summary", { hasText: label }) });
+        for (const [label, n] of [["From your books", 1], ["Puzzles", 1], ["Olympiad problems", 1]] as const) {
+          await group(label).locator(":scope > summary .muted", { hasText: "0 of " + n + " done" }).waitFor();
+          assert(!(await group(label).evaluate((d) => (d as HTMLDetailsElement).open)), label + " is open before it is asked for");
+        }
+        await shot("concept");
+        await group("Puzzles").locator(":scope > summary").click();
+        await group("Puzzles").locator(".row b", { hasText: "Pocket Puzzles · Problem 1: The two clocks" }).waitFor();
+        await group("Olympiad problems").locator(":scope > summary").click();
+        await group("Olympiad problems").locator(".row b", { hasText: "Practice Olympiad 2001 · Problem 2" }).waitFor();
+        await shot("concept-open", false);
+        noErrors(watch, "the concept's problems");
+      });
+
+      await suite.step("problem sets " + name + ": the daily puzzle and the olympiad of the week show the real statement; the puzzle track groups by book", async () => {
+        await page.goto(base + "/course.html#/game/" + encodeURIComponent("game/daily/1"));
+        await page.locator(".game-q p", { hasText: "Two clocks start together at noon." }).waitFor();
+        await page.locator(".game-q .set-from", { hasText: "From Pocket Puzzles" }).waitFor();
+        await shot("daily", false);
+        await page.goto(base + "/course.html#/game/" + encodeURIComponent("game/olympiad/1"));
+        await page.locator(".game-q p", { hasText: "p squared plus two" }).waitFor();
+        await page.goto(base + "/course.html#/track/puzzles");
+        await page.locator(".units > details.unit-group > summary", { hasText: "Pocket Puzzles" }).waitFor();
+        await shot("puzzle-track", false);
+        noErrors(watch, "the games and the puzzle track");
+      });
+      await ctx.close();
+    }
+  } finally {
+    await server.stop();
+  }
+}
+
+if (import.meta.main) {
+  const i = process.argv.indexOf("--shots");
+  const shots = i >= 0 ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-sets-shots-"));
+  await mkdir(shots, { recursive: true });
+  const browser = await webkit.launch({ headless: true });
+  const suite = new Suite();
+  try {
+    await problemSetSteps(suite, browser, shots);
+  } finally {
+    await browser.close();
+  }
+  console.log("screenshots: " + shots);
+  console.log(suite.outcomes.length - suite.failed.length + " passed, " + suite.failed.length + " failed");
+  process.exit(suite.failed.length === 0 ? 0 : 1);
+}

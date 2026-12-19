@@ -9,7 +9,9 @@ import { makeCayleyTable, makeSymmetries } from "./group.ts";
 import { makeDerivative, makeLimit, makeRiemann } from "./calculus.ts";
 import type { ExplainScene } from "./kit.ts";
 import { makeMatrix } from "./linear.ts";
-import { makeNumberLine } from "./line.ts";
+import { labelEvery, makeNumberLine } from "./line.ts";
+import { proofRows } from "./proof.ts";
+import { laidOut } from "./kit.ts";
 import { makeProof } from "./proof.ts";
 import { MAKER_NAMES, MAKERS } from "./spec.ts";
 import { makeUnitCircle } from "./trig.ts";
@@ -163,3 +165,32 @@ test("the three demo scenes are built from their specs and draw cleanly", () => 
     for (let i = 0; i <= 50; i += 1) expect(numbers(render(s, i / 50)).every(Number.isFinite)).toBe(true);
   }
 });
+
+test("dense number-line ticks keep every few labels only, so no two touch; a short range spans the stage", () => {
+  const ticks = [-0.2, -0.1, 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2];
+  // Compact: 396 pixels for 1.48 units; wide: 840.
+  const compact = labelEvery(ticks, 0.1, 396 / 1.48, 17);
+  const wide = labelEvery(ticks, 0.1, 840 / 1.48, 17);
+  expect(compact).toBeGreaterThan(1);
+  expect(wide).toBeLessThanOrEqual(compact);
+  expect(labelEvery([0, 1, 2, 3], 1, 120, 17)).toBe(1);
+  // The Cauchy explainer's line: [-0.2, 1.2] now spans most of the stage's width, not a stub in its middle.
+  const s = makeNumberLine({ range: [-0.2, 1.2], intervals: [{ from: 0, to: 0.25, left: "open" }], points: [{ at: 1 }, { at: 0.5 }, { at: 0.3333 }, { at: 0.25 }, { at: 0.2 }, { at: 0.1667 }] });
+  const shafts = render(s, 1, {}).filter((sh): sh is Extract<Shape, { kind: "line" }> => sh.kind === "line" && sh.key.endsWith(".shaft") && !sh.key.includes("iv"));
+  const xs = shafts.flatMap((sh) => [sh.from[0], sh.to[0]]);
+  expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(700);
+});
+
+test("rewrite rows are as tall as their lines: a tall fraction never runs into the line above or below", () => {
+  const lines = ["\\frac{f(3+h) - f(3)}{h}", "\\frac{(3+h)^2 - 9}{h}", "\\frac{6h + h^2}{h}", "6 + h"];
+  const at30 = lines.map((t) => laidOut(t, 30, "start"));
+  const { size, baselines } = proofRows(at30, 32, 600);
+  const k = size / 30;
+  for (let i = 1; i < lines.length; i += 1) {
+    const top = baselines[i]! - at30[i]!.height * k;
+    const bottomAbove = baselines[i - 1]! + at30[i - 1]!.depth * k;
+    expect(top - bottomAbove).toBeGreaterThanOrEqual(14);
+  }
+  expect(baselines[lines.length - 1]! + at30[lines.length - 1]!.depth * k).toBeLessThanOrEqual(570);
+});
+

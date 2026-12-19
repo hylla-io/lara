@@ -33,11 +33,13 @@ describe("the course pipeline, end to end with fake Savant and fake Sonnet", () 
     // Stage C joined the two books' Function into one concept.
     expect(r.courseGraph.concepts.filter((c) => c.title === "Function")).toHaveLength(1);
     expect(r.courseGraph.merges).toHaveLength(1);
-    // The olympiad's text may not be copied: only its name and link are kept; the puzzles' text is kept.
+    // The olympiad's text may not be copied: only its name and a pointer to his own copy are kept; the puzzles' text is kept.
     const olympiad = r.courseGraph.problems.filter((p) => p.span?.source === "practice-olympiad");
-    expect(olympiad.map((p) => p.statement[0])).toContainEqual({ kind: "text", text: "Practice Olympiad 2001, problem 2. The text is not stored: its source does not allow copying. See https://example.org/practice-olympiad." });
+    expect(olympiad.map((p) => p.statement[0])).toContainEqual({ kind: "text", text: "Practice Olympiad 2001, problem 2." });
+    expect(olympiad.map((p) => p.local?.key)).toEqual(["2001#1", "2001#2", "2002#1"]);
+    expect(olympiad.every((p) => p.local?.set === "practice-olympiad" && p.local.line > 0)).toBe(true);
     for (const text of store.files.values()) expect(text).not.toContain("unit square");
-    // Problems that share no telling word with any concept are not asked, and listed for a person.
+    // Problems that share no telling word with any concept are not asked, and listed for a person; they are in the graph with no concept.
     expect(r.untagged).toEqual([
       { source: "practice-olympiad", name: "Practice Olympiad 2001, problem 1", why: UNSCORED },
       { source: "pocket-puzzles", name: "Pocket Puzzles, problem 1", why: UNSCORED },
@@ -51,8 +53,12 @@ describe("the course pipeline, end to end with fake Savant and fake Sonnet", () 
     const cur = r.curriculum!;
     expect(cur.tracks.map((t) => [t.id, t.units.length])).toEqual([
       ["precalculus", 0], ["trigonometry", 2], ["calculus-1", 0], ["calculus-2", 0], ["calculus-3", 0], ["differential-equations", 0],
-      ["proof-writing", 2], ["linear-algebra", 0], ["abstract-algebra", 0], ["real-analysis", 0], ["applied-mathematics", 0], ["puzzles", 1], ["olympiad", 1],
+      ["proof-writing", 2], ["linear-algebra", 0], ["abstract-algebra", 0], ["real-analysis", 0], ["applied-mathematics", 0], ["puzzles", 1], ["olympiad", 2],
     ]);
+    // Every set problem is in exactly one unit of its fun track, tied or not; an olympiad unit is one contest and year.
+    const setIds = r.courseGraph.problems.filter((p) => p.local !== undefined).map((p) => p.id).sort();
+    expect(cur.tracks.filter((t) => t.group === "fun").flatMap((t) => t.units.flatMap((u) => u.problems)).sort()).toEqual(setIds);
+    expect(cur.tracks.find((t) => t.id === "olympiad")!.units.map((u) => [u.title, u.group])).toEqual([["Practice Olympiad 2001", "Practice Olympiad"], ["Practice Olympiad 2002", "Practice Olympiad"]]);
     // No unit before what it needs: every prerequisite of a unit's concept is taught in an earlier unit or earlier in the same unit.
     for (const t of cur.tracks) {
       const taught: string[] = [];
@@ -64,7 +70,7 @@ describe("the course pipeline, end to end with fake Savant and fake Sonnet", () 
     const trig = cur.tracks.find((t) => t.id === "trigonometry")!;
     expect(trig.units[1]!.reviews.length).toBeGreaterThan(0);
     expect(trig.placement).toHaveLength(1);
-    expect(r.courseGraph.lessons).toHaveLength(6);
+    expect(r.courseGraph.lessons).toHaveLength(7);
 
     const forms = new Set(r.games.games.map((g) => g.form));
     expect([...forms].sort()).toEqual(["daily-puzzle", "match-statement-to-name", "olympiad-of-the-week", "spot-the-wrong-step", "what-does-this-need"]);

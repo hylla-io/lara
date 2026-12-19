@@ -32,6 +32,7 @@ import { checkMathUrl } from "./math-url.ts";
 import { createNotebook } from "./notebook.ts";
 import { createPageStore } from "./pages.ts";
 import { makeReader, type Reader, type ReaderKind, spent, todayLedger } from "./reader.ts";
+import type { CostMeter } from "./spend.ts";
 import { createReadingStore } from "./readings.ts";
 import { createNonceMemory, openReplayFloor } from "./replay.ts";
 import { jsonlLedger } from "uttag";
@@ -71,9 +72,10 @@ import type { Embedder } from "uttag";
 import { nodeLauncherEdges, runUp, startMath } from "./launcher.ts";
 import { type Scheduler, simpleScheduler } from "karta";
 import { createCourse, createCourseApi, courseReader, nodeCourseFiles } from "./course.ts";
+import { withLocalStatements } from "./set-text.ts";
 import { createTutorRoute, larareTutorMaker, TUTOR_MAX_CALLS_PER_DAY, tutorSessionFile, type UnitPlace } from "./tutor-route.ts";
 import { createExplainersRoute, explainerSearchDocs, nodeExplainerFiles } from "./explainers.ts";
-import { tutorModel } from "lara-larare";
+import { tutorChoice, tutorModel } from "lara-larare";
 import { ENV_KEYS, type Model } from "uttag";
 import { TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
 import { handleSync, hasSignature, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps, verifyApiRequest } from "./sync.ts";
@@ -379,6 +381,8 @@ export interface StartOptions {
    * (lara-larare's tutorModel, capped at TUTOR_MAX_CALLS_PER_DAY calls a day). null: off.
    */
   readonly tutorModel?: Model | null;
+  /** What the tutor's calls cost, read from a ledger; given in tests with tutorModel. Left out, it is the tutor ledger's when LARA_TUTOR is set. */
+  readonly tutorCost?: CostMeter;
   /**
    * The voice engine behind narration (CONTRACT.md, "Narration"); given in tests with fake speakers. Left out, it is
    * lara-rost's engine over <data>/rost, made at the first narration request, reading its key at each call.
@@ -655,12 +659,18 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   });
   let tutorOff: string = TUTOR_OFF;
   let tutorAt: Model | null = options.tutorModel ?? null;
+  // The tutor's ledger, today's part: its daily cap, and what an answer or an explainer cost (spend.ts).
+  const tutorLedger = todayLedger({ ledger: jsonlLedger({ path: join(options.dataDir, "ledger-tutor.jsonl") }), now });
+  let tutorCost: CostMeter | undefined = options.tutorCost;
   if (options.tutorModel === undefined && (env("LARA_TUTOR") ?? "").trim() !== "") {
     try {
       const vars: Record<string, string | undefined> = { LARA_TUTOR: env("LARA_TUTOR"), LARA_TUTOR_PROVIDERS: env("LARA_TUTOR_PROVIDERS") };
       for (const k of ENV_KEYS) vars[k] = env(k);
+      const choice = tutorChoice(vars);
+      // Claude Code runs on his subscription (safe-mode isolation) and reports a list price; OpenRouter reports its charge.
+      tutorCost = { kind: "kind" in choice && choice.kind === "claude-code" ? "list-price-subscription" : "reported", entries: () => tutorLedger.entries(), now };
       tutorAt = tutorModel(vars, {
-        ledger: todayLedger({ ledger: jsonlLedger({ path: join(options.dataDir, "ledger-tutor.jsonl") }), now }),
+        ledger: tutorLedger,
         now,
         maxCalls: TUTOR_MAX_CALLS_PER_DAY,
         onLedgerError: () => log("lara-server: the tutor ledger could not be written"),
@@ -680,11 +690,16 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const tutor = createTutorRoute({
     make: tutorAt === null ? null : larareTutorMaker({ model: tutorAt, dataDir: options.dataDir, now }),
     offReason: tutorOff,
-    graph: async () => (await course.built()).graph,
+    // A problem set's statement is read from his own copy for the tutor's prompt, never stored (set-text.ts).
+    graph: async () => {
+      const b = await course.built();
+      return b.graph === null ? null : withLocalStatements(b.graph, b.sets, b.setTexts);
+    },
     strengths: () => course.strengths(),
     unit: unitById,
     sessionFile: tutorSessionFile(options.dataDir),
     log,
+    ...(tutorCost !== undefined ? { cost: tutorCost } : {}),
   });
   // Explainers go through the tutor's own model, so its ledger and its daily cap count them too.
   const explainers = createExplainersRoute({
@@ -697,6 +712,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     newId: () => crypto.randomUUID(),
     changed: () => search.changed(),
     log,
+    ...(tutorCost !== undefined ? { cost: tutorCost } : {}),
   });
   explainerDocs = async () => explainerSearchDocs(await explainers.records());
   const floor = await openReplayFloor({ files: privateTextFile(join(options.dataDir, "replay.json")) });

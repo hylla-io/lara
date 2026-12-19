@@ -258,6 +258,15 @@ class Shape {
     this.blocks(p, "solution", id);
     this.optSpan(p, "span", id);
     this.bool(p, "redistributable", id, true);
+    const local = p.local;
+    if (local !== undefined) {
+      if (!isObject(local)) this.fail(id, `"local" must be an object`);
+      else {
+        for (const k of ["set", "key", "file"]) this.str(local, k, id);
+        this.num(local, "line", id);
+        this.str(local, "heading", id, true);
+      }
+    }
     const a = p.answer;
     if (!isObject(a)) {
       this.fail(id, `"answer" must be an object`);

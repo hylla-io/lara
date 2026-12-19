@@ -13,7 +13,7 @@
  * converting as failed.
  */
 import type { Model } from "blicka";
-import { isRecord, LEAN_NOTE_START, type LeanResult, type RegionResult, readRegion, type Want } from "lara-delat";
+import { isRecord, LEAN_NOTE_START, LEAN_TRUTH, type LeanResult, type LeanTruth, type RegionResult, readRegion, type Want } from "lara-delat";
 import { CanvasInputError, type CanvasStore, type Region } from "./canvas.ts";
 import type { MathDoor } from "./math.ts";
 
@@ -103,18 +103,34 @@ export async function leanStep(math: MathDoor, statement: string, latex: string)
   }
   if (lean === "") return notRun("", "Lean did not check this: nothing was read as a statement.");
   if (lean.length > 20_000 || NOT_A_STATEMENT.test(lean)) return notRun(lean, "Lean did not check this: the statement holds words that are no part of a statement.");
-  const answer = await math.lean({ route: "check-statement", body: JSON.stringify({ lean }) });
+  const answer = await math.lean({ route: "check-statement", body: JSON.stringify({ lean, truth: true }) });
   if (answer.kind !== "passed") return notRun(lean, "Lean did not check this: " + answer.message + ".");
   if (answer.status === 503) return notRun(lean, LEAN_BUSY_NOTE);
   const doc = answer.status === 200 ? parse(answer.body) : null;
   if (doc === null || typeof doc.elaborates !== "boolean") return notRun(lean, "Lean did not check this: the math service answered " + answer.status + ".");
-  if (doc.elaborates) return { lean: { statement: lean, checked: "yes", by: LEAN_BY } };
+  if (doc.elaborates) {
+    const truth = leanTruth(doc.truth);
+    return { lean: { statement: lean, checked: "yes", by: LEAN_BY, ...(truth !== null ? { truth } : {}) } };
+  }
   // "no" is kept for a statement Lean refused with its reasons; anything else says it was not checked.
   if (doc.timed_out === true) return notRun(lean, LEAN_TIMED_OUT_NOTE);
   const errors = (Array.isArray(doc.errors) ? doc.errors : []).map(leanMessage).filter((m): m is string => m !== null).slice(0, 20);
   // No verdict: Lean ran but said nothing of the statement (verdict "none"; an older service sends no verdict).
   if (errors.length === 0) return notRun(lean, leanNoVerdictNote(doc.problem));
   return { lean: { statement: lean, checked: "no", by: LEAN_BY, ...(errors.length > 0 ? { errors } : {}) } };
+}
+
+/**
+ * The service's truth attempt (fundera /lean/check-statement with truth: true) as the result keeps it:
+ * the verdict, and the tactic for proved or refuted. Null when the service sent none (an older service,
+ * or one that did not try) or sent one that does not read, so the page claims nothing about truth.
+ */
+export function leanTruth(v: unknown): LeanTruth | null {
+  if (!isRecord(v) || typeof v.verdict !== "string" || !(LEAN_TRUTH as readonly string[]).includes(v.verdict)) return null;
+  const verdict = v.verdict as LeanTruth["verdict"];
+  if (verdict === "unknown") return { verdict };
+  const tactic = typeof v.by === "string" && /^[a-z_]{1,40}$/u.test(v.by) ? v.by : undefined;
+  return tactic === undefined ? { verdict } : { verdict, tactic };
 }
 
 export type Outcome = { readonly ok: true; readonly result: RegionResult } | { readonly ok: false; readonly error: string };

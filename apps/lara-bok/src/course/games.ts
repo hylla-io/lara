@@ -231,7 +231,9 @@ export async function generateGames(o: GamesOptions): Promise<GamesResult> {
   const days = o.days ?? 7;
   const weeks = o.weeks ?? 4;
   const puzzles = [...o.setProblems].filter(([, k]) => k === "puzzle").map(([id]) => id);
-  const olympiad = [...o.setProblems].filter(([, k]) => k === "olympiad").map(([id]) => id);
+  // A week's problem is one tied to concepts: its hints name them. Untied problems are in the graph too, and only in the curriculum.
+  const tied = new Set(o.graph.problems.filter((p) => p.concepts.length > 0).map((p) => p.id));
+  const olympiad = [...o.setProblems].filter(([id, k]) => k === "olympiad" && tied.has(id)).map(([id]) => id);
   const wrongFor = o.wrongStepConcepts ?? o.graph.concepts.filter((c) => c.kind === "theorem" || c.kind === "technique").slice(0, 3).map((c) => c.id);
   await setAsideEarlierVersion({ store: o.store, path: o.calls, key: GAMES_LOG_KEY, say: o.onSetAside ?? (() => {}), what: "games" });
   const log = await CallLog.open({

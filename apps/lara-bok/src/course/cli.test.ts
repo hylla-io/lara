@@ -106,7 +106,7 @@ describe("course plan and course run", () => {
     const calls = savant.requests.length + sonnet.requests.length;
     expect((await t.ledgers.get("lib/course-ledger.jsonl")!.entries()).length).toBe(savant.requests.length);
     expect((await t.ledgers.get("lib/course-sonnet-ledger.jsonl")!.entries()).length).toBe(sonnet.requests.length);
-    expect(t.lines.join("\n")).toContain("6 units");
+    expect(t.lines.join("\n")).toContain("7 units");
     expect(await t.store.read("lib/curriculum.json")).not.toBeNull();
     expect(await runCli(args, t.d)).toBe(0);
     expect(savant.requests.length + sonnet.requests.length).toBe(calls);
@@ -173,7 +173,7 @@ describe("course plan and course run", () => {
     // Only the two parts of stage D were asked; stage E replayed.
     expect(sonnet.requests.length - before).toBe(2);
     expect(savant.requests).toHaveLength(0);
-    expect(out).toContain("6 units");
+    expect(out).toContain("7 units");
     expect(await runCli(["course", "run", "--library", "lib", "--from", "E", "--yes-spend-up-to", "1", ...prices], u.d)).not.toBe(0);
   });
 

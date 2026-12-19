@@ -441,3 +441,48 @@ describe("the voice error state", () => {
     expect(p.view().voiceError).toBe(false);
   });
 });
+
+test("a scene stepped to while paused shows its finished picture; playing, it starts from its beginning", () => {
+  const two: Scene[] = [{ title: "A", narration: ["One two three."], draw() {} }, { title: "B", narration: ["Four five six."], draw() {} }];
+  const p = createPlayer({ scenes: two });
+  p.goTo(1);
+  expect(p.view()).toMatchObject({ sceneIndex: 1, progress: 1, playing: false });
+  p.play();
+  expect(p.view().progress).toBe(0);
+  p.goTo(0);
+  expect(p.view()).toMatchObject({ sceneIndex: 0, progress: 0, playing: true });
+});
+
+test("a scene that is one part of a longer file starts at its offset and stops at its own end", () => {
+  const tracks: Array<{ req: TrackRequest; time: number | null; cancelled: boolean }> = [];
+  const narrator: Narrator = {
+    gates: true,
+    speak: () => ({ cancel() {} }),
+    track(req) {
+      const t = { req, time: null as number | null, cancelled: false };
+      tracks.push(t);
+      return { cancel: () => void (t.cancelled = true), time: () => t.time };
+    },
+  };
+  const part = (title: string, offset: number): Scene => ({
+    title,
+    narration: { sentences: ["One.", "Two."], audio: { src: "all.mp3", offset, duration: 4, marks: [{ sentence: 0, start: 0.2, end: 1.5 }, { sentence: 1, start: 1.9, end: 3.6 }] } },
+    draw() {},
+  });
+  const p = createPlayer({ scenes: [part("A", 0), part("B", 4)], narrator });
+  p.goTo(1);
+  p.play();
+  const t = tracks[tracks.length - 1]!;
+  expect(t.req).toMatchObject({ src: "all.mp3", from: 4 });
+  t.req.onStart();
+  t.time = 6;
+  p.tick(0.016);
+  // Two seconds into the part: the clock counts from the part's start, not the file's.
+  expect(p.view().clock).toBeCloseTo(2, 9);
+  expect(p.view().sentenceIndex).toBe(1);
+  // Past the part's end the file is stopped: the next part's voice is never heard in this scene.
+  t.time = 8.05;
+  p.tick(0.016);
+  expect(t.cancelled).toBe(true);
+  expect(p.view().voice).toBe("none");
+});

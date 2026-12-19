@@ -223,6 +223,7 @@ function readTrack(t: TrackBody, chosen: number | null, ctx: ViewContext): Node[
   // Start high: every unit is one closed row, however long the track; only the unit asked for (track/<id>/<n>) opens.
   // A unit's rows are drawn the first time it opens, so a track of hundreds of concepts is a short page.
   const list = el("div", { class: "units sect" });
+  const groups = new Map<string, HTMLDetailsElement>();
   const bodyOf = (u: TrackBody["units"][number]): Node[] => {
     const body: Node[] = [];
     if (u.concepts.length > 0) {
@@ -233,8 +234,17 @@ function readTrack(t: TrackBody, chosen: number | null, ctx: ViewContext): Node[
         return li;
       })));
     }
+    // A fun unit teaches no idea; the ideas its problems use are named once, as links into the graph.
+    if (u.ties !== undefined && u.ties.length > 0) {
+      body.push(el("p", { class: "small muted more-h", text: "Ideas these problems use" }), el("ul", { class: "chips" }, u.ties.map((n) => el("li", {}, [el("a", { class: "chip", text: n.title, attrs: { href: link({ kind: "concept", id: n.id }) } })]))));
+    }
     if (u.problems.length > 0) {
-      const rows = el("ul", { class: "rows" }, u.problems.map((p) => rowLink(link({ kind: "problem", id: p.id }), p.title, "", p.done ? { end: el("span", { class: "mark ok", text: "done" }) } : {})));
+      // A row says only what its unit and group do not: "Problem 2" inside "IMO 1976".
+      const rowTitle = (title: string): string => {
+        for (const p of [u.title, u.group]) if (p !== undefined && title.startsWith(p + " · ")) return title.slice(p.length + 3);
+        return title;
+      };
+      const rows = el("ul", { class: "rows" }, u.problems.map((p) => rowLink(link({ kind: "problem", id: p.id }), rowTitle(p.title), "", p.done ? { end: el("span", { class: "mark ok", text: "done" }) } : {})));
       body.push(u.concepts.length > 0 ? more("Problems", u.problems.filter((p) => p.done).length + " of " + u.problems.length + " done", [rows]) : rows);
     }
     // One quiet way to ask the tutor about the unit as a whole, the unit shown to it as the place.
@@ -252,7 +262,8 @@ function readTrack(t: TrackBody, chosen: number | null, ctx: ViewContext): Node[
     const known = u.concepts.length > 0 ? u.concepts.filter((c) => c.mastery.state === "mastered").length : u.problems.filter((p) => p.done).length;
     const size = u.concepts.length > 0 ? u.concepts.length : u.problems.length;
     const note = known === 0 ? "" : known === size ? "done" : known + " of " + size;
-    const d = more((i + 1) + ". " + u.title, note, []);
+    // A unit of a contest or a book sits in its group, named by its title alone ("IMO 1976").
+    const d = more((u.group !== undefined ? "" : (i + 1) + ". ") + u.title, note, []);
     d.dataset.unit = String(i);
     let drawn = false;
     const draw = (): void => {
@@ -267,7 +278,20 @@ function readTrack(t: TrackBody, chosen: number | null, ctx: ViewContext): Node[
       draw();
       d.open = true;
     }
-    list.append(d);
+    if (u.group === undefined) list.append(d);
+    else {
+      // Start high: a contest or a book is one closed row with its count; its units open on request.
+      let g = groups.get(u.group);
+      if (g === undefined) {
+        const n = t.units.filter((x) => x.group === u.group).length;
+        g = more(u.group, n === 1 ? "1 unit" : n + " units", []);
+        g.classList.add("unit-group");
+        groups.set(u.group, g);
+        list.append(g);
+      }
+      g.querySelector(".body")!.append(d);
+      if (i === chosen) g.open = true;
+    }
   });
   out.push(list);
   if (chosen !== null) {
@@ -307,7 +331,8 @@ function readConcept(c: ConceptBody, trackName: string | null, ctx: ViewContext)
   set("line");
   const out: Node[] = [head];
 
-  const target = practiseTarget(c);
+  // Practise starts with a book's own problem; a puzzle or an olympiad problem only when the books have none left.
+  const target = practiseTarget({ ...c, problems: [...c.problems.filter((p) => p.set === undefined), ...c.problems.filter((p) => p.set !== undefined)] });
   const acts: Node[] = [];
   if (target) acts.push(el("a", { class: "btn primary lg", text: "Practise", attrs: { href: link({ kind: "problem", id: target.id }) } }));
   if (ctx.tutorOn) acts.push(el("a", { class: "btn lg", text: "Ask the tutor", attrs: { href: tutorHref({ concept: c.id }) } }));
@@ -374,10 +399,16 @@ function readConcept(c: ConceptBody, trackName: string | null, ctx: ViewContext)
     if (c.opens.length > 0) body.push(el("p", { class: "small muted more-h", text: "Opens next" }), chips(c.opens));
     out.push(more("Needs and opens", c.needs.length + " before, " + c.opens.length + " after", body));
   }
-  if (c.problems.length > 0) {
-    const done = c.problems.filter((p) => p.done).length;
-    out.push(more("Problems", done + " of " + c.problems.length + " done", [
-      el("ul", { class: "rows" }, c.problems.map((p) => rowLink(link({ kind: "problem", id: p.id }), p.title, "", p.done ? { end: el("span", { class: "mark ok", text: "done" }) } : {}))),
+  // Problems that use it: the books' own first, then puzzles and olympiad problems, each a short closed group, its count first.
+  const kinds: [string, ConceptBody["problems"]][] = [
+    ["From your books", c.problems.filter((p) => p.set === undefined)], ["Puzzles", c.problems.filter((p) => p.set === "puzzle")], ["Olympiad problems", c.problems.filter((p) => p.set === "olympiad")],
+  ];
+  if (c.problems.length > 0) out.push(el("p", { class: "small muted more-h", text: "Problems that use this" }));
+  for (const [label, ps] of kinds) {
+    if (ps.length === 0) continue;
+    const done = ps.filter((p) => p.done).length;
+    out.push(more(label, done + " of " + ps.length + " done", [
+      el("ul", { class: "rows" }, ps.map((p) => rowLink(link({ kind: "problem", id: p.id }), p.title, "", p.done ? { end: el("span", { class: "mark ok", text: "done" }) } : {}))),
     ]));
   }
   return out;

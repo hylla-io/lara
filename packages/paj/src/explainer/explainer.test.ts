@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { render } from "../scene.ts";
 import { EXPLAINER_LIMITS, explainerText, formatSpec, parseExplainer, SCENE_EXAMPLES, SCENE_KINDS, sentencesOfSay, validateExplainer, type ExplainerDoc, type ExplainerScene } from "./document.ts";
-import { buildStep, explainerScene } from "./render.ts";
+import { angleOf, buildStep, explainerScene, explainerSteps, STEP_TITLE_CHARS, stepTitle } from "./render.ts";
+import { sentencesOf } from "../scene.ts";
+import { wordLines } from "../explain/plain.ts";
 
 const doc = (over: Record<string, unknown> = {}, step: Record<string, unknown> = {}): Record<string, unknown> => ({
   lara: "explainer", v: 1, title: "Why the derivative is a slope", concepts: ["c/derivative"], gist: "The slope of the tangent is the derivative.",
@@ -131,10 +133,10 @@ describe("the renderer", () => {
     expect(own.narration.sentences).toEqual(["The line.", "One open stretch."]);
   });
 
-  test("a step of words alone writes its formula, or leaves the stage quiet", () => {
+  test("a step of words alone writes its formula, and its words, so the stage is never empty", () => {
     const withMath = buildStep({ idea: "So.", math: "e^{i\\pi} + 1 = 0" }, 0, "wide");
     expect(render(withMath, 1).length).toBeGreaterThan(3);
-    expect(render(buildStep({ idea: "So." }, 0, "wide"), 1).length).toBe(0);
+    expect(render(buildStep({ idea: "So." }, 0, "wide"), 1).length).toBeGreaterThan(0);
   });
 
   test("captions: sentences split outside mathematics and numbers, at most four", () => {
@@ -152,4 +154,46 @@ test("the format's own description holds every kind and its example, and the exa
 test("search text holds the title, the gist, each idea and formula, and the new ideas", () => {
   const t = explainerText(FULL);
   for (const part of [FULL.title, FULL.gist, FULL.steps[1]!.idea, "Lipschitz continuity", "\\lim_{h \\to 0}"]) expect(t).toContain(part);
+});
+
+describe("Watch plays one scene a step", () => {
+  test("each step is its own scene, titled by its idea in plain words, and together they say what the whole says", () => {
+    const steps = explainerSteps(FULL);
+    const whole = explainerScene(FULL);
+    expect(steps.length).toBe(FULL.steps.length);
+    expect(steps.flatMap((s) => sentencesOf(s.narration))).toEqual([...sentencesOf(whole.narration)]);
+    for (const s of steps) expect(s.title.length).toBeLessThanOrEqual(STEP_TITLE_CHARS + 1);
+  });
+  test("a step title says its mathematics in words, never as LaTeX, and is cut at a word", () => {
+    expect(stepTitle({ idea: "Try $x_n = \\frac{1}{n}$. Take two terms." })).toBe("Try x sub n equals one over n");
+    expect(stepTitle({ idea: "Compare this with convergence. There, terms get close." })).toBe("Compare this with convergence");
+    const long = stepTitle({ idea: "Going there and back changes nothing at all, in either order." });
+    expect(long.endsWith("…")).toBe(true);
+    expect(long).not.toMatch(/[$\\]/);
+  });
+  test("a step with no picture shows its idea and its formula on the stage, not an empty stage", () => {
+    const s = buildStep({ idea: "If $7x + 9$ is even, then $x$ is odd.", math: "7x + 9 = 2k" }, 0, "wide");
+    const shapes = render(s, 1, {});
+    // Words and formula both drawn: more than the formula alone draws.
+    const formulaOnly = render(buildStep({ idea: "x", math: "7x + 9 = 2k" }, 0, "wide"), 1, {});
+    expect(shapes.length).toBeGreaterThan(formulaOnly.length);
+    expect(s.description).toContain("seven x");
+  });
+  test("long words wrap into lines no wider than the stage, a formula never split", () => {
+    const { lines, size } = wordLines("The decimals $1, 1.4, 1.41, 1.414, \\dots$ of $\\sqrt{2}$ are rational, and they bunch together, yet their limit is not rational.", 600, 30);
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.length).toBeLessThanOrEqual(5);
+    expect(size).toBeLessThanOrEqual(30);
+    expect(lines.some((l) => l.includes("\\sqrt{2}"))).toBe(true);
+  });
+});
+
+test("a unit circle names its angle as the document does: its own name, else the variable after sin or cos, else theta", () => {
+  expect(angleOf({ idea: "The across-coordinate is $\\cos x$ and the up one $\\sin x$." })).toBe("x");
+  expect(angleOf({ idea: "Take $\\sin^2\\theta$." })).toBe("\\theta");
+  expect(angleOf({ idea: "No trig here." })).toBeUndefined();
+  expect(angleOf({ idea: "$\\cos x$" }, "t")).toBe("t");
+  const s = buildStep({ idea: "Its height is $\\sin x$.", scene: { kind: "unitCircle", show: ["sin"] } }, 0, "wide");
+  expect(JSON.stringify(render(s, 1))).not.toContain("θ");
+  expect(validateExplainer(doc({}, { scene: { kind: "unitCircle", angle: "\\frac{" } })).ok).toBe(false);
 });

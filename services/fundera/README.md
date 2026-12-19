@@ -172,6 +172,23 @@ curl -s localhost:8791/lean/try -d '{"lean":"theorem identity (a b : ℝ) : (a +
   caller's text (1-based lines, 0-based columns); an error after it (an unclosed
   bracket, say) has `line: null`. Same sandbox, filter, gate, time and memory caps
   as `/lean/check`.
+  With `"truth": true` and a statement that elaborates, a second Lean run tries to
+  decide it, and the answer gains `truth` (`null` when it does not elaborate):
+  `{verdict, by, reason, tried, negation_tried, tactics, negation, heartbeats_per_tactic}`.
+  Every tactic of the `/lean/try` list is tried on the statement as stated; for a
+  closed statement (a bare proposition, or a header with no binders before its colon)
+  each is also tried on `¬ (P)`, with no `intros`. `verdict` is `proved` (a copy of P
+  closed, standard axioms only), `refuted` (a copy of `¬ (P)` closed the same way) or
+  `unknown` (neither, both, a time-out, or Lean busy); `by` names the first closing
+  tactic. A statement with free variables (`theorem t (x : ℝ) : …`) is tried as stated
+  only. Why these tactics: `decide` and `omega` settle closed and linear ℕ/ℤ facts,
+  `norm_num` and `simp` evaluate numeric (in)equalities over ℝ and ℚ and their negations,
+  `ring` identities, `linarith` / `nlinarith` / `positivity` order facts such as
+  `x ^ 2 ≥ 0`, `rfl` definitional ones. `native_decide` is left out: it trusts compiled
+  code (the `Lean.ofReduceBool` axiom), which the axiom check would refuse anyway.
+  Measured warm on this Mac, both runs together: `2 + 2 = 4` proved by `rfl` in 14.6 s (the
+  first check after warm-up), `2 + 2 = 5` refuted by `norm_num` 8.3 s, `∀ x : ℝ, x ^ 2 ≥ 0`
+  proved by `nlinarith` 25.9 s, a Goldbach-shaped statement unknown 6.2 s.
 - `/lean/skeleton` takes `latex` or `sympy` (fundera's SymPy syntax, with
   `= < > <= >= !=`), `kind` (`equation`, `inequality`, `identity`,
   `definition`, `claim`), optional `variables` (`[{name, type}]`, type one of

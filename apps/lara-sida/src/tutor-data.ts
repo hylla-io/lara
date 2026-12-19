@@ -4,7 +4,8 @@
  * whether the tutor is on, and the conversation the server keeps, so leaving and coming back
  * loses nothing.
  */
-import type { TutorBlockView, TutorReplyView } from "lara-delat";
+import type { CostView, TutorBlockView, TutorReplyView } from "lara-delat";
+import { courseHref } from "./course-data.ts";
 
 export const API_TUTOR = "/api/tutor";
 export const API_TUTOR_ASK = "/api/tutor/ask";
@@ -74,7 +75,60 @@ export function asTutorReply(v: unknown): TutorReplyView | null {
   if (v.on === false) return typeof v.reason === "string" ? { on: false, reason: v.reason } : null;
   if (v.on !== true || !Array.isArray(v.blocks)) return null;
   const blocks = v.blocks.filter((b): b is TutorBlockView => isObj(b) && typeof b.kind === "string" && KINDS.has(b.kind));
-  return { on: true, blocks, hintLevel: typeof v.hintLevel === "number" ? v.hintLevel : 0, gaveAnswer: v.gaveAnswer === true };
+  const cost = asCost(v.cost);
+  return { on: true, blocks, hintLevel: typeof v.hintLevel === "number" ? v.hintLevel : 0, gaveAnswer: v.gaveAnswer === true, ...(cost !== null ? { cost } : {}) };
+}
+
+/** A cost the server sent (lara-delat CostView), or null when it sent none or one that does not read. */
+export function asCost(v: unknown): CostView | null {
+  if (!isObj(v) || (v.kind !== "reported" && v.kind !== "list-price-subscription")) return null;
+  const n = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x >= 0;
+  if (!(v.usd === null || n(v.usd)) || !n(v.calls) || !n(v.unknownCalls)) return null;
+  return { usd: v.usd, calls: v.calls, unknownCalls: v.unknownCalls, kind: v.kind };
+}
+
+/** Dollars as a person reads them: "$0.04", "less than $0.01", "$1.20". */
+export function dollars(usd: number): string {
+  if (usd < 0.005) return "less than $0.01";
+  return "$" + usd.toFixed(2);
+}
+
+/** What kind of number it is, said after it: nothing for a charge the provider reported. */
+const kindWords = (c: CostView): string => (c.kind === "list-price-subscription" ? " at list price, on your subscription" : "");
+
+/**
+ * The quiet line after one answer or one explainer: what its calls cost, as the ledger recorded them, and never a
+ * guess. "This cost about $0.04." from a provider's reported charge; "This cost about $0.04 at list price, on your
+ * subscription." from Claude Code on his subscription; a call that reported no cost is said to have none.
+ * null when there were no calls to count.
+ */
+export function costWords(c: CostView | null | undefined): string | null {
+  if (c === null || c === undefined || c.calls === 0) return null;
+  if (c.usd === null) return c.calls === 1 ? "Its cost was not reported." : "Their cost was not reported.";
+  const missing = c.unknownCalls === 0 ? "" : c.unknownCalls === 1 ? "; one call did not report its cost" : "; " + c.unknownCalls + " calls did not report their cost";
+  return "This cost about " + dollars(c.usd) + kindWords(c) + missing + ".";
+}
+
+/** Today's line on the Tutor page, behind the daily limit: "Today: 3 calls, about $0.12." null with no calls yet. */
+export function todayCostWords(c: CostView | null | undefined): string | null {
+  if (c === null || c === undefined || c.calls === 0) return null;
+  const calls = c.calls === 1 ? "1 call" : c.calls + " calls";
+  if (c.usd === null) return "Today: " + calls + ", cost not reported.";
+  const missing = c.unknownCalls === 0 ? "" : ", " + c.unknownCalls + " without a reported cost";
+  return "Today: " + calls + ", about " + dollars(c.usd) + kindWords(c) + missing + ".";
+}
+
+/** Today's cost with one more answer's added: the same kind, unknown calls counted. */
+export function addCost(a: CostView | null, b: CostView): CostView {
+  if (a === null) return b;
+  const usd = a.usd === null && b.usd === null ? null : (a.usd ?? 0) + (b.usd ?? 0);
+  return { usd, calls: a.calls + b.calls, unknownCalls: a.unknownCalls + b.unknownCalls, kind: b.kind };
+}
+
+/** Where a unit's chip goes: the unit in its track ("unit/calculus-1/7" is track calculus-1, unit 7), else the course. */
+export function unitHref(id: string): string {
+  const m = /^unit\/(.+)\/(\d+)$/.exec(id);
+  return m === null ? courseHref({ kind: "today" }) : courseHref({ kind: "track", id: m[1]!, unit: Number(m[2]) });
 }
 
 /** The words over a tutor's reply: a hint says it is not the answer. */
@@ -96,7 +150,7 @@ export function followUps(reply: { readonly hintLevel: number; readonly gaveAnsw
 export type Turn = { readonly who: "you"; readonly text: string } | { readonly who: "tutor"; readonly blocks: readonly TutorBlockView[]; readonly hintLevel: number; readonly gaveAnswer: boolean };
 
 /** GET /api/tutor as the page uses it: on or not, the plain reason, and the kept turns in order. */
-export function asTutorState(v: unknown): { on: boolean; reason: string | null; turns: Turn[] } | null {
+export function asTutorState(v: unknown): { on: boolean; reason: string | null; turns: Turn[]; today: CostView | null } | null {
   if (!isObj(v) || v.v !== 1 || typeof v.on !== "boolean" || !Array.isArray(v.turns)) return null;
   const reason = typeof v.reason === "string" ? v.reason : null;
   const turns: Turn[] = [];
@@ -106,7 +160,7 @@ export function asTutorState(v: unknown): { on: boolean; reason: string | null; 
     if (!r?.on) continue;
     turns.push({ who: "you", text: t.question }, { who: "tutor", blocks: r.blocks, hintLevel: r.hintLevel, gaveAnswer: r.gaveAnswer });
   }
-  return { on: v.on, reason, turns };
+  return { on: v.on, reason, turns, today: asCost(v.today) };
 }
 
 /** What a failed ask says. */

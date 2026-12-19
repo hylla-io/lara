@@ -109,14 +109,41 @@ export function checkAgainstCourse(value: unknown, graph: Graph): { ok: true; do
   return problems.length > 0 || !r.ok ? { ok: false, problems } : { ok: true, doc: r.value };
 }
 
-/** A new idea named exactly as a concept of the course (its title or an alias) is that concept: linked, not listed as new. */
+/**
+ * The forms a name is matched by: lower case, punctuation and a leading "the", "a" or "an" left out, spaces made one,
+ * and its singular and plural ("span" and "spans", "basis" and "bases" are the same concept; "matrices" is "matrix").
+ */
+export function nameForms(name: string): string[] {
+  const base = name.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}\s'-]/gu, " ").replace(/\s+/g, " ").trim().replace(/^(?:the|a|an) /, "");
+  if (base === "") return [];
+  const forms = new Set([base]);
+  const words = base.split(" ");
+  const last = words[words.length - 1] ?? "";
+  const swap = (w: string): void => void forms.add([...words.slice(0, -1), w].join(" "));
+  if (/ices$/.test(last)) swap(last.replace(/ices$/, "ix"));
+  else if (/ix$/.test(last)) swap(last.replace(/ix$/, "ices"));
+  else if (/ies$/.test(last)) swap(last.replace(/ies$/, "y"));
+  else if (/[^aeiou]y$/.test(last)) swap(last.replace(/y$/, "ies"));
+  else if (/ses$/.test(last)) swap(last.replace(/es$/, "is"));
+  else if (/sis$/.test(last)) swap(last.replace(/is$/, "es"));
+  else if (/(?:ch|sh|x|ss)es$/.test(last)) swap(last.replace(/es$/, ""));
+  else if (/s$/.test(last) && !/(?:ss|is|us)$/.test(last)) swap(last.replace(/s$/, ""));
+  else if (!/s$/.test(last)) swap(last + (/(?:ch|sh|x|ss)$/.test(last) ? "es" : "s"));
+  return [...forms];
+}
+
+/**
+ * A new idea named as a concept of the course (its title or an alias, in any case, singular or plural) is that
+ * concept: linked, not listed as new. Only ideas no concept is stay new. Used when an explainer is made, and again
+ * when a kept one is read, so the list follows the course as it grows.
+ */
 export function joinKnownIdeas(doc: ExplainerDoc, graph: Graph): ExplainerDoc {
   const byName = new Map<string, string>();
-  for (const c of graph.concepts) for (const n of [c.title, ...(c.aliases ?? [])]) byName.set(n.trim().toLowerCase(), c.id);
+  for (const c of graph.concepts) for (const n of [c.title, ...(c.aliases ?? [])]) for (const f of nameForms(n)) if (!byName.has(f)) byName.set(f, c.id);
   const concepts = [...doc.concepts];
   const rest: { name: string; why?: string }[] = [];
   for (const n of doc.newIdeas ?? []) {
-    const id = byName.get(n.name.trim().toLowerCase());
+    const id = nameForms(n.name).map((f) => byName.get(f)).find((x) => x !== undefined);
     if (id !== undefined && concepts.length < 6) {
       if (!concepts.includes(id)) concepts.push(id);
     } else rest.push(n);

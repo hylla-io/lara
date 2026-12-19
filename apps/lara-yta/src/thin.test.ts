@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Stroke } from "linje";
 import { synthPage } from "./synth.ts";
+import { type Sample, smooth } from "linje";
 import { drawnDifference, keepIndices, keepsTilt, quantize, THIN_LEVELS, thinStroke } from "./thin.ts";
 import { line, strokeOf } from "./test-support.ts";
 
@@ -101,5 +102,51 @@ describe("thinStroke", () => {
     const t = thinStroke(s, THIN_LEVELS.least);
     expect(t.kept[0]).toBe(0);
     expect(t.kept[t.kept.length - 1]).toBe(s.samples.length - 1);
+  });
+});
+
+describe("the drawn line after thinning", () => {
+  /** A "5" as a pen writes it with a ruler-straight hand: straight runs of close samples meeting at sharp corners. */
+  const five = (): [number, number][] => {
+    const corners: [number, number][] = [[44, 0], [6, 0], [4, 36], [24, 30], [40, 38], [46, 54], [40, 72], [22, 80], [0, 74]];
+    return corners.slice(1).flatMap((to, i) => line(corners[i]!, to, 12).slice(i === 0 ? 0 : 1));
+  };
+  /** The greatest distance from the curve drawn through the original to the one through the thinned, and back. */
+  const apart = (a: readonly Sample[], b: readonly Sample[]): number => {
+    const ca = smooth(a, { segments: 4 });
+    const cb = smooth(b, { segments: 4 });
+    const to = (p: { x: number; y: number }, c: readonly { x: number; y: number }[]): number => {
+      let best = Infinity;
+      for (let k = 0; k + 1 < c.length; k++) {
+        const a = c[k]!;
+        const b = c[k + 1]!;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = dx * dx + dy * dy;
+        const u = len === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len));
+        best = Math.min(best, Math.hypot(p.x - a.x - u * dx, p.y - a.y - u * dy));
+      }
+      return best;
+    };
+    return Math.max(...ca.map((p) => to(p, cb)), ...cb.map((p) => to(p, ca)));
+  };
+
+  test("sharp corners written with close samples stay sharp: the curve drawn after a reload is the one drawn while writing", () => {
+    const s = strokeOf("five", five(), { baseWidth: 3 });
+    for (const level of ["default", "least"] as const) {
+      const t = thinStroke(s, THIN_LEVELS[level]);
+      const tol = Math.max(THIN_LEVELS[level].positionFloor, THIN_LEVELS[level].position * 3) + THIN_LEVELS[level].grid;
+      expect(apart(s.samples, t.stroke.samples)).toBeLessThanOrEqual(tol + 0.05);
+      // Still thinned: the straight runs between the corners lose their middles.
+      expect(t.stroke.samples.length).toBeLessThan(s.samples.length * 0.6);
+    }
+  });
+
+  test("a handwritten page keeps its drawn line within the tolerance", () => {
+    for (const s of synthPage({ words: 12, rate: 230, tool: "pen", seed: 5 })) {
+      const t = thinStroke(s, THIN_LEVELS.default);
+      const tol = Math.max(THIN_LEVELS.default.positionFloor, THIN_LEVELS.default.position * s.meta.baseWidth) + THIN_LEVELS.default.grid;
+      expect(apart(s.samples, t.stroke.samples)).toBeLessThanOrEqual(tol + 0.05);
+    }
   });
 });

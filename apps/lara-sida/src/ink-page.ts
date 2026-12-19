@@ -34,6 +34,7 @@ import {
 import { layerTransform, pieceEmpty, transformCss, transformFarOff } from "./canvas-layers.ts";
 import { type CanvasColours, canvasColours, INK_CHOICES, inkChoice, inkColour, WIDTH_CHOICES, widthChoice } from "./canvas-look.ts";
 import { canvasIcon, type IconName } from "./canvas-icons.ts";
+import { type Box, type CardAsk, cardWidth, fitScale, overlaps, placeCards, wantedBox } from "./card-layout.ts";
 import { Measures } from "./canvas-measures.ts";
 import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
@@ -847,6 +848,15 @@ function follow(p: Portal): void {
 const handles = new Map<string, HTMLButtonElement>();
 const cards = new Map<string, { el: HTMLElement; sig: string }>();
 const chips = new Map<string, HTMLButtonElement>();
+/** Results shown in place of their ink, by section. */
+const plates = new Map<string, Plate>();
+/** A card that grows or shrinks (More opened, the editor, a check's lines) is placed again, so it never comes to cover another. */
+const cardSizes = new ResizeObserver(() => {
+  overlayDirty = true;
+  requestFrame();
+});
+/** Each stroke's box, made once, for keeping cards off the ink. */
+const boxes = new WeakMap<Stroke, Rect>();
 let menuFor: string | null = null;
 let menuEl: HTMLElement | null = null;
 /** A result being corrected: it is not drawn again under the person's hands. */
@@ -854,7 +864,8 @@ let editing: string | null = null;
 
 function renderOverlay(): void {
   for (const [id, h] of handles) if (!regions.has(id)) (h.remove(), handles.delete(id));
-  for (const [id, c] of cards) if (!regions.has(id)) (c.el.remove(), cards.delete(id));
+  for (const [id, c] of cards) if (!regions.has(id)) (cardSizes.unobserve(c.el), c.el.remove(), cards.delete(id));
+  for (const [id, p] of plates) if (!regions.has(id) || !cards.has(id)) dropPlate(id, p);
   for (const r of regionOrder()) {
     let h = handles.get(r.id);
     if (!h) {
@@ -872,14 +883,20 @@ function renderOverlay(): void {
     const had = cards.get(r.id);
     if (editing === r.id) continue;
     if (place === null) {
-      if (had) (had.el.remove(), cards.delete(r.id));
+      if (had) (cardSizes.unobserve(had.el), had.el.remove(), cards.delete(r.id));
+      const p = plates.get(r.id);
+      if (p) dropPlate(r.id, p);
     } else if (!had || had.sig !== sig) {
-      const card = resultCard(r);
+      const { card, plate } = resultCard(r);
       // A control pressed in the card keeps the focus when the card is drawn again.
       const act = had && had.el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.act : undefined;
-      if (had) had.el.replaceWith(card);
+      if (had) (cardSizes.unobserve(had.el), had.el.replaceWith(card));
       else overlay.prepend(card);
       cards.set(r.id, { el: card, sig });
+      cardSizes.observe(card);
+      const old = plates.get(r.id);
+      if (old) dropPlate(r.id, old);
+      if (plate) addPlate(r.id, plate);
       if (act) card.querySelector<HTMLElement>('[data-act="' + act + '"]')?.focus();
     }
   }
@@ -916,24 +933,8 @@ function placeOverlay(): void {
     if (!h) continue;
     const at = toScreen(view, { x: r.rect.x + r.rect.w, y: r.rect.y });
     h.style.transform = "translate(" + (at.x - 22).toFixed(1) + "px," + (at.y - 22).toFixed(1) + "px)";
-    const card = cards.get(r.id)?.el;
-    if (!card) continue;
-    const top = toScreen(view, { x: r.rect.x, y: r.rect.y });
-    if (resultPlace(r, showOf(r)) === "over") {
-      card.style.width = Math.max(120, r.rect.w * s) + "px";
-      card.style.minHeight = Math.max(44, r.rect.h * s) + "px";
-      card.style.fontSize = clampN(16 * s, 10, 40).toFixed(1) + "px";
-      card.style.transform = "translate(" + top.x.toFixed(1) + "px," + top.y.toFixed(1) + "px)";
-    } else {
-      // Beside the ink; on a phone, under it, where the narrow screen has room for it.
-      const narrow = width < 600;
-      card.style.width = (narrow ? Math.min(width - 16, Math.max(260, r.rect.w * s)) : clampN(r.rect.w * s, 220, 480)) + "px";
-      card.style.minHeight = "";
-      card.style.fontSize = clampN(16 * s, 12, 22).toFixed(1) + "px";
-      const under = toScreen(view, { x: r.rect.x, y: r.rect.y + r.rect.h });
-      card.style.transform = narrow ? "translate(" + top.x.toFixed(1) + "px," + (under.y + 12).toFixed(1) + "px)" : "translate(" + (at.x + 28).toFixed(1) + "px," + top.y.toFixed(1) + "px)";
-    }
   }
+  placeCardsOnScreen(width, s);
   for (const p of portals.values()) {
     const c = chips.get(p.id);
     if (!c) continue;
@@ -961,6 +962,124 @@ function placeOverlay(): void {
       menuEl.style.transform = "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px)";
     }
   }
+}
+
+/** A section's box on the screen. */
+function screenBox(r: { readonly rect: Region["rect"] }): Box {
+  const a = toScreen(view, { x: r.rect.x, y: r.rect.y });
+  return { x: a.x, y: a.y, w: r.rect.w * view.scale, h: r.rect.h * view.scale };
+}
+
+const boxOf = (s: Stroke): Rect => {
+  let b = boxes.get(s);
+  if (!b) boxes.set(s, (b = strokeBox(s)));
+  return b;
+};
+
+/**
+ * The cards and the results shown in place of ink. A typed block's card is its section and
+ * stays there; a result in place of the ink fills its section's box and no more; every other
+ * card sits beside its section (under it on a phone) and moves down past any ink, section or
+ * card it would cover (card-layout.ts).
+ */
+function placeCardsOnScreen(width: number, s: number): void {
+  const asks: { r: Region; card: HTMLElement; fixed: boolean; sec: Box }[] = [];
+  for (const r of regions.values()) {
+    const card = cards.get(r.id)?.el;
+    if (!card) continue;
+    const sec = screenBox(r);
+    const plate = plates.get(r.id);
+    if (plate) placePlate(r, plate, sec, s);
+    const fixed = !plate && resultPlace(r, showOf(r)) === "over";
+    if (fixed) {
+      card.style.width = Math.max(120, sec.w) + "px";
+      card.style.minHeight = Math.max(44, sec.h) + "px";
+      card.style.fontSize = clampN(16 * s, 10, 40).toFixed(1) + "px";
+    } else {
+      card.style.width = cardWidth(sec, width) + "px";
+      card.style.minHeight = "";
+      card.style.fontSize = clampN(16 * s, 12, 22).toFixed(1) + "px";
+    }
+    asks.push({ r, card, fixed, sec });
+  }
+  if (asks.length === 0) return;
+  // Sizes are read after every width is set, so the page lays out once.
+  const want: CardAsk[] = asks.map(({ r, card, fixed, sec }) => {
+    const size = { w: card.offsetWidth, h: card.offsetHeight };
+    return { id: r.id, want: fixed ? { x: sec.x, y: sec.y, ...size } : wantedBox(sec, size, width), fixed };
+  });
+  const hidden = hiddenInk();
+  const sections = [...regions.values()].map(screenBox);
+  const blocked = (b: Box): Box[] => {
+    const a = toCanvas(view, { x: b.x, y: b.y });
+    const z = toCanvas(view, { x: b.x + b.w, y: b.y + b.h });
+    const out: Box[] = sections.filter((x) => overlaps(b, x));
+    for (const st of board.strokes.inRect({ minX: a.x, minY: a.y, maxX: z.x, maxY: z.y })) {
+      if (hidden.has(st.meta.id)) continue;
+      const r = boxOf(st);
+      const p = toScreen(view, { x: r.minX, y: r.minY });
+      const ink = { x: p.x, y: p.y, w: (r.maxX - r.minX) * s, h: (r.maxY - r.minY) * s };
+      if (overlaps(b, ink)) out.push(ink);
+    }
+    return out;
+  };
+  const at = placeCards({ cards: want, blocked });
+  for (const { r, card } of asks) {
+    const b = at.get(r.id);
+    if (b) card.style.transform = "translate(" + b.x.toFixed(1) + "px," + b.y.toFixed(1) + "px)";
+  }
+}
+
+// ---- results in place of the ink ---------------------------------------------------------------
+
+/** A converted section's result shown in place of its ink, fitted into the section's own box. */
+interface Plate {
+  readonly el: HTMLElement;
+  readonly inner: HTMLElement;
+  /** The scale in canvas units, and the box and content it was found for. */
+  fit: { key: string; scale: number; h: number } | null;
+  readonly watch: MutationObserver;
+}
+/** The most a result is scaled up to fill its section: about the size of handwriting, never a poster. */
+const PLATE_MOST = 3;
+
+function addPlate(id: string, el: HTMLElement): void {
+  const inner = el.firstElementChild as HTMLElement;
+  // A picture drawn later (a stored hand) changes the size: the fit is found again.
+  const plate: Plate = { el, inner, fit: null, watch: new MutationObserver(() => {
+    plate.fit = null;
+    overlayDirty = true;
+    requestFrame();
+  }) };
+  plate.watch.observe(inner, { childList: true, subtree: true });
+  overlay.prepend(el);
+  plates.set(id, plate);
+}
+
+function dropPlate(id: string, p: Plate): void {
+  p.watch.disconnect();
+  p.el.remove();
+  plates.delete(id);
+}
+
+function placePlate(r: Region, p: Plate, sec: Box, s: number): void {
+  p.el.style.width = sec.w.toFixed(1) + "px";
+  p.el.style.height = sec.h.toFixed(1) + "px";
+  p.el.style.transform = "translate(" + sec.x.toFixed(1) + "px," + sec.y.toFixed(1) + "px)";
+  // Found in canvas units, so a zoom only scales it; found again when the section or its content changes.
+  const key = r.rect.w + "x" + r.rect.h + ":" + (cards.get(r.id)?.sig ?? "");
+  if (!p.fit || p.fit.key !== key) {
+    const measure = (w: number): { w: number; h: number } => {
+      p.inner.style.width = w + "px";
+      return { w: p.inner.scrollWidth, h: p.inner.scrollHeight };
+    };
+    const scale = fitScale({ w: r.rect.w, h: r.rect.h }, measure, PLATE_MOST);
+    const h = measure(r.rect.w / Math.max(scale, 1e-3)).h;
+    p.fit = { key, scale, h };
+  }
+  const k = p.fit.scale * s;
+  const dy = Math.max(0, (sec.h - p.fit.h * k) / 2);
+  p.inner.style.transform = "translate(0," + dy.toFixed(1) + "px) scale(" + k.toFixed(4) + ")";
 }
 
 function openRegionMenu(id: string): void {
@@ -1080,12 +1199,12 @@ const moreOpen = new Set<string>();
  * result, one line that sums it up with the one primary action, and a closed "More" row with the
  * source and who checked. Showing only the ink, the card is just its head.
  */
-function resultCard(r: Region): HTMLElement {
+function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null } {
   const name = nameOf(r);
   const mode = showOf(r);
   const card = el("section", { class: "result canvas-card", attrs: { "aria-label": name + ", result", "data-region": r.id, "data-show": mode } });
   const res = r.result;
-  if (!res) return card;
+  if (!res) return { card, plate: null };
   const kind = isTextBlock(r) ? "typed text" : res.kind === "image" ? "a picture" : KIND_NAMES[res.kind];
   const head = el("div", { class: "result-head" }, [el("span", { class: "k", text: name + " · " + kind })]);
   const choices = showChoices(r);
@@ -1105,9 +1224,14 @@ function resultCard(r: Region): HTMLElement {
     head.append(seg);
   }
   card.append(head);
-  if (mode === "ink") return card;
+  if (mode === "ink") return { card, plate: null };
 
+  // Shown in place of ink, the result fills the section's own box, and the card beside it keeps only the controls.
+  const inPlace = resultPlace(r, mode) === "over" && r.strokeIds.length > 0;
   const body = el("div", { class: "result-body" });
+  const plate = inPlace ? el("div", { class: "canvas-card result-plate", attrs: { role: "group", "aria-label": name + ", " + (mode === "hand" ? "in your hand" : "result"), "data-plate": r.id } }, [el("div", { class: "result-body plate-inner" })]) : null;
+  // Until the hand is found, and when none is stored, the typed text stands in place of the ink: never a blank.
+  if (plate && res.kind === "text" && mode === "hand") plate.firstElementChild!.append(el("p", { class: "text", text: res.text ?? "" }));
   const steps = res.kind === "latex" ? stepsOf(r) : null;
   if (res.kind === "text" && mode === "hand") {
     card.classList.add("in-hand");
@@ -1119,6 +1243,7 @@ function resultCard(r: Region): HTMLElement {
         asRead: r.strokeIds.length > 0 ? asRead[r.id] : undefined,
         choice: handChoices[r.id] ?? DEFAULT_HAND_CHOICE,
         hand: myHand(),
+        ...(plate ? { pictureHost: plate.firstElementChild as HTMLElement } : {}),
         onChange: (choice) => {
           handChoices = { ...handChoices, [r.id]: choice };
           localSet(HAND_CHOICE_KEY, JSON.stringify(handChoices));
@@ -1156,7 +1281,12 @@ function resultCard(r: Region): HTMLElement {
       body.append(row);
     }
   }
-  card.append(body);
+  if (plate) {
+    // The result goes in place of the ink; its unsure parts and the hand's sliders, being controls, stay in the card.
+    const inner = plate.firstElementChild as HTMLElement;
+    for (const child of [...body.children]) if (!(child.classList.contains("doubts") || child.classList.contains("hand-box"))) inner.append(child);
+    if (body.children.length > 0) card.append(body);
+  } else card.append(body);
 
   // The foot: one line that sums it up, and the one primary action.
   const field = editableText(res);
@@ -1198,7 +1328,7 @@ function resultCard(r: Region): HTMLElement {
     more.addEventListener("toggle", () => (more.open ? moreOpen.add(r.id) : moreOpen.delete(r.id)));
     card.append(more);
   }
-  return card;
+  return { card, plate };
 }
 
 function textWithDoubts(r: Region, text: string): HTMLElement {
@@ -2663,6 +2793,18 @@ new MutationObserver(() => {
   const corner = SIDE_CORNERS[menuButton.dataset.side ?? ""] ?? "tr";
   if (corner !== settings.chrome.corner) void saveSettings({ chrome: { mode: settings.chrome.mode, corner } });
 }).observe(menuButton, { attributes: true, attributeFilter: ["data-side"] });
+
+// A focus or a find that scrolls the overlay to reach a card off the screen pans the canvas by as
+// much instead, so the card comes into sight still beside its ink, and the overlay never drifts.
+overlay.addEventListener("scroll", () => {
+  const sx = overlay.scrollLeft;
+  const sy = overlay.scrollTop;
+  if (sx === 0 && sy === 0) return;
+  overlay.scrollLeft = 0;
+  overlay.scrollTop = 0;
+  setView(panBy(view, -sx, -sy));
+  placeOverlay();
+});
 
 addEventListener("resize", () => {
   measureCanvas();

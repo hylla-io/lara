@@ -4,7 +4,7 @@
  * drawing by more than a tolerance tied to the stroke's width, and rounds the rest to a grid.
  * Data in, data out: the result is an ordinary linje Stroke.
  */
-import type { Sample, Stroke, Tool } from "linje";
+import { distance, type Sample, smooth, type Stroke, type Tool } from "linje";
 import { clamp, toSegment } from "./geom.ts";
 
 /** A small width model, close to linje's pen and pencil, used only to judge what is visible. */
@@ -184,11 +184,10 @@ export function thinStroke(stroke: Stroke, settings: ThinSettings, models: Reado
   const posTol = settings.position > 0 ? Math.max(settings.positionFloor, settings.position * base) : 0;
   const widthTol = settings.width * base;
   const pts = stroke.samples.map((s) => ({ x: s.x, y: s.y, w: halfWidthOf(stroke, s, model, tilt) }));
-  const kept = keepIndices(pts, posTol, widthTol);
   const keepAll = settings.position === 0 && settings.width === 0;
   const usesPressure = keepAll || (stroke.meta.device === "pencil" && model.max !== model.min);
   const g = settings.grid;
-  const samples: Sample[] = kept.map((i) => {
+  const at = (i: number): Sample => {
     const s = stroke.samples[i]!;
     const out: { -readonly [K in keyof Sample]: Sample[K] } = {
       x: quantize(s.x, g),
@@ -207,9 +206,114 @@ export function thinStroke(stroke: Stroke, settings: ThinSettings, models: Reado
     }
     if (settings.twist === "keep" && s.twist !== undefined) out.twist = quantize(s.twist, settings.twistStep, 0, 360);
     return out;
-  });
+  };
+  let kept = keepIndices(pts, posTol, widthTol);
+  // The renderer draws a smooth curve through the samples, so dropping the close neighbours of a
+  // corner would round it after a reload. Samples are put back until the drawn line stays put.
+  if (!keepAll) kept = keepDrawnLine(stroke.samples, kept, at, posTol + g);
   // Rounding time can tie neighbours but never reverses them; it stays non-decreasing.
-  return { stroke: { meta: stroke.meta, samples }, kept };
+  return { stroke: { meta: stroke.meta, samples: kept.map(at) }, kept };
+}
+
+/** Catmull-Rom segments between two samples: linje's smooth, for its strokePath and its live outline alike. */
+export const DRAWN_SEGMENTS = 4;
+
+/** The index of each sample linje's dedupe keeps: the last of a run at one position. */
+function dedupedIndices(samples: readonly { x: number; y: number }[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < samples.length; i++) {
+    const prev = out[out.length - 1];
+    if (prev !== undefined && samples[prev]!.x === samples[i]!.x && samples[prev]!.y === samples[i]!.y) out[out.length - 1] = i;
+    else out.push(i);
+  }
+  return out;
+}
+
+/**
+ * The drawn centre line from point i to point i + 1 of a deduplicated run: the same curve
+ * linje's smooth makes there, with the same mirrored ends; a straight line when there are fewer
+ * than three points, as smooth gives.
+ */
+function drawnSpan(run: readonly Sample[], i: number): Sample[] {
+  const a = run[i]!;
+  const b = run[i + 1]!;
+  if (run.length < 3) return [a, b];
+  const prev = run[i - 1] ?? { ...a, x: 2 * a.x - b.x, y: 2 * a.y - b.y };
+  const next = run[i + 2] ?? { ...b, x: 2 * b.x - a.x, y: 2 * b.y - a.y };
+  return smooth([prev, a, b, next], { segments: DRAWN_SEGMENTS }).slice(DRAWN_SEGMENTS, 2 * DRAWN_SEGMENTS + 1);
+}
+
+/** The distance from a point to a polyline. */
+function toPolyline(p: { x: number; y: number }, line: readonly { x: number; y: number }[]): number {
+  if (line.length === 1) return distance(p, line[0]!);
+  let best = Infinity;
+  for (let k = 0; k + 1 < line.length; k++) best = Math.min(best, toSegment(p, line[k]!, line[k + 1]!).distance);
+  return best;
+}
+
+/**
+ * Puts samples back until the curve drawn through the kept ones stays within `tolerance` of the
+ * curve drawn through all of them, both ways, span by span. Each pass adds, inside every span
+ * that strays, the sample nearest its worst point; so it ends, at worst keeping every sample.
+ */
+export function keepDrawnLine(samples: readonly Sample[], kept: readonly number[], at: (i: number) => Sample, tolerance: number): number[] {
+  const all = dedupedIndices(samples);
+  if (all.length < 3) return [...kept];
+  const rank = new Map<number, number>();
+  all.forEach((i, k) => rank.set(i, k));
+  const full = all.map((i) => samples[i]!);
+  // Every span of the full curve, made once.
+  const fullSpans = full.slice(0, -1).map((_, k) => drawnSpan(full, k));
+  const rankOf = (i: number): number => rank.get(i) ?? lowerRank(all, i);
+  let keep = [...kept];
+  for (;;) {
+    const thin = keep.map(at);
+    const runIdx = dedupedIndices(thin);
+    const run = runIdx.map((k) => thin[k]!);
+    const add: number[] = [];
+    for (let u = 0; u + 1 < run.length; u++) {
+      const a = rankOf(keep[runIdx[u]!]!);
+      const b = rankOf(keep[runIdx[u + 1]!]!);
+      if (b - a < 2) continue;
+      const drawn = drawnSpan(run, u);
+      const truth: Sample[] = [];
+      for (let k = a; k < b; k++) truth.push(...(k === a ? fullSpans[k]! : fullSpans[k]!.slice(1)));
+      let worst = tolerance;
+      let worstAt = -1;
+      truth.forEach((p, j) => {
+        const d = toPolyline(p, drawn);
+        if (d > worst) {
+          worst = d;
+          worstAt = a + Math.round(j / DRAWN_SEGMENTS);
+        }
+      });
+      for (const p of drawn) {
+        const d = toPolyline(p, truth);
+        if (d > worst) {
+          worst = d;
+          // The thinned curve strays here; the full curve's sample nearest the stray point goes back.
+          let near = a + 1;
+          for (let k = a + 1; k < b; k++) if (distance(full[k]!, p) < distance(full[near]!, p)) near = k;
+          worstAt = near;
+        }
+      }
+      if (worstAt >= 0) add.push(all[Math.min(b - 1, Math.max(a + 1, worstAt))]!);
+    }
+    if (add.length === 0) return keep;
+    keep = [...new Set([...keep, ...add])].sort((x, y) => x - y);
+  }
+}
+
+/** The rank in `all` (sorted) of the first entry at or after i: the sample dedupe kept for i's run. */
+function lowerRank(all: readonly number[], i: number): number {
+  let lo = 0;
+  let hi = all.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (all[mid]! < i) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 /**

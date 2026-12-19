@@ -95,7 +95,8 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
     await fresh(page, base, "more-steps");
     // "Check my steps" is the converted card's one primary action.
     await page.click('#overlay .result [data-act="check-steps"]');
-    const marks = page.locator("#overlay .result .between");
+    // With its ink gone, the section shows its result in place of the ink: the marks are there.
+    const marks = page.locator('#overlay [data-plate="steps1"] .between');
     await eventually("two marks between three lines", async () => (await marks.count()) === 2);
     const labels = await marks.evaluateAll((list) => list.map((m) => m.getAttribute("aria-label")));
     assert(labels[0] === "Line 2 follows from line 1" && labels[1] === "Line 3 does not follow from line 2", "marks: " + labels.join(" | "));
@@ -111,7 +112,9 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
     await convertedRegion(page, base, "more-fix", "fix1", 120, { kind: "text", text: "helo wrld" });
     await page.route("**/api/hand", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ hand: null, progress: null }) }));
     await fresh(page, base, "more-fix");
-    const card = page.locator("#overlay .result", { hasText: "helo wrld" });
+    // The result stands in place of the ink; its card beside it holds Edit.
+    await page.locator('#overlay [data-plate="fix1"]', { hasText: "helo wrld" }).waitFor();
+    const card = page.locator('#overlay .result[data-region="fix1"]');
     await card.getByRole("button", { name: /^Edit/ }).click();
     const why = page.locator("#overlay .fix .why");
     assert(!(await why.isVisible()), "the question showed before anything changed");
@@ -121,7 +124,8 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
     const [sent] = await Promise.all([page.waitForRequest((r) => r.url().endsWith("/region/fix1/result")), page.locator("#overlay .fix").getByRole("button", { name: "Save" }).click()]);
     const body = sent.postDataJSON() as { reason?: string; result: { text: string } };
     assert(body.reason === "misread" && body.result.text === "hello wrld", "first save sent " + JSON.stringify(body));
-    await page.locator("#overlay .result", { hasText: "hello wrld" }).getByRole("button", { name: /^Edit/ }).click();
+    await page.locator('#overlay [data-plate="fix1"]', { hasText: "hello wrld" }).waitFor();
+    await card.getByRole("button", { name: /^Edit/ }).click();
     await page.locator("#overlay .fix textarea").fill("hello world");
     const [again] = await Promise.all([page.waitForRequest((r) => r.url().endsWith("/region/fix1/result")), page.locator("#overlay .fix").getByRole("button", { name: "Save" }).click()]);
     const body2 = again.postDataJSON() as { reason?: string };

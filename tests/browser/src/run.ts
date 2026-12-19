@@ -14,6 +14,7 @@ import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
 import { handSteps } from "./hand.ts";
 import { handPagesSteps } from "./hand-pages.ts";
 import { canvasMoreSteps } from "./canvas-more.ts";
+import { canvasCardSteps } from "./canvas-cards.ts";
 import { notebookMenuSteps } from "./notebook-menu.ts";
 import { inkSteps } from "./ink.ts";
 import { checkKeyboard } from "./keyboard.ts";
@@ -142,6 +143,8 @@ async function main(): Promise<number> {
     await shellSteps(suite, browser, server.base, shots);
     // 6. The notebook's menu, sheet and card on the shell, every control pressed, iPad and phone.
     await notebookMenuSteps(suite, browser, server.base, shots);
+    // 6. Converted sections' cards and the ink under them: no overlap, a result fitted in place, the same ink after a reload.
+    await canvasCardSteps(suite, browser, server.base, shots);
     // 6. Plain words on Settings and the convert sheet, and the panel's search with Back and Meaning, light and dark.
     await plainAndSearchSteps(suite, browser, server.base, shots);
     // 6. The course and the tutor, on their own server with a course folder the steps fill.

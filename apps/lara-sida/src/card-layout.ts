@@ -1,0 +1,103 @@
+/**
+ * Where a converted section's card and its result go on the screen, as plain data. A card sits
+ * beside its section (under it on a phone, or where the screen has no room beside it), at the
+ * section's height, and is pushed down only as far as it must be so that it covers no ink, no
+ * other section and no other card. A result shown in place of the ink is fitted inside its
+ * section's own box, so it never reaches the ink around it.
+ */
+
+/** A box on the screen, in CSS pixels. */
+export interface Box {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/** Under this screen width a card goes under its section, as wide as the screen allows. */
+export const NARROW = 600;
+/** The space between a card and what it was moved clear of, and from the screen's edge. */
+export const CARD_GAP = 12;
+const EDGE = 8;
+/** Room left right of a section for its handle before the card. */
+const HANDLE_ROOM = 28;
+
+export function overlaps(a: Box, b: Box): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+/** The width of a section's card: on a phone the screen's width less its edges; else about the section's, within bounds. */
+export function cardWidth(section: Box, screenWidth: number): number {
+  if (screenWidth < NARROW) return Math.max(0, screenWidth - 2 * EDGE);
+  // Wide enough that the head's switch and the closed More row's words each keep to one line.
+  return Math.min(480, Math.max(360, section.w));
+}
+
+/** Where a card of this size would like to be: beside its section at its top, or under it when there is no room beside. */
+export function wantedBox(section: Box, size: { readonly w: number; readonly h: number }, screenWidth: number): Box {
+  const right = section.x + section.w + HANDLE_ROOM;
+  if (screenWidth >= NARROW && right + size.w <= screenWidth - EDGE) return { x: right, y: section.y, ...size };
+  const x = Math.min(Math.max(section.x, EDGE), Math.max(EDGE, screenWidth - size.w - EDGE));
+  return { x, y: section.y + section.h + CARD_GAP, ...size };
+}
+
+export interface CardAsk {
+  readonly id: string;
+  /** Where it would like to be. */
+  readonly want: Box;
+  /** A card that may not move: a typed block is its section. Others keep clear of it. */
+  readonly fixed?: boolean;
+}
+
+/**
+ * Final boxes for the cards: fixed ones where they ask, the rest in reading order (top, then
+ * left), each moved down past whatever it would cover (`blocked` gives ink and sections there,
+ * and cards already placed count too) until it covers nothing. `maxSteps` bounds the moves.
+ */
+export function placeCards(options: { readonly cards: readonly CardAsk[]; readonly blocked: (box: Box, id: string) => readonly Box[]; readonly gap?: number; readonly maxSteps?: number }): Map<string, Box> {
+  const gap = options.gap ?? CARD_GAP;
+  const maxSteps = options.maxSteps ?? 200;
+  const out = new Map<string, Box>();
+  const placed: Box[] = [];
+  for (const c of options.cards) {
+    if (!c.fixed) continue;
+    out.set(c.id, c.want);
+    placed.push(c.want);
+  }
+  const free = options.cards.filter((c) => !c.fixed).sort((a, b) => a.want.y - b.want.y || a.want.x - b.want.x);
+  for (const c of free) {
+    let box = c.want;
+    for (let step = 0; step < maxSteps; step++) {
+      const hits = [...options.blocked(box, c.id), ...placed].filter((b) => overlaps(box, b));
+      if (hits.length === 0) break;
+      // The nearest bottom that frees some of it; the next look finds what is still in the way.
+      const below = Math.min(...hits.map((b) => b.y + b.h)) + gap;
+      box = { ...box, y: Math.max(below, box.y + 1) };
+    }
+    out.set(c.id, box);
+    placed.push(box);
+  }
+  return out;
+}
+
+/**
+ * The scale that fits a result into its section's box, in canvas units: the largest scale at most
+ * `most` at which the content, laid out at `width / scale` wide, fits the box. `measure` lays
+ * it out at a width and gives its size; the search halves the gap a dozen times.
+ */
+export function fitScale(box: { readonly w: number; readonly h: number }, measure: (width: number) => { readonly w: number; readonly h: number }, most: number): number {
+  const fits = (k: number): boolean => {
+    const m = measure(box.w / k);
+    return m.w * k <= box.w + 0.5 && m.h * k <= box.h + 0.5;
+  };
+  if (!(box.w > 0 && box.h > 0)) return 0;
+  if (fits(most)) return most;
+  let lo = 0;
+  let hi = most;
+  for (let i = 0; i < 12; i++) {
+    const mid = (lo + hi) / 2;
+    if (fits(mid)) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}

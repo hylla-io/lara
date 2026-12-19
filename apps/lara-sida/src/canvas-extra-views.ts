@@ -73,6 +73,8 @@ export interface HandBoxOptions {
   readonly asRead: string | undefined;
   readonly choice: HandChoice;
   readonly hand: Promise<Hand | null>;
+  /** Where the picture goes when it is shown apart from the sliders, in place of the ink; else in the box above them. */
+  readonly pictureHost?: HTMLElement;
   readonly onChange: (choice: HandChoice) => void;
 }
 
@@ -124,7 +126,10 @@ export function handBox(o: HandBoxOptions): HTMLElement {
       });
       sliders.append(el("label", { text: "Spelling", attrs: { for: base + "-spell" } }), spellInput, spellOut);
     }
-    box.replaceChildren(picture, sliders);
+    if (o.pictureHost) {
+      o.pictureHost.replaceChildren(picture);
+      box.replaceChildren(sliders);
+    } else box.replaceChildren(picture, sliders);
     paint();
   });
   return box;

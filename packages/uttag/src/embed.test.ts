@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { batchStarts, openAiEmbedder } from "./embed.ts";
+import { batchStarts, EMBED_INPUT_SHAPE, openAiEmbedder } from "./embed.ts";
 import { isModelError } from "./errors.ts";
 import { fakeEmbedder, fakeModel, hashVector } from "./fake.ts";
 import { fromEnv } from "./from-env.ts";
@@ -37,6 +37,14 @@ const listReply = (input: string[], extra: Record<string, unknown> = {}) => ({
     ...extra,
   },
 });
+
+/** OpenRouter's reply to a list mixing bare strings and content objects (shape as seen in real calls). */
+const OPENROUTER_UNION_400 = {
+  error: {
+    code: 400,
+    message: '[{"code":"invalid_union","unionErrors":[{"issues":[{"code":"invalid_type","expected":"string","received":"object","path":["input",1],"message":"Expected string, received object"}]}],"path":["input"],"message":"Invalid input"}]',
+  },
+};
 
 describe("batchStarts", () => {
   test("cuts by item count and by characters, and a long text goes alone", () => {
@@ -236,13 +244,32 @@ describe("openAiEmbedder with pictures", () => {
       model: "google/gemini-embedding-2",
       input: [
         { content: [{ type: "text", text: "notes" }, { type: "image_url", image_url: { url: "data:image/png;base64,QUJD" } }] },
-        "plain",
+        { content: [{ type: "text", text: "plain" }] },
         { content: [{ type: "image_url", image_url: { url: "data:image/png;base64,REVG" } }] },
       ],
       encoding_format: "float",
       dimensions: 3,
       provider: { only: ["google-vertex"], allow_fallbacks: false },
     });
+  });
+
+  test("a batch mixing a text alone and a picture is taken by an endpoint that, like OpenRouter, refuses a list mixing strings and objects", async () => {
+    // OpenRouter's rule, seen in real calls: input is a list of strings or a list of content
+    // objects; a list holding both is answered 400 invalid_union.
+    const openRouterLike = fakeFetch((input) => {
+      const list = input as unknown[];
+      const strings = list.filter((x) => typeof x === "string").length;
+      if (strings > 0 && strings < list.length) return { status: 400, body: OPENROUTER_UNION_400 };
+      return listReply(list.map((x) => (typeof x === "string" ? x : "picture")));
+    });
+    const embedder = openAiEmbedder({ baseUrl: "https://openrouter.ai/api/v1", model: "google/gemini-embedding-2", apiKey: () => "k", fetch: openRouterLike.fetch });
+    const res = await embedder.embed({ texts: ["a heading", "a sketch"], images: [undefined, { mediaType: "image/png", data: "QUJD" }] });
+    expect(res.vectors).toHaveLength(2);
+    expect((openRouterLike.seen[0]?.body.input as unknown[]).every((x) => typeof x === "object")).toBe(true);
+    // The old shape, sent by hand, is what the fake refuses: it keeps the real rule.
+    const old = await openRouterLike.fetch("https://openrouter.ai/api/v1/embeddings", { method: "POST", body: JSON.stringify({ model: "m", input: ["a heading", { content: [{ type: "text", text: "a sketch" }] }] }) });
+    expect([old.status, (await old.text()).includes("invalid_union")]).toEqual([400, true]);
+    expect(EMBED_INPUT_SHAPE).toBe(2);
   });
 
   test("texts alone stay a list of strings; an empty text needs a picture; images must line up with texts", async () => {

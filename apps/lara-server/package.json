@@ -12,6 +12,7 @@
     "start": "bun run src/index.ts"
   },
   "dependencies": {
+    "@hylla-io/paj": "workspace:*",
     "linje": "workspace:*",
     "lara-sida": "workspace:*",
     "lara-delat": "workspace:*",

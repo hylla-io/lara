@@ -71,6 +71,14 @@ export interface OpenAiEmbedderOptions {
   readonly maxBatchChars?: number;
 }
 
+/**
+ * The version of the request's input shape. Raised whenever what a batch holding pictures looks
+ * like changes, so a refusal remembered for an older shape is tried again (lara-server's search state).
+ * 1: texts beside pictures were bare strings (OpenRouter refuses such a mixed list, 400 invalid_union).
+ * 2: in a batch holding any picture, every input is a { content: [...] } object.
+ */
+export const EMBED_INPUT_SHAPE = 2;
+
 /** OpenAI's documented cap on inputs in one request. */
 export const OPENAI_MAX_BATCH_ITEMS = 2048;
 const DEFAULT_BATCH_ITEMS = 256;
@@ -212,9 +220,14 @@ function pictureSizes(request: EmbedRequest): number[] | undefined {
   return request.images?.map((i) => (i === undefined ? 0 : i.data.length + 32));
 }
 
-/** One input of the request: the text alone, or { content: [text?, image_url] } with the picture as a data URI. */
+/**
+ * One input of a batch that holds a picture: always { content: [text?, image_url?] }, the picture
+ * as a data URI. A text without a picture is { content: [text] } too, never a bare string:
+ * OpenRouter refuses a list that mixes strings and objects (400 invalid_union, "expected string,
+ * received object"). A batch with no picture at all stays a list of strings.
+ */
 function inputOf(text: string, image: EmbedImage | undefined): unknown {
-  if (image === undefined) return text;
+  if (image === undefined) return { content: [{ type: "text", text }] };
   const picture = { type: "image_url", image_url: { url: `data:${image.mediaType};base64,${image.data}` } };
   return { content: text === "" ? [picture] : [{ type: "text", text }, picture] };
 }

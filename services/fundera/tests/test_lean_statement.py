@@ -5,7 +5,7 @@ import pytest
 from conftest import FakeRunner
 
 from fundera.errors import InputError
-from fundera.lean import LeanConfig, LeanService, RunResult
+from fundera.lean import WARM_STATEMENT, LeanConfig, LeanService, RunResult
 from fundera.lean_statement import (
     STATEMENT_NAME,
     TACTICS,
@@ -338,3 +338,88 @@ def test_string_contents_in_lean_output_are_never_sent_back() -> None:
     assert "lean4" not in text and "localhost" not in text and "secret line" not in text
     assert answer["proposition"] == '"…" = "…"'
     assert answer["warnings"][0]["message"] == 'unused "…"'
+
+
+# --- A run with no verdict: what a real Lean printed (services/fundera, 2026-12-19). ---
+
+
+def _eq_layout():
+    statement = split_statement("theorem eq : 2 + 2 = 4")
+    return statement, statement_layout(statement, ("Mathlib",), ())
+
+
+def test_an_import_error_at_line_one_is_no_verdict_not_a_clean_statement() -> None:
+    # Real: Lean's one message for an import it cannot load sits at line 1, outside the caller's text.
+    statement, layout = _eq_layout()
+    lost = message("error", 1, 0, "object file '/x/.lake/build/lib/lean/Mathlib/NoSuchModule.olean' of module Mathlib.NoSuchModule does not exist")
+    answer = read_statement({**RUN, "exit_code": 1, "messages": [lost]}, layout, statement)
+    assert (answer["elaborates"], answer["verdict"], answer["errors"]) == (False, "none", [])
+    assert answer["problem"] == "Lean could not load its library (Mathlib)"
+
+
+def test_an_abort_on_the_memory_limit_is_no_verdict_with_its_reason() -> None:
+    # Real: lean --memory=300 ends with exit -6 and one stderr line, which has no position.
+    statement, layout = _eq_layout()
+    text = "libc++abi: terminating due to uncaught exception of type lean::memory_exception: excessive memory consumption detected at 'interpreter'"
+    answer = read_statement({**RUN, "exit_code": -6, "messages": [message("info", None, None, text)]}, layout, statement)
+    assert (answer["verdict"], answer["problem"]) == ("none", "Lean ran past its memory limit")
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "messages", "problem"),
+    [
+        (0, [], "Lean ended without printing the statement"),
+        (1, [], "Lean ended with exit 1 and said nothing"),
+        (-9, [], "Lean stopped unexpectedly (signal 9)"),
+        (1, [message("info", None, None, "INTERNAL PANIC: something")], "Lean stopped with an error outside the statement"),
+    ],
+)
+def test_every_silent_run_says_why(exit_code: int, messages: list, problem: str) -> None:
+    statement, layout = _eq_layout()
+    answer = read_statement({**RUN, "exit_code": exit_code, "messages": messages}, layout, statement)
+    assert (answer["elaborates"], answer["verdict"], answer["problem"]) == (False, "none", problem)
+
+
+def test_the_verdict_names_each_outcome() -> None:
+    statement, layout = _eq_layout()
+    first = layout.blocks[0][0]
+    checks = [message("info", layout.check_lines[0], 0, f"{STATEMENT_NAME} : 2 + 2 = 4"), message("info", layout.check_lines[1], 0, f"{STATEMENT_NAME} : 2 + 2 = 4")]
+    good = read_statement({**RUN, "exit_code": 0, "messages": checks}, layout, statement)
+    bad = read_statement({**RUN, "exit_code": 1, "messages": [message("error", first, 14, "Unknown identifier")]}, layout, statement)
+    late = read_statement({**RUN, "timed_out": True, "exit_code": None, "messages": []}, layout, statement)
+    assert [(a["verdict"], a["problem"]) for a in (good, bad, late)] == [("elaborates", None), ("refused", None), ("timed-out", None)]
+
+
+def _warm_output() -> str:
+    statement = split_statement(WARM_STATEMENT)
+    layout = statement_layout(statement, ("Mathlib",), ())
+    return "\n".join([
+        json_line("information", layout.check_lines[0], 0, f"{STATEMENT_NAME} : True"),
+        json_line("information", layout.check_lines[1], 0, f"{STATEMENT_NAME} : True"),
+    ])
+
+
+def test_the_warm_up_checks_a_trivial_statement_with_a_longer_limit_and_health_shows_it(work_root: Path) -> None:
+    runner = FakeRunner(programs={"lean": "/bin/lean"}, lean_result=RunResult(0, _warm_output(), "", False))
+    lean = service(runner, work_root)
+    assert lean.tools()["warm"] == "off"
+    assert lean.warm() == "ready"
+    run = [r for r in runner.runs if "source" in r][0]
+    assert "theorem fundera_statement : True" in run["source"]
+    assert run["timeout"] == 300.0
+    assert lean.tools()["warm"] == "ready"
+
+
+def test_a_warm_up_with_no_verdict_is_failed_and_never_raises(work_root: Path) -> None:
+    runner = FakeRunner(programs={"lean": "/bin/lean"}, lean_result=RunResult(-6, "", "lean::memory_exception: excessive memory", False))
+    assert service(runner, work_root).warm() == "failed"
+    assert service(FakeRunner(), work_root).warm() == "failed"  # no lean at all
+
+
+def test_a_check_that_timed_out_starts_a_warm_up_in_the_background(work_root: Path) -> None:
+    runner = FakeRunner(programs={"lean": "/bin/lean"}, lean_result=RunResult(None, "", "", True))
+    lean = service(runner, work_root)
+    started = []
+    lean.warm_in_background = lambda: started.append(True)  # type: ignore[method-assign]
+    answer = lean.check_statement({"lean": "theorem eq : 2 + 2 = 4"})
+    assert (answer["verdict"], started) == ("timed-out", [True])

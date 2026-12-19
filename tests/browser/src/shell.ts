@@ -167,10 +167,14 @@ export async function shellSteps(suite: Suite, browser: Browser, base: string, s
       await noSideways(page, "canvas menu");
       await shot("canvas-menu");
       for (const v of ["Typed", "Both", "Ink"]) {
+        if (!(await menuOpen(page))) await fb.click();
         await page.locator("#shell-menu .menu-views button", { hasText: v }).click();
         assert((await page.textContent("#out")) === "view " + v.toLowerCase(), "View " + v + " did not reach the page");
         assert((await page.locator("#shell-menu .menu-views button", { hasText: v }).getAttribute("aria-pressed")) === "true", "View " + v + " is not shown as chosen");
+        // The choice is made: the panel closes and the page shows it.
+        assert(!(await menuOpen(page)), "picking View " + v + " left the panel open");
       }
+      await fb.click();
       await page.locator("#shell-menu .menu-tools button", { hasText: "Pen" }).click();
       assert((await page.textContent("#out")) === "tool pen", "the tool in the slot did nothing");
       await page.keyboard.press("Escape");

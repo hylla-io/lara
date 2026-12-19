@@ -94,6 +94,17 @@ describe("the course", () => {
     expect(r.track.units[1].concepts.map((c: { id: string }) => c.id)).toEqual(["c/derivative"]);
   });
 
+  test("a concept named only by its book's number is marked numbered in its track and on the map; a named one is not", async () => {
+    const g = courseGraph();
+    const graph = { ...g, concepts: g.concepts.map((c) => (c.id === "c/limit" ? { ...c, title: "Definition 1.2", label: "Definition 1.2", numbered: true } : c)) };
+    const files = memoryCourseFiles({ ...Object.fromEntries(builtCourse().files), "course-graph.json": toJson(graph) });
+    const s = setup(files);
+    const unit = (await s.get("/api/course/track/calculus-1")).body.track.units[0];
+    expect(unit.concepts.map((c: { id: string; numbered?: boolean }) => [c.id, c.numbered ?? false])).toEqual([["c/function", false], ["c/limit", true]]);
+    const nodes = (await s.get("/api/course/graph")).body.nodes as { id: string; numbered?: boolean }[];
+    expect(nodes.filter((n) => n.numbered === true).map((n) => n.id)).toEqual(["c/limit"]);
+  });
+
   test("a concept gives gist, summary, deep parts, books, what it needs and opens, and its problems", async () => {
     const c = (await setup().get("/api/course/concept/" + encodeURIComponent("c/limit"))).body.concept;
     expect(c).toMatchObject({

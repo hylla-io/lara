@@ -6,7 +6,7 @@
  * output.
  */
 import type { Block } from "blicka";
-import { ContractError, isConvertWant, isPageId, isRecord, isSha256Hex, readCanvasId, readPortalShape, readRegionResult, readRegionShape, readSettingsPatch, readView, type RegionResult, sha256Hex, stepLines } from "lara-delat";
+import { ContractError, isConvertWant, isPageId, isRecord, isSha256Hex, isUuid, readCanvasId, readPortalShape, readRegionResult, readRegionShape, readSettingsPatch, readView, type RegionResult, sha256Hex, stepLines } from "lara-delat";
 import { checkStepsBody, mathLines } from "lara-sida";
 import type { BlobStore } from "./blobs.ts";
 import { CanvasInputError, CanvasRemovedError, type CanvasStore } from "./canvas.ts";
@@ -33,7 +33,7 @@ export const isCanvasPath = (path: string): boolean =>
   path === API_CANVAS || path.startsWith(API_CANVAS + "/") || path.startsWith(API_BLOB) || path === API_SETTINGS;
 
 const REGION_ID = /^\/api\/canvas\/region\/([^/]+)$/;
-const REGION_ACTION = /^\/api\/canvas\/region\/([^/]+)\/(convert|result|check-steps)$/;
+const REGION_ACTION = /^\/api\/canvas\/region\/([^/]+)\/(convert|result|check-steps|check-lean)$/;
 const PORTAL_ID = /^\/api\/canvas\/portal\/([^/]+)$/;
 
 export const isConvertPath = (path: string): boolean => REGION_ACTION.exec(path)?.[2] === "convert";
@@ -173,8 +173,10 @@ export function createCanvasApi(deps: CanvasApiDeps): CanvasApi {
       const { steps: _dropped, ...rest } = result;
       result = rest;
     }
+    // A device inside Zephium wrote this change to its log under this id too (applet-api.ts): one entry is kept.
+    const entryId = isUuid(got.body.entry) ? got.body.entry : undefined;
     const settings = await canvas.settings();
-    const now = await canvas.setState(got.page, id, { state: "converted", result, by: "person" }, { hideStrokes: settings.ink.keep === "drop-after-convert" });
+    const now = await canvas.setState(got.page, id, { state: "converted", result, by: "person" }, { hideStrokes: settings.ink.keep === "drop-after-convert", ...(entryId !== undefined ? { entryId } : {}) });
     if (now === null) return problem(404, "not-found", "the page has no region " + id);
     const changed = before !== undefined && (before.text !== result.text || before.latex !== result.latex) && (result.text !== undefined || result.latex !== undefined);
     if (reason !== null && changed && deps.correct !== undefined) {
@@ -211,6 +213,14 @@ export function createCanvasApi(deps: CanvasApiDeps): CanvasApi {
     } finally {
       deps.converter.release(page, id);
     }
+  };
+
+  /** "Check again": only the Lean check of a converted Lean region, on the statement it holds. */
+  const checkRegionLean = async (id: string, raw: string): Promise<Response> => {
+    const got = pageBody(raw);
+    if (got instanceof Response) return got;
+    const out = await deps.converter.checkLeanAgain(got.page, id);
+    return out.ok ? json(200, { region: out.region }) : problem(out.status, out.error, out.message);
   };
 
   const blob = async (path: string): Promise<Response> => {
@@ -262,7 +272,7 @@ export function createCanvasApi(deps: CanvasApiDeps): CanvasApi {
       if (m === null) return null;
       const id = idFrom(m[1]!);
       if (id === null) return problem(404, "not-found", "no region has this id");
-      return guarded(() => (m[2] === "convert" ? convert(id, raw) : m[2] === "result" ? setResult(id, raw) : checkRegionSteps(id, raw)));
+      return guarded(() => (m[2] === "convert" ? convert(id, raw) : m[2] === "result" ? setResult(id, raw) : m[2] === "check-lean" ? checkRegionLean(id, raw) : checkRegionSteps(id, raw)));
     },
     async delete(path, query) {
       const r = REGION_ID.exec(path);

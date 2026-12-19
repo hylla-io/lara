@@ -5,7 +5,7 @@ import { DEFAULT_RETRIES, DEFAULT_RETRY_PAUSE_MS, retryUnreachable } from "../re
 import type { Graph } from "karta";
 import { loadLibrary } from "../library.ts";
 import { joinCount, partTokens, readMerged, setsCount, stageDCount } from "./counts.ts";
-import { type CourseResult, courseFiles, type LoadedCourse, loadCourse, runCourse } from "./course.ts";
+import { type CourseResult, courseFiles, type LoadedCourse, loadCourse, runCourse, tidyFromLogs } from "./course.ts";
 import { DEFAULT_MAX_CHAPTERS, OutlineRefused } from "./outline.ts";
 import { type CoursePrices, coursePlan, DEFAULT_SONNET_NOTIONAL_CAP, formatCoursePlan, planTotals, type SpentSoFar } from "./plan.ts";
 import { formatHeld, heldReport } from "./held.ts";
@@ -182,7 +182,7 @@ async function countedStages(deps: CliDeps, dir: string, course: LoadedCourse, p
   const merged = await readMerged(deps.store, files.merged);
   const covers = merged !== null && course.books.every((b) => merged.sources.some((s) => s.id === b.source.id));
   const stageD = merged !== null && (covers || from === "D")
-    ? await stageDCount(deps.store, files.curriculumCalls, merged, "the graph in merged.json", course.bookTracks ? { bookTracks: course.bookTracks } : {})
+    ? await stageDCount(deps.store, files.curriculumCalls, (await tidyFromLogs(deps.store, dir, merged)).graph, "the graph in merged.json", course.bookTracks ? { bookTracks: course.bookTracks } : {})
     : undefined;
   // The run tags the sets against merged.json's graph, so the plan's batches are the run's own when it holds every book.
   const sets = merged !== null && (covers || from === "D") && course.sets.length > 0
@@ -227,7 +227,7 @@ async function planCurriculumCli(dir: string, f: Flags, deps: CliDeps): Promise<
   } catch {
     bookTracks = undefined;
   }
-  const d = await stageDCount(deps.store, files.curriculumCalls, merged, files.merged, bookTracks ? { bookTracks } : {});
+  const d = await stageDCount(deps.store, files.curriculumCalls, (await tidyFromLogs(deps.store, dir, merged)).graph, files.merged, bookTracks ? { bookTracks } : {});
   for (const line of formatStageD(merged, d, prices)) deps.print(line);
   deps.print("Nothing was sent.");
   return 0;

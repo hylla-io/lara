@@ -25,9 +25,25 @@ export type MathAnswer =
   | { readonly kind: "passed"; readonly status: number; readonly body: string }
   | { readonly kind: "no-math"; readonly message: string };
 
+/** Whether the math service has loaded Mathlib once (its /health lean.warm); "off" when it does not say. */
+export type LeanWarm = "warming" | "ready" | "failed" | "off";
+/** What /api/config says while the service loads Mathlib: the first check would wait for it. */
+export const LEAN_WARMING_WORDS = "Lean is warming up";
+
 export interface MathStatus {
   readonly ready: boolean;
   readonly why?: string;
+  /** Present when the service is ready and runs Lean. */
+  readonly lean?: LeanWarm;
+  /** LEAN_WARMING_WORDS while lean is "warming". */
+  readonly leanNote?: string;
+}
+
+/** The lean.warm of a /health body, or "off" when it names none. */
+export function leanWarmOf(body: unknown): LeanWarm {
+  const lean = typeof body === "object" && body !== null ? (body as { lean?: unknown }).lean : undefined;
+  const warm = typeof lean === "object" && lean !== null ? (lean as { warm?: unknown }).warm : undefined;
+  return warm === "warming" || warm === "ready" || warm === "failed" ? warm : "off";
 }
 
 /** The Lean routes the server itself calls (never the page): a statement checked, or built from LaTeX by rule. */
@@ -68,8 +84,19 @@ export function mathDoor(setup: MathSetup): MathDoor {
         signal: setup.timeout(HEALTH_TIMEOUT_MS),
         redirect: "error",
       });
+      if (res.status === 200) {
+        const text = await res.text().catch(() => "");
+        let body: unknown = null;
+        try {
+          body = text.length <= MAX_MATH_REPLY ? JSON.parse(text) : null;
+        } catch {
+          body = null;
+        }
+        const lean = leanWarmOf(body);
+        if (lean === "off") return { ready: true };
+        return { ready: true, lean, ...(lean === "warming" ? { leanNote: LEAN_WARMING_WORDS } : {}) };
+      }
       await res.body?.cancel();
-      if (res.status === 200) return { ready: true };
       if (res.status === 401 || res.status === 403 || res.status === 421) return { ready: false, why: "the math service refused this server; check " + SECRET_VARIABLE };
       return { ready: false, why: "the math service's health check answered " + res.status };
     } catch {

@@ -14,11 +14,13 @@
  */
 import type { ConceptBody, CourseBlock, CourseView, GameForm, MasteryView, TrackView } from "lara-delat";
 import {
-  API_COURSE_ANSWER, asAnswer, bookPlace, courseHref, DEPTHS, type Depth, fitMap, GAME_WORDS, knowWords, linePath, type MapNode, modelOf, masteryWords, nextAction, nextRoute,
+  API_COURSE_ANSWER, asAnswer, bookPlace, courseHref, DEPTHS, type Depth, fitMap, GAME_WORDS, hashWithView, knowWords, linePath, type MapNode, modelOf, masteryWords, nextAction, nextRoute,
   otherStop, percent, practiseTarget, recallNumbers, relatedOf, type Route, routeHash, type Screen, sendFailure, sentence, splitMath, stateClass, type Stop, stopsOf,
   summaryAfterGist, todayLede, trackWords, tutorHref, VIEW_LABELS, type ViewId, waitingWords, walkStart,
 } from "./course-data.ts";
-import { el, postJson, reducedMotion } from "./dom.ts";
+import { el, getJson, postJson, reducedMotion } from "./dom.ts";
+import { API_EXPLAINERS, asExplainerList, conceptExplainersHref, explainersCount, makeHref } from "./explainer-data.ts";
+import { tutorPlaceHref } from "./tutor-data.ts";
 import { mathSvg } from "./math-view.ts";
 
 type TrackBody = NonNullable<TrackView["track"]>;
@@ -45,6 +47,8 @@ export interface ContentView {
 }
 
 const link = (r: Route): string => routeHash(r);
+/** A link out of a view that goes on in the same view: a level of the course opens in it (and keeps it for its kind); a problem opens as itself. */
+const linkIn = (view: ViewId, r: Route): string => (r.kind === "concept" || r.kind === "track" ? hashWithView(r, view) : routeHash(r));
 const SVG = "http://www.w3.org/2000/svg";
 
 function chevron(): SVGSVGElement {
@@ -233,6 +237,8 @@ function readTrack(t: TrackBody, chosen: number | null, ctx: ViewContext): Node[
       const rows = el("ul", { class: "rows" }, u.problems.map((p) => rowLink(link({ kind: "problem", id: p.id }), p.title, "", p.done ? { end: el("span", { class: "mark ok", text: "done" }) } : {})));
       body.push(u.concepts.length > 0 ? more("Problems", u.problems.filter((p) => p.done).length + " of " + u.problems.length + " done", [rows]) : rows);
     }
+    // One quiet way to ask the tutor about the unit as a whole, the unit shown to it as the place.
+    if (ctx.tutorOn) body.push(el("p", { class: "small" }, [el("a", { text: "Ask the tutor about this unit", attrs: { href: tutorPlaceHref({ unit: u.id }) } })]));
     if (u.readings.length > 0) {
       // One row a book, its places together: the book's name is said once.
       const books = new Map<string, string[]>();
@@ -282,8 +288,8 @@ function readConcept(c: ConceptBody, trackName: string | null, ctx: ViewContext)
   // Rule 2: the gist first; Short and Deep add to it on request, below the switch, so it never moves.
   const summary = summaryAfterGist(c.gist, c.summary);
   const depths: Depth[] = ["line", ...(summary !== "" ? (["short"] as const) : []), ...(c.deep.length > 0 ? (["deep"] as const) : [])];
-  const gist = el("p", { class: "lede", text: c.gist });
-  const shortP = el("p", { class: "short", text: summary });
+  const gist = el("p", { class: "lede" }, textNodes(c.gist));
+  const shortP = el("p", { class: "short" }, textNodes(summary));
   const deep = el("div", { class: "deep card" }, blocksView(c.deep));
   const set = (d: Depth): void => {
     shortP.hidden = d === "line" || summary === "";
@@ -305,7 +311,19 @@ function readConcept(c: ConceptBody, trackName: string | null, ctx: ViewContext)
   const acts: Node[] = [];
   if (target) acts.push(el("a", { class: "btn primary lg", text: "Practise", attrs: { href: link({ kind: "problem", id: target.id }) } }));
   if (ctx.tutorOn) acts.push(el("a", { class: "btn lg", text: "Ask the tutor", attrs: { href: tutorHref({ concept: c.id }) } }));
+  // The tutor can also make an explainer of the idea; a quiet entry, since Practise is the one primary action.
+  if (ctx.tutorOn) acts.push(el("a", { class: "btn quiet lg", text: "Explain this to me", attrs: { href: makeHref({ concept: c.id }), "data-explain": "make" } }));
   if (acts.length > 0) out.push(el("div", { class: "btns sect" }, acts));
+  // "Explainers: 2" shows only once some are kept: a link that would open an empty list is not drawn.
+  const kept = el("p", { class: "small xr-count", attrs: { hidden: "" } });
+  out.push(kept);
+  void getJson(API_EXPLAINERS + "?concept=" + encodeURIComponent(c.id)).then((a) => {
+    const n = a.status === 200 ? (asExplainerList(a.body)?.explainers.length ?? 0) : 0;
+    const words = explainersCount(n);
+    if (words === null) return;
+    kept.replaceChildren(el("a", { text: words, attrs: { href: conceptExplainersHref(c.id) } }));
+    kept.hidden = false;
+  });
 
   if (c.books.length > 0) {
     out.push(section("In your books", [el("ul", { class: "rows" }, c.books.map((b) => el("li", { class: "row" }, [el("span", { class: "t" }, [el("b", { text: b.title }), el("span", { text: bookPlace(b.section) })])])))]));
@@ -423,7 +441,9 @@ function drawMap(s: Screen, ctx: ViewContext): Node[] {
     chosen = b;
     b.setAttribute("aria-pressed", "true");
     // The level's own node: the page's heading already names it, so its card does not again.
-    cardState.textContent = n.route === null ? "This idea" + (n.state === "learned" ? " · learned" : n.state === "due" ? " · due for review" : "") : STATE_WORDS[n.state] || (n.route.kind === "track" ? "Unit" : "Idea");
+    // Its band above already says "This idea": the card says only how it stands, if anything.
+    cardState.textContent = n.route === null ? (n.state === "learned" ? "Learned" : n.state === "due" ? "Due for review" : "") : STATE_WORDS[n.state] || (n.route.kind === "track" ? "Unit" : "Idea");
+    cardState.hidden = cardState.textContent === "";
     cardTitle.replaceChildren(...textNodes(n.title));
     cardTitle.hidden = n.route === null;
     cardGist.replaceChildren(...textNodes(n.gist));
@@ -432,7 +452,7 @@ function drawMap(s: Screen, ctx: ViewContext): Node[] {
       more.addEventListener("click", () => ctx.useView("learn"));
       cardActs.replaceChildren(more);
     } else {
-      cardActs.replaceChildren(el("a", { class: "btn primary", text: n.route.kind === "track" ? "Go in" : "More", attrs: { href: link(n.route), "aria-label": "Open " + n.title } }));
+      cardActs.replaceChildren(el("a", { class: "btn primary", text: n.route.kind === "track" ? "Go in" : "More", attrs: { href: linkIn("atlas", n.route), "aria-label": "Open " + n.title } }));
     }
     if (focus) {
       cardTitle.focus({ preventScroll: true });
@@ -547,7 +567,7 @@ function drawWalk(s: Screen, ctx: ViewContext): Node[] {
     const st = stops[i]!;
     const cls = "btn lg" + (primary ? " primary" : "");
     const name = label + ": " + st.title;
-    if (isConcept) return el("a", { class: cls, text: label, attrs: { href: link({ kind: "concept", id: st.id }), "aria-label": name, rel: label === "Next" ? "next" : "prev" } });
+    if (isConcept) return el("a", { class: cls, text: label, attrs: { href: linkIn("walk", { kind: "concept", id: st.id }), "aria-label": name, rel: label === "Next" ? "next" : "prev" } });
     const b = el("button", { class: cls, text: label, attrs: { type: "button", "aria-label": name } });
     b.addEventListener("click", () => {
       at = i;
@@ -576,7 +596,7 @@ function drawWalk(s: Screen, ctx: ViewContext): Node[] {
     count.textContent = place.idea;
     const acts: Node[] = [];
     if (at > 0) acts.push(go("Back", at - 1, false));
-    if (!isConcept) acts.push(el("a", { class: "btn lg", text: "Open", attrs: { href: link({ kind: "concept", id: st.id }), "aria-label": "Open " + st.title } }));
+    if (!isConcept) acts.push(el("a", { class: "btn lg", text: "Open", attrs: { href: linkIn("walk", { kind: "concept", id: st.id }), "aria-label": "Open " + st.title } }));
     if (at < stops.length - 1) acts.push(go("Next", at + 1, true));
     nav.replaceChildren(...acts);
   };
@@ -595,8 +615,10 @@ const walkView: ContentView = { id: "walk", label: VIEW_LABELS.walk, draw: drawW
 function drawWild(s: Screen, ctx: ViewContext): Node[] {
   const t = s.kind === "track" ? s.track : s.kind === "concept" ? s.track : null;
   if (t === null) return [];
-  const stops = stopsOf(t, ctx.now);
-  const home = s.kind === "concept" ? stops.findIndex((x) => x.id === s.concept.id) : walkStart(stops, t, null);
+  // A numbered idea ("Theorem 8.2") says nothing by its title, so it is no surprise; the idea in hand stays.
+  const stops = stopsOf(t, ctx.now).filter((x) => !x.numbered || (s.kind === "concept" && x.id === s.concept.id));
+  if (stops.length === 0) return [];
+  const home = s.kind === "concept" ? Math.max(0, stops.findIndex((x) => x.id === s.concept.id)) : walkStart(stops, t, null);
   let at = home;
   const head = s.kind === "concept" ? headOf("Surprise · " + t.name, s.concept.title, null) : headOf("Surprise", t.name, null);
 
@@ -607,7 +629,7 @@ function drawWild(s: Screen, ctx: ViewContext): Node[] {
   const card = el("section", { class: "index wild-card", attrs: { "aria-labelledby": title.id, "aria-live": "polite" } }, [eyebrow, title, gist, open]);
 
   const goTo = (r: Route): void => {
-    location.hash = routeHash(r);
+    location.hash = linkIn("wild", r);
   };
   const way = (label: string, pick: () => Route | null): HTMLButtonElement => {
     const b = el("button", { class: "btn", text: label, attrs: { type: "button" } });
@@ -617,10 +639,11 @@ function drawWild(s: Screen, ctx: ViewContext): Node[] {
     });
     return b;
   };
-  const ways: Node[] = [way("Another idea", () => {
+  const another = way("Another idea", () => {
     const i = otherStop(stops.length, at, ctx.random());
     return i < 0 ? null : { kind: "concept", id: stops[i]!.id };
-  })];
+  });
+  const ways: Node[] = [another];
   if (s.kind === "concept") {
     const related = relatedOf(s.concept);
     if (related.length > 0) ways.push(way("A related idea", () => ({ kind: "concept", id: related[Math.min(related.length - 1, Math.floor(ctx.random() * related.length))]!.id })));
@@ -646,7 +669,9 @@ function drawWild(s: Screen, ctx: ViewContext): Node[] {
     title.replaceChildren(...textNodes(st.title));
     title.hidden = isHere;
     gist.replaceChildren(...textNodes(isHere ? s.concept.gist : st.gist));
-    open.replaceChildren(...(isHere ? [] : [el("a", { class: "btn primary", text: "Open", attrs: { href: link({ kind: "concept", id: st.id }), "aria-label": "Open " + st.title } })]));
+    // One primary action: Open for an idea slid to, else the surprise itself, Another idea.
+    another.classList.toggle("primary", isHere);
+    open.replaceChildren(...(isHere ? [] : [el("a", { class: "btn primary", text: "Open", attrs: { href: linkIn("wild", { kind: "concept", id: st.id }), "aria-label": "Open " + st.title } })]));
     shelfWords.textContent = "(" + (at + 1) + " of " + stops.length + ")";
     shelf.setAttribute("aria-valuetext", st.title + ", " + (at + 1) + " of " + stops.length);
   };

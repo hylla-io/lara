@@ -3,7 +3,7 @@ import type { Stroke } from "linje";
 import { rasterise, type Surface2D } from "lara-yta";
 import type { Region, RegionResult } from "./canvas-api.ts";
 import {
-  afterDot, bytesToBase64, CONVERT_CHOICES, dotOpens, goesLine, outlineLook, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanPieces, leanWords, makePortal, portalWords, moreHint, parseAt, parsePendingPortal, parseShowModes, placeQuery,
+  afterDot, bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, dotOpens, goesLine, outlineLook, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanPieces, leanWords, makePortal, portalWords, moreHint, parseAt, parsePendingPortal, parseShowModes, placeQuery,
   pngFits, pollDelay, rasterScale, regionName, resultPlace, sectionOf, showChoices, showName, stateChanges, stateWords, strokesInShape, portalEndAt,
   stillConverting,
 } from "./canvas-regions.ts";
@@ -105,6 +105,22 @@ test("Lean's words say the true state: accepted but not proved, refused with its
   ];
   for (const [lean, note, words] of cases) expect({ lean, note, words: leanWords(lean, note) }).toEqual({ lean, note, words });
   for (const [lean, note] of cases) expect(/\b0 errors|Checked by Lean/.test(leanWords(lean, note))).toBe(false);
+});
+
+test("Check again is offered only on a converted Lean result Lean did not check, with a statement", () => {
+  const lean = (checked: "yes" | "no" | "not-run", statement = "theorem t : 2 + 2 = 4") => ({ kind: "lean" as const, lean: { statement, checked } });
+  const cases: Array<[string, { state: string; result?: RegionResult }, boolean]> = [
+    ["not-run", { state: "converted", result: lean("not-run") }, true],
+    ["yes", { state: "converted", result: lean("yes") }, false],
+    ["no", { state: "converted", result: lean("no") }, false],
+    ["empty statement", { state: "converted", result: lean("not-run", "  ") }, false],
+    ["converting", { state: "converting", result: lean("not-run") }, false],
+    ["latex", { state: "converted", result: { kind: "latex", latex: "x" } }, false],
+  ];
+  for (const [name, r, want] of cases) expect([name, canCheckLean(r)]).toEqual([name, want]);
+  expect(checkLeanPath("r 1")).toBe("/api/canvas/region/r%201/check-lean");
+  expect(checkLeanFailure(409, "busy")).toContain("busy");
+  expect(checkLeanFailure(null, undefined)).toContain("could not be reached");
 });
 
 test("a portal's name says truly where it goes: a section or a place on this page, or another page by its name", () => {

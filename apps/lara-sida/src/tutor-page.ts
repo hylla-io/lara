@@ -1,7 +1,9 @@
 /**
  * The tutor: one input, the conversation, hints before answers, and pointers that open the
- * concept in the course. What it is asked about comes from the hash (#concept=<id> or
- * #problem=<id>), set by the course's "Ask the tutor" links. The page asks the server first
+ * concept in the course. What it is asked about comes from the hash (#concept=<id>, #problem=<id>
+ * or #unit=<id>), set by the course's "Ask the tutor" links, and shows as a chip the person can
+ * remove; each place keeps its own conversation. Under the box, one quiet action makes an explainer:
+ * "Explain this to me" of the place, or "Show me" of what is typed. The page asks the server first
  * whether the tutor is on (GET /api/tutor): when it is not, it says so in one calm sentence and
  * offers no input, so nothing can be asked that cannot be answered. The conversation is the
  * server's, read back on each visit. Replies are model output: text only; their mathematics, inline ($x^2$, $2$)
@@ -14,7 +16,8 @@ import { inlineMathNodes } from "./math-inline.ts";
 import { mathSvg } from "./math-view.ts";
 import { mountShell } from "./shell.ts";
 import { needsMacWords } from "./transport.ts";
-import { type About, aboutHash, API_TUTOR, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, followUps, parseAbout, proseOfMath, type TutorPiece, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
+import { type About, aboutHash, aboutPlace, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, explainAction, followUps, parseAbout, proseOfMath, statePath, type TutorPiece, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
+import { makeHref } from "./explainer-data.ts";
 
 const shell = mountShell({ place: "tutor", trail: [{ label: "Tutor" }] });
 shell.sync(null);
@@ -29,6 +32,7 @@ const aboutLine = must<HTMLElement>("#about");
 const aboutName = must<HTMLAnchorElement>("#about-name");
 const aboutDrop = must<HTMLButtonElement>("#about-drop");
 const lede = must<HTMLElement>("#lede");
+const explain = must<HTMLAnchorElement>("#explain");
 
 let about: About = parseAbout(location.hash);
 const titles = new Map<string, string>();
@@ -113,33 +117,52 @@ function drawThread(): void {
 
 // ---- what it is about ----------------------------------------------------------------------------
 
+/** The place's name the server gave, for a unit, whose title the graph does not hold. */
+let placeTitle: string | null = null;
+
 function drawAbout(): void {
-  // The name is said once, in the about line; the trail stays "Tutor".
-  if (about === null || !on) {
+  // The place is said once, as a chip the person can remove; the trail stays "Tutor".
+  const p = aboutPlace(about);
+  if (p === null || !on) {
     aboutLine.hidden = true;
+    drawExplain();
     return;
   }
-  const isConcept = "concept" in about;
-  const id = "concept" in about ? about.concept : about.problem;
-  const name = titles.get(id) ?? (isConcept ? "an idea" : "a problem");
+  const name = (p.kind === "unit" ? placeTitle : titles.get(p.id)) ?? placeTitle ?? (p.kind === "concept" ? "an idea" : p.kind === "problem" ? "a problem" : "a unit");
   aboutName.textContent = name;
-  aboutName.href = courseHref(isConcept ? { kind: "concept", id } : { kind: "problem", id });
+  aboutName.href = p.kind === "unit" ? "/course.html" : courseHref({ kind: p.kind, id: p.id });
+  aboutDrop.setAttribute("aria-label", "Remove " + name + ": ask about anything");
   aboutLine.hidden = false;
+  drawExplain();
 }
+
+/** The quiet second action: an explainer of the place, or "Show me" what is typed; none when neither is there. */
+function drawExplain(): void {
+  const action = on ? explainAction(box.value, about) : null;
+  explain.hidden = action === null;
+  if (action === null) return;
+  explain.textContent = action.label;
+  explain.href = makeHref(action.ask);
+}
+box.addEventListener("input", drawExplain);
 
 aboutDrop.addEventListener("click", () => {
   about = null;
   history.replaceState(null, "", location.pathname);
+  // The chip goes at once, and with it the place's turns; the talk about nothing in particular is read.
+  turns = [];
   drawAbout();
   drawThread();
+  void start();
   box.focus();
 });
 
 addEventListener("hashchange", () => {
   // The skip link's "#q" is not a change of subject.
-  if (location.hash !== "" && !/^#(concept|problem)=/.test(location.hash)) return;
+  if (location.hash !== "" && !/^#(concept|problem|unit)=/.test(location.hash)) return;
   about = parseAbout(location.hash);
-  void names().then(drawAbout);
+  // Each place keeps its own conversation: the new place's turns are read.
+  void start();
 });
 
 async function names(): Promise<void> {
@@ -188,6 +211,7 @@ async function send(question: string): Promise<void> {
     return;
   }
   box.value = "";
+  drawExplain();
   turns.push({ who: "tutor", blocks: reply.blocks, hintLevel: reply.hintLevel, gaveAnswer: reply.gaveAnswer });
   drawThread();
   thread.lastElementChild?.scrollIntoView({ block: "start" });
@@ -214,8 +238,10 @@ box.addEventListener("keydown", (e) => {
 
 /** Asks the server whether the tutor is on and for the kept conversation; off, no input is shown. */
 async function start(): Promise<void> {
-  const [state] = await Promise.all([getJson(API_TUTOR), names()]);
+  const [state] = await Promise.all([getJson(statePath(about)), names()]);
   const s = state.status === 200 ? asTutorState(state.body) : null;
+  const place = (state.body as { place?: { title?: unknown } } | null)?.place;
+  placeTitle = typeof place?.title === "string" ? place.title : null;
   on = s?.on === true;
   turns = s?.turns ?? [];
   if (!on) lede.textContent = s === null ? needsMacWords("The tutor cannot be reached just now. Try again in a moment.") : sentence(s.reason ?? "The tutor is not switched on on your Mac yet");

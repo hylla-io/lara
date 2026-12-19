@@ -15,6 +15,7 @@ import { MAX_OPS, StoreInputError, type StrokeStore } from "./store.ts";
 import { API_GRAPH, isStudyPath, type StudyApi } from "./study-api.ts";
 import { type CourseApi, courseMethods, isCoursePath } from "./course.ts";
 import { isTutorPath, tutorMethods, type TutorRoute } from "./tutor-route.ts";
+import { type ExplainersRoute, explainersMethods, isExplainersPath } from "./explainers.ts";
 
 /** A stroke of 100,000 samples is about 3 MB as JSON; a picture to read is at most about 6 MB. */
 export const MAX_BODY = 8 * 1024 * 1024;
@@ -36,6 +37,8 @@ export interface ApiDeps {
   /** The course and the tutor (CONTRACT.md, "Course and tutor"); absent in a server built before them. */
   readonly course?: CourseApi;
   readonly tutor?: TutorRoute;
+  /** The tutor's explainers (CONTRACT.md, "Explainers"); absent in a server built before them. */
+  readonly explainers?: ExplainersRoute;
   /** Told after a write that changed searchable text (sections, readings), so search can index it. */
   readonly textChanged?: () => void;
   readonly log: (line: string) => void;
@@ -44,7 +47,7 @@ export interface ApiDeps {
 const isStrokePath = (path: string): boolean => path === API_STROKES || path.startsWith(API_STROKES + "/");
 
 export function isApiPath(path: string): boolean {
-  return isStrokePath(path) || path === API_OPS || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || isSectionsPath(path) || isCanvasPath(path) || path === API_EXPORT || isCoursePath(path) || isTutorPath(path);
+  return isStrokePath(path) || path === API_OPS || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || isSectionsPath(path) || isCanvasPath(path) || path === API_EXPORT || isCoursePath(path) || isTutorPath(path) || isExplainersPath(path);
 }
 
 const json = (status: number, value: unknown): Response =>
@@ -68,6 +71,7 @@ function methodsOf(path: string): readonly string[] {
   if (path === API_EXPORT) return ["GET"];
   if (path === API_OPS) return ["POST"];
   if (isTutorPath(path)) return tutorMethods(path);
+  if (isExplainersPath(path)) return explainersMethods(path);
   if (isCoursePath(path)) return courseMethods(path);
   if (isSectionsPath(path)) return sectionMethods(path);
   if (isCanvasPath(path)) return canvasMethods(path);
@@ -96,7 +100,8 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
       }
       return (
         (await deps.course?.get(path)) ??
-        (await deps.tutor?.get(path)) ??
+        (await deps.tutor?.get(path, query)) ??
+        (await deps.explainers?.get(path, query)) ??
         (await deps.study.get(path)) ??
         (await deps.hand.get(path)) ??
         (await deps.sections.get(path, query)) ??
@@ -135,7 +140,7 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
   async function answerWrite(): Promise<Response> {
     if (!originAllowed({ origin: request.headers.get("origin"), host, secure })) return refuse(403, "origin", "this Origin may not write");
     // A DELETE has no body; as a method a cross-site browser must ask about first, it needs no JSON type.
-    if (request.method === "DELETE") return (await deps.sections.delete(path, query)) ?? (await deps.canvas?.delete(path, query)) ?? refuse(404, "not-found", "not found");
+    if (request.method === "DELETE") return (await deps.explainers?.delete(path)) ?? (await deps.sections.delete(path, query)) ?? (await deps.canvas?.delete(path, query)) ?? refuse(404, "not-found", "not found");
     // A JSON content type makes a cross-site browser ask first, and this server never says yes.
     if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
       return refuse(415, "content-type", "send application/json");
@@ -157,6 +162,7 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
     return (
       (await deps.course?.post(path, body)) ??
       (await deps.tutor?.post(path, body)) ??
+      (await deps.explainers?.post(path, body)) ??
       (await deps.study.post(path, body)) ??
       (await deps.hand.post(path, body)) ??
       (await deps.sections.post(path, body)) ??

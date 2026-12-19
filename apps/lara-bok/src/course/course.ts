@@ -13,6 +13,7 @@ import { type Games, generateGames } from "./games.ts";
 import { type LoadDeps, loadText, TEXT_FORMATS, type TextFormat } from "./loaders.ts";
 import { buildBookGraph, type Held } from "./pieces.ts";
 import { ingestProblemSets, parseProblemSet, type ProblemSet, SET_KINDS, type SetKind, setProblemId } from "./problem-sets.ts";
+import { answersOfCallLog, type Tidied, tidyConcepts } from "./titles.ts";
 
 const parseJson = (text: string | null): unknown => {
   if (text === null) return undefined;
@@ -259,30 +260,47 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
   const statements = new Map<string, string>();
   for (const s of o.course.sets) for (const it of s.items) statements.set(setProblemId(s, it), it.statement);
 
+  // After the sets, whose shortlists quote titles and gists, so their logged answers still hold; before D and E.
+  const tidied = await tidyFromLogs(o.store, o.dir, sets.graph);
+  const named = tidied.titles.filter((t) => t.how === "named").length;
+  say("Names and mathematics by rule: " + named + " numbered results named from the notes, " + (tidied.titles.length - named) + " marked numbered, " + tidied.math.length + " with mathematics put between $ signs");
+  const ready = tidied.graph;
+
   say("Stage D: the curriculum");
   const cur = await planCurriculum({
-    ...common, ...sonnetCost, graph: sets.graph, model: o.sonnet, calls: files.curriculumCalls, setProblems, onSetAside: say, ...(o.tracks ? { tracks: o.tracks } : {}),
+    ...common, ...sonnetCost, graph: ready, model: o.sonnet, calls: files.curriculumCalls, setProblems, onSetAside: say, ...(o.tracks ? { tracks: o.tracks } : {}),
     ...(o.course.bookTracks ? { bookTracks: o.course.bookTracks } : {}),
   });
   add(sonnetUsage, cur.usage);
   held.push(...cur.held);
   say("Stage E: the games");
   const games = await generateGames({
-    ...common, ...sonnetCost, graph: sets.graph, model: o.sonnet, calls: files.gamesCalls, setProblems, statements, onSetAside: say,
+    ...common, ...sonnetCost, graph: ready, model: o.sonnet, calls: files.gamesCalls, setProblems, statements, onSetAside: say,
     ...(o.days !== undefined ? { days: o.days } : {}), ...(o.weeks !== undefined ? { weeks: o.weeks } : {}),
   });
   add(sonnetUsage, games.usage);
   held.push(...games.held);
 
-  const courseGraph = cur.graph ?? sets.graph;
+  const courseGraph = cur.graph ?? ready;
   await o.store.write(files.graph, toJson(courseGraph));
   if (cur.curriculum !== null) await o.store.write(files.curriculum, JSON.stringify(cur.curriculum, null, 2) + "\n");
   await o.store.write(files.games, JSON.stringify(games.games, null, 2) + "\n");
   await o.store.write(files.held, JSON.stringify({ held, untagged: sets.untagged }, null, 2) + "\n");
   return {
-    books, graph: sets.graph, courseGraph, curriculum: cur.curriculum, games: games.games, held, untagged: sets.untagged, stopped,
+    books, graph: ready, courseGraph, curriculum: cur.curriculum, games: games.games, held, untagged: sets.untagged, stopped,
     usage: { savant: savantUsage, sonnet: sonnetUsage },
   };
+}
+
+/**
+ * The tidy pass (titles.ts) over a graph, each book's notes read from its Savant call log in the
+ * course folder: no call, the same answer every time.
+ */
+export async function tidyFromLogs(store: StateStore, dir: string, graph: Graph): Promise<Tidied> {
+  const files = courseFiles(dir);
+  const notes = new Map<string, string>();
+  for (const s of graph.sources) notes.set(s.id, answersOfCallLog(await store.read(files.savantCalls(s.id))));
+  return tidyConcepts(graph, notes);
 }
 
 export { LEARNER_TRACKS };

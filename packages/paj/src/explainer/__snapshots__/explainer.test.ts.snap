@@ -1,0 +1,14 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`the renderer the scene's structure: one part a step, its maker by kind, the step's words leading each part 1`] = `
+[
+  "plot: dot,line,path,text",
+  "derivative: dot,line,path,text",
+  "limit: dot,line,path,text",
+  "riemann: line,path,polygon,text",
+  "numberLine: dot,line,path,polygon,text",
+  "proof: text",
+  "figure: dot,polygon,text",
+  "nodes: dot,line,polygon,text",
+]
+`;

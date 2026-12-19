@@ -132,7 +132,11 @@ def main(argv: list[str] | None = None) -> None:
             ),
         )
         # Found once: /health shows these and must not start programs on every call.
-        lean.tools()
+        tools = lean.tools()
+        # Mathlib is loaded once now, in the background, so the first real check is not the slow
+        # one; /health says "warm": "warming" until it is done.
+        if tools.get("lean", {}).get("found"):
+            lean.warm_in_background()
     engine = ProcessEngine(
         workers=args.workers,
         timeout_seconds=args.timeout,

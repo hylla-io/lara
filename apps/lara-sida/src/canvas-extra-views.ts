@@ -6,12 +6,13 @@
  */
 import { type Hand, write } from "handstil";
 import { el } from "./dom.ts";
-import { type CanvasSteps, stepRows } from "./canvas-steps.ts";
+import { type CanvasSteps, splitAtRelation, stepRows } from "./canvas-steps.ts";
 import { type CorrectionReason, pickReason, REASON_CHOICES } from "./canvas-correct.ts";
 import { cleanSettings, cleanWords, type HandChoice, handSource, type Spelling, spellingOffered, spellingWords, writableText } from "./canvas-hand.ts";
 import { textRuns } from "./canvas-text.ts";
 import { handSeed } from "./hand.ts";
 import { strokesSvg } from "./hand-svg.ts";
+import { latexSpeech } from "./latex-speech.ts";
 import { mathSvg } from "./math-view.ts";
 
 /**
@@ -30,7 +31,17 @@ export function stepsList(steps: CanvasSteps, em: number): HTMLElement {
       const symbol = row.tone === "ok" ? "=" : row.tone === "bad" ? "≠" : "?";
       line.append(el("span", { class: "mark between gutter " + row.tone, attrs: { role: "img", "aria-label": row.label, title: row.label } }, [el("span", { text: symbol, attrs: { "aria-hidden": "true" } })]));
     } else line.append(el("span", { class: "gutter", attrs: { "aria-hidden": "true" } }));
-    line.append(el("span", { class: "tex" }, [mathSvg({ latex: row.line, em }) ?? el("code", { text: row.line })]));
+    // Cut at its relation, each side drawn alone, so the lines' "=" stand under one another (canvas.css's columns).
+    const cut = splitAtRelation(row.line);
+    const left = cut ? mathSvg({ latex: cut.left, em }) : null;
+    const right = cut ? mathSvg({ latex: cut.right, em }) : null;
+    if (cut && left && right) {
+      // Two pictures for the eye; one formula for a screen reader.
+      left.setAttribute("aria-hidden", "true");
+      right.setAttribute("aria-hidden", "true");
+      line.append(el("span", { class: "tex lhs" }, [left]), el("span", { class: "tex rhs" }, [right]), el("span", { class: "sr", text: "Formula: " + latexSpeech(row.line) }));
+    }
+    else line.append(el("span", { class: "tex whole" }, [mathSvg({ latex: row.line, em }) ?? el("code", { text: row.line })]));
     item.append(line);
     if (row.why) item.append(el("span", { class: "why", text: row.why }));
     list.append(item);

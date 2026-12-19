@@ -62,6 +62,10 @@ export interface Concept {
   redistributable?: boolean;
   /** Set on a canonical concept made by a same-as join: the ids of the joined originals. */
   mergedFrom?: string[];
+  /** The book's own label of a numbered result ("Theorem 6.4"), kept when the concept took a descriptive name, or when it has none. */
+  label?: string;
+  /** True when the concept's only name is its book's label: a page leaves it out of Surprise and ranks it below named concepts. */
+  numbered?: boolean;
 }
 
 /**

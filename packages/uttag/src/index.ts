@@ -17,6 +17,7 @@ export {
   type EmbedRequest,
   type EmbedResponse,
   type Embedder,
+  EMBED_INPUT_SHAPE,
   OPENAI_MAX_BATCH_ITEMS,
   openAiEmbedder,
   type OpenAiEmbedderOptions,

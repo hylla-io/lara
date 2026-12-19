@@ -81,12 +81,17 @@ body.notebook { position: fixed; inset: 0; overflow: hidden; overscroll-behavior
 .canvas-card .doubts { margin-top: 10px; }
 .canvas-card .doubts button { min-height: 44px; padding: 0 12px; border-radius: 12px; border: 1px dashed var(--line-2); background: var(--surface); }
 /* Checked steps: each line's mark sits in a gutter to its left, so it never covers the line. */
-.canvas-card .lines.checked-lines li { display: block; padding: 6px 8px; }
-.canvas-card .lines.checked-lines .step-line { display: flex; align-items: center; gap: 8px; }
+/* Three columns shared by every line (subgrid): the mark, the left side right-aligned, the relation and the right side, so the "=" stand under one another. */
+.canvas-card .lines.checked-lines { display: grid; grid-template-columns: 1.5em max-content minmax(0, 1fr); }
+.canvas-card .lines.checked-lines li { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: 0; padding: 6px 8px; align-items: center; }
+.canvas-card .lines.checked-lines .step-line { display: contents; }
+.canvas-card .lines.checked-lines .tex.lhs { grid-column: 2; justify-self: end; padding-left: 8px; }
+.canvas-card .lines.checked-lines .tex.rhs { grid-column: 3; justify-self: start; padding-left: 0.25em; }
+.canvas-card .lines.checked-lines .tex.whole { grid-column: 2 / -1; justify-self: start; padding-left: 8px; }
 .canvas-card .lines.checked-lines .gutter { flex: none; display: inline-flex; width: 1.5em; min-height: 1.5em; justify-content: center; }
 .canvas-card .lines.checked-lines .mark.gutter { padding: 0; font-size: 0.95em; }
 .canvas-card .lines.checked-lines .tex { flex: none; }
-.canvas-card .lines.checked-lines .why { display: block; margin: 4px 0 0 calc(1.5em + 8px); max-width: 16em; }
+.canvas-card .lines.checked-lines .why { display: block; grid-column: 2 / -1; margin: 4px 0 0 8px; max-width: 16em; }
 .canvas-card .lines .why { --mc: var(--line-2); }
 .canvas-card .lines li.bad .why { --mc: var(--bad); }
 .canvas-card .lines li.unsure .why { --mc: var(--unsure); }

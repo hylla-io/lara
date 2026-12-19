@@ -9,6 +9,7 @@ import type { Browser, Page } from "playwright";
 import { DEFAULT_METRICS, fromTraced } from "../../../packages/handstil/src/index.ts";
 import { writeAll, writeOnce } from "./hand.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { openExamples } from "./paj.ts";
 import { checkKeyboard } from "./keyboard.ts";
 import { penLine, playStroke } from "./strokes.ts";
 
@@ -282,7 +283,7 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
     await suite.step("explainers " + name + ": the list opens each scene on the stage; Play, the scrubber and the trail work", async () => {
       await page.goto(base + "/paj.html");
       const rows = page.locator("#explainer-list a.row");
-      await rows.first().waitFor();
+      await openExamples(page);
       await noSideways(page, "explainers list");
       await bigEnough(page, "explainers list");
       await shot("explainers-list");

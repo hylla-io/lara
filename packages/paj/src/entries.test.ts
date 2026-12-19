@@ -34,7 +34,7 @@ test("the math and demo entries do reach kvot", async () => {
 
 test("package.json names the subpaths", async () => {
   const pkg = (await Bun.file(src + "../package.json").json()) as { exports: Record<string, string> };
-  expect(pkg.exports).toEqual({ ".": "./src/index.ts", "./math": "./src/math/index.ts", "./demo": "./src/demo/all.ts" });
+  expect(pkg.exports).toEqual({ ".": "./src/index.ts", "./math": "./src/math/index.ts", "./demo": "./src/demo/all.ts", "./explainer": "./src/explainer/index.ts" });
 });
 
 test("the subpaths resolve by package name", async () => {
@@ -48,6 +48,8 @@ test("the subpaths resolve by package name", async () => {
     "A matrix moves the plane",
     "Sine from the unit circle",
   ]);
+  const x = await import("@hylla-io/paj/explainer");
+  for (const n of ["validateExplainer", "parseExplainer", "explainerScene", "formatSpec", "explainerText"]) expect([n, n in x]).toEqual([n, true]);
   const e = await import("@hylla-io/paj/math");
   for (const n of ["makeDerivative", "makeMatrix", "makeUnitCircle", "sequence", "validateSpec", "buildSpec", "editSpec"]) expect([n, n in e]).toEqual([n, true]);
 });

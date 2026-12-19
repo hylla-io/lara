@@ -6,7 +6,7 @@ export {
 } from "./hints.ts";
 export { badMath, latexParses, mathAsText } from "./latex.ts";
 export {
-  type BuiltContext, buildContext, type ContextInput, type ContextPart, estimateTokens, type Fitted, fitBudget, flatten, type Mastery,
+  type BuiltContext, buildContext, placeKey, type ContextInput, type ContextPart, estimateTokens, type Fitted, fitBudget, flatten, type Mastery,
   type Where, type Work,
 } from "./context.ts";
 export { conceptsByWords, findAbout, type MeaningSearch } from "./search.ts";

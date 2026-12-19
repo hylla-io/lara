@@ -6,7 +6,7 @@ import { memoryStore } from "../state.ts";
 import { answering, json, partConcepts, unitsAnswer } from "./course.test-support.ts";
 import { joinCount, stageDCount } from "./counts.ts";
 import {
-  type Curriculum, curriculumLayout, LEARNER_TRACKS, MAX_UNIT_CONCEPTS, MAX_UNIT_PROBLEMS, placementFaults, planCurriculum, readUnits, repairUnits, type TrackSpec,
+  splitUnrelatedBooks, type Curriculum, curriculumLayout, LEARNER_TRACKS, MAX_UNIT_CONCEPTS, MAX_UNIT_PROBLEMS, placementFaults, planCurriculum, readUnits, repairUnits, type TrackSpec,
 } from "./curriculum.ts";
 import { CANDIDATES_PER_SMALLER_CONCEPT, coursePlan } from "./plan.ts";
 import { routeConcepts, teachingOrder } from "./routing.ts";
@@ -66,7 +66,12 @@ describe("stage D's first pass, by rule", () => {
       concept("pc/f", "Chapter 1. Functions"), concept("pc/sin", "Chapter 5. Trigonometric Functions"), concept("pc/lim", "Chapter 12. Introduction to Calculus"),
       concept("cv/d", "Chapter 3. Derivatives"), concept("ba/sup", "Chapter 1. Real Numbers"), concept("odd/m", "Chapter 2. Linear Algebra Basics"),
       concept("odd/x", "Chapter 1. Miscellany"), { ...concept("odd/y", "Chapter 1. Miscellany"), spans: [] },
-      { ...concept("cv/f2", "Chapter 1. Functions and Graphs"), spans: [{ source: "cv", chapter: "Chapter 1. Functions and Graphs", section: "1.1" }, { source: "pc", chapter: "Chapter 1. Functions", section: "1.1" }] },
+      {
+        ...concept("cv/f2", "Chapter 1. Functions and Graphs"), mergedFrom: ["cv/f2", "pc/f2"],
+        spans: [{ source: "cv", chapter: "Chapter 1. Functions and Graphs", section: "1.1" }, { source: "pc", chapter: "Chapter 1. Functions", section: "1.1" }],
+      },
+      // Two spans but no same-as join: never pulled across.
+      { ...concept("cv/f3", "Chapter 1. Functions and Graphs"), spans: [{ source: "cv", chapter: "Chapter 1. Functions and Graphs", section: "1.2" }, { source: "pc", chapter: "Chapter 1. Functions", section: "1.2" }] },
     ],
     edges: [prereq("cv/d", "odd/y")],
   };
@@ -74,12 +79,42 @@ describe("stage D's first pass, by rule", () => {
   test("a book's track comes from its title, a chapter moves only to a track that takes it, a joined concept goes to the most basic track", () => {
     const r = routeConcepts(g, LEARNER_TRACKS);
     expect(Object.fromEntries(r.track)).toEqual({
-      "pc/f": "precalculus", "pc/sin": "trigonometry", "pc/lim": "calculus-1", "cv/d": "calculus-1", "ba/sup": "real-analysis", "cv/f2": "precalculus",
+      "pc/f": "precalculus", "pc/sin": "trigonometry", "pc/lim": "calculus-1", "cv/d": "calculus-1", "ba/sup": "real-analysis", "cv/f2": "precalculus", "cv/f3": "calculus-1",
       // A book no title names: a chapter whose title names a track goes there; a concept with no place follows its links.
       "odd/m": "linear-algebra", "odd/y": "calculus-1",
     });
     expect(r.held).toEqual([{ concept: "odd/x", reason: expect.stringContaining('no track fits: no track\'s words match the book\'s title "A Book of Many Things"') }]);
     expect(r.chapters.find((c) => c.chapter === "Chapter 5. Trigonometric Functions")?.why).toBe('the chapter title "Trigonometric Functions" names trigonometry');
+    // A concept moved by its join is shown at its place in the book of its new track.
+    expect(r.place.get("cv/f2")).toEqual({ source: "pc", chapter: "Chapter 1. Functions", section: "1.1" });
+    expect(r.place.get("cv/f3")).toEqual({ source: "cv", chapter: "Chapter 1. Functions and Graphs", section: "1.2" });
+  });
+
+  test("a joined concept moves only to a more basic track by the after lists, never by list order: Calculus 3 does not take a differential-equations concept", () => {
+    const de = source("dq", "Notes on Diffy Qs");
+    const c3 = source("c3", "Calculus Volume 3");
+    const c2 = source("c2", "Calculus Volume 2");
+    const joined = (id: string, other: string, chapter: string) => ({
+      ...concept(id, "Chapter 2. Higher-order linear ODEs"), mergedFrom: [id, other + "/x"],
+      spans: [{ source: "dq", chapter: "Chapter 2. Higher-order linear ODEs", section: "2.6" }, { source: other, chapter }],
+    });
+    const h: Graph = {
+      ...emptyGraph(), sources: [de, c3, c2],
+      concepts: [
+        joined("dq/transient-solution", "c3", "Chapter 7. Second-order differential equations"),
+        joined("dq/separable-equation", "c2", "Chapter 4. Introduction to differential equations"),
+        { ...joined("c3/harmonic-function", "dq", "Chapter 4. Fourier series"), spans: [{ source: "c3", chapter: "Chapter 6. Vector calculus" }, { source: "dq", chapter: "Chapter 4. Fourier series" }] },
+      ],
+      edges: [],
+    };
+    const r = routeConcepts(h, LEARNER_TRACKS);
+    expect(Object.fromEntries(r.track)).toEqual({
+      // Siblings after Calculus 2: each stays in its own book's track.
+      "dq/transient-solution": "differential-equations", "c3/harmonic-function": "calculus-3",
+      // Calculus 2 is an earlier track of differential equations, and the join is same-as: it moves.
+      "dq/separable-equation": "calculus-2",
+    });
+    expect(r.place.get("dq/separable-equation")?.source).toBe("c2");
   });
 
   test("course.json's track for a book wins over its title", () => {
@@ -286,5 +321,36 @@ describe("the fake model's part messages", () => {
     expect(partConcepts(p.message).map((c) => c.n)).toEqual(p.concepts.map((_, i) => i + 1));
     const r: Response = json(unitsAnswer(p.message, 5));
     expect(readUnits(r.json, p).ok).toBe(true);
+  });
+});
+
+
+describe("units never mix unrelated books under one title", () => {
+  const books = [source("c3", "Calculus Volume 3"), source("dq", "Notes on Diffy Qs")];
+  const g: Graph = {
+    ...emptyGraph(), sources: books,
+    concepts: [
+      concept("c3/parametric", "Chapter 1. Parametric Equations", "1.1 Parametric Equations"), concept("c3/arc", "Chapter 1. Parametric Equations", "1.2 Calculus of Parametric Curves"),
+      concept("c3/eliminate", "Chapter 1. Parametric Equations", "1.1 Parametric Equations"),
+      concept("dq/transient", "Chapter 2. Higher-order linear ODEs", "2.6.2 Damped forced motion"), concept("dq/linked", "Chapter 2. Higher-order linear ODEs", "2.1 Second order linear ODEs"),
+    ],
+    edges: [prereq("c3/parametric", "c3/arc"), { from: "dq/linked", to: "c3/arc", kind: "uses" as const, assertedBy: [{ by: "agent" as const, id: "t" }] }],
+  };
+  const part = { concepts: ["dq/transient", "c3/parametric", "c3/arc", "dq/linked", "c3/eliminate"] };
+
+  test("a concept of another book with no link to the unit's main book goes to a unit of its own, titled by its section", () => {
+    const out = splitUnrelatedBooks(g, part, [{ title: "Parametric curves and solution types", concepts: [0, 1, 2, 3, 4] }]);
+    expect(out).toEqual([
+      // Calculus 3 is the main book (three of five); dq/linked is used by c3/arc, so it stays; dq/transient has no link to the unit.
+      { title: "Parametric curves and solution types", concepts: [1, 2, 3, 4] },
+      { title: "Damped forced motion", concepts: [0] },
+    ]);
+  });
+
+  test("a unit of one book, or whose other book is linked, is left as it is", () => {
+    const one = [{ title: "Parametric curves", concepts: [1, 2] }];
+    expect(splitUnrelatedBooks(g, part, one)).toEqual(one);
+    const linked = [{ title: "Curves", concepts: [1, 2, 3] }];
+    expect(splitUnrelatedBooks(g, part, linked)).toEqual(linked);
   });
 });

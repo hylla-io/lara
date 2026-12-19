@@ -13,25 +13,24 @@
  * Regions and portals are listed by creation time, then id.
  */
 import {
-  applySettingsPatch,
-  type CanvasRect,
+  type Canvas,
+  type CanvasPortal,
+  type CanvasRegion,
   type CanvasView,
   ContractError,
   type ConvertWant,
   cursorAt,
-  DEFAULT_SETTINGS,
   type Entry,
+  foldCanvas,
+  type FoldedCanvas,
+  foldSettings,
   isChangeKind,
   isPageId,
   type Json,
   KIND_SETTINGS_SET,
-  type LassoPoint,
-  type LoggedEntry,
   MAX_PAYLOAD_BYTES,
   payloadBytes,
-  type PortalFrom,
   type PortalShape,
-  type PortalTo,
   readChange,
   type RegionImage,
   type RegionResult,
@@ -39,49 +38,16 @@ import {
   type RegionState,
   type Settings,
   type SettingsPatch,
+  DEFAULT_SETTINGS,
 } from "lara-delat";
 import type { ChangeLog, LocalTurn } from "./changelog.ts";
 import { MAC_PAGE_DEVICE } from "./store.ts";
 
-export interface Region {
-  readonly id: string;
-  readonly page: string;
-  readonly rect: CanvasRect;
-  readonly lasso?: readonly LassoPoint[];
-  readonly title?: string;
-  readonly state: RegionState;
-  readonly strokeIds: readonly string[];
-  readonly image?: RegionImage;
-  readonly result?: RegionResult;
-  readonly error?: string;
-  /** Epoch milliseconds, as the writing device gave them. */
-  readonly created: number;
-  readonly changed: number;
-}
-
-export interface Portal {
-  readonly id: string;
-  readonly page: string;
-  readonly from: PortalFrom;
-  readonly to: PortalTo;
-  readonly label?: string;
-  readonly by: "person" | "agent";
-  readonly created: number;
-}
-
-export interface Canvas {
-  readonly page: string;
-  readonly regions: readonly Region[];
-  readonly portals: readonly Portal[];
-  readonly view?: CanvasView;
-}
-
-export interface FoldedCanvas extends Canvas {
-  /** Every region id a set has used on the page, removed ones too. */
-  readonly usedRegions: ReadonlySet<string>;
-  readonly usedPortals: ReadonlySet<string>;
-  readonly skipped: number;
-}
+export type Region = CanvasRegion;
+export type Portal = CanvasPortal;
+export type { Canvas, FoldedCanvas };
+/** The fold is lara-delat's (board.ts), shared with the page inside Zephium. */
+export { foldCanvas, foldSettings };
 
 /** A request the canvas refuses; the server answers 400 bad-request with the message. */
 export class CanvasInputError extends Error {
@@ -91,139 +57,6 @@ export class CanvasInputError extends Error {
 /** A region or portal id that was removed; the server answers 409 removed. */
 export class CanvasRemovedError extends Error {
   override name = "CanvasRemovedError";
-}
-
-interface LiveRegion {
-  shape: RegionShape;
-  state: RegionState;
-  image?: RegionImage;
-  result?: RegionResult;
-  error?: string;
-  created: number;
-  changed: number;
-  removed: boolean;
-}
-
-interface LivePortal {
-  shape: PortalShape;
-  created: number;
-  removed: boolean;
-}
-
-const byCreated = (a: { created: number; id: string }, b: { created: number; id: string }): number => a.created - b.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-
-function toRegion(page: string, r: LiveRegion): Region {
-  const s = r.shape;
-  return {
-    id: s.id,
-    page,
-    rect: s.rect,
-    ...(s.lasso !== undefined ? { lasso: s.lasso } : {}),
-    ...(s.title !== undefined ? { title: s.title } : {}),
-    state: r.state,
-    strokeIds: s.strokeIds,
-    ...(r.image !== undefined ? { image: r.image } : {}),
-    ...(r.result !== undefined ? { result: r.result } : {}),
-    ...(r.error !== undefined ? { error: r.error } : {}),
-    created: r.created,
-    changed: r.changed,
-  };
-}
-
-function toPortal(page: string, p: LivePortal): Portal {
-  const s = p.shape;
-  return { id: s.id, page, from: s.from, to: s.to, ...(s.label !== undefined ? { label: s.label } : {}), by: s.by, created: p.created };
-}
-
-/** Folds a page's entries into its canvas. Pure. */
-export function foldCanvas(entries: readonly LoggedEntry[], page: string): FoldedCanvas {
-  const regions = new Map<string, LiveRegion>();
-  const portals = new Map<string, LivePortal>();
-  let view: CanvasView | undefined;
-  let skipped = 0;
-  for (const { entry } of entries) {
-    if (!entry.kind.startsWith("canvas.") || !isChangeKind(entry.kind)) continue;
-    let change;
-    try {
-      change = readChange(entry.kind, entry.payload);
-    } catch {
-      skipped += 1;
-      continue;
-    }
-    if (!("page" in change) || change.page !== page) continue;
-    const t = entry.time;
-    switch (change.kind) {
-      case "canvas.region.set": {
-        const old = regions.get(change.region.id);
-        if (old === undefined) regions.set(change.region.id, { shape: change.region, state: "ink", created: t, changed: t, removed: false });
-        else if (!old.removed) {
-          old.shape = change.region;
-          old.changed = t;
-        }
-        break;
-      }
-      case "canvas.region.state": {
-        const old = regions.get(change.region);
-        if (old === undefined || old.removed) break;
-        old.state = change.state;
-        if (change.image !== undefined) old.image = change.image;
-        if (change.state === "converted" && change.result !== undefined) old.result = change.result;
-        if (change.state === "ink") {
-          delete old.result;
-          delete old.image;
-        }
-        if (change.state === "failed" && change.error !== undefined) old.error = change.error;
-        else delete old.error;
-        old.changed = t;
-        break;
-      }
-      case "canvas.region.remove": {
-        const old = regions.get(change.region);
-        if (old !== undefined) old.removed = true;
-        else regions.set(change.region, { shape: { id: change.region, rect: { x: 0, y: 0, w: 0, h: 0 }, strokeIds: [] }, state: "ink", created: t, changed: t, removed: true });
-        break;
-      }
-      case "canvas.portal.set": {
-        const old = portals.get(change.portal.id);
-        if (old === undefined) portals.set(change.portal.id, { shape: change.portal, created: t, removed: false });
-        else if (!old.removed) old.shape = change.portal;
-        break;
-      }
-      case "canvas.portal.remove": {
-        const old = portals.get(change.portal);
-        if (old !== undefined) old.removed = true;
-        else portals.set(change.portal, { shape: { id: change.portal, from: { x: 0, y: 0 }, to: { page, x: 0, y: 0 }, by: "person" }, created: t, removed: true });
-        break;
-      }
-      case "canvas.view.set":
-        view = change.view;
-        break;
-    }
-  }
-  return {
-    page,
-    regions: [...regions.values()].filter((r) => !r.removed).map((r) => toRegion(page, r)).sort(byCreated),
-    portals: [...portals.values()].filter((p) => !p.removed).map((p) => toPortal(page, p)).sort(byCreated),
-    ...(view !== undefined ? { view } : {}),
-    usedRegions: new Set(regions.keys()),
-    usedPortals: new Set(portals.keys()),
-    skipped,
-  };
-}
-
-/** The settings from settings.set entries, folded in arrival order over the defaults. Pure. */
-export function foldSettings(entries: readonly LoggedEntry[]): Settings {
-  let settings = DEFAULT_SETTINGS;
-  for (const { entry } of entries) {
-    if (entry.kind !== KIND_SETTINGS_SET) continue;
-    try {
-      const change = readChange(KIND_SETTINGS_SET, entry.payload);
-      if (change.kind === "settings.set") settings = applySettingsPatch(settings, change.patch);
-    } catch {
-      // A settings entry that does not read changes nothing; the rest still apply.
-    }
-  }
-  return settings;
 }
 
 /** What a state change sets; the fields its state carries (see lara-delat's checkStateFields). */
@@ -247,7 +80,7 @@ export interface CanvasStore {
    * Changes a live region's state; null when there is none. hideStrokes also hides the region's
    * strokes in the same write (the "drop-after-convert" setting).
    */
-  setState(page: string, id: string, change: StateChange, options?: { hideStrokes?: boolean }): Promise<Region | null>;
+  setState(page: string, id: string, change: StateChange, options?: { hideStrokes?: boolean; entryId?: string }): Promise<Region | null>;
   setPortal(page: string, shape: PortalShape): Promise<Portal>;
   removePortal(page: string, id: string): Promise<boolean>;
   setView(page: string, view: CanvasView): Promise<void>;
@@ -266,8 +99,8 @@ export function createCanvasStore(options: { log: ChangeLog; now: () => number; 
   const checkPage = (page: string): void => {
     if (!isPageId(page)) throw new CanvasInputError("page must be 1 to 64 of a-z, 0-9 and -, starting with a letter or digit");
   };
-  const entry = (turn: LocalTurn, kind: string, payload: Record<string, Json>): Entry => ({
-    id: options.newId(),
+  const entry = (turn: LocalTurn, kind: string, payload: Record<string, Json>, id?: string): Entry => ({
+    id: id ?? options.newId(),
     device: MAC_PAGE_DEVICE,
     seq: turn.nextSeq(MAC_PAGE_DEVICE),
     time: options.now(),
@@ -346,8 +179,9 @@ export function createCanvasStore(options: { log: ChangeLog; now: () => number; 
       const before = (await fold(page)).regions.find((r) => r.id === id);
       if (before === undefined) return null;
       const hide = opts.hideStrokes === true && before.strokeIds.length > 0;
+      // An entry id given by a device: the same change may also arrive by its sync, and the log keeps one.
       await log.appendLocal((turn) => [
-        entry(turn, "canvas.region.state", payload),
+        ...(opts.entryId !== undefined && turn.hasId(opts.entryId) ? [] : [entry(turn, "canvas.region.state", payload, opts.entryId)]),
         ...(hide ? [entry(turn, "stroke.hide", { page, ids: [...before.strokeIds] })] : []),
       ]);
       return (await fold(page)).regions.find((r) => r.id === id) ?? null;

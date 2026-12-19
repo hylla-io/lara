@@ -1,4 +1,5 @@
 /** Small DOM helpers shared by the page's browser modules. */
+import "./applet-boot.ts";
 import { send } from "./transport.ts";
 
 export function must<T extends Element>(selector: string): T {

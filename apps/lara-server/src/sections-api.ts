@@ -9,7 +9,7 @@ import type { ChangeLog } from "./changelog.ts";
 import { type ConceptDoc, isSearchMode, type MeaningSwitch, type Searcher, type SearchMode, wordSearcher } from "./meaning.ts";
 import type { PageStore } from "./pages.ts";
 import { foldReadings } from "./readings.ts";
-import { MAX_HITS, MAX_QUERY, pageDocs, queryWords, regionDocs, type Search, type SearchDoc } from "./search.ts";
+import { type ExplainerSearchDoc, explainerSearch, MAX_HITS, MAX_QUERY, pageDocs, queryWords, regionDocs, type Search, type SearchDoc } from "./search.ts";
 import { foldSections, SectionExistsError, SectionInputError, type SectionStore } from "./sections.ts";
 
 export const API_SECTIONS = "/api/sections";
@@ -53,6 +53,8 @@ export interface SectionsApiDeps {
   readonly concepts?: () => Promise<ConceptDoc[]>;
   /** The person's switch for search by meaning; off when absent (and PUT answers 404). */
   readonly meaningSwitch?: MeaningSwitch;
+  /** The kept explainers, searched by their words beside the notes; the answer has no explainers when absent. */
+  readonly explainers?: () => Promise<ExplainerSearchDoc[]>;
 }
 
 function parse(raw: string): { ok: true; body: unknown } | { ok: false } {
@@ -115,7 +117,8 @@ export function createSectionsApi(deps: SectionsApiDeps): SectionsApi {
         const answer = await searcher.search({ docs: await docs(), concepts, query: q, mode, limit: MAX_HITS });
         // Switched on with no embedder set up: words answer, and the answer says meaning is not ready.
         const notReady = answer.fallback === null && searcher.meaning === "off" && mode !== "words" && (await deps.meaningSwitch?.get()) === true;
-        return json(200, { ...answer, ...(notReady ? { fallback: "not-ready" } : {}) });
+        const explainers = deps.explainers === undefined ? undefined : explainerSearch(await deps.explainers().catch(() => []), q);
+        return json(200, { ...answer, ...(notReady ? { fallback: "not-ready" } : {}), ...(explainers !== undefined ? { explainers } : {}) });
       }
       if (path !== API_SECTIONS) return null;
       const page = query.get("page") ?? "";

@@ -71,11 +71,12 @@ import type { Embedder } from "uttag";
 import { nodeLauncherEdges, runUp, startMath } from "./launcher.ts";
 import { type Scheduler, simpleScheduler } from "karta";
 import { createCourse, createCourseApi, courseReader, nodeCourseFiles } from "./course.ts";
-import { createTutorRoute, larareTutorMaker, TUTOR_MAX_CALLS_PER_DAY, tutorSessionFile } from "./tutor-route.ts";
+import { createTutorRoute, larareTutorMaker, TUTOR_MAX_CALLS_PER_DAY, tutorSessionFile, type UnitPlace } from "./tutor-route.ts";
+import { createExplainersRoute, explainerSearchDocs, nodeExplainerFiles } from "./explainers.ts";
 import { tutorModel } from "lara-larare";
 import { ENV_KEYS, type Model } from "uttag";
 import { TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
-import { handleSync, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps } from "./sync.ts";
+import { handleSync, hasSignature, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps, verifyApiRequest } from "./sync.ts";
 import { createNarrationRoute, isNarrationPath } from "./narration-route.ts";
 import { bunFetch, bunRunner, createVoiceEngine, type VoiceEngine } from "lara-rost";
 
@@ -106,7 +107,7 @@ export { type AppendResult, CapError, type ChangeLog, type LogFiles, nodeLogFile
 export { type BlobFiles, BlobInputError, type BlobStore, nodeBlobFiles, openBlobStore } from "./blobs.ts";
 export { createDeviceRegistry, type Device, type DeviceFiles, type DeviceRegistry, nodeDeviceFiles } from "./devices.ts";
 export { createNonceMemory, DEFAULT_NONCES_PER_DEVICE, type FloorFiles, type NonceMemory, type NonceVerdict, openReplayFloor, type ReplayFloor } from "./replay.ts";
-export { checkEntry, handleSync, pathWithQuery, type SyncDeps, UNAUTHORISED_BODY } from "./sync.ts";
+export { checkEntry, handleSync, hasSignature, pathWithQuery, type SyncDeps, UNAUTHORISED_BODY, verifyApiRequest } from "./sync.ts";
 export { privateTextFile, type TextFile } from "./files.ts";
 export { checkTitle, createPageStore, DEFAULT_TITLE, FIRST_PAGE, foldPages, PageInputError, type PageStore, type PageSummary } from "./pages.ts";
 export { type CorrectionReason, createReadingStore, foldReadings, type PageBox, parseBlocks, ReadingInputError, type ReadingRecord, type ReadingStore } from "./readings.ts";
@@ -448,11 +449,19 @@ async function handle(ctx: Context, request: Request, boundAddress: string, secu
   return response;
 }
 
-async function route(ctx: Context, request: Request, door: Door): Promise<Response> {
+async function route(ctx: Context, incoming: Request, door: Door): Promise<Response> {
   const host = door.host;
   const secure = door.scheme === "https";
-  const path = new URL(request.url).pathname;
-  if (path.startsWith(SYNC_PREFIX)) return handleSync(ctx.sync, request);
+  const path = new URL(incoming.url).pathname;
+  if (path.startsWith(SYNC_PREFIX)) return handleSync(ctx.sync, incoming);
+  let request = incoming;
+  // Through a paired host (Zephium) an /api/ call is signed by its device: it must verify. Unsigned
+  // calls (Safari on the tailnet) are answered as before.
+  if (path.startsWith("/api/") && hasSignature(incoming)) {
+    const v = await verifyApiRequest(ctx.sync, incoming);
+    if (!v.ok) return withSecurityHeaders(json(v.status, { error: v.status === 401 ? "unsigned" : v.status === 413 ? "too-large" : "busy", message: v.message }));
+    request = v.request;
+  }
   if (isNarrationPath(path)) {
     if (request.method !== "GET" && request.method !== "HEAD" && !originAllowed({ origin: request.headers.get("origin"), host, secure })) {
       return withSecurityHeaders(json(403, { error: "origin", message: "this Origin may not write" }));
@@ -550,7 +559,9 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     status: () => searcher.status(),
     idle: () => searcher.idle(),
   };
-  const sectionsApi = createSectionsApi({ sections, log: stores.log, pages, searcher: search, concepts: () => concepts(), meaningSwitch: { get: () => switchFile.get(), set: (on) => switchFile.set(on) } });
+  // The kept explainers are made below, once the tutor's model is known; search reads them through this.
+  let explainerDocs: () => Promise<ReturnType<typeof explainerSearchDocs>> = async () => [];
+  const sectionsApi = createSectionsApi({ sections, log: stores.log, pages, searcher: search, concepts: () => concepts(), meaningSwitch: { get: () => switchFile.get(), set: (on) => switchFile.set(on) }, explainers: () => explainerDocs() });
   const math = mathDoor({ url: mathUrl, env, fetch: (u, init) => netFetch(u, init), timeout: (ms) => AbortSignal.timeout(ms), now });
   const converter = createConverter({
     canvas,
@@ -566,7 +577,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const switchFile = meaningSwitch(privateTextFile(join(options.dataDir, "search", "switch.json")));
   const courseBuilt = courseReader(nodeCourseFiles(join(options.dataDir, "course")));
   const concepts = async (): Promise<ConceptDoc[]> =>
-    ((await courseBuilt()).graph?.concepts ?? []).map((c) => ({ id: c.id, title: c.title, gist: c.one_line, aliases: c.aliases ?? [] }));
+    ((await courseBuilt()).graph?.concepts ?? []).map((c) => ({ id: c.id, title: c.title, gist: c.one_line, aliases: c.aliases ?? [], ...(c.numbered === true ? { numbered: true } : {}) }));
   const embedded = makeEmbedder({
     settings: embedSettings,
     env,
@@ -661,14 +672,33 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     }
   }
   log("lara-server: tutor " + (tutorAt !== null ? "on" : "off"));
+  // A unit of the course by id, for the tutor and its explainers: its title, concepts and problems.
+  const unitById = async (id: string): Promise<UnitPlace | null> => {
+    for (const t of (await course.built()).tracks ?? []) for (const u of t.units) if (u.id === id) return { id: u.id, title: u.title, concepts: u.concepts, problems: u.problems };
+    return null;
+  };
   const tutor = createTutorRoute({
     make: tutorAt === null ? null : larareTutorMaker({ model: tutorAt, dataDir: options.dataDir, now }),
     offReason: tutorOff,
     graph: async () => (await course.built()).graph,
     strengths: () => course.strengths(),
+    unit: unitById,
     sessionFile: tutorSessionFile(options.dataDir),
     log,
   });
+  // Explainers go through the tutor's own model, so its ledger and its daily cap count them too.
+  const explainers = createExplainersRoute({
+    files: nodeExplainerFiles(join(options.dataDir, "explainers")),
+    model: tutorAt,
+    offReason: tutorOff,
+    graph: async () => (await course.built()).graph,
+    unit: unitById,
+    now,
+    newId: () => crypto.randomUUID(),
+    changed: () => search.changed(),
+    log,
+  });
+  explainerDocs = async () => explainerSearchDocs(await explainers.records());
   const floor = await openReplayFloor({ files: privateTextFile(join(options.dataDir, "replay.json")) });
   const listeners: ReturnType<typeof Bun.serve>[] = [];
   const watchers: FSWatcher[] = [];
@@ -689,6 +719,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       ),
       course: createCourseApi(course),
       tutor,
+      explainers,
       hand: createHandApi({
         store: createHandStore({
           handFile: privateTextFile(join(options.dataDir, "hand.json")),

@@ -114,6 +114,9 @@ test("LaTeX in course text is split out to be drawn; money and plain text are le
   ]);
   expect(splitMath("$$\\sum_{i=1}^n i$$")).toEqual([{ math: true, text: "\\sum_{i=1}^n i" }]);
   expect(splitMath("It costs $5 and $6.")).toEqual([{ math: false, text: "It costs $5 and $6." }]);
+  // A pair holding a LaTeX command or an operator is maths, never money.
+  expect(splitMath("Then $2 \\cdot 3$ is six.")).toEqual([{ math: false, text: "Then " }, { math: true, text: "2 \\cdot 3" }, { math: false, text: " is six." }]);
+  expect(splitMath("So $ x^2 $ grows.")).toEqual([{ math: false, text: "So " }, { math: true, text: "x^2" }, { math: false, text: " grows." }]);
   expect(splitMath("Symbolize x ∈ A − B.")).toEqual([{ math: false, text: "Symbolize x ∈ A − B." }]);
 });
 
@@ -241,6 +244,16 @@ test("a walk is every idea of a track in order; it starts at the unit asked for,
   expect(walkStart(stops, t, 3)).toBe(15);
   expect(walkStart(stops, t, 99)).toBe(2);
   expect(walkStart([], t, null)).toBe(-1);
+});
+
+test("a stop keeps its concept's numbered mark, so Surprise can leave a numbered idea out", () => {
+  const t = realTrack();
+  const first = t.units[0]!.concepts[0]!;
+  const marked = { ...t, units: [{ ...t.units[0]!, concepts: [{ ...first, numbered: true }, ...t.units[0]!.concepts.slice(1)] }, ...t.units.slice(1)] };
+  const stops = stopsOf(marked, NOW);
+  expect(stops[0]!.numbered).toBe(true);
+  expect(stops[1]!.numbered).toBeUndefined();
+  expect(stops.filter((s) => !s.numbered).length).toBe(79);
 });
 
 test("a surprise is never the idea in hand; related ideas are each listed once, never the idea itself", () => {

@@ -6,7 +6,7 @@ import { type ApiDeps, handleApi } from "./api.ts";
 import { courseReader, createCourse, createCourseApi } from "./course.ts";
 import { builtCourse, courseGraph } from "./course-fixture.ts";
 import { memoryTextFile } from "./test-fakes.ts";
-import { API_TUTOR, API_TUTOR_ASK, createTutorRoute, larareTutorMaker, type TutorLike, type TutorMaker } from "./tutor-route.ts";
+import { API_TUTOR, API_TUTOR_ASK, createTutorRoute, larareTutorMaker, type TutorLike, type TutorMaker, type UnitPlace } from "./tutor-route.ts";
 import { simpleScheduler } from "karta";
 
 type B = Record<string, unknown>;
@@ -111,16 +111,53 @@ describe("with lara-larare's tutor on a fake model", () => {
     expect((await ask({ question: "What next?" })).body.blocks).toEqual([{ kind: "text", text: "See continuity." }]);
   });
 
-  test("GET gives the kept conversation back, so leaving the page loses nothing", async () => {
+  test("GET gives the kept conversation of the place asked back, so leaving the page loses nothing", async () => {
     const session = memoryTextFile();
     const first = createTutorRoute({ make: maker([reply({ kind: "hint", level: 1, text: "Put the number in." })]), graph: async () => courseGraph(), strengths: async () => ({}), sessionFile: session, log: () => undefined });
     await first.post(API_TUTOR_ASK, JSON.stringify({ question: "I am stuck", problem: "p/limit-1" }));
     // A new route, as after the server starts again, reads it from the file.
     const again = createTutorRoute({ make: maker([]), graph: async () => courseGraph(), strengths: async () => ({}), sessionFile: session, log: () => undefined });
-    expect(await (await again.get(API_TUTOR))!.json()).toEqual({
+    expect(await (await again.get(API_TUTOR, new URLSearchParams({ problem: "p/limit-1" })))!.json()).toEqual({
       v: 1, on: true, reason: null,
       turns: [{ question: "I am stuck", about: { problem: "p/limit-1" }, blocks: [{ kind: "hint", level: 1, text: "Put the number in." }], hintLevel: 1, gaveAnswer: false }],
     });
+    // Another place, or none, has its own conversation.
+    expect(((await (await again.get(API_TUTOR))!.json()) as { turns: unknown[] }).turns).toEqual([]);
+  });
+
+  test("a unit, a concept, a problem and a note are places: the server adds the place's data, each keeps its own turns", async () => {
+    const session = memoryTextFile();
+    const asked: unknown[] = [];
+    const make: TutorMaker = (graph, saved) => larareTutorMaker({ model: fakeModel(Array.from({ length: 4 }, (_, i) => (r: { messages: readonly { parts: readonly { type: string; text?: string }[] }[] }) => {
+      asked.push(r.messages.map((m) => m.parts.map((p) => p.text ?? "").join("")).join(String.fromCharCode(10)));
+      return { text: "", json: { blocks: [{ kind: "text", text: "Answer " + i }] }, usage: { inputTokens: 0, outputTokens: 0 }, model: "fake" };
+    })), dataDir: "/nonexistent-lara-test", now: () => 1 })(graph, saved);
+    const units = { "unit/calculus-1/1": { id: "unit/calculus-1/1", title: "Limits", concepts: ["c/function", "c/limit"], problems: ["p/limit-1"] } } as Record<string, UnitPlace>;
+    const r = createTutorRoute({ make, graph: async () => courseGraph(), strengths: async () => ({}), sessionFile: session, unit: async (id) => units[id] ?? null, log: () => undefined });
+    const post = async (b: unknown) => (await r.post(API_TUTOR_ASK, JSON.stringify(b)))!;
+    expect((await post({ question: "What is in here?", unit: "unit/calculus-1/1" })).status).toBe(200);
+    expect(asked[0]).toContain('unit "Limits" of the course, with 2 concepts and 1 problems');
+    expect(asked[0]).toContain("concept c/limit:");
+    expect((await post({ question: "Is this right?", note: { page: "p1", section: "s1", text: "2x at 3 is 6" } })).status).toBe(200);
+    expect(asked[1]).toContain("a marked part of his notebook page p1, section s1");
+    expect(asked[1]).toContain("it holds: 2x at 3 is 6");
+    expect(asked[1]).not.toContain("What is in here?");
+    expect((await post({ question: "Again?", unit: "unit/calculus-1/1" })).status).toBe(200);
+    expect(asked[2]).toContain("What is in here?");
+    const turns = async (q: Record<string, string>) => ((await (await r.get(API_TUTOR, new URLSearchParams(q)))!.json()) as { turns: { question: string; about: unknown }[] }).turns;
+    expect((await turns({ unit: "unit/calculus-1/1" })).map((t) => t.question)).toEqual(["What is in here?", "Again?"]);
+    expect((await turns({ unit: "unit/calculus-1/1" }))[0]!.about).toEqual({ unit: "unit/calculus-1/1" });
+    expect(await turns({ concept: "c/limit" })).toEqual([]);
+    expect((await post({ question: "x", unit: "unit/none" })).status).toBe(404);
+    expect((await post({ question: "x", unit: "unit/calculus-1/1", concept: "c/limit" })).status).toBe(400);
+    expect((await post({ question: "x", note: { page: "p1", text: "y".repeat(5000) } })).status).toBe(400);
+    expect((await r.get(API_TUTOR, new URLSearchParams({ concept: "c/limit", problem: "p/limit-1" })))!.status).toBe(400);
+    // A note's turns come back by its page and section, as ask named it; another section has none.
+    expect((await turns({ note: "p1", section: "s1" })).map((t) => [t.question, t.about])).toEqual([["Is this right?", { note: { page: "p1", section: "s1" } }]]);
+    expect(await turns({ note: "p1", section: "s2" })).toEqual([]);
+    expect(await turns({ note: "p1" })).toEqual([]);
+    expect((await r.get(API_TUTOR, new URLSearchParams({ section: "s1" })))!.status).toBe(400);
+    expect((await r.get(API_TUTOR, new URLSearchParams({ note: "p1", concept: "c/limit" })))!.status).toBe(400);
   });
 
   test("the conversation is kept and read back by a new route", async () => {

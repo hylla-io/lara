@@ -23,7 +23,10 @@ import {
   parseCanvas, parsePortalReply, parseRegionReply, parseSettings, type Portal, portalBody, portalDeletePath, type Region, regionBody, regionDeletePath, type RegionResult,
   resultPath, type Settings, settingsBody, type SettingsPatch, supportFor, type Want,
 } from "./canvas-api.ts";
+import { appletParts, isUnreachable, syncRound, SYNC_FIRST_MS, type AppletStatus } from "./applet-boot.ts";
 import { DeviceInk, syncMark } from "./canvas-device.ts";
+import { appletSyncWords, LogInk, type PageInk } from "./log-ink.ts";
+import { inApplet, macReachable, mediaSrc, NEEDS_MAC, onMacChange, send, type SendInit } from "./transport.ts";
 import { InkKeeper } from "./canvas-keeper.ts";
 import { DirtyTiles } from "./canvas-tiles.ts";
 import { openIdbStore } from "./canvas-idb.ts";
@@ -38,11 +41,11 @@ import { type Box, type CardAsk, cardWidth, dotBox, fitScale, NARROW, NEAR_GAP, 
 import { Measures } from "./canvas-measures.ts";
 import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
-  bytesToBase64, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, KIND_NAMES, leanPieces, leanReason, leanWords, makePortal, portalWords as portalWordsFor, moreHint, parseAt, parsePendingPortal, parseShowModes,
+  bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, KIND_NAMES, leanPieces, leanReason, leanWords, makePortal, portalWords as portalWordsFor, moreHint, parseAt, parsePendingPortal, parseShowModes,
   PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, type ReaderSaid, regionName, resultPlace, afterDot, dotOpens, outlineLook, sectionOf, SHOW_KEY, showChoices, showName, type ShowMode,
   stateChanges, stateWords, stillConverting, strokesInShape, portalEndAt,
 } from "./canvas-regions.ts";
-import type { SenderClock } from "./canvas-sender.ts";
+import type { SenderClock, SenderEvents } from "./canvas-sender.ts";
 import { type DeviceStore, MemoryDeviceStore } from "./canvas-store.ts";
 import { moveOp, placedStrokes } from "./canvas-sync.ts";
 import { type FetchLike, httpTransport } from "./canvas-transport.ts";
@@ -52,7 +55,7 @@ import { layoutMap } from "./graph-layout.ts";
 import { lassoSelect, strokesBox } from "./lasso.ts";
 import { mathSvg } from "./math-view.ts";
 import type { Refused } from "./outbox.ts";
-import { parsePencilDetail, PENCIL_EVENT } from "./pencil.ts";
+import { parsePencilDetail, pencilAction, PENCIL_EVENT } from "./pencil.ts";
 import { refusedExport, refusedNotice } from "./refused.ts";
 import { canvasSnap, parseSnapSetting, SNAP_KEY, snapSettingText, snapWords } from "./snap-policy.ts";
 import { asksWhy, type CorrectionReason, correctionBody } from "./canvas-correct.ts";
@@ -801,6 +804,8 @@ function jumpTo(target: View, words: string): void {
 const backPage = params.get("back");
 function paintBack(): void {
   backChip.hidden = trail.back.length === 0 && !(backPage !== null && isPageId(backPage));
+  // The chip says only "Back"; its name says where it goes.
+  backChip.setAttribute("aria-label", trail.back.length > 0 ? "Back to where you were on this page" : "Back to the page you came from");
 }
 
 backChip.addEventListener("click", () => {
@@ -1384,7 +1389,7 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
         break;
       case "image":
         body.append(
-          r.image ? el("img", { attrs: { src: blobPath(r.image.blob), alt: name + ", your writing kept as a picture", width: String(r.image.width), height: String(r.image.height) } }) : el("p", { class: "meta", text: "Kept as a picture." }),
+          r.image ? pictureOf(r.image, name + ", your writing kept as a picture") : el("p", { class: "meta", text: "Kept as a picture." }),
         );
         break;
     }
@@ -1416,6 +1421,11 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
     const busy = checking.has(r.id);
     primary = el("button", { class: "btn primary", text: busy ? "Checking…" : steps ? "Check again" : "Check my steps", attrs: { type: "button", "data-act": "check-steps", "aria-disabled": String(busy), "aria-describedby": "steps-hint" } });
     primary.addEventListener("click", () => void checkSteps(r.id));
+  } else if (support === "canvas" && canCheckLean(r)) {
+    // Lean did not check the statement (it was warming up, say): the one action is to ask it again.
+    const busy = checking.has(r.id);
+    primary = el("button", { class: "btn primary", text: busy ? "Checking…" : "Check again", attrs: { type: "button", "data-act": "check-lean", "aria-disabled": String(busy), "aria-label": busy ? "Checking " + name + " with Lean" : "Check " + name + " with Lean again" } });
+    primary.addEventListener("click", () => void checkLean(r.id));
   } else if (canEdit) {
     primary = edit();
     primary.classList.add("primary");
@@ -1569,6 +1579,27 @@ async function checkSteps(id: string): Promise<void> {
   if (region && showOf(region) === "ink") showModes = { ...showModes, [id]: "both" };
   renderOverlay();
   announce(stepsAnnouncement(got.steps.check));
+}
+
+/** "Check again": Lean checks the region's statement again on the Mac; the region comes back with its new verdict. */
+async function checkLean(id: string): Promise<void> {
+  const r = regions.get(id);
+  if (!r || checking.has(id)) return;
+  checking.add(id);
+  renderOverlay();
+  announce("Asking Lean to check " + nameOf(r) + " again.");
+  const answer = await postJson(checkLeanPath(id), checkStepsBody(page));
+  checking.delete(id);
+  const region = ok(answer) ? parseRegionReply(answer.body) : undefined;
+  if (!region) {
+    renderOverlay();
+    if (ok(answer)) return say("Lean's answer could not be read.");
+    return say(answer.status === null && inApplet() ? NEEDS_MAC : checkLeanFailure(answer.status, errorCode(answer.body)));
+  }
+  regions.set(id, region);
+  renderOverlay();
+  const res = region.result;
+  announce(res?.kind === "lean" && res.lean ? leanWords(res.lean, res.note) : "Checked.");
 }
 
 /** The marks to show on a LaTeX result: kept on the region, or from this session's check of the same LaTeX. */
@@ -1865,6 +1896,8 @@ const makeSurface: MakeSurface = (width, height) => {
 async function convert(id: string, want: Want): Promise<void> {
   const r = regions.get(id);
   if (!r || r.state === "converting") return;
+  // Inside Zephium with the Mac known to be away: one calm line at once, and the ask is kept.
+  if (inApplet() && macReachable() === false) return convertLater(id, want);
   const get = (sid: string): Stroke | undefined => board.strokes.get(sid);
   const strokes = r.strokeIds.map(get).filter((s): s is Stroke => s !== undefined);
   if (strokes.length === 0) return say("This section holds no ink to convert.");
@@ -1891,12 +1924,112 @@ async function convert(id: string, want: Want): Promise<void> {
   if (!got) {
     regions.set(id, r);
     renderOverlay();
+    if (answer.status === null && inApplet()) return convertLater(id, want);
     return say(convertFailure(answer.status, errorCode(answer.body)));
   }
+  forgetWaiting(id);
   regions.set(id, got);
   renderOverlay();
   if (got.state === "converting") startPolling();
   else announce(name + ": " + stateWords(got) + ".");
+}
+
+/** A picture of the board: its path in a browser; inside Zephium the host's blob, so it shows with the Mac off. */
+function pictureOf(image: { blob: string; width: number; height: number }, alt: string): HTMLImageElement {
+  const img = el("img", { attrs: { alt, width: String(image.width), height: String(image.height) } });
+  if (!inApplet()) img.src = blobPath(image.blob);
+  else
+    void mediaSrc(blobPath(image.blob)).then((src) => {
+      if (src === null) return;
+      img.addEventListener("load", () => URL.revokeObjectURL(src), { once: true });
+      img.src = src;
+    });
+  return img;
+}
+
+// ---- inside Zephium: conversions asked for while the Mac was away --------------------------------
+
+/** Where the sections asked to convert while the Mac was away are remembered, on this device. */
+const WAITING_KEY = "lara.convert.waiting";
+
+interface Waiting {
+  readonly page: string;
+  readonly region: string;
+  readonly want: Want;
+}
+
+function readWaiting(): Waiting[] {
+  try {
+    const v = JSON.parse(localGet(WAITING_KEY) ?? "[]") as unknown;
+    return Array.isArray(v) ? v.filter((w): w is Waiting => typeof w === "object" && w !== null && typeof w.page === "string" && typeof w.region === "string" && typeof w.want === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeWaiting(list: readonly Waiting[]): void {
+  localSet(WAITING_KEY, list.length > 0 ? JSON.stringify(list) : null);
+}
+
+function forgetWaiting(id: string): void {
+  const list = readWaiting();
+  if (list.some((w) => w.page === page && w.region === id)) writeWaiting(list.filter((w) => !(w.page === page && w.region === id)));
+  if (offered === id) hideAppletNote();
+}
+
+/**
+ * The Mac is away: the section stays as it is, the line says so once, and the ask is remembered.
+ * When the Mac is back the page offers it again; it is never sent without the person asking.
+ */
+function convertLater(id: string, want: Want): void {
+  const list = readWaiting().filter((w) => !(w.page === page && w.region === id));
+  writeWaiting([...list, { page, region: id, want }]);
+  say(NEEDS_MAC);
+}
+
+const appletNote = el("p", { class: "float-bar toast", attrs: { id: "applet-note", role: "status" } });
+appletNote.hidden = true;
+message.after(appletNote);
+/** The region the note now offers to convert, or null. */
+let offered: string | null = null;
+
+function showAppletNote(text: string, actions: readonly HTMLButtonElement[] = []): void {
+  appletNote.replaceChildren(el("span", { text }), ...actions);
+  appletNote.hidden = false;
+}
+
+function hideAppletNote(): void {
+  appletNote.hidden = true;
+  appletNote.replaceChildren();
+  offered = null;
+}
+
+/** The Mac answers again: the first section asked for on this page is offered, with a button. */
+function offerWaiting(): void {
+  if (macReachable() !== true || offered !== null) return;
+  const mine = readWaiting().filter((w) => w.page === page);
+  const live = mine.filter((w) => {
+    const r = regions.get(w.region);
+    return r !== undefined && (r.state === "ink" || r.state === "failed");
+  });
+  // Sections gone or converted meanwhile are not asked about again.
+  if (live.length !== mine.length) writeWaiting(readWaiting().filter((w) => w.page !== page || live.includes(w)));
+  const next = live[0];
+  if (!next) return;
+  const r = regions.get(next.region)!;
+  offered = next.region;
+  const go = el("button", { class: "btn", text: "Convert now", attrs: { type: "button" } });
+  const later = el("button", { class: "btn quiet", text: "Not now", attrs: { type: "button" } });
+  go.addEventListener("click", () => {
+    hideAppletNote();
+    void convert(next.region, next.want);
+  });
+  later.addEventListener("click", () => {
+    forgetWaiting(next.region);
+    hideAppletNote();
+    canvasEl.focus();
+  });
+  showAppletNote("Your Mac is back. You asked to convert " + nameOf(r) + ".", [go, later]);
 }
 
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1911,6 +2044,9 @@ function startPolling(): void {
 function schedulePoll(): void {
   pollTimer = setTimeout(async () => {
     pollTimer = null;
+    // Inside Zephium the result comes by the log: a round pulls it, then the board is read again.
+    const applet = appletParts();
+    if (applet !== null && (await syncRound(applet.host, SYNC_FIRST_MS))) await applet.board.refresh().catch(() => 0);
     await refreshCanvas();
     if (stillConverting(regions.values())) {
       pollAttempt += 1;
@@ -2720,9 +2856,13 @@ function setTool(next: CanvasTool, words = true): void {
 
 globalThis.addEventListener(PENCIL_EVENT, (event) => {
   const detail = parsePencilDetail((event as CustomEvent<unknown>).detail);
-  if (detail?.kind !== "tap") return;
-  if (detail.preferred === "switch-eraser") setTool(tool === "eraser" ? previousTool : "eraser");
-  else if (detail.preferred === "switch-previous") setTool(previousTool);
+  const action = detail === null ? null : pencilAction(detail);
+  if (action === "eraser") setTool(tool === "eraser" ? previousTool : "eraser");
+  else if (action === "previous") setTool(previousTool);
+  else if (action === "palette") {
+    if (shell.isOpen) shell.close();
+    else shell.open();
+  }
 });
 // ---- the menu: what the shell's panel holds for the notebook, and the tool pill -------------------------
 //
@@ -3214,7 +3354,7 @@ async function loadReader(): Promise<void> {
 
 // ---- the device keeps the ink; the server hears in the background -------------------------------
 
-let device: DeviceInk | null = null;
+let device: PageInk | null = null;
 let deviceStore: DeviceStore | null = null;
 /** The last ask for new strokes got no answer; the next sign of the server asks again. */
 let pullFailed = false;
@@ -3313,6 +3453,14 @@ let syncSaid = "";
 function showSync(): void {
   const d = device;
   if (!d) return;
+  if (d instanceof LogInk) {
+    const said = appletSyncWords(d.status, d.depth + keeper.unhanded);
+    const lost = keeper.failed > 0 ? "could not keep " + keeper.failed + " on " + deviceWord + (said.text === "all saved" ? "" : "; " + said.text) : said.text;
+    if (lost === syncSaid) return;
+    syncSaid = lost;
+    shell.sync(keeper.failed > 0 ? "offline" : said.state, lost.charAt(0).toUpperCase() + lost.slice(1));
+    return;
+  }
   const depth = d.depth + keeper.unhanded;
   const text = syncMark({ depth, failure: d.sender.failure, lasting: (deviceStore?.lasting ?? false) && !d.storeFailed, device: deviceWord, memoryOnly: inkMemoryOnly, notKept: keeper.failed });
   if (text === syncSaid) return;
@@ -3397,7 +3545,8 @@ const clock: SenderClock = {
   },
 };
 
-const fetchForSync: FetchLike = (path, init) => fetch(path, init);
+// Through the transport: fetch in a browser, appletHost.request inside Zephium (where LogInk is used instead, so this is the Mac's alone).
+const fetchForSync: FetchLike = (path, init) => send(path, init as SendInit);
 
 /** Puts strokes on the board without keeping them again: they are the device's or the server's already. */
 function quietly(run: () => void): void {
@@ -3414,8 +3563,42 @@ function addQuietly(strokes: readonly Stroke[]): void {
   if (fresh.length > 0) quietly(() => board.apply({ kind: "add", strokes: fresh.map((stroke) => ({ stroke })) }));
 }
 
+/** What both kinds of ink tell the page: the sync mark, refusals, and a canvas call taken. */
+const inkEvents: Pick<SenderEvents, "change" | "refused" | "canvasDone"> = {
+  change: () => showSync(),
+  refused: (entries) => {
+    for (const e of entries) if (e.op.op === "canvas" && e.op.key.startsWith("region:")) unsaved.delete(e.op.key.slice("region:".length));
+    showRefused();
+  },
+  canvasDone: (entry, body) => {
+    if (entry.page !== page || entry.op.op !== "canvas") return;
+    const key = entry.op.key;
+    if (key.startsWith("region:") && entry.op.method === "PUT") unsaved.delete(key.slice("region:".length));
+    if (entry.op.method === "DELETE") return;
+    const got = parseRegionReply(safeJson(body));
+    if (got) takeRegionReply(got);
+  },
+};
+
+/**
+ * Inside Zephium: the host's log is the ink. The board is read from it (or from its cache) with no
+ * network; each change is appended at once; nothing is queued in IndexedDB.
+ */
+async function openLogInk(applet: NonNullable<ReturnType<typeof appletParts>>): Promise<void> {
+  const d = new LogInk({ page, board: applet.board, api: applet.api, level: () => settings.ink.level, kv: applet.host.kv, events: inkEvents, readStatus: () => applet.host.sync.status() });
+  const opened = await d.open();
+  device = d;
+  addQuietly(opened.visible);
+  keeper.attach(d);
+  d.noteStatus(await applet.host.sync.status().catch(() => null));
+  showSync();
+  showRefused();
+}
+
 /** Opens the device's store and paints what it holds, with no network at all. */
 async function openDevice(): Promise<void> {
+  const applet = appletParts();
+  if (applet !== null) return openLogInk(applet);
   deviceStore = (await openIdbStore()) ?? new MemoryDeviceStore();
   const d = new DeviceInk({
     page,
@@ -3424,7 +3607,7 @@ async function openDevice(): Promise<void> {
     clock,
     random: Math.random,
     events: {
-      change: showSync,
+      ...inkEvents,
       acked: () => {
         if (pullFailed) void pullInk();
       },
@@ -3439,18 +3622,6 @@ async function openDevice(): Promise<void> {
         inkMemoryOnly = true;
         void device?.forget(ids);
         showSync();
-      },
-      refused: (entries) => {
-        for (const e of entries) if (e.op.op === "canvas" && e.op.key.startsWith("region:")) unsaved.delete(e.op.key.slice("region:".length));
-        showRefused();
-      },
-      canvasDone: (entry, body) => {
-        if (entry.page !== page || entry.op.op !== "canvas") return;
-        const key = entry.op.key;
-        if (key.startsWith("region:") && entry.op.method === "PUT") unsaved.delete(key.slice("region:".length));
-        if (entry.op.method === "DELETE") return;
-        const got = parseRegionReply(safeJson(body));
-        if (got) takeRegionReply(got);
       },
     },
   });
@@ -3512,9 +3683,44 @@ function initialView(state: { view?: { x: number; y: number; zoom: number } } | 
   if (r) handles.get(r.id)?.focus();
 }
 
+/**
+ * Inside Zephium, the first open: until a sync round has pulled the notebook, the page says it is
+ * coming; with the Mac away and nothing pulled, the one calm line. Nothing is moved from Safari:
+ * the Mac's log already holds what Safari wrote, and the first pull brings it.
+ */
+function sayFirstOpen(s: AppletStatus | null): void {
+  const applet = appletParts();
+  if (applet === null) return;
+  const empty = applet.board.entries().length === 0;
+  if (!empty || (s !== null && s.lastSync !== null && s.lastError === null)) {
+    if (offered === null) hideAppletNote();
+    return;
+  }
+  showAppletNote(s !== null && isUnreachable(s.lastError) ? NEEDS_MAC : "Getting your notebook from the Mac.");
+}
+
+if (appletParts() !== null) {
+  addEventListener("applet-sync", (e) => {
+    const d = (e as CustomEvent<AppletStatus>).detail;
+    if (device instanceof LogInk) device.noteStatus(d);
+    if ((d?.pulled ?? 0) > 0) void pullInk().then(() => Promise.all([refreshCanvas(), loadPages()]));
+    sayFirstOpen(d ?? null);
+    showSync();
+  });
+  onMacChange((reachable) => {
+    if (reachable === true) offerWaiting();
+  });
+}
+
 async function start(): Promise<void> {
   // The device's ink paints first, with no network; the server is asked only after.
   await openDevice();
+  const applet = appletParts();
+  if (applet !== null) {
+    sayFirstOpen(device instanceof LogInk ? device.status : null);
+    // A round now, so what other devices wrote comes in without waiting for the host's own.
+    void applet.host.sync.now().catch(() => undefined);
+  }
   const [settingsAnswer, canvasAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(canvasPath(page)), pullInk(), loadPages(), loadReader()]);
   if (ok(settingsAnswer)) {
     settingsOnServer = true;
@@ -3536,6 +3742,7 @@ async function start(): Promise<void> {
   renderOverlay();
   initialView(state, (await device?.loadView()) ?? null);
   if ([...regions.values()].some((r) => r.state === "converting")) startPolling();
+  if (applet !== null) offerWaiting();
 }
 
 canvasEl.dataset.view = "0.00,0.00,1.0000";

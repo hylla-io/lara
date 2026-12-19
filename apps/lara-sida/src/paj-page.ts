@@ -1,39 +1,70 @@
 /**
- * Browser entry of Explainers: a short list of the scenes, each with a short title and one line;
- * one opens on the dark stage in paj's player (captions, one play button, the scrubber, sound). The
- * address's hash says which (#scene-<n>), so Back and the trail go up to the list in the page.
- * Sound comes from paj's narrator chain (prepared audio, else silent captions with a visible note;
- * never the browser's speech); the player starts it only inside its own Play button's click.
- * Under the player, the scene's voice (explainer-voice-view.ts): its made narration in the chosen voice plays with
- * the picture; without one, one button makes it at the price shown, and "Change voice" opens the chooser. That line
- * is the one status under the player, so the player itself does not also say that no narration was made.
- * Captions draw their mathematics through the shared renderer (math-inline.ts); the voice is made from the spoken
- * words, mathematics said as a teacher says it. On a narrow screen the explainers are laid out for paj's compact
- * frame, a taller stage with larger labels and fewer ticks, and the stage takes the full width.
+ * Browser entry of Explainers. The list: the person's own explainers first (made by the tutor, kept on the Mac), then
+ * the demo scenes under a closed "Examples". One kept explainer is one document sent once and shown in a view picked
+ * in the shell's View slot: Watch (paj's player on the dark stage, captions, the voice line under it) or Read (the
+ * steps as a calm page with their mathematics). The address says what is shown: "#x/<id>" (with "?view=read"), the
+ * ones of a concept "#concept=<id>", the making of a new one "#make?concept=<id>&q=…", a demo "#scene-<n>". Making
+ * says what it costs first and starts only on the person's press; a kept one is deleted from the panel's tools,
+ * after a plain confirm.
+ * Sound comes from paj's narrator chain (prepared audio, else silent captions with a visible note; never the
+ * browser's speech); the player starts it only inside its own Play button's click. Under the player, the voice line
+ * (explainer-voice-view.ts) makes the narration at the price shown, in the chosen voice. On a narrow screen scenes
+ * are laid out for paj's compact frame, a taller stage with larger labels.
  */
 import { type MountedPlayer, mountPlayer, type Scene, spokenOf } from "@hylla-io/paj";
 import { demoScenes, demoScenesFor, type FrameKind } from "@hylla-io/paj/demo";
-import { el, getJson, must, postJson } from "./dom.ts";
+import { explainerScene } from "@hylla-io/paj/explainer";
+import { asConcept, asProblem, courseHref, routePath } from "./course-data.ts";
+import { announce, el, getJson, must, ok, postJson, sendJson } from "./dom.ts";
+import {
+  API_EXPLAINERS, API_EXPLAINERS_MAKE, asExplainerList, asKeptExplainer, EXPLAINER_VIEWS, type ExplainerView, type KeptExplainer, keptHash, listLede, MAKE_COST, makeBody, makeFailure, madeWords,
+  type MakeAsk, MAKING, NONE_YET, type PajRoute, parsePajHash,
+} from "./explainer-data.ts";
 import { narratedScene } from "./explainer-voice.ts";
 import { mountVoiceView } from "./explainer-voice-view.ts";
-import { explainerRows, explainerTrail, sceneOfHash } from "./explainer-list.ts";
+import { explainerRows, explainerTrail, LIST_HASH } from "./explainer-list.ts";
 import { singleFrameScheduler } from "./frames.ts";
 import { pageNarrator, stageOptions } from "./paj-choice.ts";
 import { inlineMathNodes } from "./math-inline.ts";
+import { mathSvg } from "./math-view.ts";
 import { mountShell } from "./shell.ts";
+import { needsMacWords } from "./transport.ts";
 
 const shell = mountShell({ place: "explainers" });
 const app = must<HTMLElement>("#app");
 const view = must<HTMLElement>("#main");
 const listView = must<HTMLElement>("#list-view");
 const listHeading = must<HTMLElement>("#list-h");
+const listLedeLine = must<HTMLElement>("#list-lede");
+const mineNone = must<HTMLElement>("#mine-none");
+const mine = must<HTMLUListElement>("#my-explainers");
+const examples = must<HTMLDetailsElement>("#examples");
 const list = must<HTMLUListElement>("#explainer-list");
+const makeView = must<HTMLElement>("#make-view");
+const makeHeading = must<HTMLElement>("#make-h");
+const makeWhat = must<HTMLElement>("#make-what");
+const makeActs = must<HTMLElement>("#make-acts");
+const makeGo = must<HTMLButtonElement>("#make-go");
+const makeCost = must<HTMLElement>("#make-cost");
+const makeWait = must<HTMLElement>("#make-wait");
+const makeWaitWords = must<HTMLElement>("#make-wait-words");
+const makeFail = must<HTMLElement>("#make-fail");
+const makeFailWords = must<HTMLElement>("#make-fail-words");
+const readView = must<HTMLElement>("#read-view");
+const readHeading = must<HTMLElement>("#read-h");
+const readGist = must<HTMLElement>("#read-gist");
+const readSteps = must<HTMLOListElement>("#read-steps");
+const readMore = must<HTMLElement>("#read-more");
 const stageView = must<HTMLElement>("#stage-view");
 const host = must<HTMLElement>("#player");
 const stageHeading = must<HTMLElement>("#stage-h");
 const voiceRoot = must<HTMLElement>("#voice");
+const confirmBox = must<HTMLElement>("#confirm");
+const confirmWords = must<HTMLElement>("#confirm-words");
+const confirmYes = must<HTMLButtonElement>("#confirm-yes");
+const confirmNo = must<HTMLButtonElement>("#confirm-no");
 
-/** A phone held upright: the explainers are laid out for the compact frame. */
+/** A phone held upright: scenes are laid out for the compact frame. */
 const narrow = globalThis.matchMedia("(max-width: 600px)");
 const frameNow = (): FrameKind => (narrow.matches ? "compact" : "wide");
 const scenesByFrame = new Map<FrameKind, readonly Scene[]>([["wide", demoScenes]]);
@@ -57,12 +88,10 @@ const chevron = (): SVGSVGElement => {
   svg.append(p);
   return svg;
 };
+const row = (href: string, title: string, gist: string, attrs: Record<string, string> = {}): HTMLLIElement =>
+  el("li", {}, [el("a", { class: "row", attrs: { href, ...attrs } }, [el("span", { class: "t" }, [el("b", { text: title }), ...(gist ? [el("span", { text: gist })] : [])]), chevron()])]);
 
-list.replaceChildren(
-  ...explainerRows(demoScenes).map((r) =>
-    el("li", {}, [el("a", { class: "row", attrs: { href: r.href, "data-scene-link": String(r.index) } }, [el("span", { class: "t" }, [el("b", { text: r.title }), ...(r.gist ? [el("span", { text: r.gist })] : [])]), chevron()])]),
-  ),
-);
+list.replaceChildren(...explainerRows(demoScenes).map((r) => row(r.href, r.title, r.gist, { "data-scene-link": String(r.index) })));
 
 const scheduler = singleFrameScheduler({
   request: (cb) => globalThis.requestAnimationFrame(cb),
@@ -70,15 +99,14 @@ const scheduler = singleFrameScheduler({
 });
 // One narrator for the page's life: iPadOS lets an audio element a tap once started play again,
 // and refuses a fresh one, so opening another scene must not make a new one.
-// Its element sits in the page (never shown), so a test can see that the voice plays.
 const narrationAudio = (): HTMLAudioElement => document.body.appendChild(el("audio", { attrs: { "data-audio": "narration", preload: "auto" } }));
 const narrator = pageNarrator({ makeAudio: narrationAudio });
 let mounted: MountedPlayer | null = null;
 let muted = false;
-/** The scene open on the stage, as the list has it. */
+/** The scene open on the stage. */
 let current: Scene | null = null;
 
-function close(): void {
+function closePlayer(): void {
   if (mounted) muted = mounted.player.view().muted;
   mounted?.destroy();
   mounted = null;
@@ -86,7 +114,7 @@ function close(): void {
 
 function mountScene(scene: Scene, play: boolean): void {
   const focused = host.contains(document.activeElement);
-  close();
+  closePlayer();
   // One scene a player: its chips and previous and next would lead nowhere, so the page hides them.
   mounted = mountPlayer(host, {
     scenes: [scene],
@@ -124,22 +152,31 @@ const voice = mountVoiceView({
   },
 });
 
-function show(moved: boolean): void {
-  const index = sceneOfHash(location.hash, demoScenes.length);
-  close();
-  if (index === null) {
-    current = null;
-    voice.hide();
-    app.classList.remove("stage-app");
-    stageView.hidden = true;
-    listView.hidden = false;
-    shell.trail(explainerTrail(null));
-    document.title = "Explainers · Lära";
-    if (moved) listHeading.focus({ preventScroll: true });
-    return;
-  }
-  const scene = scenesFor(frameNow())[index]!;
-  listView.hidden = true;
+// ---- the views ------------------------------------------------------------------------------------
+
+/** Each kept explainer read once: switching between Watch and Read draws the same document again. */
+const kept = new Map<string, KeptExplainer>();
+let shown = 0;
+
+function hideAll(): void {
+  closePlayer();
+  current = null;
+  voice.hide();
+  app.classList.remove("stage-app");
+  for (const v of [listView, makeView, readView, stageView]) v.hidden = true;
+  confirmBox.hidden = true;
+  shell.views(null);
+  shell.tools([]);
+}
+
+function setTitle(title: string | null): void {
+  shell.trail(explainerTrail(title));
+  document.title = title === null ? "Explainers · Lära" : title + " · Explainers · Lära";
+  if (title !== null) document.querySelector(".bar .crumbs [aria-current]")?.setAttribute("title", title);
+}
+
+/** The stage, with a scene: the demo's or a kept explainer's. */
+function showStage(scene: Scene, moved: boolean): void {
   stageView.hidden = false;
   stageView.setAttribute("aria-label", "Explainer: " + scene.title);
   app.classList.add("stage-app");
@@ -147,18 +184,249 @@ function show(moved: boolean): void {
   mountScene(scene, false);
   // The voice is made from the words said aloud, mathematics in a teacher's words.
   voice.show(spokenOf(scene.narration));
-  shell.trail(explainerTrail(scene.title));
   // The trail names the scene; the heading is for a screen reader's headings list and is not shown twice.
   stageHeading.textContent = scene.title;
-  document.querySelector(".bar .crumbs [aria-current]")?.setAttribute("title", scene.title);
-  document.title = scene.title + " · Explainers · Lära";
+  setTitle(scene.title);
   view.scrollTop = 0;
   if (moved) host.querySelector<HTMLButtonElement>(".paj-play")?.focus({ preventScroll: true });
 }
 
-addEventListener("hashchange", () => show(true));
+async function showList(concept: string | null, moved: boolean, mine0: number): Promise<void> {
+  const answer = await getJson(API_EXPLAINERS + (concept === null ? "" : "?concept=" + encodeURIComponent(concept)));
+  if (mine0 !== shown) return;
+  const got = answer.status === 200 ? asExplainerList(answer.body) : null;
+  const rows = got?.explainers ?? [];
+  listView.hidden = false;
+  mine.replaceChildren(...rows.map((r) => row(keptHash(r.id), r.title, r.gist, { "data-explainer": r.id })));
+  mine.hidden = rows.length === 0;
+  if (concept === null) {
+    listHeading.textContent = "Explainers";
+    listLedeLine.textContent = listLede(rows.length);
+    mineNone.hidden = true;
+    examples.hidden = false;
+    setTitle(null);
+  } else {
+    // The concept's name, from its own explainers; with none, from the course.
+    let name = rows[0]?.concepts.find((c) => c.id === concept)?.title ?? null;
+    if (name === null) {
+      const c = await getJson(routePath({ kind: "concept", id: concept }));
+      name = (c.status === 200 ? asConcept(c.body)?.concept?.title : null) ?? "this idea";
+    }
+    listHeading.textContent = "Explainers of " + name;
+    listLedeLine.textContent = rows.length === 0 ? NONE_YET : "Made for you by the tutor.";
+    mineNone.hidden = true;
+    examples.hidden = true;
+    shell.trail([{ label: "Explainers", href: LIST_HASH }, { label: name }]);
+    document.title = "Explainers of " + name + " · Lära";
+  }
+  if (answer.status !== 200) {
+    listLedeLine.textContent = needsMacWords("Your explainers cannot be read just now. Try again in a moment.");
+  }
+  if (moved) listHeading.focus({ preventScroll: true });
+}
+
+function readNode(x: KeptExplainer): void {
+  readHeading.textContent = x.doc.title;
+  readGist.replaceChildren(...inlineMathNodes(x.doc.gist));
+  readSteps.replaceChildren(
+    ...x.doc.steps.map((s) => {
+      const parts: Node[] = [el("p", {}, inlineMathNodes(s.idea))];
+      if (s.math !== undefined) parts.push(el("div", { class: "bmath" }, [mathSvg({ latex: s.math, em: 20 }) ?? el("code", { text: s.math })]));
+      return el("li", {}, parts);
+    }),
+  );
+  const more: Node[] = [];
+  if (x.concepts.length > 0) {
+    more.push(el("p", { class: "xr-about" }, ["About ", ...x.concepts.flatMap((c, i) => [...(i > 0 ? [", "] : []), el("a", { text: c.title, attrs: { href: courseHref({ kind: "concept", id: c.id }) } })])]));
+  }
+  const fresh = x.doc.newIdeas ?? [];
+  if (fresh.length > 0) {
+    more.push(
+      el("h2", { class: "sect-h", text: "Not in your course yet" }),
+      el("ul", { class: "xr-new" }, fresh.map((n) => el("li", {}, [el("b", { text: n.name }), ...(n.why !== undefined ? [el("span", { class: "muted", text: " · " + n.why })] : [])]))),
+    );
+  }
+  more.push(el("p", { class: "small muted xr-made", text: (x.question !== null ? "You asked: " + x.question + " · " : "") + "Made " + madeWords(x.madeAt, Date.now()) + " by " + x.model }));
+  readMore.replaceChildren(...more);
+}
+
+async function showKept(id: string, as: ExplainerView, moved: boolean, mine0: number): Promise<void> {
+  let x = kept.get(id);
+  if (x === undefined) {
+    const answer = await getJson(API_EXPLAINERS + "/" + encodeURIComponent(id));
+    if (mine0 !== shown) return;
+    const got = answer.status === 200 ? asKeptExplainer(answer.body) : null;
+    if (got === null) {
+      listView.hidden = false;
+      listHeading.textContent = "Explainers";
+      listLedeLine.textContent = answer.status === 404 ? "That explainer is not kept any more." : needsMacWords("That explainer cannot be read just now. Try again in a moment.");
+      mine.hidden = true;
+      setTitle(null);
+      return;
+    }
+    x = got;
+    kept.set(id, x);
+  }
+  const doc = x;
+  shell.views({
+    items: EXPLAINER_VIEWS,
+    current: as,
+    pick: (v) => {
+      keepExplainerView(v as ExplainerView);
+      history.replaceState(null, "", keptHash(id, v as ExplainerView));
+      void show(false);
+    },
+  });
+  const del = el("button", { class: "btn wide", text: "Delete this explainer", attrs: { type: "button" } });
+  del.addEventListener("click", () => {
+    shell.close();
+    askDelete(doc);
+  });
+  shell.tools([del], "This explainer");
+  if (as === "read") {
+    readView.hidden = false;
+    readNode(doc);
+    setTitle(doc.doc.title);
+    view.scrollTop = 0;
+    if (moved) readHeading.focus({ preventScroll: true });
+    return;
+  }
+  showStage(explainerScene(doc.doc, { frame: frameNow() }), moved);
+}
+
+function askDelete(x: KeptExplainer): void {
+  confirmWords.textContent = "Delete “" + x.doc.title + "”? It cannot be undone.";
+  confirmBox.hidden = false;
+  confirmBox.dataset["id"] = x.id;
+  confirmNo.focus();
+}
+
+confirmNo.addEventListener("click", () => {
+  confirmBox.hidden = true;
+  (stageView.hidden ? readHeading : host.querySelector<HTMLElement>(".paj-play") ?? stageHeading).focus({ preventScroll: true });
+});
+confirmBox.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") confirmNo.click();
+});
+confirmYes.addEventListener("click", async () => {
+  const id = confirmBox.dataset["id"] ?? "";
+  confirmYes.setAttribute("aria-disabled", "true");
+  const answer = await sendJson("DELETE", API_EXPLAINERS + "/" + encodeURIComponent(id));
+  confirmYes.setAttribute("aria-disabled", "false");
+  if (!ok(answer) && answer.status !== 404) {
+    confirmWords.textContent = needsMacWords("It could not be deleted just now. Try again in a moment.");
+    return;
+  }
+  kept.delete(id);
+  confirmBox.hidden = true;
+  announce("Deleted.");
+  location.hash = LIST_HASH;
+});
+
+// ---- making one ------------------------------------------------------------------------------------
+
+let making = false;
+
+async function showMake(ask: MakeAsk, moved: boolean, mine0: number): Promise<void> {
+  makeView.hidden = false;
+  makeFail.hidden = true;
+  makeWait.hidden = true;
+  makeActs.hidden = true;
+  makeCost.hidden = true;
+  setTitle("A new explainer");
+  const [state, what] = await Promise.all([getJson(API_EXPLAINERS + "?concept=-"), whatWords(ask)]);
+  if (mine0 !== shown) return;
+  makeWhat.replaceChildren(...inlineMathNodes(what));
+  const got = state.status === 200 ? asExplainerList(state.body) : null;
+  if (got === null || !got.on) {
+    // Nothing can be made: one plain line, and no button that would do nothing.
+    makeCost.textContent = got === null ? needsMacWords("The tutor cannot be reached just now. Try again in a moment.") : (got.reason ?? "The tutor is not switched on on your Mac yet") + ".";
+    makeCost.hidden = false;
+  } else {
+    makeCost.textContent = MAKE_COST;
+    makeCost.hidden = false;
+    makeActs.hidden = false;
+  }
+  makeGo.onclick = () => void make(ask, mine0);
+  if (moved) makeHeading.focus({ preventScroll: true });
+}
+
+async function whatWords(ask: MakeAsk): Promise<string> {
+  let place = "";
+  if (ask.concept !== undefined) {
+    const c = await getJson(routePath({ kind: "concept", id: ask.concept }));
+    place = "Of the idea: " + ((c.status === 200 ? asConcept(c.body)?.concept?.title : null) ?? ask.concept) + ".";
+  } else if (ask.problem !== undefined) {
+    const p = await getJson(routePath({ kind: "problem", id: ask.problem }));
+    place = "Of the idea behind: " + ((p.status === 200 ? asProblem(p.body)?.problem?.title : null) ?? "this problem") + ".";
+  } else if (ask.unit !== undefined) place = "Of this unit of your course.";
+  return [place, ask.question !== undefined ? "Your question: " + ask.question : ""].filter((s) => s !== "").join(" ");
+}
+
+async function make(ask: MakeAsk, mine0: number): Promise<void> {
+  if (making) return;
+  making = true;
+  makeActs.hidden = true;
+  makeCost.hidden = true;
+  makeFail.hidden = true;
+  makeWaitWords.textContent = MAKING;
+  makeWait.hidden = false;
+  const answer = await postJson(API_EXPLAINERS_MAKE, makeBody(ask));
+  making = false;
+  makeWait.hidden = true;
+  const body = answer.body as { on?: boolean; reason?: string; explainer?: { id?: string } } | null;
+  if (answer.status === 200 && body?.on === true && typeof body.explainer?.id === "string") {
+    announce("The explainer is ready.");
+    // The making is done: the address becomes the explainer's, so Back and a reload do not make another.
+    history.replaceState(null, "", keptHash(body.explainer.id));
+    if (mine0 === shown) void show(true);
+    return;
+  }
+  makeFailWords.textContent = answer.status === 200 && body?.on === false ? (body.reason ?? "The tutor is not switched on on your Mac yet") + "." : answer.status === null ? needsMacWords(makeFailure(null, null)) : makeFailure(answer.status, answer.body);
+  makeFail.hidden = false;
+  makeGo.textContent = "Try again";
+  makeActs.hidden = false;
+  makeGo.focus();
+}
+
+// ---- the address -----------------------------------------------------------------------------------
+
+const EXPLAINER_VIEW_KEY = "lara-course-view.explainer";
+function storedExplainerView(): ExplainerView {
+  try {
+    return localStorage.getItem(EXPLAINER_VIEW_KEY) === "read" ? "read" : "watch";
+  } catch {
+    return "watch";
+  }
+}
+function keepExplainerView(v: ExplainerView): void {
+  try {
+    localStorage.setItem(EXPLAINER_VIEW_KEY, v);
+  } catch {
+    // kept for this visit only
+  }
+}
+
+async function show(moved: boolean): Promise<void> {
+  const mine0 = ++shown;
+  const route: PajRoute = parsePajHash(location.hash, demoScenes.length);
+  hideAll();
+  if (route.kind === "demo") {
+    showStage(scenesFor(frameNow())[route.index]!, moved);
+    return;
+  }
+  // A link that names no view opens the one last chosen for an explainer (kept for explainers alone).
+  if (route.kind === "kept") return showKept(route.id, /[?&]view=/.test(location.hash) ? route.view : storedExplainerView(), moved, mine0);
+  if (route.kind === "make") {
+    makeGo.textContent = "Make it";
+    return showMake(route.ask, moved, mine0);
+  }
+  return showList(route.kind === "concept" ? route.id : null, moved, mine0);
+}
+
+addEventListener("hashchange", () => void show(true));
 // Turning a phone, or a window narrowed past the line, lays the scene out again for its frame.
 narrow.addEventListener("change", () => {
-  if (current !== null && !(mounted?.player.view().playing ?? false)) show(false);
+  if (current !== null && !(mounted?.player.view().playing ?? false)) void show(false);
 });
-show(false);
+void show(false);

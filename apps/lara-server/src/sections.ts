@@ -13,13 +13,14 @@
  * change to the implicit section first writes it down as a real one, in the same write.
  */
 import {
-  compareSections,
   ContractError,
-  contentFields,
   cursorAt,
+  DEFAULT_SHOW,
   type Entry,
-  type ExplainerContent,
-  type InkContent,
+  type FoldedSections,
+  foldSections as foldSectionsShared,
+  IMPLICIT_ORDER,
+  IMPLICIT_SECTION,
   isPageId,
   isRecord,
   isSectionId,
@@ -32,35 +33,13 @@ import {
   orderBetween,
   payloadBytes,
   readChange,
-  type SectionContent,
-  type SectionKind,
-  type SectionShow,
-  type TextContent,
+  type Section,
 } from "lara-delat";
 import type { ChangeLog } from "./changelog.ts";
-import { foldEntries, MAC_PAGE_DEVICE } from "./store.ts";
+import { MAC_PAGE_DEVICE, readLinjeStroke } from "./store.ts";
 
-/** The id of the implicit section of a page that has strokes and no sections yet. */
-export const IMPLICIT_SECTION = "all-ink";
-/** Its order key: the middle, so sections can go before and after it. */
-export const IMPLICIT_ORDER = "V";
-export const DEFAULT_SHOW: SectionShow = { as: "typed" };
-
-/** A section as the page gets it: the payload's own fields, with times, and implicit when it is the page's implicit ink section. */
-export interface Section {
-  readonly id: string;
-  readonly page: string;
-  readonly order: string;
-  readonly kind: SectionKind;
-  readonly ink?: InkContent;
-  readonly text?: TextContent;
-  readonly explainer?: ExplainerContent;
-  readonly show: SectionShow;
-  /** Epoch milliseconds, as the writing device gave them. */
-  readonly created: number;
-  readonly updated: number;
-  readonly implicit?: true;
-}
+export { DEFAULT_SHOW, IMPLICIT_ORDER, IMPLICIT_SECTION };
+export type { FoldedSections, Section };
 
 /** A request the section store refuses; the server answers 400 bad-request with the message. */
 export class SectionInputError extends Error {
@@ -72,83 +51,9 @@ export class SectionExistsError extends Error {
   override name = "SectionExistsError";
 }
 
-interface Live {
-  id: string;
-  page: string;
-  order: string;
-  content: SectionContent;
-  show: SectionShow;
-  created: number;
-  updated: number;
-  removed: boolean;
-}
-
-function toSection(s: Live): Section {
-  return { id: s.id, page: s.page, order: s.order, ...contentFields(s.content), show: s.show, created: s.created, updated: s.updated } as Section;
-}
-
-export interface FoldedSections {
-  /** Live sections, in order; the implicit one when the page has strokes and no section entries. */
-  readonly sections: readonly Section[];
-  /** Whether any section entry names the page: then there is no implicit section. */
-  readonly written: boolean;
-  /** Every id an add has used on the page, removed ones too. */
-  readonly used: ReadonlySet<string>;
-  readonly skipped: number;
-}
-
-/** Folds a page's entries into its sections. Pure. */
+/** Folds a page's entries into its sections (lara-delat's foldSections, strokes read by linje). Pure. */
 export function foldSections(entries: readonly LoggedEntry[], page: string): FoldedSections {
-  const byId = new Map<string, Live>();
-  let written = false;
-  let skipped = 0;
-  for (const { entry } of entries) {
-    if (entry.kind !== KIND_SECTION_ADD && entry.kind !== KIND_SECTION_SET && entry.kind !== KIND_SECTION_REMOVE) continue;
-    let change;
-    try {
-      change = readChange(entry.kind, entry.payload);
-    } catch {
-      skipped += 1;
-      continue;
-    }
-    if (change.kind !== "section.add" && change.kind !== "section.set" && change.kind !== "section.remove") continue;
-    if (change.page !== page) continue;
-    written = true;
-    const old = byId.get(change.section);
-    if (change.kind === "section.add") {
-      if (old) continue;
-      byId.set(change.section, { id: change.section, page, order: change.order, content: change.content, show: change.show, created: entry.time, updated: entry.time, removed: false });
-    } else if (change.kind === "section.set") {
-      if (!old || old.removed) continue;
-      if (change.content && change.content.kind !== old.content.kind) continue;
-      if (change.order !== undefined) old.order = change.order;
-      if (change.content) old.content = change.content;
-      if (change.show) old.show = change.show;
-      old.updated = entry.time;
-    } else if (old) old.removed = true;
-  }
-  const live = [...byId.values()].filter((s) => !s.removed).sort(compareSections);
-  let sections: Section[] = live.map(toSection);
-  if (!written) {
-    const strokes = foldEntries(entries, page).strokes;
-    if (strokes.length > 0) {
-      const times = entries.filter((e) => e.entry.kind === "stroke.add").map((e) => e.entry.time);
-      sections = [
-        {
-          id: IMPLICIT_SECTION,
-          page,
-          order: IMPLICIT_ORDER,
-          kind: "ink",
-          ink: { strokeIds: strokes.map((s) => s.id) },
-          show: DEFAULT_SHOW,
-          created: Math.min(...times),
-          updated: Math.max(...times),
-          implicit: true,
-        },
-      ];
-    }
-  }
-  return { sections, written, used: new Set(byId.keys()), skipped };
+  return foldSectionsShared(entries, page, readLinjeStroke);
 }
 
 export interface SectionStore {

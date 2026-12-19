@@ -10,11 +10,21 @@ export interface InlinePart {
   readonly text: string;
 }
 
+/**
+ * Whether what lies between two $ signs holds a sign only mathematics uses: a LaTeX command
+ * ("\cdot", "\frac"), a relation or script sign (= < > ^ _ { }), or an operator between two
+ * numbers ("2 + 3"). Such a pair is always a formula, never money: "$2 \cdot 3$" is maths.
+ */
+export function hasMathSign(inner: string): boolean {
+  return /\\[a-zA-Z]+|[=<>^_{}]|\d\s*[-+*/×·−]\s*\(?\d/.test(inner);
+}
+
 const MATH = /\\\$|\$\$([^$]+)\$\$|\$([^$\n]+)\$|\\\(([\s\S]+?)\\\)|\\\[([\s\S]+?)\\\]/g;
 
 /**
  * A sentence cut into words and formulas. "$2$" and "$ x^2 $" are formulas; "$5 and $6" is money, since what lies
- * between its signs starts with a number and runs on past a space; an escaped "\\$" is a dollar sign.
+ * between its signs starts with a number and runs on past a space, with no sign only mathematics
+ * uses (hasMathSign: "$2 \cdot 3$" is a formula); an escaped "\\$" is a dollar sign.
  */
 export function splitInlineMath(text: string): InlinePart[] {
   const out: InlinePart[] = [];
@@ -34,7 +44,7 @@ export function splitInlineMath(text: string): InlinePart[] {
       continue;
     }
     const inline = m[2];
-    if (inline !== undefined && /^\s*[0-9]/.test(inline) && /\S\s+\S|\s$/.test(inline)) {
+    if (inline !== undefined && !hasMathSign(inline) && /^\s*[0-9]/.test(inline) && /\S\s+\S|\s$/.test(inline)) {
       // Money: keep the first sign as text and read on from just after it, so "$5 and $6" stays words.
       words += "$";
       at = index + 1;

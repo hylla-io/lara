@@ -16,15 +16,42 @@
 <main class="page" id="list-view">
   <div class="head">
     <h1 id="list-h" tabindex="-1">Explainers</h1>
-    <p class="lede">Short animated scenes with captions. Pick one to watch.</p>
+    <p class="lede" id="list-lede">Short animated scenes with captions. Pick one to watch.</p>
   </div>
-  <ul class="rows" id="explainer-list" aria-labelledby="list-h"></ul>
+  <p class="small muted" id="mine-none" hidden></p>
+  <ul class="rows" id="my-explainers" aria-labelledby="list-h" hidden></ul>
+  <details class="more sect" id="examples">
+    <summary>Examples</summary>
+    <div class="body"><ul class="rows" id="explainer-list" aria-label="Examples"></ul></div>
+  </details>
+</main>
+<main class="page" id="make-view" hidden>
+  <div class="head">
+    <h1 id="make-h" tabindex="-1">A new explainer</h1>
+    <p class="lede" id="make-what"></p>
+  </div>
+  <div class="btns sect" id="make-acts"><button class="btn primary lg" type="button" id="make-go">Make it</button></div>
+  <p class="small muted" id="make-cost"></p>
+  <p class="xr-making" id="make-wait" role="status" hidden><span class="spin" aria-hidden="true"></span><span id="make-wait-words"></span></p>
+  <div class="note bad sect" id="make-fail" role="alert" hidden><p id="make-fail-words"></p></div>
+</main>
+<main class="page xr-read" id="read-view" hidden>
+  <div class="head">
+    <h1 id="read-h" tabindex="-1"></h1>
+    <p class="lede" id="read-gist"></p>
+  </div>
+  <ol class="xr-steps" id="read-steps"></ol>
+  <div id="read-more"></div>
 </main>
 <main class="stage explainer" id="stage-view" hidden>
   <h1 class="explainer-h" id="stage-h" tabindex="-1"></h1>
   <div class="explainer-player" id="player"></div>
   <div class="ev" id="voice" hidden></div>
 </main>
+<div class="xr-confirm" id="confirm" role="alertdialog" aria-labelledby="confirm-words" hidden>
+  <p id="confirm-words"></p>
+  <div class="btns"><button class="btn primary" type="button" id="confirm-yes">Delete</button><button class="btn" type="button" id="confirm-no">Keep it</button></div>
+</div>
 </div>
 </div>
 </body>

@@ -151,9 +151,18 @@ export interface ConceptHit {
 export const FALLBACKS = ["not-ready", "building", "unreachable", "spent", "failed"] as const;
 export type Fallback = (typeof FALLBACKS)[number];
 
+/** A kept explainer the search found by its words; it opens at /paj.html#x/<id>. */
+export interface ExplainerSearchHit {
+  readonly id: string;
+  readonly title: string;
+  readonly snippet: string;
+}
+
 export interface SearchAnswer {
   readonly hits: readonly SearchHit[];
   readonly concepts: readonly ConceptHit[];
+  /** Empty when the server lists none (an older server, or none kept). */
+  readonly explainers: readonly ExplainerSearchHit[];
   readonly meaning: "on" | "off";
   readonly fallback: Fallback | null;
 }
@@ -420,8 +429,16 @@ export function parseSearch(v: unknown): SearchAnswer {
     if (id === undefined || title === undefined || by === undefined) continue;
     concepts.push({ id, title, gist: str(r?.gist, 600) ?? "", by });
   }
+  const explainers: ExplainerSearchHit[] = [];
+  for (const x of Array.isArray(o?.explainers) ? (o.explainers as unknown[]).slice(0, 20) : []) {
+    const r = rec(x);
+    const id = str(r?.id, 200);
+    const title = str(r?.title, 300);
+    if (id === undefined || title === undefined || id === "") continue;
+    explainers.push({ id, title, snippet: str(r?.snippet, 2000) ?? "" });
+  }
   const fallback = oneOf(o?.fallback, FALLBACKS) ?? null;
-  return { hits, concepts, meaning, fallback };
+  return { hits, concepts, explainers, meaning, fallback };
 }
 
 // ---- requests ------------------------------------------------------------------------------

@@ -31,9 +31,20 @@ test("drawMath gives text for glyphs, a line for a fraction bar, a path for a ra
   expect(JSON.stringify(shapes)).not.toMatch(/NaN|Infinity/);
 });
 
-test("a function name is upright, a variable italic", () => {
+test("a function name is one upright word, a variable italic", () => {
   const f = drawMath(math("\\sin x", { at: [0, 0] }));
-  expect(f.map((s) => (s.kind === "text" ? s.fontStyle : "?"))).toEqual(["normal", "normal", "normal", "italic"]);
+  expect(f.map((s) => (s.kind === "text" ? [s.text, s.fontStyle] : "?"))).toEqual([["sin", "normal"], ["x", "italic"]]);
+});
+
+test("every named operator is drawn as one upright word, never as spaced letters", () => {
+  for (const name of ["lim", "sin", "cos", "tan", "log", "ln", "exp", "max", "min", "sup", "inf", "det", "dim", "ker", "gcd"]) {
+    const f = drawMath(math("\\" + name + "_{n} a", { at: [0, 0] }));
+    const word = f.find((s) => s.kind === "text" && s.text === name);
+    expect([name, word?.kind === "text" ? word.fontStyle : null]).toEqual([name, "normal"]);
+    expect(f.some((s) => s.kind === "text" && s.text === name[0])).toBe(false);
+  }
+  const custom = drawMath(math("\\operatorname{rank} A", { at: [0, 0] }));
+  expect(custom.filter((s) => s.kind === "text").map((s) => (s.kind === "text" ? s.text : ""))).toEqual(["rank", "A"]);
 });
 
 test("a stretched paren is drawn as a curve, a small one as text", () => {

@@ -4,6 +4,7 @@
  * map model every level of the course can be drawn as. No DOM here; course-page.ts and
  * content-views.ts draw from these.
  */
+import { hasMathSign } from "./math-inline.ts";
 import type { AnswerReply, ConceptBody, ConceptView, CourseView, GameBody, GameView, GraphView, HintReply, MasteryView, NextThing, ProblemBody, ProblemView, TrackView } from "lara-delat";
 
 export const COURSE_PAGE = "/course.html";
@@ -65,6 +66,8 @@ export const tutorHref = (about?: { readonly concept?: string; readonly problem?
 // ---- the views of one content --------------------------------------------------------------------
 
 export const VIEW_KEY = "lara-course-view";
+/** The view is remembered for each kind of level (today, a track, a concept), never one for all. */
+export const viewKeyOf = (kind: string): string => VIEW_KEY + "." + kind;
 /**
  * The views of one level, named after the explainer pages they follow (.hylla/explain/site):
  * learn (option 1, the clear path), atlas (option 2, the map), walk (option 3, one stop at a
@@ -221,8 +224,8 @@ export function splitMath(text: string): { readonly math: boolean; readonly text
   let at = 0;
   for (let m = re.exec(text); m !== null; m = re.exec(text)) {
     const latex = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").trim();
-    // "$5 and $6" is money, not math: a part must hold more than a number.
-    if (m[2] !== undefined && (/^\s|\s$/.test(m[2]) || /^[\d.,\s]+$/.test(m[2]))) continue;
+    // "$5 and $6" is money, not math: a part must hold more than a number, or a sign only maths uses ("$2 \cdot 3$").
+    if (m[2] !== undefined && !hasMathSign(m[2]) && (/^\s|\s$/.test(m[2]) || /^[\d.,\s]+$/.test(m[2]))) continue;
     if (m.index > at) out.push({ math: false, text: text.slice(at, m.index) });
     if (latex !== "") out.push({ math: true, text: latex });
     at = m.index + m[0].length;
@@ -525,11 +528,13 @@ export interface Stop {
   readonly unit: number;
   readonly inUnit: number;
   readonly unitSize: number;
+  /** The title is only the book's number ("Theorem 8.2"): not offered as a surprise. */
+  readonly numbered?: boolean;
 }
 
 /** Every idea of a track as one path, unit after unit. */
 export function stopsOf(t: TrackBody, now: number): Stop[] {
-  return t.units.flatMap((u, unit) => u.concepts.map((c, inUnit): Stop => ({ id: c.id, title: c.title, gist: c.gist, state: stateClass(c.mastery, now), unit, inUnit, unitSize: u.concepts.length })));
+  return t.units.flatMap((u, unit) => u.concepts.map((c, inUnit): Stop => ({ id: c.id, title: c.title, gist: c.gist, state: stateClass(c.mastery, now), unit, inUnit, unitSize: u.concepts.length, ...(c.numbered === true ? { numbered: true } : {}) })));
 }
 
 /** Where a walk starts on a track: the unit asked for, else the first idea not yet known. */

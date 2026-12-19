@@ -34,7 +34,7 @@ import {
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256Hex } from "lara-delat";
-import { type Embedder, type EmbedRequest, fromEnv, isModelError, type Ledger, withEmbedLimits } from "uttag";
+import { EMBED_INPUT_SHAPE, type Embedder, type EmbedRequest, fromEnv, isModelError, type Ledger, providerMessage, withEmbedLimits } from "uttag";
 import type { TextFile } from "./files.ts";
 import { spent } from "./reader.ts";
 import type { EmbedSpec } from "./rules.ts";
@@ -90,6 +90,8 @@ export interface ConceptDoc {
   /** The one-line gist. */
   readonly gist: string;
   readonly aliases: readonly string[];
+  /** Its only name is its book's label ("Theorem 6.4"): it is ranked below every named concept. */
+  readonly numbered?: boolean;
 }
 
 export interface ConceptHit {
@@ -191,9 +193,66 @@ export function isTransient(error: unknown): boolean {
   return error.kind === "unreachable" || (error.kind === "provider-error" && error.status !== undefined && TRANSIENT_STATUS.has(error.status));
 }
 
-/** Whether a failed call that held pictures may be the service refusing pictures (a 400, 415 or 422). */
+/** Words of a provider's error that name the picture itself. */
+const PICTURE_WORDS = /\b(image|images|image_url|picture|pictures|multimodal|modality|modalities|vision)\b/iu;
+/** Words of a schema error: the request's shape was turned away, which is a bug of ours, never a refusal of pictures. */
+const SCHEMA_WORDS = /invalid_union|invalid_type|unrecognized_keys|expected string|received object|expected array/iu;
+
+/** Whether a failed call is the service turning the request's shape away (a schema or union 400): a bug to surface. */
+export function isShapeRefusal(error: unknown): boolean {
+  return isModelError(error, "provider-error") && error.status !== undefined && error.status >= 400 && error.status < 500 && SCHEMA_WORDS.test(error.detail ?? "");
+}
+
+/**
+ * Why a failed call that held pictures is the service refusing the picture, or null when it is not
+ * one: only a 400, 415 or 422 whose own words name the picture (image, image_url, modality, ...)
+ * and that is not a schema error. A bare 400, or one about the request's shape, is not a refusal.
+ * The reason is the provider's message, short, for the saved state.
+ */
+export function pictureRefusalReason(error: unknown): string | null {
+  if (!isModelError(error, "provider-error") || !(error.status === 400 || error.status === 415 || error.status === 422)) return null;
+  if (isShapeRefusal(error)) return null;
+  const said = providerMessage(error) ?? "";
+  if (!PICTURE_WORDS.test(said)) return null;
+  return `${error.status}: ${said.slice(0, 160)}`;
+}
+
+/** Whether a failed call that held pictures is the service refusing pictures (pictureRefusalReason). */
 export function mayBePictureRefusal(error: unknown): boolean {
-  return isModelError(error) && error.kind === "provider-error" && (error.status === 400 || error.status === 415 || error.status === 422);
+  return pictureRefusalReason(error) !== null;
+}
+
+/** A saved refusal of pictures is tried again after this long. */
+export const PICTURE_REFUSAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The search state saved beside the index: a refusal of pictures, with what it holds for. */
+export interface PictureRefusalState {
+  readonly picturesRefused: true;
+  /** The provider's words, short. */
+  readonly reason: string;
+  /** EMBED_INPUT_SHAPE when it was refused: a refusal of another shape is tried again. */
+  readonly shape: number;
+  /** The embedder's id when it was refused. */
+  readonly model: string | null;
+  /** When it was refused, ms since the epoch. */
+  readonly at: number;
+}
+
+/**
+ * Whether a saved state still holds: a refusal of this shape, this model, younger than the TTL.
+ * A state from before the shape was saved ({ picturesRefused: true } alone) does not hold.
+ */
+export function refusalHolds(text: string | null, model: string | null, now: number): PictureRefusalState | null {
+  if (text === null) return null;
+  let s: Partial<PictureRefusalState>;
+  try {
+    s = JSON.parse(text) as Partial<PictureRefusalState>;
+  } catch {
+    return null;
+  }
+  if (s?.picturesRefused !== true || s.shape !== EMBED_INPUT_SHAPE || typeof s.at !== "number" || typeof s.reason !== "string") return null;
+  if ((s.model ?? null) !== model || now - s.at >= PICTURE_REFUSAL_TTL_MS || now < s.at) return null;
+  return s as PictureRefusalState;
 }
 
 /** The embedder with up to RETRY_DELAYS_MS.length more tries for a transient failure; each try goes through the cap again. */
@@ -376,10 +435,16 @@ export function conceptSearchText(c: ConceptDoc): string {
 const CONCEPT_MARK = "concept:";
 const conceptsKey = (concepts: readonly ConceptDoc[]): string => JSON.stringify(concepts.map((c) => [c.id, conceptSearchText(c)]));
 
-/** Concept hits from a word ranking and a meaning ranking, fused; at most MAX_CONCEPT_HITS. */
-function conceptHits(concepts: readonly ConceptDoc[], words: readonly string[], meaning: readonly string[]): ConceptHit[] {
+/**
+ * Concept hits from a word ranking and a meaning ranking, fused; at most MAX_CONCEPT_HITS. A
+ * concept named only by its book's label ("Theorem 6.4") comes after every named concept found.
+ */
+export function conceptHits(concepts: readonly ConceptDoc[], words: readonly string[], meaning: readonly string[]): ConceptHit[] {
   const byId = new Map(concepts.map((c) => [c.id, c]));
-  return hybridRank({ words, vectors: meaning, limit: MAX_CONCEPT_HITS }).flatMap((f) => {
+  const fused = hybridRank({ words, vectors: meaning, limit: concepts.length });
+  const named = fused.filter((f) => byId.get(f.id)?.numbered !== true);
+  const numbered = fused.filter((f) => byId.get(f.id)?.numbered === true);
+  return [...named, ...numbered].slice(0, MAX_CONCEPT_HITS).flatMap((f) => {
     const c = byId.get(f.id);
     if (c === undefined) return [];
     const by = f.wordRank !== undefined && f.vectorRank !== undefined ? "both" : f.vectorRank !== undefined ? "meaning" : "words";
@@ -455,8 +520,10 @@ export interface MeaningDeps {
   /** Sent as dimensions on every call; null or absent sends none. */
   readonly dimensions?: number | null;
   readonly files: IndexFiles;
-  /** Remembers that the service refused pictures, beside the index. */
+  /** Remembers that the service refused pictures, beside the index (PictureRefusalState). */
   readonly state?: TextFile;
+  /** The clock for the saved refusal's age; real time by default. */
+  readonly now?: () => number;
   /** Every search document now; read when the index is updated. */
   readonly docs: () => Promise<SearchDoc[]>;
   /** The course's concepts now; none when absent. */
@@ -489,10 +556,16 @@ export async function meaningSearcher(deps: MeaningDeps): Promise<Searcher> {
   } catch {
     deps.log("lara-server: the search index could not be read; it is built again");
   }
+  const now = deps.now ?? Date.now;
   let picturesRefused = false;
   try {
     const text = (await deps.state?.read()) ?? null;
-    picturesRefused = text !== null && (JSON.parse(text) as { picturesRefused?: unknown }).picturesRefused === true;
+    picturesRefused = refusalHolds(text, embedder.id ?? null, now()) !== null;
+    if (!picturesRefused && text !== null && text.includes('"picturesRefused":true')) {
+      // A refusal of an older request shape, another model, or too old: pictures are tried again.
+      deps.log("lara-server: a saved refusal of pictures no longer holds (another request shape, model or age); pictures are tried again");
+      await deps.state?.write("{}\n").catch(() => deps.log("lara-server: the search state could not be written"));
+    }
   } catch {
     picturesRefused = false;
   }
@@ -524,13 +597,22 @@ export async function meaningSearcher(deps: MeaningDeps): Promise<Searcher> {
       return key !== undefined && deps.picture !== undefined ? { ...item, picture: pictureOf(key) } : item;
     });
     for (const c of concepts) items.push({ id: CONCEPT_MARK + c.id, kind: "concept", text: conceptSearchText(c) });
-    const r = await updateIndex(index, items, embedder, { tag: "index", ...asked, signal, sendPictures: !picturesRefused, picturesRefused: mayBePictureRefusal });
+    let reason = "";
+    const refused = (e: unknown): boolean => {
+      const why = pictureRefusalReason(e);
+      if (why !== null) reason = why;
+      return why !== null;
+    };
+    const r = await updateIndex(index, items, embedder, { tag: "index", ...asked, signal, sendPictures: !picturesRefused, picturesRefused: refused });
     if (r.picturesRefused === true && !picturesRefused) {
       picturesRefused = true;
       deps.log("lara-server: the embedding service refused pictures; notes are indexed by their text and a caption");
-      await deps.state?.write(JSON.stringify({ picturesRefused: true }) + "\n").catch(() => deps.log("lara-server: the search state could not be written"));
+      const saved: PictureRefusalState = { picturesRefused: true, reason, shape: EMBED_INPUT_SHAPE, model: embedder.id ?? null, at: now() };
+      await deps.state?.write(JSON.stringify(saved) + "\n").catch(() => deps.log("lara-server: the search state could not be written"));
     }
-    if (r.error !== undefined) deps.log("lara-server: the search index update stopped (" + ((r.error as { kind?: string }).kind ?? (r.error as Error).name) + "); it is tried again after the next change");
+    if (r.error !== undefined && isShapeRefusal(r.error)) {
+      deps.log("lara-server: the embedding service turned the request's shape away (" + String((r.error as { status?: number }).status) + ", a schema error): a bug in lara, not a refusal of pictures; nothing is remembered and it is tried again after the next change");
+    } else if (r.error !== undefined) deps.log("lara-server: the search index update stopped (" + ((r.error as { kind?: string }).kind ?? (r.error as Error).name) + "); it is tried again after the next change");
     else indexedConcepts = conceptsKey(concepts);
     const withPictures = new Set(items.filter((i) => i.picture !== undefined).map((i) => i.id));
     picturesSent = (r.index?.items ?? []).some((i) => withPictures.has(i.id) && i.pictureLeftOut !== true);

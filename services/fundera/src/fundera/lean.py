@@ -21,6 +21,7 @@ stand against that:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -49,6 +50,11 @@ INSTALL_HELP = (
     "several gigabytes."
 )
 _PASSED_ENV = ("PATH", "HOME", "ELAN_HOME", "LANG", "TMPDIR")
+# The statement the warm-up checks: it needs Mathlib loaded and nothing else.
+WARM_STATEMENT = "theorem fundera_warm : True"
+# The warm-up may take longer than a check: a cold load of Mathlib took 60 to 70 s on this Mac.
+WARM_TIMEOUT_SECONDS = 300.0
+_log = logging.getLogger("fundera")
 _TEXT_MESSAGE = re.compile(r"^(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): (?P<sev>error|warning|info|information): ?(?P<msg>.*)$")
 
 
@@ -117,13 +123,52 @@ class LeanService:
         self._lean_path: str | None = None
         self._tools: dict[str, Any] | None = None
         self._tools_lock = threading.Lock()
+        # "off" (never warmed), "warming", "ready" or "failed"; /health shows it.
+        self._warm = "off"
+        self._warm_lock = threading.Lock()
 
     def tools(self) -> dict[str, Any]:
-        """What /health shows. Found once (main calls this at start); the programs do not change while it runs."""
+        """What /health shows. Found once (main calls this at start); the programs do not change while it runs.
+
+        "warm" says whether Mathlib has been loaded once: "warming" while the first load runs.
+        """
         with self._tools_lock:
             if self._tools is None:
                 self._tools = self._find_tools()
-            return dict(self._tools)
+            return {**self._tools, "warm": self._warm}
+
+    @property
+    def warm_state(self) -> str:
+        return self._warm
+
+    def warm(self) -> str:
+        """Checks a trivial statement once, with a longer time limit, so Mathlib is loaded and in the
+        system's file cache before the first real check, and the toolchain and LEAN_PATH are found.
+
+        A cold first check otherwise runs past FUNDERA_LEAN_TIMEOUT (measured: 71 s against 60 s).
+        Returns the new state; never raises. A warm-up already running is not started again.
+        """
+        with self._warm_lock:
+            if self._warm == "warming":
+                return self._warm
+            self._warm = "warming"
+        state = "failed"
+        try:
+            answer = self._statement({"lean": WARM_STATEMENT}, timeout=max(WARM_TIMEOUT_SECONDS, self._config.timeout_seconds))
+            state = "ready" if answer["elaborates"] else "failed"
+            if state == "failed":
+                _log.warning("lean: the warm-up gave no verdict: %s", answer.get("problem") or "Lean refused the warm-up statement")
+        except Exception as err:  # noqa: BLE001 - the warm-up must never take the service down
+            _log.warning("lean: the warm-up did not run: %s", type(err).__name__)
+        with self._warm_lock:
+            self._warm = state
+        return state
+
+    def warm_in_background(self) -> threading.Thread:
+        """Starts warm() on a daemon thread and returns it."""
+        thread = threading.Thread(target=self.warm, name="lean-warm", daemon=True)
+        thread.start()
+        return thread
 
     def _find_tools(self) -> dict[str, Any]:
         info: dict[str, Any] = {"project": str(self._config.project_dir) if self._config.project_dir else None}
@@ -158,11 +203,26 @@ class LeanService:
         return result
 
     def check_statement(self, payload: Mapping[str, Any]) -> dict[str, Any]:
-        """Whether a statement elaborates with "sorry" as its proof; see lean_statement."""
+        """Whether a statement elaborates with "sorry" as its proof; see lean_statement.
+
+        A check that ran past its time limit starts a warm-up in the background: the system has
+        likely dropped Mathlib from its file cache, and the next check should not be slow too.
+        """
+        answer = self._statement(payload)
+        if answer["timed_out"] and self._warm != "warming":
+            self.warm_in_background()
+        return answer
+
+    def _statement(self, payload: Mapping[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
         statement, imports, opens = lean_statement.read_request(payload)
         self._admit(statement.text, False)
         layout = lean_statement.statement_layout(statement, imports, opens)
-        return lean_statement.read_statement(self._check(layout.source), layout, statement)
+        result = self._check(layout.source, timeout=timeout)
+        answer = lean_statement.read_statement(result, layout, statement)
+        if answer["verdict"] == "none":
+            # Lean's own words go to this service's log only: they name files on this Mac.
+            _log.warning("lean: no verdict (exit %s): %s", result.get("exit_code"), lean_statement.no_verdict_words(result, layout)[:500])
+        return answer
 
     def try_tactics(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         """Which tactics of a fixed short list each close the statement alone, in one Lean run."""
@@ -185,7 +245,7 @@ class LeanService:
             )
         return source
 
-    def _check(self, source: str) -> dict[str, Any]:
+    def _check(self, source: str, *, timeout: float | None = None) -> dict[str, Any]:
         lean = self._runner.which("lean")
         if lean is None:
             raise LeanUnavailable(INSTALL_HELP)
@@ -200,9 +260,9 @@ class LeanService:
                 "Start fundera with --lean-unsandboxed to run them without one."
             )
         with self._gate.enter():
-            return self._run(source, lean=lean, lake=lake, project=project, sandbox=sandbox)
+            return self._run(source, lean=lean, lake=lake, project=project, sandbox=sandbox, timeout=timeout or self._config.timeout_seconds)
 
-    def _run(self, source: str, *, lean: str, lake: str | None, project: Path | None, sandbox: str | None) -> dict[str, Any]:
+    def _run(self, source: str, *, lean: str, lake: str | None, project: Path | None, sandbox: str | None, timeout: float) -> dict[str, Any]:
         toolchain = self._find_toolchain(lean, project)
         if toolchain is not None:
             lean = str(toolchain / "bin" / "lean")
@@ -227,7 +287,7 @@ class LeanService:
             env = {**_env(), "TMPDIR": str(folder)}
             if lean_path is not None:
                 env["LEAN_PATH"] = lean_path
-            result = self._runner.run(argv, cwd=folder, timeout=self._config.timeout_seconds, env=env)
+            result = self._runner.run(argv, cwd=folder, timeout=timeout, env=env)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         messages = parse_messages(result.stdout, str(path)) + parse_messages(result.stderr, str(path))
@@ -235,6 +295,8 @@ class LeanService:
         return {
             "checked": result.returncode == 0 and not result.timed_out and not errors,
             "timed_out": result.timed_out,
+            # Lean's exit: negative is a signal (-6: Lean aborted, as on its memory limit); None after a time-out.
+            "exit_code": result.returncode,
             "uses_sorry": any("sorry" in m["message"] for m in messages if m["severity"] == "warning"),
             "messages": messages,
             "sandboxed": sandbox is not None,

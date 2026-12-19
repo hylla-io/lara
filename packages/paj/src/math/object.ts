@@ -92,6 +92,50 @@ function italicIds(tree: MathNode): ReadonlySet<string> {
   return out;
 }
 
+/** The ids of named operators (\\lim, \\sin, \\log, \\operatorname{…}): their letters are one upright word. */
+function operatorIds(tree: MathNode): ReadonlySet<string> {
+  const out = new Set<string>();
+  const visit = (n: MathNode): void => {
+    if ((n.kind === "func" || n.kind === "bigop") && n.id !== undefined && /^[A-Za-z]{2,}/.test(n.name)) out.add(n.id);
+    for (const [key, value] of Object.entries(n)) {
+      if (key === "id") continue;
+      const kids = Array.isArray(value) ? value.flat(2) : [value];
+      for (const k of kids) if (typeof k === "object" && k !== null && "kind" in k) visit(k as MathNode);
+    }
+  };
+  visit(tree);
+  return out;
+}
+
+type Placed = { readonly it: ReturnType<typeof layoutMath>["items"][number]; readonly order: number };
+
+/**
+ * A named operator's letters, laid out one by one, as one glyph: "lim" is drawn as one word, set
+ * upright, and never as spaced letters "l i m" (each letter centred in its own rough box). Kept
+ * apart when hand strokes draw each glyph.
+ */
+function wordsWhole(placed: readonly Placed[], operators: ReadonlySet<string>, strokes: boolean): Placed[] {
+  if (strokes || operators.size === 0) return [...placed];
+  // A limit's scripts sort between its letters (by x), so the letters are gathered by their node.
+  const first = new Map<string, number>();
+  const out: (Placed | null)[] = [];
+  for (const p of placed) {
+    const at = p.it.kind === "glyph" && operators.has(p.it.nodeId) ? first.get(p.it.nodeId) : undefined;
+    const held = at === undefined ? null : out[at]!;
+    if (held === null || Math.abs(held.it.y - p.it.y) > 1e-6) {
+      if (p.it.kind === "glyph" && operators.has(p.it.nodeId) && at === undefined) first.set(p.it.nodeId, out.length);
+      out.push(p);
+      continue;
+    }
+    const a = held.it;
+    out[at!] = {
+      order: held.order,
+      it: { ...a, symbol: (a.symbol ?? "") + (p.it.symbol ?? ""), width: p.it.x + p.it.width - a.x, height: Math.max(a.height, p.it.height), depth: Math.max(a.depth, p.it.depth) },
+    };
+  }
+  return out.filter((p): p is Placed => p !== null);
+}
+
 const generation = (o: MathObject | undefined): number => (o === undefined ? 0 : 1 + generation(o.source ?? undefined));
 
 export function math(tex: string, options: MathOptions): MathObject {
@@ -106,10 +150,14 @@ export function math(tex: string, options: MathOptions): MathObject {
   const x0 = options.at[0] - (align === "middle" ? width / 2 : align === "end" ? width : 0);
   const y0 = options.at[1];
   const italic = italicIds(tree);
-  const placed = layout.items
-    .filter((it) => !(it.kind === "glyph" && (it.symbol ?? "").trim() === ""))
-    .map((it, order) => ({ it, order }))
-    .sort((a, b) => a.it.x - b.it.x || a.it.y - b.it.y || a.order - b.order);
+  const placed = wordsWhole(
+    layout.items
+      .filter((it) => !(it.kind === "glyph" && (it.symbol ?? "").trim() === ""))
+      .map((it, order) => ({ it, order }))
+      .sort((a, b) => a.it.x - b.it.x || a.it.y - b.it.y || a.order - b.order),
+    operatorIds(tree),
+    options.strokes !== undefined,
+  );
   const items = placed.map(({ it }, index): MathItem => {
     const itemSize = size * it.scale;
     const x = x0 + it.x * size;

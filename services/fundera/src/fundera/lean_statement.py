@@ -281,14 +281,71 @@ def _pretty(checks: dict[int, str], layout: Layout, statement: Statement) -> dic
     return {"statement": f"theorem {statement.name or 'claim'} {signature}", "signature": signature, "proposition": proposition}
 
 
+def _loose_messages(result: Mapping[str, Any], layout: Layout) -> list[dict[str, Any]]:
+    """What Lean said outside the caller's statement that can stop a check: an error in the header
+    (an import Lean could not load, at line 1), an error on a #check line, and any text with no
+    position (Lean's stderr, such as an abort on its memory limit)."""
+    loose = []
+    for message in result["messages"]:
+        line = message.get("line")
+        if line is None:
+            loose.append(message)
+        elif message["severity"] == "error" and (line in layout.check_lines or not _block_of(message, layout, 0)):
+            loose.append(message)
+    return loose
+
+
+def no_verdict_words(result: Mapping[str, Any], layout: Layout) -> str:
+    """Lean's own words when it gave no verdict, string contents left out; for the service's log only."""
+    return _redact(" ".join(str(m["message"]).strip() for m in _loose_messages(result, layout)).strip())
+
+
+def no_verdict_reason(result: Mapping[str, Any], layout: Layout) -> str:
+    """Why Lean gave no verdict, in plain words that name no file and quote nothing.
+
+    Seen with a real Lean: an import it cannot load is an error at line 1, outside the caller's
+    text; an abort on its memory limit is exit -6 with only a line on stderr. Both used to read
+    as "no errors and no verdict".
+    """
+    said = no_verdict_words(result, layout)
+    code = result.get("exit_code")
+    if "memory" in said and ("excessive" in said or "memory_exception" in said or "out of memory" in said):
+        return "Lean ran past its memory limit"
+    if "object file" in said or "unknown module" in said or "unknown package" in said:
+        return "Lean could not load its library (Mathlib)"
+    if isinstance(code, int) and code < 0:
+        return f"Lean stopped unexpectedly (signal {-code})"
+    if said:
+        return "Lean stopped with an error outside the statement"
+    if isinstance(code, int) and code != 0:
+        return f"Lean ended with exit {code} and said nothing"
+    return "Lean ended without printing the statement"
+
+
 def read_statement(result: Mapping[str, Any], layout: Layout, statement: Statement) -> dict[str, Any]:
-    """The /lean/check-statement answer from a Lean run of statement_layout."""
+    """The /lean/check-statement answer from a Lean run of statement_layout.
+
+    "verdict" is one of: "elaborates" (Lean printed the statement back), "refused" (Lean gave
+    errors in the caller's text), "timed-out", or "none": Lean ran but said nothing about the
+    statement; "problem" then says why in plain words. Only the first two judge the statement.
+    """
     messages, checks = _statement_messages(list(result["messages"]), layout)
     messages = [{**m, "message": _redact(m["message"])} for m in messages]
     errors = [m for m in messages if m["severity"] == "error"]
     pretty = _pretty(checks, layout, statement) if not errors else {"statement": None, "signature": None, "proposition": None}
+    elaborates = not errors and not result["timed_out"] and pretty["signature"] is not None
+    if result["timed_out"]:
+        verdict = "timed-out"
+    elif errors:
+        verdict = "refused"
+    elif elaborates:
+        verdict = "elaborates"
+    else:
+        verdict = "none"
     return {
-        "elaborates": not errors and not result["timed_out"] and pretty["signature"] is not None,
+        "elaborates": elaborates,
+        "verdict": verdict,
+        "problem": no_verdict_reason(result, layout) if verdict == "none" else None,
         "errors": errors,
         "warnings": [m for m in messages if m["severity"] == "warning"],
         **pretty,

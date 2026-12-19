@@ -49,6 +49,7 @@
       "name": "lara-server",
       "version": "0.0.0",
       "dependencies": {
+        "@hylla-io/paj": "workspace:*",
         "blicka": "workspace:*",
         "handstil": "workspace:*",
         "karta": "workspace:*",

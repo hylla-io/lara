@@ -1,0 +1,234 @@
+/**
+ * The board inside Zephium: the host's log (appletHost.log) is the source of truth. Every change
+ * is one log.append with the kinds and payloads the server's /sync/push takes; the board is that
+ * log read in local order (log.since, 500 a page) and folded by lara-delat's one reducer.
+ *
+ * The cursor (the last local order read) is kept in the host's kv. IndexedDB holds only a cache of
+ * the entries read up to that cursor, so the next open paints at once: when the cache is gone, or
+ * its cursor is not the kept one, the board reads the whole log again. Deleting it loses nothing.
+ * Entries this page appended are known by id, so reading them again later adds nothing.
+ */
+import { strokeFromJson } from "linje";
+import { ContractError, type Entry, isChangeKind, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, payloadBytes, readChange } from "lara-delat";
+
+/** Where the kept cursor lives in the host's kv. */
+export const BOARD_CURSOR_KEY = "lara.board.cursor";
+/** Entries asked for at once (the host's most). */
+export const SINCE_PAGE = 500;
+
+/** One entry as log.since gives it (zephium-mobile applet/calls.rs entry_json). */
+export interface HostEntry {
+  readonly order: number;
+  readonly id: string;
+  readonly device: string;
+  readonly seq: number;
+  readonly time: number;
+  readonly kind: string;
+  readonly payload: unknown;
+}
+
+/** The part of appletHost the board uses (the whole contract: apps/lara-applet/src/host.ts). */
+export interface BoardHost {
+  readonly log: {
+    append(entry: { kind: string; payload: Json; id: string }): Promise<{ order: number; id: string; device: string; seq: number; time: number }>;
+    since(order?: number, limit?: number): Promise<{ entries: readonly HostEntry[]; last: number; more: boolean }>;
+  };
+  readonly kv: {
+    get(key: string): Promise<unknown>;
+    set(key: string, value: Json): Promise<void>;
+  };
+}
+
+/** The losable cache of what was read: the entries up to a cursor. */
+export interface BoardCache {
+  load(): Promise<{ cursor: number; entries: LoggedEntry[] } | null>;
+  save(value: { cursor: number; entries: readonly LoggedEntry[] }): Promise<void>;
+}
+
+export class MemoryBoardCache implements BoardCache {
+  value: { cursor: number; entries: LoggedEntry[] } | null = null;
+  async load(): Promise<{ cursor: number; entries: LoggedEntry[] } | null> {
+    return this.value === null ? null : JSON.parse(JSON.stringify(this.value));
+  }
+  async save(value: { cursor: number; entries: readonly LoggedEntry[] }): Promise<void> {
+    this.value = JSON.parse(JSON.stringify(value));
+  }
+}
+
+/** A refusal before the entry reaches the log: the payload is one the server would refuse. */
+export class PayloadError extends Error {
+  override name = "PayloadError";
+}
+
+/**
+ * Checks a payload as the server's /sync/push does (lara-server sync.ts checkEntry): lara-delat's
+ * reader, the 256 KB bound, and a stroke read by linje. Throws PayloadError.
+ */
+export function checkPayload(kind: string, payload: Json): void {
+  if (!isChangeKind(kind)) throw new PayloadError("not a kind Lära writes: " + kind);
+  try {
+    const change = readChange(kind, payload);
+    if (change.kind === "stroke.add") strokeFromJson(change.stroke);
+  } catch (e) {
+    throw new PayloadError(e instanceof ContractError ? e.message : (e as Error).message);
+  }
+  if (payloadBytes(payload) > MAX_PAYLOAD_BYTES) throw new PayloadError("this change is larger than one change may be (256 KB)");
+}
+
+const entryOf = (e: HostEntry): LoggedEntry => ({ at: e.order, entry: { id: e.id, device: e.device, seq: e.seq, time: e.time, kind: e.kind, payload: e.payload as Json } });
+
+export class LogBoard {
+  readonly #host: BoardHost;
+  readonly #cache: BoardCache;
+  readonly #newId: () => string;
+  /** In local order. */
+  #entries: LoggedEntry[] = [];
+  readonly #ids = new Set<string>();
+  #cursor = 0;
+  #opened: Promise<{ fromCache: boolean }> | null = null;
+  #reading: Promise<number> | null = null;
+  readonly #listeners = new Set<() => void>();
+  /** The meta.seen of new entries: the server cursor this device has pulled to, when known. */
+  seen: string | null = null;
+
+  constructor(options: { readonly host: BoardHost; readonly cache: BoardCache; readonly newId?: () => string }) {
+    this.#host = options.host;
+    this.#cache = options.cache;
+    this.#newId = options.newId ?? (() => crypto.randomUUID());
+  }
+
+  /** Every entry read or appended, in local order. */
+  entries(): readonly LoggedEntry[] {
+    return this.#entries;
+  }
+
+  /** The last local order read from the log. */
+  get cursor(): number {
+    return this.#cursor;
+  }
+
+  /** Told after entries come in or go out. */
+  onChange(fn: () => void): () => void {
+    this.#listeners.add(fn);
+    return () => this.#listeners.delete(fn);
+  }
+
+  /** Reads the cache (when it matches the kept cursor) and then the log after it. Once. */
+  open(): Promise<{ fromCache: boolean }> {
+    this.#opened ??= (async () => {
+      const kept = await this.#host.kv.get(BOARD_CURSOR_KEY).catch(() => null);
+      const cached = await this.#cache.load().catch(() => null);
+      let fromCache = false;
+      if (typeof kept === "number" && cached !== null && cached.cursor === kept) {
+        for (const e of cached.entries) this.#take(e);
+        this.#cursor = kept;
+        fromCache = true;
+      }
+      await this.refresh();
+      return { fromCache };
+    })();
+    return this.#opened;
+  }
+
+  /** Reads what the log holds after the cursor; resolves the number of entries new to the board. */
+  refresh(): Promise<number> {
+    if (this.#reading) return this.#reading.then(() => this.refresh());
+    const run = (async () => {
+      let added = 0;
+      for (;;) {
+        const page = await this.#host.log.since(this.#cursor, SINCE_PAGE);
+        for (const e of page.entries) if (this.#take(entryOf(e))) added += 1;
+        const moved = page.last > this.#cursor;
+        if (moved) this.#cursor = page.last;
+        if (!page.more || !moved) break;
+      }
+      // The cache first, then the cursor: a cursor never names a cache that was not written.
+      try {
+        await this.#cache.save({ cursor: this.#cursor, entries: this.#entries.filter((e) => e.at <= this.#cursor) });
+        await this.#host.kv.set(BOARD_CURSOR_KEY, this.#cursor);
+      } catch {
+        // A cache that cannot be written only means the next open reads the log again.
+      }
+      if (added > 0) this.#tell();
+      return added;
+    })();
+    this.#reading = run;
+    return run.finally(() => {
+      if (this.#reading === run) this.#reading = null;
+    });
+  }
+
+  /**
+   * One change, as one log.append with a fresh lower-case uuid; resolves the entry once the host
+   * has it on disk. The payload is checked first as the server will check it.
+   */
+  async append(kind: string, payload: Json): Promise<LoggedEntry> {
+    const withSeen = this.seen !== null && this.seen !== "" && typeof payload === "object" && payload !== null && !Array.isArray(payload) && !("meta" in payload) ? ({ ...payload, meta: { seen: this.seen } } as Json) : payload;
+    checkPayload(kind, withSeen);
+    const id = this.#newId();
+    const got = await this.#host.log.append({ kind, payload: withSeen, id });
+    const logged: LoggedEntry = { at: got.order, entry: { id: got.id, device: got.device, seq: got.seq, time: got.time, kind, payload: withSeen } };
+    this.#take(logged);
+    this.#tell();
+    return logged;
+  }
+
+  /** Adds an entry not held yet, at its place in local order; false when its id is held. */
+  #take(e: LoggedEntry): boolean {
+    if (this.#ids.has(e.entry.id)) return false;
+    this.#ids.add(e.entry.id);
+    const list = this.#entries;
+    let i = list.length;
+    while (i > 0 && list[i - 1]!.at > e.at) i -= 1;
+    list.splice(i, 0, e);
+    return true;
+  }
+
+  #tell(): void {
+    for (const l of this.#listeners) {
+      try {
+        l();
+      } catch {
+        // One listener that throws leaves the others told.
+      }
+    }
+  }
+}
+
+/** The cache in IndexedDB: one database, one store, one value. Null when there is no IndexedDB. */
+export async function openIdbBoardCache(name = "lara-applet-board"): Promise<BoardCache | null> {
+  const factory = globalThis.indexedDB;
+  if (factory === undefined) return null;
+  const done = <T,>(r: IDBRequest<T>): Promise<T> =>
+    new Promise((resolve, reject) => {
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error ?? new Error("IndexedDB request failed"));
+    });
+  let db: IDBDatabase;
+  try {
+    const open = factory.open(name, 1);
+    open.onupgradeneeded = () => {
+      if (!open.result.objectStoreNames.contains("board")) open.result.createObjectStore("board");
+    };
+    db = await done(open);
+  } catch {
+    return null;
+  }
+  return {
+    async load() {
+      const v = (await done(db.transaction("board", "readonly").objectStore("board").get("entries"))) as { cursor?: unknown; entries?: unknown } | undefined;
+      return v && typeof v.cursor === "number" && Array.isArray(v.entries) ? { cursor: v.cursor, entries: v.entries as LoggedEntry[] } : null;
+    },
+    async save(value) {
+      const tx = db.transaction("board", "readwrite");
+      tx.objectStore("board").put({ cursor: value.cursor, entries: value.entries }, "entries");
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
+        tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+      });
+    },
+  };
+}
+
+export type { Entry };

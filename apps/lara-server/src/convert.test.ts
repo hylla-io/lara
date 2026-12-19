@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
 import type { Model as BlickaModel } from "blicka";
 import { fakeModel, type FakeStep, ModelError } from "uttag";
+import { openBlobStore } from "./blobs.ts";
 import { createCanvasStore } from "./canvas.ts";
+import { createCanvasApi } from "./canvas-api.ts";
 import { openChangeLog } from "./changelog.ts";
-import { checkReply, convertPicture, convertSchema, convertTask, createConverter, LEAN_BY, LEAN_NO_VERDICT_NOTE, LEAN_TIMED_OUT_NOTE, leanStep, LINES_FORM, RESTART_MESSAGE, type Timers, timeoutMessage } from "./convert.ts";
+import { checkReply, convertPicture, convertSchema, convertTask, createConverter, LEAN_BUSY_NOTE, LEAN_BY, LEAN_NO_VERDICT_NOTE, LEAN_TIMED_OUT_NOTE, leanNoVerdictNote, leanStep, LINES_FORM, RESTART_MESSAGE, type Timers, timeoutMessage, withLeanNote } from "./convert.ts";
 import type { LeanRoute, MathAnswer, MathDoor } from "./math.ts";
-import { counterIds, memoryLogFiles } from "./test-fakes.ts";
+import { counterIds, memoryBlobFiles, memoryLogFiles } from "./test-fakes.ts";
 
 const H = "d".repeat(64);
 const empty = { text: "", latex: "", lean: "", nodes: [], edges: [], note: "", doubts: [] };
@@ -94,6 +96,98 @@ test("lean: a check that ran past Lean's time limit, or gave no verdict and no e
   const none = await leanStep(mute.door, "theorem two_plus_two : 2 + 2 = 4", "2+2=4");
   expect(none.lean).toEqual({ statement: "theorem two_plus_two : 2 + 2 = 4", checked: "not-run" });
   expect(none.note).toBe(LEAN_NO_VERDICT_NOTE);
+});
+
+test("lean: no verdict never tells the learner to convert again; it names the service's reason and the Check again action", async () => {
+  const silent = fakeMath({ answers: { "check-statement": { kind: "passed", status: 200, body: JSON.stringify({ elaborates: false, verdict: "none", problem: "Lean ran past its memory limit", errors: [], timed_out: false }) } } });
+  const step = await leanStep(silent.door, "theorem eq : 2 + 2 = 4", "2 + 2 = 4");
+  expect(step).toEqual({ lean: { statement: "theorem eq : 2 + 2 = 4", checked: "not-run" }, note: 'Lean did not check this: Lean could not check this right now (Lean ran past its memory limit). Try "Check again".' });
+  for (const note of [LEAN_NO_VERDICT_NOTE, LEAN_TIMED_OUT_NOTE, LEAN_BUSY_NOTE, step.note!]) {
+    expect({ note, convertAgain: /convert again/i.test(note), checkAgain: note.includes('"Check again"'), pagePrefix: note.startsWith("Lean did not check this: ") }).toEqual({ note, convertAgain: false, checkAgain: true, pagePrefix: true });
+  }
+  expect(leanNoVerdictNote("  ")).toBe(LEAN_NO_VERDICT_NOTE);
+  expect(leanNoVerdictNote(7)).toBe(LEAN_NO_VERDICT_NOTE);
+  // The service busy warming Lean answers 503: said as such, not as a bare status.
+  const busy = fakeMath({ answers: { "check-statement": { kind: "passed", status: 503, body: JSON.stringify({ error: "Lean is busy" }) } } });
+  expect((await leanStep(busy.door, "theorem eq : 2 + 2 = 4", "")).note).toBe(LEAN_BUSY_NOTE);
+});
+
+test("withLeanNote keeps the reader's note and puts the new Lean note in place of the old one", () => {
+  const cases: Array<[string | undefined, string | undefined, string | undefined]> = [
+    ["The x may be a times sign. " + LEAN_NO_VERDICT_NOTE, undefined, "The x may be a times sign."],
+    ["The x may be a times sign. " + LEAN_NO_VERDICT_NOTE, LEAN_TIMED_OUT_NOTE, "The x may be a times sign. " + LEAN_TIMED_OUT_NOTE],
+    [LEAN_NO_VERDICT_NOTE, undefined, undefined],
+    [undefined, LEAN_BUSY_NOTE, LEAN_BUSY_NOTE],
+    ["Only the reader.", undefined, "Only the reader."],
+  ];
+  for (const [note, lean, want] of cases) expect(withLeanNote(note, lean)).toBe(want);
+});
+
+async function leanRegion(answers: Array<MathAnswer>) {
+  const log = await openChangeLog({ dir: "/data", files: memoryLogFiles() });
+  let clock = 1;
+  const canvas = createCanvasStore({ log, now: () => clock++, newId: counterIds() });
+  const sent: string[] = [];
+  let models = 0;
+  const math: MathDoor = {
+    status: async () => ({ ready: true }),
+    call: async () => ({ kind: "no-math", message: "not here" }),
+    lean: async ({ route, body }) => {
+      sent.push(route + " " + body);
+      return answers.shift() ?? { kind: "no-math", message: "the math service did not answer" };
+    },
+  };
+  const counting = { ...model([]), complete: async () => ((models += 1), Promise.reject(new Error("no model in a recheck"))) } as unknown as BlickaModel;
+  const converter = createConverter({ canvas, model: counting, math, log: () => {} });
+  await canvas.setRegion("p1", { id: "r1", rect: { x: 0, y: 0, w: 1, h: 1 }, strokeIds: [] });
+  await canvas.setState("p1", "r1", { state: "converting", want: "lean", image: { blob: H, width: 1, height: 1 } });
+  await canvas.setState("p1", "r1", {
+    state: "converted",
+    by: "reader",
+    result: { kind: "lean", text: "2 + 2 = 4", latex: "2 + 2 = 4", lean: { statement: "theorem eq : 2 + 2 = 4", checked: "not-run" }, note: "Read from a faint line. " + LEAN_NO_VERDICT_NOTE },
+  });
+  return { canvas, converter, sent, models: () => models };
+}
+
+test("Check again runs only the Lean check: the reading stays, the verdict and the Lean note are new, no model is called", async () => {
+  const yes: MathAnswer = { kind: "passed", status: 200, body: JSON.stringify({ elaborates: true, verdict: "elaborates", errors: [], timed_out: false }) };
+  const s = await leanRegion([yes]);
+  const out = await s.converter.checkLeanAgain("p1", "r1");
+  expect(out.ok).toBe(true);
+  expect(s.sent).toEqual(['check-statement {"lean":"theorem eq : 2 + 2 = 4"}']);
+  expect(s.models()).toBe(0);
+  const region = await s.canvas.region("p1", "r1");
+  expect(region).toMatchObject({ state: "converted", result: { kind: "lean", text: "2 + 2 = 4", latex: "2 + 2 = 4", lean: { statement: "theorem eq : 2 + 2 = 4", checked: "yes", by: LEAN_BY }, note: "Read from a faint line." } });
+  // While a conversion or a check holds the region, Check again waits its turn.
+  expect(s.converter.claim("p1", "r1")).toBe(true);
+  expect(await s.converter.checkLeanAgain("p1", "r1")).toMatchObject({ ok: false, status: 409, error: "busy" });
+  s.converter.release("p1", "r1");
+});
+
+test("Check again: no region is 404; a region with no Lean statement is 409; a second silent run keeps one Lean note", async () => {
+  const silent: MathAnswer = { kind: "passed", status: 200, body: JSON.stringify({ elaborates: false, verdict: "none", errors: [], timed_out: false }) };
+  const s = await leanRegion([silent]);
+  expect(await s.converter.checkLeanAgain("p1", "nope")).toMatchObject({ ok: false, status: 404, error: "not-found" });
+  const out = await s.converter.checkLeanAgain("p1", "r1");
+  expect(out.ok && out.region.result?.note).toBe("Read from a faint line. " + LEAN_NO_VERDICT_NOTE);
+  await s.canvas.setState("p1", "r1", { state: "converted", result: { kind: "text", text: "plain" }, by: "person" });
+  expect(await s.converter.checkLeanAgain("p1", "r1")).toMatchObject({ ok: false, status: 409, error: "no-lean" });
+});
+
+test("POST …/check-lean answers 200 { region } with the new verdict, or the converter's problem as status and error", async () => {
+  const yes: MathAnswer = { kind: "passed", status: 200, body: JSON.stringify({ elaborates: true, verdict: "elaborates", errors: [], timed_out: false }) };
+  const s = await leanRegion([yes]);
+  const api = createCanvasApi({ canvas: s.canvas, converter: s.converter, blobs: await openBlobStore({ files: memoryBlobFiles() }), readerReady: () => false, log: () => {} });
+  const post = async (path: string, body: unknown) => {
+    const r = (await api.post(path, JSON.stringify(body)))!;
+    return { status: r.status, json: (await r.json()) as Record<string, unknown> };
+  };
+  const ok = await post("/api/canvas/region/r1/check-lean", { page: "p1" });
+  expect(ok).toMatchObject({ status: 200, json: { region: { id: "r1", result: { lean: { checked: "yes" } } } } });
+  expect(await post("/api/canvas/region/nope/check-lean", { page: "p1" })).toMatchObject({ status: 404, json: { error: "not-found" } });
+  expect(await post("/api/canvas/region/r1/check-lean", {})).toMatchObject({ status: 400, json: { error: "bad-request" } });
+  await s.canvas.setState("p1", "r1", { state: "converted", result: { kind: "text", text: "plain" }, by: "person" });
+  expect(await post("/api/canvas/region/r1/check-lean", { page: "p1" })).toMatchObject({ status: 409, json: { error: "no-lean" } });
 });
 
 test("the reader is told the one form of several written lines: one line of LaTeX each, a newline between", () => {

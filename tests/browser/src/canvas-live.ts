@@ -102,7 +102,8 @@ export async function canvasLiveSteps(suite: Suite, browser: Browser, base: stri
       assert((await rows.count()) === 3, "not three checked lines");
       for (let i = 0; i < 3; i++) {
         const row = rows.nth(i);
-        const tex = await row.locator("svg.math").boundingBox();
+        // A line cut at its "=" is two pictures; the first is the line's left edge.
+        const tex = await row.locator("svg.math").first().boundingBox();
         const mark = await row.locator(".gutter").boundingBox();
         assert(tex && mark, "line " + (i + 1) + " has no picture or gutter");
         assert(mark.x + mark.width <= tex.x + 0.5, "line " + (i + 1) + "'s mark reaches into the line: " + JSON.stringify([mark, tex]));

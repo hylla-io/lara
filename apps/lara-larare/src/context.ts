@@ -7,7 +7,27 @@ export type Where =
   | { kind: "concept"; conceptId: string }
   | { kind: "section"; source: string; chapter?: string; section?: string }
   | { kind: "region"; label?: string; text?: string; conceptId?: string }
-  | { kind: "problem"; problemId: string };
+  | { kind: "problem"; problemId: string }
+  /** A unit of the course: the server adds its title and the ids of its concepts and problems. */
+  | { kind: "unit"; unitId: string; title: string; conceptIds: string[]; problemIds?: string[] }
+  /** A marked part of a notebook page: its page, its section when there is one, and its text as converted. */
+  | { kind: "note"; page: string; section?: string; text: string };
+
+/**
+ * The key of a place: where a question was asked, for keeping a conversation per place. "" for a question asked
+ * about nothing in particular.
+ */
+export function placeKey(where: Where | undefined): string {
+  if (where === undefined) return "";
+  switch (where.kind) {
+    case "concept": return "concept:" + where.conceptId;
+    case "problem": return "problem:" + where.problemId;
+    case "unit": return "unit:" + where.unitId;
+    case "note": return "note:" + where.page + (where.section !== undefined ? "/" + where.section : "");
+    case "section": return "section:" + where.source + "/" + (where.chapter ?? "") + "/" + (where.section ?? "");
+    case "region": return "region:" + (where.label ?? "");
+  }
+}
 
 /** His recent work, as he wrote it. */
 export interface Work {
@@ -158,6 +178,14 @@ export function buildContext(graph: Graph, input: ContextInput): BuiltContext {
       .filter((c) => c.spans.some((s) => s.source === where.source && (where.chapter === undefined || s.chapter === where.chapter) && (where.section === undefined || s.section === where.section)))
       .slice(0, 5)
       .map((c) => c.id);
+  } else if (where?.kind === "unit") {
+    looking.push(`unit "${where.title}" of the course, with ${where.conceptIds.length} concepts and ${(where.problemIds ?? []).length} problems`);
+    focus = where.conceptIds.filter((id) => concepts.has(id)).slice(0, 4);
+    const more = where.conceptIds.filter((id) => concepts.has(id)).slice(4);
+    if (more.length > 0) looking.push(`its other concepts: ${more.map((id) => `${id} ${concepts.get(id)!.title}`).join("; ")}`);
+  } else if (where?.kind === "note") {
+    looking.push(`a marked part of his notebook page ${where.page}${where.section !== undefined ? `, section ${where.section}` : ""}`);
+    if (where.text.trim() !== "") looking.push(`it holds: ${where.text.slice(0, 1200)}`);
   } else if (where?.kind === "region") {
     if (where.label) looking.push(`a region of his page: ${where.label}`);
     if (where.text) looking.push(`it holds: ${where.text}`);

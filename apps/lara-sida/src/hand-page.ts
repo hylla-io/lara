@@ -49,6 +49,7 @@ import {
 import { initPhoto } from "./photo-view.ts";
 import { mountShell } from "./shell.ts";
 import { fetchStoredHand } from "./stored-hand.ts";
+import { send } from "./transport.ts";
 
 const shell = mountShell({ place: "hand", trail: handTrail(stepOf(location.hash)) });
 const view = must<HTMLElement>("#main");
@@ -64,7 +65,8 @@ const holder = must<HTMLElement>("#trainer");
 
 async function put(body: string) {
   try {
-    const res = await fetch(API_HAND, { method: "PUT", headers: { "Content-Type": "application/json" }, body });
+    // Through the transport: inside Zephium the page's server on the device writes it to the log.
+    const res = await send(API_HAND, { method: "PUT", headers: { "Content-Type": "application/json" }, body });
     return { status: res.status, body: (await res.json().catch(() => null)) as unknown };
   } catch {
     return { status: null, body: null };
@@ -188,6 +190,53 @@ const setButtons = HAND_SETS.map((s) =>
 for (const [i, b] of setButtons.entries()) b.setAttribute("aria-label", HAND_SETS[i]!.name);
 setSeg.append(...setButtons);
 
+// Start over: quiet, behind More, and always asked once more, since a test run or a bad day can leave letters that are not his.
+const restartWords = el("p", { class: "small", attrs: { role: "status" } });
+const restartYes = button("", "btn", () => doRestart());
+const restartNo = button("Keep them", "btn quiet", () => askRestart(null));
+const restartAsk = el("div", { class: "hand-restart-ask" }, [restartWords, el("div", { class: "btns" }, [restartYes, restartNo])]);
+restartAsk.hidden = true;
+const restartLetter = button("", "btn quiet", () => askRestart("letter"));
+const restartAll = button("Start over with the whole hand", "btn quiet", () => askRestart("all"));
+const restartChoices = el("div", { class: "btns" }, [restartLetter, restartAll]);
+const restartMore = more("More", "start over", [el("p", { class: "small muted", text: "Your letters are saved by themselves when five boxes are full. Start over clears what you wrote; the settings stay." }), restartChoices, restartAsk]);
+restartMore.classList.add("hand-restart");
+let restarting: "letter" | "all" | null = null;
+const trainedKeys = (): string[] => Object.keys(handle.state().entries).filter((k) => samplesOf(k).length > 0 || handle.state().entries[k]?.status === "accepted");
+function askRestart(what: "letter" | "all" | null): void {
+  restarting = what;
+  restartAsk.hidden = what === null;
+  restartChoices.hidden = what !== null;
+  if (what === null) {
+    restartLetter.focus();
+    return;
+  }
+  const n = trainedKeys().length;
+  restartWords.textContent = what === "letter" ? "Clear what you wrote for " + charFor(current()) + "? It cannot be undone." : "Clear all " + n + (n === 1 ? " letter" : " letters") + " you trained? It cannot be undone.";
+  restartYes.textContent = what === "letter" ? "Clear " + charFor(current()) : "Clear the whole hand";
+  restartYes.focus();
+}
+function doRestart(): void {
+  const what = restarting;
+  if (what === null) return;
+  const here = current();
+  if (what === "letter") {
+    if (handle.state().entries[here] !== undefined) handle.dispatch({ type: "redo" });
+  } else {
+    for (const k of trainedKeys()) {
+      handle.dispatch({ type: "goto", key: k });
+      handle.dispatch({ type: "redo" });
+    }
+    handle.dispatch({ type: "goto", key: ORDER[0] ?? here });
+  }
+  if (what === "letter" && current() !== here) handle.dispatch({ type: "goto", key: here });
+  trainNote.textContent = "";
+  restartMore.open = false;
+  askRestart(null);
+  announce(what === "letter" ? "Cleared " + charFor(here) + ". Write it again." : "Cleared the whole hand. Start again with " + charFor(current()) + ".");
+  primary.focus();
+}
+
 const trainPart = el("div", { class: "hand-part", attrs: { "data-part": "train" } }, [
   boxes,
   slip,
@@ -195,6 +244,7 @@ const trainPart = el("div", { class: "hand-part", attrs: { "data-part": "train" 
   trainButtons,
   el("section", { class: "sect hand-set", attrs: { "aria-labelledby": "letters-h" } }, [setHead, setSeg, letters]),
   more("The shape Lära learned", "your writings under the shape it fitted", [compareKey, compare]),
+  restartMore,
 ]);
 
 /** A box's picture of one kept writing, on the same lines it was written on. */
@@ -271,6 +321,9 @@ function drawTrain(): void {
   clearBox.hidden = act.kind !== "keep";
   redoBox.textContent = "Redo box " + n;
   redoBox.hidden = n === 0;
+  restartLetter.textContent = "Start over with " + charFor(key);
+  restartLetter.hidden = handle.state().entries[key] === undefined;
+  restartAll.hidden = trainedKeys().length === 0;
   drawBoxes();
   drawLetters();
 }

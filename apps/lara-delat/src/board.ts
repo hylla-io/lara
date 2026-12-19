@@ -1,0 +1,483 @@
+/**
+ * The board, folded from the change log: ONE reducer for the page (inside Zephium, over the host's
+ * log) and the server (over data/log/changes.jsonl), so the two cannot drift. Every fold is pure:
+ * entries in, in the order the log holds them (arrival on the server, local order on a device),
+ * the board out.
+ *
+ * - foldStrokes: a page's visible strokes; a repeated add keeps the first, a hide or show of an
+ *   id applies whatever came before.
+ * - foldCanvas: regions, portals and the last view (canvas.*), as the server has always folded them:
+ *   canvas.region.set makes a region (state "ink") or changes its shape, its state left as it was;
+ *   canvas.region.state changes a live region's state (converting keeps the last result until the
+ *   new one comes; converted replaces the result; failed sets the error; any other state clears it);
+ *   canvas.region.remove ends a region for good, its id never used again. Portals the same, with no
+ *   state. Regions and portals are listed by creation time, then id.
+ * - foldSettings: settings.set patches over the defaults.
+ * - foldSections: section.add / set / remove, with the implicit ink section of a page that has
+ *   strokes and has never had a section entry.
+ * - foldPages: page.create / page.rename and the stroke counts, from rows (see pageRowsOf).
+ * - foldHand: the last hand.save.
+ *
+ * Strokes are linje's JSON; lara-delat does not read them. A fold that needs a stroke read takes
+ * readStroke (the page and the server both give linje's strokeFromJson then strokeToJson); a stroke
+ * it throws on is skipped and counted.
+ */
+import { applySettingsPatch, type CanvasRect, type CanvasView, DEFAULT_SETTINGS, KIND_SETTINGS_SET, type LassoPoint, type PortalFrom, type PortalShape, type PortalTo, type RegionImage, type RegionResult, type RegionShape, type RegionState, type Settings } from "./canvas.ts";
+import { entryTargets, type LoggedEntry } from "./conflicts.ts";
+import type { Entry, Json } from "./entry.ts";
+import { changeOf, isChangeKind, KIND_HAND_SAVE, KIND_PAGE_CREATE, KIND_PAGE_RENAME, KIND_SECTION_ADD, KIND_SECTION_REMOVE, KIND_SECTION_SET, readChange } from "./kinds.ts";
+import { compareSections, contentFields, type ExplainerContent, type InkContent, type SectionContent, type SectionKind, type SectionShow, type TextContent } from "./sections.ts";
+
+/** A stroke read for the board: linje's JSON, with its id. */
+export interface BoardStroke {
+  readonly id: string;
+}
+
+/** Reads a stroke outline as linje does; throws on one that does not read. */
+export type ReadStroke<S extends BoardStroke> = (outline: Json) => S;
+
+/** Without linje: the outline as it came, when it has an id. */
+export const outlineStroke: ReadStroke<BoardStroke> = (outline) => {
+  if (typeof outline !== "object" || outline === null || Array.isArray(outline) || typeof (outline as { id?: unknown }).id !== "string") throw new Error("a stroke has an id");
+  return outline as unknown as BoardStroke;
+};
+
+// ---- strokes -------------------------------------------------------------------------------------
+
+export interface FoldedStrokes<S extends BoardStroke = BoardStroke> {
+  /** Visible strokes, oldest first. */
+  readonly strokes: readonly S[];
+  /** Ids hidden now: added ones and ones hidden before any add came. */
+  readonly hidden: readonly string[];
+  /** Entries that could not be read, such as a stroke linje refuses. */
+  readonly skipped: number;
+}
+
+/** Folds a page's entries into its visible strokes. A repeated add keeps the first. */
+export function foldStrokes<S extends BoardStroke>(entries: readonly LoggedEntry[], page: string, readStroke: ReadStroke<S>): FoldedStrokes<S> {
+  const order: string[] = [];
+  const strokes = new Map<string, S>();
+  const hidden = new Set<string>();
+  let skipped = 0;
+  for (const { entry } of entries) {
+    try {
+      const change = changeOf(entry);
+      // Settings and the hand belong to no page.
+      if (change === null || !("page" in change) || change.page !== page) continue;
+      if (change.kind === "stroke.add") {
+        const stroke = readStroke(change.stroke as unknown as Json);
+        if (!strokes.has(stroke.id)) {
+          strokes.set(stroke.id, stroke);
+          order.push(stroke.id);
+        }
+      } else if (change.kind === "stroke.hide") for (const id of change.ids) hidden.add(id);
+      else if (change.kind === "stroke.show") for (const id of change.ids) hidden.delete(id);
+    } catch {
+      skipped += 1;
+    }
+  }
+  return { strokes: order.filter((id) => !hidden.has(id)).map((id) => strokes.get(id)!), hidden: [...hidden], skipped };
+}
+
+// ---- canvas --------------------------------------------------------------------------------------
+
+export interface CanvasRegion {
+  readonly id: string;
+  readonly page: string;
+  readonly rect: CanvasRect;
+  readonly lasso?: readonly LassoPoint[];
+  readonly title?: string;
+  readonly state: RegionState;
+  readonly strokeIds: readonly string[];
+  readonly image?: RegionImage;
+  readonly result?: RegionResult;
+  readonly error?: string;
+  /** Who made the converted result: the reader, or the person (a typed or corrected result). */
+  readonly by?: "reader" | "person";
+  /** Epoch milliseconds, as the writing device gave them. */
+  readonly created: number;
+  readonly changed: number;
+}
+
+export interface CanvasPortal {
+  readonly id: string;
+  readonly page: string;
+  readonly from: PortalFrom;
+  readonly to: PortalTo;
+  readonly label?: string;
+  readonly by: "person" | "agent";
+  readonly created: number;
+}
+
+export interface Canvas {
+  readonly page: string;
+  readonly regions: readonly CanvasRegion[];
+  readonly portals: readonly CanvasPortal[];
+  readonly view?: CanvasView;
+}
+
+export interface FoldedCanvas extends Canvas {
+  /** Every region id a set has used on the page, removed ones too. */
+  readonly usedRegions: ReadonlySet<string>;
+  readonly usedPortals: ReadonlySet<string>;
+  readonly skipped: number;
+}
+
+interface LiveRegion {
+  shape: RegionShape;
+  state: RegionState;
+  image?: RegionImage;
+  result?: RegionResult;
+  error?: string;
+  by?: "reader" | "person";
+  created: number;
+  changed: number;
+  removed: boolean;
+}
+
+interface LivePortal {
+  shape: PortalShape;
+  created: number;
+  removed: boolean;
+}
+
+const byCreated = (a: { created: number; id: string }, b: { created: number; id: string }): number => a.created - b.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+function toRegion(page: string, r: LiveRegion): CanvasRegion {
+  const s = r.shape;
+  return {
+    id: s.id,
+    page,
+    rect: s.rect,
+    ...(s.lasso !== undefined ? { lasso: s.lasso } : {}),
+    ...(s.title !== undefined ? { title: s.title } : {}),
+    state: r.state,
+    strokeIds: s.strokeIds,
+    ...(r.image !== undefined ? { image: r.image } : {}),
+    ...(r.result !== undefined ? { result: r.result } : {}),
+    ...(r.error !== undefined ? { error: r.error } : {}),
+    ...(r.by !== undefined && r.result !== undefined ? { by: r.by } : {}),
+    created: r.created,
+    changed: r.changed,
+  };
+}
+
+function toPortal(page: string, p: LivePortal): CanvasPortal {
+  const s = p.shape;
+  return { id: s.id, page, from: s.from, to: s.to, ...(s.label !== undefined ? { label: s.label } : {}), by: s.by, created: p.created };
+}
+
+/** Folds a page's entries into its canvas. Pure. */
+export function foldCanvas(entries: readonly LoggedEntry[], page: string): FoldedCanvas {
+  const regions = new Map<string, LiveRegion>();
+  const portals = new Map<string, LivePortal>();
+  let view: CanvasView | undefined;
+  let skipped = 0;
+  for (const { entry } of entries) {
+    if (!entry.kind.startsWith("canvas.") || !isChangeKind(entry.kind)) continue;
+    let change;
+    try {
+      change = readChange(entry.kind, entry.payload);
+    } catch {
+      skipped += 1;
+      continue;
+    }
+    if (!("page" in change) || change.page !== page) continue;
+    const t = entry.time;
+    switch (change.kind) {
+      case "canvas.region.set": {
+        const old = regions.get(change.region.id);
+        if (old === undefined) regions.set(change.region.id, { shape: change.region, state: "ink", created: t, changed: t, removed: false });
+        else if (!old.removed) {
+          old.shape = change.region;
+          old.changed = t;
+        }
+        break;
+      }
+      case "canvas.region.state": {
+        const old = regions.get(change.region);
+        if (old === undefined || old.removed) break;
+        old.state = change.state;
+        if (change.image !== undefined) old.image = change.image;
+        if (change.state === "converted" && change.result !== undefined) old.result = change.result;
+        if (change.state === "converted" && change.by !== undefined) old.by = change.by;
+        if (change.state === "ink") {
+          delete old.result;
+          delete old.image;
+          delete old.by;
+        }
+        if (change.state === "failed" && change.error !== undefined) old.error = change.error;
+        else delete old.error;
+        old.changed = t;
+        break;
+      }
+      case "canvas.region.remove": {
+        const old = regions.get(change.region);
+        if (old !== undefined) old.removed = true;
+        else regions.set(change.region, { shape: { id: change.region, rect: { x: 0, y: 0, w: 0, h: 0 }, strokeIds: [] }, state: "ink", created: t, changed: t, removed: true });
+        break;
+      }
+      case "canvas.portal.set": {
+        const old = portals.get(change.portal.id);
+        if (old === undefined) portals.set(change.portal.id, { shape: change.portal, created: t, removed: false });
+        else if (!old.removed) old.shape = change.portal;
+        break;
+      }
+      case "canvas.portal.remove": {
+        const old = portals.get(change.portal);
+        if (old !== undefined) old.removed = true;
+        else portals.set(change.portal, { shape: { id: change.portal, from: { x: 0, y: 0 }, to: { page, x: 0, y: 0 }, by: "person" }, created: t, removed: true });
+        break;
+      }
+      case "canvas.view.set":
+        view = change.view;
+        break;
+    }
+  }
+  return {
+    page,
+    regions: [...regions.values()].filter((r) => !r.removed).map((r) => toRegion(page, r)).sort(byCreated),
+    portals: [...portals.values()].filter((p) => !p.removed).map((p) => toPortal(page, p)).sort(byCreated),
+    ...(view !== undefined ? { view } : {}),
+    usedRegions: new Set(regions.keys()),
+    usedPortals: new Set(portals.keys()),
+    skipped,
+  };
+}
+
+/** The canvas as GET /api/canvas answers it. */
+export function canvasOf(folded: FoldedCanvas): Canvas {
+  return { page: folded.page, regions: folded.regions, portals: folded.portals, ...(folded.view !== undefined ? { view: folded.view } : {}) };
+}
+
+/** The settings from settings.set entries, folded in arrival order over the defaults. Pure. */
+export function foldSettings(entries: readonly LoggedEntry[]): Settings {
+  let settings = DEFAULT_SETTINGS;
+  for (const { entry } of entries) {
+    if (entry.kind !== KIND_SETTINGS_SET) continue;
+    try {
+      const change = readChange(KIND_SETTINGS_SET, entry.payload);
+      if (change.kind === "settings.set") settings = applySettingsPatch(settings, change.patch);
+    } catch {
+      // A settings entry that does not read changes nothing; the rest still apply.
+    }
+  }
+  return settings;
+}
+
+// ---- sections ------------------------------------------------------------------------------------
+
+/** The id of the implicit section of a page that has strokes and no sections yet. */
+export const IMPLICIT_SECTION = "all-ink";
+/** Its order key: the middle, so sections can go before and after it. */
+export const IMPLICIT_ORDER = "V";
+export const DEFAULT_SHOW: SectionShow = { as: "typed" };
+
+/** A section as the page gets it: the payload's own fields, with times, and implicit when it is the page's implicit ink section. */
+export interface Section {
+  readonly id: string;
+  readonly page: string;
+  readonly order: string;
+  readonly kind: SectionKind;
+  readonly ink?: InkContent;
+  readonly text?: TextContent;
+  readonly explainer?: ExplainerContent;
+  readonly show: SectionShow;
+  /** Epoch milliseconds, as the writing device gave them. */
+  readonly created: number;
+  readonly updated: number;
+  readonly implicit?: true;
+}
+
+export interface FoldedSections {
+  /** Live sections, in order; the implicit one when the page has strokes and no section entries. */
+  readonly sections: readonly Section[];
+  /** Whether any section entry names the page: then there is no implicit section. */
+  readonly written: boolean;
+  /** Every id an add has used on the page, removed ones too. */
+  readonly used: ReadonlySet<string>;
+  readonly skipped: number;
+}
+
+interface LiveSection {
+  id: string;
+  page: string;
+  order: string;
+  content: SectionContent;
+  show: SectionShow;
+  created: number;
+  updated: number;
+  removed: boolean;
+}
+
+function toSection(s: LiveSection): Section {
+  return { id: s.id, page: s.page, order: s.order, ...contentFields(s.content), show: s.show, created: s.created, updated: s.updated } as Section;
+}
+
+/** Folds a page's entries into its sections. Pure. */
+export function foldSections(entries: readonly LoggedEntry[], page: string, readStroke: ReadStroke<BoardStroke> = outlineStroke): FoldedSections {
+  const byId = new Map<string, LiveSection>();
+  let written = false;
+  let skipped = 0;
+  for (const { entry } of entries) {
+    if (entry.kind !== KIND_SECTION_ADD && entry.kind !== KIND_SECTION_SET && entry.kind !== KIND_SECTION_REMOVE) continue;
+    let change;
+    try {
+      change = readChange(entry.kind, entry.payload);
+    } catch {
+      skipped += 1;
+      continue;
+    }
+    if (change.kind !== "section.add" && change.kind !== "section.set" && change.kind !== "section.remove") continue;
+    if (change.page !== page) continue;
+    written = true;
+    const old = byId.get(change.section);
+    if (change.kind === "section.add") {
+      if (old) continue;
+      byId.set(change.section, { id: change.section, page, order: change.order, content: change.content, show: change.show, created: entry.time, updated: entry.time, removed: false });
+    } else if (change.kind === "section.set") {
+      if (!old || old.removed) continue;
+      if (change.content && change.content.kind !== old.content.kind) continue;
+      if (change.order !== undefined) old.order = change.order;
+      if (change.content) old.content = change.content;
+      if (change.show) old.show = change.show;
+      old.updated = entry.time;
+    } else if (old) old.removed = true;
+  }
+  const live = [...byId.values()].filter((s) => !s.removed).sort(compareSections);
+  let sections: Section[] = live.map(toSection);
+  if (!written) {
+    const strokes = foldStrokes(entries, page, readStroke).strokes;
+    if (strokes.length > 0) {
+      const times = entries.filter((e) => e.entry.kind === "stroke.add").map((e) => e.entry.time);
+      sections = [
+        {
+          id: IMPLICIT_SECTION,
+          page,
+          order: IMPLICIT_ORDER,
+          kind: "ink",
+          ink: { strokeIds: strokes.map((s) => s.id) },
+          show: DEFAULT_SHOW,
+          created: Math.min(...times),
+          updated: Math.max(...times),
+          implicit: true,
+        },
+      ];
+    }
+  }
+  return { sections, written, used: new Set(byId.keys()), skipped };
+}
+
+// ---- pages ---------------------------------------------------------------------------------------
+
+export interface PageSummary {
+  readonly id: string;
+  readonly title: string;
+  /** Epoch milliseconds. */
+  readonly created: number;
+  readonly updated: number;
+  /** Visible strokes. */
+  readonly strokes: number;
+}
+
+/** What the page fold needs of an entry: the server keeps these in its index. */
+export interface PageRow {
+  readonly id: string;
+  readonly time: number;
+  readonly kind: string;
+  readonly page: string | null;
+  readonly targets: readonly string[];
+}
+
+/** The page an entry's payload names, or null. */
+export function pageOfEntry(entry: Entry): string | null {
+  const p = entry.payload;
+  if (typeof p !== "object" || p === null || Array.isArray(p)) return null;
+  const page = (p as Record<string, unknown>).page;
+  return typeof page === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(page) ? page : null;
+}
+
+/** The rows of entries, as the server's index holds them. */
+export function pageRowsOf(entries: readonly LoggedEntry[]): PageRow[] {
+  return entries.map(({ entry }) => ({ id: entry.id, time: entry.time, kind: entry.kind, page: pageOfEntry(entry), targets: entryTargets(entry) }));
+}
+
+interface PageFold {
+  created: number;
+  updated: number;
+  title: string | null;
+  added: Set<string>;
+  hidden: Set<string>;
+}
+
+/** Folds rows and the page entries (create and rename) into summaries, newest page first. Pure. */
+export function foldPages(options: { rows: readonly PageRow[]; titled: readonly Entry[] }): PageSummary[] {
+  const byPage = new Map<string, PageFold>();
+  const fold = (page: string, time: number): PageFold => {
+    let f = byPage.get(page);
+    if (!f) byPage.set(page, (f = { created: time, updated: time, title: null, added: new Set(), hidden: new Set() }));
+    return f;
+  };
+  const titles = new Map<string, string>();
+  for (const e of options.titled) titles.set(e.id, (e.payload as { title: string }).title);
+  for (const row of options.rows) {
+    if (row.page === null) continue;
+    const f = fold(row.page, row.time);
+    f.created = Math.min(f.created, row.time);
+    f.updated = Math.max(f.updated, row.time);
+    const prefix = "stroke:" + row.page + "/";
+    const ids = row.targets.filter((t) => t.startsWith(prefix));
+    if (row.kind === "stroke.add") for (const t of ids) f.added.add(t);
+    else if (row.kind === "stroke.hide") for (const t of ids) f.hidden.add(t);
+    else if (row.kind === "stroke.show") for (const t of ids) f.hidden.delete(t);
+    else if (row.kind === KIND_PAGE_CREATE || row.kind === KIND_PAGE_RENAME) {
+      const title = titles.get(row.id);
+      if (title !== undefined) f.title = title;
+    }
+  }
+  const out: PageSummary[] = [];
+  for (const [id, f] of byPage) {
+    let strokes = 0;
+    for (const t of f.added) if (!f.hidden.has(t)) strokes += 1;
+    out.push({ id, title: f.title ?? id, created: f.created, updated: f.updated, strokes });
+  }
+  return out.sort((a, b) => b.created - a.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** The pages of a whole log of entries. */
+export function foldPagesOf(entries: readonly LoggedEntry[]): PageSummary[] {
+  const rows = pageRowsOf(entries);
+  const titled = entries.filter(({ entry }) => (entry.kind === KIND_PAGE_CREATE || entry.kind === KIND_PAGE_RENAME) && pageOfEntry(entry) !== null).map((e) => e.entry);
+  return foldPages({ rows, titled });
+}
+
+// ---- the hand ------------------------------------------------------------------------------------
+
+/** The last hand.save that reads: the blobs of the hand and of the progress saved with it. */
+export interface HandSave {
+  readonly hand: string;
+  readonly handBytes: number;
+  readonly progress?: string;
+  readonly progressBytes?: number;
+}
+
+/**
+ * The hand as it stands: the last save's hand, and the last progress saved (a save without
+ * progress leaves the progress before it).
+ */
+export function foldHand(entries: readonly LoggedEntry[]): HandSave | null {
+  let hand: HandSave | null = null;
+  let progress: { progress: string; progressBytes: number } | null = null;
+  for (const { entry } of entries) {
+    if (entry.kind !== KIND_HAND_SAVE) continue;
+    try {
+      const change = readChange(KIND_HAND_SAVE, entry.payload);
+      if (change.kind !== "hand.save") continue;
+      hand = { hand: change.hand, handBytes: change.handBytes };
+      if (change.progress !== undefined && change.progressBytes !== undefined) progress = { progress: change.progress, progressBytes: change.progressBytes };
+    } catch {
+      // A save that does not read changes nothing.
+    }
+  }
+  return hand === null ? null : { ...hand, ...(progress ?? {}) };
+}

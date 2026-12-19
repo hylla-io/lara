@@ -211,6 +211,10 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         await page.goto(base + "/course.html#/concept/c%2Fderivative");
         await page.locator(".walk-card").waitFor();
         await pickView(page, "learn");
+        // A view is kept for each kind of page: the track keeps Walk until Learn is picked on a track.
+        await page.goto(base + "/course.html#/track/calculus-1");
+        await page.locator(".walk-card").waitFor();
+        await pickView(page, "learn");
         noErrors(watch, "the walk");
       });
 
@@ -360,7 +364,9 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         });
         // On, with one turn the server kept from an earlier visit.
         const kept = { question: "What is a function?", about: { concept: "c/function" }, blocks: [{ kind: "text", text: "One output for each input." }], hintLevel: 0, gaveAnswer: false };
-        await page.route("**/api/tutor", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ v: 1, on: true, reason: null, turns: [kept] }) }));
+        // GET /api/tutor, with or without a place's query: each place keeps its own conversation.
+        const state = /\/api\/tutor(\?.*)?$/;
+        await page.route(state, (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ v: 1, on: true, reason: null, turns: [kept] }) }));
         await page.goto(base + "/course.html#/concept/c%2Flimit");
         await page.locator("a", { hasText: "Ask the tutor" }).click();
         await page.waitForURL(/\/tutor\.html#concept=c%2Flimit(\?view=\w+)?$/);
@@ -378,6 +384,11 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         assert((await page.locator(".msg.tutor .bmath svg.math text", { hasText: "ℤ" }).count()) === 1, "the integers are not drawn as a double-struck Z");
         const sentence = page.locator(".msg.tutor p", { hasText: "The integer" });
         assert((await sentence.count()) === 1 && (await sentence.locator(".imath").count()) === 1, "a sentence sent as mathematics is not read as text");
+        // The pointer is one quiet line, not a chip, and it opens the idea.
+        assert((await page.locator(".msg.tutor .chip").count()) === 0, "the tutor's pointer is a chip again");
+        await page.locator(".msg.tutor .ref a", { hasText: "Function" }).click();
+        await page.waitForURL(/\/course\.html#\/concept\/c%2Ffunction(\?view=\w+)?$/);
+        await page.waitForLoadState("networkidle");
         await page.goto(base + "/tutor.html#problem=p%2Flimit-1");
         await page.fill("#q", "Help me start.");
         await page.click("#ask");
@@ -387,12 +398,9 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         await shot("tutor-on");
         await page.click("#about-drop");
         assert(await page.locator("#about").isHidden(), "the subject was not dropped");
-        // The pointer is one quiet line, not a chip, and it opens the idea.
-        assert((await page.locator(".msg.tutor .chip").count()) === 0, "the tutor's pointer is a chip again");
-        await page.locator(".msg.tutor .ref a", { hasText: "Function" }).click();
-        await page.waitForURL(/\/course\.html#\/concept\/c%2Ffunction(\?view=\w+)?$/);
+        await page.waitForLoadState("networkidle");
         await page.unroute("**/api/tutor/ask");
-        await page.unroute("**/api/tutor");
+        await page.unroute(state);
         noErrors(watch, "the tutor on");
       });
 

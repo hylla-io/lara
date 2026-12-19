@@ -180,9 +180,24 @@ const notRun = (statement: string, note: string): LeanStep => ({ lean: { stateme
  * check after the service starts loads Mathlib, about 35 s on an idle Mac and more on a busy one,
  * so a cold start is the usual cause; the next check is quick.
  */
-export const LEAN_TIMED_OUT_NOTE = "Lean did not check this: it ran past its time limit. Lean is likely still warming up; convert again in a minute.";
-/** Lean answered with no verdict and no error: it printed nothing about the statement, so nothing can be said of it. */
-export const LEAN_NO_VERDICT_NOTE = "Lean did not check this: Lean gave no verdict and no error. Convert again.";
+export const LEAN_TIMED_OUT_NOTE = 'Lean did not check this: Lean is likely still warming up. Try "Check again" in a minute.';
+/**
+ * Lean ran but said nothing about the statement (an abort, a library it could not load). The
+ * reading was fine, so the learner is never told to convert again: only the check is tried again.
+ * The page shows the part after "Lean did not check this: " (canvas-regions.ts, leanReason).
+ */
+export const LEAN_NO_VERDICT_NOTE = 'Lean did not check this: Lean could not check this right now. Try "Check again".';
+/** The math service is busy with Lean (its warm-up holds Lean) and turned the check away (503). */
+export const LEAN_BUSY_NOTE = 'Lean did not check this: Lean is busy warming up. Try "Check again" in a minute.';
+/** The start of every note a Lean check adds; what comes before it is the reader's own note. */
+export const LEAN_NOTE_START = "Lean did not check this";
+
+/** The no-verdict note, with the service's plain reason when it gave one (it names no file and quotes nothing). */
+export function leanNoVerdictNote(problem: unknown): string {
+  if (typeof problem !== "string" || problem.trim() === "") return LEAN_NO_VERDICT_NOTE;
+  const why = problem.replace(/\s+/gu, " ").trim().replace(/\.$/u, "").slice(0, 120);
+  return 'Lean did not check this: Lean could not check this right now (' + why + '). Try "Check again".';
+}
 
 function parse(body: string): Record<string, unknown> | null {
   try {
@@ -220,13 +235,15 @@ export async function leanStep(math: MathDoor, statement: string, latex: string)
   if (lean.length > 20_000 || NOT_A_STATEMENT.test(lean)) return notRun(lean, "Lean did not check this: the statement holds words that are no part of a statement.");
   const answer = await math.lean({ route: "check-statement", body: JSON.stringify({ lean }) });
   if (answer.kind !== "passed") return notRun(lean, "Lean did not check this: " + answer.message + ".");
+  if (answer.status === 503) return notRun(lean, LEAN_BUSY_NOTE);
   const doc = answer.status === 200 ? parse(answer.body) : null;
   if (doc === null || typeof doc.elaborates !== "boolean") return notRun(lean, "Lean did not check this: the math service answered " + answer.status + ".");
   if (doc.elaborates) return { lean: { statement: lean, checked: "yes", by: LEAN_BY } };
   // "no" is kept for a statement Lean refused with its reasons; anything else says it was not checked.
   if (doc.timed_out === true) return notRun(lean, LEAN_TIMED_OUT_NOTE);
   const errors = (Array.isArray(doc.errors) ? doc.errors : []).map(leanMessage).filter((m): m is string => m !== null).slice(0, 20);
-  if (errors.length === 0) return notRun(lean, LEAN_NO_VERDICT_NOTE);
+  // No verdict: Lean ran but said nothing of the statement (verdict "none"; an older service sends no verdict).
+  if (errors.length === 0) return notRun(lean, leanNoVerdictNote(doc.problem));
   return { lean: { statement: lean, checked: "no", by: LEAN_BY, ...(errors.length > 0 ? { errors } : {}) } };
 }
 
@@ -268,6 +285,17 @@ export async function convertPicture(input: { model: Model | null; math: MathDoo
   return { ok: true, result: { ...reading.result, lean: step.lean, ...(note !== "" ? { note } : {}) } };
 }
 
+/** The reader's own note with any earlier Lean note taken off, then the new Lean note. */
+export function withLeanNote(note: string | undefined, leanNote: string | undefined): string | undefined {
+  const at = note?.indexOf(LEAN_NOTE_START) ?? -1;
+  const reader = (at >= 0 ? note!.slice(0, at) : (note ?? "")).trim();
+  const joined = [reader, leanNote ?? ""].filter((n) => n !== "").join(" ").slice(0, 2000);
+  return joined === "" ? undefined : joined;
+}
+
+/** What "Check again" answers: the region with its new Lean verdict, or why it could not run. */
+export type LeanRecheck = { readonly ok: true; readonly region: Region } | { readonly ok: false; readonly status: 404 | 409; readonly error: string; readonly message: string };
+
 export interface Converter {
   /** Takes the region's one job slot; false when a job for it is running. */
   claim(page: string, id: string): boolean;
@@ -277,6 +305,11 @@ export interface Converter {
   run(job: { page: string; id: string; want: Want; base64: string }): Promise<void>;
   /** Marks every region left "converting" (by a server that stopped) as failed. */
   recover(): Promise<number>;
+  /**
+   * "Check again": runs only the Lean check of a converted Lean region again, on the statement it
+   * holds. The reading (LaTeX, statement, the reader's note) stays; no model is called.
+   */
+  checkLeanAgain(page: string, id: string): Promise<LeanRecheck>;
 }
 
 export interface ConverterDeps {
@@ -382,6 +415,34 @@ export function createConverter(deps: ConverterDeps): Converter {
         }
       } finally {
         running.delete(key(job.page, job.id));
+      }
+    },
+    async checkLeanAgain(page, id) {
+      const region = await deps.canvas.region(page, id);
+      if (region === null) return { ok: false, status: 404, error: "not-found", message: "the page has no region " + id };
+      const result = region.result;
+      if (region.state !== "converted" || result?.kind !== "lean" || ((result.lean?.statement ?? "") === "" && (result.latex ?? "") === "")) {
+        return { ok: false, status: 409, error: "no-lean", message: region.state === "converting" ? "this region is converting now; check it when it is done" : "the region holds no Lean statement to check" };
+      }
+      if (running.has(key(page, id))) return { ok: false, status: 409, error: "busy", message: "this region is being converted or checked now; wait for it to finish" };
+      running.add(key(page, id));
+      {
+        try {
+          const step = await leanStep(deps.math, result.lean?.statement ?? "", result.latex ?? "");
+          const now = await deps.canvas.region(page, id);
+          if (now === null) return { ok: false, status: 404, error: "not-found", message: "the page has no region " + id };
+          // The person changed the result meanwhile: their word stands.
+          if (now.state !== "converted" || now.result?.kind !== "lean" || now.result.lean?.statement !== result.lean?.statement) {
+            return { ok: false, status: 409, error: "busy", message: "the region changed while Lean checked it; check again" };
+          }
+          const note = withLeanNote(now.result.note, step.note);
+          const { note: _old, ...rest } = now.result;
+          const next = { ...rest, lean: step.lean, ...(note !== undefined ? { note } : {}) };
+          const kept = await deps.canvas.setState(page, id, { state: "converted", result: next });
+          return { ok: true, region: kept ?? now };
+        } finally {
+          running.delete(key(page, id));
+        }
       }
     },
     async recover() {

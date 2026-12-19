@@ -169,3 +169,43 @@ export async function handleSync(deps: SyncDeps, request: Request): Promise<Resp
     throw e;
   }
 }
+
+/** Whether a request carries any of the four signature headers: then it must verify. */
+export function hasSignature(request: Request): boolean {
+  return [HEADER_DEVICE, HEADER_TS, HEADER_NONCE, HEADER_SIG].some((h) => request.headers.has(h));
+}
+
+/**
+ * An /api/ request that came through a paired host (Zephium's appletHost.request), signed with
+ * the device's pairing secret exactly as a /sync/ request (BRIDGE.md, "Signatures"). It is checked
+ * as /sync/ checks: a known device, a signature over the method, the path and query, the time, the
+ * nonce and the body's hash, a time within the skew, and a nonce not seen before. The body is read
+ * to be hashed, so the request is given back, with the same body, for the /api/ handler.
+ * A request with no signature header is not this function's (tailnet Safari: as today).
+ */
+export async function verifyApiRequest(deps: Pick<SyncDeps, "devices" | "nonces" | "floor" | "now">, request: Request): Promise<{ ok: true; device: string; request: Request } | { ok: false; status: 401 | 413 | 503; message: string }> {
+  const device = request.headers.get(HEADER_DEVICE) ?? "";
+  const ts = request.headers.get(HEADER_TS) ?? "";
+  const nonce = request.headers.get(HEADER_NONCE) ?? "";
+  const sig = request.headers.get(HEADER_SIG) ?? "";
+  const known = await deps.devices.secretFor(device);
+  const secret = known ?? THROWAWAY_SECRET;
+  if (Number(request.headers.get("content-length") ?? "0") > MAX_SYNC_BODY) return { ok: false, status: 413, message: "too large" };
+  const body = new Uint8Array(await request.arrayBuffer());
+  if (body.length > MAX_SYNC_BODY) return { ok: false, status: 413, message: "too large" };
+  const signed = await verify({ secret, method: request.method, pathWithQuery: pathWithQuery(request.url), ts, nonce, body, sig });
+  const fresh = freshTimestamp({ ts, nowSeconds: Math.floor(deps.now() / 1000) });
+  if (known === null || !signed || !fresh || !isNonce(nonce)) return { ok: false, status: 401, message: UNAUTHORISED_BODY };
+  const tsNumber = Number(ts);
+  if (!deps.floor.admits({ device, ts: tsNumber })) return { ok: false, status: 401, message: "this request is not newer than one taken before the server restarted: a replay is refused" };
+  const verdict = deps.nonces.remember({ device, nonce, nowMs: deps.now() });
+  if (verdict === "replay") return { ok: false, status: 401, message: "this nonce was used already: a replay is refused" };
+  if (verdict === "full") return { ok: false, status: 503, message: "too many requests from this device in the last minutes; try again later" };
+  try {
+    await deps.floor.accept({ device, ts: tsNumber });
+  } catch {
+    return { ok: false, status: 503, message: "this server cannot record the request; try again later" };
+  }
+  const again = new Request(request.url, { method: request.method, headers: request.headers, ...(request.method === "GET" || request.method === "HEAD" ? {} : { body }) });
+  return { ok: true, device, request: again };
+}

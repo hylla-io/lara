@@ -31,6 +31,9 @@ import { penLine } from "./strokes.ts";
 import { voicesSteps } from "./voices.ts";
 import { explainerVoiceSteps } from "./explainer-voice.ts";
 import { appletSeamSteps } from "./applet-seam.ts";
+import { explainerSteps } from "./explainers.ts";
+import { appletLogSteps } from "./applet-log.ts";
+import { fixesSteps } from "./fixes.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -169,8 +172,14 @@ async function main(): Promise<number> {
     await handPagesSteps(suite, browser, server.base, shots);
     // 7. The voice of Explainers on its own lara-server with fake speakers, iPad and phone: every voice control pressed.
     await explainerVoiceSteps(suite, browser, shots);
+    // 7b. Explainers the tutor makes and the tutor at a place, on their own lara-server with a fake tutor model.
+    await explainerSteps(suite, browser, shots);
     // 8. The page inside Zephium, with a fake appletHost: calls through request, and the needs-the-Mac line.
     await appletSeamSteps(suite, browser, server.base, shots);
+    // 9. Inside Zephium the host's log is the source of truth: strokes in the log, a reload with IndexedDB wiped, the Mac away.
+    await appletLogSteps(suite, browser, server.base, shots);
+    // 10. What the owner saw live, on its own server: Check again, numbered ideas, search rows, views, lines at "=", \lim, Start over.
+    await fixesSteps(suite, browser, shots);
   } finally {
     await browser.close();
     await server.stop();

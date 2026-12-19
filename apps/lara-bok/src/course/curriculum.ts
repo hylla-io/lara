@@ -1,5 +1,5 @@
 import {
-  checkGraph, DEFAULT_LIMITS, type Graph, type Lesson, placement, type ProbeAnswer, type ReviewEvent, type Scheduler, shortHash, simpleScheduler, type Tour,
+  checkGraph, DEFAULT_LIMITS, type Graph, type Lesson, placement, type ProbeAnswer, type ReviewEvent, type Scheduler, shortHash, simpleScheduler, type Span, type Tour,
 } from "karta";
 import { checkJson, type JsonSchema, type Model, type Request, type Response } from "uttag";
 import { jsonOf } from "../answer.ts";
@@ -160,8 +160,8 @@ export interface LayoutOptions {
   partConcepts?: number;
 }
 
-const placeOf = (graph: Graph, id: string, concepts: ReadonlyMap<string, Graph["concepts"][number]>): string => {
-  const s = concepts.get(id)?.spans[0];
+const placeOf = (graph: Graph, id: string, concepts: ReadonlyMap<string, Graph["concepts"][number]>, places?: ReadonlyMap<string, Span>): string => {
+  const s = places?.get(id) ?? concepts.get(id)?.spans[0];
   if (s === undefined) return "(no place)";
   const title = graph.sources.find((x) => x.id === s.source)?.title ?? s.source;
   return [title, s.chapter, s.section].filter((x): x is string => typeof x === "string" && x !== "").join(" / ");
@@ -191,12 +191,12 @@ function cutParts(ids: readonly string[], max: number, chapterOf: (id: string) =
 }
 
 /** The message that asks for one part's units: the concepts numbered, under the place each is taught, with what each needs by number. */
-export function partMessage(graph: Graph, spec: TrackSpec, part: number, parts: number, ids: readonly string[], needs: readonly number[][]): string {
+export function partMessage(graph: Graph, spec: TrackSpec, part: number, parts: number, ids: readonly string[], needs: readonly number[][], places?: ReadonlyMap<string, Span>): string {
   const concepts = new Map(graph.concepts.map((c) => [c.id, c]));
   const lines: string[] = [];
   let place = "";
   ids.forEach((id, i) => {
-    const here = placeOf(graph, id, concepts);
+    const here = placeOf(graph, id, concepts, places);
     if (here !== place) {
       lines.push("", "[" + here + "]");
       place = here;
@@ -235,7 +235,8 @@ export function curriculumLayout(graph: Graph, tracks: readonly TrackSpec[], o: 
   byTrack.clear();
   for (const [t, ids] of ranked) byTrack.set(t, ids);
   const concepts = new Map(graph.concepts.map((c) => [c.id, c]));
-  const chapterOf = (id: string): string => JSON.stringify([concepts.get(id)?.spans[0]?.source, concepts.get(id)?.spans[0]?.chapter]);
+  const spanOf = (id: string): Span | undefined => routed.place.get(id) ?? concepts.get(id)?.spans[0];
+  const chapterOf = (id: string): string => JSON.stringify([spanOf(id)?.source, spanOf(id)?.chapter]);
   const needsOf = new Map<string, string[]>();
   for (const e of graph.edges) if (e.kind === "prereq") needsOf.set(e.to, [...(needsOf.get(e.to) ?? []), e.from]);
   const parts: CurriculumPart[] = [];
@@ -246,7 +247,7 @@ export function curriculumLayout(graph: Graph, tracks: readonly TrackSpec[], o: 
     cut.forEach((part, k) => {
       const at = new Map(part.map((id, i) => [id, i]));
       const needs = part.map((id) => [...new Set((needsOf.get(id) ?? []).flatMap((n) => (at.has(n) ? [at.get(n)!] : [])))].sort((a, b) => a - b));
-      const message = partMessage(graph, spec, k + 1, cut.length, part, needs);
+      const message = partMessage(graph, spec, k + 1, cut.length, part, needs, routed.place);
       parts.push({ track: spec.id, part: k + 1, parts: cut.length, concepts: part, needs, message, key: shortHash(message) });
     });
   }
@@ -342,6 +343,56 @@ export function repairUnits(n: number, needs: readonly number[][], answer: reado
       out.push({ title: pieces === 1 ? base : base.split(" ").slice(0, DEFAULT_LIMITS.titleWords - 2).join(" ") + " (part " + (p + 1) + ")", concepts: ordered.slice(p * size, (p + 1) * size) });
     }
   });
+  return out;
+}
+
+/** The section a concept is taught in, for a title by rule: its number and any "Chapter n." taken off. */
+function sectionTitle(span: Span | undefined): string {
+  const name = (span?.section ?? span?.chapter ?? "Concepts").replace(/^[\d.]+\s*/u, "").replace(/^(?:chapter|part)\s+[\w.]+[.:]?\s*/iu, "").trim();
+  return name === "" ? "Concepts" : name;
+}
+
+/**
+ * A unit never mixes unrelated books under one title. Of a unit's concepts, the main book is
+ * the one most of them are placed in (ties: the first concept's). A concept of another book stays
+ * when a link of any kind joins it, inside the unit, to the main book's concepts, directly or
+ * through other concepts of the unit; the rest go, by book, to units of their own right after it,
+ * each titled by its first concept's section. No link joins what goes to what stays, so the order
+ * of needs holds. Indices are 0-based, into part.concepts.
+ */
+export function splitUnrelatedBooks(graph: Graph, part: Pick<CurriculumPart, "concepts">, units: readonly { title: string; concepts: number[] }[], places?: ReadonlyMap<string, Span>): { title: string; concepts: number[] }[] {
+  const byId = new Map(graph.concepts.map((c) => [c.id, c]));
+  const spanOf = (i: number): Span | undefined => places?.get(part.concepts[i]!) ?? byId.get(part.concepts[i]!)?.spans[0];
+  const bookOf = (i: number): string => spanOf(i)?.source ?? "";
+  const links = new Map<string, string[]>();
+  for (const e of graph.edges) {
+    links.set(e.from, [...(links.get(e.from) ?? []), e.to]);
+    links.set(e.to, [...(links.get(e.to) ?? []), e.from]);
+  }
+  const out: { title: string; concepts: number[] }[] = [];
+  for (const u of units) {
+    const books = new Map<string, number>();
+    for (const i of u.concepts) books.set(bookOf(i), (books.get(bookOf(i)) ?? 0) + 1);
+    if (books.size <= 1) {
+      out.push(u);
+      continue;
+    }
+    const first = bookOf(u.concepts[0]!);
+    const main = [...books].reduce((a, b) => (b[1] > a[1] ? b : a), [first, books.get(first)!] as [string, number])[0];
+    const inUnit = new Map(u.concepts.map((i) => [part.concepts[i]!, i]));
+    const kept = new Set(u.concepts.filter((i) => bookOf(i) === main));
+    for (let queue = [...kept]; queue.length > 0;) {
+      const i = queue.pop()!;
+      for (const other of links.get(part.concepts[i]!) ?? []) {
+        const j = inUnit.get(other);
+        if (j !== undefined && !kept.has(j)) (kept.add(j), queue.push(j));
+      }
+    }
+    out.push({ title: u.title, concepts: u.concepts.filter((i) => kept.has(i)) });
+    const rest = new Map<string, number[]>();
+    for (const i of u.concepts) if (!kept.has(i)) rest.set(bookOf(i), [...(rest.get(bookOf(i)) ?? []), i]);
+    for (const list of rest.values()) out.push({ title: title(sectionTitle(spanOf(list[0]!)), "Concepts"), concepts: list });
+  }
   return out;
 }
 
@@ -525,6 +576,7 @@ export async function planCurriculum(o: CurriculumOptions): Promise<CurriculumRe
         held.push({ stage: "D", what: "the units of " + name, faults: ["grouped by section: the answer was refused twice", ...done.faults.slice(0, 8)] });
       }
     }
+    grouped = splitUnrelatedBooks(o.graph, part, grouped, layout.routed.place);
     const list = unitsOf.get(part.track) ?? [];
     for (const u of grouped) list.push({ title: u.title, concepts: u.concepts.map((k) => part.concepts[k]!) });
     unitsOf.set(part.track, list);
@@ -586,7 +638,7 @@ function assemble(
       given = (unitsOf.get(spec.id) ?? []).map((u, k) => {
         const places = new Map<string, Reading>();
         for (const c of u.concepts) {
-          const s = concepts.get(c)?.spans[0];
+          const s = layout.routed.place.get(c) ?? concepts.get(c)?.spans[0];
           if (s !== undefined) places.set(JSON.stringify([s.source, s.chapter ?? null, s.section ?? null]), { source: s.source, chapter: s.chapter ?? null, section: s.section ?? null });
         }
         const mine = new Set(u.concepts);

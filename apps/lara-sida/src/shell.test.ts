@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { explainerRows, rowText } from "./shell.ts";
 import { conceptRows, conceptsWords, cornerAfterKey, cornerWords, FALLBACK_WORDS, hitRows, hitsWords, HITS_SHOWN, menuLabel, nearestCorner, parseCorner, parseTheme, PLACES, placeOf, shownPlaces, sideAttr, SYNC_WORDS, trailOf } from "./shell.ts";
 
 test("the six places, in their order, each with its own address", () => {
@@ -62,7 +63,7 @@ test("search hits become rows that open the notebook at the page and region", ()
   const pages = { pages: [{ id: "p1", title: "Proofs", created: 0, updated: 0, strokes: 3 }] };
   expect(hitRows(answer, pages)).toEqual([
     { title: "odd squared", where: "Proofs", href: "/?page=p1&region=r%201", page: "p1", region: "r 1" },
-    { title: "even", where: "Page p9", href: "/?page=p9", page: "p9" },
+    { title: "even", where: "A page of your notebook", href: "/?page=p9", page: "p9" },
   ]);
   const byMeaning = { hits: [{ page: "p1", snippet: "odd", score: 0.8, by: "meaning" }, { page: "p1", snippet: "odd", score: 0.9, by: "both" }], meaning: "on" };
   expect(hitRows(byMeaning, pages).map((r) => r.where)).toEqual(["Proofs · by meaning", "Proofs"]);
@@ -81,7 +82,7 @@ test("a region's picture becomes a thumbnail address; a picture not searched and
   const key = "a".repeat(64);
   const answer = { hits: [{ page: "p1", region: "r1", snippet: "", score: 1, by: "meaning", picture: key, pictureLeftOut: true }, { page: "p1", region: "r2", snippet: "x", score: 1, by: "words", picture: "not-a-key" }], meaning: "on" };
   const rows = hitRows(answer, null);
-  expect(rows[0]).toEqual({ title: "A marked picture", where: "Page p1 · by meaning · picture not searched", href: "/?page=p1&region=r1", page: "p1", region: "r1", thumb: "/api/blob/" + key });
+  expect(rows[0]).toEqual({ title: "A marked picture", where: "A page of your notebook · by meaning · picture not searched", href: "/?page=p1&region=r1", page: "p1", region: "r1", thumb: "/api/blob/" + key });
   expect(rows[1]?.thumb).toBeUndefined();
 });
 
@@ -97,4 +98,20 @@ test("each fallback is one plain line that says the matches are by words, with n
     expect(line).toMatch(/^Search by meaning .+, so these are word matches\.$/);
     expect(line).not.toMatch(/OPENROUTER|server|HTTP|key|\b[45]0\d\b/i);
   }
+});
+
+test("a search row's words: a LaTeX line break is a space, and bare LaTeX is drawn whole; words keep their $…$", () => {
+  const cases: Array<[string, { latex: string | null; text: string }]> = [
+    ["x^2 - 4 = 0 \\\\ x = 2", { latex: "x^2 - 4 = 0 \\qquad x = 2", text: "x^2 - 4 = 0 x = 2" }],
+    ["\\frac{a}{b} \\newline c", { latex: "\\frac{a}{b} \\qquad c", text: "\\frac{a}{b} c" }],
+    ["The slope $2 \\cdot 3$ is six", { latex: null, text: "The slope $2 \\cdot 3$ is six" }],
+    ["odd squared is odd", { latex: null, text: "odd squared is odd" }],
+    ["Since the derivative of x^2 is never negative here", { latex: null, text: "Since the derivative of x^2 is never negative here" }],
+  ];
+  for (const [given, want] of cases) expect([given, rowText(given)]).toEqual([given, want]);
+});
+
+test("kept explainers the search found are rows by title that open each explainer", () => {
+  expect(explainerRows({ explainers: [{ id: "x1", title: "Limits", snippet: "s", score: 1 }] })).toEqual([{ title: "Limits", href: "/paj.html#x/x1" }]);
+  expect(explainerRows({})).toEqual([]);
 });

@@ -517,7 +517,7 @@ export function createCourse(deps: CourseDeps): Course {
       const units: UnitView[] = t.units.map((u) => ({
         id: u.id,
         title: u.title,
-        concepts: u.concepts.map((c) => ({ id: c, title: look.named(c).title, gist: look.concepts.get(c)!.one_line, mastery: look.mastery(c) })),
+        concepts: u.concepts.map((c) => ({ id: c, title: look.named(c).title, gist: look.concepts.get(c)!.one_line, mastery: look.mastery(c), ...(look.concepts.get(c)!.numbered === true ? { numbered: true } : {}) })),
         problems: u.problems.map(look.ref),
         readings: u.readings.map((x) => look.bookRef(x.source, x.chapter, x.section)),
       }));
@@ -550,7 +550,7 @@ export function createCourse(deps: CourseDeps): Course {
       const ids = new Set(graph.concepts.map((c) => c.id));
       return {
         ...head(r.b),
-        nodes: graph.concepts.map((c) => ({ id: c.id, title: c.title, gist: c.one_line, state: look.mastery(c.id).state, track: look.placeOf(c.id)?.track.id ?? null })),
+        nodes: graph.concepts.map((c) => ({ id: c.id, title: c.title, gist: c.one_line, state: look.mastery(c.id).state, track: look.placeOf(c.id)?.track.id ?? null, ...(c.numbered === true ? { numbered: true } : {}) })),
         edges: graph.edges
           .filter((e) => (MAP_EDGE_KINDS as readonly string[]).includes(e.kind) && ids.has(e.from) && ids.has(e.to))
           .map((e) => ({ from: e.from, to: e.to, kind: e.kind as MapEdgeKind })),

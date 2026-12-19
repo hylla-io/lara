@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Region } from "./canvas-api.ts";
+import { splitAtRelation } from "./canvas-steps.ts";
 import { betweenMarks, canCheckSteps, canvasStepsFailure, checkStepsBody, checkStepsPath, keptSteps, readCheckReply, stepRows, stepsSummary } from "./canvas-steps.ts";
 
 const latex = "\\begin{aligned} 2x + 2 &= 2(x + 1) \\\\ &= 2x + 1 \\\\ &= 3 \\end{aligned}";
@@ -64,4 +65,17 @@ test("refusals are plain sentences that never quote the service", () => {
   expect(canvasStepsFailure(409, "busy")).toContain("busy");
   expect(canvasStepsFailure(503, "no-math")).toContain("math service is not running");
   expect(canvasStepsFailure(null, undefined)).toContain("cannot be reached");
+});
+
+test("a checked line is cut at its first relation outside braces, so the relations stand under one another", () => {
+  const cases: Array<[string, { left: string; right: string } | null]> = [
+    ["x^2 - 4 = 0", { left: "x^2 - 4", right: "= 0" }],
+    ["x \\leq 3", { left: "x", right: "\\leq 3" }],
+    ["\\frac{a=b}{2} = c", { left: "\\frac{a=b}{2}", right: "= c" }],
+    ["\\left< u, v \\right> = 0", { left: "\\left< u, v \\right>", right: "= 0" }],
+    ["= 4", null],
+    ["x + 1", null],
+    ["\\lefteqn{x}", null],
+  ];
+  for (const [line, want] of cases) expect([line, splitAtRelation(line)]).toEqual([line, want]);
 });

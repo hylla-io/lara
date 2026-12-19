@@ -107,3 +107,15 @@ test("regionDocs: no ink picture rides on any converted region; only a kept pict
   ]);
   expect(docs.filter((d) => d.image !== undefined).map((d) => d.region)).toEqual(["photo"]);
 });
+
+test("a Lean region's note is searched without the server's own Lean status: the reader's words stay, the status is never a hit", () => {
+  const region = {
+    id: "r1", page: "p1", rect: { x: 0, y: 0, w: 1, h: 1 }, state: "converted" as const, strokeIds: [], created: 1, changed: 1,
+    result: { kind: "lean" as const, latex: "2 + 2 = 4", lean: { statement: "theorem eq : 2 + 2 = 4", checked: "not-run" as const }, note: 'Read from a faint line. Lean did not check this: Lean is busy warming up. Try "Check again" in a minute.' },
+  };
+  const [doc] = regionDocs("p1", [region]);
+  expect(doc?.text).toBe("2 + 2 = 4\ntheorem eq : 2 + 2 = 4\nRead from a faint line.");
+  expect(textSearch(regionDocs("p1", [region]), "warming", 10)).toEqual([]);
+  const only = { ...region, result: { ...region.result, note: "Lean did not check this: the math service is not ready." } };
+  expect(regionDocs("p1", [only])[0]?.text).toBe("2 + 2 = 4\ntheorem eq : 2 + 2 = 4");
+});

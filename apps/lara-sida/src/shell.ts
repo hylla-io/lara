@@ -7,7 +7,11 @@
 import { pageLabel, parsePageList } from "./api.ts";
 import { blobPath, type Fallback, parseSearch, searchPath } from "./canvas-api.ts";
 import { courseHref } from "./course-data.ts";
+import { EXPLAINERS_PAGE, keptHash } from "./explainer-data.ts";
+import { inlineMathNodes } from "./math-inline.ts";
+import { mathSvg } from "./math-view.ts";
 import { getJson } from "./dom.ts";
+import { inApplet, mediaSrc } from "./transport.ts";
 import { applyTheme, store, stored, THEME_KEY } from "./theme.ts";
 
 export { applyTheme, parseTheme, setTheme, THEME_KEY, type ThemeChoice, themeChoice, THEMES } from "./theme.ts";
@@ -126,13 +130,14 @@ export const HITS_SHOWN = 8;
 
 /** The rows the panel lists for a search answer, each a link into the notebook. */
 export function hitRows(answer: unknown, pages: unknown): readonly HitRow[] {
-  const names = new Map(parsePageList(pages).map((p) => [p.id, pageLabel(p)] as const));
+  // A page is named by its title; one not (yet) in the list is never named by its id.
+  const names = new Map(parsePageList(pages).map((p) => [p.id, p.title.trim() === "" ? "Untitled page" : pageLabel(p)] as const));
   return parseSearch(answer)
     .hits.slice(0, HITS_SHOWN)
     .map((h) => ({
       title: h.snippet !== "" ? h.snippet : "A marked picture",
       // Found by meaning alone, the words may not be in it: the row says so.
-      where: (names.get(h.page) ?? "Page " + h.page) + (h.by === "meaning" ? " · by meaning" : "") + (h.pictureLeftOut ? " · picture not searched" : ""),
+      where: (names.get(h.page) ?? "A page of your notebook") + (h.by === "meaning" ? " · by meaning" : "") + (h.pictureLeftOut ? " · picture not searched" : ""),
       href: "/?page=" + encodeURIComponent(h.page) + (h.region ? "&region=" + encodeURIComponent(h.region) : ""),
       page: h.page,
       ...(h.region ? { region: h.region } : {}),
@@ -144,6 +149,46 @@ export interface ConceptRow {
   readonly title: string;
   readonly where: string;
   readonly href: string;
+}
+
+export interface ExplainerRow {
+  readonly title: string;
+  readonly href: string;
+}
+
+/** The kept explainers the search found, by title alone: each opens the explainer. */
+export function explainerRows(answer: unknown): readonly ExplainerRow[] {
+  return parseSearch(answer).explainers.slice(0, 5).map((x) => ({ title: x.title, href: EXPLAINERS_PAGE + keptHash(x.id) }));
+}
+
+/**
+ * A search row's words as the page shows them: a LaTeX line break (\\, \newline) is a space, and
+ * the mathematics is drawn: each $…$ in a sentence, or the whole snippet when it is bare LaTeX (a
+ * converted section's LaTeX, with no words around it). Never raw backslashes when it can be drawn.
+ */
+export function rowText(text: string): { readonly latex: string | null; readonly text: string } {
+  // A line break between two formulas is a space in words, and a wide space in drawn maths, so "= 6" and "2" never run together.
+  const lines = text.split(/\s*(?:\\\\|\\newline\b)\s*/).map((s) => s.trim()).filter((s) => s !== "");
+  const flat = lines.join(" ").replace(/\s+/g, " ").trim();
+  const delimited = /\$|\\\(|\\\[/.test(flat);
+  const words = flat.replace(/\\[a-zA-Z]+/g, " ").match(/[A-Za-z]{3,}/g) ?? [];
+  const bare = !delimited && /\\[a-zA-Z]+|[\^_]/.test(flat) && words.length <= 3;
+  return { latex: bare ? lines.join(" \\qquad ").replace(/&/g, " ").replace(/\s+/g, " ") : null, text: flat };
+}
+
+/** rowText as nodes: words as text, the mathematics drawn. */
+export function rowNodes(text: string): Node[] {
+  const t = rowText(text);
+  if (t.latex !== null) {
+    const svg = mathSvg({ latex: t.latex, em: 15, inline: true });
+    if (svg !== null) {
+      const span = document.createElement("span");
+      span.className = "imath inl";
+      span.append(svg);
+      return [span];
+    }
+  }
+  return inlineMathNodes(t.text, 15);
 }
 
 /** The concepts the search found, each a link to its place in the course; the gist says what it is. */
@@ -209,6 +254,19 @@ function sessionKeep(key: string, value: string): void {
   } catch {
     // Kept for this page only.
   }
+}
+
+/** A search hit's picture: its path in a browser; inside Zephium the bytes come through the host (mediaSrc). */
+function thumbImage(path: string): HTMLImageElement {
+  const img = make("img", { class: "thumb", alt: "", width: "44", height: "44", loading: "lazy" });
+  if (!inApplet()) img.src = path;
+  else
+    void mediaSrc(path).then((src) => {
+      if (src === null) return;
+      img.addEventListener("load", () => URL.revokeObjectURL(src), { once: true });
+      img.src = src;
+    });
+  return img;
 }
 
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Readonly<Record<string, string>> = {}, children: readonly (Node | string)[] = []): HTMLElementTagNameMap[K] {
@@ -302,6 +360,12 @@ export function mountShell(options: ShellOptions): Shell {
   const conceptRowsList = make("ul", { class: "rows", "aria-labelledby": "shell-concepts-h" });
   const conceptList = make("section", { class: "menu-concepts" }, [conceptHead, conceptRowsList]);
   conceptList.hidden = true;
+  // Kept explainers the words found: sparse, a title that opens it.
+  const explainerCount = make("span", { class: "count" });
+  const explainerHead = make("h3", { class: "sect-h", id: "shell-explainers-h" }, ["Explainers", explainerCount]);
+  const explainerRowsList = make("ul", { class: "rows", "aria-labelledby": "shell-explainers-h" });
+  const explainerList = make("section", { class: "menu-explainers" }, [explainerHead, explainerRowsList]);
+  explainerList.hidden = true;
   const hitCount = make("span", { class: "count" });
   const hitHead = make("h3", { class: "sect-h", id: "shell-hits-h" }, ["In your notebook", hitCount]);
   const hitRowsList = make("ul", { class: "rows", "aria-labelledby": "shell-hits-h" });
@@ -327,7 +391,7 @@ export function mountShell(options: ShellOptions): Shell {
       return make("li", { class: p.tone }, [a]);
     }),
   );
-  panel.append(syncLine, form, hitNote, conceptList, hitList, viewBox, toolsBox, make("h2", { id: "shell-go-h" }, ["Go to"]), places);
+  panel.append(syncLine, form, hitNote, conceptList, explainerList, hitList, viewBox, toolsBox, make("h2", { id: "shell-go-h" }, ["Go to"]), places);
 
   // the live words for corner moves
   const said = make("p", { class: "sr", role: "status" });
@@ -461,7 +525,6 @@ export function mountShell(options: ShellOptions): Shell {
   }
 
   // search
-  let pages: unknown = null;
   let asked = 0;
   const search = async (): Promise<void> => {
     const q = query.value.trim();
@@ -469,12 +532,14 @@ export function mountShell(options: ShellOptions): Shell {
     const mine = ++asked;
     hitNote.textContent = "Searching…";
     // Always "both": the server sends nothing out unless search by meaning is switched on in Settings.
-    const [answer, list] = await Promise.all([getJson(searchPath(q, "both")), pages === null ? getJson("/api/pages") : Promise.resolve({ status: 200, body: pages })]);
+    // The page list each time, so a page made since the last search is named by its title too.
+    const [answer, list] = await Promise.all([getJson(searchPath(q, "both")), getJson("/api/pages")]);
     if (mine !== asked) return;
-    if (list.status === 200) pages = list.body;
+    const pages = list.status === 200 ? list.body : null;
     if (answer.status !== 200) {
       hitList.hidden = true;
       conceptList.hidden = true;
+      explainerList.hidden = true;
       hitNote.textContent =
         answer.status === null ? "Lära on your Mac is not answering. Try again when it is back." : answer.status === 400 ? "Search needs a word of letters or digits." : "The search did not answer. Try again.";
       return;
@@ -482,15 +547,19 @@ export function mountShell(options: ShellOptions): Shell {
     const parsed = parseSearch(answer.body);
     const rows = hitRows(answer.body, pages);
     const concepts = conceptRows(answer.body);
+    const explainers = explainerRows(answer.body);
     const total = parsed.hits.length;
-    conceptRowsList.replaceChildren(...concepts.map((c) => make("li", {}, [make("a", { class: "row", href: c.href }, [make("span", { class: "t" }, [make("b", {}, [c.title]), make("span", {}, [c.where])])])])));
+    conceptRowsList.replaceChildren(...concepts.map((c) => make("li", {}, [make("a", { class: "row", href: c.href }, [make("span", { class: "t" }, [make("b", {}, rowNodes(c.title)), make("span", {}, rowNodes(c.where))])])])));
+    explainerRowsList.replaceChildren(...explainers.map((x) => make("li", {}, [make("a", { class: "row", href: x.href }, [make("span", { class: "t" }, [make("b", {}, rowNodes(x.title))])])])));
+    explainerCount.textContent = String(explainers.length);
+    explainerList.hidden = explainers.length === 0;
     conceptCount.textContent = String(concepts.length);
     conceptList.hidden = concepts.length === 0;
     hitRowsList.replaceChildren(
       ...rows.map((r) => {
         // The picture repeats what the row's words name, so it is hidden from a screen reader.
-        const thumb = r.thumb !== undefined ? [make("img", { class: "thumb", src: r.thumb, alt: "", width: "44", height: "44", loading: "lazy" })] : [];
-        const a = make("a", { class: "row", href: r.href }, [...thumb, make("span", { class: "t" }, [make("b", {}, [r.title]), make("span", {}, [r.where])])]);
+        const thumb = r.thumb !== undefined ? [thumbImage(r.thumb)] : [];
+        const a = make("a", { class: "row", href: r.href }, [...thumb, make("span", { class: "t" }, [make("b", {}, rowNodes(r.title)), make("span", {}, [r.where])])]);
         a.addEventListener("click", (e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !options.onHit) return;
           if (!options.onHit(r.region !== undefined ? { page: r.page, region: r.region } : { page: r.page })) return;
@@ -505,10 +574,10 @@ export function mountShell(options: ShellOptions): Shell {
     // The count is in the heading; the note speaks only when there is nothing, or more than is shown.
     const lines: string[] = [];
     if (parsed.fallback !== null) lines.push(FALLBACK_WORDS[parsed.fallback]);
-    if (rows.length === 0 && concepts.length === 0) lines.push(hitsWords(0));
+    if (rows.length === 0 && concepts.length === 0 && explainers.length === 0) lines.push(hitsWords(0));
     else if (total > rows.length) lines.push("The best " + rows.length + " of " + total + " are shown.");
     hitNote.textContent = lines.join(" ");
-    said.textContent = hitsWords(total) + (concepts.length > 0 ? " " + conceptsWords(concepts.length) : "");
+    said.textContent = hitsWords(total) + (concepts.length > 0 ? " " + conceptsWords(concepts.length) : "") + (explainers.length > 0 ? " " + (explainers.length === 1 ? "1 explainer found." : explainers.length + " explainers found.") : "");
   };
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -546,6 +615,8 @@ export function mountShell(options: ShellOptions): Shell {
         const b = make("button", { type: "button", "aria-pressed": String(v.id === spec.current), "data-view": v.id }, [v.label]);
         b.addEventListener("click", () => {
           for (const x of buttons) x.setAttribute("aria-pressed", String(x === b));
+          // The choice is made: the panel closes and the page shows it.
+          close();
           spec.pick(v.id);
         });
         return b;

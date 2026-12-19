@@ -106,3 +106,31 @@ export function canvasStepsFailure(status: number | null, code: string | undefin
   if (status === 503 && code === "no-math") return checkStepsFailure(503);
   return checkStepsFailure(status);
 }
+
+const RELATION = /^(?:=|<|>|\\(?:leq?|geq?|neq|ne|approx|equiv|sim|cong|lt|gt)(?![a-zA-Z]))/;
+
+/**
+ * A line cut at its first relation outside braces ("x^2 - 4", "= 0"), so the checked lines stand
+ * with their relations under one another, as the person aligned them; null when it has none (or
+ * starts with one). Pure.
+ */
+export function splitAtRelation(latex: string): { readonly left: string; readonly right: string } | null {
+  let depth = 0;
+  for (let i = 0; i < latex.length; i++) {
+    const ch = latex[i]!;
+    if (ch === "\\" && /[{}]/.test(latex[i + 1] ?? "")) {
+      i++;
+      continue;
+    }
+    if (ch === "{") depth++;
+    else if (ch === "}") depth = Math.max(0, depth - 1);
+    else if (depth === 0 && RELATION.test(latex.slice(i))) {
+      const left = latex.slice(0, i).trim();
+      // A delimiter ("\left<", "\right>") is no relation; a line that starts with one is drawn whole.
+      if (/\\(?:left|right)\s*$/.test(left)) continue;
+      if (left === "") return null;
+      return { left, right: latex.slice(i).trim() };
+    }
+  }
+  return null;
+}

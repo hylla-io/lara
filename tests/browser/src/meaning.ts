@@ -291,7 +291,8 @@ export async function meaningSteps(suite: Suite, browser: Browser, shots: string
         const hit = page.locator(PANEL + " .menu-hits:not([hidden]) a").first();
         await hit.waitFor();
         const text = (await hit.innerText()) ?? "";
-        assert(text.includes("oint") && text.includes("by meaning"), "the hit says: " + text);
+        // The hit's LaTeX is drawn, never shown as raw backslashes.
+        assert((await hit.locator("b .imath svg").count()) === 1 && !text.includes("\\") && text.includes("by meaning"), "the hit says: " + text);
         assert((await hit.getAttribute("href"))?.includes("region=hand") === true, "the hit does not open the hand region: " + (await hit.getAttribute("href")));
         assert((await hit.locator("img.thumb").count()) === 0, "the handwriting hit shows a thumbnail");
         const query = server.fake.received.slice(before);

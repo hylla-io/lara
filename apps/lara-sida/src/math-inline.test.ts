@@ -9,6 +9,8 @@ const CASES: readonly [string, readonly { math: boolean; text: string }[]][] = [
   ["From $5.00 to $7.50, then $y$.", [{ math: false, text: "From $5.00 to $7.50, then " }, { math: true, text: "y" }, { math: false, text: "." }]],
   ["\\(a + b\\) and \\[c\\]", [{ math: true, text: "a + b" }, { math: false, text: " and " }, { math: true, text: "c" }]],
   ["$$\\int_0^1 x\\,dx$$", [{ math: true, text: "\\int_0^1 x\\,dx" }]],
+  ["Then $2 \\cdot 3$ is six.", [{ math: false, text: "Then " }, { math: true, text: "2 \\cdot 3" }, { math: false, text: " is six." }]],
+  ["And $2 + 3$ is five, not $5 and $6.", [{ math: false, text: "And " }, { math: true, text: "2 + 3" }, { math: false, text: " is five, not $5 and $6." }]],
   ["A \\$ sign.", [{ math: false, text: "A $ sign." }]],
   ["Plain words.", [{ math: false, text: "Plain words." }]],
   ["An empty $$ pair.", [{ math: false, text: "An empty $$ pair." }]],

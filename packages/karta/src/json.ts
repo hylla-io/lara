@@ -50,6 +50,8 @@ export function readGraph(value: unknown): Result<Graph> {
     v.oneOf(c, "evidence", id, EVIDENCE);
     v.bool(c, "redistributable", id, true);
     v.strList(c, "mergedFrom", id, true);
+    v.str(c, "label", id, true);
+    v.bool(c, "numbered", id, true);
   });
   v.list(value, "edges", "(root)", (e, at) => v.edge(e, at));
   v.list(value, "problems", "(root)", (p, at) => v.problem(p, at));

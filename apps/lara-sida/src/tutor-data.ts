@@ -10,22 +10,53 @@ export const API_TUTOR = "/api/tutor";
 export const API_TUTOR_ASK = "/api/tutor/ask";
 export const QUESTION_MAX = 2000;
 
-export type About = { readonly concept: string } | { readonly problem: string } | null;
+/** Where a question is asked: a concept, a problem or a unit of the course; null for anything. */
+export type About = { readonly concept: string } | { readonly problem: string } | { readonly unit: string } | null;
 
-/** "#concept=c%2Flimit" asks about the concept "c/limit"; "#problem=…" about a problem; else nothing. */
+/** "#concept=c%2Flimit" asks about the concept "c/limit"; "#problem=…" about a problem; "#unit=…" about a unit; else nothing. */
 export function parseAbout(hash: string): About {
-  const m = /^#(concept|problem)=(.+)$/.exec(hash);
+  const m = /^#(concept|problem|unit)=(.+)$/.exec(hash);
   if (!m) return null;
   try {
     const id = decodeURIComponent(m[2]!);
     if (id === "") return null;
-    return m[1] === "concept" ? { concept: id } : { problem: id };
+    return m[1] === "concept" ? { concept: id } : m[1] === "problem" ? { problem: id } : { unit: id };
   } catch {
     return null;
   }
 }
 
-export const aboutHash = (a: About): string => (a === null ? "" : "concept" in a ? "#concept=" + encodeURIComponent(a.concept) : "#problem=" + encodeURIComponent(a.problem));
+/** The place's kind and id, or null. */
+export function aboutPlace(a: About): { readonly kind: "concept" | "problem" | "unit"; readonly id: string } | null {
+  if (a === null) return null;
+  if ("concept" in a) return { kind: "concept", id: a.concept };
+  if ("problem" in a) return { kind: "problem", id: a.problem };
+  return { kind: "unit", id: a.unit };
+}
+
+export const aboutHash = (a: About): string => {
+  const p = aboutPlace(a);
+  return p === null ? "" : "#" + p.kind + "=" + encodeURIComponent(p.id);
+};
+
+/** GET /api/tutor for one place: that place's kept turns. */
+export const statePath = (a: About): string => {
+  const p = aboutPlace(a);
+  return p === null ? API_TUTOR : API_TUTOR + "?" + p.kind + "=" + encodeURIComponent(p.id);
+};
+
+/** The tutor opened at a place: the place shows as a chip the person can remove. */
+export const tutorPlaceHref = (a: About): string => "/tutor.html" + aboutHash(a);
+
+/** The quiet second action under the question box: an explainer of the place, or of what is typed. Null: none. */
+export function explainAction(question: string, about: About): { readonly label: string; readonly ask: { concept?: string; problem?: string; unit?: string; question?: string } } | null {
+  const q = question.trim();
+  const p = aboutPlace(about);
+  const place = p === null ? {} : { [p.kind]: p.id };
+  if (q !== "") return { label: "Show me", ask: { ...place, question: q.slice(0, QUESTION_MAX) } };
+  if (p !== null) return { label: "Explain this to me", ask: place };
+  return null;
+}
 
 /** The request body, or why it cannot be sent. */
 export function askBody(question: string, about: About): { body: string } | { problem: string } {

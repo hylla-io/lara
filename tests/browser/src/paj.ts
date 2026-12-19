@@ -4,10 +4,21 @@ import { assert, eventually, noErrors, type Suite } from "./harness.ts";
 
 const stage = (page: Page): Promise<string> => page.locator(".paj-player svg").first().innerHTML();
 
+/** The demo scenes sit under a closed "Examples"; this opens it when it is closed. */
+export async function openExamples(page: Page): Promise<void> {
+  const summary = page.locator("#examples > summary");
+  await summary.waitFor();
+  if (!(await page.locator("#examples").evaluate((d) => (d as HTMLDetailsElement).open))) await summary.click();
+  await page.locator("#explainer-list a.row").first().waitFor();
+}
+
 export async function pajSteps(suite: Suite, page: Page, base: string, watch: { take(): string[] }, options: { readonly motion: boolean }): Promise<void> {
   await suite.step("the explainers page opens on its list with no error", async () => {
     await page.goto(base + "/paj.html");
-    await page.locator("#explainer-list a.row").first().waitFor();
+    // The demo scenes are examples, closed until asked for: start high, open on request.
+    await page.locator("#examples > summary", { hasText: "Examples" }).waitFor();
+    assert(!(await page.locator("#explainer-list a.row").first().isVisible()), "the examples are open before they are asked for");
+    await openExamples(page);
     assert((await page.locator(".paj-player").count()) === 0, "a player is mounted before a scene is chosen");
     noErrors(watch, "opening /paj.html");
   });
@@ -19,6 +30,7 @@ export async function pajSteps(suite: Suite, page: Page, base: string, watch: { 
     assert(titles.some((t) => /complet/i.test(t) && /square/i.test(t)), "no completing-the-square scene: " + titles.join(" | "));
     for (let i = 0; i < titles.length; i++) {
       await page.goto(base + "/paj.html#all");
+      await openExamples(page);
       await rows.nth(i).click();
       await page.locator(".paj-player svg").first().waitFor();
       const crumbs = await page.locator(".bar .crumbs").innerText();
@@ -43,6 +55,7 @@ export async function pajSteps(suite: Suite, page: Page, base: string, watch: { 
 
   await suite.step("a caption draws its mathematics, never dollar signs or screen-reader words", async () => {
     await page.goto(base + "/paj.html");
+    await openExamples(page);
     await page.locator("#explainer-list a.row", { hasText: /derivative is a slope/i }).click();
     await page.locator(".paj-player svg").first().waitFor();
     await page.getByLabel("Position in scene").fill("0");

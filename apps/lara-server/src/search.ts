@@ -129,6 +129,30 @@ export const textSearch: Search = (docs, query, limit) => {
   return hits.slice(0, limit);
 };
 
+/** A kept explainer, as search sees it: its id, its title, and its text (title, gist, each step's words and formula). */
+export interface ExplainerSearchDoc {
+  readonly id: string;
+  readonly title: string;
+  readonly text: string;
+}
+
+/** An explainer found: the page opens it at /paj.html#x/<id>. */
+export interface ExplainerHit {
+  readonly id: string;
+  readonly title: string;
+  readonly snippet: string;
+  readonly score: number;
+}
+
+/** The most explainers one answer lists. */
+export const MAX_EXPLAINER_HITS = 5;
+
+/** The word search over kept explainers: the same rule as the notebook's, one hit an explainer. */
+export function explainerSearch(docs: readonly ExplainerSearchDoc[], query: string, limit = MAX_EXPLAINER_HITS): ExplainerHit[] {
+  const titles = new Map(docs.map((d) => [d.id, d.title]));
+  return textSearch(docs.map((d) => ({ page: d.id, section: null, text: d.text })), query, limit).map((h) => ({ id: h.page, title: titles.get(h.page) ?? "", snippet: h.snippet, score: h.score }));
+}
+
 /** The searchable text of blocks: each block's text and LaTeX, one per line. */
 export function blocksText(blocks: readonly (SectionBlock | Block)[]): string {
   const lines: string[] = [];
@@ -213,7 +237,7 @@ export function pageDocs(page: string, sections: readonly Section[], readings: r
   return docs;
 }
 
-/** A region's searchable text: its result's text, LaTeX, Lean statement, graph labels and note, one per line. */
+/** A region's searchable text: its result's text, LaTeX, Lean statement, graph labels and note (without the Lean status), one per line. */
 export function regionText(region: Region): string {
   const r = region.result;
   if (r === undefined) return "";
@@ -226,9 +250,14 @@ export function regionText(region: Region): string {
     for (const n of r.graph.nodes) if (n.label) lines.push(n.label);
     for (const e of r.graph.edges) if (e.label) lines.push(e.label);
   }
-  if (r.note) lines.push(r.note);
+  // The server's own Lean status ("Lean did not check this: …") is not the person's note: it is not searched or shown.
+  const note = r.note === undefined ? "" : (r.note.includes(LEAN_STATUS) ? r.note.slice(0, r.note.indexOf(LEAN_STATUS)) : r.note).trim();
+  if (note !== "") lines.push(note);
   return lines.join("\n");
 }
+
+/** Where convert.ts's Lean status starts in a region's note (LEAN_NOTE_START there). */
+const LEAN_STATUS = "Lean did not check this";
 
 /**
  * A page's region documents, by searchContent: one per region with a result (kept while it

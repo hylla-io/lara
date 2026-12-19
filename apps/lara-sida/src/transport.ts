@@ -50,9 +50,17 @@ export interface HostRequester {
   readonly sync?: { status(): Promise<{ lastError?: string | null; lastSync?: number | null }> };
 }
 
+/**
+ * The page's server on the device (applet-api.ts), asked first inside Zephium: an answer from the
+ * board, or null when the path is the Mac's.
+ */
+export type LocalAnswer = (method: string, path: string, body: string | undefined) => Promise<Response | null>;
+
 export interface TransportDeps {
   /** The host, looked for at each call; null in a browser. */
   readonly host: () => HostRequester | null;
+  /** The local answers, looked for at each call inside Zephium; never asked in a browser. */
+  readonly local?: () => LocalAnswer | null;
   readonly fetch: (path: string, init?: RequestInit) => Promise<Response>;
   readonly setTimeout: (fn: () => void, ms: number) => unknown;
   readonly clearTimeout: (id: unknown) => void;
@@ -155,7 +163,11 @@ export function createTransport(deps: TransportDeps): Transport {
   return {
     send(path, init = {}) {
       const host = deps.host();
-      if (host !== null) return viaHost(host, path, init);
+      if (host !== null) {
+        const local = deps.local?.() ?? null;
+        if (local === null) return viaHost(host, path, init);
+        return local((init.method ?? "GET").toUpperCase(), path, init.body).then((answer) => answer ?? viaHost(host, path, init));
+      }
       // A browser: fetch exactly as the page asked, nothing added.
       const { timeoutMs: _t, binary: _b, ...rest } = init;
       return deps.fetch(path, Object.keys(rest).length === 0 ? undefined : (rest as RequestInit));
@@ -170,8 +182,11 @@ export function createTransport(deps: TransportDeps): Transport {
   };
 }
 
+let localAnswer: LocalAnswer | null = null;
+
 const page = createTransport({
   host: () => hostOf(globalThis),
+  local: () => localAnswer,
   // globalThis.LARA_APPLET_ONLY is set only by the applet pack's build (apps/lara-applet/src/lara-site.ts),
   // written in place so the build folds it: that bundle keeps no fetch here, and its network scan
   // sees every raw fetch left in the pages. Never set at run time.
@@ -188,6 +203,12 @@ if (typeof globalThis.addEventListener === "function") {
 /** The page's call to its server: fetch in a browser, appletHost.request inside Zephium. */
 export const send = (path: string, init?: SendInit): Promise<Response> => page.send(path, init);
 export const inApplet = (): boolean => page.inApplet();
+/** Puts the page's server on the device in front of the host's request (applet-boot.ts, inside Zephium only). */
+export function installLocal(answer: LocalAnswer | null): void {
+  localAnswer = answer;
+}
+/** A sync status or round's end, read for macReachable. */
+export const noteSync = (status: { lastError?: string | null; lastSync?: number | null } | null | undefined): void => page.noteSync(status);
 export const macReachable = (): boolean | null => page.macReachable();
 export const onMacChange = (fn: (reachable: boolean | null) => void): (() => void) => page.onMacChange(fn);
 

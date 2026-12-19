@@ -10,7 +10,7 @@
 import { join } from "node:path";
 import { decodeStroke, strokeFromJson, type StrokeJson, strokeToJson } from "linje";
 import { isPageId, parseIds } from "lara-sida";
-import { changeOf, cursorAt, cursorPosition, type Entry, isRecord, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, payloadBytes, sha256Hex } from "lara-delat";
+import { changeOf, cursorAt, cursorPosition, type Entry, foldStrokes, isRecord, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, payloadBytes, sha256Hex } from "lara-delat";
 import type { ChangeLog, IndexRow, LogFiles } from "./changelog.ts";
 
 /** The device id of the Mac's own page in the change log. */
@@ -111,30 +111,13 @@ function strokeRows(rows: readonly IndexRow[], page: string): { firstAdd: Map<st
   return { firstAdd, lastToggle };
 }
 
-/** Folds a page's entries into its visible strokes. A repeated add keeps the first. */
+/** linje's reading of a stroke outline, the form every stored stroke is compared in. */
+export const readLinjeStroke = (outline: Json): StrokeJson => strokeToJson(strokeFromJson(outline));
+
+/** Folds a page's entries into its visible strokes (lara-delat's foldStrokes, read by linje). A repeated add keeps the first. */
 export function foldEntries(entries: readonly LoggedEntry[], page: string): PageStrokes {
-  const order: string[] = [];
-  const strokes = new Map<string, StrokeJson>();
-  const hidden = new Set<string>();
-  let skipped = 0;
-  for (const { entry } of entries) {
-    try {
-      const change = changeOf(entry);
-      // Settings and the hand belong to no page.
-      if (change === null || !("page" in change) || change.page !== page) continue;
-      if (change.kind === "stroke.add") {
-        const stroke = strokeToJson(strokeFromJson(change.stroke));
-        if (!strokes.has(stroke.id)) {
-          strokes.set(stroke.id, stroke);
-          order.push(stroke.id);
-        }
-      } else if (change.kind === "stroke.hide") for (const id of change.ids) hidden.add(id);
-      else if (change.kind === "stroke.show") for (const id of change.ids) hidden.delete(id);
-    } catch {
-      skipped += 1;
-    }
-  }
-  return { strokes: order.filter((id) => !hidden.has(id)).map((id) => strokes.get(id)!), skipped };
+  const f = foldStrokes(entries, page, readLinjeStroke);
+  return { strokes: f.strokes, skipped: f.skipped };
 }
 
 export function createStrokeStore(options: { log: ChangeLog; now: () => number; newId: () => string }): StrokeStore {

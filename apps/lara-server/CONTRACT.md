@@ -46,7 +46,12 @@ the tailnet lets reach this Mac can do the same: read and write the notebook, th
 mastery history, and download every note through `/api/export`. Nothing under `/api/` asks who is
 calling; the Host and Origin checks stop other web sites, not other devices. A paired device holds
 a secret and can reach `/sync/` only with signed requests; pairing gives no extra reach to
-`/api/`, which is open to it anyway when it is on the tailnet. Start the server with
+`/api/`, which is open to it anyway when it is on the tailnet. An `/api/` call that carries any of
+the four `x-zs-*` headers (Zephium signs every `appletHost.request` with the device's pairing
+secret, exactly as a `/sync/` request) must verify as `/sync/` checks it: a known device, the
+signature over method, path and query, time, nonce and the body's sha256, a time within 120
+seconds, a nonce not seen before; else 401 `unsigned` (413 `too-large` over 32 MiB, 503 `busy`
+when the nonce memory is full). A call with none of them is answered as before. Start the server with
 `--no-export` to turn the export off, and limit the tailnet's access rules to your own devices.
 Behind `tailscale serve` (`--behind-https`) the server listens on 127.0.0.1 only, but the proxy
 lets every device the tailnet lets reach this Mac do the same through it.
@@ -151,7 +156,9 @@ answer holds are read from the file.
   - `reader`: `{ ready: true, kind, model, providers }` or `{ ready: false, kind, why }`. `kind` is
     `"openrouter"` or `"claude-code"`, the reader the server was started with (`--reader`).
   - `math`: `{ ready: true }` only when FUNDERA_SECRET is set and the math service's
-    `GET /health` answered 200 within the last 30 seconds; else `{ ready: false, why }`.
+    `GET /health` answered 200 within the last 30 seconds; else `{ ready: false, why }`. When the
+    service says how Lean stands (its `lean.warm`), `lean` is `"warming"`, `"ready"` or `"failed"`,
+    and while it warms `leanNote` is `"Lean is warming up"` (the service loads Mathlib once at start).
   - `limits`: `{ maxUsdPerDay, spentUsdToday }`.
   - `embeddings` (search by meaning): `{ ready: true, on, model, via, providers, dimensions, limits:
     { maxUsdPerDay, spentUsdToday, price }, indexed: { notes, concepts, pictures, updating } }` or
@@ -390,7 +397,7 @@ The contract the page builder and this server hold to, word for word as it was g
 THE CANVAS CONTRACT both the server builder and the page builder hold to (the server builder writes it into apps/lara-server/CONTRACT.md word for word and may only ADD to it; all bodies JSON; errors { error, message }; every write needs the page's Origin and Content-Type application/json):
 - A canvas is a page id. Strokes stay as today (POST /api/strokes with linje stroke JSON v1 or v2, GET /api/strokes?page=); the page sends strokes already thinned.
 - GET /api/canvas?page=<id> -> { page, regions: Region[], portals: Portal[], view?: { x, y, zoom } }.
-- Region = { id, page, rect: { x, y, w, h } (canvas units), lasso?: [x, y][] , title?: string, state: "ink" | "converting" | "converted" | "failed", strokeIds: string[], image?: { blob: string (key), width, height }, result?: { kind: "text" | "latex" | "lean" | "graph" | "image", text?: string, latex?: string, lean?: { statement: string, checked: "yes" | "no" | "not-run", by?: string, errors?: string[] }, graph?: { nodes: [{ id, label }], edges: [{ from, to, label? }] }, note?: string, doubts?: [{ text, alternatives?: string[] }] }, error?: string, created, changed }.
+- Region = { id, page, rect: { x, y, w, h } (canvas units), lasso?: [x, y][] , title?: string, state: "ink" | "converting" | "converted" | "failed", strokeIds: string[], image?: { blob: string (key), width, height }, result?: { kind: "text" | "latex" | "lean" | "graph" | "image", text?: string, latex?: string, lean?: { statement: string, checked: "yes" | "no" | "not-run", by?: string, errors?: string[] }, graph?: { nodes: [{ id, label }], edges: [{ from, to, label? }] }, note?: string, doubts?: [{ text, alternatives?: string[] }] }, error?: string, by?: "reader" | "person" (who made the converted result; kept by a later check, gone when the region goes back to ink), created, changed }.
 - PUT /api/canvas/region { page, region: { id, rect, lasso?, title?, strokeIds } } -> { region } (create or change shape; state untouched). DELETE /api/canvas/region/<id>?page= -> { ok: true }.
 - POST /api/canvas/region/<id>/convert { page, want: "text" | "latex" | "lean" | "graph" | "image" | "auto", png: string (base64 of a PNG, at most 6 MiB decoded), width, height } -> 202 { region } with state "converting"; the server stores the PNG as a blob, asks the reader model with that picture, and sets state "converted" with result, or "failed" with error; the page polls GET /api/canvas?page=. "image" keeps the PNG as the result with no model call. "lean" first reads LaTeX then asks the math service for a checked statement when it is ready, else checked "not-run". 503 { error: "no-reader" } when no reader is configured.
 - POST /api/canvas/region/<id>/result { page, result } -> { region } (the person corrects the result by hand).
@@ -415,7 +422,7 @@ none; a write whose `Origin` is not this server's own (`<scheme>://<Host>`) is r
 
 **Paths and methods.** `/api/canvas`: GET. `/api/canvas/region`, `/api/canvas/portal`,
 `/api/canvas/view`: PUT. `/api/canvas/region/<id>` and `/api/canvas/portal/<id>`: DELETE.
-`/api/canvas/region/<id>/convert`, `.../result` and `.../check-steps`: POST. `/api/blob/<key>`: GET.
+`/api/canvas/region/<id>/convert`, `.../result`, `.../check-steps` and `.../check-lean`: POST. `/api/blob/<key>`: GET.
 `/api/settings`: GET and PUT. Any other method is 405 `method`; another path under
 `/api/canvas/` is 404 `not-found`. A DELETE has no body and, as everywhere on this server, needs
 the page's Origin but no JSON type.
@@ -497,6 +504,16 @@ accepts the statement and it is not proved; Lean found N errors (listed under Mo
 and why. The statement kept is the one
 sent, never the service's printed form.
 
+**Check again (Lean).** `POST /api/canvas/region/<id>/check-lean` `{ page }` → 200 `{ region }`.
+Only the Lean check runs again, on the statement the converted Lean region holds; the reading
+(LaTeX, statement, the reader's note) stays and no model is called. The verdict and the Lean part
+of `note` are replaced (one Lean note, never two). 404 `not-found` for no region; 409 `no-lean`
+when the region is not `converted` or holds no Lean statement; 409 `busy` while a conversion or
+another check holds the region, or when the result changed during the check (nothing is kept
+then). The page offers it as the card's one primary action, "Check again", when the statement was
+`checked: "not-run"`. Inside Zephium the call goes to the Mac after a sync round; when the Mac
+does not answer the page says one line that it needs the Mac.
+
 **Pictures.** `GET /api/blob/<key>` answers only a sha256 key that some region's `image` names
 (on any page, now or before), and only when the stored bytes still read as a PNG; else 404
 `not-found`. The answer is `image/png` with `X-Content-Type-Options: nosniff`,
@@ -506,7 +523,10 @@ paired device fetches it by `/sync/blob/<sha256>`.
 
 **Result by hand.** `POST /api/canvas/region/<id>/result` sets `converted` with the result,
 `by: "person"` in the entry; 400 `bad-request` for a result that does not read, or kind `image`
-on a region with no picture; 404 `not-found`.
+on a region with no picture; 404 `not-found`. The body may carry `entry`, a lower-case uuid: the
+state entry is kept under that id, and not again when the log holds it already. A device inside
+Zephium writes the same change to its own log under that id (it reaches the server by sync too),
+so the change is kept once whichever way arrives first.
 
 The body may also carry `reason: "misread" | "my-change"` ("the reader erred" | "the work
 changed"); any other value is 400 `bad-request`. When the region had a result and the new one
@@ -832,17 +852,17 @@ whole and atomically; at most 8 MiB, else 507 `full`. The writes follow "Writes 
 
 ### The tutor
 
-- `GET /api/tutor` → 200 `{ v: 1, on, reason, turns }`: whether the tutor can be asked, said
+- `GET /api/tutor[?concept=<id> | ?problem=<id> | ?unit=<id> | ?note=<page>[&section=<id>]]` → 200 `{ v: 1, on, reason, turns, place? }`: whether the tutor can be asked, said
   before anything is asked, so a page shows no question box and no "Ask the tutor" while it is
   off. `reason` is `null` when on, else one plain sentence for a learner (never a setting's
   name): off, `"The tutor is not switched on on your Mac yet"`; a tutor choice it cannot use,
   `"The tutor cannot start on your Mac just now"` (the why goes to the server's log); course not
   built, `"The course is still being built from your books"`. `turns` is the kept
-  conversation, oldest first, at most 20: `[{ question, about: { concept } | { problem } | null,
+  conversation **of the place asked** (none named: the questions asked about nothing in particular), oldest first, at most 20: `[{ question, about: { concept } | { problem } | { unit } | { note: { page, section? } } | null,
   blocks: TutorBlock[], hintLevel, gaveAnswer }]`, so leaving the page and coming back loses
-  nothing.
-- `POST /api/tutor/ask` `{ question, concept?, problem? }` (`question` 1 to 2000
-  characters; at most one of `concept` and `problem`, ids of the course graph) → 200 `{ on:
+  nothing. `place: { title }` names a concept or a unit asked about (a unit's title is the plan's, not the graph's). 400 for more than one place.
+- `POST /api/tutor/ask` `{ question, concept? | problem? | unit? | note? }` (`question` 1 to 2000
+  characters; at most one place: `concept` and `problem` ids of the course graph, `unit` an id of the plan's units, `note` `{ page, section?, text }` with `text` at most 4000 characters) → 200 `{ on:
   true, blocks: TutorBlock[], hintLevel, gaveAnswer }` or `{ on: false, reason }`.
   `TutorBlock` is lara-larare's (`text`, `math`, `concept` pointer `{ conceptId, text? }`,
   `section` pointer `{ source, chapter?, section?, text? }`, `hint` `{ level 1 to 3, text }`,
@@ -855,7 +875,63 @@ whole and atomically; at most 8 MiB, else 507 `full`. The writes follow "Writes 
   course not built: `{ on: false, reason }` with the reason `GET /api/tutor` gives. The body is checked first (400), and an id the
   course graph does not hold is 404 `not-found`. A model failure is 503 `tutor` with a plain
   message. One question is answered at a time. The conversation is kept in
-  `data/tutor/session.json` and the tutor's notes in `data/tutor/me.notes.json`.
+  `data/tutor/session.json` (at most 120 turns over every place) and the tutor's notes in `data/tutor/me.notes.json`.
+- **Places.** A question is asked at a place, and the server adds that place's own data to the context: a concept
+  (its gist, short note, prerequisites, book sections), a problem (its statement; hints before answers), a unit (its
+  title, its first four concepts as the focus and the rest named), or a note, a marked part of a notebook page (its
+  page, its section and its converted text). The earlier turns sent with a question are those of the same place
+  only, so one place's talk never leaks into another's. **The notebook's agent** plugs in here, with no other server
+  change: its page sends `{ question, note: { page, section, text } }` with the marked section's converted text
+  (what search holds of it, `searchContent`), reads back its turns with `GET /api/tutor?note=<page>&section=<id>` (the same place, by its
+  page and section; its text is sent only with a question), and makes an explainer of the same note with `POST /api/explainers/make { note }`.
+
+## Explainers
+
+An explainer is one compact JSON document, `lara-explainer` version 1 (paj's `@hylla-io/paj/explainer`), written
+by the tutor's model in one reply, checked, kept, and shown in two views of the same document (Watch, Read).
+
+**The format.** `{ lara: "explainer", v: 1, title, concepts, gist, steps, newIdeas? }`: `title` at most 80
+characters; `concepts` at most 6 ids of the course graph; `gist` one or two sentences, at most 280; `steps` 1 to 8,
+each `{ idea, math?, say?, scene? }` (`idea` one idea in plain words, at most 300, inline LaTeX between dollar signs;
+`math` one LaTeX formula; `say` 1 to 4 sentences spoken while it plays, the idea when absent; `scene` a picture);
+`newIdeas` at most 5 `{ name, why? }`, ideas it uses that no concept is. A scene is one of ten kinds, each with
+exactly its fields: `graph` (`x`, `y?`, 1 to 3 `curves` `{ fn, label? }`, up to 6 `points`, one `tangent`,
+`secant` and `area`), `tangent`, `secant`, `area` (paj's derivative, limit and Riemann makers), `numberLine`,
+`rewrite` (2 to 6 formulas, the change highlighted, a reason beside), `figure` (named points, segments, polygons,
+circles), `nodes` (2 to 10 nodes and their edges), `vectors`, `unitCircle`. A formula to plot is LaTeX of `x` read by
+kvot (arithmetic, powers, roots, `|x|`, sin cos tan ln exp, pi, e). The check refuses an unknown field anywhere, a
+size past its bound, a control or format character, a doubled backslash, LaTeX that does not read, an odd count of
+dollar signs, nesting past 7, text past 24,000 characters, and a picture its maker cannot draw (a point outside its
+range), each at its path with a plain reason. No code, HTML or link is ever drawn.
+
+**Making one.** `POST /api/explainers/make` `{ concept? | problem? | unit? | note?, question? }` (a place, a question
+of 1 to 2000 characters, or both; any other field is 400) → 200 `{ on: true, explainer: Summary, placeKey }` or
+`{ on: false, reason }` (the tutor's reasons: off, or the course not built). The tutor's model (the same model,
+ledger and daily cap as the tutor, `data/ledger-tutor.jsonl`, tags `explainer` and `explainer-repair`) is asked once
+with a six-line system prompt, the format, and the place's own data: a concept's gist, short note, prerequisites and
+book sections; a problem's statement, never its answer, hints or solution; a unit's title and concepts; a note's
+text; and the course concepts it may name (the place's, their neighbours, and those the question's words find, at
+most 24). A reply that fails the check, or names a concept id the course does not hold, is sent back once with every
+problem listed; a second failure is 422 `not-made` ("The explainer did not come out right this time. Try again, or
+ask in other words.") and nothing is kept. A model failure is 503 `tutor`. One making at a time. 404 for a place the
+course does not hold; 507 `full` past 500 kept. A new idea named exactly as a concept's title or alias is linked to
+that concept, not listed as new; the rest stay `newIdeas` ("Not in your course yet"); no concept is ever made.
+
+**Keeping.** One file each, `data/explainers/<id>.json` (mode 0600, written whole): `{ v: 1, id, madeAt, model, for:
+{ place, question }, doc }`. A file that does not read or check is left out of every list.
+- `GET /api/explainers[?concept=<id>]` → 200 `{ v: 1, on, reason, explainers: Summary[] }`, newest first, those
+  explaining the concept when one is named. `Summary` = `{ id, title, gist, madeAt, steps, concepts: [{ id, title }] }`.
+  `on` says whether a new one can be made now, so a page offers making only then.
+- `GET /api/explainers/<id>` → 200 `{ v: 1, explainer: { ...record, concepts: [{ id, title }] } }`; 404.
+- `DELETE /api/explainers/<id>` → 200 `{ deleted }`; 404. Origin is checked as for every write.
+- `GET /api/explainers/graph` → 200 `{ v: 1, nodes: [{ id: "explainer:<id>", kind: "explainer", title }], edges: [{ from,
+  to, kind: "explains" }] }`: each kept explainer as a node beside the course graph, an edge to each concept it explains.
+
+**Search.** A kept explainer is a search document of its own kind (search.ts, `ExplainerSearchDoc`): its title, gist,
+each step's idea, formula and words, and its new ideas. `GET /api/search` answers `explainers: [{ id, title, snippet,
+score }]` beside the notes' hits and the concepts, at most 5, by the word rule; a page opens one at
+`/paj.html#x/<id>`. Search by meaning does not index explainers yet. Making or deleting one tells search, as a
+note's change does.
 
 ## Narration
 

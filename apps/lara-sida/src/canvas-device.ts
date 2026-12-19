@@ -59,7 +59,7 @@ export function mergePull(
 }
 
 /** A Board operation with every newly added stroke changed for keeping; what is on screen is not. */
-function mapAdds(op: Op, known: KnownIds, change: (s: Stroke) => Stroke): Op {
+export function mapAdds(op: Op, known: KnownIds, change: (s: Stroke) => Stroke): Op {
   switch (op.kind) {
     case "add":
       return { ...op, strokes: op.strokes.map((p) => (known.has(p.stroke.meta.id) ? p : { ...p, stroke: change(p.stroke) })) };

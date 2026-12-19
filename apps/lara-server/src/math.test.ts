@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { HEALTH_TTL_MS, LEAN_TIMEOUT_MS, mathDoor } from "./math.ts";
+import { HEALTH_TTL_MS, LEAN_TIMEOUT_MS, LEAN_WARMING_WORDS, leanWarmOf, mathDoor } from "./math.ts";
 
 const SECRET = "f".repeat(40);
 
@@ -31,6 +31,18 @@ test("ready only after the health call answered 200, with the secret in a header
   const d = door();
   expect(await d.math.status()).toEqual({ ready: true });
   expect(d.calls).toEqual([{ url: "http://127.0.0.1:8791/health", method: "GET", secret: SECRET }]);
+});
+
+test("the service's lean.warm is read from /health: while it warms, the config says Lean is warming up", async () => {
+  const health = (warm: unknown) => async () => new Response(JSON.stringify({ status: "ok", lean: { lean: { found: true }, warm } }), { status: 200 });
+  expect(await door({ answer: health("warming") }).math.status()).toEqual({ ready: true, lean: "warming", leanNote: LEAN_WARMING_WORDS });
+  expect(await door({ answer: health("ready") }).math.status()).toEqual({ ready: true, lean: "ready" });
+  expect(await door({ answer: health("failed") }).math.status()).toEqual({ ready: true, lean: "failed" });
+  // An older service, Lean off ("off (no secret)"), or a body that does not read: just ready.
+  expect(await door({ answer: health(undefined) }).math.status()).toEqual({ ready: true });
+  expect(await door({ answer: async () => new Response("not json", { status: 200 }) }).math.status()).toEqual({ ready: true });
+  expect([leanWarmOf({ lean: "off (no secret)" }), leanWarmOf(null), leanWarmOf({ lean: { warm: "odd" } })]).toEqual(["off", "off", "off"]);
+  expect(LEAN_WARMING_WORDS).toBe("Lean is warming up");
 });
 
 test("no secret: not ready, and no call is made", async () => {

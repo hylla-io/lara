@@ -285,6 +285,24 @@ export function leanWords(lean: NonNullable<RegionResult["lean"]>, note?: string
 
 const NOT_CHECKED = "Lean did not check this: ";
 
+/** "Check again" is offered on a converted Lean result that Lean did not check, with a statement to check. */
+export function canCheckLean(r: { state: string; result?: RegionResult }): boolean {
+  const res = r.result;
+  return r.state === "converted" && res?.kind === "lean" && res.lean?.checked === "not-run" && res.lean.statement.trim() !== "";
+}
+
+/** The path and body of "Check again" for a Lean result. */
+export const checkLeanPath = (id: string): string => "/api/canvas/region/" + encodeURIComponent(id) + "/check-lean";
+
+/** A plain sentence for a "Check again" that did not come back (null status: the server did not answer). */
+export function checkLeanFailure(status: number | null, code: string | undefined): string {
+  if (status === 409 && code === "busy") return "This section is busy. Try again in a moment.";
+  if (status === 409 && code === "no-lean") return "This section holds no Lean statement to check.";
+  if (status === 404) return "This section is gone.";
+  if (status === null) return "Lean could not be reached. Try again in a moment.";
+  return "Lean could not check this just now (" + status + "). Try again in a moment.";
+}
+
 /** The reason in a "not checked" note, or null when the note gives none. */
 export function leanReason(note: string | undefined): string | null {
   return note !== undefined && note.startsWith(NOT_CHECKED) && note.length > NOT_CHECKED.length ? note.slice(NOT_CHECKED.length) : null;

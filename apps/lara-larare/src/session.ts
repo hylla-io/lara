@@ -1,7 +1,7 @@
 import type { Graph } from "karta";
 import { isModelError, type JsonSchema, type Message, type Model, type Response } from "uttag";
 import { BLOCK_KINDS, blockText, parseReply, REPLY_SCHEMA, type TutorBlock } from "./blocks.ts";
-import { buildContext, type Mastery, type Where, type Work } from "./context.ts";
+import { buildContext, type Mastery, placeKey, type Where, type Work } from "./context.ts";
 import {
   answerValues, enforce, type HintLevel, hintLevelOf, LOCKED_CAPS, locked, lockedReplySchema, NEXT_HINT_LINE, ruleProblems, solutionShape, SPOILER_HELD,
   turnRules,
@@ -134,8 +134,9 @@ export function createTutor(deps: TutorDeps, resumed?: TutorState): Tutor {
       return [b];
     });
 
-  const history = (): Message[] =>
-    state.turns.slice(-(deps.turnsSent ?? 4)).flatMap((t): Message[] => [
+  // The earlier turns sent are those asked at the same place, so a talk about one problem does not leak into another.
+  const history = (where: Where | undefined): Message[] =>
+    state.turns.filter((t) => placeKey(t.where) === placeKey(where)).slice(-(deps.turnsSent ?? 4)).flatMap((t): Message[] => [
       { role: "user", parts: [{ type: "text", text: t.question }] },
       { role: "assistant", parts: [{ type: "text", text: t.blocks.map((b) => `[${b.kind}] ${blockText(b)}`).join("\n") }] },
     ]);
@@ -159,7 +160,7 @@ export function createTutor(deps: TutorDeps, resumed?: TutorState): Tutor {
       ...(deps.count !== undefined ? { count: deps.count } : {}),
     });
     const values = answerValues(ctx.problem);
-    const messages: Message[] = [...history(), { role: "user", parts: [{ type: "text", text: `${ctx.text}\n\nQuestion: ${question}` }] }];
+    const messages: Message[] = [...history(where), { role: "user", parts: [{ type: "text", text: `${ctx.text}\n\nQuestion: ${question}` }] }];
     const send = (msgs: Message[], schema: JsonSchema, tag: string) =>
       deps.model.complete({
         system: TUTOR_SYSTEM_PROMPT, messages: msgs, json: { schema, name: tag === "tutor-math-fix" ? "math_fix" : "tutor_reply" }, tag,

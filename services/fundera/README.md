@@ -51,6 +51,13 @@ also pass `--allow-non-loopback` and a secret is set; then it prints one warning
 | `FUNDERA_LEAN_PROJECT` | a Lake project with mathlib; lean runs with its `LEAN_PATH` | unset |
 | `FUNDERA_LEAN_TIMEOUT` | seconds per Lean check | 60 |
 
+At start, fundera checks `theorem fundera_warm : True` once in the background (time limit 300 s), so
+Mathlib is loaded before the first real check; `/health` shows `lean.warm`: `"warming"`, `"ready"` or
+`"failed"`. A check that runs past its limit starts the warm-up again. `/lean/check-statement`
+answers `verdict`: `"elaborates"`, `"refused"` (errors in the statement), `"timed-out"` or `"none"`
+(Lean ran but said nothing of the statement: an import it could not load, an abort on its memory
+limit); with `"none"`, `problem` says why in plain words and Lean's own words go to the service's log.
+
 ## Input
 
 Every math field is text in **SymPy syntax** (default) or **LaTeX** (`"syntax": "latex"`,

@@ -1,4 +1,4 @@
-import type { Graph } from "karta";
+import type { Graph, Span } from "karta";
 import type { TrackSpec } from "./curriculum.ts";
 
 /** Where one chapter of one book goes, and why: the first pass of stage D, by rule, no call. */
@@ -13,6 +13,13 @@ export interface ChapterRoute {
 export interface Routed {
   /** Each placed concept's track. */
   track: Map<string, string>;
+  /**
+   * Each placed concept's place in its track: the first of its spans whose chapter goes to that
+   * track (for a concept moved by a join, its place in the other book), else its first span. The
+   * part messages, chapter cuts and unit readings use it, so a concept is never shown under a
+   * book of another track.
+   */
+  place: Map<string, Span>;
   chapters: ChapterRoute[];
   /** Concepts no track fits, each with the reason. */
   held: { concept: string; reason: string }[];
@@ -31,15 +38,52 @@ const chapterNumber = (chapter: string | null): number => {
 
 const words = (pattern: string | undefined, text: string): boolean => pattern !== undefined && new RegExp(pattern, "iu").test(text);
 
+/** Each track's earlier tracks, all the way down its after lists: a track in it is more basic. */
+export function earlierTracks(tracks: readonly TrackSpec[]): Map<string, Set<string>> {
+  const byId = new Map(tracks.map((t) => [t.id, t]));
+  const out = new Map<string, Set<string>>();
+  const walk = (id: string, seen: Set<string>): Set<string> => {
+    for (const a of byId.get(id)?.after ?? []) if (!seen.has(a)) (seen.add(a), walk(a, seen));
+    return seen;
+  };
+  for (const t of tracks) out.set(t.id, walk(t.id, new Set()));
+  return out;
+}
+
+/** The sources of the books a concept was joined with by a same-as verdict: its mergedFrom members other than its own book. */
+function joinedSources(graph: Graph, c: Graph["concepts"][number]): Set<string> {
+  const out = new Set<string>();
+  if (c.mergedFrom === undefined || c.mergedFrom.length === 0) return out;
+  const own = c.spans[0]?.source;
+  const members = new Map<string, Graph["concepts"][number]>();
+  for (const m of graph.merges ?? []) if (m.canonical === c.id) for (const x of m.members) members.set(x.id, x);
+  for (const id of c.mergedFrom) {
+    const member = members.get(id);
+    for (const s of member?.spans ?? []) if (s.source !== own) out.add(s.source);
+    // Without its merge record, the member's id names its book ("book/slug").
+    if (member === undefined) {
+      const book = id.split("/")[0];
+      if (book !== undefined && book !== own) out.add(book);
+    }
+  }
+  return out;
+}
+
 /**
  * Every concept's track, by rule from where the books teach it. A book's track is the one
  * course.json names for it, else the first track whose book words match its title. A chapter
  * goes to another track only when that track takes chapters from the book's track and its words
  * match the chapter's title ("Trigonometric Functions" in a precalculus book goes to
- * trigonometry). A book no track fits sends each chapter by the chapter's own title. A concept
- * taught in several books (a join) goes to the first of their tracks in the track list, the most
- * basic. A concept with no place goes where most of its prerequisite and use links go. A fun
- * track (problem sets) takes no concept.
+ * trigonometry). A book no track fits sends each chapter by the chapter's own title.
+ *
+ * A concept stays in the track of its own place (its first span, the canonical's own book). It
+ * goes to another track only when a same-as join (mergedFrom) put a span of another book on it
+ * and that span's track is more basic: one of its own track's earlier tracks (the after lists).
+ * The list order of the tracks never makes one more basic: Calculus 3 and Differential equations
+ * both follow Calculus 2, so a concept the two books share stays in its own book's track. A
+ * concept whose own place fits no track takes the most basic track of its other spans. A concept
+ * with no place goes where most of its prerequisite and use links go. A fun track (problem sets)
+ * takes no concept.
  */
 export function routeConcepts(graph: Graph, tracks: readonly TrackSpec[], bookTracks: ReadonlyMap<string, string> = new Map()): Routed {
   const teaching = tracks.filter((t) => t.sets === undefined);
@@ -80,14 +124,32 @@ export function routeConcepts(graph: Graph, tracks: readonly TrackSpec[], bookTr
     }
     return r;
   };
+  const earlier = earlierTracks(tracks);
+  // The most basic of some tracks: one every other is after; else the first in the list.
+  const mostBasic = (ts: readonly string[]): string =>
+    ts.find((t) => ts.every((u) => u === t || earlier.get(u)?.has(t) === true)) ?? [...ts].sort((a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0))[0]!;
   const track = new Map<string, string>();
+  const place = new Map<string, Span>();
   const unplaced: string[] = [];
   const reasons = new Map<string, string>();
   for (const c of graph.concepts) {
     const routes = c.spans.map((s) => ofChapter(s.source, s.chapter ?? null));
-    const fits = routes.flatMap((r) => (r.track !== null ? [r.track] : []));
-    if (fits.length > 0) track.set(c.id, fits.reduce((a, b) => ((rank.get(b) ?? 0) < (rank.get(a) ?? 0) ? b : a)));
-    else {
+    const own = routes[0]?.track ?? null;
+    const joined = joinedSources(graph, c);
+    let chosen: string | null = null;
+    if (own !== null) {
+      // Only a span of a book joined by a same-as verdict may move it, and only to a more basic track.
+      const basic = routes.flatMap((r) => (r.track !== null && r.track !== own && joined.has(r.source) && earlier.get(own)?.has(r.track) === true ? [r.track] : []));
+      chosen = basic.length > 0 ? mostBasic([...new Set(basic)]) : own;
+    } else {
+      const fits = routes.flatMap((r) => (r.track !== null && joined.has(r.source) ? [r.track] : []));
+      if (fits.length > 0) chosen = mostBasic([...new Set(fits)]);
+    }
+    if (chosen !== null) {
+      track.set(c.id, chosen);
+      const at = routes.findIndex((r) => r.track === chosen);
+      place.set(c.id, c.spans[at >= 0 ? at : 0]!);
+    } else {
       unplaced.push(c.id);
       reasons.set(c.id, routes.length === 0 ? "it has no place in any book" : routes.map((r) => r.why).join("; ") + ' (set a "track" for the book in course.json)');
     }
@@ -104,13 +166,17 @@ export function routeConcepts(graph: Graph, tracks: readonly TrackSpec[], bookTr
     }
     const ranked = [...votes].sort((a, b) => b[1] - a[1] || (rank.get(a[0]) ?? 0) - (rank.get(b[0]) ?? 0));
     const best = ranked[0];
-    if (best !== undefined && (ranked[1] === undefined || ranked[1][1] < best[1])) track.set(id, best[0]);
+    if (best !== undefined && (ranked[1] === undefined || ranked[1][1] < best[1])) {
+      track.set(id, best[0]);
+      const span = graph.concepts.find((c) => c.id === id)?.spans[0];
+      if (span !== undefined) place.set(id, span);
+    }
     else held.push({ concept: id, reason: "no track fits: " + reasons.get(id)! });
   }
   const bookRank = new Map(graph.sources.map((s, i) => [s.id, i]));
   const seen = [...chapterRoutes.values()];
   const chapters = seen.map((r, i) => ({ r, i })).sort((a, b) => (bookRank.get(a.r.source) ?? 0) - (bookRank.get(b.r.source) ?? 0) || chapterNumber(a.r.chapter) - chapterNumber(b.r.chapter) || a.i - b.i).map((x) => x.r);
-  return { track, chapters, held };
+  return { track, place, chapters, held };
 }
 
 /** A small binary heap of numbers, smallest first. */

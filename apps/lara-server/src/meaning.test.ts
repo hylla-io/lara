@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeIndex, emptyIndex, encodeIndex, updateIndex } from "karta";
-import { type Embedder, fakeEmbedder, type LedgerEntry, memoryLedger, ModelError } from "uttag";
+import { EMBED_INPUT_SHAPE, type Embedder, fakeEmbedder, type LedgerEntry, memoryLedger, ModelError, openAiEmbedder } from "uttag";
 import type { TextFile } from "./files.ts";
 import {
   type ConceptDoc,
@@ -12,6 +12,7 @@ import {
   estimateUsd,
   indexFolder,
   type IndexFiles,
+  isShapeRefusal,
   isTransient,
   makeEmbedder,
   MAX_PICTURE_BYTES,
@@ -19,9 +20,13 @@ import {
   meaningSwitch,
   nodeIndexFiles,
   PICTURE_CAPTION,
+  PICTURE_REFUSAL_TTL_MS,
+  pictureRefusalReason,
+  refusalHolds,
   type Schedule,
   withRetries,
   wordSearcher,
+  conceptHits,
 } from "./meaning.ts";
 import type { Region } from "./canvas.ts";
 import { regionDocs, type SearchDoc } from "./search.ts";
@@ -85,7 +90,7 @@ const CONCEPTS: ConceptDoc[] = [
   { id: "c-limit", title: "Limit", gist: "The value a function approaches.", aliases: [] },
 ];
 
-async function searcher(options: { files?: ReturnType<typeof memoryIndexFiles>; embedder?: Embedder; on?: () => boolean; state?: TextFile; picture?: (k: string) => Promise<Uint8Array | null>; dimensions?: number } = {}) {
+async function searcher(options: { files?: ReturnType<typeof memoryIndexFiles>; embedder?: Embedder; on?: () => boolean; state?: TextFile; picture?: (k: string) => Promise<Uint8Array | null>; dimensions?: number; now?: () => number } = {}) {
   const clock = manualClock();
   const lines: string[] = [];
   const files = options.files ?? memoryIndexFiles();
@@ -100,6 +105,7 @@ async function searcher(options: { files?: ReturnType<typeof memoryIndexFiles>; 
     ...(options.state !== undefined ? { state: options.state } : {}),
     ...(options.on !== undefined ? { enabled: async () => options.on!() } : {}),
     ...(options.dimensions !== undefined ? { dimensions: options.dimensions } : {}),
+    ...(options.now !== undefined ? { now: options.now } : {}),
     schedule: clock.schedule,
     log: (l) => lines.push(l),
   });
@@ -170,6 +176,98 @@ test("a picture too large or gone is left out: its caption goes instead", async 
   expect(t.s.status().pictures).toBe("none");
 });
 
+/** A 400 whose own words refuse the picture. */
+const pictureRefusal = () =>
+  new ModelError({ kind: "provider-error", status: 400, message: "the endpoint answered 400", detail: JSON.stringify({ error: { message: "This model does not support image input." } }) });
+/** OpenRouter's real answer to a list mixing bare strings and content objects. */
+const UNION_400_BODY = JSON.stringify({
+  error: { code: 400, message: '[{"code":"invalid_union","unionErrors":[{"issues":[{"code":"invalid_type","expected":"string","received":"object","path":["input",1],"message":"Expected string, received object"}]}],"path":["input"],"message":"Invalid input"}]' },
+});
+const union400 = () => new ModelError({ kind: "provider-error", status: 400, message: "the endpoint answered 400", detail: UNION_400_BODY });
+const T0 = Date.UTC(2026, 11, 1);
+
+test("only a refusal that names the picture counts: a bare 400 or a schema 400 is not a refusal", () => {
+  const cases: { name: string; error: unknown; refusal: boolean; shape: boolean }[] = [
+    { name: "picture words", error: pictureRefusal(), refusal: true, shape: false },
+    { name: "415 naming images", error: new ModelError({ kind: "provider-error", status: 415, message: "415", detail: '{"error":"images are not supported"}' }), refusal: true, shape: false },
+    { name: "union 400 (mixed list)", error: union400(), refusal: false, shape: true },
+    { name: "bare 400", error: new ModelError({ kind: "provider-error", status: 400, message: "400" }), refusal: false, shape: false },
+    { name: "400 about something else", error: new ModelError({ kind: "provider-error", status: 400, message: "400", detail: '{"error":{"message":"dimensions too large"}}' }), refusal: false, shape: false },
+    { name: "500 naming images", error: new ModelError({ kind: "provider-error", status: 500, message: "500", detail: '{"error":"image worker down"}' }), refusal: false, shape: false },
+    { name: "not a model error", error: new Error("image"), refusal: false, shape: false },
+  ];
+  for (const c of cases) expect([c.name, pictureRefusalReason(c.error) !== null, isShapeRefusal(c.error)]).toEqual([c.name, c.refusal, c.shape]);
+  expect(pictureRefusalReason(pictureRefusal())).toBe("400: This model does not support image input.");
+});
+
+test("a saved refusal holds only for this request shape, this model and a week", () => {
+  const saved = (o: Record<string, unknown> = {}) => JSON.stringify({ picturesRefused: true, reason: "400: no images", shape: EMBED_INPUT_SHAPE, model: "mm", at: T0, ...o });
+  expect(refusalHolds(saved(), "mm", T0 + 1)).not.toBeNull();
+  expect(refusalHolds('{"picturesRefused":true}', "mm", T0)).toBeNull();
+  expect(refusalHolds(saved({ shape: EMBED_INPUT_SHAPE - 1 }), "mm", T0)).toBeNull();
+  expect(refusalHolds(saved(), "other", T0)).toBeNull();
+  expect(refusalHolds(saved(), "mm", T0 + PICTURE_REFUSAL_TTL_MS)).toBeNull();
+  expect(refusalHolds("not json", "mm", T0)).toBeNull();
+  expect(refusalHolds(null, "mm", T0)).toBeNull();
+});
+
+test("the OpenRouter 400 on a mixed batch: the batch now goes as content objects only, pictures are sent, nothing is saved as refused", async () => {
+  const state = memoryText();
+  const bodies: unknown[][] = [];
+  // The endpoint's rule from real calls: a list of strings, or a list of content objects; a mix is 400 invalid_union.
+  const openRouterLike = (async (_url: unknown, init?: RequestInit) => {
+    const input = (JSON.parse(String(init?.body)) as { input: unknown[] }).input;
+    bodies.push(input);
+    const strings = input.filter((x) => typeof x === "string").length;
+    if (strings > 0 && strings < input.length) return new Response(UNION_400_BODY, { status: 400 });
+    const data = input.map((x, index) => {
+      const parts = typeof x === "string" ? [{ type: "text", text: x }] : (x as { content: Array<{ type: string; text?: string; image_url?: { url: string } }> }).content;
+      const picture = parts.find((p) => p.type === "image_url");
+      const text = parts.find((p) => p.type === "text")?.text ?? "";
+      const v = vectorOf(text, picture !== undefined ? { data: picture.image_url!.url.replace(/^data:[^,]*,/, "") } : undefined) ?? axis(7);
+      return { index, embedding: v };
+    });
+    return new Response(JSON.stringify({ data, model: "mm", usage: { prompt_tokens: 1 } }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const embedder = openAiEmbedder({ baseUrl: "https://openrouter.test/api/v1", model: "mm", apiKey: () => "k", fetch: openRouterLike });
+  const t = await searcher({ embedder, state });
+  await t.indexed();
+  expect(bodies[0]!.some((x) => typeof x === "string")).toBe(false);
+  expect(state.text).toBeNull();
+  expect(t.s.status().pictures).toBe("sent");
+  expect((await t.s.search(ask("a sketched triangle"))).hits[0]).toMatchObject({ region: "r2", picture: "blob-1" });
+});
+
+test("a schema 400 on a batch with pictures is surfaced as a bug: not retried without pictures, not saved", async () => {
+  const state = memoryText();
+  let calls = 0;
+  const strict: Embedder = {
+    id: "mm",
+    async embed(r) {
+      calls++;
+      if (r.images?.some((i) => i !== undefined)) throw union400();
+      return fakeEmbedder({ id: "mm", vectorOf }).embed(r);
+    },
+  };
+  const t = await searcher({ embedder: strict, state });
+  await t.indexed();
+  expect(calls).toBe(1);
+  expect(state.text).toBeNull();
+  expect(t.s.status().pictures).not.toBe("left-out");
+  expect(t.lines.some((l) => l.includes("turned the request's shape away (400, a schema error): a bug in lara"))).toBe(true);
+});
+
+test("a refusal saved for the old request shape is cleared on start, and pictures are sent again", async () => {
+  const state = memoryText('{"picturesRefused":true}\n');
+  const fake = fakeEmbedder({ id: "mm", vectorOf });
+  const t = await searcher({ embedder: fake, state, now: () => T0 });
+  expect(state.text).toBe("{}\n");
+  expect(t.lines.some((l) => l.includes("no longer holds"))).toBe(true);
+  await t.indexed();
+  expect(fake.requests[0]!.images?.some((i) => i !== undefined)).toBe(true);
+  expect(t.s.status().pictures).toBe("sent");
+});
+
 test("pictures refused by the service: the batch is sent again with captions, remembered, and the hits say so", async () => {
   const state = memoryText();
   let calls = 0;
@@ -177,23 +275,42 @@ test("pictures refused by the service: the batch is sent again with captions, re
     id: "mm",
     async embed(r) {
       calls++;
-      if (r.images?.some((i) => i !== undefined)) throw new ModelError({ kind: "provider-error", status: 400, message: "the endpoint answered 400" });
+      if (r.images?.some((i) => i !== undefined)) throw pictureRefusal();
       return fakeEmbedder({ id: "mm", vectorOf }).embed(r);
     },
   };
-  const t = await searcher({ embedder: refusing, state });
+  let clock = T0;
+  const t = await searcher({ embedder: refusing, state, now: () => clock });
   await t.indexed();
   expect(calls).toBe(2);
-  expect(JSON.parse(state.text!)).toEqual({ picturesRefused: true });
+  expect(JSON.parse(state.text!)).toEqual({ picturesRefused: true, reason: "400: This model does not support image input.", shape: EMBED_INPUT_SHAPE, model: "mm", at: T0 });
   expect(t.s.status().pictures).toBe("left-out");
   expect(t.lines).toContain("lara-server: the embedding service refused pictures; notes are indexed by their text and a caption");
   const words = await t.s.search(ask("caption", "both"));
   expect(words.fallback).toBeNull();
   // A searcher opened later remembers: no picture is sent again.
-  const later = await searcher({ embedder: refusing, state, files: memoryIndexFiles() });
+  const later = await searcher({ embedder: refusing, state, files: memoryIndexFiles(), now: () => clock });
   calls = 0;
   await later.indexed();
   expect(calls).toBe(1);
+  // A week on, the refusal is tried again.
+  clock = T0 + PICTURE_REFUSAL_TTL_MS;
+  const weekOn = await searcher({ embedder: refusing, state, files: memoryIndexFiles(), now: () => clock });
+  calls = 0;
+  await weekOn.indexed();
+  expect(calls).toBe(2);
+});
+
+test("a concept named only by its book's label ranks below every named concept found", () => {
+  const concepts: ConceptDoc[] = [
+    { id: "b/thm-6-4", title: "Theorem 6.4", gist: "Every bounded monotone sequence converges.", aliases: [], numbered: true },
+    { id: "b/monotone", title: "Monotone convergence", gist: "A bounded monotone sequence converges.", aliases: [] },
+    { id: "b/limit", title: "Limit", gist: "The value a sequence approaches.", aliases: [] },
+  ];
+  // The numbered one is the best word match, yet comes after the named ones.
+  const hits = conceptHits(concepts, ["b/thm-6-4", "b/monotone", "b/limit"], []);
+  expect(hits.map((h) => h.id)).toEqual(["b/monotone", "b/limit", "b/thm-6-4"]);
+  expect(conceptHits(concepts, ["b/thm-6-4"], [])).toHaveLength(1);
 });
 
 test("when the embedder fails at search time, words still answer and the answer says why", async () => {
@@ -360,7 +477,7 @@ test("makeEmbedder: the request names the model, pins the providers with no fall
     auth: "Bearer key-made-in-memory",
     body: {
       model: "google/gemini-embedding-2",
-      input: [{ content: [{ type: "text", text: "notes" }, { type: "image_url", image_url: { url: "data:image/png;base64,QUJD" } }] }, "plain"],
+      input: [{ content: [{ type: "text", text: "notes" }, { type: "image_url", image_url: { url: "data:image/png;base64,QUJD" } }] }, { content: [{ type: "text", text: "plain" }] }],
       encoding_format: "float",
       dimensions: 1536,
       provider: { only: ["google-vertex", "google-ai-studio"], allow_fallbacks: false },

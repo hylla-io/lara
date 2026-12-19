@@ -108,7 +108,8 @@ export interface GameKind {
 export interface UnitView {
   id: string;
   title: string;
-  concepts: { id: string; title: string; gist: string; mastery: MasteryView }[];
+  /** numbered: the title is only the book's number ("Theorem 8.2"), so it is not offered as a surprise. */
+  concepts: { id: string; title: string; gist: string; mastery: MasteryView; numbered?: boolean }[];
   problems: ProblemRef[];
   readings: BookRef[];
 }
@@ -143,7 +144,7 @@ export const MAP_EDGE_KINDS = ["prereq", "uses", "encompasses", "example-of", "n
 export type MapEdgeKind = (typeof MAP_EDGE_KINDS)[number];
 
 export interface GraphView extends CourseHead {
-  nodes: { id: string; title: string; gist: string; state: MasteryState; track: string | null }[];
+  nodes: { id: string; title: string; gist: string; state: MasteryState; track: string | null; numbered?: boolean }[];
   edges: { from: string; to: string; kind: MapEdgeKind }[];
 }
 

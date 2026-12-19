@@ -44,13 +44,16 @@ body.notebook { position: fixed; inset: 0; overflow: hidden; overscroll-behavior
   #overlay > .region-sheet { position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: 85%; transform: none; border-radius: var(--r-l) var(--r-l) 0 0; padding-bottom: calc(16px + var(--sab)); }
 }
 
-/* The result card of a converted section: beside its ink (under it on a phone), or over it as a typed block. */
+/* A converted section's card: closed until its dot opens it, then beside its ink (under it on a phone). */
+#overlay > .canvas-card[hidden] { display: none; }
 #overlay > .canvas-card { margin: 0; overflow: auto; max-height: 80%; transform-origin: 0 0; -webkit-user-select: text; user-select: text; }
-/* A result in place of the ink: no chrome, fitted into the section's box by the page (a scale on its inner part). */
+/* A result on the paper, with no chrome: in place of the ink, fitted into the section's box by the page
+   (a scale on its inner part); or, showing both, quietly just under the ink at its own size. */
 #overlay > .result-plate { overflow: hidden; max-height: none; background: none; border: 0; box-shadow: none; }
 .result-plate .plate-inner { position: absolute; left: 0; top: 0; padding: 0; font-size: 16px; transform-origin: 0 0; color: var(--ink); }
 .result-plate .plate-inner svg.math, .result-plate .plate-inner svg.graph, .result-plate .plate-inner img, .result-plate .plate-inner .hand-picture svg { max-width: none; }
 .result-plate .hand-picture svg { display: block; color: var(--pen); }
+.result-plate.near .plate-inner, .result-plate.near svg.math { color: var(--ink-2); }
 .canvas-card[data-show="ink"] .result-head { border-bottom: 0; }
 .canvas-card .result-head .seg { display: flex; flex-wrap: wrap; width: 100%; overflow: visible; }
 .canvas-card .result-head .seg button { flex: 1 1 auto; justify-content: center; min-height: 44px; padding: 0 10px; }

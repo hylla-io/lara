@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, cardWidth, fitScale, overlaps, placeCards, wantedBox } from "./card-layout.ts";
+import { type Box, cardWidth, fitScale, NEAR_GAP, nearBox, overlaps, placeCards, wantedBox } from "./card-layout.ts";
 
 const box = (x: number, y: number, w: number, h: number): Box => ({ x, y, w, h });
 
@@ -83,5 +83,18 @@ describe("fitScale", () => {
   });
   test("an empty box fits nothing", () => {
     expect(fitScale({ w: 0, h: 10 }, picture, 3)).toBe(0);
+  });
+});
+
+describe("nearBox", () => {
+  test("a result shown with its ink goes directly under its section, as wide as it", () => {
+    expect(nearBox(box(80, 180, 340, 95), 40)).toEqual(box(80, 275 + NEAR_GAP, 340, 40));
+  });
+  test("moved down past the section under it, it covers neither section", () => {
+    const upper = box(80, 180, 340, 95);
+    const lower = box(80, 290, 340, 95);
+    const at = placeCards({ cards: [{ id: "r", want: nearBox(upper, 40) }], blocked: (b) => [upper, lower].filter((s) => overlaps(b, s)), gap: NEAR_GAP }).get("r")!;
+    expect(overlaps(at, upper) || overlaps(at, lower)).toBe(false);
+    expect(at.y).toBe(lower.y + lower.h + NEAR_GAP);
   });
 });

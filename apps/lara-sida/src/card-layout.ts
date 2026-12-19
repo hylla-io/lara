@@ -19,6 +19,8 @@ export const NARROW = 600;
 /** The space between a card and what it was moved clear of, and from the screen's edge. */
 export const CARD_GAP = 12;
 const EDGE = 8;
+/** The space between a section's ink and its result shown under it ("Both"). */
+export const NEAR_GAP = 6;
 /** Room left right of a section for its handle before the card. */
 const HANDLE_ROOM = 28;
 
@@ -39,6 +41,14 @@ export function wantedBox(section: Box, size: { readonly w: number; readonly h: 
   if (screenWidth >= NARROW && right + size.w <= screenWidth - EDGE) return { x: right, y: section.y, ...size };
   const x = Math.min(Math.max(section.x, EDGE), Math.max(EDGE, screenWidth - size.w - EDGE));
   return { x, y: section.y + section.h + CARD_GAP, ...size };
+}
+
+/**
+ * Where a result shown with its ink ("Both") would like to be: directly under its section, as wide
+ * as it, with no card round it. `placeCards` then moves it down past any ink or section it would cover.
+ */
+export function nearBox(section: Box, h: number): Box {
+  return { x: section.x, y: section.y + section.h + NEAR_GAP, w: section.w, h };
 }
 
 export interface CardAsk {

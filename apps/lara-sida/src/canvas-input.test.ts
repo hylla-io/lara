@@ -96,7 +96,7 @@ test("a section drag is a rectangle, a closed loop is a lasso, and a tap is noth
 
 
 test("one Escape closes one thing: the panel when the focus is in it, else the section menu, then a portal, then the selection", () => {
-  const base = { chromeOpen: false, focusInChrome: false, regionMenuOpen: false, keyRect: false, portalPending: false, selection: false };
+  const base = { chromeOpen: false, focusInChrome: false, regionMenuOpen: false, cardOpen: false, keyRect: false, portalPending: false, selection: false };
   const cases: [Partial<typeof base>, string | null][] = [
     // The bug: a section menu left open took the Escape pressed on the menu button, and the panel stayed open.
     [{ chromeOpen: true, focusInChrome: true, regionMenuOpen: true }, "chrome"],
@@ -106,6 +106,10 @@ test("one Escape closes one thing: the panel when the focus is in it, else the s
     [{ regionMenuOpen: true, keyRect: true }, "region-menu"],
     [{ regionMenuOpen: true, portalPending: true }, "region-menu"],
     [{ portalPending: true, selection: true }, "portal"],
+    // A section's open card closes before the selection or a portal, and after the panel the focus is in.
+    [{ cardOpen: true, selection: true, portalPending: true }, "card"],
+    [{ chromeOpen: true, focusInChrome: false, cardOpen: true }, "card"],
+    [{ chromeOpen: true, focusInChrome: true, cardOpen: true }, "chrome"],
     [{ selection: true }, "selection"],
     [{}, null],
   ];

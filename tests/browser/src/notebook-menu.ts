@@ -12,7 +12,7 @@
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
-import { chooseTool, closeMenu, draw, MENU, openMenu, openRow, PANEL } from "./notebook.ts";
+import { chooseTool, closeMenu, draw, MENU, openCard, openMenu, openRow, PANEL } from "./notebook.ts";
 import { penLine } from "./strokes.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
@@ -215,8 +215,13 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       await noSideways(page, "sheet");
       await page.click('#region-menu [data-want="image"]');
       await page.click('#region-menu [data-act="convert"]');
-      const card = page.locator("#overlay .result", { has: page.locator('[data-act="show-both"]') }).first();
-      await card.locator("img").waitFor({ timeout: 15_000 });
+      // Converted, the picture shows just under the ink and the card stays closed until its dot is pressed.
+      const plate = page.locator("#overlay [data-plate]", { has: page.locator("img") }).first();
+      await plate.waitFor({ timeout: 15_000 });
+      assert((await page.locator("#overlay .result:not([hidden])").count()) === 0, "a card opened by itself");
+      const rid = (await plate.getAttribute("data-plate")) ?? "";
+      await openCard(page, rid);
+      const card = page.locator("#card-" + rid);
       for (const m of ["ink", "result", "both"]) {
         await card.locator('[data-act="show-' + m + '"]').click();
         await eventually("show " + m, async () => (await card.locator('[data-act="show-' + m + '"]').getAttribute("aria-pressed")) === "true");
@@ -224,8 +229,10 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       await card.locator("details.more > summary").click();
       assert(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open), "More did not open");
       await page.screenshot({ path: join(shots, name + "-notebook-picture.png") });
-      await page.locator("#overlay .handle").first().click();
+      // What the dot opened before converting is kept in More: the convert sheet again, and its close.
+      await card.locator('[data-act="convert-again"]').click();
       await page.locator("#region-menu").waitFor();
+      assert(!(await card.isVisible()), "the card stayed open under the sheet");
       await page.click('#region-menu [data-act="close"]');
       assert((await page.locator("#region-menu").count()) === 0, "the sheet did not close");
       await chooseTool(page, "pen");
@@ -244,6 +251,10 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
         route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ pairs, lines: ["2x + 2 = 2(x + 1)", "2x + 2 = 2x + 1", "2x + 2 = 3"], region: { ...region, result: { ...(region.result as object), steps: pairs } } }) }),
       );
       await fresh(page, base, lp);
+      // The card opens from its dot by keyboard.
+      await page.focus('#overlay .handle[aria-controls="card-' + id + '"]');
+      await page.keyboard.press("Enter");
+      await page.locator("#card-" + id).waitFor({ state: "visible" });
       await page.focus('#overlay .result [data-act="check-steps"]');
       await page.keyboard.press("Enter");
       await page.locator("#overlay .lines .between").nth(1).waitFor();
@@ -268,7 +279,7 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       await tapAt(page, 200, 500);
       await page.locator("#new-text").fill("Pythagoras with $a^2 + b^2 = c^2$");
       await page.locator(".new-text").getByRole("button", { name: "Save" }).click();
-      await page.locator("#overlay .result", { hasText: "Pythagoras" }).waitFor();
+      await page.locator("#overlay [data-plate]", { hasText: "Pythagoras" }).waitFor();
       await openMenu(page);
       await page.fill(PANEL + ' input[type="search"]', "Pythagoras");
       await page.press(PANEL + ' input[type="search"]', "Enter");

@@ -34,12 +34,12 @@ import {
 import { layerTransform, pieceEmpty, transformCss, transformFarOff } from "./canvas-layers.ts";
 import { type CanvasColours, canvasColours, INK_CHOICES, inkChoice, inkColour, WIDTH_CHOICES, widthChoice } from "./canvas-look.ts";
 import { canvasIcon, type IconName } from "./canvas-icons.ts";
-import { type Box, type CardAsk, cardWidth, fitScale, overlaps, placeCards, wantedBox } from "./card-layout.ts";
+import { type Box, type CardAsk, cardWidth, fitScale, NEAR_GAP, nearBox, overlaps, placeCards, wantedBox } from "./card-layout.ts";
 import { Measures } from "./canvas-measures.ts";
 import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
   bytesToBase64, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, KIND_NAMES, leanWords, makePortal, parseAt, parsePendingPortal, parseShowModes,
-  PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, type ReaderSaid, regionName, resultPlace, sectionOf, SHOW_KEY, showChoices, showName, type ShowMode,
+  PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, type ReaderSaid, regionName, resultPlace, afterDot, dotOpens, outlineLook, sectionOf, SHOW_KEY, showChoices, showName, type ShowMode,
   stateChanges, stateWords, stillConverting, strokesInShape, portalEndAt,
 } from "./canvas-regions.ts";
 import type { SenderClock } from "./canvas-sender.ts";
@@ -406,17 +406,26 @@ function drawPaper(): void {
   toView(paperCtx, view);
   const px = 1 / view.scale;
   paintRuling(paperCtx, px);
-  // Sections: a quiet dashed outline, there without being chrome.
+  outlineSections(regions.values(), px);
+  const hidden = hiddenInk();
+  paintInk(visibleRect(view, size()), hidden);
+}
+
+/**
+ * Sections: a dashed outline, very faint at rest like a pencil line on paper, plain while its dot
+ * is hovered or focused or its card or sheet is open (outlineLook).
+ */
+function outlineSections(list: Iterable<Region>, px: number): void {
   paperCtx.lineWidth = 1.25 * px;
   paperCtx.setLineDash([5 * px, 5 * px]);
-  for (const r of regions.values()) {
-    paperCtx.globalAlpha = r.state === "converting" ? 0.9 : 0.55;
-    paperCtx.strokeStyle = r.state === "converting" ? colours.accent : colours.muted;
+  for (const r of list) {
+    const look = outlineLook(r.state, r.id === cardFor || r.id === menuFor || r.id === dotHot);
+    paperCtx.globalAlpha = look.alpha;
+    paperCtx.strokeStyle = look.accent ? colours.accent : colours.muted;
     paperCtx.stroke(regionPath(r));
   }
   paperCtx.setLineDash([]);
-  const hidden = hiddenInk();
-  paintInk(visibleRect(view, size()), hidden);
+  paperCtx.globalAlpha = 1;
 }
 
 /** The ink in a rect onto the paper; a selection being dragged is on the marks layer instead. */
@@ -453,16 +462,13 @@ function drawTiles(): void {
     paperCtx.clip();
     paperCtx.clearRect(r.minX, r.minY, r.maxX - r.minX, r.maxY - r.minY);
     paintRuling(paperCtx, px, r, step);
-    paperCtx.lineWidth = 1.25 * px;
-    paperCtx.setLineDash([5 * px, 5 * px]);
-    for (const g of regions.values()) {
-      const b = rectOfRegion(g);
-      if (b.maxX < r.minX || b.minX > r.maxX || b.maxY < r.minY || b.minY > r.maxY) continue;
-      paperCtx.globalAlpha = g.state === "converting" ? 0.9 : 0.55;
-      paperCtx.strokeStyle = g.state === "converting" ? colours.accent : colours.muted;
-      paperCtx.stroke(regionPath(g));
-    }
-    paperCtx.setLineDash([]);
+    outlineSections(
+      [...regions.values()].filter((g) => {
+        const b = rectOfRegion(g);
+        return !(b.maxX < r.minX || b.minX > r.maxX || b.maxY < r.minY || b.minY > r.maxY);
+      }),
+      px,
+    );
     paintInk(r, hidden);
     paperCtx.restore();
   }
@@ -859,6 +865,10 @@ const cardSizes = new ResizeObserver(() => {
 const boxes = new WeakMap<Stroke, Rect>();
 let menuFor: string | null = null;
 let menuEl: HTMLElement | null = null;
+/** The one converted section whose card is open, by its dot; every other card is closed. */
+let cardFor: string | null = null;
+/** The section whose dot the pointer is over or the focus is on: its outline shows plainly. */
+let dotHot: string | null = null;
 /** A result being corrected: it is not drawn again under the person's hands. */
 let editing: string | null = null;
 
@@ -869,14 +879,28 @@ function renderOverlay(): void {
   for (const r of regionOrder()) {
     let h = handles.get(r.id);
     if (!h) {
-      const hb = el("button", { class: "handle", attrs: { type: "button", "aria-expanded": "false", "aria-controls": "region-menu" } });
-      hb.addEventListener("click", () => (menuFor === r.id ? closeRegionMenu(true) : openRegionMenu(r.id)));
+      const hb = el("button", { class: "handle", attrs: { type: "button", "aria-expanded": "false" } });
+      hb.addEventListener("click", () => pressDot(r.id));
+      // Its outline shows plainly while the dot is pointed at or focused; never redrawn under a writing pen.
+      const warm = (on: boolean) => (): void => {
+        const next = on ? r.id : dotHot === r.id ? null : dotHot;
+        if (next === dotHot) return;
+        dotHot = next;
+        if (live.size === 0) redraw();
+      };
+      hb.addEventListener("pointerenter", warm(true));
+      hb.addEventListener("pointerleave", warm(false));
+      hb.addEventListener("focus", warm(true));
+      hb.addEventListener("blur", warm(false));
       overlay.append(hb);
       handles.set(r.id, hb);
       h = hb;
     }
     h.dataset.state = r.state;
     h.setAttribute("aria-label", nameOf(r) + ", " + stateWords(r) + ": options");
+    const opens = dotOpens(r);
+    h.setAttribute("aria-controls", opens === "card" ? "card-" + r.id : "region-menu");
+    h.setAttribute("aria-expanded", String(opens === "card" ? cardFor === r.id : menuFor === r.id));
     const mode = showOf(r);
     const place = cardPlace(r, mode);
     const sig = place === null ? "" : JSON.stringify([r.changed, r.result, r.image, mode, checkedSteps.get(r.id)?.latex ?? null, checking.has(r.id), support, reader?.ready ?? null, nameOf(r)]);
@@ -896,10 +920,17 @@ function renderOverlay(): void {
       cardSizes.observe(card);
       const old = plates.get(r.id);
       if (old) dropPlate(r.id, old);
-      if (plate) addPlate(r.id, plate);
+      if (plate) addPlate(r.id, plate, plateKind(r, mode));
       if (act) card.querySelector<HTMLElement>('[data-act="' + act + '"]')?.focus();
     }
   }
+  // Closed by default: only the card its dot opened shows.
+  if (cardFor !== null && !cards.has(cardFor)) {
+    const was = cardFor;
+    cardFor = null;
+    handles.get(was)?.setAttribute("aria-expanded", "false");
+  }
+  for (const [id, c] of cards) c.el.hidden = id !== cardFor;
   const here = [...portals.values()].filter((p) => p.page === page);
   for (const [id, c] of chips) if (!here.some((p) => p.id === id)) (c.remove(), chips.delete(id));
   for (const p of here) {
@@ -977,37 +1008,12 @@ const boxOf = (s: Stroke): Rect => {
 };
 
 /**
- * The cards and the results shown in place of ink. A typed block's card is its section and
- * stays there; a result in place of the ink fills its section's box and no more; every other
- * card sits beside its section (under it on a phone) and moves down past any ink, section or
- * card it would cover (card-layout.ts).
+ * The results and the one open card. A result shown in place of the ink fills its section's box
+ * and no more (a typed block grows down to hold its text); a result shown with its ink sits just
+ * under its section, moved down past any ink or section it would cover; the open card sits beside
+ * its section (under it on a phone) and moves down past any ink, section or result (card-layout.ts).
  */
 function placeCardsOnScreen(width: number, s: number): void {
-  const asks: { r: Region; card: HTMLElement; fixed: boolean; sec: Box }[] = [];
-  for (const r of regions.values()) {
-    const card = cards.get(r.id)?.el;
-    if (!card) continue;
-    const sec = screenBox(r);
-    const plate = plates.get(r.id);
-    if (plate) placePlate(r, plate, sec, s);
-    const fixed = !plate && resultPlace(r, showOf(r)) === "over";
-    if (fixed) {
-      card.style.width = Math.max(120, sec.w) + "px";
-      card.style.minHeight = Math.max(44, sec.h) + "px";
-      card.style.fontSize = clampN(16 * s, 10, 40).toFixed(1) + "px";
-    } else {
-      card.style.width = cardWidth(sec, width) + "px";
-      card.style.minHeight = "";
-      card.style.fontSize = clampN(16 * s, 12, 22).toFixed(1) + "px";
-    }
-    asks.push({ r, card, fixed, sec });
-  }
-  if (asks.length === 0) return;
-  // Sizes are read after every width is set, so the page lays out once.
-  const want: CardAsk[] = asks.map(({ r, card, fixed, sec }) => {
-    const size = { w: card.offsetWidth, h: card.offsetHeight };
-    return { id: r.id, want: fixed ? { x: sec.x, y: sec.y, ...size } : wantedBox(sec, size, width), fixed };
-  });
   const hidden = hiddenInk();
   const sections = [...regions.values()].map(screenBox);
   const blocked = (b: Box): Box[] => {
@@ -1023,19 +1029,51 @@ function placeCardsOnScreen(width: number, s: number): void {
     }
     return out;
   };
-  const at = placeCards({ cards: want, blocked });
-  for (const { r, card } of asks) {
-    const b = at.get(r.id);
-    if (b) card.style.transform = "translate(" + b.x.toFixed(1) + "px," + b.y.toFixed(1) + "px)";
+  const near: CardAsk[] = [];
+  for (const r of regions.values()) {
+    const plate = plates.get(r.id);
+    if (!plate) continue;
+    const sec = screenBox(r);
+    const h = placePlate(r, plate, sec, s);
+    if (plate.kind === "near") near.push({ id: r.id, want: nearBox(sec, h) });
   }
+  const results: Box[] = [];
+  if (near.length > 0) {
+    for (const [id, b] of placeCards({ cards: near, blocked, gap: NEAR_GAP })) {
+      const p = plates.get(id);
+      if (p) p.el.style.transform = "translate(" + b.x.toFixed(1) + "px," + b.y.toFixed(1) + "px)";
+      results.push(b);
+    }
+  }
+  const r = cardFor === null ? undefined : regions.get(cardFor);
+  const card = r ? cards.get(r.id)?.el : undefined;
+  if (!r || !card || card.hidden) return;
+  const sec = screenBox(r);
+  card.style.width = cardWidth(sec, width) + "px";
+  card.style.fontSize = clampN(16 * s, 12, 22).toFixed(1) + "px";
+  const want = wantedBox(sec, { w: card.offsetWidth, h: card.offsetHeight }, width);
+  const at = placeCards({ cards: [{ id: r.id, want }], blocked: (b) => [...blocked(b), ...results.filter((x) => overlaps(b, x))] }).get(r.id);
+  if (at) card.style.transform = "translate(" + at.x.toFixed(1) + "px," + at.y.toFixed(1) + "px)";
 }
 
-// ---- results in place of the ink ---------------------------------------------------------------
+// ---- results in place of the ink, or with it -----------------------------------------------------
 
-/** A converted section's result shown in place of its ink, fitted into the section's own box. */
+/**
+ * How a converted section's result is shown on the paper, with no card round it: "fill" in place
+ * of its ink, fitted to its box; "block", a typed block's text at its own size, growing down from
+ * its top; "near", just under its ink at its own size, when the person shows both.
+ */
+type PlateKind = "fill" | "block" | "near";
+
+function plateKind(r: Region, mode: ShowMode): PlateKind {
+  if (resultPlace(r, mode) === "beside") return "near";
+  return r.strokeIds.length === 0 ? "block" : "fill";
+}
+
 interface Plate {
   readonly el: HTMLElement;
   readonly inner: HTMLElement;
+  readonly kind: PlateKind;
   /** The scale in canvas units, and the box and content it was found for. */
   fit: { key: string; scale: number; h: number } | null;
   readonly watch: MutationObserver;
@@ -1043,10 +1081,10 @@ interface Plate {
 /** The most a result is scaled up to fill its section: about the size of handwriting, never a poster. */
 const PLATE_MOST = 3;
 
-function addPlate(id: string, el: HTMLElement): void {
+function addPlate(id: string, el: HTMLElement, kind: PlateKind): void {
   const inner = el.firstElementChild as HTMLElement;
   // A picture drawn later (a stored hand) changes the size: the fit is found again.
-  const plate: Plate = { el, inner, fit: null, watch: new MutationObserver(() => {
+  const plate: Plate = { el, inner, kind, fit: null, watch: new MutationObserver(() => {
     plate.fit = null;
     overlayDirty = true;
     requestFrame();
@@ -1062,10 +1100,8 @@ function dropPlate(id: string, p: Plate): void {
   plates.delete(id);
 }
 
-function placePlate(r: Region, p: Plate, sec: Box, s: number): void {
-  p.el.style.width = sec.w.toFixed(1) + "px";
-  p.el.style.height = sec.h.toFixed(1) + "px";
-  p.el.style.transform = "translate(" + sec.x.toFixed(1) + "px," + sec.y.toFixed(1) + "px)";
+/** Sizes a result to its section and gives its height on the screen; a "near" one is moved into place by the caller. */
+function placePlate(r: Region, p: Plate, sec: Box, s: number): number {
   // Found in canvas units, so a zoom only scales it; found again when the section or its content changes.
   const key = r.rect.w + "x" + r.rect.h + ":" + (cards.get(r.id)?.sig ?? "");
   if (!p.fit || p.fit.key !== key) {
@@ -1073,18 +1109,64 @@ function placePlate(r: Region, p: Plate, sec: Box, s: number): void {
       p.inner.style.width = w + "px";
       return { w: p.inner.scrollWidth, h: p.inner.scrollHeight };
     };
-    const scale = fitScale({ w: r.rect.w, h: r.rect.h }, measure, PLATE_MOST);
+    // In place of ink it fills the box; at its own size it is only kept as narrow as the section.
+    const scale = p.kind === "fill" ? fitScale({ w: r.rect.w, h: r.rect.h }, measure, PLATE_MOST) : fitScale({ w: r.rect.w, h: 1e9 }, measure, 1);
     const h = measure(r.rect.w / Math.max(scale, 1e-3)).h;
     p.fit = { key, scale, h };
   }
   const k = p.fit.scale * s;
-  const dy = Math.max(0, (sec.h - p.fit.h * k) / 2);
+  const shown = p.fit.h * k;
+  const h = p.kind === "fill" ? sec.h : p.kind === "block" ? Math.max(sec.h, shown) : shown;
+  p.el.style.width = sec.w.toFixed(1) + "px";
+  p.el.style.height = h.toFixed(1) + "px";
+  if (p.kind !== "near") p.el.style.transform = "translate(" + sec.x.toFixed(1) + "px," + sec.y.toFixed(1) + "px)";
+  const dy = p.kind === "fill" ? Math.max(0, (sec.h - shown) / 2) : 0;
   p.inner.style.transform = "translate(0," + dy.toFixed(1) + "px) scale(" + k.toFixed(4) + ")";
+  return h;
+}
+
+/** A section's dot: a converted section's card opens or closes, else its convert sheet. One is open at a time. */
+function pressDot(id: string): void {
+  const r = regions.get(id);
+  if (!r) return;
+  if (dotOpens(r) === "card") {
+    if (afterDot(cardFor, id) === null) return closeCard(true);
+    return openCard(id);
+  }
+  if (menuFor === id) return closeRegionMenu(true);
+  openRegionMenu(id);
+}
+
+/** Opens a converted section's card beside it, closing any other card or sheet; the focus goes into it. */
+function openCard(id: string): void {
+  closeRegionMenu(false);
+  closeCard(false);
+  cardFor = id;
+  renderOverlay();
+  const card = cards.get(id)?.el;
+  (card?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? card?.querySelector<HTMLElement>("button, summary"))?.focus();
+}
+
+/** Closes the open card: by Escape or its dot again (the focus goes back to the dot), a tap on the paper, or the pen. */
+function closeCard(focusDot: boolean): void {
+  const id = cardFor;
+  if (id === null) return;
+  cardFor = null;
+  if (editing === id) {
+    // A correction not saved is dropped with its card, as Cancel would.
+    editing = null;
+    const c = cards.get(id);
+    if (c) (cardSizes.unobserve(c.el), c.el.remove(), cards.delete(id));
+  }
+  renderOverlay();
+  if (focusDot) handles.get(id)?.focus();
 }
 
 function openRegionMenu(id: string): void {
   closeRegionMenu(false);
+  closeCard(false);
   menuFor = id;
+  redraw();
   menuEl = el("div", { class: "pop region-sheet", attrs: { id: "region-menu", role: "dialog" } });
   menuEl.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
@@ -1107,6 +1189,7 @@ function closeRegionMenu(focusHandle: boolean): void {
   menuEl?.remove();
   menuEl = null;
   menuFor = null;
+  redraw();
   if (focusHandle) h?.focus();
 }
 
@@ -1169,7 +1252,8 @@ function fillRegionMenu(id: string): void {
       if (busy) return;
       // The reason is already written under the button; a screen reader hears it again.
       if (noReader) return announce(goesLine(pick.want, reader));
-      closeRegionMenu(false);
+      // The focus waits on the dot, which opens the result's card once it is converted.
+      closeRegionMenu(true);
       void convert(r.id, pick.want);
     });
     parts.push(list, go, el("p", { class: "goes", text: goesLine(pick.want, reader), attrs: { id: "region-menu-goes" } }));
@@ -1202,7 +1286,7 @@ const moreOpen = new Set<string>();
 function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null } {
   const name = nameOf(r);
   const mode = showOf(r);
-  const card = el("section", { class: "result canvas-card", attrs: { "aria-label": name + ", result", "data-region": r.id, "data-show": mode } });
+  const card = el("section", { class: "result canvas-card", attrs: { id: "card-" + r.id, "aria-label": name + ", result", "data-region": r.id, "data-show": mode } });
   const res = r.result;
   if (!res) return { card, plate: null };
   const kind = isTextBlock(r) ? "typed text" : res.kind === "image" ? "a picture" : KIND_NAMES[res.kind];
@@ -1224,14 +1308,18 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
     head.append(seg);
   }
   card.append(head);
-  if (mode === "ink") return { card, plate: null };
+  // Showing only the ink, the card is its head and, closed under it, what the dot opened before converting.
+  if (mode === "ink") {
+    card.append(moreRow(r, [sectionActions(r)], ["convert again, remove"]));
+    return { card, plate: null };
+  }
 
-  // Shown in place of ink, the result fills the section's own box, and the card beside it keeps only the controls.
-  const inPlace = resultPlace(r, mode) === "over" && r.strokeIds.length > 0;
+  // The result is on the paper, in place of the ink or just under it, with no card round it; the card keeps only the controls, so nothing shows twice.
+  const shown = plateKind(r, mode);
   const body = el("div", { class: "result-body" });
-  const plate = inPlace ? el("div", { class: "canvas-card result-plate", attrs: { role: "group", "aria-label": name + ", " + (mode === "hand" ? "in your hand" : "result"), "data-plate": r.id } }, [el("div", { class: "result-body plate-inner" })]) : null;
+  const plate = el("div", { class: "canvas-card result-plate" + (shown === "near" ? " near" : ""), attrs: { role: "group", "aria-label": name + ", " + (mode === "hand" ? "in your hand" : "result"), "data-plate": r.id } }, [el("div", { class: "result-body plate-inner" })]);
   // Until the hand is found, and when none is stored, the typed text stands in place of the ink: never a blank.
-  if (plate && res.kind === "text" && mode === "hand") plate.firstElementChild!.append(el("p", { class: "text", text: res.text ?? "" }));
+  if (res.kind === "text" && mode === "hand") plate.firstElementChild!.append(el("p", { class: "text", text: res.text ?? "" }));
   const steps = res.kind === "latex" ? stepsOf(r) : null;
   if (res.kind === "text" && mode === "hand") {
     card.classList.add("in-hand");
@@ -1243,7 +1331,7 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
         asRead: r.strokeIds.length > 0 ? asRead[r.id] : undefined,
         choice: handChoices[r.id] ?? DEFAULT_HAND_CHOICE,
         hand: myHand(),
-        ...(plate ? { pictureHost: plate.firstElementChild as HTMLElement } : {}),
+        pictureHost: plate.firstElementChild as HTMLElement,
         onChange: (choice) => {
           handChoices = { ...handChoices, [r.id]: choice };
           localSet(HAND_CHOICE_KEY, JSON.stringify(handChoices));
@@ -1281,12 +1369,10 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
       body.append(row);
     }
   }
-  if (plate) {
-    // The result goes in place of the ink; its unsure parts and the hand's sliders, being controls, stay in the card.
-    const inner = plate.firstElementChild as HTMLElement;
-    for (const child of [...body.children]) if (!(child.classList.contains("doubts") || child.classList.contains("hand-box"))) inner.append(child);
-    if (body.children.length > 0) card.append(body);
-  } else card.append(body);
+  // The result goes on the paper; its unsure parts and the hand's sliders, being controls, stay in the card.
+  const inner = plate.firstElementChild as HTMLElement;
+  for (const child of [...body.children]) if (!(child.classList.contains("doubts") || child.classList.contains("hand-box"))) inner.append(child);
+  if (body.children.length > 0) card.append(body);
 
   // The foot: one line that sums it up, and the one primary action.
   const field = editableText(res);
@@ -1321,14 +1407,33 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
   if (res.kind === "image") who.push("Kept on your Mac as a picture; no model read it.");
   if (who.length > 0) extra.push(el("p", { class: "small muted", text: who.join(" ") }));
   if (res.note) extra.push(el("p", { class: "small muted", text: res.note }));
-  if (extra.length > 0) {
-    const what = [source !== undefined ? (res.kind === "lean" ? "Lean source" : "LaTeX source") : "", checks && canEdit ? "edit" : "", who.length > 0 || res.note ? "who read it" : ""].filter((s) => s !== "");
-    const more = el("details", { class: "more" }, [el("summary", {}, ["More ", el("span", { class: "muted small", text: what.join(", ") })]), el("div", { class: "body" }, extra)]);
-    more.open = moreOpen.has(r.id);
-    more.addEventListener("toggle", () => (more.open ? moreOpen.add(r.id) : moreOpen.delete(r.id)));
-    card.append(more);
-  }
+  extra.push(sectionActions(r));
+  const what = [source !== undefined ? (res.kind === "lean" ? "Lean source" : "LaTeX source") : "", checks && canEdit ? "edit" : "", who.length > 0 || res.note ? "who read it" : "", r.strokeIds.length > 0 ? "convert again, remove" : "remove"].filter((s) => s !== "");
+  card.append(moreRow(r, extra, what));
   return { card, plate };
+}
+
+/** The closed "More" row of a card; a redraw keeps it open if the person opened it. */
+function moreRow(r: Region, body: HTMLElement[], what: string[]): HTMLDetailsElement {
+  const more = el("details", { class: "more" }, [el("summary", {}, ["More ", el("span", { class: "muted small", text: what.join(", ") })]), el("div", { class: "body" }, body)]);
+  more.open = moreOpen.has(r.id);
+  more.addEventListener("toggle", () => (more.open ? moreOpen.add(r.id) : moreOpen.delete(r.id)));
+  return more;
+}
+
+/** What the dot opened before the section was converted, kept in its card: convert it again, or remove it. */
+function sectionActions(r: Region): HTMLElement {
+  const name = nameOf(r);
+  const row = el("div", { class: "btns" });
+  if (r.strokeIds.length > 0) {
+    const again = el("button", { class: "btn", text: "Convert again", attrs: { type: "button", "data-act": "convert-again", "aria-label": "Convert " + name + " again" } });
+    again.addEventListener("click", () => openRegionMenu(r.id));
+    row.append(again);
+  }
+  const remove = el("button", { class: "btn quiet", text: r.strokeIds.length > 0 ? "Remove the section" : "Remove", attrs: { type: "button", "data-act": "remove", "aria-label": "Remove " + name + (r.strokeIds.length > 0 ? ", keeping its ink" : "") } });
+  remove.addEventListener("click", () => void removeRegion(r.id));
+  row.append(remove);
+  return row;
 }
 
 function textWithDoubts(r: Region, text: string): HTMLElement {
@@ -1387,7 +1492,10 @@ function openEditor(r: Region, card: HTMLElement, value: string, doubt: number |
     cards.delete(r.id);
     card.remove();
     renderOverlay();
-    handles.get(r.id)?.focus();
+    // Back to Edit in the card, still open; the dot when the card has gone.
+    const again = cards.get(r.id)?.el;
+    const back = again && !again.hidden ? again.querySelector<HTMLElement>('[data-act="edit"]') : null;
+    (back ?? handles.get(r.id))?.focus();
   };
   cancel.addEventListener("click", done);
   form.addEventListener("keydown", (e) => {
@@ -2274,7 +2382,9 @@ function touchTap(e: PointerEvent, kind: "down" | "move" | "up" | "cancel"): voi
 
 canvasEl.addEventListener("pointerdown", (e) => {
   if (shell.isOpen) shell.close();
+  // A tap on the paper, or the pen starting to write, puts away what a dot opened.
   closeRegionMenu(false);
+  closeCard(false);
   stopMotion();
   const at = local(e);
   if (e.pointerType === "pen") {
@@ -2468,11 +2578,13 @@ document.addEventListener("keydown", (e) => {
       chromeOpen: shell.isOpen,
       focusInChrome: t !== null && (menuButton.contains(t) || shell.panel.contains(t)),
       regionMenuOpen: menuFor !== null,
+      cardOpen: cardFor !== null,
       keyRect: keyRect !== null,
       portalPending: pending !== null,
       selection: selected.size > 0,
     });
     if (target === "region-menu") return closeRegionMenu(true);
+    if (target === "card") return closeCard(true);
     if (target === "chrome") return shell.close();
     if (target === "key-rect") {
       keyRect = null;

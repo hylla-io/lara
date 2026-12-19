@@ -11,7 +11,7 @@
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
-import { closeMenu, draw, openMenu, PANEL } from "./notebook.ts";
+import { closeMenu, draw, openCard, openMenu, PANEL } from "./notebook.ts";
 import { penLine } from "./strokes.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
@@ -123,6 +123,8 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         await search(page, "Pythagoras");
         await Promise.all([page.waitForURL(new RegExp("page=" + there + ".*back=" + here)), page.locator(PANEL + " .menu-hits a", { hasText: "over on " + there }).click()]);
         await page.locator("#back-chip").waitFor({ state: "visible" });
+        // Back shows before the page has loaded; pressed while its reads are out, the browser cancels them.
+        await page.waitForLoadState("networkidle");
         await Promise.all([page.waitForURL(new RegExp("page=" + here)), page.click("#back-chip")]);
         await page.locator("#ink").waitFor();
         await page.waitForLoadState("networkidle");
@@ -169,7 +171,8 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         await page.goto(base + "/?page=" + pg);
         await page.locator("#ink").waitFor();
         const card = page.locator('#overlay .result[data-region="' + id + '"]');
-        await card.waitFor();
+        await page.locator('#overlay [data-plate="' + id + '"]').waitFor();
+        await openCard(page, id);
         for (const m of ["ink", "result", "hand", "both"]) {
           await card.locator('[data-act="show-' + m + '"]').click();
           await eventually("show " + m, async () => (await card.getAttribute("data-show")) === m);
@@ -179,8 +182,11 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         await card.locator(".fix textarea").waitFor();
         await card.locator(".fix").getByRole("button", { name: "Cancel" }).click();
         await card.locator(".fix").waitFor({ state: "detached" });
-        // With no reader, a typed card has nothing more to say: no More row, rather than an empty one.
-        assert((await card.locator("details.more").count()) === 0, "a More row with nothing in it");
+        // With no reader, a typed card's More holds only what the dot opened before converting: convert again, remove.
+        await card.locator("details.more > summary").click();
+        const more = (await card.locator("details.more .body").textContent()) ?? "";
+        assert(more.includes("Convert again") && more.includes("Remove the section") && !more.includes("Read by"), "More holds: " + more);
+        await card.locator("details.more > summary").click();
         // The In my hand view, with no hand stored, leads to My hand.
         await card.locator('[data-act="show-hand"]').click();
         await card.locator(".hand-box a, .hand-box .hand-picture").first().waitFor();

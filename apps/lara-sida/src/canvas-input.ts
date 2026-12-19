@@ -194,24 +194,27 @@ export function routesOnPenDown(routes: ReadonlyMap<number, PointerRoute>): Map<
 
 // ---- Escape and the menu button -------------------------------------------------------------
 
-export type EscapeTarget = "chrome" | "region-menu" | "key-rect" | "portal" | "selection" | null;
+export type EscapeTarget = "chrome" | "region-menu" | "card" | "key-rect" | "portal" | "selection" | null;
 
 /**
  * What one Escape closes: the panel when the focus is in it or on the menu button, else the
- * section menu, else the panel, then a section being marked by keyboard, then a portal being
+ * section menu, else a section's open card, else the panel, then a section being marked by keyboard, then a portal being
  * made, then the selection. Only one at a time.
  */
 export function escapeTarget(o: {
   readonly chromeOpen: boolean;
   readonly focusInChrome: boolean;
   readonly regionMenuOpen: boolean;
+  /** A converted section's card, opened by its dot. */
+  readonly cardOpen?: boolean;
   /** A section being marked by keyboard. */
   readonly keyRect?: boolean;
   readonly portalPending: boolean;
   readonly selection: boolean;
 }): EscapeTarget {
-  if (o.chromeOpen && (o.focusInChrome || !o.regionMenuOpen)) return "chrome";
+  if (o.chromeOpen && (o.focusInChrome || !(o.regionMenuOpen || o.cardOpen))) return "chrome";
   if (o.regionMenuOpen) return "region-menu";
+  if (o.cardOpen) return "card";
   if (o.keyRect) return "key-rect";
   if (o.portalPending) return "portal";
   if (o.selection) return "selection";

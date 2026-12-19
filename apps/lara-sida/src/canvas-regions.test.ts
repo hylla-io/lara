@@ -3,7 +3,7 @@ import type { Stroke } from "linje";
 import { rasterise, type Surface2D } from "lara-yta";
 import type { Region, RegionResult } from "./canvas-api.ts";
 import {
-  bytesToBase64, CONVERT_CHOICES, goesLine, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanWords, makePortal, parseAt, parsePendingPortal, parseShowModes, placeQuery,
+  afterDot, bytesToBase64, CONVERT_CHOICES, dotOpens, goesLine, outlineLook, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanWords, makePortal, parseAt, parsePendingPortal, parseShowModes, placeQuery,
   pngFits, pollDelay, rasterScale, regionName, resultPlace, sectionOf, showChoices, showName, stateChanges, stateWords, strokesInShape, portalEndAt,
   stillConverting,
 } from "./canvas-regions.ts";
@@ -129,4 +129,29 @@ test("the convert sheet says what leaves the device: a picture goes to no model;
   expect(goesLine("text", { ready: false, why: "OPENROUTER_API_KEY is not set" })).toBe("Reading handwriting is not set up on your Mac yet. Picture still works.");
   expect(goesLine("text", { ready: false, why: "" })).not.toMatch(/server|OPENROUTER|_KEY/);
   expect(goesLine("auto", null)).toContain("the reader set up on your Mac");
+});
+
+test("a converted section's dot opens its card; any other section's dot opens the convert sheet", () => {
+  const done = region({ state: "converted", result: { kind: "latex", latex: "x" } });
+  expect(dotOpens(done)).toBe("card");
+  expect(dotOpens(region())).toBe("sheet");
+  expect(dotOpens(region({ state: "converting" }))).toBe("sheet");
+  expect(dotOpens(region({ state: "failed" }))).toBe("sheet");
+  expect(dotOpens(region({ state: "converted" }))).toBe("sheet");
+});
+
+test("one card at a time: a dot opens its own and closes another; pressed again it closes", () => {
+  expect(afterDot(null, "a")).toBe("a");
+  expect(afterDot("a", "b")).toBe("b");
+  expect(afterDot("a", "a")).toBeNull();
+});
+
+test("a section's outline is faint at rest, plain while it is in use, the accent while converting", () => {
+  const rest = outlineLook("converted", false);
+  const hot = outlineLook("converted", true);
+  expect(rest.alpha).toBeLessThan(0.25);
+  expect(hot.alpha).toBeGreaterThan(rest.alpha);
+  expect(rest.accent || hot.accent).toBe(false);
+  expect(outlineLook("ink", false)).toEqual(rest);
+  expect(outlineLook("converting", false)).toEqual({ alpha: 0.9, accent: true });
 });

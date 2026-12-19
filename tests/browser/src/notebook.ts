@@ -87,6 +87,14 @@ export async function closeMenu(page: Page): Promise<void> {
 }
 
 /** Picks a tool in the panel; picking one closes the panel. */
+/** Opens a converted section's card by its dot: cards are closed at rest. */
+export async function openCard(page: Page, region: string): Promise<void> {
+  const card = page.locator("#card-" + region);
+  if (await card.isVisible()) return;
+  await page.locator('#overlay .handle[aria-controls="card-' + region + '"]').click();
+  await card.waitFor({ state: "visible" });
+}
+
 export async function chooseTool(page: Page, tool: string): Promise<void> {
   await openMenu(page);
   await page.click(PANEL + ' [data-tool="' + tool + '"]');
@@ -220,7 +228,8 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
       const c = await canvasOf(page, base, "p1");
       return c.regions.length === 1 && c.regions[0]!.state === "converted" && c.regions[0]!.result?.kind === "image";
     }, 15_000);
-    const img = page.locator("#overlay .result img");
+    // At rest the picture shows just under the ink, with no card round it.
+    const img = page.locator("#overlay [data-plate] img");
     await img.waitFor();
     await eventually("the kept picture loads", async () => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0));
     noErrors(watch, "section as image");

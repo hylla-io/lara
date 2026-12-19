@@ -98,11 +98,30 @@ export function parseShowModes(text: string | null): Record<string, ShowMode> {
   }
 }
 
-/** Where the result card goes, if anywhere: over the ink, or beside it to the right. */
+/** Where the result goes, if anywhere: over the ink in its place, or with it, just under it. */
 export function resultPlace(region: Region, mode: ShowMode): "over" | "beside" | null {
   if (region.state !== "converted" || !region.result) return null;
   if (mode === "ink") return null;
   return mode === "both" ? "beside" : "over";
+}
+
+/** What a section's dot opens: a converted section's card, else the convert sheet. */
+export function dotOpens(region: Pick<Region, "state" | "result">): "card" | "sheet" {
+  return region.state === "converted" && region.result ? "card" : "sheet";
+}
+
+/** The one card or sheet open after a dot is pressed: the pressed one, or none when it was the open one. */
+export function afterDot(open: string | null, pressed: string): string | null {
+  return open === pressed ? null : pressed;
+}
+
+/**
+ * How a section's dashed outline is drawn: very faint at rest, like a pencil line on paper; plain
+ * while its dot is hovered or focused or its card or sheet is open; in the accent while converting.
+ */
+export function outlineLook(state: Region["state"], hot: boolean): { readonly alpha: number; readonly accent: boolean } {
+  if (state === "converting") return { alpha: 0.9, accent: true };
+  return { alpha: hot ? 0.6 : 0.16, accent: false };
 }
 
 /** Whether the region's own strokes are hidden, as when its result stands in their place. */

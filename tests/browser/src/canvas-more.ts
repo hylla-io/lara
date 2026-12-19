@@ -6,7 +6,7 @@
  */
 import type { Page } from "playwright";
 import { assert, eventually, noErrors, type Suite } from "./harness.ts";
-import { chooseTool, closeMenu, draw, openRow } from "./notebook.ts";
+import { chooseTool, closeMenu, draw, openCard, openRow } from "./notebook.ts";
 import { penLine, type PenPoint } from "./strokes.ts";
 
 const STEPS_LATEX = "\\begin{aligned} 2x + 2 &= 2(x + 1) \\\\ &= 2x + 1 \\\\ &= 3 \\end{aligned}";
@@ -93,7 +93,8 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
       }),
     );
     await fresh(page, base, "more-steps");
-    // "Check my steps" is the converted card's one primary action.
+    // "Check my steps" is the converted card's one primary action; the card opens from the section's dot.
+    await openCard(page, "steps1");
     await page.click('#overlay .result [data-act="check-steps"]');
     // With its ink gone, the section shows its result in place of the ink: the marks are there.
     const marks = page.locator('#overlay [data-plate="steps1"] .between');
@@ -112,8 +113,9 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
     await convertedRegion(page, base, "more-fix", "fix1", 120, { kind: "text", text: "helo wrld" });
     await page.route("**/api/hand", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ hand: null, progress: null }) }));
     await fresh(page, base, "more-fix");
-    // The result stands in place of the ink; its card beside it holds Edit.
+    // The result stands in place of the ink; its card, opened by the dot, holds Edit.
     await page.locator('#overlay [data-plate="fix1"]', { hasText: "helo wrld" }).waitFor();
+    await openCard(page, "fix1");
     const card = page.locator('#overlay .result[data-region="fix1"]');
     await card.getByRole("button", { name: /^Edit/ }).click();
     const why = page.locator("#overlay .fix .why");
@@ -159,8 +161,10 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
       id = r?.id ?? "";
       return r !== undefined && r.strokeIds.length === 0 && r.result?.kind === "text" && r.result.text === "Area is $\\pi r^2$ for ==circles==";
     });
-    await page.locator("#overlay .result mark", { hasText: "circles" }).waitFor();
-    assert((await page.locator("#overlay .result svg.math.inline").count()) === 1, "the inline math is not drawn");
+    // The block is its text on the paper, with no card round it.
+    await page.locator("#overlay [data-plate] mark", { hasText: "circles" }).waitFor();
+    assert((await page.locator("#overlay [data-plate] svg.math.inline").count()) === 1, "the inline math is not drawn");
+    assert((await page.locator("#overlay .result:not([hidden])").count()) === 0, "a card shows at rest");
     const hits = ((await (await page.request.get(base + "/api/search?q=circles&mode=words")).json()) as { hits: { region?: string }[] }).hits;
     assert(hits.some((h) => h.region === id), "search did not find the text block: " + JSON.stringify(hits));
     await chooseTool(page, "pen");

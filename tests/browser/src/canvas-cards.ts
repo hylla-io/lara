@@ -165,6 +165,11 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
       await page.click(dot(0));
       await page.locator(card(0)).waitFor({ state: "visible" });
       assert((await page.getAttribute(dot(0), "aria-expanded")) === "true", "the dot does not say its card is open");
+      // The closed More row's hint stays on one line: an inline run that wraps has more than one box.
+      const hint = page.locator(card(0) + " .more > summary .muted");
+      assert(((await hint.textContent()) ?? "").startsWith("source"), "the More hint does not name the source first");
+      const lines = await hint.evaluate((e) => e.getClientRects().length);
+      assert(lines === 1, "the More hint wraps to " + lines + " lines");
       await page.click(dot(1));
       await page.locator(card(1)).waitFor({ state: "visible" });
       assert(await page.locator(card(0)).isHidden(), "the first card stayed open");

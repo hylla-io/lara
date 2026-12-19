@@ -38,7 +38,7 @@ import { type Box, type CardAsk, cardWidth, fitScale, NEAR_GAP, nearBox, overlap
 import { Measures } from "./canvas-measures.ts";
 import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
-  bytesToBase64, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, KIND_NAMES, leanWords, makePortal, parseAt, parsePendingPortal, parseShowModes,
+  bytesToBase64, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, KIND_NAMES, leanWords, makePortal, moreHint, parseAt, parsePendingPortal, parseShowModes,
   PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, type ReaderSaid, regionName, resultPlace, afterDot, dotOpens, outlineLook, sectionOf, SHOW_KEY, showChoices, showName, type ShowMode,
   stateChanges, stateWords, stillConverting, strokesInShape, portalEndAt,
 } from "./canvas-regions.ts";
@@ -1408,8 +1408,7 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
   if (who.length > 0) extra.push(el("p", { class: "small muted", text: who.join(" ") }));
   if (res.note) extra.push(el("p", { class: "small muted", text: res.note }));
   extra.push(sectionActions(r));
-  const what = [source !== undefined ? (res.kind === "lean" ? "Lean source" : "LaTeX source") : "", checks && canEdit ? "edit" : "", who.length > 0 || res.note ? "who read it" : "", r.strokeIds.length > 0 ? "convert again, remove" : "remove"].filter((s) => s !== "");
-  card.append(moreRow(r, extra, what));
+  card.append(moreRow(r, extra, [moreHint({ source: source !== undefined, edit: checks && canEdit, convertAgain: r.strokeIds.length > 0 })]));
   return { card, plate };
 }
 

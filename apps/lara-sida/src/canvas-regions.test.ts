@@ -3,7 +3,7 @@ import type { Stroke } from "linje";
 import { rasterise, type Surface2D } from "lara-yta";
 import type { Region, RegionResult } from "./canvas-api.ts";
 import {
-  afterDot, bytesToBase64, CONVERT_CHOICES, dotOpens, goesLine, outlineLook, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanWords, makePortal, parseAt, parsePendingPortal, parseShowModes, placeQuery,
+  afterDot, bytesToBase64, CONVERT_CHOICES, dotOpens, goesLine, outlineLook, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanWords, makePortal, moreHint, parseAt, parsePendingPortal, parseShowModes, placeQuery,
   pngFits, pollDelay, rasterScale, regionName, resultPlace, sectionOf, showChoices, showName, stateChanges, stateWords, strokesInShape, portalEndAt,
   stillConverting,
 } from "./canvas-regions.ts";
@@ -93,6 +93,15 @@ test("fixing a doubt replaces its words and settles it; a hand edit of Lean is n
   expect(leanWords({ statement: "", checked: "yes" })).toBe("Checked by Lean.");
   expect(leanWords({ statement: "", checked: "no", errors: ["e"] })).toBe("Lean found 1 error.");
   expect(leanWords({ statement: "", checked: "not-run" })).toBe("Not checked by Lean.");
+});
+
+test("a converted card's More hint names what More holds, in few words", () => {
+  expect(moreHint({ source: true, edit: false, convertAgain: true })).toBe("source, convert again, remove");
+  expect(moreHint({ source: true, edit: true, convertAgain: true })).toBe("source, edit, convert again, remove");
+  expect(moreHint({ source: false, edit: false, convertAgain: true })).toBe("convert again, remove");
+  expect(moreHint({ source: false, edit: false, convertAgain: false })).toBe("remove");
+  // The longest hint stays short enough for one line in a card on a phone.
+  expect(moreHint({ source: true, edit: true, convertAgain: true }).length).toBeLessThanOrEqual(36);
 });
 
 test("a portal's end is the region under the point, else the place; its address round-trips", () => {

@@ -1,0 +1,24 @@
+{
+  "host": "your-mac.your-tailnet.ts.net",
+  "behindHttps": true,
+  "dataDir": "data",
+  "server": {
+    "port": 8790
+  },
+  "voices": {
+    "port": 8791,
+    "usdPerDay": 1
+  },
+  "reader": {
+    "kind": "openrouter",
+    "model": "qwen/qwen3.8-27b",
+    "providers": [
+      "wafer",
+      "sail-research",
+      "together"
+    ],
+    "usdPerDay": 1
+  },
+  "tutor": "claude-code:opus",
+  "math": true
+}

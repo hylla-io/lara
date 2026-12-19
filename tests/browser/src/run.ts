@@ -113,7 +113,13 @@ async function main(): Promise<number> {
       const page = await ctx.newPage();
       const watch = watchPage(page);
       await suite.step("reduced motion: the notebook draws, and a portal jumps at once", async () => {
-        await page.goto(server.base + "/?page=p1");
+        // Opened at a fixed place, centred on the portal: the view p1 saved earlier (a keyboard check on
+        // the phone may have panned it) must not decide whether the portal is on screen.
+        const canvas = await page.request.get(server.base + "/api/canvas?page=p1");
+        assert(canvas.ok(), "GET /api/canvas answered " + canvas.status());
+        const portal = ((await canvas.json()) as { portals: { from: { x: number; y: number } }[] }).portals[0];
+        assert(portal !== undefined, "p1 has no portal for the reduced-motion step");
+        await page.goto(server.base + "/?page=p1&at=" + portal.from.x.toFixed(1) + "," + portal.from.y.toFixed(1) + ",1");
         await page.locator("#overlay .chip.portal").first().waitFor();
         const label = async (): Promise<string> => (await page.getAttribute("#ink", "aria-label")) ?? "";
         const before = await label();

@@ -262,6 +262,14 @@ function withText(result: RegionResult, f: (s: string) => string): RegionResult 
   return base;
 }
 
+/**
+ * The hint beside a converted card's closed More row: what opening it gives. Short enough to stay on
+ * one line in a card at iPad and phone widths; the source's kind is named inside, not here.
+ */
+export function moreHint(o: { readonly source: boolean; readonly edit: boolean; readonly convertAgain: boolean }): string {
+  return [o.source ? "source" : "", o.edit ? "edit" : "", o.convertAgain ? "convert again, remove" : "remove"].filter((s) => s !== "").join(", ");
+}
+
 /** The words that say how a Lean statement stands. */
 export function leanWords(lean: NonNullable<RegionResult["lean"]>): string {
   if (lean.checked === "yes") return "Checked by Lean" + (lean.by ? " (" + lean.by + ")" : "") + ".";

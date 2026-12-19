@@ -30,16 +30,37 @@ The applet (`apps/`):
 Also: `services/fundera` (Python: SymPy and Lean with mathlib, sandboxed), `experiments/`,
 and `tests/browser` (a headless WebKit suite).
 
-## Use
+## Run it
 
 ```sh
 bun install
-bun test
-bun apps/lara-server/src/index.ts up     # the server and the math service, on this machine only
+bun run up
 ```
 
-Keys for model services are read from the environment when a call is made. They are never written
-to a file. The server sends nothing anywhere unless you configure a model.
+This starts the notebook server (with the math service) and the voice server, and prints the
+addresses to open. Ctrl-C stops both. If one of them stops, the other is stopped too.
+
+With no settings file it runs on this Mac only (127.0.0.1), on ports 8790 and 8791, with data in
+`data/`. To change that, copy `lara.example.json` to `lara.local.json` and edit it. Git ignores
+`lara.local.json`. In it you set the host name, the ports, the data folder, the reader's model and
+providers, the daily caps, the tutor, and whether the math service runs.
+
+Keys never go in that file; `bun run up` refuses a file with a field that looks like one. Set keys
+in the shell that runs it, for example `export OPENROUTER_API_KEY=...`. The servers get them from
+there. At start it says which features are off because a key is missing. It names the variable,
+never its value.
+
+To reach it from an iPad on your tailnet, set `host` in `lara.local.json` and run these two
+lines once (with your own ports, if you changed them):
+
+```sh
+tailscale serve --bg --https=8790 http://127.0.0.1:8790
+tailscale serve --bg --https=8791 http://127.0.0.1:8791
+```
+
+If a port is already taken, it says "Lära is already running on port N; nothing started".
+
+To run the tests: `bun test`. The server sends nothing anywhere unless you configure a model.
 
 ## Roadmap
 

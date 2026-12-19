@@ -13,13 +13,15 @@ import { inlineMathNodes } from "./math-inline.ts";
 import { type NoteRead, noteAskBody, noteStatePath, noteWhyNot, placeWords, readWho, sendsLine } from "./note-ask.ts";
 import { needsMacWords } from "./transport.ts";
 import { pieceNode, type ReplyNames } from "./tutor-blocks.ts";
-import { API_TUTOR_ASK, askFailure, asTutorReply, asTutorState, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
+import { API_TUTOR_ASK, askFailure, asTutorReply, asTutorState, followUps, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
 
 /** Where the sheet asks: a page, or one of its sections, with what can be sent of it. */
 export interface NoteAt {
   readonly page: string;
   readonly section?: string;
   readonly read: NoteRead;
+  /** For a section not converted yet: opens its convert sheet, the sheet's one primary action. */
+  readonly convert?: () => void;
 }
 
 export interface NoteTutor {
@@ -42,8 +44,11 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
   const box = el("textarea", { attrs: { id: "note-q", rows: "2", maxlength: "2000", autocomplete: "off", enterkeyhint: "send" } });
   const ask = el("button", { class: "btn primary", text: "Ask", attrs: { type: "submit", id: "note-ask" } });
   const goes = el("p", { class: "small muted goes", attrs: { id: "note-goes" } });
+  // A section not converted yet: the calm line, and Convert as the one thing to do.
+  const convert = el("button", { class: "btn primary", text: "Convert this section", attrs: { type: "button", "data-act": "convert-section" } });
+  const convertRow = el("div", { class: "btns nt-convert" }, [convert]);
   const form = el("form", { class: "field nt-form", attrs: { id: "note-form", "aria-describedby": "note-goes" } }, [box, ask]);
-  const sheet = el("aside", { class: "note-tutor p-tutor", attrs: { id: "note-tutor", "aria-labelledby": "note-tutor-h" } }, [head, lede, thread, form, goes]);
+  const sheet = el("aside", { class: "note-tutor p-tutor", attrs: { id: "note-tutor", "aria-labelledby": "note-tutor-h" } }, [head, lede, convertRow, thread, form, goes]);
   sheet.hidden = true;
   root.append(sheet);
 
@@ -55,11 +60,21 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
   let busy = false;
   let reads = 0;
 
-  const turnNode = (t: Turn): HTMLLIElement => {
+  const turnNode = (t: Turn, last: boolean): HTMLLIElement => {
     if (t.who === "you") return el("li", { class: "msg you" }, [el("div", { class: "who", text: "You" }), el("div", { class: "body" }, inlineMathNodes(t.text))]);
     const hints = t.blocks.filter((b) => b.kind === "hint").length;
     const pieces = tutorPieces(t.blocks, NO_NAMES);
-    return el("li", { class: "msg tutor" }, [el("div", { class: "who", text: tutorWho(t.blocks) }), el("div", { class: "body" }, pieces.map((p) => pieceNode(p, hints, NO_NAMES)))]);
+    const body = el("div", { class: "body" }, pieces.map((p) => pieceNode(p, hints, NO_NAMES)));
+    // A note that holds a problem is hinted like a course problem: the next asks are offered the same way.
+    if (last && on && at !== null && at.read.kind === "text") {
+      const asks = followUps(t, { note: at.page + (at.section !== undefined ? "/" + at.section : "") }).map((f) => {
+        const b = el("button", { class: "btn", text: f.label, attrs: { type: "button" } });
+        b.addEventListener("click", () => void send(f.question));
+        return b;
+      });
+      if (asks.length > 0) body.append(el("div", { class: "btns", attrs: { role: "group", "aria-label": "Ask on" } }, asks));
+    }
+    return el("li", { class: "msg tutor" }, [el("div", { class: "who", text: tutorWho(t.blocks) }), body]);
   };
 
   const draw = (why: string | null): void => {
@@ -67,12 +82,13 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
     const section = at.section !== undefined;
     chip.textContent = placeWords(section);
     box.setAttribute("aria-label", "Your question about this " + (section ? "section" : "page"));
-    thread.replaceChildren(...turns.map(turnNode));
+    thread.replaceChildren(...turns.map((t, i) => turnNode(t, i === turns.length - 1)));
     thread.hidden = turns.length === 0;
     const cannot = noteWhyNot(at.read, section);
     const shown = why ?? cannot;
     lede.textContent = shown ?? "";
     lede.hidden = shown === null;
+    convertRow.hidden = !(at.read.kind === "unconverted" && section && at.convert !== undefined && why === null);
     form.hidden = !on || cannot !== null;
     goes.textContent = sendsLine(section, who);
     goes.hidden = form.hidden;
@@ -91,10 +107,11 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
     thread.lastElementChild?.scrollIntoView({ block: "nearest" });
   };
 
-  const send = async (): Promise<void> => {
+  const send = async (asked0?: string): Promise<void> => {
     if (busy || at === null || at.read.kind !== "text") return;
     const asked = at;
     const note = { page: asked.page, ...(asked.section !== undefined ? { section: asked.section } : {}), text: at.read.text };
+    if (asked0 !== undefined) box.value = asked0;
     const made = noteAskBody(box.value, note);
     if ("problem" in made) {
       draw(made.problem);
@@ -151,6 +168,13 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
     }
   });
   close.addEventListener("click", shut);
+  convert.addEventListener("click", () => {
+    const go = at?.convert;
+    // The convert sheet takes over: this sheet closes without sending the focus back to its opener.
+    opener = null;
+    shut();
+    go?.();
+  });
   sheet.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.preventDefault();

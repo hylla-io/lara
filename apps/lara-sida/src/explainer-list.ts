@@ -6,6 +6,7 @@
  * another already tells is left off the list; its address still opens it.
  */
 import type { Scene } from "@hylla-io/paj";
+import { type InlinePart, splitInlineMath } from "kvot";
 import type { TrailStep } from "./shell.ts";
 
 export const LIST_HASH = "#all";
@@ -61,4 +62,22 @@ export function stepChipLabel(title: string, index: number): string {
   const words = title.replace(/[…]/g, " ").split(/\s+/).filter((w) => w !== "" && /[\p{L}\p{N}]/u.test(w));
   const short = words.slice(0, 3).join(" ").replace(/[.,:;!?]+$/, "");
   return String(index + 1) + (short === "" ? "" : " " + short);
+}
+
+/**
+ * A step chip from the step's written idea, not its spoken form: its number, then at most three words, a formula
+ * counting as one word and kept as LaTeX for the page to draw small. "Drop a perpendicular from $P$ to the line" is
+ * "2", "Drop a perpendicular"; "$f'(x)$ is the slope" is "1", $f'(x)$, "is the".
+ */
+export function ideaChip(idea: string, index: number): { readonly number: string; readonly parts: readonly InlinePart[] } {
+  const tokens: InlinePart[] = [];
+  for (const part of splitInlineMath(idea)) {
+    if (part.math) tokens.push(part);
+    else for (const w of part.text.replace(/[…]/g, " ").split(/\s+/)) if (w !== "" && /[\p{L}\p{N}]/u.test(w)) tokens.push({ math: false, text: w });
+    if (tokens.length >= 3) break;
+  }
+  const kept = tokens.slice(0, 3);
+  const last = kept.at(-1);
+  if (last !== undefined && !last.math) kept[kept.length - 1] = { math: false, text: last.text.replace(/[.,:;!?]+$/, "") };
+  return { number: String(index + 1), parts: kept.filter((p) => p.text !== "") };
 }

@@ -11,7 +11,7 @@ type Token =
   | { readonly kind: "word"; readonly text: string };
 
 /** Commands whose braced argument is plain words, read as written. */
-const TEXT_COMMANDS = new Set(["text", "textbf", "textit", "mathrm", "operatorname"]);
+const TEXT_COMMANDS = new Set(["text", "textbf", "textit", "mathrm", "operatorname", "mbox"]);
 
 function tokenize(latex: string): Token[] {
   const out: Token[] = [];
@@ -24,8 +24,19 @@ function tokenize(latex: string): Token[] {
       i += 1 + name.length;
       const text = TEXT_COMMANDS.has(name) ? /^\s*\{([^{}]*)\}/.exec(latex.slice(i)) : null;
       if (text) {
-        out.push({ kind: "word", text: text[1]!.trim() });
+        // Words, and any $…$ formula inside them read as maths ("\mbox{if $x<-1$}" in a case).
+        for (const [k, piece] of text[1]!.split("$").entries()) {
+          if (k % 2 === 1) out.push(...tokenize(piece));
+          else if (piece.trim() !== "") out.push({ kind: "word", text: piece.trim() });
+        }
         i += text[0].length;
+        continue;
+      }
+      // An environment is named once by its word: "cases", then "end cases".
+      const env = name === "begin" || name === "end" ? /^\s*\{([A-Za-z*]+)\}/.exec(latex.slice(i)) : null;
+      if (env) {
+        out.push({ kind: "word", text: (name === "end" ? "end " : "") + env[1]!.replace("*", "") });
+        i += env[0].length;
         continue;
       }
       out.push({ kind: "cmd", name });

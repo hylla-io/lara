@@ -99,8 +99,18 @@ test("cancel: true for an open stream, which then ends with the cancel words; fa
   const { host: h, events } = host({ outside: () => new Response("x".repeat(400)), split: (t) => t.match(/.{1,10}/g) ?? [] });
   let id: number | null = null;
   const done = collect(events, () => id);
+  // Cancelled once its first part has come, a state, not a time: the next part waits for a turn of the loop.
+  const first = new Promise<void>((resolve) => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<AppletStreamDetail>).detail;
+      if (d.streamId !== id || d.done) return;
+      events.removeEventListener(APPLET_STREAM_EVENT, on);
+      resolve();
+    };
+    events.addEventListener(APPLET_STREAM_EVENT, on);
+  });
   id = ((await h.connections!.request({ connection: "openrouter", method: "POST", path: "chat/completions", stream: true })) as { streamId: number }).streamId;
-  await new Promise((r) => setTimeout(r, 3));
+  await first;
   expect(await h.connections!.cancel(id)).toBe(true);
   const got = await done;
   expect(got.at(-1)).toEqual({ streamId: id, done: true, error: STREAM_CANCELLED_WORDS });

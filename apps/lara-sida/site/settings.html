@@ -77,6 +77,35 @@
     </div>
   </section>
 
+  <section class="sect" id="zephium-sect" aria-labelledby="zephium-h">
+    <h2 class="sect-h" id="zephium-h">Zephium</h2>
+    <style>#zephium-sect .zp-gap{margin:12px 0 0}#zephium-qr{width:min(264px,100%);margin:12px 0 0;border-radius:12px;overflow:hidden;border:1px solid var(--line)}#zephium-qr svg{display:block;width:100%;height:auto}#zephium-made .btns+p{margin:8px 0 0}#zephium-devices{margin-top:20px}#zephium-list .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 0}#zephium-name-form label{display:block;font-weight:560;margin:0 0 6px}#zephium-qr-toggle{padding:0;min-width:0;text-decoration:underline;text-underline-offset:3px}#zephium-done{margin-top:12px}</style>
+    <p id="zephium-inside" hidden></p>
+    <div id="zephium-browser">
+      <p class="small muted">Use Lära as an applet inside the Zephium app.</p>
+      <button class="btn primary lg zp-gap" type="button" id="zephium-add">Add Lära to Zephium on this device</button>
+      <form id="zephium-name-form" class="zp-gap" hidden>
+        <label for="zephium-name">Name for this device</label>
+        <div class="field"><input id="zephium-name" type="text" maxlength="64" autocomplete="off" spellcheck="false"></div>
+        <div class="btns zp-gap"><button class="btn primary" type="submit" id="zephium-make">Make the link</button><button class="btn quiet" type="button" id="zephium-cancel">Cancel</button></div>
+      </form>
+      <div id="zephium-made" class="zp-gap" hidden>
+        <div class="btns"><a class="btn primary lg" id="zephium-open">Open in Zephium</a><button class="btn lg" type="button" id="zephium-copy">Copy the link</button></div>
+        <p class="small">Paste it in Zephium: Settings › Applets</p>
+        <div class="field zp-gap" id="zephium-link-box" hidden><input id="zephium-link-text" type="text" readonly aria-label="The pairing link"></div>
+        <button class="btn quiet zp-gap" type="button" id="zephium-qr-toggle" aria-expanded="false" aria-controls="zephium-qr">Show a code for another device</button>
+        <div id="zephium-qr" hidden></div>
+        <p class="small muted zp-gap">This link lets one device read and write your notebook. Do not share it.</p>
+        <button class="btn" type="button" id="zephium-done">Done</button>
+      </div>
+      <p class="small muted zp-gap" id="zephium-said" role="status"></p>
+      <details class="more" id="zephium-devices">
+        <summary>Paired devices</summary>
+        <div class="body"><ul class="rows" id="zephium-list"></ul><p class="small muted" id="zephium-list-said" role="status"></p></div>
+      </details>
+    </div>
+  </section>
+
   <section class="sect" aria-labelledby="look-h">
     <h2 class="sect-h" id="look-h">Appearance</h2>
     <div class="set">

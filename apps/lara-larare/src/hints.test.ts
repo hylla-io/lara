@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { TutorBlock } from "./blocks.ts";
-import { answerValues, asksForAnswer, enforce, hintLevelOf, ruleProblems, turnRules } from "./hints.ts";
+import { answerValues, asksForAnswer, enforce, hintLevelOf, ruleProblems, turnRules, problemLike } from "./hints.ts";
 import { trigGraph } from "./test-graph.ts";
 
 describe("asksForAnswer", () => {
@@ -65,4 +65,23 @@ describe("rules on blocks", () => {
     expect(enforce(blocks, rules, values)).toEqual(blocks);
     expect(hintLevelOf(blocks)).toBe(1);
   });
+});
+
+test("a note holds a problem when it asks to work something out or holds an equation with an unknown, and not when it defines", () => {
+  // Each row: a note's text (written for this test) and whether it is a problem to work.
+  const rows: [string, boolean][] = [
+    ["Solve $2^x = 8$.", true],
+    ["$x^2 - 5x + 6 = 0$", true],
+    ["Prove that the sum of two even numbers is even.", true],
+    ["Show that every prime above 2 is odd.", true],
+    ["Find the area of a circle of radius 3.", true],
+    ["3y + 1 = 10", true],
+    ["A radian is defined as the angle that cuts off an arc as long as the radius.", false],
+    ["$f(x) := x^2$ for every real x.", false],
+    ["Notes on the chain rule: the derivative of a composition.", false],
+    ["What does continuity mean?", false],
+    ["f(x) = x^2 is an even function", false],
+    ["", false],
+  ];
+  for (const [text, want] of rows) expect({ text, problem: problemLike(text) }).toEqual({ text, problem: want });
 });

@@ -19,6 +19,7 @@ import {
   NO_VOICE_YET,
   OLDER_VOICE,
   updateLabel,
+  UPDATING_PREFIX,
   updatingWords,
   voiceMadeWords,
   type MakeJob,
@@ -147,6 +148,8 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
     }
     if (state.updating !== undefined) {
       change.hidden = true;
+      // From the first moment the line shows, it says what is happening; the job's own progress follows.
+      if (!say.textContent?.startsWith(UPDATING_PREFIX)) say.textContent = updatingWords({ state: "making", total: state.updating.total, progress: [] });
       return;
     }
     say.textContent = state.older === true ? OLDER_VOICE : NO_VOICE_YET;

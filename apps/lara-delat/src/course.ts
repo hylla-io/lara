@@ -66,6 +66,8 @@ export interface SetSource {
   copy: "shared" | "own" | "missing" | "changed";
   /** The file under the data folder: "sets/imo.md". */
   file: string;
+  /** His copy of this statement shows signs of lost exponents or fractions (lara-bok's likelyDamaged). */
+  damaged?: boolean;
 }
 
 export interface Named {
@@ -122,21 +124,82 @@ export interface GameKind {
   first: string;
 }
 
+/**
+ * A unit of a track. A big track sends its units closed: problems, readings and ties absent, the
+ * counts there, and a page reads a unit's rows when it opens (UnitRowsView, GET
+ * /api/course/unit/<track>/<unit>). A small track sends them inline.
+ */
 export interface UnitView {
   id: string;
   title: string;
-  /** numbered: the title is only the book's number ("Theorem 8.2"), so it is not offered as a surprise. */
+  /**
+   * numbered: the title is only the book's number ("Theorem 8.2"), so it is not offered as a surprise.
+   * A teaching track's ideas stay in its answer: its Walk, Map and Surprise go through all of them.
+   */
   concepts: { id: string; title: string; gist: string; mastery: MasteryView; numbered?: boolean }[];
-  problems: ProblemRef[];
-  readings: BookRef[];
+  /** How many problems the unit has, and how many are done: always there, so a closed row says it. */
+  count: number;
+  done: number;
+  problems?: ProblemRef[];
+  readings?: BookRef[];
   /** A fun track's unit: the contest or book it belongs to; a page may group units by it. */
   group?: string;
   /** A fun track's unit: the concepts its problems are tied to, most often first; it teaches none of them. */
   ties?: Named[];
+  /** A contest-year unit whose year is not whole in his copy: "2 of 6 problems are in your copy." Absent when none is missing. */
+  copyNote?: string;
+}
+
+/** One unit's rows, read when it opens; unit null when not ready. */
+export interface UnitRowsView extends CourseHead {
+  unit: { problems: ProblemRef[]; readings: BookRef[]; ties?: Named[]; copyNote?: string } | null;
+}
+
+/** Where "Continue" goes on a track: the first idea not yet known, else the first problem not done. */
+export interface TrackNext {
+  kind: "concept" | "problem";
+  id: string;
+  title: string;
+}
+
+/**
+ * A fun track's problems tied to one concept. problems is absent when the track's topics would make
+ * its answer too big: a page shows count, and reads the problems when the group is opened
+ * (TopicProblemsView, GET /api/course/topic/<track>/<concept>).
+ */
+export interface TopicGroupView {
+  concept: Named;
+  /** A topic of the course's list, not only a concept many problems use. */
+  topic: boolean;
+  count: number;
+  done: number;
+  problems?: ProblemRef[];
+}
+
+/** A fun track's problems in no topic group; problems absent as in TopicGroupView (GET /api/course/topic/<track>). */
+export interface TopiclessView {
+  count: number;
+  done: number;
+  problems?: ProblemRef[];
 }
 
 export interface TrackView extends CourseHead {
-  track: { id: string; group: TrackGroup; name: string; progress: number; units: UnitView[] } | null;
+  track: {
+    id: string; group: TrackGroup; name: string; progress: number; units: UnitView[];
+    /** The track's ideas and problems, learned and done, counted over every unit. */
+    totals: { concepts: number; mastered: number; problems: number; done: number };
+    next: TrackNext | null;
+    /** A fun track of olympiad problems (grouped by contest), not puzzles (by book). */
+    contest?: boolean;
+    /** A fun track's problems by topic, most problems first: a second view of the same problems. Absent for a teaching track. */
+    topics?: TopicGroupView[];
+    topicless?: TopiclessView;
+  } | null;
+}
+
+/** One topic group's problems, read when the group is opened; null when not ready. */
+export interface TopicProblemsView extends CourseHead {
+  problems: ProblemRef[] | null;
 }
 
 export interface ConceptBody {
@@ -182,6 +245,8 @@ export interface ProblemBody {
   tries: number;
   /** A problem set's problem: its source, and where its statement was read. */
   from?: SetSource;
+  /** A set problem's place in the course, for its trail: "Olympiad problems › IMO 1990 › Problem 6". */
+  place?: { track: string; trackName: string; unit: number; unitTitle: string };
 }
 
 export interface ProblemView extends CourseHead {

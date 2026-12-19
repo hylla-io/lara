@@ -10,12 +10,11 @@
  *    sight inside the row, and a step opened paused captions its first sentence;
  *  - a made voice stays with its explainer: when the explainer's words change, only the new sentence is made (under a
  *    cent, without asking) and the line says "Voice updated." once;
- *  - the six real explainers, copied with the narrations and clips made for them, keep their voices (the migration
- *    that runs at the first play), and only sentences whose words changed are made.
+ *  - a made-up explainer voiced before narrations were kept with explainers finds its older narration at the first
+ *    play (the migration), and only the sentence whose words changed is made.
  */
-import { cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { existsSync } from "node:fs";
 import type { Browser, Page } from "playwright";
 import type { Model, Request } from "../../../packages/uttag/src/index.ts";
 import { builtCourse } from "../../../apps/lara-server/src/course-fixture.ts";
@@ -37,7 +36,8 @@ function countingTutor(): Model {
             title: FAKE_EXPLAINER.title + " (" + n + ")",
             steps: [
               ...FAKE_EXPLAINER.steps.map((s, i) => ({ ...s, say: s.say.replace(/\.$/, "") + ", take " + n + "." + (i === 0 ? " Look closely." : "") })),
-              { idea: "So a limit is about the near, never the at.", say: "That is the whole idea, take " + n + "." },
+              // A long idea: paused on a phone, its card must still leave Play and the chips on screen.
+              { idea: "So a limit is about the near, never the at: the values of the function may crowd round one number as the input closes in, whatever the function does at the point itself, and even where it is not defined there at all.", say: "That is the whole idea, take " + n + "." },
               { idea: "Try it with $3x$ at 2.", say: "Now you try one, take " + n + "." },
             ],
           }
@@ -174,6 +174,8 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       assert(new Set(geo.tops).size === 1, "the chips wrap to more than one row: " + JSON.stringify(geo.tops));
       assert(geo.wrap === "nowrap" && geo.overflow === "auto", "the chip row does not scroll sideways: " + geo.wrap + " " + geo.overflow);
       for (const [i, t] of geo.texts.entries()) assert(new RegExp("^" + (i + 1) + "( \\S+){0,3}$").test(t), "chip " + (i + 1) + " says: " + t);
+      // The chips are the written ideas, not their spoken form.
+      assert(geo.texts.join(" | ") === "1 Watch the values | 2 From both sides | 3 Near the point | 4 So a limit | 5 Try it with", "the chips say: " + geo.texts.join(" | "));
       await chips.last().click();
       await eventually("the last step shown", async () => (await page.locator('.paj-chips [aria-current="step"]').getAttribute("data-scene")) === "4");
       const inRow = await page.evaluate(() => {
@@ -182,11 +184,17 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
         return c.left >= ol.left - 1 && c.right <= ol.right + 1 && document.scrollingElement!.scrollLeft === 0;
       });
       assert(inRow, "the chip shown is outside its row, or the page scrolled sideways");
-      // Opened paused: the finished picture, and the step's first sentence as its caption.
-      const caption = ((await page.locator(".paj-captions [aria-current=true]").textContent()) ?? "").trim();
-      assert(caption.startsWith("Now you try one"), "a step opened paused captions: " + caption);
+      // A step with no picture: its stage is a card of its own words, so no caption repeats them under it.
+      await eventually("the last step's caption hidden", async () => await page.locator(".paj-captions").isHidden());
+      // Paused on a long idea, the card's words fit the stage: Play, the voice line and the chips stay on screen.
+      await chips.nth(3).click();
+      await eventually("the long step shown", async () => (await page.locator('.paj-chips [aria-current="step"]').getAttribute("data-scene")) === "3");
+      await onScreen(page, [".paj-play", ".ev-line .ev-say", ".paj-chips ol", ".paj-chips button[aria-current]"], name + " a long idea paused");
+      await shot("long-idea");
+      // A step with a picture: the finished picture, and the step's first sentence as its caption.
       await chips.nth(0).click();
       await eventually("the first step's first sentence", async () => ((await page.locator(".paj-captions [aria-current=true]").textContent()) ?? "").trim().startsWith("Watch the values"));
+      assert(await page.locator(".paj-captions").isVisible(), "a step with a picture lost its caption");
       await onScreen(page, [".paj-play", ".ev-line .ev-say", ".paj-chips button[aria-current]"], name + " chips");
       await shot("chips");
       noErrors(watch, "chips");
@@ -199,6 +207,23 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       await writeFile(path, JSON.stringify(record) + "\n");
       const paid = server.paidCalls();
       await page.goto(server.base + "/paj.html");
+      await page.locator("#main").waitFor();
+      // Every state of the voice line from the first moment it shows, so a blank line in between is seen (the explainer
+      // opens by its hash in this same document).
+      await page.evaluate(() => {
+        const seen: string[] = [];
+        (window as unknown as { voiceLines: string[] }).voiceLines = seen;
+        const look = (): void => {
+          const line = document.querySelector<HTMLElement>(".ev-line");
+          const say = document.querySelector(".ev-line .ev-say");
+          if (line !== null && !line.hidden && line.getClientRects().length > 0) {
+            const t = (say?.textContent ?? "").trim();
+            if (seen[seen.length - 1] !== t) seen.push(t);
+          }
+          requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      });
       await page.goto(server.base + "/paj.html#x/" + encodeURIComponent(silent));
       const seenWords = new Set<string>();
       await eventually("updated", async () => {
@@ -208,6 +233,9 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       }, 20_000);
       assert(server.paidCalls() - paid === 1, "updating made " + (server.paidCalls() - paid) + " clips, not the one new sentence");
       assert(![...seenWords].includes("No voice yet."), "the made voice was dropped for a moment: " + [...seenWords].join(" | "));
+      // From the first moment the line shows, it says what is happening: never blank, never another line first.
+      const lines = await page.evaluate(() => (window as unknown as { voiceLines: string[] }).voiceLines);
+      assert(lines.length > 0 && /^Updating the voice: \d+ of \d+$/.test(lines[0]!) && !lines.includes(""), "the line went: " + JSON.stringify(lines));
       await shot("updated");
       await page.goto(server.base + "/paj.html");
       await page.goto(server.base + "/paj.html#x/" + encodeURIComponent(silent));
@@ -220,41 +248,71 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
   }
 }
 
-const REAL = join(import.meta.dir, "..", "..", "..", "data");
+/** A made-up explainer, made before voices were kept with explainers (the fake voice clock is 2026-12-18). */
+const OLD_ID = "0ld-voice-fixture";
+const OLD_EXPLAINER = {
+  v: 1, id: OLD_ID, madeAt: Date.parse("2026-12-17T09:00:00Z"), model: "fake-tutor", for: { place: { concept: "c/limit" }, question: null },
+  doc: {
+    lara: "explainer", v: 1, title: "Doubling a number near three", concepts: ["c/limit"],
+    gist: "Doubling numbers near three gives numbers near six.",
+    steps: [
+      { idea: "Take numbers close to 3.", say: "Pick a number close to three. Then a closer one." },
+      { idea: "Double each one.", say: "Double each of them. The answers crowd near six." },
+      { idea: "Six is where they head.", say: "So six is where the doubles head." },
+    ],
+  },
+};
 
-/** The six real explainers with the narrations and clips made for them, copied: nothing in data/ is written. */
-async function realPass(suite: Suite, browser: Browser, shots: string): Promise<void> {
+/**
+ * An explainer voiced before its narration was kept with it: its record names no voice, and a narration made for its
+ * sentences cut another way (its last sentence said differently) sits in the voice's folder. At the first play it finds
+ * that narration (the migration), keeps it with itself, and only the sentence whose words changed is made.
+ */
+async function olderVoicePass(suite: Suite, browser: Browser, shots: string): Promise<void> {
   const server = await startVoiceServer({
     tutorModel: null,
     seed: async (data) => {
       await seedCourse(data);
       await mkdir(join(data, "explainers"), { recursive: true });
-      for (const f of await readdir(join(REAL, "explainers"))) if (f.endsWith(".json")) await writeFile(join(data, "explainers", f), await readFile(join(REAL, "explainers", f), "utf8"));
-      await cp(join(REAL, "rost", "narrations"), join(data, "rost", "narrations"), { recursive: true });
-      await cp(join(REAL, "rost", "cache"), join(data, "rost", "cache"), { recursive: true, filter: (src) => !src.endsWith(".lock") && !src.endsWith(".part") });
+      await writeFile(join(data, "explainers", OLD_ID + ".json"), JSON.stringify(OLD_EXPLAINER) + "\n");
     },
   });
   const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, deviceScaleFactor: 2, colorScheme: "dark" });
   const page = await ctx.newPage();
   const watch = watchPage(page);
+  const open = async () => {
+    await page.goto(server.base + "/paj.html");
+    const asked = page.waitForRequest((r) => r.url().endsWith("/api/explainer-voice") && r.method() === "POST");
+    await page.goto(server.base + "/paj.html#x/" + OLD_ID + "?view=watch");
+    return (JSON.parse((await asked).postData() ?? "{}") as { sentences: string[] }).sentences;
+  };
   try {
-    await suite.step("voice stays (the six real explainers): each keeps its made voice at the first play; only changed sentences are made; the narration is kept with each", async () => {
-      const ids = (await readdir(join(server.data, "explainers"))).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5));
-      assert(ids.length === 6, ids.length + " real explainers, not six");
-      const outcome: string[] = [];
-      for (const id of ids) {
-        const before = server.paidCalls();
-        await page.goto(server.base + "/paj.html");
-        await page.goto(server.base + "/paj.html#x/" + id + "?view=watch");
-        await eventually(id + " voiced", async () => ["Voice: af_heart", "Voice updated."].includes(await line(page)), 20_000);
-        const kept = JSON.parse(await readFile(join(server.data, "explainers", id + ".json"), "utf8")) as { voice?: { narration?: string } };
-        assert(typeof kept.voice?.narration === "string", id + ": the narration is not kept with it");
-        outcome.push(id.slice(0, 8) + " " + (await line(page)) + " (" + (server.paidCalls() - before) + " new clips)");
-        assert(server.paidCalls() - before <= 3, id + ": " + (server.paidCalls() - before) + " clips made, more than a few changed sentences");
-      }
-      console.log("real explainers: " + outcome.join("; "));
-      await page.screenshot({ path: join(shots, "ipad-voice-real.png") });
-      noErrors(watch, "real explainers");
+    await suite.step("voice stays (an explainer voiced before narrations were kept): at the first play it finds its older narration, only the changed sentence is made, and the narration is kept with it", async () => {
+      const spoken = await open();
+      await eventually("never voiced yet", async () => (await line(page)) === "No voice yet.");
+      assert(spoken.length >= 5, "the explainer's sentences: " + JSON.stringify(spoken));
+      // The older narration: made with no explainer named, as before, for the same sentences with the last one said otherwise.
+      const older = [...spoken.slice(0, -1), "So the doubles end up near six."];
+      const madeOlder = await page.evaluate(async (sentences) => {
+        const post = async (path: string, body: unknown) => (await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json() as Promise<Record<string, unknown>>;
+        const state = (await post("/api/explainer-voice", { sentences })) as { estimateUsd: number };
+        const made = (await post("/api/narration/make", { voice: "openrouter:hexgrad/kokoro-82m:af_heart", sentences, confirm: { estimateUsd: state.estimateUsd } })) as { id: string };
+        for (let i = 0; i < 200; i++) {
+          const job = (await (await fetch("/api/narration/" + made.id)).json()) as { state: string };
+          if (job.state !== "making") return job.state;
+          await new Promise((r) => requestAnimationFrame(r));
+        }
+        return "still making";
+      }, older);
+      assert(madeOlder === "done", "the older narration was not made: " + madeOlder);
+      const before = server.paidCalls();
+      await open();
+      await eventually("voiced again", async () => ["Voice: af_heart", "Voice updated."].includes(await line(page)), 20_000);
+      assert(server.paidCalls() - before === 1, (server.paidCalls() - before) + " clips made, not the one changed sentence");
+      const kept = JSON.parse(await readFile(join(server.data, "explainers", OLD_ID + ".json"), "utf8")) as { voice?: { narration?: string; sentences?: string[] } };
+      assert(typeof kept.voice?.narration === "string" && JSON.stringify(kept.voice.sentences) === JSON.stringify(spoken), "the narration is not kept with it: " + JSON.stringify(kept.voice));
+      await page.screenshot({ path: join(shots, "ipad-voice-older.png") });
+      noErrors(watch, "older voice");
     });
   } finally {
     await ctx.close();
@@ -264,5 +322,5 @@ async function realPass(suite: Suite, browser: Browser, shots: string): Promise<
 
 export async function explainerVoiceMakeSteps(suite: Suite, browser: Browser, shots: string): Promise<void> {
   for (const [name, viewport] of SIZES) await onePass(suite, browser, shots, name, viewport);
-  if (existsSync(join(REAL, "explainers")) && existsSync(join(REAL, "rost", "narrations"))) await realPass(suite, browser, shots);
+  await olderVoicePass(suite, browser, shots);
 }

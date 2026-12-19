@@ -201,6 +201,10 @@ button.doubt::after { content: ""; position: absolute; left: 50%; top: 50%; widt
 .note-tutor .nt-lede { margin: 0; color: var(--ink-2); }
 .note-tutor .nt-thread { flex: 1; min-height: 0; overflow: auto; gap: 14px; }
 .note-tutor .msg { max-width: 100%; }
+/* A long formula stays inside the sheet: display maths scrolls sideways in its own box, never cut at the sheet's edge. */
+.note-tutor .nt-thread, .note-tutor .msg, .note-tutor .msg .body { min-width: 0; }
+.note-tutor .bmath { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.note-tutor .imath.inl svg { max-width: 100%; height: auto; }
 .note-tutor .msg.tutor .body { font-size: 16px; }
 .note-tutor .nt-form { margin-top: auto; }
 .note-tutor .goes { margin: 0; }

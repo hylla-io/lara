@@ -47,6 +47,9 @@ describe("parse: the tree for each construct", () => {
     ["bars after an operand", "2|x|", row(num("2"), { kind: "fenced", left: "|", right: "|", sized: false, body: row(id("x")) })],
     ["norm", "\\|v\\|", row({ kind: "fenced", left: "\\|", right: "\\|", sized: false, body: row(id("v")) })],
     ["text keeps raw content", "\\text{if {a} b}", row({ kind: "text", text: "if {a} b" })],
+    // A case's condition written with its own dollars, as old contest sources set cases: the formula is maths again.
+    ["maths inside text", "\\mbox{when $y>-2$.}", row(row({ kind: "text", text: "when ", command: "mbox" }, row(id("y"), op(">", "rel"), op("-"), num("2")), { kind: "text", text: ".", command: "mbox" }))],
+    ["an escaped dollar in text stays text", "\\text{about \\$4}", row({ kind: "text", text: "about \\$4" })],
     ["group", "{a}", row({ kind: "group", body: row(id("a")) })],
     ["script with no base", "^2", row({ kind: "scripts", base: { kind: "group", body: row() }, sup: num("2") })],
     ["spacing kept as space nodes", "a\\,b\\quad c", row(id("a"), { kind: "space", command: "\\," }, id("b"), { kind: "space", command: "\\quad" }, id("c"))],

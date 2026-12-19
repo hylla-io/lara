@@ -31,7 +31,7 @@ describe("a free question", () => {
     expect(req.system).toBe(TUTOR_SYSTEM_PROMPT);
     expect(req.json?.schema).toBe(REPLY_SCHEMA);
     expect(req.tag).toBe("tutor");
-    expect(userText(req)).toContain("concept trig/pythagorean-identity: Pythagorean identity.");
+    expect(userText(req)).toContain("Concepts found by searching his words (not linked to his page or problem; use one only if it fits):\n- trig/pythagorean-identity: Pythagorean identity.");
     expect(userText(req)).toContain("Question: Why is sine squared plus cosine squared one?");
   });
 
@@ -189,5 +189,37 @@ describe("state", () => {
     const [a, b] = await Promise.all([t.ask("one"), t.ask("two")]);
     expect([a.blocks, b.blocks]).toEqual([[{ kind: "text", text: "first" }], [{ kind: "text", text: "second" }]]);
     expect(t.state().turns.map((x) => x.question)).toEqual(["one", "two"]);
+  });
+});
+
+describe("a question about his own notes", () => {
+  const note = (text: string) => ({ where: { kind: "note" as const, page: "p1", section: "s2", text } });
+
+  test("a note that holds a problem is worked like a course problem: a locked first hint, then a bigger one, the answer only when asked plainly", async () => {
+    const { t, model } = tutor([reply(hint(1, "Write both sides as powers of two.")), reply(hint(2, "Then the exponents must agree.")), reply(text("So x is 3."))]);
+    const first = await t.ask("How do I solve this?", note("Solve $2^x = 8$."));
+    expect(first.blocks).toEqual([{ kind: "hint", level: 1, text: "Write both sides as powers of two." }]);
+    expect(model.requests[0]!.json?.schema).not.toBe(REPLY_SCHEMA);
+    expect(userText(model.requests[0]!)).toContain("He is working problem note:p1/s2.");
+    const second = await t.ask("Please give me a bigger hint.", note("Solve $2^x = 8$."));
+    expect(second.hintLevel).toBe(2);
+    await t.ask("Please show me the answer.", note("Solve $2^x = 8$."));
+    expect(model.requests[2]!.json?.schema).toBe(REPLY_SCHEMA);
+  });
+
+  test("a note that is not a problem (a definition) is answered directly", async () => {
+    const { t, model } = tutor([reply(text("It means the angle measured round the circle."))]);
+    await t.ask("What does this mean?", note("A radian is defined as the angle that cuts off an arc as long as the radius."));
+    expect(model.requests[0]!.json?.schema).toBe(REPLY_SCHEMA);
+    expect(userText(model.requests[0]!)).toContain("A free question: explain fully");
+  });
+
+  test("concepts are searched in the note's words, never only in \"How do I solve this?\"; one common word is not enough to give one", async () => {
+    const { t, model } = tutor([reply(text("a")), reply(text("b"))]);
+    await t.ask("How do I solve this?", note("Draw the picture: a ladder leans on a wall."));
+    expect(userText(model.requests[0]!)).not.toContain("Concepts found by searching");
+    expect(userText(model.requests[0]!)).not.toContain("trig/");
+    await t.ask("How do I solve this?", note("Why is sine squared plus cosine squared one?"));
+    expect(userText(model.requests[1]!)).toContain("- trig/pythagorean-identity: Pythagorean identity.");
   });
 });

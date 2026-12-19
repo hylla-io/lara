@@ -178,6 +178,30 @@ export function olderFit(
   return null;
 }
 
+/** A narration kept in the voice folder, as this route reads it. */
+export interface KeptNarration {
+  readonly id: string;
+  readonly voice: string;
+  readonly texts: readonly string[];
+  /** When it was made, from its receipt; null with none. */
+  readonly at: number | null;
+  /** What it cost when it was a whole new voice (every clip made); null when some came from the cache, or unknown. */
+  readonly wholeUsd: number | null;
+}
+
+/** How many of the newest whole voices the price of a new one is the average of. */
+export const REAL_AVERAGE_OF = 3;
+
+/**
+ * The price a new explainer's voice is said to cost: the average of what the newest whole voices in this voice really
+ * cost (REAL_AVERAGE_OF of them, by their receipts), rounded to a tenth of a thousandth; null when none was made yet.
+ */
+export function realAverageUsd(kept: readonly Pick<KeptNarration, "voice" | "at" | "wholeUsd">[], voice: string): number | null {
+  const whole = kept.filter((n) => n.voice === voice && n.wholeUsd !== null && n.at !== null).sort((a, b) => b.at! - a.at!).slice(0, REAL_AVERAGE_OF);
+  if (whole.length === 0) return null;
+  return Math.round((whole.reduce((s, n) => s + n.wholeUsd!, 0) / whole.length) * 10_000) / 10_000;
+}
+
 /** Sentences as long as a typical explainer's, for a price before one exists: from the voiced ones, else a default. */
 export function typicalSentences(voiced: readonly (readonly string[])[]): string[] {
   const lists = voiced.filter((l) => l.length > 0);
@@ -286,27 +310,31 @@ export function createNarrationRoute(deps: NarrationRouteDeps): (request: Reques
   };
 
   /** Every narration kept in the folder, with its voice and its clips' spoken words. */
-  const keptNarrations = async (): Promise<{ id: string; voice: string; texts: string[]; at: number | null }[]> => {
+  const keptNarrations = async (): Promise<KeptNarration[]> => {
     let names: string[];
     try {
       names = await readdir(narrationsDir);
     } catch {
       return [];
     }
-    const out: { id: string; voice: string; texts: string[]; at: number | null }[] = [];
+    const out: KeptNarration[] = [];
     for (const id of names.filter((n) => NARRATION_ID.test(n))) {
       try {
         const n = JSON.parse(await readFile(join(narrationsDir, id, "narration.json"), "utf8")) as { voice?: unknown; clips?: unknown };
         if (typeof n.voice !== "string" || !Array.isArray(n.clips)) continue;
         // When it was made, from its receipt; a narration with none is never taken for an explainer.
         let at: number | null = null;
+        let whole: number | null = null;
         try {
-          const receipt = JSON.parse(await readFile(join(narrationsDir, id, "receipt.json"), "utf8")) as { at?: unknown };
+          const receipt = JSON.parse(await readFile(join(narrationsDir, id, "receipt.json"), "utf8")) as { at?: unknown; chargedUsd?: unknown; sentences?: unknown; clipsMade?: unknown };
           at = typeof receipt.at === "string" && Number.isFinite(Date.parse(receipt.at)) ? Date.parse(receipt.at) : null;
+          // What a whole new voice really cost: every clip made, none from the cache.
+          const made = typeof receipt.clipsMade === "number" && receipt.clipsMade > 0 && receipt.clipsMade === receipt.sentences;
+          whole = made && typeof receipt.chargedUsd === "number" && receipt.chargedUsd > 0 ? receipt.chargedUsd : null;
         } catch {
           at = null;
         }
-        out.push({ id, voice: n.voice, texts: (n.clips as { text?: unknown }[]).map((c) => (typeof c.text === "string" ? c.text : "")), at });
+        out.push({ id, voice: n.voice, texts: (n.clips as { text?: unknown }[]).map((c) => (typeof c.text === "string" ? c.text : "")), at, wholeUsd: whole });
       } catch {
         // a damaged narration is left out
       }
@@ -407,8 +435,10 @@ export function createNarrationRoute(deps: NarrationRouteDeps): (request: Reques
       deps.log("lara-server: the voices could not be listed: " + (e as Error).message);
     }
     if (row === undefined || !row.available) return json(200, { setUp: false, voice, message: NOT_SET_UP } satisfies NewExplainerVoice);
+    // What new voices in this voice really cost lately, when there are some; else the plan's price for typical sentences.
+    const real = realAverageUsd(await keptNarrations(), id);
     // The typical sentences go with it, so the chooser prices each voice for the same.
-    return json(200, { setUp: true, voice, on, aboutUsd: row.estimateUsd, where: CAPTIONS_GO[parsed.provider], sentences: typical } satisfies NewExplainerVoice);
+    return json(200, { setUp: true, voice, on, aboutUsd: real ?? row.estimateUsd, where: CAPTIONS_GO[parsed.provider], sentences: typical } satisfies NewExplainerVoice);
   };
 
   const voices = async (sentences: string[]): Promise<Response> => {

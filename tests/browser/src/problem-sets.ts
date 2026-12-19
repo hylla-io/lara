@@ -20,6 +20,9 @@ import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
 const OLYMP = [
   "# Practice Olympiad", "", "## 2001", "", "Problem 1", "", "Show that the square of an odd integer leaves remainder one on division by eight.", "",
   "Problem 2", "", "Find every prime p for which p squared plus two is also prime.", "", "## 2002", "", "Problem 1", "", "A frog jumps along a row of lily pads, one or two at a time. In how many ways can it cross ten pads?", "",
+  // A year whose copy is whole: a statement with cases set as old contest sources set them, and one that lost its exponents.
+  "## 2003", "", "Problem 1", "", "Find every $g$ with", "", "\\[ g(t) = \\begin{cases} 0 & \\mbox{when $t<-3$} \\\\ t+3 & \\mbox{when $t \\geq -3$.} \\end{cases} \\]", "",
+  "Problem 2", "", "Show that the numbers 12 , 22 , 32 , . . . , 502 can be split into two groups with equal sums.", "",
 ].join("\n");
 const PUZZLES = [
   "# Pocket Puzzles", "", "1.--THE TWO CLOCKS.", "", "Two clocks start together at noon. One gains a minute an hour. When do they next agree?", "",
@@ -39,7 +42,7 @@ export function problemSetFiles(): Map<string, string> {
     source: { id: "pocket-puzzles", title: "Pocket Puzzles", authors: ["Test Fixture"], licence: "public-domain", redistributable: true },
     collection: "Pocket Puzzles", kind: "puzzle", link: "https://example.org/pocket-puzzles", file: PUZZLE_FILE, items: parseProblemSet(PUZZLES),
   };
-  const o = [setProblem(olymp, olymp.items[0]!, [], 3), setProblem(olymp, olymp.items[1]!, ["c/limit"], 3), setProblem(olymp, olymp.items[2]!, ["c/function"], 3)];
+  const o = [setProblem(olymp, olymp.items[0]!, [], 3), setProblem(olymp, olymp.items[1]!, ["c/limit"], 3), setProblem(olymp, olymp.items[2]!, ["c/function"], 3), setProblem(olymp, olymp.items[3]!, [], 3), setProblem(olymp, olymp.items[4]!, [], 3)];
   const z = [setProblem(puzzles, puzzles.items[0]!, ["c/limit"], 2), setProblem(puzzles, puzzles.items[1]!, [], 3)];
   const graph: Graph = { ...base, sources: [...base.sources, olymp.source, puzzles.source], problems: [...base.problems, ...o, ...z] };
   const fun = (id: string, name: string, kind: "olympiad" | "puzzle", ps: Graph["problems"]) => ({
@@ -98,7 +101,7 @@ export async function problemSetSteps(suite: Suite, browser: Browser, shots: str
         assert((await groups.count()) === 1, "the track shows " + (await groups.count()) + " contest rows");
         assert((await page.locator(".units details[open]").count()) === 0, "a row is open before it is asked for");
         await page.locator(".units > details.unit-group > summary", { hasText: "Practice Olympiad" }).waitFor();
-        await page.locator(".units > details.unit-group > summary .muted", { hasText: "2 units" }).waitFor();
+        await page.locator(".units > details.unit-group > summary .muted", { hasText: "3 units" }).waitFor();
         await shot("olympiad-track");
         await groups.first().locator(":scope > summary").click();
         const year = page.locator(".unit-group details > summary", { hasText: "Practice Olympiad 2001" });
@@ -117,6 +120,56 @@ export async function problemSetSteps(suite: Suite, browser: Browser, shots: str
         assert(!(await page.locator("main").innerText()).includes("not stored"), "the page still speaks of storage");
         await shot("olympiad-problem");
         noErrors(watch, "the olympiad track");
+      });
+
+      await suite.step("problem sets " + name + ": a year missing problems says so once; a damaged statement says so under it; the title is said once; the trail is the contest", async () => {
+        await page.goto("about:blank");
+        await page.goto(base + "/course.html#/track/olympiad");
+        await page.locator(".units > details.unit-group > summary", { hasText: "Practice Olympiad" }).click();
+        await page.locator(".unit-group details > summary", { hasText: "Practice Olympiad 2002" }).click();
+        await page.locator(".unit-group details[open] .copy-note", { hasText: "1 of 2 problems are in your copy." }).waitFor();
+        // A contest year's own address names it in the trail by its title, as its row does.
+        const yearAt = await page.locator(".unit-group details[open]").last().getAttribute("data-unit");
+        await page.goto(base + "/course.html#/track/olympiad/" + yearAt);
+        await page.locator(".unit-group details[open] .copy-note").waitFor();
+        const yearTrail = (await page.locator(".bar .crumbs").innerText()).replace(/[›/]/g, " ").replace(/\s+/g, " ").trim();
+        assert(yearTrail.endsWith("Practice Olympiad 2002") && !yearTrail.includes("Unit"), "the year's trail reads: " + yearTrail);
+        await page.locator(".unit-group details > summary", { hasText: "Practice Olympiad 2001" }).click();
+        await page.locator(".unit-group details[open] .rows a", { hasText: "Problem 1" }).first().waitFor();
+        assert((await page.locator(".copy-note").count()) === 1, "a whole year says how many problems its copy holds");
+        await shot("olympiad-copy-note", false);
+        // The damaged statement: one quiet line under it, the original one tap away.
+        await page.goto(base + "/course.html#/problem/" + encodeURIComponent("practice-olympiad/2003-problem-2"));
+        await page.locator(".problem-card .q p", { hasText: "12 , 22 , 32" }).waitFor();
+        const warn = page.locator(".problem-card .set-damaged");
+        await warn.waitFor();
+        assert(((await warn.innerText()).trim()) === "This copy may have lost exponents or fractions. See the original.", "the line says: " + (await warn.innerText()));
+        assert((await warn.locator("a", { hasText: "See the original." }).getAttribute("href")) === "https://example.org/practice-olympiad", "the line's link is not the source");
+        // Said once: the tab is the place, with no "Problem" tab above it, and the trail is the contest, not an idea.
+        const tabs = (await page.locator(".problem-card .tabs span").allInnerTexts()).map((t) => t.trim());
+        assert(tabs.join(" | ") === "Practice Olympiad 2003 · Problem 2", "the tabs say: " + tabs.join(" | "));
+        // On the iPad the whole trail; a phone shows its last steps.
+        const trail = (await page.locator(".bar .crumbs").innerText()).replace(/[›/]/g, " ").replace(/\s+/g, " ").trim();
+        const want = name === "ipad" ? /Olympiad problems Practice Olympiad 2003 Problem 2$/ : /Practice Olympiad 2003 Problem 2$/;
+        assert(want.test(trail) && !trail.includes("Limit"), "the trail reads: " + trail);
+        await shot("olympiad-damaged", false);
+        // A clean statement has no such line; its cases' conditions are drawn, never shown as raw dollars.
+        await page.goto(base + "/course.html#/problem/" + encodeURIComponent("practice-olympiad/2003-problem-1"));
+        await page.locator(".problem-card .q svg.math").first().waitFor();
+        const q = (await page.locator(".problem-card .q").evaluate((e) => [...e.childNodes].map((n) => (n instanceof Element && n.querySelector("svg") ? "" : (n.textContent ?? ""))).join(" "))).trim();
+        assert(!q.includes("$") && !q.includes("\\mbox") && !q.includes("\\begin"), "raw LaTeX in the statement: " + q);
+        assert((await page.locator(".problem-card .set-damaged").count()) === 0, "a clean statement is flagged");
+        const named = (await page.locator(".problem-card .q svg.math").last().getAttribute("aria-label")) ?? "";
+        assert(named.includes("when t is less than minus 3") && !named.includes("$"), "the formula is named: " + named);
+        // The display formula is a block of its own: it ends inside the card and scrolls sideways when wider.
+        const shown = await page.locator(".problem-card .q .bmath").first().evaluate((b) => {
+          const card = b.closest(".problem-card")!.getBoundingClientRect();
+          const r = b.getBoundingClientRect();
+          return { inside: r.right <= card.right + 1 && r.left >= card.left - 1, overflow: getComputedStyle(b).overflowX, block: getComputedStyle(b).display };
+        });
+        assert(shown.inside && shown.overflow === "auto" && shown.block === "block", "the display formula: " + JSON.stringify(shown));
+        await shot("olympiad-cases", false);
+        noErrors(watch, "his copy's damage");
       });
 
       if (name === "ipad") {

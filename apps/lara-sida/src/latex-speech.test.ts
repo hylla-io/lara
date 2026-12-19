@@ -17,6 +17,7 @@ const cases: Array<[latex: string, spoken: string]> = [
   ["3.5\\text{ cm}", "3.5 cm"],
   ["\\unknowncmd", "unknowncmd"],
   ["x^23", "x squared 3"],
+  ["\\begin{cases} 0 & \\mbox{when $t<-3$} \\\\ t & \\mbox{otherwise} \\end{cases}", "cases 0 when t is less than minus 3 new line t otherwise end cases"],
 ];
 
 test("common LaTeX is spoken in words", () => {

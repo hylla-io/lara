@@ -16,7 +16,7 @@ import type { ConceptBody, CourseBlock, CourseView, GameForm, MasteryView, Track
 import {
   API_COURSE_ANSWER, asAnswer, bookPlace, courseHref, DEPTHS, type Depth, fitMap, GAME_WORDS, hashWithView, knowWords, linePath, type MapNode, modelOf, masteryWords, nextAction, nextRoute,
   otherStop, percent, practiseTarget, recallNumbers, relatedOf, type Route, routeHash, type Screen, sendFailure, sentence, splitMath, stateClass, type Stop, stopsOf,
-  summaryAfterGist, todayLede, trackWords, tutorHref, VIEW_LABELS, type ViewId, waitingWords, walkStart,
+  summaryAfterGist, todayLede, trackWords, tutorHref, VIEW_LABELS, type ViewId, waitingWords, walkStart, aboutWords, asTopicProblems, asUnitRows, topicCountWords, topicPath, unitPath,
 } from "./course-data.ts";
 import { el, getJson, postJson, reducedMotion } from "./dom.ts";
 import { API_EXPLAINERS, asExplainerList, conceptExplainersHref, explainersCount, makeHref } from "./explainer-data.ts";
@@ -98,10 +98,17 @@ function section(title: string, body: readonly Node[], extra?: Node): HTMLElemen
 
 // ---- blocks --------------------------------------------------------------------------------------
 
-/** Course text as nodes: its words as text, its LaTeX ($…$, \(…\)) drawn by kvot, never as raw backslashes. */
+/**
+ * Course text as nodes: its words as text, its LaTeX ($…$, \(…\)) drawn by kvot, never as raw backslashes. A display
+ * formula (\[…\], $$…$$, an align) is a block of its own that scrolls sideways when wider than the page.
+ */
 export function textNodes(text: string): Node[] {
   return splitMath(text).map((part) => {
     if (!part.math) return document.createTextNode(part.text);
+    if (part.display === true) {
+      const svg = mathSvg({ latex: part.text, em: 20 });
+      return el("span", { class: "bmath" }, [svg ?? el("code", { text: part.text })]);
+    }
     const svg = mathSvg({ latex: part.text, em: 17 });
     return svg ? el("span", { class: "imath" }, [svg]) : document.createTextNode(part.text);
   });
@@ -207,75 +214,95 @@ function dateWords(now: number): string {
   return new Date(now).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
 }
 
-function readTrack(t: TrackBody, chosen: number | null, ctx: ViewContext): Node[] {
-  const concepts = t.units.flatMap((u) => u.concepts);
-  const learned = concepts.filter((c) => c.mastery.state === "mastered").length;
-  const problems = t.units.flatMap((u) => u.problems);
+/** A track's head and its one primary action, the same in each of its views: how far, then "Continue: …". */
+function trackTop(t: TrackBody, eyebrow: string): { out: Node[]; nextConcept: string | undefined } {
+  // Counted and aimed by the server over every unit, so a track sent with its units closed says the same.
+  const { concepts, mastered: learned, problems, done } = t.totals;
   const out: Node[] = [];
-  const head = headOf((GROUP_WORDS[t.group] ?? t.group) + " · " + (t.units.length === 1 ? "1 unit" : t.units.length + " units"), t.name, null);
-  const doneWords = concepts.length > 0 ? learned + " of " + concepts.length + " learned" : problems.filter((p) => p.done).length + " of " + problems.length + " done";
-  head.append(t.progress > 0 || learned > 0 ? meter(t.progress, doneWords) : el("p", { class: "small muted", text: concepts.length > 0 ? (concepts.length === 1 ? "1 idea" : concepts.length + " ideas") : doneWords }));
+  const head = headOf((GROUP_WORDS[t.group] ?? t.group) + " · " + eyebrow, t.name, null);
+  const doneWords = concepts > 0 ? learned + " of " + concepts + " learned" : done + " of " + problems + " done";
+  head.append(t.progress > 0 || learned > 0 ? meter(t.progress, doneWords) : el("p", { class: "small muted", text: concepts > 0 ? (concepts === 1 ? "1 idea" : concepts + " ideas") : doneWords }));
   out.push(head);
-  const nextConcept = concepts.find((c) => c.mastery.state !== "mastered");
-  const nextProblem = problems.find((p) => !p.done);
-  const target = nextConcept ? { r: { kind: "concept", id: nextConcept.id } as Route, title: nextConcept.title } : nextProblem ? { r: { kind: "problem", id: nextProblem.id } as Route, title: nextProblem.title } : null;
-  if (target) out.push(el("div", { class: "btns sect" }, [el("a", { class: "btn primary lg", text: "Continue: " + target.title, attrs: { href: link(target.r) } })]));
+  const target = t.next;
+  if (target) out.push(el("div", { class: "btns sect" }, [el("a", { class: "btn primary lg", text: "Continue: " + target.title, attrs: { href: link({ kind: target.kind, id: target.id }) } })]));
+  return { out, nextConcept: target?.kind === "concept" ? target.id : undefined };
+}
+
+function readTrack(t: TrackBody, chosen: number | null, ctx: ViewContext): Node[] {
+  const { out, nextConcept } = trackTop(t, t.units.length === 1 ? "1 unit" : t.units.length + " units");
   // Start high: every unit is one closed row, however long the track; only the unit asked for (track/<id>/<n>) opens.
   // A unit's rows are drawn the first time it opens, so a track of hundreds of concepts is a short page.
   const list = el("div", { class: "units sect" });
   const groups = new Map<string, HTMLDetailsElement>();
-  const bodyOf = (u: TrackBody["units"][number]): Node[] => {
+  type Unit = TrackBody["units"][number];
+  type Rows = Pick<Unit, "ties" | "copyNote"> & { problems: NonNullable<Unit["problems"]>; readings: NonNullable<Unit["readings"]> };
+  const bodyOf = (u: Unit, own: Rows): Node[] => {
     const body: Node[] = [];
+    // A contest year not whole in his copy says so once, at the top of its unit.
+    if (own.copyNote !== undefined) body.push(el("p", { class: "small muted copy-note", text: own.copyNote }));
     if (u.concepts.length > 0) {
       body.push(el("ol", { class: "rows" }, u.concepts.map((c) => {
-        const now = c.id === nextConcept?.id;
+        const now = c.id === nextConcept;
         const li = rowLink(link({ kind: "concept", id: c.id }), c.title, masteryWords(c.mastery, ctx.now), { state: now && stateClass(c.mastery, ctx.now) === "" ? "now" : stateClass(c.mastery, ctx.now) });
         if (now) li.querySelector("a")!.setAttribute("aria-current", "step");
         return li;
       })));
     }
     // A fun unit teaches no idea; the ideas its problems use are named once, as links into the graph.
-    if (u.ties !== undefined && u.ties.length > 0) {
-      body.push(el("p", { class: "small muted more-h", text: "Ideas these problems use" }), el("ul", { class: "chips" }, u.ties.map((n) => el("li", {}, [el("a", { class: "chip", text: n.title, attrs: { href: link({ kind: "concept", id: n.id }) } })]))));
+    if (own.ties !== undefined && own.ties.length > 0) {
+      body.push(el("p", { class: "small muted more-h", text: "Ideas these problems use" }), el("ul", { class: "chips" }, own.ties.map((n) => el("li", {}, [el("a", { class: "chip", text: n.title, attrs: { href: link({ kind: "concept", id: n.id }) } })]))));
     }
-    if (u.problems.length > 0) {
+    if (own.problems.length > 0) {
       // A row says only what its unit and group do not: "Problem 2" inside "IMO 1976".
       const rowTitle = (title: string): string => {
         for (const p of [u.title, u.group]) if (p !== undefined && title.startsWith(p + " · ")) return title.slice(p.length + 3);
         return title;
       };
-      const rows = el("ul", { class: "rows" }, u.problems.map((p) => rowLink(link({ kind: "problem", id: p.id }), rowTitle(p.title), "", p.done ? { end: el("span", { class: "mark ok", text: "done" }) } : {})));
-      body.push(u.concepts.length > 0 ? more("Problems", u.problems.filter((p) => p.done).length + " of " + u.problems.length + " done", [rows]) : rows);
+      const rows = el("ul", { class: "rows" }, own.problems.map((p) => rowLink(link({ kind: "problem", id: p.id }), rowTitle(p.title), "", p.done ? { end: el("span", { class: "mark ok", text: "done" }) } : {})));
+      body.push(u.concepts.length > 0 ? more("Problems", own.problems.filter((p) => p.done).length + " of " + own.problems.length + " done", [rows]) : rows);
     }
     // One quiet way to ask the tutor about the unit as a whole, the unit shown to it as the place.
     if (ctx.tutorOn) body.push(el("p", { class: "small" }, [el("a", { text: "Ask the tutor about this unit", attrs: { href: tutorPlaceHref({ unit: u.id }) } })]));
-    if (u.readings.length > 0) {
+    if (own.readings.length > 0) {
       // One row a book, its places together: the book's name is said once.
       const books = new Map<string, string[]>();
-      for (const r of u.readings) books.set(r.title, [...(books.get(r.title) ?? []), bookPlace(r.section)].filter((x) => x !== ""));
+      for (const r of own.readings) books.set(r.title, [...(books.get(r.title) ?? []), bookPlace(r.section)].filter((x) => x !== ""));
       body.push(el("p", { class: "small muted more-h", text: "Read in your books" }), el("ul", { class: "rows" }, [...books].map(([title, places]) => el("li", { class: "row" }, [el("span", { class: "t" }, [el("b", { text: title }), ...places.map((p) => el("span", { text: p }))])]))));
     }
     return body;
   };
   t.units.forEach((u, i) => {
     // The track's progress is said once, at the top; a unit says only that it is done or begun.
-    const known = u.concepts.length > 0 ? u.concepts.filter((c) => c.mastery.state === "mastered").length : u.problems.filter((p) => p.done).length;
-    const size = u.concepts.length > 0 ? u.concepts.length : u.problems.length;
+    const known = u.concepts.length > 0 ? u.concepts.filter((c) => c.mastery.state === "mastered").length : u.done;
+    const size = u.concepts.length > 0 ? u.concepts.length : u.count;
     const note = known === 0 ? "" : known === size ? "done" : known + " of " + size;
     // A unit of a contest or a book sits in its group, named by its title alone ("IMO 1976").
     const d = more((u.group !== undefined ? "" : (i + 1) + ". ") + u.title, note, []);
     d.dataset.unit = String(i);
     let drawn = false;
-    const draw = (): void => {
+    const box = d.querySelector<HTMLElement>(".body")!;
+    // A closed unit's rows are read the first time it opens (the track came with counts only).
+    const draw = async (): Promise<void> => {
       if (drawn) return;
       drawn = true;
-      d.querySelector(".body")!.append(...bodyOf(u));
+      if (u.problems !== undefined && u.readings !== undefined) return void box.append(...bodyOf(u, { problems: u.problems, readings: u.readings, ...(u.ties !== undefined ? { ties: u.ties } : {}), ...(u.copyNote !== undefined ? { copyNote: u.copyNote } : {}) }));
+      const status = el("p", { class: "small muted", text: "Loading this unit…", attrs: { role: "status" } });
+      box.replaceChildren(status);
+      const a = await getJson(unitPath(t.id, u.id));
+      const got = a.status === 200 ? asUnitRows(a.body)?.unit : null;
+      if (!got) {
+        // Not kept as drawn: opening it again asks again.
+        status.textContent = "This unit could not be shown just now. Close and open it to try again.";
+        drawn = false;
+        return;
+      }
+      box.replaceChildren(...bodyOf(u, got));
     };
     d.addEventListener("toggle", () => {
-      if (d.open) draw();
+      if (d.open) void draw();
     });
     if (i === chosen) {
-      draw();
+      void draw();
       d.open = true;
     }
     if (u.group === undefined) list.append(d);
@@ -397,7 +424,10 @@ function readConcept(c: ConceptBody, trackName: string | null, ctx: ViewContext)
     const body: Node[] = [];
     if (c.needs.length > 0) body.push(el("p", { class: "small muted more-h", text: "Needs first" }), chips(c.needs));
     if (c.opens.length > 0) body.push(el("p", { class: "small muted more-h", text: "Opens next" }), chips(c.opens));
-    out.push(more("Needs and opens", c.needs.length + " before, " + c.opens.length + " after", body));
+    // Only the side it has is named: a topic that opens nothing says what it needs, not "0 after".
+    const label = c.opens.length === 0 ? "What it needs" : c.needs.length === 0 ? "What it opens" : "Needs and opens";
+    const note = [c.needs.length > 0 ? c.needs.length + " before" : "", c.opens.length > 0 ? c.opens.length + " after" : ""].filter((x) => x !== "").join(", ");
+    out.push(more(label, note, body));
   }
   // Problems that use it: the books' own first, then puzzles and olympiad problems, each a short closed group, its count first.
   const kinds: [string, ConceptBody["problems"]][] = [
@@ -423,6 +453,66 @@ const readView: ContentView = {
     return readConcept(s.concept, s.trackName, ctx);
   },
 };
+
+// ---- By topic ------------------------------------------------------------------------------------
+
+type ProblemRow = NonNullable<TrackBody["units"][number]["problems"]>[number];
+
+/**
+ * A fun track's problems by the ideas they use: one closed row a topic (its name and count), most
+ * problems first, then the problems tied to no topic, closed, at the end. A group's rows are drawn
+ * when it first opens, read then from the server when the track came with counts only. The topic's
+ * own page is one quiet link inside the opened group.
+ */
+function drawTopics(s: Screen, ctx: ViewContext): Node[] {
+  if (s.kind !== "track" || s.track.topics === undefined) return [];
+  const t = s.track;
+  const topics = t.topics!;
+  const { out } = trackTop(t, topics.length === 1 ? "1 topic" : topics.length + " topics");
+  const list = el("div", { class: "units topics sect" });
+  const rows = (ps: readonly ProblemRow[]): HTMLElement =>
+    el("ul", { class: "rows" }, ps.map((p) => rowLink(link({ kind: "problem", id: p.id }), p.title, "", p.done ? { end: el("span", { class: "mark ok", text: "done" }) } : {})));
+  const group = (summary: string, count: number, done: number, sent: readonly ProblemRow[] | undefined, concept: string | null, lead: Node[]): HTMLDetailsElement => {
+    const d = more(summary, topicCountWords(count, done), []);
+    const body = d.querySelector<HTMLElement>(".body")!;
+    let drawn = false;
+    const draw = async (): Promise<void> => {
+      if (drawn) return;
+      drawn = true;
+      body.replaceChildren(...lead);
+      if (sent !== undefined) return void body.append(rows(sent));
+      const status = el("p", { class: "small muted", text: "Loading the problems…", attrs: { role: "status" } });
+      body.append(status);
+      const a = await getJson(topicPath(t.id, concept));
+      const got = a.status === 200 ? asTopicProblems(a.body)?.problems : null;
+      if (!got) {
+        // Not kept as drawn: opening it again asks again.
+        status.textContent = "These problems could not be shown just now. Close and open the row to try again.";
+        drawn = false;
+        return;
+      }
+      status.replaceWith(rows(got));
+    };
+    d.addEventListener("toggle", () => {
+      if (d.open) void draw();
+    });
+    return d;
+  };
+  for (const g of topics) {
+    const about = el("p", { class: "small topic-about" }, [el("a", { text: aboutWords(g.concept.title), attrs: { href: link({ kind: "concept", id: g.concept.id }) } })]);
+    list.append(group(g.concept.title, g.count, g.done, g.problems, g.concept.id, [about]));
+  }
+  const rest = t.topicless;
+  if (rest !== undefined && rest.count > 0) {
+    const d = group("Not yet tied to a topic", rest.count, rest.done, rest.problems, null, []);
+    d.classList.add("topicless");
+    list.append(d);
+  }
+  out.push(list);
+  return out;
+}
+
+const topicsView: ContentView = { id: "topics", label: VIEW_LABELS.topics, draw: drawTopics };
 
 // ---- Map -----------------------------------------------------------------------------------------
 
@@ -483,7 +573,7 @@ function drawMap(s: Screen, ctx: ViewContext): Node[] {
       more.addEventListener("click", () => ctx.useView("learn"));
       cardActs.replaceChildren(more);
     } else {
-      cardActs.replaceChildren(el("a", { class: "btn primary", text: n.route.kind === "track" ? "Go in" : "More", attrs: { href: linkIn("atlas", n.route), "aria-label": "Open " + n.title } }));
+      cardActs.replaceChildren(el("a", { class: "btn primary", text: n.route.kind === "track" ? "Go in" : "More", attrs: { href: n.ownView === true ? link(n.route) : linkIn("atlas", n.route), "aria-label": "Open " + n.title } }));
     }
     if (focus) {
       cardTitle.focus({ preventScroll: true });
@@ -717,7 +807,7 @@ function drawWild(s: Screen, ctx: ViewContext): Node[] {
 const wildView: ContentView = { id: "wild", label: VIEW_LABELS.wild, draw: drawWild };
 
 /** Every view, in the order the menu lists them; viewsFor says which a level offers. */
-export const CONTENT_VIEWS: readonly ContentView[] = [readView, mapView, walkView, wildView];
+export const CONTENT_VIEWS: readonly ContentView[] = [readView, topicsView, mapView, walkView, wildView];
 
 export const viewById = (id: ViewId): ContentView => CONTENT_VIEWS.find((v) => v.id === id) ?? readView;
 

@@ -8,9 +8,10 @@
 import { type Screen, viewById, type ViewContext } from "./content-views.ts";
 import {
   API_TUTOR, asConcept, asCourse, asGame, asProblem, asTrack, COURSE_PAGE, failureWords, GAME_WORDS, hashView, hashWithView, parseRoute, parseView, type Route, routeHash, routePath,
-  sentence, shownView, viewKeyOf, VIEW_LABELS, type ViewId, viewsFor,
+  sentence, shownView, viewKeyOf, viewKind, viewLabel, type ViewId, viewsFor,
 } from "./course-data.ts";
 import { asTutorState } from "./tutor-data.ts";
+import { problemTail } from "./course-work.ts";
 import { drawGame, drawProblem } from "./course-work.ts";
 import { type Answer, announce, el, getJson, must } from "./dom.ts";
 import { mountShell, type TrailStep } from "./shell.ts";
@@ -69,7 +70,7 @@ const pickView = (id: ViewId): void => {
   const v = parseView(id);
   keepView(kindNow, v);
   if (current) paint(current);
-  announce("Shown as " + VIEW_LABELS[v] + ".");
+  announce("Shown as " + viewLabel(v, current?.screen ?? null) + ".");
 };
 
 const ctx: ViewContext = {
@@ -138,7 +139,10 @@ async function read(r: Route): Promise<Drawn> {
       if (!t) return failure(a, "track");
       if (!t.track) return calm(t.reason);
       const unit = r.unit !== undefined && r.unit < t.track.units.length ? r.unit : null;
-      const trail: TrailStep[] = unit === null ? [HOME, { label: t.track.name }] : [HOME, { label: t.track.name, href: at({ kind: "track", id: t.track.id }) }, { label: "Unit " + (unit + 1) }];
+      // A contest's or a book's unit is named by its title ("IMO 1976"), as its row says; a teaching unit by its number.
+      const u = unit === null ? null : t.track.units[unit]!;
+      const unitLabel = u === null ? "" : u.group !== undefined ? u.title : "Unit " + (unit! + 1);
+      const trail: TrailStep[] = unit === null ? [HOME, { label: t.track.name }] : [HOME, { label: t.track.name, href: at({ kind: "track", id: t.track.id }) }, { label: unitLabel }];
       return { nodes: [], trail, title: t.track.name, screen: { kind: "track", track: t.track, unit } };
     }
     case "concept": {
@@ -163,9 +167,16 @@ async function read(r: Route): Promise<Drawn> {
       if (!p.problem) return calm(p.reason);
       const first = p.problem.concepts[0];
       const trail: TrailStep[] = [HOME];
-      if (first) trail.push({ label: first.title, href: at({ kind: "concept", id: first.id }) });
-      trail.push({ label: "Problem" });
-      return { nodes: drawProblem(p.problem, ctx), trail, title: "Problem", screen: null };
+      const pl = p.problem.place;
+      // A set problem is found by its contest and year, so its trail is its track and unit: "Olympiad problems › IMO 1990 › Problem 6".
+      if (pl !== undefined) {
+        trail.push({ label: pl.trackName, href: at({ kind: "track", id: pl.track }) }, { label: pl.unitTitle, href: at({ kind: "track", id: pl.track, unit: pl.unit }) });
+        trail.push({ label: problemTail(p.problem.title, pl.unitTitle) });
+      } else {
+        if (first) trail.push({ label: first.title, href: at({ kind: "concept", id: first.id }) });
+        trail.push({ label: "Problem" });
+      }
+      return { nodes: drawProblem(p.problem, ctx), trail, title: pl !== undefined ? p.problem.title : "Problem", screen: null };
     }
     case "game": {
       const a = await get(routePath(r));
@@ -186,8 +197,8 @@ let current: Drawn | null = null;
 function paint(d: Drawn): void {
   const now = Date.now();
   const offered = d.screen ? viewsFor(d.screen, now) : [];
-  if (d.screen) kindNow = d.screen.kind;
-  const shown = shownView(d.screen ? viewOf(d.screen.kind) : "learn", offered);
+  if (d.screen) kindNow = viewKind(d.screen);
+  const shown = shownView(d.screen ? viewOf(viewKind(d.screen)) : "learn", offered);
   const nodes = d.screen ? viewById(shown).draw(d.screen, { ...ctx, now }) : d.nodes;
   main.classList.toggle("wide", d.screen !== null && (shown === "atlas" || d.screen.kind === "today"));
   main.dataset.view = d.screen ? shown : "";
@@ -197,7 +208,7 @@ function paint(d: Drawn): void {
   shell.views(
     d.screen
       ? {
-          items: offered.map((id) => ({ id, label: viewById(id).label })),
+          items: offered.map((id) => ({ id, label: viewLabel(id, d.screen) })),
           current: shown,
           pick: (id) => pickView(parseView(id)),
         }
@@ -209,7 +220,6 @@ async function show(): Promise<void> {
   const route = parseRoute(location.hash);
   // A link's view wins and is kept; "#/map", the old address of the map, is the course in Map.
   const named = route.kind === "today" && route.map ? "atlas" : hashView(location.hash);
-  if (named !== null) keepView(route.kind, named);
   const mine = ++shown;
   const slow = setTimeout(() => {
     if (mine === shown) main.setAttribute("aria-busy", "true");
@@ -219,6 +229,9 @@ async function show(): Promise<void> {
   clearTimeout(slow);
   if (mine !== shown) return;
   main.removeAttribute("aria-busy");
+  // Kept for the kind of level it is, known once it is read: a fun track is its own kind.
+  // A view the level does not offer (an old Map link to a fun track) is not kept: the level opens in its own.
+  if (named !== null && (d.screen === null || viewsFor(d.screen, Date.now()).includes(named))) keepView(d.screen ? viewKind(d.screen) : route.kind, named);
   current = d;
   shell.trail(d.trail);
   document.title = d.title + " · Lära";

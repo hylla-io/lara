@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
-import { plainTitle, splitInlineMath } from "./math-inline.ts";
+import { plainTitle, spokenTitle, splitInlineMath, trailingJoin } from "./math-inline.ts";
 
-const CASES: readonly [string, readonly { math: boolean; text: string }[]][] = [
+const CASES: readonly [string, readonly { math: boolean; text: string; display?: true }[]][] = [
   ["The answer is $2$.", [{ math: false, text: "The answer is " }, { math: true, text: "2" }, { math: false, text: "." }]],
   ["So $x^2$ grows.", [{ math: false, text: "So " }, { math: true, text: "x^2" }, { math: false, text: " grows." }]],
   ["So $ x^2 $ grows.", [{ math: false, text: "So " }, { math: true, text: "x^2" }, { math: false, text: " grows." }]],
   ["It costs $5 and $6.", [{ math: false, text: "It costs $5 and $6." }]],
   ["From $5.00 to $7.50, then $y$.", [{ math: false, text: "From $5.00 to $7.50, then " }, { math: true, text: "y" }, { math: false, text: "." }]],
-  ["\\(a + b\\) and \\[c\\]", [{ math: true, text: "a + b" }, { math: false, text: " and " }, { math: true, text: "c" }]],
-  ["$$\\int_0^1 x\\,dx$$", [{ math: true, text: "\\int_0^1 x\\,dx" }]],
+  ["\\(a + b\\) and \\[c\\]", [{ math: true, text: "a + b" }, { math: false, text: " and " }, { math: true, text: "c", display: true }]],
+  ["$$\\int_0^1 x\\,dx$$", [{ math: true, text: "\\int_0^1 x\\,dx", display: true }]],
   ["Then $2 \\cdot 3$ is six.", [{ math: false, text: "Then " }, { math: true, text: "2 \\cdot 3" }, { math: false, text: " is six." }]],
   ["And $2 + 3$ is five, not $5 and $6.", [{ math: false, text: "And " }, { math: true, text: "2 + 3" }, { math: false, text: " is five, not $5 and $6." }]],
   ["A \\$ sign.", [{ math: false, text: "A $ sign." }]],
@@ -32,4 +32,18 @@ for (const [text, parts] of CASES) {
 test("a title as plain words keeps its formulas' LaTeX without the dollar signs", () => {
   expect(plainTitle("Why $\\sqrt{2}$ is  irrational")).toBe("Why \\sqrt{2} is irrational");
   expect(plainTitle("It costs $5")).toBe("It costs $5");
+});
+
+test("punctuation right after a formula is glued to it, so a lone full stop never wraps onto its own line", () => {
+  const joined = (text: string) => trailingJoin(splitInlineMath(text)).map((x) => (x.piece.math ? "[" + x.piece.text + "]" + x.glued : x.piece.text));
+  expect(joined("So $x = 2$.")).toEqual(["So ", "[x = 2]."]);
+  expect(joined("Try $a$, then $b$; done")).toEqual(["Try ", "[a],", " then ", "[b];", " done"]);
+  expect(joined("$x$ and $y$")).toEqual(["[x]", " and ", "[y]"]);
+  expect(joined("Plain words.")).toEqual(["Plain words."]);
+});
+
+test("a title in an accessible name says its formulas in words", () => {
+  const said = spokenTitle("Solving $x^2 - 5x + 6 = 0$");
+  expect(said.startsWith("Solving x squared")).toBe(true);
+  expect(said).not.toMatch(/[$\\^]/);
 });

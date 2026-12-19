@@ -806,9 +806,26 @@ Shared pieces:
   reason ever reaches the server's memory; a `spot-the-wrong-step` game is left out, since
   without its wrong step nothing here can check it.
 - `GET /api/course/track/<id>` → 200 `{ v: 1, ready, reason, track }`, `track` = `{ id,
-  group, name, progress, units: [{ id, title, concepts: [{ id, title, gist, mastery }], problems:
-  ProblemRef[], readings: BookRef[] }] }`, or `null` when not ready; 404 `not-found` for an
-  unknown track when ready.
+  group, name, progress, totals: { concepts, mastered, problems, done }, next, contest?, units: [{ id, title,
+  concepts: [{ id, title, gist, mastery }], count, done, problems?: ProblemRef[], readings?: BookRef[],
+  ties?, copyNote? }] }`, or `null` when not ready; 404 `not-found` for an unknown track when ready.
+  `count`/`done` are the unit's problems and those done; `next` = `{ kind: "concept" | "problem", id, title }`
+  is what Continue opens, or `null`; `contest` is true for a fun track holding olympiad problems. A unit's
+  rows (`problems`, `readings`, `ties`, `copyNote`) are sent only while the answer stays under 24 KB of
+  rows; past that the rest of the units come closed and their rows are read when one is opened. `copyNote`
+  ("2 of 6 problems are in your copy.") is set only for a unit of one set's one year that misses problems.
+  `concepts` is always sent: Walk, Map and Surprise read it.
+- `GET /api/course/unit/<track>/<unit>` (each URI-encoded) → 200 `{ v: 1, ready, reason, unit: { problems,
+  readings, ties?, copyNote? } }`, one closed unit's rows; 404 `not-found` for an unknown track or unit.
+- A fun track also has `topics: [{ concept: { id, title }, topic, count,
+  done, problems? }]` (its problems grouped by the concept they are tied to, most problems first;
+  `topic` true for a concept of lara-bok's topic list) and `topicless: { count, done, problems? }`
+  (its problems in no group), each id one the graph holds, no group empty. `problems` is sent only
+  while the two together stay under 60 KB; past that each group is counts only and its problems are
+  read when it is opened.
+- `GET /api/course/topic/<track>/<concept>` (each URI-encoded) → 200 `{ v: 1, ready, reason,
+  problems: ProblemRef[] }`, one topic group's problems; `GET /api/course/topic/<track>` the
+  topicless ones. 404 `not-found` for a track with no topics or a concept with no group.
 - `GET /api/course/concept/<id>` (the id URI-encoded) → 200 `{ v: 1, ready, reason, concept }`,
   `concept` = `{ id, title, kind, gist, summary, deep: Block[], books: BookRef[], needs:
   [{ id, title }], opens: [{ id, title }], problems: ProblemRef[], mastery, track }`: `gist`
@@ -1002,7 +1019,10 @@ name ("IMO 1976, problem 2."). The server reads the statement from that file on 
 
 - A set problem's `ProblemRef` has `set: "puzzle" | "olympiad"` and is named by its place: `"IMO 1976 · Problem 2"`,
   a puzzle's printed title after it (`"Amusements in Mathematics · Problem 1: A post-office perplexity"`).
-- `GET /api/course/problem/<id>` adds `from: { title, link, copy, file }` for a set problem. `copy` is `shared`
+- `GET /api/course/problem/<id>` adds `from: { title, link, copy, file, damaged? }` and `place: { track, trackName,
+  unit, unitTitle }` (the trail "Olympiad problems › IMO 1990 › Problem 6") for a set problem. `damaged` is true
+  when lara-bok's `likelyDamaged` reads his copy's statement as having lost exponents or fractions; the tutor's
+  and explainer's text of such a statement carries a caution. `copy` is `shared`
   (the source may be copied), `own` (read from his own copy), `missing` (the file is not on this Mac: `statement`
   is `[]`, `file` names where it would be, "sets/imo.md") or `changed` (the file no longer holds the problem).
 - A daily puzzle and an olympiad-of-the-week game add the same `statement` and `from`.
@@ -1010,3 +1030,28 @@ name ("IMO 1976, problem 2."). The server reads the statement from that file on 
   to, most often first; it teaches none of them).
 - The tutor's graph in memory holds each set problem's statement from his copy; only the problem he asks about goes
   into its prompt. Explainers get the graph as stored.
+
+## Pairing from Settings
+
+The Settings page's "Add Lära to Zephium on this device" makes a device exactly as `lara-server pair` does, in the
+same `data/devices.json` (pair-route.ts). The answer holds the device's secret: it is sent once, with
+`Cache-Control: no-store`, and never logged, kept elsewhere or sent again.
+
+- `POST /api/pair` `{ label }` → 200 `{ link, device: { id, label } }`. `link` is the `zephium-applet://pair?v=1&…` link.
+  Its `base` is this server's https name on the tailnet: the page's own door when it is https on an `--allow-host`
+  `.ts.net` name; else the first `--allow-host` `.ts.net` name, at the HTTPS proxy's port 443 (`--behind-https`) or
+  at this server's port (`--tls-cert`). With none: 409 `no-https-name`, and nothing is made. A label is 1 to 64
+  characters, trimmed, no control characters (else 400 `label`).
+- `GET /api/devices` → 200 `[{ id, label, pairedAt, revoked, lastSeen? }]`, epoch milliseconds; `lastSeen` is the
+  newest signed request taken from the device (the replay floor, `replay.json`). No secret.
+- `POST /api/devices/<id>/revoke` → 200 `{ id, revoked: true }`; 404 `no-device` for an unknown id. The device's
+  signatures stop verifying at once.
+- A pair or a revoke must come from this server's own page, or it is 403 `not-from-page`: the header
+  `x-lara-pair: 1`, an `Origin` that is the door's own `<scheme>://<host>` (a missing Origin is refused here), and,
+  when sent, `Sec-Fetch-Site: same-origin`. A cross-site form cannot set the header, and a cross-site fetch that sets
+  it needs a CORS preflight this server never allows. The Host check of every request comes first.
+- A request signed by a paired device (`x-zs-*`, verified) may list devices; a pair or a revoke from one is 403
+  `signed`: a device never mints devices.
+- At most 5 pairs a minute (a sliding window, for the whole server): then 429 `too-many` with `Retry-After`.
+- The page keeps the link only in memory and the shown elements, for 5 minutes or until Done, and draws its QR code
+  with lara-sida's own encoder (`qr.ts`). Inside Zephium the section only says Lära is running inside Zephium.

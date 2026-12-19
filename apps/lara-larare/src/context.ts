@@ -197,10 +197,15 @@ export function buildContext(graph: Graph, input: ContextInput): BuiltContext {
     if (where.text) looking.push(`it holds: ${where.text}`);
     if (where.conceptId !== undefined && concepts.has(where.conceptId)) focus = [where.conceptId];
   }
-  if (focus.length === 0) focus = (input.related ?? []).filter((id) => concepts.has(id)).slice(0, 2);
-  for (const id of focus) {
-    const c = concepts.get(id)!;
-    looking.push(`concept ${c.id}: ${c.title}. ${c.one_line}`, `  ${c.short}`);
+  // Concepts found only by searching the words are not where he is looking: they go with the search's own part, so the
+  // tutor never calls them linked to his page.
+  const searched = focus.length === 0;
+  if (searched) focus = (input.related ?? []).filter((id) => concepts.has(id)).slice(0, 2);
+  if (!searched) {
+    for (const id of focus) {
+      const c = concepts.get(id)!;
+      looking.push(`concept ${c.id}: ${c.title}. ${c.one_line}`, `  ${c.short}`);
+    }
   }
 
   const ruleLines =
@@ -262,8 +267,11 @@ export function buildContext(graph: Graph, input: ContextInput): BuiltContext {
   });
 
   parts.push({
-    key: "related", priority: 7, header: "Concepts the question may be about:",
-    lines: (input.related ?? []).filter((id) => !focus.includes(id) && concepts.has(id)).map((id) => `- ${id}: ${concepts.get(id)!.title}. ${concepts.get(id)!.one_line}`),
+    key: "related", priority: searched ? 1 : 7, header: "Concepts found by searching his words (not linked to his page or problem; use one only if it fits):",
+    lines: (input.related ?? []).filter((id) => (searched || !focus.includes(id)) && concepts.has(id)).flatMap((id) => {
+      const c = concepts.get(id)!;
+      return [`- ${id}: ${c.title}. ${c.one_line}`, ...(searched && focus.includes(id) ? [`  ${c.short}`] : [])];
+    }),
   });
 
   const next = new Set<string>();

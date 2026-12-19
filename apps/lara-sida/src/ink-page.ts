@@ -57,6 +57,7 @@ import { announce, el, getJson, must, ok, postJson, reducedMotion, sendJson } fr
 import { createTapRecogniser } from "./gestures.ts";
 import { layoutMap } from "./graph-layout.ts";
 import { lassoSelect, strokesBox } from "./lasso.ts";
+import { setInlineText, spokenTitle } from "./math-inline.ts";
 import { mathSvg } from "./math-view.ts";
 import type { Refused } from "./outbox.ts";
 import { parsePencilDetail, pencilAction, PENCIL_EVENT } from "./pencil.ts";
@@ -137,7 +138,10 @@ function openNoteTutor(sectionId: string | null): void {
   if (r === undefined) return noteTutor.open({ page, read: pageNote([...regions.values()]) }, sectionId === null ? menuButton : opener);
   // The sheet now holds the work: the card closes, and closing the sheet goes back to the section's dot.
   closeCard(false);
-  noteTutor.open({ page, section: r.id, read: sectionNote(r) }, handles.get(r.id) ?? opener);
+  const read = sectionNote(r);
+  // Not converted yet: the sheet says so calmly, and its one action opens this section's convert sheet.
+  const convert = read.kind === "unconverted" && r.strokeIds.length > 0 && support === "canvas" ? () => openRegionMenu(r.id) : undefined;
+  noteTutor.open({ page, section: r.id, read, ...(convert !== undefined ? { convert } : {}) }, handles.get(r.id) ?? opener);
 }
 
 async function loadExplainerGraph(): Promise<void> {
@@ -1325,7 +1329,13 @@ function fillRegionMenu(id: string): void {
       ? el("button", { class: "btn quiet", text: "Remove", attrs: { type: "button", "data-act": "remove", "aria-label": "Remove " + name } })
       : el("button", { class: "btn quiet", text: "Remove the section", attrs: { type: "button", "data-act": "remove", "aria-label": "Remove " + name + ", keeping its ink" } });
   remove.addEventListener("click", () => void removeRegion(r.id));
-  parts.push(el("div", { class: "btns sheet-foot" }, [remove]));
+  // The tutor is reached from here too, so a section not converted yet still says calmly what to do first.
+  const ask = el("button", { class: "btn quiet", text: "Ask about this", attrs: { type: "button", "data-act": "ask", "aria-label": "Ask the tutor about " + name } });
+  ask.addEventListener("click", () => {
+    closeRegionMenu(false);
+    openNoteTutor(r.id);
+  });
+  parts.push(el("div", { class: "btns sheet-foot" }, [ask, remove]));
   menuEl.replaceChildren(...parts);
   if (focusedAct) menuEl.querySelector<HTMLButtonElement>('[data-act="' + focusedAct + '"]')?.focus();
 }
@@ -1507,8 +1517,9 @@ function askRow(r: Region): HTMLElement {
   const row = el("div", { class: "ask-row" }, [el("div", { class: "btns" }, parts)]);
   if (count !== null) {
     // One opens at once; several are listed by title.
-    if (made.length === 1) row.append(el("a", { class: "small", text: count, attrs: { href: EXPLAINERS_PAGE + keptHash(made[0]!.id), "data-act": "explainers", "aria-label": count + ": " + made[0]!.title } }));
-    else row.append(el("p", { class: "small", text: count, attrs: { id: "explainers-of-" + r.id } }), el("ul", { class: "small", attrs: { "aria-labelledby": "explainers-of-" + r.id } }, made.slice(0, 8).map((x) => el("li", {}, [el("a", { text: x.title, attrs: { href: EXPLAINERS_PAGE + keptHash(x.id) } })]))));
+    // A title's formulas are said in words in a name, and drawn in a visible link: never raw LaTeX.
+    if (made.length === 1) row.append(el("a", { class: "small", text: count, attrs: { href: EXPLAINERS_PAGE + keptHash(made[0]!.id), "data-act": "explainers", "aria-label": count + ": " + spokenTitle(made[0]!.title) } }));
+    else row.append(el("p", { class: "small", text: count, attrs: { id: "explainers-of-" + r.id } }), el("ul", { class: "small", attrs: { "aria-labelledby": "explainers-of-" + r.id } }, made.slice(0, 8).map((x) => el("li", {}, [setInlineText(el("a", { attrs: { href: EXPLAINERS_PAGE + keptHash(x.id) } }), x.title, 15)]))));
   }
   return row;
 }

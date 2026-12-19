@@ -17,6 +17,7 @@ import {
 } from "./device-settings.ts";
 import { el } from "./dom.ts";
 import { inApplet } from "./transport.ts";
+import { mountZephiumPair } from "./zephium-pair.ts";
 
 const shell = mountShell({ place: "settings" });
 
@@ -212,3 +213,7 @@ awayCap.addEventListener("change", () => {
 });
 
 void loadAway();
+
+// ---- Zephium: pairing from this page (zephium-pair.ts) ----------------------------------------------
+
+mountZephiumPair();

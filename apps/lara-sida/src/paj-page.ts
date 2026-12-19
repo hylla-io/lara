@@ -22,7 +22,7 @@ import {
 } from "./explainer-data.ts";
 import { API_EXPLAINER_NEW, narratedScene, narratedSteps, NEW_NOT_SET_UP, newVoiceLabel, type NewVoice, readNewVoice } from "./explainer-voice.ts";
 import { mountVoiceView } from "./explainer-voice-view.ts";
-import { explainerRows, explainerTrail, LIST_HASH, stepChipLabel } from "./explainer-list.ts";
+import { explainerRows, explainerTrail, ideaChip, LIST_HASH, stepChipLabel } from "./explainer-list.ts";
 import { singleFrameScheduler } from "./frames.ts";
 import { pageNarrator, stageOptions } from "./paj-choice.ts";
 import { inlineMathNodes, plainTitle, setInlineText } from "./math-inline.ts";
@@ -138,6 +138,26 @@ function closePlayer(): void {
   mounted = null;
 }
 
+/** A kept explainer's steps as written: each idea, and whether its stage is only a card of its words (no picture). */
+let stepIdeas: readonly { readonly idea: string; readonly wordsOnStage: boolean }[] | null = null;
+
+/** A step's chip: its number and up to three words of its idea, a formula drawn small; a demo's scenes keep their title. */
+function chipOf(s: Scene, i: number): string | readonly Node[] {
+  const idea = stepIdeas?.[i]?.idea;
+  if (idea === undefined) return stepChipLabel(plainTitle(s.title), i);
+  const chip = ideaChip(idea, i);
+  const out: Node[] = [document.createTextNode(chip.number)];
+  for (const p of chip.parts) {
+    out.push(document.createTextNode(" "));
+    if (!p.math) out.push(document.createTextNode(p.text));
+    else {
+      const svg = mathSvg({ latex: p.text, em: 13, inline: true });
+      out.push(svg === null ? document.createTextNode(p.text) : el("span", { class: "imath inl" }, [svg]));
+    }
+  }
+  return out;
+}
+
 function mountScene(scene: Scene, play: boolean): void {
   mountScenes(currentSteps ?? [scene], scene, play);
 }
@@ -155,8 +175,10 @@ function mountScenes(scenes: readonly Scene[], scene: Scene, play: boolean): voi
   mounted = mountPlayer(host, {
     // The voice's line sits right under Play, so a silent explainer says why where the person presses.
     slot: voice.line,
-    // A step chip is its number and a few words; the full title is its tooltip, the step's caption its words.
-    ...(scenes.length > 1 ? { chipLabel: (s: Scene, i: number) => stepChipLabel(plainTitle(s.title), i) } : {}),
+    // A step chip is its number and a few words of the step's written idea (a formula drawn small); the full title is its tooltip.
+    ...(scenes.length > 1 ? { chipLabel: (s: Scene, i: number) => chipOf(s, i) } : {}),
+    // A step whose stage is a card of its own words shows no caption under it: the words are not said twice.
+    ...(currentSteps !== null && stepIdeas !== null ? { captionHidden: (_s: Scene, i: number) => stepIdeas?.[i]?.wordsOnStage === true } : {}),
     // A step opened paused shows its finished picture with its first sentence: what the step is about.
     posterSentence: "first",
     scenes,
@@ -357,6 +379,7 @@ async function showKept(id: string, as: ExplainerView, moved: boolean, mine0: nu
   // A device-made explainer has no voice on the Mac to keep; a kept one names itself so its voice stays with it.
   const makeNow = voiceAfterMake === id;
   voiceAfterMake = null;
+  stepIdeas = doc.doc.steps.map((s) => ({ idea: s.idea, wordsOnStage: s.scene === undefined }));
   showStage(explainerScene(doc.doc, { frame: frameNow() }), moved, explainerSteps(doc.doc, { frame: frameNow() }), id.startsWith(DEVICE_EXPLAINER_PREFIX) ? {} : { explainer: id, makeNow });
   showMadeCost(id, stageCost);
 }
@@ -641,6 +664,7 @@ async function show(moved: boolean): Promise<void> {
   const route: PajRoute = parsePajHash(location.hash, demoScenes.length);
   hideAll();
   if (route.kind === "demo") {
+    stepIdeas = null;
     showStage(scenesFor(frameNow())[route.index]!, moved);
     return;
   }

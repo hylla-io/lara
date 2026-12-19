@@ -3,7 +3,7 @@ import type { ConceptBody, CourseView, MasteryView, NextThing, TrackView } from 
 import {
   answerInput, asConcept, asCourse, asGraph, asTrack, bookPlace, courseHref, dayWords, failureWords, fitMap, knowWords, linePath, mapOfConcept, mapOfCourse, mapOfUnit, mapOfUnits,
   hashView, hashWithView, masteryWords, otherStop, parseRoute, parseView, practiseTarget, relatedOf, type Screen, shownView, stopsOf, viewsFor, walkStart, recallNumbers, routeHash, routePath, sendFailure, sentence, splitMath, stateClass, summaryAfterGist, todayLede, trackWords,
-  tutorHref, verdictWords, waitingWords,
+  tutorHref, verdictWords, waitingWords, aboutWords, asTopicProblems, funGroupWords, topicCountWords, topicPath, viewKind, viewLabel,
 } from "./course-data.ts";
 
 const NOW = Date.UTC(2026, 11, 18, 12);
@@ -112,7 +112,7 @@ test("LaTeX in course text is split out to be drawn; money and plain text are le
   expect(splitMath("Show $\\forall x \\in A$, then \\(x^2\\).")).toEqual([
     { math: false, text: "Show " }, { math: true, text: "\\forall x \\in A" }, { math: false, text: ", then " }, { math: true, text: "x^2" }, { math: false, text: "." },
   ]);
-  expect(splitMath("$$\\sum_{i=1}^n i$$")).toEqual([{ math: true, text: "\\sum_{i=1}^n i" }]);
+  expect(splitMath("$$\\sum_{i=1}^n i$$")).toEqual([{ math: true, text: "\\sum_{i=1}^n i", display: true }]);
   expect(splitMath("It costs $5 and $6.")).toEqual([{ math: false, text: "It costs $5 and $6." }]);
   // A pair holding a LaTeX command or an operator is maths, never money.
   expect(splitMath("Then $2 \\cdot 3$ is six.")).toEqual([{ math: false, text: "Then " }, { math: true, text: "2 \\cdot 3" }, { math: false, text: " is six." }]);
@@ -168,10 +168,11 @@ function realTrack(): TrackBody {
   const titles = ["Translation of English into symbolic logic", "Truth table for a compound statement", "Parentheses and the scope of ∼", "Negating quantified statements", "Statement"];
   return {
     id: "proof-writing", group: "new", name: "Proof writing", progress: 0,
+    totals: { concepts: 80, mastered: 2, problems: 16, done: 0 }, next: { kind: "concept", id: "c0-2", title: titles[2]! },
     units: Array.from({ length: 16 }, (_, u) => ({
       id: "unit/proof-writing/" + (u + 1), title: "Unit title " + (u + 1),
       concepts: titles.map((t, i) => ({ id: "c" + u + "-" + i, title: t, gist: "g", mastery: u === 0 && i < 2 ? m("mastered", 1, NOW + DAY) : m("new") })),
-      problems: [{ id: "p" + u, title: "Exercise 1", done: false }], readings: [],
+      count: 1, done: 0, problems: [{ id: "p" + u, title: "Exercise 1", done: false }], readings: [],
     })),
   };
 }
@@ -273,7 +274,7 @@ test("a level offers only the views that show something new", () => {
   const track: Screen = { kind: "track", track: t, unit: null };
   expect(viewsFor(track, NOW)).toEqual(["learn", "atlas", "walk", "wild"]);
   // A track of problems only (the puzzles): no ideas to map, walk or draw from, so Learn alone.
-  const puzzles: Screen = { kind: "track", track: { id: "pz", group: "fun", name: "Puzzles", progress: 0, units: [{ id: "u", title: "Wells", concepts: [], problems: [{ id: "p", title: "P", done: false }], readings: [] }] }, unit: null };
+  const puzzles: Screen = { kind: "track", track: { id: "pz", group: "fun", name: "Puzzles", progress: 0, totals: { concepts: 0, mastered: 0, problems: 1, done: 0 }, next: null, units: [{ id: "u", title: "Wells", concepts: [], count: 1, done: 0, problems: [{ id: "p", title: "P", done: false }], readings: [] }] }, unit: null };
   expect(viewsFor(puzzles, NOW)).toEqual(["learn"]);
   // Two ideas: a walk has a Back and a Next, but a surprise would only swap the two.
   const two: TrackBody = { ...t, units: [{ ...t.units[0]!, concepts: t.units[0]!.concepts.slice(0, 2) }] };
@@ -297,4 +298,54 @@ test("a level offers only the views that show something new", () => {
 test("a view the level does not offer falls back to Learn; the choice itself is kept", () => {
   expect(shownView("wild", ["learn", "atlas"])).toBe("learn");
   expect(shownView("atlas", ["learn", "atlas"])).toBe("atlas");
+});
+
+test("a fun track with topics offers its grouping and By topic, remembered as its own kind; Learn is named after the grouping", () => {
+  const ref = (id: string, set?: "olympiad" | "puzzle") => ({ id, title: id, done: false, ...(set ? { set } : {}) });
+  const olympiad: TrackBody = {
+    id: "olympiad", group: "fun", name: "Olympiad problems", progress: 0, totals: { concepts: 0, mastered: 0, problems: 1, done: 0 }, next: null,
+    units: [{ id: "u", title: "IMO 1976", concepts: [], count: 1, done: 0, problems: [ref("p1", "olympiad")], readings: [], group: "IMO" }],
+    topics: [{ concept: { id: "t/parity", title: "Parity argument" }, topic: true, count: 1, done: 0 }], topicless: { count: 0, done: 0 },
+  };
+  const s: Screen = { kind: "track", track: olympiad, unit: null };
+  expect(viewsFor(s, NOW)).toEqual(["learn", "topics"]);
+  expect(viewLabel("learn", s)).toBe("By contest");
+  expect(viewLabel("topics", s)).toBe("By topic");
+  expect(viewKind(s)).toBe("fun-track");
+  const puzzles: TrackBody = { ...olympiad, id: "puzzles", units: [{ ...olympiad.units[0]!, problems: [ref("z1", "puzzle")] }] };
+  expect(funGroupWords(puzzles)).toBe("By book");
+  // No topics: no By topic; a teaching track keeps Learn and its own kind.
+  expect(viewsFor({ kind: "track", track: { ...olympiad, topics: [] }, unit: null }, NOW)).toEqual(["learn"]);
+  const teaching: Screen = { kind: "track", track: realTrack(), unit: null };
+  expect(viewLabel("learn", teaching)).toBe("Learn");
+  expect(viewKind(teaching)).toBe("track");
+  expect(viewsFor(teaching, NOW)).not.toContain("topics");
+  // A link that names By topic opens it; an old view name still reads.
+  expect(hashView("#/track/olympiad?view=topics")).toBe("topics");
+  expect(parseView("topics")).toBe("topics");
+});
+
+test("a topic group's words: its count, then how many are done; its quiet link reads as a sentence; its address", () => {
+  expect(topicCountWords(12, 0)).toBe("12 problems");
+  expect(topicCountWords(1, 0)).toBe("1 problem");
+  expect(topicCountWords(12, 3)).toBe("3 of 12 done");
+  expect(topicCountWords(12, 12)).toBe("all 12 done");
+  expect(aboutWords("Pigeonhole principle")).toBe("About pigeonhole principle");
+  expect(aboutWords("Fermat's little theorem")).toBe("About Fermat's little theorem");
+  expect(aboutWords("Chinese remainder theorem")).toBe("About Chinese remainder theorem");
+  expect(aboutWords("AM-GM inequality")).toBe("About AM-GM inequality");
+  expect(topicPath("olympiad", "lara-topics/parity-argument")).toBe("/api/course/topic/olympiad/lara-topics%2Fparity-argument");
+  expect(topicPath("olympiad", null)).toBe("/api/course/topic/olympiad");
+  expect(asTopicProblems({ v: 1, ready: true, reason: null, problems: [] })).not.toBeNull();
+  expect(asTopicProblems({ v: 1, ready: true, reason: null })).toBeNull();
+});
+
+test("a fun track on the course map opens in its own view, never in a Map it does not have", () => {
+  const c = course({ tracks: [
+    { id: "a", group: "new", name: "A", units: 1, concepts: 1, mastered: 0, progress: 0 },
+    { id: "olympiad", group: "fun", name: "Olympiad problems", units: 300, concepts: 0, mastered: 0, progress: 0 },
+  ] });
+  const nodes = mapOfCourse(c, null, NOW).nodes;
+  expect(nodes.find((n) => n.id === "olympiad")?.ownView).toBe(true);
+  expect(nodes.find((n) => n.id === "a")?.ownView).toBeUndefined();
 });

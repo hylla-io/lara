@@ -150,11 +150,14 @@ export function progressWords(job: MakeJob): string {
   return "Making the voice: " + Math.min(job.progress.length, job.total) + " of " + job.total;
 }
 
+/** How the line starts while the server brings a made voice up to date. */
+export const UPDATING_PREFIX = "Updating the voice: ";
+
 /** The same progress while the server brings a made voice up to date. */
 export function updatingWords(job: MakeJob): string {
   if (job.state === "done") return VOICE_UPDATED;
   if (job.state === "failed") return MAKE_FAILED;
-  return "Updating the voice: " + Math.min(job.progress.length, job.total) + " of " + job.total;
+  return UPDATING_PREFIX + Math.min(job.progress.length, job.total) + " of " + job.total;
 }
 
 export const MAKE_FAILED = "The voice could not be made just now. Try again later.";

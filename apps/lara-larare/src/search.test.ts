@@ -23,7 +23,8 @@ describe("search for a free question", () => {
 
   test("by meaning, joined with the words", async () => {
     const embedder = fakeEmbedder({ dimensions: 2, vectors: { "how far does it turn": [0.9, 0.1] } });
-    expect(await findAbout(trigGraph(), "how far does it turn", { meaning: { index, embedder } })).toEqual(["trig/angle", "trig/unit-circle"]);
+    // The unit circle's vector is far from the question's (cosine about 0.11): below the bar, it is not given at all.
+    expect(await findAbout(trigGraph(), "how far does it turn", { meaning: { index, embedder } })).toEqual(["trig/angle"]);
     expect(embedder.requests[0]?.texts).toEqual(["how far does it turn"]);
   });
 

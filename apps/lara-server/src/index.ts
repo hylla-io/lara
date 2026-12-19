@@ -72,7 +72,7 @@ import type { Embedder } from "uttag";
 import { nodeLauncherEdges, runUp, startMath } from "./launcher.ts";
 import { type Scheduler, simpleScheduler } from "karta";
 import { createCourse, createCourseApi, courseReader, nodeCourseFiles } from "./course.ts";
-import { withLocalStatements } from "./set-text.ts";
+import { localStatementsGraph } from "./set-text.ts";
 import { createTutorRoute, larareTutorMaker, TUTOR_MAX_CALLS_PER_DAY, tutorSessionFile, tutorWhoWords, type UnitPlace } from "./tutor-route.ts";
 import { createExplainersRoute, explainerSearchDocs, explainerVoiceStore, nodeExplainerFiles } from "./explainers.ts";
 import { tutorChoice, tutorModel } from "lara-larare";
@@ -80,6 +80,7 @@ import { ENV_KEYS, type Model } from "uttag";
 import { TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
 import { handleSync, hasSignature, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps, verifyApiRequest } from "./sync.ts";
 import { createNarrationRoute, isNarrationPath } from "./narration-route.ts";
+import { createPairRoute, isPairPath, type PairCall, replayLastSeen } from "./pair-route.ts";
 import { bunFetch, bunRunner, createVoiceEngine, type VoiceEngine } from "lara-rost";
 
 export {
@@ -405,6 +406,8 @@ interface Context {
   readonly applet: () => Applet;
   readonly port: () => number;
   readonly narration: (request: Request) => Promise<Response>;
+  /** Pairing from the Settings page (pair-route.ts). */
+  readonly pairing: (request: Request, call: PairCall) => Promise<Response>;
 }
 
 async function serveStatic(ctx: Context, request: Request, path: string, head: boolean): Promise<Response> {
@@ -465,6 +468,14 @@ async function route(ctx: Context, incoming: Request, door: Door): Promise<Respo
     const v = await verifyApiRequest(ctx.sync, incoming);
     if (!v.ok) return withSecurityHeaders(json(v.status, { error: v.status === 401 ? "unsigned" : v.status === 413 ? "too-large" : "busy", message: v.message }));
     request = v.request;
+  }
+  if (isPairPath(path)) {
+    try {
+      return withSecurityHeaders(await ctx.pairing(request, { door, signed: hasSignature(incoming) }));
+    } catch (e) {
+      ctx.options.log("lara-server: " + (e as Error).name + " on " + path);
+      return withSecurityHeaders(json(500, { error: "server", message: "server error" }));
+    }
   }
   if (isNarrationPath(path)) {
     if (request.method !== "GET" && request.method !== "HEAD" && !originAllowed({ origin: request.headers.get("origin"), host, secure })) {
@@ -691,14 +702,13 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     for (const t of (await course.built()).tracks ?? []) for (const u of t.units) if (u.id === id) return { id: u.id, title: u.title, concepts: u.concepts, problems: u.problems };
     return null;
   };
+  // A problem set's statement is read from his own copy for the tutor's and the explainers' prompts, never stored (set-text.ts).
+  const localGraph = localStatementsGraph();
+  const tutorGraph = async () => localGraph(await course.built());
   const tutor = createTutorRoute({
     make: tutorAt === null ? null : larareTutorMaker({ model: tutorAt, dataDir: options.dataDir, now }),
     offReason: tutorOff,
-    // A problem set's statement is read from his own copy for the tutor's prompt, never stored (set-text.ts).
-    graph: async () => {
-      const b = await course.built();
-      return b.graph === null ? null : withLocalStatements(b.graph, b.sets, b.setTexts);
-    },
+    graph: tutorGraph,
     strengths: () => course.strengths(),
     unit: unitById,
     sessionFile: tutorSessionFile(options.dataDir),
@@ -711,7 +721,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     files: nodeExplainerFiles(join(options.dataDir, "explainers")),
     model: tutorAt,
     offReason: tutorOff,
-    graph: async () => (await course.built()).graph,
+    graph: tutorGraph,
     unit: unitById,
     now,
     newId: () => crypto.randomUUID(),
@@ -771,6 +781,17 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       },
     },
     staticRoot,
+    pairing: createPairRoute({
+      devices: deviceRegistryAt(options.dataDir),
+      allowHosts: options.allowHosts,
+      behindHttps: options.behindHttps ?? false,
+      tls: options.tls !== undefined,
+      port: () => port,
+      randomBytes,
+      now,
+      lastSeen: replayLastSeen(join(options.dataDir, "replay.json")),
+      log,
+    }),
     narration: createNarrationRoute({
       dir: join(resolve(options.dataDir), "rost"),
       // A made voice stays with its explainer: its narration is kept in the explainer's own file.

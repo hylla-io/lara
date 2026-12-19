@@ -25,6 +25,9 @@ import { penLine } from "./strokes.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
 const SECTION_TEXT = "f(x) = x^2 is an even function";
+const PROBLEM_TEXT = "Solve $x^2 - 5x + 6 = 0$ for $x$.";
+/** Wider than the sheet at any size: it must scroll inside its own box, never be cut at the sheet's edge. */
+const LONG_FORMULA = "x^2 - 5x + 6 = (x - 2)(x - 3) = 0 \\quad\\Longrightarrow\\quad x - 2 = 0 \\text{ or } x - 3 = 0 \\quad\\Longrightarrow\\quad x = 2 \\text{ or } x = 3";
 const DIMENSIONS = 64;
 
 const axis = (i: number, lean = 0): Float32Array => {
@@ -46,7 +49,14 @@ async function agentServer() {
     id: "fake-tutor",
     async complete(request: Request) {
       requests.push(request);
-      const json = request.tag?.startsWith("explainer") ? FAKE_EXPLAINER : { blocks: [{ kind: "text", text: "Even means $f(-x) = f(x)$. Try $x = 2$ and $x = -2$." }] };
+      const asked = request.messages.at(-1)?.parts.map((p) => (p.type === "text" ? p.text : "")).join("") ?? "";
+      // A note that holds a problem: a first hint while locked, the answer (a long display formula) when asked plainly.
+      const blocks = asked.includes(PROBLEM_TEXT)
+        ? asked.endsWith("Please show me the answer.")
+          ? [{ kind: "answer", text: "Factor it, so $x = 2$ or $x = 3$." }, { kind: "math", latex: LONG_FORMULA }]
+          : [{ kind: "hint", level: 1, text: "Look for two numbers whose product is $6$." }]
+        : [{ kind: "text", text: "Even means $f(-x) = f(x)$. Try $x = 2$ and $x = -2$." }];
+      const json = request.tag?.startsWith("explainer") ? FAKE_EXPLAINER : { blocks };
       return { text: JSON.stringify(json), json, usage: { inputTokens: 0, outputTokens: 0 }, model: "fake-tutor" };
     },
   };
@@ -100,6 +110,16 @@ const sentText = (r: Request): string => (r.system ?? "") + "\n" + r.messages.ma
 async function seedSection(page: Page, base: string, pg: string, id: string): Promise<void> {
   await page.request.put(base + "/api/canvas/region", { data: { page: pg, region: { id, rect: { x: 60, y: 140, w: 280, h: 90 }, strokeIds: ["ink-" + id] } } });
   await page.request.post(base + "/api/canvas/region/" + id + "/result", { data: { page: pg, result: { kind: "text", text: SECTION_TEXT } } });
+}
+
+async function seedProblem(page: Page, base: string, pg: string, id: string): Promise<void> {
+  await page.request.put(base + "/api/canvas/region", { data: { page: pg, region: { id, rect: { x: 60, y: 300, w: 280, h: 90 }, strokeIds: ["ink-" + id] } } });
+  await page.request.post(base + "/api/canvas/region/" + id + "/result", { data: { page: pg, result: { kind: "text", text: PROBLEM_TEXT } } });
+}
+
+/** A section marked but not converted: its ink only. */
+async function seedUnconverted(page: Page, base: string, pg: string, id: string): Promise<void> {
+  await page.request.put(base + "/api/canvas/region", { data: { page: pg, region: { id, rect: { x: 60, y: 460, w: 280, h: 90 }, strokeIds: ["ink-" + id] } } });
 }
 
 async function fresh(page: Page, base: string, pg: string): Promise<void> {
@@ -203,6 +223,63 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         noErrors(watch, "section " + name);
       });
 
+      await suite.step("note agent (" + name + "): a note that holds a problem gets a first hint and the two next asks; the answer's long formula scrolls inside the sheet", async () => {
+        const pid = "prob-" + name;
+        await seedProblem(page, base, pg, pid);
+        await fresh(page, base, pg);
+        await openCard(page, pid);
+        const card = page.locator("#card-" + pid);
+        if (!(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open))) await card.locator("details.more > summary").click();
+        await card.locator('[data-act="ask"]').click();
+        await page.locator("#note-form").waitFor({ state: "visible" });
+        await page.fill("#note-q", "How do I solve this?");
+        await page.keyboard.press("Enter");
+        await page.locator("#note-tutor .msg.tutor .hint").waitFor();
+        const asks = page.locator('#note-tutor [role="group"][aria-label="Ask on"] button');
+        await eventually("the two next asks", async () => (await asks.allInnerTexts()).join(" | ") === "A bigger hint | Show me the answer");
+        assert(((await page.textContent("#note-tutor .msg.tutor .who")) ?? "").includes("a hint, not the answer"), "the first answer is not a hint");
+        await page.screenshot({ path: join(shots, name + "-agent-problem-hint.png") });
+        await asks.filter({ hasText: "Show me the answer" }).click();
+        const box = page.locator("#note-tutor .msg.tutor .bmath").last();
+        await box.waitFor();
+        // The formula stays inside the sheet: its box ends at the sheet's edge or before, and scrolls sideways.
+        const fit = await box.evaluate((b) => {
+          const sheet = document.getElementById("note-tutor")!.getBoundingClientRect();
+          const r = b.getBoundingClientRect();
+          return { inside: r.right <= sheet.right + 1 && r.left >= sheet.left - 1, scrolls: b.scrollWidth > b.clientWidth, overflow: getComputedStyle(b).overflowX };
+        });
+        assert(fit.inside && fit.scrolls && fit.overflow === "auto", "the long formula: " + JSON.stringify(fit));
+        // The full stop after the inline formula is kept with it: never alone on a line.
+        const stop = await page.locator("#note-tutor .msg.tutor .answer .nobr").last().evaluate((s) => ({ text: s.textContent ?? "", math: s.querySelector("svg") !== null, nowrap: getComputedStyle(s).whiteSpace }));
+        assert(stop.text.endsWith(".") && stop.math && stop.nowrap === "nowrap", "the full stop: " + JSON.stringify(stop));
+        await page.screenshot({ path: join(shots, name + "-agent-problem-answer.png") });
+        await noSideways(page, "the answer in the sheet");
+        await page.click('#note-tutor [data-act="close-tutor"]');
+        noErrors(watch, "problem note " + name);
+      });
+
+      await suite.step("note agent (" + name + "): a section not converted offers Ask about this; the sheet holds only the calm line and Convert", async () => {
+        const uid = "raw-" + name;
+        await seedUnconverted(page, base, pg, uid);
+        await fresh(page, base, pg);
+        await page.locator('#overlay .handle[aria-controls="region-menu"]').first().click();
+        const menu = page.locator(".region-sheet");
+        await menu.locator('[data-act="ask"]').waitFor({ state: "visible" });
+        await menu.locator('[data-act="ask"]').click();
+        await page.locator("#note-tutor").waitFor({ state: "visible" });
+        await eventually("the calm line", async () => ((await page.textContent("#note-tutor .nt-lede")) ?? "") === "Convert this section first, so the tutor can read it.");
+        const convert = page.locator('#note-tutor [data-act="convert-section"]');
+        assert(await convert.isVisible(), "no Convert in the sheet");
+        assert((await page.locator("#note-tutor .btn.primary:visible").count()) === 1, "more than one primary action in the sheet");
+        assert(!(await page.locator("#note-form").isVisible()) && !(await page.locator("#note-tutor .nt-thread").isVisible()), "a box or a conversation shows with nothing to send");
+        await page.screenshot({ path: join(shots, name + "-agent-raw-section.png") });
+        await convert.click();
+        await page.locator("#note-tutor").waitFor({ state: "hidden" });
+        await menu.locator('[data-act="convert"]').waitFor({ state: "visible" });
+        await page.keyboard.press("Escape");
+        noErrors(watch, "unconverted section " + name);
+      });
+
       await suite.step("note agent (" + name + "): an explainer made from the section links back to it, and is found by meaning", async () => {
         const made = await page.request.post(base + "/api/explainers/make", { data: { note: { page: pg, section: sid, text: SECTION_TEXT } } });
         const id = ((await made.json()) as { explainer: { id: string } }).explainer.id;
@@ -215,6 +292,9 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         const link = card.locator('[data-act="explainers"]');
         await link.waitFor({ state: "visible" });
         assert((await link.textContent()) === "Explainers: 1" && (await link.getAttribute("href")) === "/paj.html#x/" + encodeURIComponent(id), "the explainers link: " + (await link.getAttribute("href")));
+        // Its name says the title's formulas in words: never raw LaTeX.
+        const linkName = (await link.getAttribute("aria-label")) ?? "";
+        assert(linkName.startsWith("Explainers: 1: ") && !/[$\\]/.test(linkName), "the link's name: " + linkName);
         await page.screenshot({ path: join(shots, name + "-agent-explainers.png") });
         // Search by meaning: switched on, the explainer's title, gist and step ideas are indexed, text only.
         await page.request.put(base + "/api/search/meaning", { data: { on: true } });

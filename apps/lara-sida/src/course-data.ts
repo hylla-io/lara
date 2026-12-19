@@ -4,8 +4,8 @@
  * map model every level of the course can be drawn as. No DOM here; course-page.ts and
  * content-views.ts draw from these.
  */
-import { splitInlineMath } from "./math-inline.ts";
-import type { AnswerReply, ConceptBody, ConceptView, CourseView, GameBody, GameView, GraphView, HintReply, MasteryView, NextThing, ProblemBody, ProblemView, TrackView } from "lara-delat";
+import { type InlinePart, splitInlineMath } from "./math-inline.ts";
+import type { AnswerReply, ConceptBody, ConceptView, CourseView, GameBody, GameView, GraphView, HintReply, MasteryView, NextThing, ProblemBody, ProblemView, TopicProblemsView, TrackView, UnitRowsView } from "lara-delat";
 
 export const COURSE_PAGE = "/course.html";
 export const TUTOR_PAGE = "/tutor.html";
@@ -14,6 +14,15 @@ export const API_COURSE_GRAPH = "/api/course/graph";
 export const API_COURSE_ANSWER = "/api/course/answer";
 export const API_COURSE_HINT = "/api/course/hint";
 export const API_TUTOR = "/api/tutor";
+export const API_COURSE_TOPIC = "/api/course/topic/";
+
+/** The GET of a fun track's topic group's problems; concept null: those tied to no topic. */
+export const topicPath = (track: string, concept: string | null): string =>
+  API_COURSE_TOPIC + encodeURIComponent(track) + (concept === null ? "" : "/" + encodeURIComponent(concept));
+
+export const API_COURSE_UNIT = "/api/course/unit/";
+/** The GET of one unit's rows, for a track sent with its units closed. */
+export const unitPath = (track: string, unit: string): string => API_COURSE_UNIT + encodeURIComponent(track) + "/" + encodeURIComponent(unit);
 
 // ---- addresses -----------------------------------------------------------------------------------
 
@@ -74,10 +83,10 @@ export const viewKeyOf = (kind: string): string => VIEW_KEY + "." + kind;
  * time), wild (option 5, the surprise: one card in the hand, ways out, the whole shelf). Option 4,
  * the machine (a run you play through stores and readers), has no course content to run.
  */
-export type ViewId = "learn" | "atlas" | "walk" | "wild";
-export const VIEW_ORDER: readonly ViewId[] = ["learn", "atlas", "walk", "wild"];
-/** The plain word each view is listed under. */
-export const VIEW_LABELS: Readonly<Record<ViewId, string>> = { learn: "Learn", atlas: "Map", walk: "Walk", wild: "Surprise" };
+export type ViewId = "learn" | "topics" | "atlas" | "walk" | "wild";
+export const VIEW_ORDER: readonly ViewId[] = ["learn", "topics", "atlas", "walk", "wild"];
+/** The plain word each view is listed under; viewLabel names Learn after a fun track's grouping. */
+export const VIEW_LABELS: Readonly<Record<ViewId, string>> = { learn: "Learn", topics: "By topic", atlas: "Map", walk: "Walk", wild: "Surprise" };
 /** Older names, kept so a stored choice or an old link still opens its view. */
 const OLD_VIEWS: Readonly<Record<string, ViewId>> = { read: "learn", map: "atlas" };
 const asViewId = (v: string | null | undefined): ViewId | null => {
@@ -96,6 +105,32 @@ export function hashView(hash: string): ViewId | null {
 /** The address of a level shown in a view, so a link opens the same view. */
 export function hashWithView(r: Route, view: ViewId): string {
   return routeHash(r.kind === "today" ? { kind: "today" } : r) + "?view=" + view;
+}
+
+/** A fun track's grouping: by contest for olympiad problems, by book for puzzles. */
+export const funGroupWords = (t: { readonly contest?: boolean; readonly units: readonly { readonly problems?: readonly { readonly set?: string }[] }[] }): string =>
+  t.contest === true || t.units.some((u) => (u.problems ?? []).some((p) => p.set === "olympiad")) ? "By contest" : "By book";
+
+/** The kind of level a view is remembered for: a fun track is its own kind, so By topic there is not forced on a teaching track. */
+export const viewKind = (s: Screen): string => (s.kind === "track" && s.track.group === "fun" ? "fun-track" : s.kind);
+
+/** The word a view is listed under on this level: on a fun track Learn is its grouping ("By contest", "By book"). */
+export const viewLabel = (id: ViewId, s: Screen | null): string =>
+  id === "learn" && s !== null && s.kind === "track" && s.track.group === "fun" ? funGroupWords(s.track) : VIEW_LABELS[id];
+
+/** A topic group's closed row: how many problems, and how many are done once some are. */
+export function topicCountWords(count: number, done: number): string {
+  const n = count === 1 ? "1 problem" : count + " problems";
+  return done === 0 ? n : done === count ? (count === 1 ? "1 problem, done" : "all " + count + " done") : done + " of " + count + " done";
+}
+
+/** Words that read as a name, kept capitalised after "About": a person's name or a proper adjective. */
+const NAMED_WORDS = /^(?:[A-Z]{2,}|[A-Z][a-z]*['’]s|Chinese|Euclid(?:ean)?|Euler(?:ian)?|Fermat|Pascal|Ramsey|Cauchy|Vieta|B[ée]zout|Pythagor(?:as|ean)|Pell|Wilson|Lucas|Fibonacci|Catalan|Newton|Gauss(?:ian)?|Hamilton(?:ian)?|Venn|Carroll|Latin|Egyptian|Roman|Platonic)\b/u;
+
+/** "About pigeonhole principle": the quiet link from a topic group to its concept page. */
+export function aboutWords(title: string): string {
+  const t = title.trim();
+  return "About " + (NAMED_WORDS.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1));
 }
 
 export type Depth = "line" | "short" | "deep";
@@ -131,6 +166,12 @@ export function asProblem(v: unknown): ProblemView | null {
 }
 export function asGame(v: unknown): GameView | null {
   return head(v) && (v.game === null || (isObj(v.game) && typeof v.game.form === "string")) ? (v as unknown as GameView) : null;
+}
+export function asUnitRows(v: unknown): UnitRowsView | null {
+  return head(v) && (v.unit === null || (isObj(v.unit) && Array.isArray(v.unit.problems) && Array.isArray(v.unit.readings))) ? (v as unknown as UnitRowsView) : null;
+}
+export function asTopicProblems(v: unknown): TopicProblemsView | null {
+  return head(v) && (v.problems === null || Array.isArray(v.problems)) ? (v as unknown as TopicProblemsView) : null;
 }
 export function asAnswer(v: unknown): AnswerReply | null {
   return isObj(v) && (v.verdict === "right" || v.verdict === "wrong" || v.verdict === "cannot-check") && isObj(v.mastery) ? (v as unknown as AnswerReply) : null;
@@ -218,7 +259,7 @@ export function waitingWords(n: number): string | null {
 }
 
 /** Course text split into plain words and LaTeX between $…$, $$…$$, \(…\) or \[…\]: the pages' one splitter (kvot splitInlineMath). */
-export const splitMath = (text: string): { readonly math: boolean; readonly text: string }[] => splitInlineMath(text);
+export const splitMath = (text: string): InlinePart[] => splitInlineMath(text);
 
 export const percent = (x: number): number => Math.max(0, Math.min(100, Math.round(x * 100)));
 
@@ -304,6 +345,8 @@ export interface MapNode {
   readonly state: "learned" | "due" | "now" | "";
   /** Where its card's "More" goes; null for the node the level is about (More opens it to read). */
   readonly route: Route | null;
+  /** Opened in its own first view, not in Map: a fun track has no Map (a box for each contest-year would not start high). */
+  readonly ownView?: true;
 }
 
 /** One band of the map, top to bottom: a heading and its nodes in order. */
@@ -325,7 +368,7 @@ type TrackBody = NonNullable<TrackView["track"]>;
 type UnitBody = TrackBody["units"][number];
 
 const unitGist = (u: UnitBody): string =>
-  [u.concepts.length === 1 ? "1 idea" : u.concepts.length + " ideas", u.problems.length === 0 ? "" : u.problems.length === 1 ? "1 problem" : u.problems.length + " problems"].filter((x) => x).join(" · ");
+  [u.concepts.length === 1 ? "1 idea" : u.concepts.length + " ideas", u.count === 0 ? "" : u.count === 1 ? "1 problem" : u.count + " problems"].filter((x) => x).join(" · ");
 
 function unitState(u: UnitBody, now: number, isNow: boolean): MapNode["state"] {
   if (u.concepts.some((c) => stateClass(c.mastery, now) === "due")) return "due";
@@ -387,9 +430,10 @@ const GROUP_LABEL: Readonly<Record<string, string>> = { relearn: "Relearn", new:
  * one track only, that track's units (a map of one node would lead nowhere). Never every concept.
  */
 export function mapOfCourse(course: CourseView, only: TrackBody | null, now: number): MapModel {
-  if (course.tracks.length === 1 && only !== null && only.id === course.tracks[0]!.id) return mapOfUnits(only, now);
+  if (course.tracks.length === 1 && only !== null && only.id === course.tracks[0]!.id && only.group !== "fun") return mapOfUnits(only, now);
   const nodes = course.tracks.map((t): MapNode => ({
     id: t.id, title: t.name, gist: trackWords(t), state: t.progress >= 1 ? "learned" : course.today.next?.track === t.id ? "now" : "", route: { kind: "track", id: t.id },
+    ...(t.group === "fun" ? { ownView: true as const } : {}),
   }));
   const bands = (["relearn", "new", "fun"] as const)
     .map((g) => ({ label: GROUP_LABEL[g]!, ids: course.tracks.filter((t) => t.group === g).map((t) => t.id) }))
@@ -559,6 +603,12 @@ export function viewsFor(s: Screen, now: number): ViewId[] {
     return out;
   }
   if (s.kind === "track") {
+    // A fun track's problems a second way, by the ideas they use, when the course grouped them so.
+    // A fun track teaches no idea: its views are its two groupings. A map of hundreds of contest-year boxes would not start high.
+    if (s.track.group === "fun") {
+      if ((s.track.topics?.length ?? 0) > 0) out.push("topics");
+      return out;
+    }
     if (modelOf(s, now).nodes.length >= 2) out.push("atlas");
     const stops = stopsOf(s.track, now).length;
     if (stops >= 2) out.push("walk");

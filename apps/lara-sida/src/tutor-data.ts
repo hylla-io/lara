@@ -138,9 +138,10 @@ export function tutorWho(blocks: readonly TutorBlockView[]): string {
   return "Tutor";
 }
 
-/** After a hint on a problem, the next asks that do real work. */
-export function followUps(reply: { readonly hintLevel: number; readonly gaveAnswer: boolean; readonly blocks: readonly TutorBlockView[] }, about: About): readonly { label: string; question: string }[] {
-  if (about === null || !("problem" in about) || reply.gaveAnswer || !reply.blocks.some((b) => b.kind === "hint")) return [];
+/** After a hint on a problem or on a note that holds one, the next asks that do real work. */
+export function followUps(reply: { readonly hintLevel: number; readonly gaveAnswer: boolean; readonly blocks: readonly TutorBlockView[] }, about: About | { readonly note: string }): readonly { label: string; question: string }[] {
+  // A problem, or a note: a note that holds a problem gets hints from the tutor, and only then (a hint in the reply).
+  if (about === null || !("problem" in about || "note" in about) || reply.gaveAnswer || !reply.blocks.some((b) => b.kind === "hint")) return [];
   const out: { label: string; question: string }[] = [];
   if (reply.hintLevel < 3) out.push({ label: "A bigger hint", question: "Please give me a bigger hint." });
   out.push({ label: "Show me the answer", question: "Please show me the answer." });

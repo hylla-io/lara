@@ -12,11 +12,11 @@ import { join } from "node:path";
 import {
   type Block, checkGraph, frontier, type Graph, type Grade, type Problem, readGraph, type ReviewEvent, reviewEvents, type Scheduler, type Span,
 } from "karta";
-import { courseFiles, publicGame, type PublicGame } from "lara-bok";
+import { courseFiles, likelyDamaged, publicGame, type PublicGame, type SetItem, TOPICS_SOURCE, yearCopyNote, type YearDamage, yearDamage } from "lara-bok";
 import {
   type AnswerReply, type BookRef, type ConceptView, COURSE_NO_PLAN, COURSE_NOT_BUILT, type CourseBlock, type CourseHead, type CourseView,
   type GameBody, type GameKind, type GameView, type GraphView, type HintReply, isRecord, MAP_EDGE_KINDS, type MapEdgeKind, type MasteryView, type Named,
-  type NextThing, type ProblemRef, type ProblemView, type SetSource, TRACK_GROUPS, type TrackGroup, type TrackView, type UnitView,
+  type NextThing, type ProblemRef, type ProblemView, type SetSource, type TopicGroupView, type TopiclessView, type TopicProblemsView, TRACK_GROUPS, type TrackGroup, type TrackNext, type TrackView, type UnitRowsView, type UnitView,
 } from "lara-delat";
 import { privateTextFile, type TextFile } from "./files.ts";
 import { readSetEntries, type SetEntry, setTextOf, setTextReader, type SetTexts, sentenceCase, statementBlocks } from "./set-text.ts";
@@ -32,6 +32,13 @@ export const API_COURSE_PROBLEM = "/api/course/problem/";
 export const API_COURSE_GAME = "/api/course/game/";
 export const API_COURSE_ANSWER = "/api/course/answer";
 export const API_COURSE_HINT = "/api/course/hint";
+/** GET /api/course/topic/<track>/<concept>: one topic group's problems; /api/course/topic/<track>: the topicless ones. */
+export const API_COURSE_TOPIC = "/api/course/topic/";
+export const API_COURSE_UNIT = "/api/course/unit/";
+/** A fun track's topics are sent with their problems while that part of the answer stays under this many bytes; else as counts. */
+export const TOPICS_INLINE_BYTES = 60_000;
+/** A track's units are sent with their rows while that stays this small, else closed (UnitRowsView read on open). */
+export const UNITS_INLINE_BYTES = 24_000;
 
 export const PROGRESS_VERSION = 1;
 export const MAX_PROGRESS_BYTES = 8 * 1024 * 1024;
@@ -94,11 +101,24 @@ interface Unit {
   ties?: string[];
 }
 
+/** A fun track's problems tied to one concept: a second way to group the same problems as its units. */
+interface TopicGroup {
+  concept: string;
+  /** In the track's order. */
+  problems: string[];
+  /** A topic of the course's list (lara-bok's topics.ts), not only a concept many problems use. */
+  topic: boolean;
+}
+
 interface Track {
   id: string;
   group: TrackGroup;
   name: string;
   units: Unit[];
+  /** A fun track's problems by topic, most problems first; absent for a teaching track. */
+  topics?: TopicGroup[];
+  /** A fun track's problems in no topic group, in the track's order. */
+  topicless?: string[];
 }
 
 /**
@@ -171,9 +191,28 @@ function readTracks(value: unknown, graph: Graph): { tracks: Track[]; waiting: n
       };
       return unit.concepts.length + unit.problems.length > 0 ? [unit] : [];
     });
-    return units.length > 0 ? [{ id: t.id, group: t.group as TrackGroup, name: t.name, units }] : [];
+    if (units.length === 0) return [];
+    const track: Track = { id: t.id, group: t.group as TrackGroup, name: t.name, units };
+    return [Array.isArray(t.topics) || isStrings(t.topicless) ? { ...track, ...readTopics(t.topics, t.topicless, concepts, problems) } : track];
   });
   return { tracks, waiting: Math.max(0, planned - tracks.length) };
+}
+
+/**
+ * A fun track's topic groups, each id kept only when the graph holds it: a group whose concept is
+ * not in the graph is dropped and its problems in no other group join the topicless; a group left
+ * with no problem is dropped. Most problems first again, as the counts may have changed.
+ */
+export function readTopics(topics: unknown, topicless: unknown, concepts: ReadonlySet<string>, problems: ReadonlySet<string>): { topics: TopicGroup[]; topicless: string[] } {
+  const groups = (Array.isArray(topics) ? topics : []).flatMap((g): (TopicGroup & { known: boolean })[] => {
+    if (!isRecord(g) || !isString(g.concept) || !isStrings(g.problems)) return [];
+    return [{ concept: g.concept, problems: [...new Set(g.problems.filter((p) => problems.has(p)))], topic: g.topic === true, known: concepts.has(g.concept) }];
+  });
+  const kept = groups.filter((g) => g.known && g.problems.length > 0).map(({ known: _, ...g }) => g);
+  const grouped = new Set(kept.flatMap((g) => g.problems));
+  const orphans = groups.filter((g) => !g.known).flatMap((g) => g.problems);
+  const rest = [...new Set([...(isStrings(topicless) ? topicless.filter((p) => problems.has(p)) : []), ...orphans])].filter((p) => !grouped.has(p));
+  return { topics: kept.sort((a, b) => b.problems.length - a.problems.length), topicless: rest };
 }
 
 /**
@@ -327,6 +366,10 @@ export interface CourseDeps {
   readonly now: () => number;
   readonly math?: MathDoor | null;
   readonly maxProgressBytes?: number;
+  /** TOPICS_INLINE_BYTES unless a test sets it. */
+  readonly topicsInlineBytes?: number;
+  /** UNITS_INLINE_BYTES unless a test sets it. */
+  readonly unitsInlineBytes?: number;
 }
 
 export type AnswerInput =
@@ -345,6 +388,10 @@ export interface Course {
   graph(): Promise<GraphView>;
   problem(id: string): Promise<ProblemView | null>;
   game(id: string): Promise<GameView | null>;
+  /** A fun track's topic group's problems (concept null: those in no group); null when the track or the group is not there. */
+  topic(track: string, concept: string | null): Promise<TopicProblemsView | null>;
+  /** One unit's rows, for a track sent with its units closed; null for an unknown track or unit. */
+  unit(track: string, unit: string): Promise<UnitRowsView | null>;
   answer(input: AnswerInput): Promise<WriteResult<AnswerReply>>;
   hint(input: { problem: string; n: number } | { game: string; n: number }): Promise<WriteResult<HintReply>>;
   /** Recall strength now per concept, for the tutor. */
@@ -408,7 +455,8 @@ export function createCourse(deps: CourseDeps): Course {
       const t = setText(x);
       if (t === null) return null;
       const statement: CourseBlock[] = t.item !== null ? statementBlocks(t.item.statement) : t.copy === "shared" ? x.statement.map(sentBlock) : [];
-      return { statement, from: { title: t.entry.title, link: t.entry.link, copy: t.copy, file: t.file } };
+      const damaged = t.item !== null && likelyDamaged(t.item.statement);
+      return { statement, from: { title: t.entry.title, link: t.entry.link, copy: t.copy, file: t.file, ...(damaged ? { damaged: true } : {}) } };
     };
     const bookRef = (source: string, chapter: string | null | undefined, section: string | null | undefined): BookRef => ({
       book: source, section: sectionLine(chapter, section), title: sources.get(source)?.title ?? source,
@@ -417,9 +465,59 @@ export function createCourse(deps: CourseDeps): Course {
       for (const track of b.tracks ?? []) for (const unit of track.units) if (unit.concepts.includes(id)) return { track, unit };
       return null;
     };
-    return { now, concepts, problems, done, named, mastery, ref, setView, bookRef, placeOf };
+    /** A contest-year unit's note when its year is not whole in his copy; null for any other unit. */
+    const copyNote = (ids: readonly string[]): string | null => {
+      const ts = ids.map((id) => { const x = problems.get(id); return x === undefined ? null : setText(x); });
+      const first = ts[0];
+      if (first === undefined || first === null || first.item?.year === undefined || ts.some((t) => t === null || t.entry.id !== first.entry.id || t.item?.year !== first.item?.year)) return null;
+      const year = yearsOf(first.entry.id, b.setTexts.get(first.entry.id) ?? null).get(first.item.year);
+      return year === undefined ? null : yearCopyNote(year);
+    };
+    return { now, concepts, problems, done, named, mastery, ref, setView, bookRef, placeOf, copyNote };
   };
   type Look = ReturnType<typeof lookups>;
+
+  /**
+   * A fun track's topics as sent: with every group's problems while that stays small, else counts
+   * only (the page reads a group's problems when it is opened), so a big track's answer does not grow.
+   */
+  const topicViews = (t: Track, look: Look): { topics?: TopicGroupView[]; topicless?: TopiclessView } => {
+    if (t.topics === undefined) return {};
+    const full = (ids: readonly string[]) => ({ count: ids.length, done: ids.filter((x) => look.done.has(x)).length, problems: ids.map(look.ref) });
+    const topics: TopicGroupView[] = t.topics.map((g) => ({ concept: look.named(g.concept), topic: g.topic, ...full(g.problems) }));
+    const topicless: TopiclessView = full(t.topicless ?? []);
+    const bytes = new TextEncoder().encode(JSON.stringify({ topics, topicless })).length;
+    if (bytes <= (deps.topicsInlineBytes ?? TOPICS_INLINE_BYTES)) return { topics, topicless };
+    const counted = <T extends { problems?: ProblemRef[] }>({ problems: _, ...rest }: T): Omit<T, "problems"> => rest;
+    return { topics: topics.map(counted), topicless: counted(topicless) };
+  };
+
+  /** A unit's rows: its problems, readings and ties, and the note when its contest year is not whole in his copy. */
+  const unitRows = (look: Look) => (u: Track["units"][number]): { problems: ProblemRef[]; readings: BookRef[]; ties?: Named[]; copyNote?: string } => {
+    const note = look.copyNote(u.problems);
+    return {
+      problems: u.problems.map(look.ref),
+      readings: u.readings.map((x) => look.bookRef(x.source, x.chapter, x.section)),
+      ...(u.ties !== undefined && u.ties.length > 0 ? { ties: u.ties.map(look.named) } : {}),
+      ...(note !== null ? { copyNote: note } : {}),
+    };
+  };
+
+  /** A set problem's place for its trail: its fun track and the unit (contest and year) that holds it. */
+  const placeOfSet = (b: Built, id: string): { place?: { track: string; trackName: string; unit: number; unitTitle: string } } => {
+    for (const t of b.tracks ?? []) {
+      const unit = t.units.findIndex((u) => u.problems.includes(id));
+      if (unit >= 0) return { place: { track: t.id, trackName: t.name, unit, unitTitle: t.units[unit]!.title } };
+    }
+    return {};
+  };
+
+  /** "Continue" on a track: the first idea not yet known, else the first problem not done; null when all are. */
+  const trackNext = (t: Track, look: Look): TrackNext | null => {
+    for (const u of t.units) for (const c of u.concepts) if (look.mastery(c).state !== "mastered") return { kind: "concept", id: c, title: look.named(c).title };
+    for (const u of t.units) for (const x of u.problems) if (!look.done.has(x)) return { kind: "problem", id: x, title: look.ref(x).title };
+    return null;
+  };
 
   const trackConcepts = (t: Track): string[] => [...new Set(t.units.flatMap((u) => u.concepts))];
   const trackProgress = (t: Track, look: Look): { concepts: number; mastered: number; progress: number } => {
@@ -526,6 +624,18 @@ export function createCourse(deps: CourseDeps): Course {
     return null;
   };
 
+  /** Each set's years as yearDamage reads them, kept while the set's parsed file is the same. */
+  const yearCache = new WeakMap<ReadonlyMap<string, SetItem>, Map<number, YearDamage>>();
+  const yearsOf = (_set: string, items: ReadonlyMap<string, SetItem> | null): Map<number, YearDamage> => {
+    if (items === null) return new Map();
+    let years = yearCache.get(items);
+    if (years === undefined) {
+      years = new Map(yearDamage([...items.values()]).map((y) => [y.year, y]));
+      yearCache.set(items, years);
+    }
+    return years;
+  };
+
   const notReady = { ok: false as const, status: 409 as const, error: "not-ready", message: COURSE_NOT_BUILT };
   const notFound = (what: string) => ({ ok: false as const, status: 404 as const, error: "not-found", message: "no " + what + " has this id" });
   const bad = (message: string) => ({ ok: false as const, status: 400 as const, error: "bad-request", message });
@@ -551,16 +661,53 @@ export function createCourse(deps: CourseDeps): Course {
       const t = (r.b.tracks ?? []).find((x) => x.id === id);
       if (t === undefined) return null;
       const look = r.look;
-      const units: UnitView[] = t.units.map((u) => ({
+      const closed: UnitView[] = t.units.map((u) => ({
         id: u.id,
         title: u.title,
         concepts: u.concepts.map((c) => ({ id: c, title: look.named(c).title, gist: look.concepts.get(c)!.one_line, mastery: look.mastery(c), ...(look.concepts.get(c)!.numbered === true ? { numbered: true } : {}) })),
-        problems: u.problems.map(look.ref),
-        readings: u.readings.map((x) => look.bookRef(x.source, x.chapter, x.section)),
+        count: u.problems.length,
+        done: u.problems.filter((x) => look.done.has(x)).length,
         ...(u.group !== undefined ? { group: u.group } : {}),
-        ...(u.ties !== undefined && u.ties.length > 0 ? { ties: u.ties.map(look.named) } : {}),
       }));
-      return { ...head(r.b), track: { id: t.id, group: t.group, name: t.name, progress: trackProgress(t, look).progress, units } };
+      // Start high and never slow: a big track's units go closed, their rows read when one opens. The rows
+      // are made only while they still fit, so a big track never builds the rows it does not send.
+      const budget = deps.unitsInlineBytes ?? UNITS_INLINE_BYTES;
+      const size = (v: unknown): number => new TextEncoder().encode(JSON.stringify(v)).length;
+      let bytes = size(closed);
+      const rows = unitRows(look);
+      const full: UnitView[] = [];
+      for (const [i, u] of t.units.entries()) {
+        if (bytes > budget) break;
+        const own = rows(u);
+        bytes += size(own);
+        full.push({ ...closed[i]!, ...own });
+      }
+      const units = bytes <= budget ? full : closed;
+      const progress = trackProgress(t, look);
+      const allProblems = t.units.flatMap((u) => u.problems);
+      const totals = { concepts: progress.concepts, mastered: progress.mastered, problems: new Set(allProblems).size, done: new Set(allProblems.filter((x) => look.done.has(x))).size };
+      // By contest when its problems are an olympiad's: read from the set each names, never from its text.
+      const contest = t.group === "fun" && allProblems.some((x) => { const set = look.problems.get(x)?.local?.set; return set !== undefined && r.b.sets.get(set)?.kind === "olympiad"; });
+      return {
+        ...head(r.b),
+        track: { id: t.id, group: t.group, name: t.name, progress: progress.progress, units, totals, next: trackNext(t, look), ...(contest ? { contest: true } : {}), ...topicViews(t, look) },
+      };
+    },
+    async unit(trackId, unitId) {
+      const r = await ready();
+      if (r.graph === null) return { ...head(r.b), unit: null };
+      const u = (r.b.tracks ?? []).find((x) => x.id === trackId)?.units.find((x) => x.id === unitId);
+      if (u === undefined) return null;
+      const own = unitRows(r.look)(u);
+      return { ...head(r.b), unit: { problems: own.problems, readings: own.readings, ...(own.ties !== undefined ? { ties: own.ties } : {}), ...(own.copyNote !== undefined ? { copyNote: own.copyNote } : {}) } };
+    },
+    async topic(trackId, concept) {
+      const r = await ready();
+      if (r.graph === null) return { ...head(r.b), problems: null };
+      const t = (r.b.tracks ?? []).find((x) => x.id === trackId);
+      if (t === undefined || t.topics === undefined) return null;
+      const ids = concept === null ? (t.topicless ?? []) : t.topics.find((g) => g.concept === concept)?.problems;
+      return ids === undefined ? null : { ...head(r.b), problems: ids.map(r.look.ref) };
     },
     async concept(id) {
       const r = await ready();
@@ -568,7 +715,8 @@ export function createCourse(deps: CourseDeps): Course {
       const c = r.look.concepts.get(id);
       if (c === undefined) return null;
       const { graph, look } = r;
-      const books = [...new Map(c.spans.map((s: Span) => { const x = look.bookRef(s.source, s.chapter, s.section); return [JSON.stringify(x), x] as const; })).values()];
+      // The topics' own list is no book of his: a topic node is in his books only where a book holds it.
+      const books = [...new Map(c.spans.filter((s: Span) => s.source !== TOPICS_SOURCE.id).map((s: Span) => { const x = look.bookRef(s.source, s.chapter, s.section); return [JSON.stringify(x), x] as const; })).values()];
       const at = look.placeOf(id);
       const edges = (dir: "from" | "to") => [...new Set(graph.edges.filter((e) => e.kind === "prereq" && e[dir === "from" ? "to" : "from"] === id).map((e) => e[dir]))].map(look.named);
       return {
@@ -612,6 +760,7 @@ export function createCourse(deps: CourseDeps): Course {
           done: r.look.done.has(id),
           tries: r.p.attempts.filter((t) => t.problem === id).length,
           ...(set !== null ? { from: set.from } : {}),
+          ...(set !== null ? placeOfSet(r.b, id) : {}),
         },
       };
     },
@@ -722,6 +871,18 @@ function idAfter(path: string, prefix: string): string | null {
   }
 }
 
+/** The track and the concept after API_COURSE_TOPIC, each URI-encoded; concept null for the topicless. */
+function topicParts(path: string, prefix = API_COURSE_TOPIC): { track: string; concept: string | null } | null {
+  const parts = path.slice(prefix.length).split("/");
+  if (parts.length > 2 || parts.some((p) => p === "")) return null;
+  try {
+    const [track, concept] = parts.map(decodeURIComponent);
+    return { track: track!, concept: concept ?? null };
+  } catch {
+    return null;
+  }
+}
+
 export function createCourseApi(course: Course): CourseApi {
   const guarded = async (work: () => Promise<Response | null>): Promise<Response | null> => {
     try {
@@ -750,6 +911,16 @@ export function createCourseApi(course: Course): CourseApi {
         if (path.startsWith(API_COURSE_CONCEPT)) return byId(path, API_COURSE_CONCEPT, "concept", (id) => course.concept(id));
         if (path.startsWith(API_COURSE_PROBLEM)) return byId(path, API_COURSE_PROBLEM, "problem", (id) => course.problem(id));
         if (path.startsWith(API_COURSE_GAME)) return byId(path, API_COURSE_GAME, "game", (id) => course.game(id));
+        if (path.startsWith(API_COURSE_UNIT)) {
+          const parts = topicParts(path, API_COURSE_UNIT);
+          const found = parts === null || parts.concept === null ? null : await course.unit(parts.track, parts.concept);
+          return found === null ? refuse(404, "not-found", "no unit has this id") : json(200, found);
+        }
+        if (path.startsWith(API_COURSE_TOPIC)) {
+          const parts = topicParts(path);
+          const found = parts === null ? null : await course.topic(parts.track, parts.concept);
+          return found === null ? refuse(404, "not-found", "no topic group has this id") : json(200, found);
+        }
         return refuse(404, "not-found", "not found");
       }),
     post: (path, raw) =>

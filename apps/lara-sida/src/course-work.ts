@@ -73,6 +73,10 @@ function hintsBox(body: (n: number) => Record<string, unknown>, count: number, c
 
 // ---- a problem set's text --------------------------------------------------------------------------
 
+/** The quiet line under a statement his copy likely damaged: its words, then "See the original." as the link to the source. */
+export const DAMAGED_WORDS = "This copy may have lost exponents or fractions.";
+export const DAMAGED_SEE = "See the original.";
+
 /** A link's host for its words: "imo-official.org"; the address itself when it does not read. */
 function hostOf(link: string): string {
   try {
@@ -89,8 +93,15 @@ function hostOf(link: string): string {
  */
 export function setStatement(statement: readonly CourseBlock[], from: SetSource, name: string): HTMLElement[] {
   const out: HTMLElement[] = [];
-  if (statement.length > 0) out.push(...blocksView(statement));
-  else {
+  if (statement.length > 0) {
+    out.push(...blocksView(statement));
+    // His copy may have lost exponents or fractions: one quiet line, and the way to the original.
+    if (from.damaged === true) {
+      const warn = el("p", { class: "small muted set-damaged", text: DAMAGED_WORDS });
+      if (from.link !== null) warn.append(" ", el("a", { text: DAMAGED_SEE, attrs: { href: from.link, target: "_blank", rel: "noopener noreferrer" } }));
+      out.push(warn);
+    }
+  } else {
     out.push(el("p", { text: name }));
     out.push(el("p", { class: "muted", text: from.copy === "changed" ? "Your copy, " + from.file + ", no longer holds this problem." : "The text is in " + from.file + ", which is not on this Mac." }));
   }
@@ -102,15 +113,20 @@ export function setStatement(statement: readonly CourseBlock[], from: SetSource,
 
 // ---- a problem -----------------------------------------------------------------------------------
 
+/** The last step of a set problem's trail: its title without the unit's ("IMO 1990 · Problem 6" in "IMO 1990" is "Problem 6"). */
+export function problemTail(title: string, unitTitle: string): string {
+  return title.startsWith(unitTitle + " · ") ? title.slice(unitTitle.length + 3) : title;
+}
+
 export function drawProblem(p: ProblemBody, ctx: WorkContext): Node[] {
   const titleId = uid("p");
-  const tabs = el("div", { class: "tabs", attrs: { "aria-hidden": "true" } }, [el("span", { class: "on", text: p.done ? "Problem · done" : "Problem" })]);
-  // A set's problem is named by its place ("IMO 1976 · Problem 2"); its source is said once, under the statement.
-  if (p.from) tabs.append(el("span", { text: p.title }));
-  else if (p.book) tabs.append(el("span", { text: p.book.section ? p.book.title + " · " + bookPlace(p.book.section.split(" / ").pop() ?? null) : p.book.title }));
+  // A set's problem is named by its place ("IMO 1976 · Problem 2"), said once: the place is the tab, with no "Problem" before it.
+  const tabs = el("div", { class: "tabs", attrs: { "aria-hidden": "true" } }, [el("span", { class: "on", text: (p.from ? p.title : "Problem") + (p.done ? " · done" : "") })]);
+  // A set problem's source is said once, under the statement; a book's problem names its book here.
+  if (!p.from && p.book) tabs.append(el("span", { text: p.book.section ? p.book.title + " · " + bookPlace(p.book.section.split(" / ").pop() ?? null) : p.book.title }));
   const card = el("section", { class: "index problem-card", attrs: { "aria-labelledby": titleId } }, [
     tabs,
-    el("h1", { class: "sr", text: "Problem: " + p.title, attrs: { id: titleId, tabindex: "-1" } }),
+    el("h1", { class: "sr", text: p.from ? p.title : "Problem: " + p.title, attrs: { id: titleId, tabindex: "-1" } }),
     el("div", { class: "q" }, p.from ? setStatement(p.statement, p.from, p.title) : blocksView(p.statement)),
   ]);
   const out: Node[] = [card];

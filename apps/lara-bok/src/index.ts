@@ -63,6 +63,7 @@ export {
   DEFAULT_TAG_BATCH, ingestProblemSets, type IngestOptions, type IngestResult, itemKey, itemName, MAX_STATEMENT_CHARS, UNJUDGED_DIFFICULTY, NONE_FIT, parseProblemSet, type ProblemSet, readTags,
   SET_KINDS, type SetItem, type SetKind, setProblem, setProblemId, SETS_LOG_KEY, SETS_TAG, type TagAnswer, type TagBatch, tagLayout, type TagLayout, tagMessage, TAGS_SCHEMA, UNSCORED,
 } from "./course/problem-sets.ts";
+export { type DamageSign, damageSigns, likelyDamaged, yearCopyNote, type YearDamage, yearDamage } from "./course/set-damage.ts";
 export {
   BATCH_FOUND, BROAD_CONCEPTS, batchShortlist, candidateLine, conceptIndex, type ConceptIndex, KIND_TRACK_WEIGHT, MAX_CANDIDATE_CHARS, MIN_SCORE, PER_PROBLEM, scoreProblem,
   type Scored, setWeights, stem, terms, TITLE_WEIGHT, familyCandidates, familyIndex, PER_FAMILY, TOPIC_FAMILIES,
@@ -73,6 +74,8 @@ export {
   placementProbes, planCurriculum, type Reading, readUnits, repairUnits, reviewPoints, skippableUnits, type Track, TRACK_GROUPS, type TrackGroup,
   type TrackSpec, type Unit, UNITS_SCHEMA, unitsByRule, MAX_UNIT_TIES, MIN_TOPIC_PROBLEMS, type SetUnit, setUnits, unitTies,
 } from "./course/curriculum.ts";
+export { isTopicNode, topicId, topicLayout, type TopicLayout, TOPICS, TOPICS_SOURCE, type TopicSpec, withTopics } from "./course/topics.ts";
+export { topicGroups, type TopicGroup } from "./course/curriculum.ts";
 export { bareChapter, type ChapterRoute, type Routed, routeConcepts, teachingOrder } from "./course/routing.ts";
 export { joinCount, partTokens, readMerged, setsCount, stageDCount } from "./course/counts.ts";
 export {

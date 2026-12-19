@@ -39,7 +39,9 @@ import { liveCheckSteps } from "./livecheck.ts";
 import { explainSceneSteps } from "./explain-scenes.ts";
 import { deviceModelSteps } from "./device-models.ts";
 import { problemSetSteps } from "./problem-sets.ts";
+import { funTopicSteps } from "./fun-topics.ts";
 import { noteAgentSteps } from "./note-agent.ts";
+import { zephiumPairSteps } from "./zephium-pair.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -196,8 +198,12 @@ async function main(): Promise<number> {
     await explainSceneSteps(suite, browser, shots);
     // 11. Problem sets on their own server: a contest-year unit, a statement from his own copy, a concept's puzzles and olympiad problems.
     await problemSetSteps(suite, browser, shots);
+    // 11b. The fun tracks by topic: By contest and By topic, a big track's group read on open, a topic's page.
+    await funTopicSteps(suite, browser, shots);
     // 12. The notebook's agent on its own server with a fake tutor and embedder: the thinned menu, the tutor beside a page or section, explainers of a note.
     await noteAgentSteps(suite, browser, shots);
+    // 13. Settings › Zephium on its own server with an https name: pairing from the page, the code, Paired devices, and inside Zephium.
+    await zephiumPairSteps(suite, browser, shots);
   } finally {
     await browser.close();
     await server.stop();

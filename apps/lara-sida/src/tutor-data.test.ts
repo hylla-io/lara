@@ -28,6 +28,8 @@ test("hints before answers: after a hint on a problem, a bigger hint, then the a
   expect(followUps({ ...hint, hintLevel: 3 }, { problem: "p" }).map((f) => f.label)).toEqual(["Show me the answer"]);
   expect(followUps({ ...hint, gaveAnswer: true }, { problem: "p" })).toEqual([]);
   expect(followUps(hint, { concept: "c" })).toEqual([]);
+  // A note that holds a problem is hinted like one: the same next asks.
+  expect(followUps(hint, { note: "p1/s2" }).map((f) => f.label)).toEqual(["A bigger hint", "Show me the answer"]);
   expect(followUps({ ...hint, blocks: [{ kind: "text", text: "x" }] }, { problem: "p" })).toEqual([]);
   expect(tutorWho(hint.blocks)).toBe("Tutor · a hint, not the answer");
   expect(tutorWho([{ kind: "answer", text: "6" }])).toBe("Tutor · the answer");

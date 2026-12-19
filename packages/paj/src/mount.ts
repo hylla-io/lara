@@ -83,8 +83,10 @@ export interface MountOptions {
   readonly caption?: (sentence: string) => readonly Node[];
   /** False when the page itself says that a scene has no narration yet, so the player does not say it twice. */
   readonly noteUnmade?: boolean;
-  /** A scene chip's words; by default "2. " and the scene's title. The full title stays the chip's tooltip. */
-  readonly chipLabel?: (scene: Scene, index: number) => string;
+  /** A scene chip's words, as text or nodes (a formula drawn small); by default "2. " and the scene's title. The full title stays the chip's tooltip. */
+  readonly chipLabel?: (scene: Scene, index: number) => string | readonly Node[];
+  /** True for a scene whose own picture already shows its words (a card of the step's idea): its captions are hidden, so nothing is said twice. */
+  readonly captionHidden?: (scene: Scene, index: number) => boolean;
   /** One element of the page's own, placed right under the controls (such as a line about the voice). */
   readonly slot?: HTMLElement;
   /** What a paused scene's finished picture captions; see PlayerOptions.posterSentence. */
@@ -204,7 +206,9 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
   const list = el("ol");
   const chips = options.scenes.map((s, i) => {
     const li = el("li");
-    const b = el("button", { type: "button", "data-scene": String(i) }, options.chipLabel ? options.chipLabel(s, i) : i + 1 + ". " + s.title);
+    const label = options.chipLabel ? options.chipLabel(s, i) : i + 1 + ". " + s.title;
+    const b = el("button", { type: "button", "data-scene": String(i) }, typeof label === "string" ? label : undefined);
+    if (typeof label !== "string") for (const n of label) b.appendChild(n);
     if (options.chipLabel) b.setAttribute("title", s.title);
     li.appendChild(b);
     list.appendChild(li);
@@ -305,6 +309,8 @@ export function mountPlayer(host: HTMLElement, options: MountOptions): MountedPl
       captionKey = ck;
       if (captionScene !== v.sceneIndex) {
         captionScene = v.sceneIndex;
+        // The screen reader's live line still says each sentence; only the visible repeat goes.
+        captions.hidden = options.captionHidden?.(v.scene, v.sceneIndex) ?? false;
         capTitle.textContent = v.sceneIndex + 1 + ". " + v.scene.title;
         capText.replaceChildren();
         const spoken = spokenOf(v.scene.narration);

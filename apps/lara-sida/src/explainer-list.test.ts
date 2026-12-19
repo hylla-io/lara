@@ -44,11 +44,20 @@ test("the trail goes up to the list in the page; the scene is the last step and 
   expect(sceneOfHash(LIST_HASH, 5)).toBeNull();
 });
 
-import { stepChipLabel } from "./explainer-list.ts";
+import { ideaChip, stepChipLabel } from "./explainer-list.ts";
 test("a step chip is its number and at most three words", () => {
   expect(stepChipLabel("Watch the values of two x as x comes close to 3", 0)).toBe("1 Watch the values");
   expect(stepChipLabel("From both sides…", 1)).toBe("2 From both sides");
   expect(stepChipLabel("Near the point, not at it", 2)).toBe("3 Near the point");
   expect(stepChipLabel("Why?", 3)).toBe("4 Why");
   expect(stepChipLabel(" — ", 4)).toBe("5");
+});
+
+test("a step chip is the written idea: its number and three words at most, a formula one word kept to be drawn", () => {
+  const words = (idea: string, i: number) => { const c = ideaChip(idea, i); return [c.number, ...c.parts.map((p) => (p.math ? "$" + p.text + "$" : p.text))]; };
+  expect(words("Drop a perpendicular from $P$ to the line.", 1)).toEqual(["2", "Drop", "a", "perpendicular"]);
+  expect(words("$f'(x)$ is the slope of the tangent.", 0)).toEqual(["1", "$f'(x)$", "is", "the"]);
+  expect(words("When $P$ moves.", 2)).toEqual(["3", "When", "$P$", "moves"]);
+  expect(words("Why?", 3)).toEqual(["4", "Why"]);
+  expect(words(" — ", 4)).toEqual(["5"]);
 });

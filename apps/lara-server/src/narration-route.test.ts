@@ -23,6 +23,7 @@ import {
   TYPICAL_SENTENCES,
   typicalSentences,
   type VoiceRef,
+  realAverageUsd,
 } from "./narration-route.ts";
 
 const KEY = { OPENROUTER_API_KEY: "sk-or-not-a-real-key-0123" };
@@ -382,6 +383,22 @@ describe("a made voice stays with its explainer", () => {
 });
 
 describe("the voice for a new explainer", () => {
+  test("its price is the average of what the newest whole voices in this voice really cost; a voice partly from the cache does not count", () => {
+    const at = (h: number) => Date.parse("2026-12-19T00:00:00Z") + h * 3_600_000;
+    const kept = [
+      { voice: DEFAULT_VOICE, at: at(1), wholeUsd: 0.0083 },
+      { voice: DEFAULT_VOICE, at: at(2), wholeUsd: 0.0057 },
+      { voice: DEFAULT_VOICE, at: at(3), wholeUsd: null },
+      { voice: DEFAULT_VOICE, at: at(4), wholeUsd: 0.0048 },
+      { voice: EMMA, at: at(5), wholeUsd: 0.02 },
+      { voice: DEFAULT_VOICE, at: at(6), wholeUsd: 0.0042 },
+      { voice: DEFAULT_VOICE, at: null, wholeUsd: 0.05 },
+    ];
+    expect(realAverageUsd(kept, DEFAULT_VOICE)).toBe(0.0049);
+    expect(realAverageUsd(kept, EMMA)).toBe(0.02);
+    expect(realAverageUsd([], DEFAULT_VOICE)).toBe(null);
+  });
+
   test("typical sentences: the voiced ones' count and length, else 19 of 72 characters", () => {
     const d = typicalSentences([]);
     expect(d).toHaveLength(TYPICAL_SENTENCES);

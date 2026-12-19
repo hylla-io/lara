@@ -539,6 +539,7 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .blist{margin:0 0 12px;padding-left:22px}
 .blist li{margin:0 0 4px}
 .bmath{margin:6px 0 12px;max-width:100%;overflow-x:auto}
+span.bmath{display:block}
 .bmath svg{display:block;max-width:none;fill:currentColor}
 .bquote{margin:0 0 12px;padding-left:16px;border-left:2px solid var(--line-2);color:var(--ink-2)}
 .bfig{margin:0 0 12px}
@@ -584,6 +585,7 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 /* a formula inside a sentence sits on the line's baseline (math-inline.ts sets how far its picture hangs below) */
 .imath.inl{display:inline;vertical-align:baseline;margin:0 -1px;overflow:visible}
 .imath.inl svg{display:inline}
+.nobr{white-space:nowrap}
 .units .more>summary{font-weight:580}
 .later{margin-top:16px}
 /* problems and games */
@@ -628,6 +630,10 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .msg.tutor .ref a{position:relative;color:var(--ink);font-weight:560;text-underline-offset:3px}
 .msg.tutor .ref a::after{content:"";position:absolute;inset:-14px -4px}
 .msg.tutor .bmath{margin:4px 0 16px}
+/* A formula wider than its box scrolls inside it; a soft shade at the edge says there is more (it moves with the scroll).
+   --shade is the colour the box sits on. */
+.bmath{background:linear-gradient(to right,var(--shade,var(--bg)) 30%,transparent) left/28px 100% no-repeat local,linear-gradient(to left,var(--shade,var(--bg)) 30%,transparent) right/28px 100% no-repeat local,radial-gradient(farthest-side at 0 50%,color-mix(in srgb,var(--ink) 22%,transparent),transparent) left/12px 100% no-repeat scroll,radial-gradient(farthest-side at 100% 50%,color-mix(in srgb,var(--ink) 22%,transparent),transparent) right/12px 100% no-repeat scroll}
+.index{--shade:var(--raise)}
 .msg.tutor .btns{margin-top:22px}
 .thinking{display:flex;align-items:center;gap:10px;color:var(--ink-3)}
 .composer .goes{margin-top:6px}
@@ -751,7 +757,7 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
   .explainer .paj-chips ol{padding:0 calc(12px + var(--sar)) 4px calc(12px + var(--sal))}
 }
 .explainer .paj-captions{order:1;min-height:3.2em;text-align:center}
-.explainer .paj-captions p{text-wrap:balance}
+.explainer .paj-captions p{text-wrap:balance;max-height:4.8em;overflow-y:auto;overscroll-behavior:contain}
 .explainer .paj-captions h3{display:none}
 .explainer .paj-captions p>span:not(.paj-on){display:none}
 .explainer .paj-controls{order:2;flex-wrap:nowrap}

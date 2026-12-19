@@ -4,7 +4,7 @@ import { BLOCK_KINDS, blockText, parseReply, REPLY_SCHEMA, type TutorBlock } fro
 import { buildContext, type Mastery, placeKey, type Where, type Work } from "./context.ts";
 import {
   answerValues, enforce, type HintLevel, hintLevelOf, LOCKED_CAPS, locked, lockedReplySchema, NEXT_HINT_LINE, ruleProblems, solutionShape, SPOILER_HELD,
-  turnRules,
+  problemLike, turnRules,
 } from "./hints.ts";
 import { badMath, latexParses, mathAsText } from "./latex.ts";
 import { addNote, type Note, type NotesStore } from "./memory.ts";
@@ -147,10 +147,13 @@ export function createTutor(deps: TutorDeps, resumed?: TutorState): Tutor {
 
   async function answer(question: string, options: AskOptions): Promise<TutorReply> {
     const where = options.where;
-    const problemId = where?.kind === "problem" ? where.problemId : null;
+    // A note that holds a problem is worked like a course problem: its hints climb per note, the answer only when asked plainly.
+    const problemId = where?.kind === "problem" ? where.problemId : where?.kind === "note" && problemLike(where.text) ? placeKey(where) : null;
     const rules = turnRules({ problemId, given: problemId === null ? 0 : (state.hints[problemId] ?? 0), question });
     const notes = deps.notes !== undefined ? await deps.notes.read(deps.learner) : undefined;
-    const related = await findAbout(deps.graph, question, {
+    // What the question is about is searched in what he is looking at too: "How do I solve this?" names nothing alone.
+    const seen = where?.kind === "note" ? where.text : where?.kind === "region" ? (where.text ?? "") : "";
+    const related = await findAbout(deps.graph, (seen.slice(0, 1200) + "\n" + question).trim(), {
       ...(deps.meaning !== undefined ? { meaning: deps.meaning } : {}),
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
     });

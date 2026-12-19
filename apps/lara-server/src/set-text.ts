@@ -9,7 +9,7 @@
  * folder, the search index or a log.
  */
 import { type Graph, type LocalText, type Problem, type Source, sourceMayShare } from "karta";
-import { itemKey, loadMarkdown, parseProblemSet, SET_KINDS, type SetItem, type SetKind, stripGutenberg } from "lara-bok";
+import { itemKey, likelyDamaged, loadMarkdown, parseProblemSet, SET_KINDS, type SetItem, type SetKind, stripGutenberg } from "lara-bok";
 import { isRecord } from "lara-delat";
 
 /** One problem set of course.json, as this server needs it. */
@@ -124,10 +124,42 @@ export function statementBlocks(statement: string): { kind: "text"; text: string
 }
 
 /**
+ * The caution the tutor and the explainer maker read after a statement his copy likely damaged
+ * (lara-bok's likelyDamaged): so neither teaches from numbers that lost their exponents or fractions.
+ */
+export function damagedCaution(link: string | null): string {
+  return (
+    "Caution: this copy of the statement may have lost exponents, subscripts or fractions in extraction (\"12 , 22 , 32\" may stand for 1^2, 2^2, 3^2). " +
+    "Do not teach from its numbers as if they were exact: say that the copy may be damaged, and ask him to check the original" +
+    (link !== null ? " (" + link + ")" : "") +
+    " before working with them."
+  );
+}
+
+/**
+ * withLocalStatements kept while nothing under it changed: the same graph object back while the
+ * course graph and every set's parsed file are the same, so the tutor (which starts afresh on a
+ * new graph object) and the explainers read one graph. Both put a set problem's statement into
+ * their prompt from his own copy, never only its name.
+ */
+export function localStatementsGraph(): (b: { graph: Graph | null; sets: ReadonlyMap<string, SetEntry>; setTexts: SetTexts }) => Graph | null {
+  let last: { graph: Graph; texts: (ReadonlyMap<string, SetItem> | null)[]; ids: string[]; out: Graph } | null = null;
+  return (b) => {
+    if (b.graph === null) return null;
+    const ids = [...b.setTexts.keys()];
+    const texts = ids.map((id) => b.setTexts.get(id) ?? null);
+    if (last !== null && last.graph === b.graph && last.ids.join("\n") === ids.join("\n") && last.texts.every((t, i) => t === texts[i])) return last.out;
+    const out = withLocalStatements(b.graph, b.sets, b.setTexts);
+    last = { graph: b.graph, texts, ids, out };
+    return out;
+  };
+}
+
+/**
  * The graph in memory with each set problem's statement read from his own copy, for the tutor
  * on this Mac: the tutor puts only the problem he asks about into its prompt (lara-larare's
- * context), and the statement only (the parser keeps no answer). Never written: the course
- * folder's graph is left as it is.
+ * context), and the statement only (the parser keeps no answer), with damagedCaution after a
+ * statement his copy likely damaged. Never written: the course folder's graph is left as it is.
  */
 export function withLocalStatements(graph: Graph, sets: ReadonlyMap<string, SetEntry>, texts: SetTexts): Graph {
   let changed = false;
@@ -135,7 +167,8 @@ export function withLocalStatements(graph: Graph, sets: ReadonlyMap<string, SetE
     const t = setTextOf(p, sets, texts);
     if (t === null || t.item === null || t.copy === "shared") return p;
     changed = true;
-    return { ...p, statement: statementBlocks(t.item.statement) };
+    const blocks = statementBlocks(t.item.statement);
+    return { ...p, statement: likelyDamaged(t.item.statement) ? [...blocks, { kind: "text" as const, text: damagedCaution(t.entry.link) }] : blocks };
   });
   return changed ? { ...graph, problems } : graph;
 }

@@ -15,6 +15,18 @@ function words(text: string): string[] {
  * word counts double). Best first; ties by graph order.
  */
 export function conceptsByWords(graph: Graph, question: string): string[] {
+  return scoredByWords(graph, question).map((s) => s.id);
+}
+
+/**
+ * The relevance a concept must reach to be given to the tutor at all: by words, two whole-word hits (or one
+ * that is also in its title), so one common word ("solve") is not enough; by meaning, this cosine similarity.
+ * Below them the tutor gets no concept rather than a wrong one.
+ */
+export const MIN_WORD_SCORE = 4;
+export const MIN_MEANING_SCORE = 0.35;
+
+function scoredByWords(graph: Graph, question: string): { id: string; score: number }[] {
   const terms = [...new Set(words(question))];
   if (terms.length === 0) return [];
   return graph.concepts
@@ -31,7 +43,7 @@ export function conceptsByWords(graph: Graph, question: string): string[] {
     })
     .filter((s) => s.score > 0)
     .sort((a, b) => b.score - a.score || a.i - b.i)
-    .map((s) => s.id);
+    .map((s) => ({ id: s.id, score: s.score }));
 }
 
 export interface MeaningSearch {
@@ -42,12 +54,13 @@ export interface MeaningSearch {
 
 /**
  * What a free question is about: the word match, joined by reciprocal rank fusion with a
- * search by meaning over the concept vectors when an index is given. When the meaning search
- * fails (offline, a model mismatch), the word match answers alone.
+ * search by meaning over the concept vectors when an index is given, each held to its bar
+ * (MIN_WORD_SCORE, MIN_MEANING_SCORE). When the meaning search fails (offline, a model
+ * mismatch), the word match answers alone.
  */
 export async function findAbout(graph: Graph, question: string, options: { meaning?: MeaningSearch; k?: number; signal?: AbortSignal } = {}): Promise<string[]> {
   const k = options.k ?? 5;
-  const byWords = conceptsByWords(graph, question);
+  const byWords = scoredByWords(graph, question).filter((s) => s.score >= MIN_WORD_SCORE).map((s) => s.id);
   let byMeaning: string[] = [];
   if (options.meaning !== undefined) {
     try {
@@ -56,7 +69,7 @@ export async function findAbout(graph: Graph, question: string, options: { meani
         ...(options.meaning.dimensions !== undefined ? { dimensions: options.meaning.dimensions } : {}),
         ...(options.signal !== undefined ? { signal: options.signal } : {}),
       });
-      byMeaning = hits.map((h) => h.id);
+      byMeaning = hits.filter((h) => h.score >= MIN_MEANING_SCORE).map((h) => h.id);
     } catch {
       byMeaning = [];
     }

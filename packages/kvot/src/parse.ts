@@ -125,6 +125,35 @@ const BAR_TOKENS = new Set(["|", "\\vert", "\\lvert", "\\rvert"]);
 const OPENS_BAR = new Set(["\\lvert", "\\lVert"]);
 const CLOSES_BAR = new Set(["\\rvert", "\\rVert"]);
 
+/** A text argument's words and its $…$ formulas, in order; null when it holds none (an escaped \\$ is a dollar sign). */
+function textMathParts(raw: string): { readonly math: boolean; readonly text: string }[] | null {
+  const out: { math: boolean; text: string }[] = [];
+  let words = "";
+  let found = false;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c === "\\") {
+      words += raw.slice(i, i + 2);
+      i++;
+      continue;
+    }
+    if (c === "$") {
+      const end = raw.indexOf("$", i + 1);
+      if (end > i + 1) {
+        out.push({ math: false, text: words });
+        out.push({ math: true, text: raw.slice(i + 1, end) });
+        words = "";
+        found = true;
+        i = end;
+        continue;
+      }
+    }
+    words += c;
+  }
+  out.push({ math: false, text: words });
+  return found ? out : null;
+}
+
 class Parser {
   readonly errors: ParseError[] = [];
   private pos = 0;
@@ -954,8 +983,26 @@ class Parser {
     const raw = this.rawBraced(this.src.slice(start, this.pos));
     if (typeof raw !== "string") return raw;
     const command = name === "text" ? undefined : name;
-    const node: TextNode = { kind: "text", text: raw, ...(command !== undefined ? { command } : {}), id: this.id() };
-    return node;
+    const words = (text: string): TextNode => ({ kind: "text", text, ...(command !== undefined ? { command } : {}), id: this.id() });
+    // Maths inside the text, as "\mbox{if $x<-1$}" in a cases environment: the $…$ parts are maths again.
+    const parts = textMathParts(raw);
+    if (parts === null) return words(raw);
+    const items: MathNode[] = [];
+    for (const part of parts) {
+      if (!part.math) {
+        if (part.text !== "") items.push(words(part.text));
+        continue;
+      }
+      const inner = new Parser(part.text, this.options);
+      inner.ids = this.ids;
+      inner.depth = this.depth + 1;
+      const tree = inner.parseTop();
+      this.ids = inner.ids;
+      // A formula inside the text that does not read stays the text it was.
+      if (inner.errors.length > 0) return words(raw);
+      items.push(tree);
+    }
+    return this.row(items);
   }
 
   private environment(): MathNode {

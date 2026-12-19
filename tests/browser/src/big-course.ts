@@ -107,7 +107,9 @@ export async function bigCourseSteps(suite: Suite, browser: Browser, shots: stri
         assert((await page.locator(".units .rows .row").count()) === 0, "unit rows are drawn before a unit opens");
         assert((await page.locator(".btns a.btn.primary", { hasText: "Continue: Idea 1" }).count()) === 1, "no Continue to the first idea");
         await shot("track");
-        await units.nth(2).locator(":scope > summary").click();
+        // The track came closed: the unit's rows are read from the server when it opens.
+        const [read] = await Promise.all([page.waitForResponse((r) => r.url().includes("/api/course/unit/")), units.nth(2).locator(":scope > summary").click()]);
+        assert(read.ok(), "the unit's rows answered " + read.status());
         await eventually("the third unit's ten ideas", async () => (await page.locator(".units > details[open] > .body > ol.rows .row").count()) === PER_UNIT);
         assert((await page.locator(".units > details[open]").count()) === 1, "opening one unit opened others");
         await shot("track-unit-open", false);

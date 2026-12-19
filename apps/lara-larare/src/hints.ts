@@ -44,6 +44,25 @@ export function asksForAnswer(question: string): boolean {
   return ASKS.some((r) => r.test(question));
 }
 
+const DEFINES = /\b(?:defin(?:e|ed|es|ition)|is\s+called|are\s+called|we\s+say|means\s+that|denotes?)\b|:=|≔|\\coloneqq/iu;
+const ASKS_TO_WORK = /\b(?:prove|show\s+that|find|solve|compute|calculate|evaluate|determine|simplify|factor(?:ise|ize)?|differentiate|integrate|how\s+many|what\s+is\s+the\s+value)\b/iu;
+// An equation with an unknown in it: a letter beside a "=" that is not a definition ("2^x = 8", "x^2 - 5x + 6 = 0").
+const EQUATION = /(?:^|[^A-Za-z\\])[a-z](?:[^A-Za-z]|$)[^=\n]{0,80}(?<![<>!:≤≥])=(?!=)|(?<![<>!:≤≥])=(?!=)[^=\n]{0,80}(?:^|[^A-Za-z\\])[a-z](?:[^A-Za-z]|$)/u;
+
+/**
+ * True when a note holds a problem to work, not an idea to read: it asks to prove, show, find, solve or
+ * work something out, or holds an equation with an unknown, and it is not a definition. Such a note is
+ * tutored like a course problem (hints first, the answer when he asks plainly); any other note is a free question.
+ */
+export function problemLike(text: string): boolean {
+  const t = text.trim();
+  if (t === "" || DEFINES.test(t)) return false;
+  if (ASKS_TO_WORK.test(t)) return true;
+  // An equation alone is one to solve; one inside a sentence ("f(x) = x^2 is an even function") states something.
+  const words = t.replace(/\$[^$]*\$/gu, " ").match(/[A-Za-z]{2,}/gu) ?? [];
+  return EQUATION.test(t.replace(/\$/gu, " ")) && words.length <= 2;
+}
+
 /** The rules for one turn, from the problem he works, the highest hint given so far, and his words. */
 export function turnRules(input: { problemId: string | null; given: number; question: string }): TurnRules {
   if (input.problemId === null) return { problemId: null, maxHint: 3, answerAllowed: true };

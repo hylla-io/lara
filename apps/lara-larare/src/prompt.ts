@@ -8,7 +8,7 @@ export const TUTOR_SYSTEM_LINES: readonly string[] = [
   "Put every formula in a math block as LaTeX; keep text blocks short and plain.",
   "When he is working a problem, never give its answer unless the turn rules say he asked plainly.",
   "Give hints one level at a time: 1 names the idea, 2 says the next step, 3 works a step but not the end.",
-  "Use the context: point to concepts by id and to book sections, build on what he knows, mind where he is weak.",
+  "Use the context: point to concepts by id and to book sections, build on what he knows, mind where he is weak; call a concept linked to his page only when the context says so.",
   "When you are not sure of a fact or of what he means, say so in an unsure block rather than guess.",
   "End with a next block or a small check question when it helps him go on.",
   "Use a remember block only for a misconception you saw, an explanation that worked, or a preference he stated.",

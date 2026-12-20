@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Stroke } from "linje";
 import type { Region } from "./canvas-api.ts";
-import { base64Bytes, createThumbs, MIN_WORLD, type Painter, paintThumb, readableLatex, resultLines, SETTLE_MS, sigKey, type ThumbSnapshot, thumbPlan, thumbSignature } from "./library-thumbs.ts";
+import { base64Bytes, createThumbs, makeThumb, MIN_WORLD, type Painter, paintThumb, pictureBlobs, readableLatex, resultLines, SETTLE_MS, sigKey, type ThumbSnapshot, thumbPlan, thumbSignature } from "./library-thumbs.ts";
 
 const stroke = (id: string, x: number, y: number, color = "currentColor"): Stroke => ({
   meta: { id, tool: "pen", color, baseWidth: 2.6, seed: 3, device: "pencil" },
@@ -129,6 +129,7 @@ test("painting: the paper, each stroke not under a shown result in a colour that
     rect: (_x, _y, w, _h, c) => void calls.push("rect " + Math.round(w) + " " + c),
     path: (_d, c) => void calls.push("path " + c),
     text: (l, _x, _y, _s, c) => void calls.push("text " + l + " " + c),
+    picture: () => void calls.push("picture"),
     marks: (l, d, c) => void calls.push("marks " + l.length + " " + d.length + " " + c),
   };
   const s = snap({
@@ -155,6 +156,7 @@ test("the preview shows what the page shows: the ruling, this device's show choi
     rect: () => undefined,
     path: () => void calls.push("path"),
     text: (l) => void calls.push("text " + l),
+    picture: () => undefined,
     marks: (l, d, c) => void calls.push("marks " + (l.length > 0 ? "lines" : "") + (d.length > 0 ? "dots" : "") + " " + c),
   };
   const conv = region("r", ["a"], { state: "converted", result: { kind: "text", text: "hi" } });
@@ -196,4 +198,67 @@ test("results as plain lines; LaTeX made readable", () => {
   expect(readableLatex("e^{i\\pi} x^n y^{ab}")).toBe("e^iπ xⁿ y^ab");
   expect(base64Bytes("AAAA")).toBe(3);
   expect(base64Bytes("AAA=")).toBe(2);
+});
+
+// ---- a section kept as a picture whose ink was purged ----
+
+const kept = (o: Partial<Region> = {}): Region => region("pic", ["gone1", "gone2"], { rect: { x: 50, y: 60, w: 200, h: 100 }, state: "converted", result: { kind: "image" }, image: { blob: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", width: 400, height: 200 }, inkRemoved: { days: 30 }, ...o });
+const loaded = { tag: "decoded" } as unknown as CanvasImageSource;
+
+test("a picture section with no ink left draws its stored picture in its box; one not loaded is skipped and not counted", () => {
+  const calls: string[] = [];
+  const painter: Painter = {
+    view: () => undefined,
+    rect: () => undefined,
+    path: () => void calls.push("path"),
+    text: () => void calls.push("text"),
+    marks: () => undefined,
+    picture: (img, x, y, w, h) => void calls.push("picture " + (img === loaded) + " " + [x, y, w, h].join(",")),
+  };
+  const asked: string[] = [];
+  const base = snap({ strokes: [stroke("a", 100, 100)], regions: [kept()] });
+  const withPic = { ...base, pictures: (b: string) => (asked.push(b), loaded) };
+  paintThumb(withPic, thumbPlan(withPic), painter);
+  expect(calls).toEqual(["path", "picture true 50,60,200,100"]);
+  expect(asked).toEqual(["cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"]);
+  expect(pictureBlobs(base)).toEqual(["cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"]);
+  // Not loaded yet, or no way given: nothing drawn, and the signature differs from the loaded one.
+  calls.length = 0;
+  const notYet = { ...base, pictures: () => null };
+  paintThumb(notYet, thumbPlan(notYet), painter);
+  paintThumb(base, thumbPlan(base), painter);
+  expect(calls).toEqual(["path", "path"]);
+  expect(thumbSignature(notYet)).not.toBe(thumbSignature(withPic));
+  expect(thumbSignature(base)).toBe(thumbSignature(notYet));
+  // Both: the picture just under the box. Shown as ink: none.
+  calls.length = 0;
+  paintThumb({ ...withPic, regions: [kept({ show: "both" })] }, thumbPlan(withPic), painter);
+  expect(calls).toEqual(["path", "picture true 50,168,200,100"]);
+  calls.length = 0;
+  paintThumb({ ...withPic, regions: [kept({ show: "ink" })] }, thumbPlan(withPic), painter);
+  expect(calls).toEqual(["path"]);
+});
+
+test("a picture whose own ink is still on the page is not drawn from the store (its ink is the picture); other pages' signatures are unchanged", () => {
+  const own = snap({ strokes: [stroke("s1", 60, 70)], regions: [region("pic", ["s1"], { rect: { x: 50, y: 60, w: 200, h: 100 }, state: "converted", result: { kind: "image" }, image: { blob: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", width: 400, height: 200 } })], pictures: () => loaded });
+  expect(pictureBlobs(own)).toEqual([]);
+  const plain = snap();
+  expect(thumbSignature(plain)).toBe(thumbSignature({ ...plain, pictures: () => loaded }));
+  expect(thumbSignature(own).split(".").length).toBe(thumbSignature(plain).split(".").length);
+});
+
+test("makeThumb draws the stored picture onto the canvas when loaded", () => {
+  const drawn: unknown[][] = [];
+  const fakeCanvas = (): HTMLCanvasElement => {
+    const g = new Proxy({} as Record<string, unknown>, {
+      get: (t, k) => (k === "drawImage" ? (...a: unknown[]) => void drawn.push(a) : k in t ? t[k as string] : () => undefined),
+      set: (t, k, v) => ((t[k as string] = v), true),
+    });
+    return { width: 0, height: 0, getContext: () => g, toDataURL: () => "data:image/png;base64,AAAA" } as unknown as HTMLCanvasElement;
+  };
+  const base = snap({ strokes: [], regions: [kept()] });
+  expect(makeThumb({ ...base, pictures: () => null }, fakeCanvas)).not.toBeNull();
+  expect(drawn).toEqual([]);
+  expect(makeThumb({ ...base, pictures: () => loaded }, fakeCanvas)?.strokes).toBe(0);
+  expect(drawn).toEqual([[loaded, 50, 60, 200, 100]]);
 });

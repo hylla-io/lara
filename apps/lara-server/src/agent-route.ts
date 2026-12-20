@@ -60,7 +60,8 @@ export const AGENT_MAX_CALLS_PER_DAY = 60;
 export const MAX_AGENT_REQUEST = 2000;
 const MAX_SELECTION = 2000;
 /** The person's own turn may move and resize, nothing else. */
-const ACT_KINDS = new Set(["move", "resize"]);
+/** What a person does by hand through the agent's engine: moves and resizes, and a section deleted or duplicated as one step (ordna PAGE_ACTIONS; the model is never given these two). */
+const ACT_KINDS = new Set(["move", "resize", "remove", "duplicate"]);
 
 /** Why the agent has no model, in the page's words. */
 export const AGENT_OFF = "No model is set up for the agent on your Mac. Tidy, Line these up and Make this a section still work, by rule.";
@@ -226,7 +227,7 @@ export function createAgentRoute(deps: AgentRouteDeps): AgentRoute {
     const got = body(raw);
     if (got instanceof Response) return got;
     const { page, body: b } = got;
-    if (!Array.isArray(b.actions) || b.actions.length === 0 || b.actions.length > 40 || !b.actions.every((a) => isRecord(a) && ACT_KINDS.has(a.do as string))) return refuse(400, "bad-request", "actions must be 1 to 40 moves or resizes");
+    if (!Array.isArray(b.actions) || b.actions.length === 0 || b.actions.length > 40 || !b.actions.every((a) => isRecord(a) && ACT_KINDS.has(a.do as string))) return refuse(400, "bad-request", "actions must be 1 to 40 moves, resizes, deletions or copies");
     return guarded(async () => json(200, outcomeView(await inTurn(() => act(log, { page, actions: b.actions as never, model: "you", turn: newTurn() })), deps.costKind)));
   };
 

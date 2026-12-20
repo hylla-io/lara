@@ -83,7 +83,11 @@ test("the words for the original ink", () => {
   expect(inkRemovedLine(1)).toBe("The original ink was removed after 1 day.");
   expect(inkKeptLine("7d", false)).toBe("Your original ink is removed 7 days after converting.");
   expect(inkKeptLine("7d", true)).toBe("Your original ink is kept.");
-  expect(inkKeptLine("forever", false)).toBe("Your original ink is kept.");
+  expect(inkKeptLine("forever", false)).toBe("Your original ink is kept, within Keep at most.");
+  expect(inkKeptLine("1y", false)).toBe("Your original ink is removed 1 year after converting.");
+  expect(inkKeptLine("90d", false)).toBe("Your original ink is removed 90 days after converting.");
+  expect(inkRemovedLine(365)).toBe("The original ink was removed after 1 year.");
+  expect(inkRemovedLine(3, "size")).toBe("The original ink was removed to keep your notes within Keep at most (Settings › Storage).");
 });
 
 describe("a picture kept with the old paper's colour", () => {

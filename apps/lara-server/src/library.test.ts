@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { foldCanvas, foldStrokes, outlineStroke, validateEntry } from "lara-delat";
+import { foldCanvas, foldSections, foldStrokes, outlineStroke, validateEntry } from "lara-delat";
 import { bodyLimit, isApiPath } from "./api.ts";
 import { openBlobStore } from "./blobs.ts";
 import { openChangeLog } from "./changelog.ts";
@@ -103,4 +103,29 @@ test("duplicate makes a new page with a copy of the ink and sections, titled as 
   expect(named.body.page.title).toBe("Mine");
   expect((await s.read(await s.route.post("/api/pages/zz/duplicate", ""))).status).toBe(404);
   expect((await s.read(await s.route.post("/api/pages/p1/duplicate", JSON.stringify({ title: "a\u0001" })))).status).toBe(400);
+});
+
+test("duplicate copies a portal and an older section, and the copy's canvas shows them (the device route uses the same plan)", async () => {
+  const s = await setup();
+  const at = (n: number, kind: string, payload: unknown) => ({ id: "00000000-0000-4000-8000-0000000009" + String(10 + n), device: "mac-page", seq: 0, time: 10 + n, kind, payload });
+  await s.log.appendLocal((turn) =>
+    [
+      at(1, "stroke.add", { v: 1, page: "p1", stroke: { v: 1, id: "a", samples: [] } }),
+      at(2, "canvas.region.set", { v: 1, page: "p1", region: { id: "r1", rect: { x: 0, y: 0, w: 10, h: 10 }, strokeIds: ["a"] } }),
+      at(3, "canvas.portal.set", { v: 1, page: "p1", portal: { id: "po", from: { x: 1, y: 1, region: "r1" }, to: { page: "p1", x: 5, y: 5, region: "r1" }, by: "person" } }),
+      at(4, "section.add", { v: 1, page: "p1", section: "sec", order: "V", kind: "ink", ink: { strokeIds: ["a"] }, show: { as: "typed" } }),
+    ].map((x) => ({ ...x, seq: turn.nextSeq("mac-page") })) as never,
+  );
+  const made = await s.read(await s.route.post("/api/pages/p1/duplicate", ""));
+  const id = made.body.page.id as string;
+  const copied = await s.log.entriesOfPage(id);
+  const canvas = foldCanvas(copied, id);
+  const region = canvas.regions[0]!;
+  expect(region.id).not.toBe("r1");
+  expect(canvas.portals.length).toBe(1);
+  expect(canvas.portals[0]).toMatchObject({ from: { region: region.id }, to: { page: id, region: region.id } });
+  const sections = foldSections(copied, id).sections;
+  expect(sections.map((x) => x.kind)).toEqual(["ink"]);
+  expect(sections[0]!.id).not.toBe("sec");
+  expect(sections[0]!.ink!.strokeIds.length).toBe(1);
 });

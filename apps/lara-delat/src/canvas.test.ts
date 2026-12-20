@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { applySettingsPatch, DEFAULT_SETTINGS, inkOriginalOf, inkPurgeDue, originalDays, readRegionResult, readRegionShape, readSettingsPatch } from "./canvas.ts";
+import { applySettingsPatch, capBytes, DEFAULT_SETTINGS, inkCapOf, inkKept, inkOriginalOf, inkPurgeDue, originalDays, readRegionResult, readRegionShape, readSettingsPatch } from "./canvas.ts";
 import { conflicts } from "./conflicts.ts";
 import { ContractError, type Entry, type Json, validateEntry } from "./entry.ts";
 import { type ChangeKind, changeOf, isChangeKind, readChange, targetsOf } from "./kinds.ts";
@@ -160,4 +160,31 @@ test("a purge entry reads: ids, the region and the days it was kept; its targets
   expect(targetsOf(c)).toEqual(["stroke:p1/a", "stroke:p1/b"]);
   expect(() => readChange("stroke.purge", { v: 1, page: "p1", ids: ["a"], days: -1 })).toThrow(ContractError);
   expect(isChangeKind("stroke.purge")).toBe(true);
+});
+
+test("Keep at most: the stops in megabytes or no limit; 200 MB by default; longer kept times", () => {
+  expect(readSettingsPatch({ ink: { cap: 200 } }, "s")).toEqual({ ink: { cap: 200 } });
+  expect(readSettingsPatch({ ink: { cap: "none" } }, "s")).toEqual({ ink: { cap: "none" } });
+  expect(() => readSettingsPatch({ ink: { cap: 123 } }, "s")).toThrow(ContractError);
+  expect(() => readSettingsPatch({ ink: { cap: "200" } }, "s")).toThrow(ContractError);
+  expect(inkCapOf(DEFAULT_SETTINGS)).toBe(200);
+  expect(inkCapOf(applySettingsPatch(DEFAULT_SETTINGS, { ink: { cap: 10000 } }))).toBe(10000);
+  expect(capBytes(50)).toBe(50_000_000);
+  expect(capBytes("none")).toBeNull();
+  expect(originalDays("90d")).toBe(90);
+  expect(originalDays("1y")).toBe(365);
+  expect(readSettingsPatch({ ink: { original: "1y" } }, "s")).toEqual({ ink: { original: "1y" } });
+});
+
+test("kept ink: converted, its result in place of the ink, with ink, none removed", () => {
+  const r = { state: "converted" as const, strokeIds: ["a"], converted: 1 };
+  expect(inkKept(r)).toBe(true);
+  expect(inkKept({ ...r, show: "hand" as const })).toBe(true);
+  expect(inkKept({ ...r, show: "ink" as const })).toBe(false);
+  expect(inkKept({ ...r, show: "both" as const })).toBe(false);
+  expect(inkKept({ ...r, inkRemoved: { days: 3 } })).toBe(false);
+  expect(inkKept({ ...r, strokeIds: [] })).toBe(false);
+  expect(inkKept({ ...r, state: "ink" as const })).toBe(false);
+  // Pinned ink is kept too (it counts), it just never goes.
+  expect(inkKept({ ...r, keepInk: true })).toBe(true);
 });

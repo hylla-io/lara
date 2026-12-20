@@ -205,6 +205,11 @@ button.doubt::after { content: ""; position: absolute; left: 50%; top: 50%; widt
 .bar-words { padding: 0 8px 0 12px; font-size: 14.5px; color: var(--ink-2); }
 #back-chip { color: var(--accent); font-weight: 600; box-shadow: var(--shadow); }
 .toast { width: max-content; max-width: min(34rem, calc(100% - 24px)); margin: 0; padding: 12px 16px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-lift); font-size: 15px; bottom: calc(78px + var(--sab)); }
+/* The notebook's note with its button (showAppletNote): words, then at least 12px, then the button at 44px; long words wrap in the space left. */
+#applet-note { display: flex; align-items: center; gap: 12px; }
+#applet-note[hidden] { display: none; }
+#applet-note > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+#applet-note > .btn { flex: none; min-height: 44px; min-width: 44px; }
 #refused.note { position: absolute; z-index: 35; display: block; left: calc(12px + var(--sal)); bottom: calc(78px + var(--sab)); max-width: min(34rem, calc(100% - 24px)); }
 #refused p { margin: 0 0 8px; }
 #refused textarea { width: 100%; font: 12px/1.4 var(--mono); color: var(--ink); background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-s); }

@@ -89,6 +89,7 @@ export function viewFromEntries(entries: readonly LoggedEntry[], page: string, v
   const all = new Map<string, StrokeIn>();
   const order: string[] = [];
   const hidden = new Set<string>();
+  const purged = new Set<string>();
   for (const { entry } of entries) {
     const p = entry.payload;
     if (!isRecord(p) || p.page !== page) continue;
@@ -100,8 +101,12 @@ export function viewFromEntries(entries: readonly LoggedEntry[], page: string, v
       }
     } else if ((entry.kind === "stroke.hide" || entry.kind === "stroke.show") && Array.isArray(p.ids)) {
       for (const id of p.ids) if (typeof id === "string") (entry.kind === "stroke.hide" ? hidden.add(id) : hidden.delete(id));
+    } else if (entry.kind === "stroke.purge" && Array.isArray(p.ids)) {
+      // Removed for good, as foldStrokes has it: the same view whether the server has reclaimed the bytes (a stub, no xy) or not.
+      for (const id of p.ids) if (typeof id === "string") purged.add(id);
     }
   }
+  for (const id of purged) all.delete(id);
   const folded = foldCanvas(entries, page);
   const regions: RegionIn[] = folded.regions.map((r) => ({
     id: r.id,
@@ -114,11 +119,13 @@ export function viewFromEntries(entries: readonly LoggedEntry[], page: string, v
     ...(r.show !== undefined ? { show: r.show } : {}),
     ...(r.by !== undefined ? { by: r.by as NonNullable<RegionIn["by"]> } : {}),
     ...(r.model !== undefined ? { model: r.model } : {}),
+    ...(r.image !== undefined ? { image: r.image } : {}),
+    ...(r.keepInk === true ? { keepInk: true } : {}),
   }));
   return {
     page,
-    strokes: order.filter((id) => !hidden.has(id)).map((id) => all.get(id)!),
-    hiddenStrokes: order.filter((id) => hidden.has(id)).map((id) => all.get(id)!),
+    strokes: order.filter((id) => !hidden.has(id) && all.has(id)).map((id) => all.get(id)!),
+    hiddenStrokes: order.filter((id) => hidden.has(id) && all.has(id)).map((id) => all.get(id)!),
     regions,
     portals: folded.portals.map((p) => ({ id: p.id, from: p.from, to: p.to, ...(p.label !== undefined ? { label: p.label } : {}), by: p.by })),
     neat: foldNeat(entries, page).map(({ created: _c, ...n }) => n),

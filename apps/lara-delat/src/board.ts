@@ -28,7 +28,7 @@
 import { applySettingsPatch, type CanvasRect, type CanvasView, DEFAULT_SETTINGS, KIND_SETTINGS_SET, type LassoPoint, type PortalFrom, type PortalShape, type PortalTo, type RegionImage, type RegionResult, type RegionShape, type RegionState, type Settings } from "./canvas.ts";
 import { entryTargets, type LoggedEntry } from "./conflicts.ts";
 import type { Entry, Json } from "./entry.ts";
-import { changeOf, isChangeKind, KIND_HAND_SAVE, KIND_PAGE_CREATE, KIND_PAGE_REMOVE, KIND_PAGE_RENAME, KIND_SECTION_ADD, KIND_SECTION_REMOVE, KIND_SECTION_SET, KIND_STROKE_PURGE, readChange } from "./kinds.ts";
+import { changeOf, isChangeKind, isPurgedStub, KIND_HAND_SAVE, KIND_PAGE_CREATE, KIND_PAGE_REMOVE, KIND_PAGE_RENAME, KIND_SECTION_ADD, KIND_SECTION_REMOVE, KIND_SECTION_SET, KIND_STROKE_PURGE, readChange } from "./kinds.ts";
 import { isPageMark, pageLives, writerOrder } from "./page-life.ts";
 import { compareSections, contentFields, type ExplainerContent, type InkContent, type SectionContent, type SectionKind, type SectionShow, type TextContent } from "./sections.ts";
 
@@ -82,6 +82,11 @@ export function foldStrokes<S extends BoardStroke>(entries: readonly LoggedEntry
       // Settings and the hand belong to no page.
       if (change === null || !("page" in change) || change.page !== page) continue;
       if (change.kind === "stroke.add") {
+        // A purged stroke whose bytes the server reclaimed: the purge is final, so no later add of it counts.
+        if (isPurgedStub(change.stroke)) {
+          purged.add(change.stroke.id);
+          continue;
+        }
         const stroke = readStroke(change.stroke as unknown as Json);
         if (!strokes.has(stroke.id) && !purged.has(stroke.id)) {
           strokes.set(stroke.id, stroke);
@@ -136,8 +141,8 @@ export interface CanvasRegion {
   readonly keepInk?: boolean;
   /** When it was first converted (epoch milliseconds): the kept time of its original ink counts from here; converting again restarts nothing. */
   readonly converted?: number;
-  /** Its original ink was removed for good after this many days (a stroke.purge naming it). */
-  readonly inkRemoved?: { readonly days: number };
+  /** Its original ink was removed for good after this many days (a stroke.purge naming it); why "size": to keep within "Keep at most". */
+  readonly inkRemoved?: { readonly days: number; readonly why?: "size" };
 }
 
 /** One version of a section's result in a conflict: the entry that wrote it, and what it wrote. */
@@ -200,7 +205,7 @@ interface LiveRegion {
   changed: number;
   removed: boolean;
   converted?: number;
-  inkRemoved?: { days: number };
+  inkRemoved?: { days: number; why?: "size" };
   /** Result versions not replaced yet, by entry id. */
   heads: Map<string, ResultVersion & { seq: number }>;
   /** Entry ids some write named as replaced: one arriving after its successor is not a head. */
@@ -281,7 +286,7 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
         const c = readChange(KIND_STROKE_PURGE, entry.payload);
         if (c.kind === "stroke.purge" && c.page === page && c.region !== undefined) {
           const r = regions.get(c.region);
-          if (r !== undefined && !r.removed) r.inkRemoved = { days: c.days ?? 0 };
+          if (r !== undefined && !r.removed) r.inkRemoved = { days: c.days ?? 0, ...(c.why === "size" ? { why: "size" as const } : {}) };
         }
       } catch {
         skipped += 1;

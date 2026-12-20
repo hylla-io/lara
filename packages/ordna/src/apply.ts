@@ -139,7 +139,14 @@ function regionShape(r: RegionIn): Record<string, unknown> {
     ...(r.title !== undefined ? { title: r.title } : {}),
     strokeIds: r.strokeIds,
     ...(r.show !== undefined ? { show: r.show } : {}),
+    ...(r.keepInk === true ? { keepInk: true } : {}),
   };
+}
+
+/** The state entry that makes a section's copy what it was: its result (and picture), or nothing for one not converted. */
+function stateOf(r: RegionIn, id: string): Record<string, unknown> | null {
+  if (r.state !== "converted" || r.result === undefined) return null;
+  return { region: id, state: "converted", result: r.result, ...(r.image !== undefined ? { image: r.image } : {}), ...(r.by !== undefined ? { by: r.by } : {}), ...(r.by === "reader" && r.model !== undefined ? { model: r.model } : {}) };
 }
 
 const isTextBox = (r: RegionIn): boolean => r.strokeIds.length === 0 && r.result?.kind === "text";
@@ -151,7 +158,8 @@ export function apply(turn: Turn, view: PageView, options: ApplyOptions = {}): A
   if (!TURN_ID.test(turn.id)) return empty([{ path: "turn.id", reason: "must be 1 to 48 of a-z, 0-9 and -, starting with a letter or digit" }]);
   if (turn.page !== view.page) return empty([{ path: "turn.page", reason: "is " + turn.page + " but the page given is " + view.page }]);
   if ((view.turns ?? []).some((t) => t.id === turn.id)) return empty([{ path: "turn.id", reason: "this turn is already on the page; nothing was written again" }], true);
-  const checked = validateReply({ actions: turn.actions }, contextOf(view));
+  // A turn is applied as the page sent it or as the model's reply was read: the page's own actions are taken here.
+  const checked = validateReply({ actions: turn.actions }, { ...contextOf(view), fromPage: true });
   if (!checked.ok) return empty([...checked.problems]);
 
   const groupInMeta = options.groupInMeta ?? true;
@@ -403,6 +411,12 @@ export function apply(turn: Turn, view: PageView, options: ApplyOptions = {}): A
         emitWithUndo("canvas.portal.set", { portal }, "portal:" + id, undoEntry("canvas.portal.remove", { portal: id }));
         break;
       }
+      case "remove":
+        removeItems(resolveAll(a.items, path), path);
+        break;
+      case "duplicate":
+        duplicateItems(resolveAll(a.items, path), a.dx, a.dy, path);
+        break;
       case "say":
         say.push(a.text);
         break;
@@ -411,6 +425,99 @@ export function apply(turn: Turn, view: PageView, options: ApplyOptions = {}): A
         break;
     }
   });
+
+  /**
+   * The person's Delete, as one step: a section goes with its result and its ink, loose ink goes, a portal goes. Ink is
+   * hidden, never deleted. A removed id never comes back (lara-delat), so undo makes the section again under a new id,
+   * with its shape, result and picture, and shows its ink.
+   */
+  function removeItems(items: readonly Item[], path: string): void {
+    const hide = new Set<string>();
+    const regions: RegionIn[] = [];
+    const portals = new Map<string, PortalIn>();
+    for (const it of items) {
+      if (it.kind === "neat") {
+        problems.push({ path, reason: it.ref + " is a neat drawing; take it back with its own tap. Skipped" });
+        continue;
+      }
+      if (it.region !== undefined) {
+        regions.push(it.region);
+        for (const s of it.region.strokeIds) if (w.strokes.has(s)) hide.add(s);
+        for (const p of w.portals.values()) if (p.from.region === it.region.id) portals.set(p.id, p);
+      } else if (it.portal !== undefined) portals.set(it.portal.id, it.portal);
+      else for (const s of it.strokes) hide.add(s);
+    }
+    // Undo runs its steps backwards: so the last pushed here runs first (the ink shown, then the sections, their results, their portals).
+    const again = new Map<string, string>();
+    for (const r of regions) again.set(r.id, newId("u"));
+    for (const p of portals.values()) {
+      emit("canvas.portal.remove", { portal: p.id });
+      const from = p.from.region !== undefined && again.has(p.from.region) ? { ...p.from, region: again.get(p.from.region)! } : p.from;
+      steps.push({ kind: "entry", entry: undoEntry("canvas.portal.set", { portal: { ...p, id: newId("u"), from } }) });
+    }
+    for (const r of regions) {
+      const id = again.get(r.id)!;
+      emit("canvas.region.remove", { region: r.id });
+      const state = stateOf(r, id);
+      if (state !== null) steps.push({ kind: "entry", entry: undoEntry("canvas.region.state", state) });
+      steps.push({ kind: "entry", entry: undoEntry("canvas.region.set", { region: regionShape({ ...r, id }) }), guard: { target: "region:" + id, expect: "absent" } });
+    }
+    if (hide.size > 0) {
+      emit("stroke.hide", { ids: [...hide] });
+      steps.push({ kind: "entry", entry: undoEntry("stroke.show", { ids: [...hide] }) });
+    }
+  }
+
+  /** The person's Duplicate, as one step: copies by dx, dy under new ids, sections with their results, their ink and their portals. */
+  function duplicateItems(items: readonly Item[], dx: number, dy: number, path: string): void {
+    const strokes = new Set<string>();
+    const regions = new Map<string, RegionIn>();
+    const portals = new Map<string, PortalIn>();
+    for (const it of items) {
+      if (it.kind === "neat") {
+        problems.push({ path, reason: it.ref + " is a neat drawing; it is not copied. Skipped" });
+        continue;
+      }
+      if (it.region !== undefined) {
+        regions.set(it.region.id, it.region);
+        for (const s of it.region.strokeIds) if (w.strokes.has(s)) strokes.add(s);
+        for (const p of w.portals.values()) if (p.from.region === it.region.id) portals.set(p.id, p);
+      } else if (it.portal !== undefined) portals.set(it.portal.id, it.portal);
+      else for (const s of it.strokes) strokes.add(s);
+    }
+    const copyOf = new Map<string, string>();
+    const made: string[] = [];
+    for (const old of strokes) {
+      const id = newId("c");
+      emit("stroke.add", { stroke: movedStroke(w.strokes.get(old)!, dx, dy, id) });
+      copyOf.set(old, id);
+      made.push(id);
+    }
+    if (made.length > 0) steps.push({ kind: "entry", entry: undoEntry("stroke.hide", { ids: made }) });
+    const regionCopy = new Map<string, string>();
+    for (const r of regions.values()) {
+      const id = newId("d");
+      regionCopy.set(r.id, id);
+      const next: RegionIn = {
+        ...r,
+        id,
+        rect: translate(r.rect, dx, dy),
+        ...(r.lasso !== undefined ? { lasso: r.lasso.map((q) => [round2(q[0] + dx), round2(q[1] + dy)] as const) } : {}),
+        strokeIds: r.strokeIds.flatMap((s) => (copyOf.has(s) ? [copyOf.get(s)!] : [])),
+      };
+      emit("canvas.region.set", { region: regionShape(next) });
+      const state = stateOf(r, id);
+      if (state !== null) emit("canvas.region.state", state);
+      steps.push({ kind: "entry", entry: undoEntry("canvas.region.remove", { region: id }), guard: { target: "region:" + id, expect: fingerprint(w, "region:" + id) } });
+    }
+    for (const p of portals.values()) {
+      const id = newId("l");
+      const fromRegion = p.from.region !== undefined ? regionCopy.get(p.from.region) : undefined;
+      const portal: PortalIn = { ...p, id, from: { ...p.from, x: round2(p.from.x + dx), y: round2(p.from.y + dy), ...(fromRegion !== undefined ? { region: fromRegion } : {}) } };
+      if (portal.from.region !== undefined && fromRegion === undefined) delete (portal.from as { region?: string }).region;
+      emitWithUndo("canvas.portal.set", { portal }, "portal:" + id, undoEntry("canvas.portal.remove", { portal: id }));
+    }
+  }
 
   function align(a: ActionOf<"align">, path: string): void {
     const items = resolveAll(a.items, path);

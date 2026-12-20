@@ -21,6 +21,7 @@ import { mountZephiumPair } from "./zephium-pair.ts";
 import { mountSpeechSettings } from "./speech-settings.ts";
 import { mountModels } from "./models-view.ts";
 import { mountDeviceCheck } from "./device-check.ts";
+import { mountStorage } from "./storage-view.ts";
 
 const shell = mountShell({ place: "settings" });
 
@@ -222,6 +223,10 @@ mountDeviceCheck(must<HTMLElement>("#away-check"));
 // ---- speech to text (speech-settings.ts) ------------------------------------------------------------------
 
 mountSpeechSettings(must<HTMLElement>("#speech-sect"));
+
+// ---- Storage: kept original ink, how long and how much, and what everything takes (storage-view.ts) -------
+
+void mountStorage().load();
 
 // ---- Zephium: pairing from this page (zephium-pair.ts) ----------------------------------------------
 

@@ -105,6 +105,17 @@ export class FakeServer implements SyncTransport {
     this.keepalives.push({ method, path, body });
   }
 
+  /** Sections holding their ink out of the page's load, by section id: their stroke ids (the Mac's held=count). */
+  readonly held = new Map<string, readonly string[]>();
+  /** Section ink asked for, by section id, in order. */
+  readonly sectionAsks: string[] = [];
+
+  async sectionInk(_page: string, region: string): Promise<readonly unknown[] | null> {
+    this.sectionAsks.push(region);
+    if (this.down) return null;
+    return (this.held.get(region) ?? []).filter((id) => this.strokes.has(id) && !this.hidden.has(id)).map((id) => this.strokes.get(id)!);
+  }
+
   async pullStrokes(_page: string, since: string | null): Promise<PullAnswer> {
     this.pulls += 1;
     if (this.down) return { kind: "unreachable" };
@@ -115,9 +126,10 @@ export class FakeServer implements SyncTransport {
     const hiddenIds = since === null ? [...this.hidden] : [...new Set(later.filter((e) => e.kind === "hide").map((e) => e.id))];
     return {
       kind: "ok",
-      strokes: ids.filter((id) => this.strokes.has(id) && !this.hidden.has(id)).map((id) => this.strokes.get(id)!),
+      strokes: ids.filter((id) => this.strokes.has(id) && !this.hidden.has(id) && ![...this.held.values()].some((h) => h.includes(id))).map((id) => this.strokes.get(id)!),
       hidden: hiddenIds.filter((id) => this.hidden.has(id)),
       cursor: "1." + this.log.length,
+      ...(this.held.size > 0 ? { held: [...this.held].map(([region, ids]) => ({ region, count: ids.length, bytes: ids.length * 100 })) } : {}),
     };
   }
 

@@ -47,7 +47,7 @@ describe("phoneCardSpot", () => {
 
 describe("dotBox", () => {
   test("a section's dot: 44 by 44 round its top right corner", () => {
-    expect(dotBox(box(22, 112, 162, 164))).toEqual(box(162, 90, 44, 44));
+    expect(dotBox(box(22, 112, 162, 164))).toEqual(box(174, 78, 44, 44));
   });
 });
 

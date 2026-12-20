@@ -171,6 +171,12 @@ export function describeActions(actions: readonly { readonly [key: string]: Json
       case "resize":
         did.push("resized " + refName(a.section, names));
         break;
+      case "remove":
+        did.push("deleted " + listWords(Array.isArray(a.items) ? a.items : [], names));
+        break;
+      case "duplicate":
+        did.push("duplicated " + listWords(Array.isArray(a.items) ? a.items : [], names));
+        break;
       case "align":
         did.push("lined up " + listWords(Array.isArray(a.items) ? a.items : [], names));
         break;

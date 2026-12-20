@@ -142,8 +142,11 @@ test("what the Mac writes, pulled into the host's log, folds on the page as the 
   expect((await call(w.api, "GET", "/api/strokes?page=p1")).body.strokes).toEqual(JSON.parse(JSON.stringify((await s.strokes.list("p1")).strokes)));
   expect((await call(w.api, "GET", "/api/sections?page=p1")).body.sections).toEqual(JSON.parse(JSON.stringify(await s.sections.list("p1"))));
   expect((await call(w.api, "GET", "/api/pages")).body.pages).toEqual(JSON.parse(JSON.stringify(await s.pages.list())));
+  // m1 is the ink of a converted section shown as its result: kept out of the page's load, counted, fetched on asking.
   const opened = await w.ink.open();
-  expect(opened.visible.map((x) => x.meta.id)).toEqual(["m1"]);
+  expect(opened.visible.map((x) => x.meta.id)).toEqual([]);
+  expect(w.ink.held).toEqual([{ region: "r9", count: 1, bytes: expect.any(Number) }]);
+  expect((await w.ink.sectionInk("r9", ["m1", "m2"])).map((x) => x.meta.id)).toEqual(["m1"]);
 });
 
 test("losing the IndexedDB cache loses nothing: the board is read again from the host's log", async () => {
@@ -157,7 +160,10 @@ test("losing the IndexedDB cache loses nothing: the board is read again from the
   expect((await board.open()).fromCache).toBe(false);
   expect((await call(api, "GET", "/api/canvas?page=p1")).body).toEqual(before);
   const ink = new LogInk({ page: "p1", board, api, level: () => "default", kv: w.host.kv });
-  expect((await ink.open()).visible.map((s) => s.meta.id)).toEqual(["s1", "s3"]);
+  // s1 and s3 are the ink of r1, converted to text: counted, not loaded, and there when asked for.
+  expect((await ink.open()).visible.map((s) => s.meta.id)).toEqual([]);
+  expect(ink.held).toEqual([{ region: "r1", count: 2, bytes: expect.any(Number) }]);
+  expect((await ink.sectionInk("r1", ["s1", "s3"])).map((s) => s.meta.id)).toEqual(["s1", "s3"]);
   // A cache whose cursor is not the kept one is not trusted either.
   const stale = new MemoryBoardCache();
   stale.value = { cursor: 1, entries: [] };

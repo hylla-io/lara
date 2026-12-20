@@ -34,6 +34,10 @@ export interface RegionIn {
   readonly show?: string;
   readonly by?: "reader" | "person";
   readonly model?: string;
+  /** The picture it was read from, or that it was kept as: copied with it (lara-delat RegionImage). */
+  readonly image?: { readonly blob: string; readonly width: number; readonly height: number };
+  /** "Keep this ink": copied with it. */
+  readonly keepInk?: boolean;
 }
 
 export interface PortalEnd {

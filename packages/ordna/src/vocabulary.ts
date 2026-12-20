@@ -122,7 +122,22 @@ export const ACTIONS = [
   action("ask", "A question for the person when you need them to choose; nothing else waits on it.", { question: { t: "str", min: 1, max: LIMITS.askText } }, []),
 ] as const satisfies readonly ObjSpec[];
 
+/**
+ * Actions only the person's own page sends (the Select bar's Delete and Duplicate): one turn, one undo, done where the
+ * ink is (the Mac, or the device's log) so a section's hidden ink is never loaded for them. Never offered to the model
+ * (not in its schema, tools or prompt) and refused in its reply.
+ */
+export const PAGE_ACTIONS = [
+  action("remove", "Take items off the page as one step: a section with its result and its ink, loose ink, a portal. Ink is hidden, never deleted; one undo brings it all back.", { items: ITEMS(1) }, []),
+  action("duplicate", "Copy items by dx, dy as one step: a section with its result and its ink, loose ink, a portal.", { items: ITEMS(1), dx: coord("right is +"), dy: coord("down is +") }, []),
+] as const satisfies readonly ObjSpec[];
+/** The page-only actions' names. */
+export const PAGE_ACTION_NAMES: readonly string[] = PAGE_ACTIONS.map((a) => a.props.do.value);
+
+/** One action the model may write. */
 export const ACTION = { t: "any", key: "do", of: ACTIONS } as const satisfies Spec;
+/** One action of a turn: the model's, or the page's own. */
+export const ANY_ACTION = { t: "any", key: "do", of: [...ACTIONS, ...PAGE_ACTIONS] } as const satisfies Spec;
 
 /** What the model writes: its actions, in order. */
 export const REPLY = {
@@ -130,13 +145,20 @@ export const REPLY = {
   props: { actions: { t: "arr", of: ACTION, min: 1, max: LIMITS.actions } },
   desc: "One agent turn: the actions, in order. End with say (and ask when you need the person).",
 } as const satisfies Spec;
+/** A turn the person's page sends: the same, with the page's own actions too. */
+export const PAGE_REPLY = {
+  t: "obj",
+  props: { actions: { t: "arr", of: ANY_ACTION, min: 1, max: LIMITS.actions } },
+  desc: "One turn from the page: the actions, in order.",
+} as const satisfies Spec;
 
 export type Shape = Infer<typeof SHAPE>;
 export type Label = Infer<typeof LABEL>;
-export type Action = Infer<typeof ACTION>;
-export type Reply = Infer<typeof REPLY>;
+export type Action = Infer<typeof ANY_ACTION>;
+export type Reply = Infer<typeof PAGE_REPLY>;
 export type ActionName = Action["do"];
 export type ActionOf<N extends ActionName> = Extract<Action, { readonly do: N }>;
+/** The actions the model may use. */
 export const ACTION_NAMES: readonly ActionName[] = ACTIONS.map((a) => a.props.do.value);
 
 /** The cost of a turn, as the sheet shows it. */

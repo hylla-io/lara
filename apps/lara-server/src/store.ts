@@ -10,7 +10,7 @@
 import { join } from "node:path";
 import { decodeStroke, strokeFromJson, type StrokeJson, strokeToJson } from "linje";
 import { isPageId, parseIds } from "lara-sida";
-import { changeOf, cursorAt, cursorPosition, type Entry, foldStrokes, isRecord, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, payloadBytes, sha256Hex, writerOrder } from "lara-delat";
+import { changeOf, cursorAt, cursorPosition, type Entry, foldStrokes, isPurgedStub, isRecord, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, payloadBytes, sha256Hex, writerOrder } from "lara-delat";
 import type { ChangeLog, IndexRow, LogFiles } from "./changelog.ts";
 
 /** The device id of the Mac's own page in the change log. */
@@ -42,6 +42,18 @@ export interface StrokeChanges {
   readonly hidden: readonly string[];
   readonly cursor: string;
   readonly skipped: number;
+  /**
+   * Asked with held: the ink converted sections keep out of sight, left out of strokes and counted here instead, one row
+   * per section (its strokes not hidden or purged, and their bytes as the log holds them). "Show my ink" fetches it.
+   */
+  readonly held?: readonly HeldCount[];
+}
+
+/** One section's kept ink, left out of a page's load: how many strokes, and their bytes. */
+export interface HeldCount {
+  readonly region: string;
+  readonly count: number;
+  readonly bytes: number;
 }
 
 export interface StrokeStore {
@@ -56,7 +68,9 @@ export interface StrokeStore {
    */
   applyOps(page: string, ops: readonly unknown[], options: { inkStored: boolean }): Promise<OpResult[]>;
   /** The page's strokes since a cursor this store gave (null: from the start). */
-  changes(page: string, since: string | null): Promise<StrokeChanges>;
+  changes(page: string, since: string | null, held?: ReadonlyMap<string, string>): Promise<StrokeChanges>;
+  /** The visible strokes of a page with these ids (a section's kept ink, fetched by "Show my ink"), oldest first. */
+  some(page: string, ids: ReadonlySet<string>): Promise<StrokeJson[]>;
 }
 
 const STROKE_KINDS: ReadonlySet<string> = new Set(["stroke.add", "stroke.hide", "stroke.show", "stroke.purge"]);
@@ -234,7 +248,8 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
         for (const { entry: e } of await log.select((row) => row.kind === "stroke.add" && row.page === page && row.targets.some((t) => wanted.has(t)))) {
           try {
             const change = changeOf(e);
-            if (change?.kind !== "stroke.add") continue;
+            // A purged stroke's stub is no stroke: the add of a purged id stays dropped, as the fold drops it.
+            if (change?.kind !== "stroke.add" || isPurgedStub(change.stroke)) continue;
             const s = strokeToJson(strokeFromJson(change.stroke));
             if (!first.has(s.id)) first.set(s.id, strokeText(s));
           } catch {
@@ -249,7 +264,7 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
       }
       return results as OpResult[];
     },
-    async changes(page, since) {
+    async changes(page, since, held) {
       checkPage(page);
       let pos = 0;
       if (since !== null) {
@@ -269,6 +284,23 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
         if (t?.kind === "stroke.hide" || t?.kind === "stroke.purge") continue;
         if (add.at > pos || (t !== undefined && t.at > pos)) send.add(id);
       }
+      // Kept ink a converted section holds out of sight: counted, never sent with the page.
+      let heldCounts: HeldCount[] | undefined;
+      if (held !== undefined) {
+        const tally = new Map<string, { count: number; bytes: number }>();
+        for (const [id, add] of firstAdd) {
+          const region = held.get(id);
+          if (region === undefined) continue;
+          send.delete(id);
+          const t = lastToggle.get(id);
+          if (t?.kind === "stroke.hide" || t?.kind === "stroke.purge") continue;
+          const c = tally.get(region) ?? { count: 0, bytes: 0 };
+          c.count += 1;
+          c.bytes += add.bytes;
+          tally.set(region, c);
+        }
+        heldCounts = [...tally].map(([region, c]) => ({ region, count: c.count, bytes: c.bytes }));
+      }
       const prefix = "stroke:" + page + "/";
       const entries = send.size === 0 ? [] : await log.select((row) => row.kind === "stroke.add" && row.page === page && row.targets.some((t) => t.startsWith(prefix) && send.has(t.slice(prefix.length))));
       const byId = new Map<string, { at: number; stroke: StrokeJson }>();
@@ -276,7 +308,8 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
       for (const { at, entry: e } of entries) {
         try {
           const change = changeOf(e);
-          if (change?.kind !== "stroke.add") continue;
+          // A purged stroke's stub (its purge not here yet) is neither a stroke nor unreadable.
+          if (change?.kind !== "stroke.add" || isPurgedStub(change.stroke)) continue;
           const s = strokeToJson(strokeFromJson(change.stroke));
           if (!byId.has(s.id)) byId.set(s.id, { at, stroke: s });
         } catch {
@@ -284,7 +317,29 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
         }
       }
       const strokes = [...byId.values()].sort((a, b) => a.at - b.at).map((s) => s.stroke);
-      return { strokes, hidden, cursor, skipped };
+      return { strokes, hidden, cursor, skipped, ...(heldCounts !== undefined ? { held: heldCounts } : {}) };
+    },
+    async some(page, ids) {
+      checkPage(page);
+      if (ids.size === 0) return [];
+      const { firstAdd, lastToggle } = strokeRows(log.rows(), page);
+      const want = new Set<string>();
+      for (const id of ids) {
+        const t = lastToggle.get(id);
+        if (firstAdd.has(id) && t?.kind !== "stroke.hide" && t?.kind !== "stroke.purge") want.add("stroke:" + page + "/" + id);
+      }
+      const byId = new Map<string, { at: number; stroke: StrokeJson }>();
+      for (const { at, entry: e } of await log.select((row) => row.kind === "stroke.add" && row.page === page && row.targets.some((t) => want.has(t)))) {
+        try {
+          const change = changeOf(e);
+          if (change?.kind !== "stroke.add" || isPurgedStub(change.stroke)) continue;
+          const s = strokeToJson(strokeFromJson(change.stroke));
+          if (!byId.has(s.id)) byId.set(s.id, { at, stroke: s });
+        } catch {
+          // A stroke that does not read is left where it is.
+        }
+      }
+      return [...byId.values()].sort((a, b) => a.at - b.at).map((s) => s.stroke);
     },
   };
 }

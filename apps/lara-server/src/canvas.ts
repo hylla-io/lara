@@ -25,7 +25,12 @@ import {
   type FoldedCanvas,
   foldSettings,
   inkOriginalOf,
-  inkPurgeDue,
+  inkCapOf,
+  inkHeldBack,
+  inkKept,
+  type KeepPlan,
+  keepPlan,
+  type KeptSection,
   isChangeKind,
   isPageId,
   type Json,
@@ -33,7 +38,6 @@ import {
   MAX_PAYLOAD_BYTES,
   payloadBytes,
   type PortalShape,
-  originalDays,
   readChange,
   type RegionImage,
   type RegionResult,
@@ -43,7 +47,7 @@ import {
   type SettingsPatch,
   DEFAULT_SETTINGS,
 } from "lara-delat";
-import type { ChangeLog, LocalTurn } from "./changelog.ts";
+import type { ChangeLog, IndexRow, LocalTurn } from "./changelog.ts";
 import { MAC_PAGE_DEVICE } from "./store.ts";
 
 export type Region = CanvasRegion;
@@ -100,12 +104,29 @@ export interface CanvasStore {
   converting(): Promise<Region[]>;
   /** Whether a region's image (on any page, now or before) names this blob. */
   hasBlob(key: string): Promise<boolean>;
+  /**
+   * Removes for good the kept original ink that is due, on every page: past the kept time, then, while the rest is over
+   * "Keep at most", the oldest not pinned (lara-delat keepPlan). One stroke.purge for each section. The Mac alone does
+   * this: when a page is opened, and once a day. Resolves how many sections lost their ink.
+   */
+  sweepInk(): Promise<number>;
+  /** The kept ink now, by the same plan: its size, the pinned part, and when the next goes. */
+  keptInk(): Promise<KeepPlan & { readonly cap: ReturnType<typeof inkCapOf>; readonly original: ReturnType<typeof inkOriginalOf> }>;
+  /** The strokes of a page that a converted section keeps out of sight, by stroke id: the section's id. */
+  heldInk(page: string): Promise<Map<string, string>>;
 }
 
 /** stroke.purge is read too: a section whose original ink was removed says so. */
 const CANVAS_KINDS = new Set(["canvas.region.set", "canvas.region.remove", "canvas.region.state", "canvas.portal.set", "canvas.portal.remove", "canvas.view.set", "stroke.purge"]);
 
-export function createCanvasStore(options: { log: ChangeLog; now: () => number; newId: () => string }): CanvasStore {
+export function createCanvasStore(options: {
+  log: ChangeLog;
+  now: () => number;
+  newId: () => string;
+  /** A stroke's bytes as the log holds them (its add's line); given in tests to stand for large ink. */
+  inkBytes?: (row: IndexRow) => number;
+}): CanvasStore {
+  const inkBytes = options.inkBytes ?? ((row: IndexRow) => row.bytes);
   const { log } = options;
   const checkPage = (page: string): void => {
     if (!isPageId(page)) throw new CanvasInputError("page must be 1 to 64 of a-z, 0-9 and -, starting with a letter or digit");
@@ -159,25 +180,66 @@ export function createCanvasStore(options: { log: ChangeLog; now: () => number; 
   };
 
   /**
-   * The original ink of each converted section past the kept time (settings ink.original, 30 days by default), removed
-   * for good by one stroke.purge entry each, which every device folds the same. Done by the Mac when the page is read;
-   * the clock is the store's own (options.now), so a test gives it.
+   * Every page's kept original ink (lara-delat inkKept), with its bytes as the log holds its strokes: read again only
+   * when the log has grown. The bytes of a stroke are the length of its first add's line.
    */
-  const purgeDue = async (page: string, f: FoldedCanvas): Promise<FoldedCanvas> => {
-    const original = inkOriginalOf(await settings());
-    const days = originalDays(original);
-    if (days === null) return f;
-    const now = options.now();
-    const due = f.regions.filter((r) => inkPurgeDue(r, original, now));
-    if (due.length === 0) return f;
-    await log.appendLocal((turn) => due.map((r) => entry(turn, "stroke.purge", { page, ids: [...r.strokeIds], region: r.id, days })));
-    return fold(page);
+  let keptAt = -1;
+  let keptCache: { kept: KeptSection[]; strokes: Map<string, readonly string[]> } = { kept: [], strokes: new Map() };
+  /** Each page's kept sections, folded again only when the page's canvas entries changed. */
+  const keptByPage = new Map<string, { at: number; regions: readonly Region[] }>();
+  const kept = async (): Promise<typeof keptCache> => {
+    const head = log.head();
+    if (head === keptAt) return keptCache;
+    const rows = log.rows();
+    const lastAt = new Map<string, number>();
+    const bytes = new Map<string, number>();
+    for (const r of rows) {
+      if (r.page !== null && CANVAS_KINDS.has(r.kind)) lastAt.set(r.page, r.at);
+      if (r.kind === "stroke.add") for (const t of r.targets) if (!bytes.has(t)) bytes.set(t, inkBytes(r));
+    }
+    const out: KeptSection[] = [];
+    const strokes = new Map<string, readonly string[]>();
+    for (const [page, at] of [...lastAt].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+      let had = keptByPage.get(page);
+      if (had === undefined || had.at !== at) keptByPage.set(page, (had = { at, regions: (await fold(page)).regions.filter((r) => inkKept(r)) }));
+      for (const r of had.regions) {
+        let n = 0;
+        for (const id of r.strokeIds) n += bytes.get("stroke:" + page + "/" + id) ?? 0;
+        out.push({ page, region: r.id, converted: r.converted!, bytes: n, pinned: r.keepInk === true });
+        strokes.set(page + "/" + r.id, r.strokeIds);
+      }
+    }
+    keptCache = { kept: out, strokes };
+    keptAt = head;
+    return keptCache;
   };
+  const plan = async (): Promise<{ plan: KeepPlan; strokes: Map<string, readonly string[]>; s: Settings }> => {
+    const s = await settings();
+    const k = await kept();
+    return { plan: keepPlan(k.kept, { original: inkOriginalOf(s), cap: inkCapOf(s) }, options.now()), strokes: k.strokes, s };
+  };
+  // One sweep at a time: a page opened during the daily sweep waits for it, and never writes a purge twice.
+  let sweeping: Promise<number> | null = null;
+  const sweepInk = (): Promise<number> =>
+    (sweeping ??= (async () => {
+      try {
+        const { plan: p, strokes } = await plan();
+        if (p.due.length === 0) return 0;
+        await log.appendLocal((turn) =>
+          p.due.map((d) => entry(turn, "stroke.purge", { page: d.page, ids: [...(strokes.get(d.page + "/" + d.region) ?? [])], region: d.region, days: d.days, ...(d.why === "size" ? { why: "size" } : {}) })),
+        );
+        return p.due.length;
+      } finally {
+        sweeping = null;
+      }
+    })());
 
   return {
     async get(page) {
       checkPage(page);
-      const f = await purgeDue(page, await fold(page));
+      // The Mac decides what kept ink goes, when a page is opened (and once a day): what is due goes before it is read.
+      await sweepInk();
+      const f = await fold(page);
       return { page, regions: f.regions, portals: f.portals, ...(f.view !== undefined ? { view: f.view } : {}) };
     },
     async region(page, id) {
@@ -248,6 +310,17 @@ export function createCanvasStore(options: { log: ChangeLog; now: () => number; 
       const pages = new Set(log.rows().filter((r) => CANVAS_KINDS.has(r.kind) && r.page !== null).map((r) => r.page as string));
       const out: Region[] = [];
       for (const page of pages) out.push(...(await fold(page)).regions.filter((r) => r.state === "converting"));
+      return out;
+    },
+    sweepInk,
+    async keptInk() {
+      const { plan: p, s } = await plan();
+      return { ...p, cap: inkCapOf(s), original: inkOriginalOf(s) };
+    },
+    async heldInk(page) {
+      checkPage(page);
+      const out = new Map<string, string>();
+      for (const r of (await fold(page)).regions) if (inkHeldBack(r)) for (const id of r.strokeIds) out.set(id, r.id);
       return out;
     },
     async hasBlob(key) {

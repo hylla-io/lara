@@ -45,6 +45,12 @@ export interface ThumbSnapshot {
   readonly pattern?: Paper;
   /** How each section shows on this device (canvas-regions.ts shownAs); its own kept choice when left out. */
   readonly show?: (r: Region) => ShowMode;
+  /**
+   * The decoded picture kept under a blob key (a section kept as a picture whose own ink is gone), or null when it is not
+   * loaded yet. Left out: no stored picture is drawn. A picture that is not there is skipped, and the signature does not
+   * count it as drawn, so the preview is drawn again once it is.
+   */
+  readonly pictures?: (blob: string) => CanvasImageSource | null;
 }
 
 /** The ruling's colour on white paper: the page's --rule (canvas-look.ts). */
@@ -53,6 +59,18 @@ export const THUMB_RULE = "rgba(27,26,24,.10)";
 const RULE_ALPHA = 0.22;
 
 const modeOf = (s: ThumbSnapshot, r: Region): ShowMode => s.show?.(r) ?? shownAs(r, undefined);
+
+/**
+ * The sections whose stored picture the preview shows: kept as a picture, the picture named, none of their own ink left on
+ * the page (as the notebook draws it: pictureResult), and their result not hidden.
+ */
+export function pictureRegions(s: ThumbSnapshot): Region[] {
+  const own = new Set(s.strokes.map((st) => st.meta.id));
+  return s.regions.filter((r) => r.result?.kind === "image" && r.image !== undefined && !r.strokeIds.some((id) => own.has(id)) && resultPlace(r, modeOf(s, r)) !== null);
+}
+
+/** The blob keys the preview needs decoded before it is drawn: for the page to load, then pass in `pictures`. */
+export const pictureBlobs = (s: ThumbSnapshot): string[] => [...new Set(pictureRegions(s).map((r) => r.image!.blob))];
 
 /** A short signature of what the preview shows: the strokes (count, and each one's first point and size), the sections' states and the paper. */
 export function thumbSignature(s: ThumbSnapshot): string {
@@ -63,7 +81,10 @@ export function thumbSignature(s: ThumbSnapshot): string {
   }
   let r = 0;
   for (const g of s.regions) r = (r * 31 + g.changed + (g.state === "converted" ? 1 : 0) + ["ink", "result", "both", "hand"].indexOf(modeOf(s, g)) * 2) % 2_147_483_647;
-  return s.strokes.length + "." + h + "." + s.regions.length + "." + r + "." + (s.paper ?? "auto") + "." + (s.pattern ?? "plain");
+  const kept = pictureRegions(s);
+  // Only when a stored picture is in view, so every other page's signature is as it was; a picture is counted once it is loaded.
+  const pics = kept.length === 0 ? "" : "." + kept.map((g) => (s.pictures?.(g.image!.blob) != null ? "1" : "0")).join("");
+  return s.strokes.length + "." + h + "." + s.regions.length + "." + r + "." + (s.paper ?? "auto") + "." + (s.pattern ?? "plain") + pics;
 }
 
 export const isEmpty = (s: ThumbSnapshot): boolean => s.strokes.length === 0 && s.regions.length === 0;
@@ -78,6 +99,8 @@ export interface Painter {
   path(d: string, colour: string, alpha: number): void;
   text(line: string, x: number, y: number, size: number, colour: string, maxWidth: number): void;
   /** The paper's ruling: lines [x1, y1, x2, y2] and dots [x, y], faint, about one image pixel wide. */
+  /** A decoded picture in a box of canvas units. */
+  picture(image: CanvasImageSource, x: number, y: number, w: number, h: number): void;
   marks(lines: readonly (readonly [number, number, number, number])[], dots: readonly (readonly [number, number])[], colour: string, alpha: number): void;
 }
 
@@ -186,6 +209,13 @@ export function paintThumb(s: ThumbSnapshot, plan: ThumbPlan, painter: Painter):
     const p = strokePath(st);
     if (p.d !== "") painter.path(p.d, c, p.opacity);
   }
+  // A section kept as a picture whose ink is gone: its stored picture, in its box (just under it with "both"), when loaded.
+  for (const r of pictureRegions(s)) {
+    const img = s.pictures?.(r.image!.blob) ?? null;
+    if (img === null) continue;
+    const under = resultPlace(r, modeOf(s, r)) === "beside";
+    painter.picture(img, r.rect.x, r.rect.y + (under ? r.rect.h + 8 : 0), Math.max(1, r.rect.w), Math.max(1, r.rect.h));
+  }
   const words = shownInk(s.ink("currentColor"), plan.background);
   for (const r of results) {
     painter.rect(r.rect.x, r.rect.y, r.rect.w, r.rect.h, plan.background);
@@ -229,6 +259,10 @@ export function canvasPainter(g: CanvasRenderingContext2D): Painter {
       g.lineJoin = "round";
       g.lineCap = "round";
       g.stroke(p);
+    },
+    picture: (image, x, y, w, h) => {
+      g.globalAlpha = 1;
+      g.drawImage(image, x, y, w, h);
     },
     marks: (lines, dots, colour, alpha) => {
       g.globalAlpha = alpha;

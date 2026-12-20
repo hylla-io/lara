@@ -16,7 +16,7 @@
  * with their results, its view) to a new page, with new ids. Pure; the server and the page on the
  * device append what it gives.
  */
-import { foldCanvas, foldStrokes, outlineStroke } from "./board.ts";
+import { foldCanvas, foldSections, foldStrokes, outlineStroke } from "./board.ts";
 import type { LoggedEntry } from "./conflicts.ts";
 import { ContractError, exactKeys, isSha256Hex, type Json } from "./entry.ts";
 import { isPageId, readChange } from "./kinds.ts";
@@ -135,9 +135,13 @@ export interface PlannedEntry {
 
 /**
  * The entries that copy a page to a new one: page.create with the title, every visible stroke with a
- * new id, every section on the canvas (its shape with the new stroke ids, and its result when it is
- * converted, the picture it keeps named by the same blob), and the view. Portals lead somewhere else
- * and are not copied; nor is a section that is converting or failed (it is copied as ink).
+ * new id, every region on the canvas (its shape with the new stroke ids, keepInk as it was, and its
+ * result when it is converted, the picture it keeps named by the same blob; a region whose original
+ * ink was purged keeps its picture and result and has no strokes), every portal, every live section of
+ * the older model (its ink strokes mapped to the copies), and the view. All ids are new.
+ * A portal that starts in a copied region starts in the copy; one that ends in a copied region of this
+ * page ends in the new page and the copy; one to another page keeps its target. A region that is
+ * converting or failed is copied as ink.
  * Each payload is checked as sync would check it; one that would be refused is left out.
  */
 export function duplicatePlan(entries: readonly LoggedEntry[], from: string, to: string, title: string, newId: () => string): PlannedEntry[] {
@@ -151,12 +155,16 @@ export function duplicatePlan(entries: readonly LoggedEntry[], from: string, to:
     out.push({ kind: "stroke.add", payload: { v: 1, page: to, stroke: { ...(s as unknown as Record<string, Json>), id } } });
   }
   const canvas = foldCanvas(entries, from);
+  const word = (letter: string): string => letter + newId().replace(/[^A-Za-z0-9]/g, "").slice(0, 30);
+  const regionIds = new Map<string, string>();
   for (const r of canvas.regions) {
-    const id = "r" + newId().replace(/[^A-Za-z0-9]/g, "").slice(0, 30);
+    const id = word("r");
+    regionIds.set(r.id, id);
     const region: Record<string, Json> = { id, rect: { ...r.rect }, strokeIds: r.strokeIds.map((s) => ids.get(s)).filter((s): s is string => s !== undefined) };
     if (r.lasso !== undefined) region.lasso = r.lasso.map(([x, y]) => [x, y]);
     if (r.title !== undefined) region.title = r.title;
     if (r.show !== undefined) region.show = r.show;
+    if (r.keepInk === true) region.keepInk = true;
     out.push({ kind: "canvas.region.set", payload: { v: 1, page: to, region } });
     if (r.state === "converted" && r.result !== undefined) {
       const state: Record<string, Json> = { v: 1, page: to, region: id, state: "converted", result: r.result as unknown as Json };
@@ -164,6 +172,28 @@ export function duplicatePlan(entries: readonly LoggedEntry[], from: string, to:
       if (r.by !== undefined) state.by = r.by;
       out.push({ kind: "canvas.region.state", payload: state });
     }
+    if (r.inkRemoved !== undefined) out.push({ kind: "stroke.purge", payload: { v: 1, page: to, ids: [], region: id, days: r.inkRemoved.days } });
+  }
+  for (const p of canvas.portals) {
+    const fromRegion = p.from.region === undefined ? undefined : regionIds.get(p.from.region);
+    const toHere = p.to.page === from;
+    const toRegion = toHere && p.to.region !== undefined ? regionIds.get(p.to.region) : undefined;
+    const start: Record<string, Json> = { x: p.from.x, y: p.from.y };
+    if (fromRegion !== undefined) start.region = fromRegion;
+    const end: Record<string, Json> = { page: toRegion !== undefined ? to : p.to.page, x: p.to.x, y: p.to.y };
+    if (toRegion !== undefined) end.region = toRegion;
+    else if (!toHere && p.to.region !== undefined) end.region = p.to.region;
+    const portal: Record<string, Json> = { id: word("p"), from: start, to: end, by: p.by };
+    if (p.label !== undefined) portal.label = p.label;
+    out.push({ kind: "canvas.portal.set", payload: { v: 1, page: to, portal } });
+  }
+  for (const s of foldSections(entries, from).sections) {
+    if (s.implicit === true) continue;
+    const payload: Record<string, Json> = { v: 1, page: to, section: word("s"), order: s.order, kind: s.kind, show: s.show as unknown as Json };
+    if (s.kind === "ink" && s.ink !== undefined) payload.ink = { strokeIds: s.ink.strokeIds.map((x) => ids.get(x)).filter((x): x is string => x !== undefined) };
+    else if (s.kind === "text") payload.text = s.text as unknown as Json;
+    else if (s.kind === "explainer") payload.explainer = s.explainer as unknown as Json;
+    out.push({ kind: "section.add", payload });
   }
   if (canvas.view !== undefined) out.push({ kind: "canvas.view.set", payload: { v: 1, page: to, view: { ...canvas.view } } });
   return out.filter((e) => {

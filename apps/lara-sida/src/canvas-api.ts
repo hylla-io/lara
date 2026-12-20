@@ -104,8 +104,8 @@ export interface Region {
   readonly keepInk?: boolean;
   /** When it was first converted (epoch milliseconds). */
   readonly converted?: number;
-  /** Its original ink was removed for good after this many days. */
-  readonly inkRemoved?: { readonly days: number };
+  /** Its original ink was removed for good after this many days; why "size": to keep within "Keep at most". */
+  readonly inkRemoved?: { readonly days: number; readonly why?: "size" };
 }
 
 /** One version of a result in a conflict. */
@@ -147,8 +147,12 @@ export interface CanvasState {
 export type InkKeep = "keep" | "drop-after-convert" | "never-store";
 export type InkLevel = "least" | "default" | "full";
 /** How long a converted section's original ink is kept (lara-delat INK_ORIGINAL); absent: 30 days. */
-export type InkOriginal = "30d" | "7d" | "1d" | "forever";
-export const INK_ORIGINALS: readonly InkOriginal[] = ["30d", "7d", "1d", "forever"];
+export type InkOriginal = "1d" | "7d" | "30d" | "90d" | "1y" | "forever";
+export const INK_ORIGINALS: readonly InkOriginal[] = ["1d", "7d", "30d", "90d", "1y", "forever"];
+/** "Keep at most" (lara-delat INK_CAP_STOPS): megabytes, or "none" for no limit; absent: 200 MB. */
+export type InkCap = 50 | 100 | 200 | 500 | 1000 | 2000 | 5000 | 10000 | "none";
+export const INK_CAPS: readonly InkCap[] = [50, 100, 200, 500, 1000, 2000, 5000, 10000, "none"];
+export const DEFAULT_INK_CAP: InkCap = 200;
 export type ChromeCorner = "tl" | "tr" | "bl" | "br";
 
 /** The paper new pages start on, for every device (lara-delat canvas.ts PaperDefault). */
@@ -158,7 +162,7 @@ export interface PaperDefault {
 }
 
 export interface Settings {
-  readonly ink: { readonly keep: InkKeep; readonly level: InkLevel; readonly original?: InkOriginal };
+  readonly ink: { readonly keep: InkKeep; readonly level: InkLevel; readonly original?: InkOriginal; readonly cap?: InkCap };
   readonly chrome: { readonly mode: "zen" | "standard"; readonly corner: ChromeCorner };
   /** Absent until chosen. */
   readonly paper?: PaperDefault;
@@ -388,7 +392,7 @@ export function parseRegion(v: unknown): Region | undefined {
     ...(conflict ? { conflict } : {}),
     ...(o.keepInk === true ? { keepInk: true } : {}),
     ...(converted !== undefined ? { converted } : {}),
-    ...(removedDays !== undefined ? { inkRemoved: { days: removedDays } } : {}),
+    ...(removedDays !== undefined ? { inkRemoved: { days: removedDays, ...(removed?.why === "size" ? { why: "size" as const } : {}) } } : {}),
   };
 }
 
@@ -471,6 +475,7 @@ export function parseSettings(v: unknown): Settings {
       keep: oneOf(ink?.keep, ["keep", "drop-after-convert", "never-store"] as const) ?? d.ink.keep,
       level: oneOf(ink?.level, ["least", "default", "full"] as const) ?? d.ink.level,
       ...(oneOf(ink?.original, INK_ORIGINALS) !== undefined ? { original: oneOf(ink?.original, INK_ORIGINALS)! } : {}),
+      ...((INK_CAPS as readonly unknown[]).includes(ink?.cap) ? { cap: ink!.cap as InkCap } : {}),
     },
     chrome: {
       mode: oneOf(chrome?.mode, ["zen", "standard"] as const) ?? d.chrome.mode,

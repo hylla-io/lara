@@ -96,6 +96,28 @@
     </div>
   </section>
 
+  <section class="sect" id="storage-sect" aria-labelledby="storage-h">
+    <h2 class="sect-h" id="storage-h">Storage</h2>
+    <style>#storage-sect input[type=range]{width:100%;min-height:44px;accent-color:var(--accent)}#storage-sect select{min-height:44px;flex:none}#storage-sect #ink-cap-words{margin:0 0 4px}#storage-sect .kept{margin:0 0 4px}#storage-sect .dl{margin-top:16px}#storage-sect .dl dd span{display:block;color:var(--ink-3);font-size:14px;font-variant-numeric:normal}</style>
+    <div class="card" id="storage-kept" hidden>
+      <p class="kept"><b>Original ink kept</b> <span class="num" id="storage-kept-size"></span></p>
+      <div class="meter"><span class="track" aria-hidden="true"><span class="fill" id="storage-fill"></span></span><span class="num" id="storage-share"></span></div>
+      <p class="small muted" id="storage-kept-line"></p>
+    </div>
+    <p class="small muted" id="storage-away" role="status" hidden></p>
+    <div class="set">
+      <label class="t" for="ink-original"><b>Keep my original ink for</b><span>After converting, then it is removed on every device. A section's Keep this ink keeps it.</span></label>
+      <select id="ink-original" aria-describedby="storage-said"></select>
+    </div>
+    <div class="set">
+      <label class="t" for="ink-cap"><b>Keep at most</b><span>Past it, the oldest original ink goes first. Ink you keep with Keep this ink never goes.</span></label>
+    </div>
+    <input id="ink-cap" type="range" min="0" max="8" step="1" aria-describedby="ink-cap-words storage-said">
+    <p class="num" id="ink-cap-words"></p>
+    <p class="small muted" id="storage-said" role="status"></p>
+    <dl class="dl" id="storage-rows" hidden></dl>
+  </section>
+
   <section class="sect" id="zephium-sect" aria-labelledby="zephium-h">
     <h2 class="sect-h" id="zephium-h">Lära in ro</h2>
     <style>#zephium-sect .zp-gap{margin:12px 0 0}#zephium-qr{width:min(264px,100%);margin:12px 0 0;border-radius:12px;overflow:hidden;border:1px solid var(--line)}#zephium-qr svg{display:block;width:100%;height:auto}#zephium-made .btns+p{margin:8px 0 0}#zephium-devices{margin-top:20px}#zephium-list .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 0}#zephium-name-form label{display:block;font-weight:560;margin:0 0 6px}#zephium-qr-toggle{padding:0;min-width:0;text-decoration:underline;text-underline-offset:3px}#zephium-done{margin-top:12px}</style>

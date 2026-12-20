@@ -1121,7 +1121,7 @@ is an OpenRouter model, else the device's tutor model, on Lära's providers only
 | --- | --- | --- |
 | `GET /api/agent?page=` | | `{v, page, on, reason?, who?, sends, costKind, today?, turns[], changes[], neat[]}`: `turns` newest last (`turn, state "applied"\|"undone", by "agent"\|"rule"\|"you", request?, say[], ask?, problems[], cost?, redoable`), `changes` the page's history in plain words (`by, text, refs, turn?, state?`), `neat` the neat layers (`id, rect, cover.strokeIds, shapes, labels, show "neat"\|"ink", by`). |
 | `POST /api/agent/turn` | `{page, request ≤ 2000, visible?, selection? {refs?, strokes?}, quick? "tidy"\|"line-up"\|"section"}` | `{ok, turn?, say[], ask?, problems[], convert[{region, want}], model, calls, cost?, costKind}`. With `quick` and no model (or `section`), done by rule, `model` "rule" or "you". No model and no `quick`: `{ok:false, on:false, reason}`. |
-| `POST /api/agent/act` | `{page, actions[]}`: the person's own `move` or `resize` (a drag) | as `/turn`, `model` "you": one undoable turn in the history. |
+| `POST /api/agent/act` | `{page, actions[]}`: the person's own `move` or `resize` (a drag), or `remove {items}` / `duplicate {items, dx, dy}` (a section with its result and its ink, hidden ink too, by id) | as `/turn`, `model` "you": one undoable turn in the history. The model is never given `remove` or `duplicate`. |
 | `POST /api/agent/undo` | `{page, turn}` | `{ok, problems[]}`; the record turns "undone". |
 | `POST /api/agent/redo` | `{page, turn}` | as `/turn`: the actions again under fresh ids, `redoOf` the old turn; a turn is done again once. |
 | `POST /api/agent/neat` | `{page, id, show "neat"\|"ink"}` | `{ok}` |

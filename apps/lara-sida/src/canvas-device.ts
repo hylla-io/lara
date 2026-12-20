@@ -11,7 +11,7 @@ import type { Op, ThinLevel } from "lara-yta";
 import { OutboxSender, type SenderClock, type SenderEvents } from "./canvas-sender.ts";
 import { type CanvasCall, type DeviceStore, isStrokeOp, type KeptInk, type KeptView, type NewEntry, type OutboxEntry } from "./canvas-store.ts";
 import { capForStore, type KnownIds, thinForStore, wireOpsOf } from "./canvas-sync.ts";
-import { API_OPS, KEEPALIVE_MAX_CHARS, type SyncTransport } from "./canvas-transport.ts";
+import { API_OPS, type HeldCount, KEEPALIVE_MAX_CHARS, type SyncTransport } from "./canvas-transport.ts";
 import { batchBody } from "./canvas-sender.ts";
 import { API_CANVAS_VIEW, viewBody } from "./canvas-api.ts";
 import type { WireOp } from "./wire.ts";
@@ -29,6 +29,8 @@ export interface PullResult {
   readonly show: readonly Stroke[];
   /** Kept strokes another device hid. */
   readonly hide: readonly string[];
+  /** The ink converted sections keep out of sight, left out of the load: counted per section, never sent. */
+  readonly held?: readonly HeldCount[];
 }
 
 /**
@@ -472,7 +474,47 @@ export class DeviceInk {
     } catch {
       this.storeFailed = true;
     }
-    return { add, show, hide: m.hide };
+    return { add, show, hide: m.hide, ...(answer.held !== undefined ? { held: answer.held } : {}) };
+  }
+
+  /**
+   * A converted section's ink, for "Show my ink": what this device keeps of it, and what it does not from the server,
+   * kept on the device after. Strokes hidden here (erased) are left out. Resolves [] when neither has it.
+   */
+  async sectionInk(region: string, ids: readonly string[]): Promise<Stroke[]> {
+    const out: Stroke[] = [];
+    const missing: string[] = [];
+    for (const id of ids) {
+      const k = this.#ink.get(id);
+      if (k === undefined) missing.push(id);
+      else if (!k.hidden) {
+        try {
+          out.push(strokeFromJson(k.stroke));
+        } catch {
+          // Unreadable on this device: kept, not drawn.
+        }
+      }
+    }
+    if (missing.length === 0 || this.#transport.sectionInk === undefined) return out;
+    const list = await this.#transport.sectionInk(this.page, region);
+    if (list === null) return out;
+    const want = new Set(missing);
+    const put: KeptInk[] = [];
+    for (const item of list) {
+      try {
+        const stroke = strokeFromJson(item);
+        const id = stroke.meta.id;
+        if (!want.has(id) || this.#ink.has(id)) continue;
+        const rec: KeptInk = { page: this.page, id, order: this.#order++, stroke: item as StrokeJson, hidden: false };
+        this.#ink.set(id, rec);
+        put.push(rec);
+        out.push(stroke);
+      } catch {
+        // A stroke this page cannot read is left on the server.
+      }
+    }
+    if (put.length > 0) await this.#store.write({ put }).catch(() => void (this.storeFailed = true));
+    return out;
   }
 
   /** Removes strokes from the device: only when the server's settings say ink is never stored. */

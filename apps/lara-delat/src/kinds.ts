@@ -44,7 +44,8 @@ export const KIND_STROKE_SHOW = "stroke.show";
 /**
  * Strokes removed for good: the original ink of a converted section past the kept time. A purged id never shows again
  * (a later show or add of it changes nothing), on every device. region names the section it was the ink of, days the
- * time it was kept, so the section can say "The original ink was removed after 30 days."
+ * time it was kept, so the section can say "The original ink was removed after 30 days." why says what removed it: "time"
+ * (the kept time passed) or "size" (the kept ink passed the person's "Keep at most"); absent, the time.
  */
 export const KIND_STROKE_PURGE = "stroke.purge";
 export const KIND_PAGE_CREATE = "page.create";
@@ -110,6 +111,20 @@ export interface StrokeJsonOutline {
   readonly [key: string]: Json;
 }
 
+/**
+ * What the server's log keeps of a stroke a stroke.purge removed for good, once it has reclaimed
+ * the bytes: {"v":1,"id":<id>,"purged":true} in place of the stroke. It still reads as a
+ * stroke.add outline, so the entry keeps its place, id, device and seq; linje does not read it,
+ * and every fold leaves it out, as it leaves out a purged stroke.
+ */
+export const purgedStub = (id: string): StrokeJsonOutline => ({ v: 1, id, purged: true });
+
+/** True for the stub of a purged stroke (purgedStub): exactly v 1, an id, and purged true. */
+export function isPurgedStub(stroke: unknown): boolean {
+  if (!isRecord(stroke) || stroke.purged !== true || stroke.v !== 1 || typeof stroke.id !== "string") return false;
+  return Object.keys(stroke).length === 3;
+}
+
 export interface Region {
   readonly id: string;
   readonly x: number;
@@ -137,7 +152,7 @@ export type JsonObject = { readonly [key: string]: Json };
 export type Change =
   | { readonly kind: "stroke.add"; readonly v: 1; readonly page: string; readonly stroke: StrokeJsonOutline; readonly meta?: ChangeMeta }
   | { readonly kind: "stroke.hide" | "stroke.show"; readonly v: 1; readonly page: string; readonly ids: readonly string[]; readonly meta?: ChangeMeta }
-  | { readonly kind: "stroke.purge"; readonly v: 1; readonly page: string; readonly ids: readonly string[]; readonly region?: string; readonly days?: number; readonly meta?: ChangeMeta }
+  | { readonly kind: "stroke.purge"; readonly v: 1; readonly page: string; readonly ids: readonly string[]; readonly region?: string; readonly days?: number; readonly why?: "time" | "size"; readonly meta?: ChangeMeta }
   | {
       readonly kind: "page.create" | "page.rename";
       readonly v: 1;
@@ -332,13 +347,14 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       return withMeta({ kind, v: 1, page: page(p), ids: p.ids as string[] }, meta(p.meta));
     }
     case "stroke.purge": {
-      const p = exactKeys(payload, kind, ["v", "page", "ids"], ["region", "days", "meta"]);
+      const p = exactKeys(payload, kind, ["v", "page", "ids"], ["region", "days", "why", "meta"]);
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       if (!Array.isArray(p.ids) || p.ids.length > MAX_IDS || !p.ids.every(isShortId)) throw new ContractError(kind + ": ids must be at most " + MAX_IDS + " ids of 1 to 128 characters");
       if (p.region !== undefined && !isShortId(p.region)) throw new ContractError(kind + ": region must be an id of 1 to 128 characters");
       if (p.days !== undefined && !(typeof p.days === "number" && Number.isSafeInteger(p.days) && p.days >= 0 && p.days <= 36_500)) throw new ContractError(kind + ": days must be a whole number from 0 to 36500");
+      if (p.why !== undefined && p.why !== "time" && p.why !== "size") throw new ContractError(kind + ': why must be "time" or "size"');
       return withMeta(
-        { kind, v: 1, page: page(p), ids: p.ids as string[], ...(p.region !== undefined ? { region: p.region as string } : {}), ...(p.days !== undefined ? { days: p.days as number } : {}) },
+        { kind, v: 1, page: page(p), ids: p.ids as string[], ...(p.region !== undefined ? { region: p.region as string } : {}), ...(p.days !== undefined ? { days: p.days as number } : {}), ...(p.why !== undefined ? { why: p.why as "time" | "size" } : {}) },
         meta(p.meta),
       );
     }

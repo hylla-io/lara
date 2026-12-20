@@ -109,3 +109,17 @@ test("refusals: bad bodies, the person's turn moves and resizes only, a model at
   expect(s.notes.join("\n")).toContain("the agent failed");
   expect(await s.route.post("/api/agent/other", "{}")).toBeNull();
 });
+
+test("the person's own delete and duplicate of a section go through /act as one turn each; the model's reply may not hold them", async () => {
+  const s = await setup(fakeModel(['{"actions":[{"do":"remove","items":["section:r1"]}]}', '{"actions":[{"do":"remove","items":["section:r1"]}]}']));
+  const copied = await s.post(API_AGENT_ACT, { page: "p1", actions: [{ do: "duplicate", items: ["section:r1"], dx: 24, dy: 24 }] });
+  expect(copied.body).toMatchObject({ ok: true, model: "you" });
+  const removed = await s.post(API_AGENT_ACT, { page: "p1", actions: [{ do: "remove", items: ["section:r1"] }] });
+  expect(removed.body).toMatchObject({ ok: true, model: "you" });
+  const changes = ((await s.get()).changes as { text: string }[]).map((c) => c.text);
+  // Named as the page is now: the section is gone, so the history says "a section".
+  expect(changes.slice(-2)).toEqual(["you duplicated a section", "you deleted a section"]);
+  // The model asking to delete is not a reply that reads: nothing is done.
+  const asked = await s.post(API_AGENT_TURN, { page: "p1", request: "delete it", visible: { x: 0, y: 0, w: 1000, h: 800 } });
+  expect(asked.body).toMatchObject({ ok: false });
+});

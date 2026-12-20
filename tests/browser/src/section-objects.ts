@@ -13,7 +13,7 @@
  *
  *   bun src/section-objects.ts [--shots <folder>] [--only <word>]
  */
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
@@ -174,7 +174,7 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           assert(!(await page.locator("#select-smooth").isVisible()), "a stroke tool shows for a section");
           // The one selection bar, for a section: Move is by drag; Convert again…, Agent, Delete, ✕.
           const offered = await page.locator("#select-bar button").evaluateAll((bs) => bs.filter((b) => (b as HTMLElement).offsetParent !== null).map((b) => b.getAttribute("aria-label") ?? b.textContent!.trim()));
-          assert(JSON.stringify(offered) === JSON.stringify(["Convert again…", "Agent", "Delete", "Done: clear the selection"]), "a section's bar offers " + offered.join(", "));
+          assert(JSON.stringify(offered) === JSON.stringify(["Convert again…", "Duplicate", "Agent", "Delete", "Done: clear the selection"]), "a section's bar offers " + offered.join(", "));
           const before = (await regions(page, base, pg))[0]!;
           const inkBefore = inkCorner((await strokes(page, base, pg)).filter((s) => before.strokeIds.includes(s.id)));
           const [dx, dy] = name === "ipad" ? [260, 120] : [40, 260];
@@ -267,7 +267,163 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           await eventually("opening the page cleared it", async () => (await regions(page, base, pg)).length === 1, 15_000);
           noErrors(watch, "empty " + tag);
         });
+
+        await suite.step("objects (" + tag + "): Duplicate copies the section with its picture and its hidden ink as one step; Delete takes section, result and ink as one step; one undo each", async () => {
+          await chooseTool(page, "select");
+          const r = (await regions(page, base, pg))[0]!;
+          const pad = 24;
+          const sel = async (): Promise<void> => {
+            const now = (await regions(page, base, pg))[0]!;
+            await draw(page, penLoop(now.rect.x - pad, now.rect.y - pad, now.rect.w + 2 * pad, now.rect.h + 2 * pad));
+            try {
+              await eventually("one section selected", async () => (await page.textContent("#select-count")) === "1 section selected");
+            } catch (e) {
+              await page.screenshot({ path: join(shots, tag + "-objects-select-failed.png") });
+              throw new Error((e as Error).message + "; the bar says " + JSON.stringify(await page.textContent("#select-count")) + "; plates " + (await page.locator("#overlay [data-plate]").count()) + "; " + (await page.getAttribute("#ink", "aria-label")));
+            }
+          };
+          await sel();
+          await page.click("#select-duplicate");
+          await eventually("the copy on the server", async () => (await regions(page, base, pg)).length === 2, 15_000);
+          const both = await regions(page, base, pg);
+          const copy = both.find((x) => x.id !== r.id)!;
+          assert(copy.state === "converted" && copy.result?.kind === "image", "the copy is not a converted picture: " + JSON.stringify(copy));
+          assert(Math.abs(copy.rect.x - r.rect.x - 24) < 0.5 && Math.abs(copy.rect.y - r.rect.y - 24) < 0.5, "the copy is not just below and right: " + JSON.stringify([r.rect, copy.rect]));
+          assert(copy.strokeIds.length === r.strokeIds.length && copy.strokeIds.every((s) => !r.strokeIds.includes(s)), "the copy's ink is not its own");
+          await eventually("the copy is selected, its picture drawn", async () => (await page.textContent("#select-count")) === "1 section selected" && (await page.locator('#overlay [data-plate="' + copy.id + '"]').count()) === 1);
+          await page.screenshot({ path: join(shots, tag + "-objects-duplicated.png") });
+          await page.click("#select-done");
+          await page.focus("#ink");
+          await page.keyboard.press("Control+z");
+          await eventually("one undo takes the copy away", async () => (await regions(page, base, pg)).length === 1, 15_000);
+          await eventually("the page shows one section again", async () => (await page.locator("#overlay [data-plate]").count()) === 1, 15_000);
+          assert((await strokes(page, base, pg)).length === 3, "the copy's ink stayed after the undo");
+          // Delete: the section, its result and its ink, one step.
+          await sel();
+          await page.click("#select-delete");
+          await eventually("the section deleted on the server", async () => (await regions(page, base, pg)).length === 0, 15_000);
+          assert((await strokes(page, base, pg)).length === 0, "the section's ink stayed");
+          await eventually("nothing on the paper", async () => (await page.evaluate(paperMarks, { x: 0, y: 0, w: viewport.width, h: viewport.height })) === 0);
+          await page.focus("#ink");
+          await page.keyboard.press("Control+z");
+          await eventually("one undo brings section, result and ink back", async () => {
+            const back = await regions(page, base, pg);
+            return back.length === 1 && back[0]!.result?.kind === "image" && (await strokes(page, base, pg)).length === 3;
+          }, 15_000);
+          await page.locator('#overlay [data-plate] svg.picture-ink').first().waitFor();
+          noErrors(watch, "duplicate and delete " + tag);
+        });
         await ctx.close();
+      }
+    }
+
+
+    if (only === null || only === "open") {
+      await suite.step("objects: opening a page of 300 converted sections loads only the ink that shows (payload and time to first ink, measured)", async () => {
+        const pg = "held-300";
+        const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, deviceScaleFactor: 2 });
+        const page = await ctx.newPage();
+        const watch = watchPage(page);
+        const n = 300;
+        const per = 6;
+        // A real stroke (linje's fixture, a written letter), copied into each section's box: the ink a section hides is real-sized.
+        const real = JSON.parse(await readFile(join(import.meta.dir, "../../../packages/linje/src/fixtures/stroke-v1.json"), "utf8")) as StrokeJson & Record<string, unknown>;
+        const rx = Math.min(...real.xy.filter((_, k) => k % 2 === 0));
+        const ry = Math.min(...real.xy.filter((_, k) => k % 2 === 1));
+        const at = (id: string, x: number, y: number): Record<string, unknown> => ({ ...real, id, xy: real.xy.map((v, k) => Math.round((k % 2 === 0 ? v - rx + x : v - ry + y) * 100) / 100) });
+        const ops: unknown[] = [];
+        // Forty loose strokes in view: the ink the page shows at once.
+        for (let k = 0; k < 40; k++) ops.push({ op: "add", stroke: at("loose-" + k, 40 + (k % 10) * 40, 60 + Math.floor(k / 10) * 40) });
+        for (let i = 0; i < n; i++) for (let k = 0; k < per; k++) ops.push({ op: "add", stroke: at("h" + i + "-" + k, (i % 20) * 260 + 10 + k * 30, 400 + Math.floor(i / 20) * 140 + 20) });
+        for (let i = 0; i < ops.length; i += 200) assert((await page.request.post(base + "/api/ops", { data: { page: pg, ops: ops.slice(i, i + 200) } })).ok(), "POST /api/ops failed");
+        for (let i = 0; i < n; i++) {
+          const rid = "h" + i;
+          const strokeIds = Array.from({ length: per }, (_, k) => "h" + i + "-" + k);
+          await page.request.put(base + "/api/canvas/region", { data: { page: pg, region: { id: rid, rect: { x: (i % 20) * 260, y: 400 + Math.floor(i / 20) * 140, w: 220, h: 90 }, strokeIds } } });
+          await page.request.post(base + "/api/canvas/region/" + rid + "/result", { data: { page: pg, result: { kind: "latex", latex: "y_{" + i + "} = " + i } } });
+        }
+        let bytes = 0;
+        let strokeBytes = 0;
+        page.on("response", (r) => {
+          if (!r.url().includes("/api/")) return;
+          void r.body().then((b) => {
+            bytes += b.length;
+            if (r.url().includes("/api/strokes")) strokeBytes += b.length;
+          }, () => undefined);
+        });
+        await page.goto(base + "/?page=" + pg + "&at=0,0,1");
+        await eventually("the first ink on the paper", async () => page.evaluate(() => performance.getEntriesByName("lara-first-ink").length > 0), 20_000);
+        await page.waitForLoadState("networkidle");
+        const firstInk = await page.evaluate(() => performance.getEntriesByName("lara-first-ink")[0]!.startTime);
+        const label = (await page.getAttribute("#ink", "aria-label")) ?? "";
+        const line = "page open, 300 converted sections of " + per + " strokes and 40 loose: " + (bytes / 1024).toFixed(0) + " KB from /api/ (" + (strokeBytes / 1024).toFixed(0) + " KB of strokes), first ink at " + firstInk.toFixed(0) + " ms; " + label;
+        console.log("measured " + line);
+        assert(label === "Canvas, 40 strokes, 300 sections", "the page loaded more than the ink that shows: " + label);
+        assert(strokeBytes < 400 * 1024, "the page's strokes took " + strokeBytes + " bytes: the hidden ink came with it");
+        await page.screenshot({ path: join(shots, "objects-held-300-open.png") });
+        // Show my ink: that section's ink is fetched then, and only it; hidden again, it leaves the page.
+        const asked: string[] = [];
+        page.on("request", (q) => void (q.url().includes("/api/strokes/section") && asked.push(q.url())));
+        const plate = (await page.locator('#overlay [data-plate="h0"]').boundingBox())!;
+        await page.evaluate(fingerTap, { x: plate.x + plate.width / 2, y: plate.y + plate.height / 2, id: pointer++ });
+        await eventually("its handle shows", async () => (await page.locator('#overlay .handle[aria-controls="card-h0"]').evaluate((h) => getComputedStyle(h).opacity)) === "1");
+        await page.locator('#overlay .handle[aria-controls="card-h0"]').click();
+        await page.locator("#card-h0").waitFor({ state: "visible" });
+        await page.click('#card-h0 [data-act="show-ink"]');
+        await eventually("its 6 strokes fetched and drawn", async () => ((await page.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 46 strokes"), 15_000);
+        assert(asked.length === 1 && asked[0]!.includes("region=h0"), "the ink was asked for " + asked.length + " times: " + asked.join(" "));
+        await page.screenshot({ path: join(shots, "objects-held-300-show-ink.png") });
+        await page.click('#card-h0 [data-act="show-ink"]');
+        await eventually("hidden again, it leaves the page", async () => ((await page.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 40 strokes"), 15_000);
+        noErrors(watch, "held 300");
+        await ctx.close();
+      });
+    }
+
+    if (only === null || only === "open" || only === "storage") {
+      for (const [name, viewport] of SIZES) {
+        for (const scheme of ["light", "dark"] as const) {
+          await suite.step("storage (" + name + " " + scheme + "): Settings says the kept ink against Keep at most, when the next goes, and what each thing takes; the two choices are kept for every device", async () => {
+            const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2, colorScheme: scheme });
+            const page = await ctx.newPage();
+            const watch = watchPage(page);
+            await page.goto(base + "/settings.html");
+            await page.locator("#storage-kept").waitFor({ state: "visible" });
+            const kept = (await page.textContent("#storage-kept-size")) ?? "";
+            assert(/^[\d.]+ (KB|MB) of 200 MB$/.test(kept), "the kept ink reads " + JSON.stringify(kept));
+            const line = (await page.textContent("#storage-kept-line")) ?? "";
+            assert(/^(The original ink of \d+ converted sections?, kept out of sight\.( .+)?|No original ink is kept now: .+)$/.test(line), "the kept line reads " + JSON.stringify(line));
+            const rows = await page.locator("#storage-rows dt").allTextContents();
+            assert(JSON.stringify(rows) === JSON.stringify(["Notes", "Pictures", "Previews", "Explainers"]), "the rows are " + rows.join(", "));
+            assert((await page.textContent("#ink-cap-words")) === "200 MB, about 140 pages of writing", "the cap reads " + (await page.textContent("#ink-cap-words")));
+            for (const id of ["#ink-cap", "#ink-original"]) {
+              const b = (await page.locator(id).boundingBox())!;
+              assert(b.height >= 44, id + " is lower than 44 points: " + b.height);
+            }
+            await page.locator("#storage-sect").scrollIntoViewIfNeeded();
+            await page.screenshot({ path: join(shots, name + "-" + scheme + "-storage.png") });
+            if (name === "ipad" && scheme === "light") {
+              const settingsNow = async (): Promise<{ cap?: unknown; original?: unknown }> => ((await (await page.request.get(base + "/api/settings")).json()) as { ink: { cap?: unknown; original?: unknown } }).ink;
+              // The keyboard moves the slider stop by stop; the words follow; let go, it is kept.
+              await page.focus("#ink-cap");
+              await page.keyboard.press("End");
+              await eventually("No limit kept", async () => (await settingsNow()).cap === "none");
+              assert((await page.getAttribute("#ink-cap", "aria-valuetext")) === "No limit, all of it, as long as your Mac has room", "the slider's words: " + (await page.getAttribute("#ink-cap", "aria-valuetext")));
+              await page.keyboard.press("Home");
+              await eventually("50 MB kept", async () => (await settingsNow()).cap === 50);
+              await page.keyboard.press("ArrowRight");
+              await page.keyboard.press("ArrowRight");
+              await eventually("200 MB kept again", async () => (await settingsNow()).cap === 200);
+              await page.selectOption("#ink-original", "1y");
+              await eventually("a year kept", async () => (await settingsNow()).original === "1y");
+              assert((await page.textContent("#storage-said")) === "Original ink is kept for 1 year after converting.", "said " + (await page.textContent("#storage-said")));
+              await page.selectOption("#ink-original", "30d");
+              await eventually("30 days again", async () => (await settingsNow()).original === "30d");
+            }
+            noErrors(watch, "storage " + name + " " + scheme);
+            await ctx.close();
+          });
+        }
       }
     }
 

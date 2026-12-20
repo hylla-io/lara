@@ -10,8 +10,15 @@
  * An append that fails may leave part of its bytes in the file. The index is then read again
  * from the file before the next write, so later entries are indexed at their true offsets; a
  * line cut short is skipped as at start, and a whole line the failed write left is held.
+ *
+ * The one rewrite: compactPurged() gives back the bytes of strokes a stroke.purge removed for good.
+ * Each such stroke.add keeps its line, at, id, device, seq, time and kind (sync cursors and seq
+ * checks depend on them), its stroke replaced by lara-delat's purgedStub; every other line stays
+ * byte for byte. The new file is written beside the old one (changes.jsonl.compact), synced, and
+ * renamed over it; the index is then built from the new bytes. It runs in the write turn, and every
+ * read by byte range does too, so no read takes an old offset into the new file.
  */
-import { mkdir, open, readdir, readFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   type Conflict,
@@ -21,8 +28,11 @@ import {
   cursorPosition,
   type Entry,
   entryTargets,
+  isPurgedStub,
+  isRecord,
   type LoggedEntry,
   type PullReply,
+  purgedStub,
   validateEntry,
 } from "lara-delat";
 
@@ -34,6 +44,15 @@ export interface LogFiles {
   readRange(path: string, start: number, end: number): Promise<Uint8Array>;
   /** File names in a folder; empty when it does not exist. */
   list(dir: string): Promise<string[]>;
+  /**
+   * The three below are for compactPurged() alone; files without them cannot be compacted.
+   * writeAll writes a whole new file (mode 0600), synced to the disk before it resolves.
+   */
+  writeAll?(path: string, bytes: Uint8Array): Promise<void>;
+  /** Puts from in the place of to in one step, then syncs the folder where the system allows. */
+  rename?(from: string, to: string): Promise<void>;
+  /** Removes a file; nothing happens when it does not exist. */
+  remove?(path: string): Promise<void>;
 }
 
 export const nodeLogFiles: LogFiles = {
@@ -72,6 +91,38 @@ export const nodeLogFiles: LogFiles = {
       throw e;
     }
   },
+  async writeAll(path, bytes) {
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    const handle = await open(path, "w", 0o600);
+    try {
+      let done = 0;
+      while (done < bytes.length) {
+        const { bytesWritten } = await handle.write(bytes, done, bytes.length - done);
+        if (bytesWritten <= 0) throw new Error("the new change log could not be written");
+        done += bytesWritten;
+      }
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  },
+  async rename(from, to) {
+    await rename(from, to);
+    // The folder holds the name: syncing it keeps the rename through a power cut. Not every system allows it.
+    try {
+      const folder = await open(dirname(to), "r");
+      try {
+        await folder.sync();
+      } finally {
+        await folder.close();
+      }
+    } catch {
+      // The rename is done; only its durability through a power cut is less sure.
+    }
+  },
+  async remove(path) {
+    await rm(path, { force: true });
+  },
 };
 
 /** The log refuses a write that would pass a cap; the server answers 507 with the message. */
@@ -96,11 +147,23 @@ export interface IndexRow {
   readonly kind: string;
   readonly page: string | null;
   readonly targets: readonly string[];
+  /** The line's length in the file, in bytes, without its newline. */
+  readonly bytes: number;
 }
 
 interface Row extends IndexRow {
   readonly offset: number;
-  readonly length: number;
+  /** A stroke.add whose stroke is already a purged stub. */
+  readonly stub: boolean;
+  /** For a stroke.add not yet a stub: the length its line would have as one; else 0. */
+  readonly stubBytes: number;
+}
+
+/** What compactPurged() did: the file's size before and after, and the strokes it replaced by stubs. */
+export interface Compacted {
+  readonly before: number;
+  readonly after: number;
+  readonly stubbed: number;
 }
 
 export interface Caps {
@@ -149,6 +212,14 @@ export interface ChangeLog {
   pages(): number;
   /** Lines that could not be read at start, such as one cut short by a crash. */
   readonly skipped: number;
+  /**
+   * Rewrites the file with every purged stroke's add as a stub (see the top of this file), in the
+   * write turn. Does nothing when nothing is to be reclaimed. A failure before the rename leaves
+   * the old file as it was and the log usable.
+   */
+  compactPurged(): Promise<Compacted>;
+  /** The bytes compactPurged() would give back now, from the index alone. */
+  reclaimable(): number;
 }
 
 const encoder = new TextEncoder();
@@ -159,6 +230,15 @@ function pageOf(entry: Entry): string | null {
   if (typeof p !== "object" || p === null || Array.isArray(p)) return null;
   const page = (p as Record<string, unknown>).page;
   return typeof page === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(page) ? page : null;
+}
+
+/** The line a stroke.add would have with its stroke as a purged stub, or null for any other entry or a stub already. */
+function stubbedText(at: number, entry: unknown): string | null {
+  if (!isRecord(entry) || entry.kind !== "stroke.add" || !isRecord(entry.payload)) return null;
+  const stroke = entry.payload.stroke;
+  if (!isRecord(stroke) || typeof stroke.id !== "string" || isPurgedStub(stroke)) return null;
+  // Spreads keep every other key, in its order.
+  return JSON.stringify({ at, entry: { ...entry, payload: { ...entry.payload, stroke: purgedStub(stroke.id) } } });
 }
 
 function rangesMissing(seqs: ReadonlySet<number>): [number, number][] {
@@ -182,37 +262,45 @@ export function highestOf(values: Iterable<number>): number {
 export async function openChangeLog(options: { dir: string; files?: LogFiles; caps?: Caps }): Promise<ChangeLog> {
   const files = options.files ?? nodeLogFiles;
   const path = join(options.dir, "log", "changes.jsonl");
+  /** Where a compaction writes the new file before the rename. */
+  const temp = path + ".compact";
   let rows: Row[] = [];
   let byId = new Map<string, Row>();
   let seqs = new Map<string, Set<number>>();
   let targets = new Set<string>();
   let pages = new Set<string>();
+  /** Targets a stroke.purge names ("stroke:<page>/<id>"). */
+  let purgedTargets = new Set<string>();
   let size = 0;
   let skipped = 0;
   let needsNewline = false;
   /** Set when an append failed and the index may no longer match the file. */
   let stale = false;
 
-  const index = (entry: Entry, at: number, offset: number, length: number): Row => {
-    const row: Row = { at, id: entry.id, device: entry.device, seq: entry.seq, time: entry.time, kind: entry.kind, page: pageOf(entry), targets: entryTargets(entry), offset, length };
+  const index = (entry: Entry, at: number, offset: number, bytes: number, raw: unknown): Row => {
+    const stubbed = stubbedText(at, raw);
+    const stub = entry.kind === "stroke.add" && isRecord(entry.payload) && isPurgedStub(entry.payload.stroke);
+    const stubBytes = stubbed === null ? 0 : encoder.encode(stubbed).length;
+    const row: Row = { at, id: entry.id, device: entry.device, seq: entry.seq, time: entry.time, kind: entry.kind, page: pageOf(entry), targets: entryTargets(entry), bytes, offset, stub, stubBytes };
     rows.push(row);
     byId.set(row.id, row);
     let s = seqs.get(row.device);
     if (!s) seqs.set(row.device, (s = new Set()));
     s.add(row.seq);
     for (const t of row.targets) targets.add(t);
+    if (row.kind === "stroke.purge") for (const t of row.targets) purgedTargets.add(t);
     if (row.page !== null) pages.add(row.page);
     return row;
   };
 
-  /** Reads the whole file into a fresh index. */
-  const load = async (): Promise<void> => {
-    const raw = (await files.readAll(path)) ?? new Uint8Array();
+  /** Builds a fresh index from the file's bytes. */
+  const indexAll = (raw: Uint8Array): void => {
     rows = [];
     byId = new Map();
     seqs = new Map();
     targets = new Set();
     pages = new Set();
+    purgedTargets = new Set();
     size = raw.length;
     skipped = 0;
     needsNewline = false;
@@ -236,7 +324,7 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
         const at = value.at;
         const last = rows.at(-1)?.at ?? 0;
         if (typeof at !== "number" || !Number.isSafeInteger(at) || at <= last || byId.has(entry.id)) throw new Error("out of order");
-        index(entry, at, offset, line.length);
+        index(entry, at, offset, line.length, value.entry);
       } catch {
         skipped += 1;
       }
@@ -244,6 +332,11 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
     stale = false;
   };
 
+  /** Reads the whole file into a fresh index. */
+  const load = async (): Promise<void> => indexAll((await files.readAll(path)) ?? new Uint8Array());
+
+  // A new file a compaction left by a crash before its rename: the old file is still whole.
+  await files.remove?.(temp).catch(() => undefined);
   await load();
   const skippedAtStart = skipped;
 
@@ -254,8 +347,15 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
     return run;
   };
 
+  /** A read by byte range, in the write turn; an index that may not match the file is read again first. */
+  const reading = <T>(work: () => Promise<T>): Promise<T> =>
+    serial(async () => {
+      if (stale) await load();
+      return work();
+    });
+
   const read = async (row: Row): Promise<LoggedEntry> => {
-    const bytes = await files.readRange(path, row.offset, row.offset + row.length);
+    const bytes = await files.readRange(path, row.offset, row.offset + row.bytes);
     const value = JSON.parse(decoder.decode(bytes)) as { entry: unknown };
     return { at: row.at, entry: validateEntry(value.entry) };
   };
@@ -311,7 +411,7 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
     for (let i = 0; i < fresh.length; i++) {
       const entry = fresh[i]!;
       const length = lines[i]!.length - 1;
-      index(entry, ++at, offset, length);
+      index(entry, ++at, offset, length, entry);
       offset += length + 1;
       added.push({ at, entry });
     }
@@ -331,7 +431,62 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
     return lo;
   };
 
-  const all = (): Promise<LoggedEntry[]> => serial(() => Promise.all(rows.map(read)));
+  const all = (): Promise<LoggedEntry[]> => reading(() => Promise.all(rows.map(read)));
+
+  /** A stroke.add not yet a stub whose stroke a stroke.purge names. */
+  const reclaimableRow = (row: Row): boolean => row.stubBytes > 0 && row.targets.length === 1 && purgedTargets.has(row.targets[0]!);
+
+  const compact = async (): Promise<Compacted> => {
+    if (stale) await load();
+    const before = size;
+    const picked = rows.filter(reclaimableRow);
+    if (picked.length === 0) return { before, after: before, stubbed: 0 };
+    const { writeAll, rename: move } = files;
+    if (writeAll === undefined || move === undefined) throw new Error("these log files cannot be rewritten, so the log is not compacted");
+    const raw = (await files.readAll(path)) ?? new Uint8Array();
+    if (raw.length !== size) {
+      stale = true;
+      throw new Error("the change log is not the size its index says; nothing was compacted");
+    }
+    // Rows are in file order, so the new file is the old bytes with each picked line swapped for its stub.
+    const parts: Uint8Array[] = [];
+    let from = 0;
+    for (const row of picked) {
+      const value = JSON.parse(decoder.decode(raw.subarray(row.offset, row.offset + row.bytes))) as { at?: unknown; entry?: unknown };
+      const text = stubbedText(row.at, value.entry);
+      if (value.at !== row.at || !isRecord(value.entry) || value.entry.id !== row.id || text === null) {
+        stale = true;
+        throw new Error("the change log does not match its index at entry " + row.id + "; nothing was compacted");
+      }
+      parts.push(raw.subarray(from, row.offset), encoder.encode(text));
+      from = row.offset + row.bytes;
+    }
+    parts.push(raw.subarray(from));
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0;
+    for (const p of parts) {
+      out.set(p, o);
+      o += p.length;
+    }
+    try {
+      await writeAll.call(files, temp, out);
+    } catch (e) {
+      // The old file was not touched, so the index still holds.
+      await files.remove?.(temp).catch(() => undefined);
+      throw e;
+    }
+    try {
+      await move.call(files, temp, path);
+    } catch (e) {
+      // Whichever file is in place now, the index is read from it again before the next read or write.
+      stale = true;
+      await files.remove?.(temp).catch(() => undefined);
+      await load().catch(() => undefined);
+      throw e;
+    }
+    indexAll(out);
+    return { before, after: out.length, stubbed: picked.length };
+  };
 
   return {
     skipped: skippedAtStart,
@@ -353,30 +508,38 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
         };
         return store(build(turn));
       }),
-    async pull({ device, after, limit }) {
-      const pos = cursorPosition(after);
-      if (pos === null) throw new ContractError("the cursor is not one this server gave");
-      const head = rows.at(-1)?.at ?? 0;
-      if (pos > head) throw new ContractError("the cursor is past the end of this log");
-      const picked: Row[] = [];
-      let i = firstAfter(pos);
-      let last = pos;
-      for (; i < rows.length && picked.length < limit; i++) {
-        const row = rows[i]!;
-        last = row.at;
-        if (row.device !== device) picked.push(row);
-      }
-      const entries = await Promise.all(picked.map(async (r) => (await read(r)).entry));
-      return { v: 1, entries, cursor: cursorAt(last), more: i < rows.length };
-    },
-    entriesOfPage: (page) => serial(() => Promise.all(rows.filter((r) => r.page === page).map(read))),
+    // In the write turn, as every read by byte range: a compaction moves the offsets.
+    pull: ({ device, after, limit }) =>
+      reading(async () => {
+        const pos = cursorPosition(after);
+        if (pos === null) throw new ContractError("the cursor is not one this server gave");
+        const head = rows.at(-1)?.at ?? 0;
+        if (pos > head) throw new ContractError("the cursor is past the end of this log");
+        const picked: Row[] = [];
+        let i = firstAfter(pos);
+        let last = pos;
+        for (; i < rows.length && picked.length < limit; i++) {
+          const row = rows[i]!;
+          last = row.at;
+          if (row.device !== device) picked.push(row);
+        }
+        const entries = await Promise.all(picked.map(async (r) => (await read(r)).entry));
+        return { v: 1, entries, cursor: cursorAt(last), more: i < rows.length } satisfies PullReply;
+      }),
+    entriesOfPage: (page) => reading(() => Promise.all(rows.filter((r) => r.page === page).map(read))),
     rows: () => rows,
-    select: (test) => serial(() => Promise.all(rows.filter(test).map(read))),
+    select: (test) => reading(() => Promise.all(rows.filter(test).map(read))),
     all,
     conflicts: async () => findConflicts(await all()),
     gaps,
     head: () => rows.at(-1)?.at ?? 0,
     bytes: () => size,
     pages: () => pages.size,
+    compactPurged: () => serial(compact),
+    reclaimable: () => {
+      let n = 0;
+      for (const row of rows) if (reclaimableRow(row)) n += row.bytes - row.stubBytes;
+      return n;
+    },
   };
 }

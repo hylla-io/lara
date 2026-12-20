@@ -40,12 +40,32 @@ export const INK_LEVELS = ["least", "default", "full"] as const;
  * How long the original ink of a converted section is kept once its result stands in its place: then it is removed for
  * good (a stroke.purge entry), unless the person keeps it ("Keep this ink" on the section). Absent: 30 days.
  */
-export const INK_ORIGINAL = ["30d", "7d", "1d", "forever"] as const;
+export const INK_ORIGINAL = ["1d", "7d", "30d", "90d", "1y", "forever"] as const;
 export type InkOriginal = (typeof INK_ORIGINAL)[number];
 export const DEFAULT_INK_ORIGINAL: InkOriginal = "30d";
-/** The days an original-ink choice keeps the ink, or null for forever. */
-export const originalDays = (o: InkOriginal): number | null => (o === "forever" ? null : Number(o.slice(0, -1)));
-/** The choice the settings hold, or the default. */
+/** The days an original-ink choice keeps the ink, or null for forever ("1y" is 365 days). */
+export const originalDays = (o: InkOriginal): number | null => (o === "forever" ? null : o.endsWith("y") ? 365 * Number(o.slice(0, -1)) : Number(o.slice(0, -1)));
+
+/**
+ * "Keep at most": the most kept original ink, in megabytes (1,000,000 bytes), or "none" for no limit. Over it, the
+ * oldest kept ink nobody pinned goes first. The stops of the control, smallest first; any other number is refused.
+ */
+export const INK_CAP_STOPS = [50, 100, 200, 500, 1000, 2000, 5000, 10000] as const;
+export type InkCap = (typeof INK_CAP_STOPS)[number] | "none";
+/**
+ * 200 MB by default. Measured from linje's fixture (a written letter, packages/linje/src/fixtures/stroke-v1.json): a
+ * stroke kept at the default thinning is about 1.8 KB, about 2 KB as a line of the log; a full page of handwriting is
+ * about 700 strokes, so about 1.4 MB. 200 MB keeps the original ink of about 140 full pages of writing.
+ */
+export const DEFAULT_INK_CAP: InkCap = 200;
+/** About how many bytes a full page of handwriting's original ink takes (see DEFAULT_INK_CAP). */
+export const BYTES_PER_WRITTEN_PAGE = 1_400_000;
+export const isInkCap = (v: unknown): v is InkCap => v === "none" || (INK_CAP_STOPS as readonly unknown[]).includes(v);
+/** The cap the settings hold, or the default. */
+export const inkCapOf = (s: { readonly ink: { readonly cap?: InkCap } }): InkCap => s.ink.cap ?? DEFAULT_INK_CAP;
+/** The cap in bytes, or null for no limit. */
+export const capBytes = (cap: InkCap): number | null => (cap === "none" ? null : cap * 1_000_000);
+/** The time choice the settings hold, or the default. */
 export const inkOriginalOf = (s: { readonly ink: { readonly original?: InkOriginal } }): InkOriginal => s.ink.original ?? DEFAULT_INK_ORIGINAL;
 const DAY_MS = 86_400_000;
 
@@ -54,16 +74,40 @@ const DAY_MS = 86_400_000;
  * ink (shown as the result, or in the person's hand), it was first converted at least the kept days ago, the person did
  * not keep it, and it still has ink and none was removed. Pure: the clock is given.
  */
-export function inkPurgeDue(
-  region: { readonly state: RegionState; readonly strokeIds: readonly string[]; readonly show?: RegionShow | undefined; readonly keepInk?: boolean | undefined; readonly converted?: number | undefined; readonly inkRemoved?: unknown },
-  original: InkOriginal,
-  now: number,
-): boolean {
+export function inkPurgeDue(region: HeldRegion, original: InkOriginal, now: number): boolean {
   const days = originalDays(original);
-  if (days === null || region.state !== "converted" || region.converted === undefined) return false;
-  if (region.keepInk === true || region.inkRemoved !== undefined || region.strokeIds.length === 0) return false;
-  if (region.show === "ink" || region.show === "both") return false;
-  return now - region.converted >= days * DAY_MS;
+  if (days === null || !inkKept(region) || region.keepInk === true) return false;
+  return now - region.converted! >= days * DAY_MS;
+}
+
+/** What inkKept and inkPurgeDue read of a section. */
+export interface HeldRegion {
+  readonly state: RegionState;
+  readonly strokeIds: readonly string[];
+  readonly result?: unknown;
+  readonly show?: RegionShow | undefined;
+  readonly keepInk?: boolean | undefined;
+  readonly converted?: number | undefined;
+  readonly inkRemoved?: unknown;
+}
+
+/**
+ * Whether a section's original ink is kept out of sight: it is converted, its result stands in place of the ink (shown
+ * as the result, or in the person's hand), it still has ink, and none was removed. This ink is what "Keep my original
+ * ink for" and "Keep at most" count, and what a page does not load until "Show my ink" asks for it. Pure.
+ */
+export function inkKept(region: HeldRegion): boolean {
+  if (region.state !== "converted" || region.converted === undefined || region.inkRemoved !== undefined || region.strokeIds.length === 0) return false;
+  return region.show !== "ink" && region.show !== "both";
+}
+
+/**
+ * Whether a page leaves a section's ink out of its load: it is kept out of sight (inkKept) and not what the section
+ * shows. A section kept as a picture is drawn from its own ink while it has it, so that ink is loaded.
+ */
+export function inkHeldBack(region: HeldRegion): boolean {
+  const kind = typeof region.result === "object" && region.result !== null ? (region.result as { kind?: unknown }).kind : undefined;
+  return inkKept(region) && kind !== "image";
 }
 export type InkLevel = (typeof INK_LEVELS)[number];
 export const CHROME_MODES = ["zen", "standard"] as const;
@@ -207,8 +251,8 @@ export interface CanvasView {
 }
 
 export interface Settings {
-  /** original: how long a converted section's original ink is kept (absent: 30 days). */
-  readonly ink: { readonly keep: InkKeep; readonly level: InkLevel; readonly original?: InkOriginal };
+  /** original: how long a converted section's original ink is kept (absent: 30 days); cap: the most kept (absent: 200 MB). */
+  readonly ink: { readonly keep: InkKeep; readonly level: InkLevel; readonly original?: InkOriginal; readonly cap?: InkCap };
   readonly chrome: { readonly mode: ChromeMode; readonly corner: ChromeCorner };
   /** The person's model choices (models.ts); absent until one is made. */
   readonly models?: ModelChoices;
@@ -243,7 +287,7 @@ export interface PaperDefault {
 }
 
 export interface SettingsPatch {
-  readonly ink?: { readonly keep?: InkKeep; readonly level?: InkLevel; readonly original?: InkOriginal };
+  readonly ink?: { readonly keep?: InkKeep; readonly level?: InkLevel; readonly original?: InkOriginal; readonly cap?: InkCap };
   readonly chrome?: { readonly mode?: ChromeMode; readonly corner?: ChromeCorner };
   readonly models?: ModelsPatch;
   /** The paper for new pages; null forgets it (each device's own, else the app's). */
@@ -470,7 +514,7 @@ export function readView(v: unknown, where: string): CanvasView {
 /** A settings patch: each part given replaces that one setting; at least one setting. */
 export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
   const r = exactKeys(v, where, [], ["ink", "chrome", "models", "paper", "speech", "writing"]);
-  const out: { ink?: { keep?: InkKeep; level?: InkLevel; original?: InkOriginal }; chrome?: { mode?: ChromeMode; corner?: ChromeCorner }; models?: ModelsPatch; paper?: PaperDefault | null; speech?: SpeechPart | null; writing?: WritingPart | null } = {};
+  const out: { ink?: { keep?: InkKeep; level?: InkLevel; original?: InkOriginal; cap?: InkCap }; chrome?: { mode?: ChromeMode; corner?: ChromeCorner }; models?: ModelsPatch; paper?: PaperDefault | null; speech?: SpeechPart | null; writing?: WritingPart | null } = {};
   let any = false;
   if (r.writing !== undefined) {
     if (r.writing !== null && (!isRecord(r.writing) || JSON.stringify(r.writing).length > MAX_WRITING_PART)) throw new ContractError(where + ".writing must be an object of at most " + MAX_WRITING_PART + " characters as JSON");
@@ -497,7 +541,7 @@ export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
     any = true;
   }
   if (r.ink !== undefined) {
-    const i = exactKeys(r.ink, where + ".ink", [], ["keep", "level", "original"]);
+    const i = exactKeys(r.ink, where + ".ink", [], ["keep", "level", "original", "cap"]);
     out.ink = {};
     if (i.keep !== undefined) {
       if (!oneOf(INK_KEEP, i.keep)) throw new ContractError(where + ".ink.keep must be one of " + INK_KEEP.join(", "));
@@ -512,6 +556,11 @@ export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
     if (i.original !== undefined) {
       if (!oneOf(INK_ORIGINAL, i.original)) throw new ContractError(where + ".ink.original must be one of " + INK_ORIGINAL.join(", "));
       out.ink.original = i.original;
+      any = true;
+    }
+    if (i.cap !== undefined) {
+      if (!isInkCap(i.cap)) throw new ContractError(where + ".ink.cap must be one of " + INK_CAP_STOPS.join(", ") + ' (megabytes) or "none"');
+      out.ink.cap = i.cap;
       any = true;
     }
   }
@@ -529,7 +578,7 @@ export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
       any = true;
     }
   }
-  if (!any) throw new ContractError(where + " changes nothing; give ink.keep, ink.level, ink.original, chrome.mode, chrome.corner, models, paper, speech or writing");
+  if (!any) throw new ContractError(where + " changes nothing; give ink.keep, ink.level, ink.original, ink.cap, chrome.mode, chrome.corner, models, paper, speech or writing");
   return out;
 }
 

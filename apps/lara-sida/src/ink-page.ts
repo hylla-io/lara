@@ -45,9 +45,9 @@ import {
   sectionShape, viewAfterKey, viewCentre,
 } from "./canvas-input.ts";
 import { layerTransform, transformCss, transformFarOff } from "./canvas-layers.ts";
-import { type CanvasColours, canvasColours, INK_CHOICES, inkChoice, inkColour, WIDTH_CHOICES, widthChoice } from "./canvas-look.ts";
+import { type CanvasColours, canvasColours, INK_CHOICES, inkChoice, inkColour, widthChoice } from "./canvas-look.ts";
 import { canvasIcon, type IconName } from "./canvas-icons.ts";
-import { type Box, type CardAsk, cardWidth, dotBox, fitScale, inPlaceScale, NARROW, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, roomBelow, wantedBox } from "./card-layout.ts";
+import { type Box, type CardAsk, cardWidth, DOT_IN, dotBox, fitScale, inPlaceScale, NARROW, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, roomBelow, wantedBox } from "./card-layout.ts";
 import { Measures } from "./canvas-measures.ts";
 import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
@@ -58,8 +58,9 @@ import {
 import type { SenderClock, SenderEvents } from "./canvas-sender.ts";
 import { type DeviceStore, MemoryDeviceStore } from "./canvas-store.ts";
 import { moveOp, placedStrokes } from "./canvas-sync.ts";
-import { freeFromGround, groundOf, inkKeptLine, inkRemovedLine, isEmptySection, movePlan, nearView, ORIGINAL_CHOICES, outlineStyle, type Rgb, sectionChrome, sectionsInLasso, selectionWords } from "./section-objects.ts";
-import { type FetchLike, httpTransport } from "./canvas-transport.ts";
+import { freeFromGround, groundOf, inkKeptLine, inkRemovedLine, isEmptySection, movePlan, nearView, outlineStyle, type Rgb, sectionChrome, sectionsInLasso, selectionWords } from "./section-objects.ts";
+import { type FetchLike, type HeldCount, httpTransport } from "./canvas-transport.ts";
+import { sizeWords } from "./storage-data.ts";
 import { announce, el, getJson, must, ok, postJson, reducedMotion, sendJson } from "./dom.ts";
 import { createTapRecogniser, type TapResult } from "./gestures.ts";
 import { layoutMap } from "./graph-layout.ts";
@@ -116,6 +117,7 @@ import { libraryHref, newNoteTitle } from "./library-data.ts";
 import { mountPageSafety } from "./page-safety-view.ts";
 // The Library's preview of this page (thumbs-page.ts; one block, for the merge).
 import { type ThumbSnapshot, thumbnails } from "./thumbs-page.ts";
+import { pictureBlobs } from "./library-thumbs.ts";
 
 const params = new URLSearchParams(location.search);
 // The page the link names (open-page.ts opens the notebook only for one). A link naming none, or no page, is the
@@ -405,6 +407,75 @@ const rectOfRegion = (r: { readonly rect: Region["rect"] }): Rect => ({ minX: r.
 const chromeOf = (r: Region): ReturnType<typeof sectionChrome> =>
   sectionChrome(r, { marking: tool === "section", chosen: r.id === chosenSection, open: r.id === cardFor || r.id === menuFor, hot: r.id === dotHot });
 
+// ---- only the ink that shows is loaded (one block, for the merge) ------------------------------------
+
+/** Ids of strokes a converted section keeps out of sight on this page: not loaded with the page, never on the board. */
+function sectionHeld(): Set<string> {
+  const out = new Set<string>();
+  // A section kept as a picture is drawn from its own ink: that ink is loaded, though the paper does not draw it.
+  for (const r of regions.values()) if (inkHidden(r, showOf(r)) && r.result?.kind !== "image") for (const id of r.strokeIds) out.add(id);
+  return out;
+}
+/** Sections whose ink was asked for, by the ids then missing: asked once until those change. */
+const inkAsked = new Map<string, string>();
+/** Set once the page's first pull is in: before it, a section's ink may still be on its way with the page's load. */
+let inkPulled = false;
+/** The page's ink (the device's, or the host's log inside ro), once opened: where a section's ink is fetched from. */
+let inkSource: PageInk | null = null;
+/** The ink left out of the page's last load, counted per section (for the measures). */
+let heldCounts: readonly HeldCount[] = [];
+/**
+ * Only what shows is in the page: ink a converted section now keeps out of sight leaves the board quietly (it stays on
+ * the device and on the Mac), and a section shown with its ink again ("Show my ink", or a choice from another device)
+ * has its ink fetched then. Cheap: one look at each section's stroke ids.
+ */
+function settleHeld(): void {
+  const held = sectionHeld();
+  const gone: string[] = [];
+  for (const id of held) if (board.strokes.has(id)) gone.push(id);
+  if (gone.length > 0) {
+    if (gone.some((id) => selected.has(id))) selected = new Set([...selected].filter((id) => !held.has(id)));
+    quietly(() => board.apply(board.removal(gone)));
+  }
+  const d = inkSource;
+  if (!inkPulled || d === null) return;
+  for (const r of regions.values()) {
+    if (r.state === "ink" || r.inkRemoved !== undefined || (inkHidden(r, showOf(r)) && r.result?.kind !== "image")) continue;
+    const missing = r.strokeIds.filter((id) => !board.strokes.has(id));
+    const key = missing.join(",");
+    if (missing.length === 0 || inkAsked.get(r.id) === key) continue;
+    inkAsked.set(r.id, key);
+    void d.sectionInk(r.id, missing).then((strokes) => {
+      // Still shown when the ink comes: it goes on the paper.
+      const now = regions.get(r.id);
+      if (now === undefined || sectionHeld().has(now.strokeIds[0] ?? "")) return;
+      addQuietly(strokes);
+    });
+  }
+}
+
+/** The ink left out of the page's load, in words: "1,800 strokes in 300 sections, 6.1 MB". */
+function heldWords(): string {
+  const counts = heldCounts.length > 0 ? heldCounts : inkSource instanceof LogInk ? inkSource.held : [];
+  if (counts.length === 0) return "none";
+  const n = counts.reduce((a, c) => a + c.count, 0);
+  const bytes = counts.reduce((a, c) => a + c.bytes, 0);
+  return n.toLocaleString("en-US") + (n === 1 ? " stroke" : " strokes") + " in " + counts.length + (counts.length === 1 ? " section, " : " sections, ") + sizeWords(bytes);
+}
+
+/** A section's ink, for a picture of it (converting again): what the board holds, and the rest fetched, not put on the board. */
+async function inkOfSection(r: Region): Promise<Stroke[]> {
+  const out: Stroke[] = [];
+  const missing: string[] = [];
+  for (const id of r.strokeIds) {
+    const s = board.strokes.get(id);
+    if (s !== undefined) out.push(s);
+    else missing.push(id);
+  }
+  if (missing.length === 0 || inkSource === null) return out;
+  return [...out, ...(await inkSource.sectionInk(r.id, missing).catch(() => []))];
+}
+
 /** Ids of strokes whose region shows its result in their place. */
 function hiddenInk(): Set<string> {
   const out = new Set<string>();
@@ -588,12 +659,18 @@ function outlineSections(list: Iterable<Region>, px: number): void {
   paperCtx.globalAlpha = 1;
 }
 
+let firstInkMarked = false;
 /** The ink in a rect onto the paper; a selection being dragged is on the marks layer instead. */
 function paintInk(r: Rect, hidden: ReadonlySet<string>): void {
   for (const s of board.strokes.inRect(r)) {
     if (hidden.has(s.meta.id)) continue;
     if (dragOffset !== null && selected.has(s.meta.id)) continue;
     if (settling?.ids.has(s.meta.id)) continue;
+    // The first ink on the paper, as a performance mark: how long a page takes to show its writing (measured in the browser steps).
+    if (!firstInkMarked) {
+      firstInkMarked = true;
+      performance.mark("lara-first-ink");
+    }
     const p = pathOf(s);
     paperCtx.globalAlpha = p.opacity;
     paperCtx.fillStyle = shown(s.meta.color);
@@ -1134,6 +1211,7 @@ let editing: string | null = null;
 
 function renderOverlay(): void {
   sectionsSeen++;
+  settleHeld();
   for (const [id, h] of handles) if (!regions.has(id)) (h.remove(), handles.delete(id));
   for (const [id, c] of cards) if (!regions.has(id)) (cardSizes.unobserve(c.el), c.el.remove(), cards.delete(id));
   for (const [id, p] of plates) if (!regions.has(id) || !cards.has(id)) dropPlate(id, p);
@@ -1366,7 +1444,8 @@ function placeOverlay(): void {
     h.classList.toggle("far", far);
     if (far) continue;
     const lift = dragging(r.id);
-    h.style.transform = "translate(" + (sec.x + sec.w + lift.x - 22).toFixed(1) + "px," + (sec.y + lift.y - 22).toFixed(1) + "px)";
+    // Just outside the top-right corner (card-layout.ts dotBox): the frame's edges stop short of it, never run through it.
+    h.style.transform = "translate(" + (sec.x + sec.w + lift.x - DOT_IN).toFixed(1) + "px," + (sec.y + lift.y - 44 + DOT_IN).toFixed(1) + "px)";
   }
   placeCardsOnScreen(width, height, s);
   for (const r of regions.values()) {
@@ -2009,7 +2088,7 @@ function sectionActions(r: Region): HTMLElement {
   const name = nameOf(r);
   const row = el("div", { class: "btns" });
   const parts: HTMLElement[] = [];
-  if (r.inkRemoved !== undefined) parts.push(el("p", { class: "small muted", text: inkRemovedLine(r.inkRemoved.days) }));
+  if (r.inkRemoved !== undefined) parts.push(el("p", { class: "small muted", text: inkRemovedLine(r.inkRemoved.days, r.inkRemoved.why) }));
   else if (r.strokeIds.length > 0) {
     const again = el("button", { class: "btn", text: "Convert again", attrs: { type: "button", "data-act": "convert-again", "aria-label": "Convert " + name + " again" } });
     again.addEventListener("click", () => openRegionMenu(r.id));
@@ -2629,8 +2708,8 @@ async function convert(id: string, want: Want): Promise<void> {
   const r = regions.get(id);
   if (!r || r.state === "converting") return;
   lastWants.set(id, want);
-  const get = (sid: string): Stroke | undefined => board.strokes.get(sid);
-  const strokes = r.strokeIds.map(get).filter((s): s is Stroke => s !== undefined);
+  // Ink kept out of sight (converting again) is fetched for the picture, not loaded into the page.
+  const strokes = await inkOfSection(r);
   // Inside Zephium with the Mac known to be away: read on this device when a connection is chosen, else one calm line and the ask is kept.
   if (inApplet() && macReachable() === false) return convertAway(id, want, r, strokes);
   if (strokes.length === 0) return say("This section holds no ink to convert.");
@@ -3026,9 +3105,40 @@ function moveSelection(dx: number, dy: number): void {
   });
 }
 
+/** The selection's references for a turn: its sections and its loose strokes. */
+const selectionRefs = (): string[] => [...[...selSections].map((id) => "section:" + id), ...[...selected].map((id) => "stroke:" + id)];
+
+must<HTMLButtonElement>("#select-duplicate").addEventListener("click", () => {
+  if (selSections.size === 0 || movingTurn || agentUi === null) return;
+  const words = "Duplicated " + selectionWords(selSections.size, selected.size).replace(/ selected$/u, "") + ". Undo takes the copy away.";
+  const before = new Set(regions.keys());
+  // The copy just below and to the right, by the same few points on the screen at any zoom.
+  const d = Math.round((24 / view.scale) * 100) / 100;
+  movingTurn = true;
+  void agentUi.pageTurn({ do: "duplicate", items: selectionRefs(), dx: d, dy: d }, words).then((kept) => {
+    movingTurn = false;
+    // The copies are the selection now: a drag moves them off the originals.
+    if (kept) setSelection([], [...regions.keys()].filter((id) => !before.has(id)));
+    redraw();
+  });
+});
+
 must<HTMLButtonElement>("#select-delete").addEventListener("click", () => {
   const n = selected.size;
   const secs = [...selSections];
+  // Sections go where their ink is, as one turn: the section, its result and its ink, one undo, nothing loaded.
+  if (secs.length > 0 && agentUi !== null && !movingTurn) {
+    const words = selectionWords(secs.length, n).replace(/ selected$/u, "") + " deleted. Undo brings it back.";
+    const refs = selectionRefs();
+    movingTurn = true;
+    setSelection([]);
+    canvasEl.focus();
+    void agentUi.pageTurn({ do: "remove", items: refs }, words).then(() => {
+      movingTurn = false;
+      redraw();
+    });
+    return;
+  }
   // A section goes whole: its frame and result, and its ink (Undo brings the ink back).
   const ink = new Set(selected);
   for (const id of secs) for (const s of regions.get(id)?.strokeIds ?? []) if (board.strokes.has(s)) ink.add(s);
@@ -4101,21 +4211,11 @@ function undoRedo(kind: "undo" | "redo", inPill: boolean): HTMLButtonElement {
 
 // Behind More, "Write with": the tools, the colour and width, then redo, text and portal.
 const toolGrid = el("div", { class: "tools", attrs: { role: "group", "aria-label": "Tool" } }, (["pen", "pencil", "eraser", "select"] as const).map((t) => toolButton(t, false)));
-const swatches = el("div", { class: "swatches", attrs: { role: "group", "aria-label": "Ink colour and line width" } });
+// The colours only: the line's width is the pen's size slider (pill-pops.ts), one control for one thing.
+const swatches = el("div", { class: "swatches", attrs: { role: "group", "aria-label": "Ink colour" } });
 for (const c of INK_CHOICES) {
   const b = el("button", { class: "sw", attrs: { type: "button", "data-ink": c.id, "aria-pressed": "false", "aria-label": c.label } }, [el("i")]);
   b.addEventListener("click", () => pickInk(c.id));
-  swatches.append(b);
-}
-for (const w of WIDTH_CHOICES) {
-  const b = el("button", { class: "sw w", attrs: { type: "button", "data-width": w.id, "aria-pressed": "false", "aria-label": w.label } }, [el("i")]);
-  b.addEventListener("click", () => {
-    widthPick = w;
-    localSet(WIDTH_KEY, w.id === "medium" ? null : w.id);
-    if (tool !== "pen" && tool !== "pencil") setTool("pen", false);
-    paintPicks();
-    announce(w.label + ".");
-  });
   swatches.append(b);
 }
 // "Dictate here": a text box at the middle of the view, listening at once.
@@ -4265,7 +4365,6 @@ const settingsMore = el("details", { class: "more", attrs: { id: "settings" } },
     setRow("Hold to clean up", "Hold the pen still at the end of a line or shape; writing is never changed", (t, n) => switchButton("snap-shapes", t, n)).row,
     setRow("How much ink is kept", null, () => selectOf("ink-level", [["least", "Less"], ["default", "Default"], ["full", "Everything the pen gives"]]), true).row,
     setRow("Ink after converting", null, () => selectOf("ink-keep", [["keep", "Keep it"], ["drop-after-convert", "Drop it once converted"], ["never-store", "Never store it"]]), true).row,
-    setRow("Keep my original ink for", "After converting; then it is removed on every device. A section's Keep this ink keeps it.", () => selectOf("ink-original", ORIGINAL_CHOICES), true).row,
     setRow("Show measures", "How the pen and the saving are doing; sent nowhere", (t, n) => switchButton("measures-switch", t, n)).row,
     measuresBox,
   ]),
@@ -4357,7 +4456,6 @@ toolButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tool]")];
 /** Marks the picked colour and width everywhere they show. */
 function paintPicks(): void {
   for (const b of document.querySelectorAll<HTMLElement>("[data-ink]")) if (b.tagName === "BUTTON") b.setAttribute("aria-pressed", String(b.dataset.ink === inkPick.id));
-  for (const b of document.querySelectorAll<HTMLElement>("[data-width]")) b.setAttribute("aria-pressed", String(b.dataset.width === widthPick.id));
 }
 
 /** Zen (only the button) or the tools on the page too; kept by the server with the other settings. */
@@ -4412,14 +4510,12 @@ globalThis.visualViewport?.addEventListener("scroll", measureCanvas);
 
 const levelSelect = must<HTMLSelectElement>("#ink-level");
 const keepSelect = must<HTMLSelectElement>("#ink-keep");
-const originalSelect = must<HTMLSelectElement>("#ink-original");
 const snapButton = must<HTMLButtonElement>("#snap-shapes");
 
 function paintSettings(): void {
   paintMoreSettings();
   levelSelect.value = settings.ink.level;
   keepSelect.value = settings.ink.keep;
-  originalSelect.value = settings.ink.original ?? "30d";
   snapButton.setAttribute("aria-checked", String(snapOn));
 }
 
@@ -4440,11 +4536,6 @@ keepSelect.addEventListener("change", () => {
   const v = keepSelect.value;
   if (v === "keep" || v === "drop-after-convert" || v === "never-store") void saveSettings({ ink: { keep: v } });
   if (v === "never-store") announce("New ink stays on this screen only, until you leave the page.");
-});
-originalSelect.addEventListener("change", () => {
-  const v = ORIGINAL_CHOICES.find(([id]) => id === originalSelect.value)?.[0];
-  if (v === undefined) return;
-  void saveSettings({ ink: { original: v } }).then(() => renderOverlay());
 });
 snapButton.addEventListener("click", () => {
   snapOn = !snapOn;
@@ -4537,6 +4628,7 @@ function paintMeasures(): void {
     ["Frames over 16 ms, last 10 s", String(measures.longFrames(now))],
     ["Extra pen readings a second", measures.coalescedPerSecond(now).toFixed(0)],
     ["Last cancel", c.lastCancelReason === "" ? "none" : c.lastCancelReason],
+    ["Ink kept out of sight, not loaded", heldWords()],
   ];
   measuresList.replaceChildren(...rows.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]));
 }
@@ -4846,11 +4938,36 @@ function keepNow(): void {
       // One job that throws leaves the others to run; the keeper counts its own failures.
     }
   }
-  if (!pageGoneNow() && !deletedHere) thumbnails.settled(page, thumbSnapshot);
+  if (!pageGoneNow() && !deletedHere) {
+    loadThumbPictures();
+    thumbnails.settled(page, thumbSnapshot);
+  }
 }
 
-/** What the Library's preview of this page shows: the ink, the sections and the paper (library-thumbs.ts draws it). */
-const thumbSnapshot = (): ThumbSnapshot => ({ strokes: board.strokes.all(), regions: [...regions.values()], paper: paperBg(paperChoice.colour), pattern: paperKind, show: showOf, ink: (c) => inkColour(c, colours) });
+/** The stored pictures of sections kept as pictures whose ink is gone, decoded for the preview, by blob key. */
+const thumbPictures = new Map<string, HTMLImageElement>();
+const thumbLoading = new Set<string>();
+/** Loads the pictures the preview needs; each one in asks for the preview again, so it is drawn with it. */
+function loadThumbPictures(): void {
+  for (const blob of pictureBlobs(thumbSnapshot())) {
+    if (thumbPictures.has(blob) || thumbLoading.has(blob)) continue;
+    thumbLoading.add(blob);
+    const img = pictureOf({ blob, width: 1, height: 1 }, "");
+    img.addEventListener(
+      "load",
+      () => {
+        thumbPictures.set(blob, img);
+        thumbLoading.delete(blob);
+        if (!pageGoneNow() && !deletedHere) thumbnails.settled(page, thumbSnapshot);
+      },
+      { once: true },
+    );
+    img.addEventListener("error", () => thumbLoading.delete(blob), { once: true });
+  }
+}
+
+/** What the Library's preview of this page shows: the ink, the sections, their stored pictures and the paper (library-thumbs.ts draws it). */
+const thumbSnapshot = (): ThumbSnapshot => ({ strokes: board.strokes.all(), regions: [...regions.values()], paper: paperBg(paperChoice.colour), pattern: paperKind, show: showOf, ink: (c) => inkColour(c, colours), pictures: (blob) => thumbPictures.get(blob) ?? null });
 
 /** The page goes away, or out of sight: what idle time has not done is started now, and the unsent leave once more. */
 function leavePage(): void {
@@ -4977,7 +5094,9 @@ function quietly(run: () => void): void {
 }
 
 function addQuietly(strokes: readonly Stroke[]): void {
-  const fresh = strokes.filter((s) => !board.strokes.has(s.meta.id));
+  // Ink a converted section keeps out of sight is not put on the board: only what shows is in the page.
+  const held = regions.size > 0 ? sectionHeld() : null;
+  const fresh = strokes.filter((s) => !board.strokes.has(s.meta.id) && !(held?.has(s.meta.id) ?? false));
   if (fresh.length > 0) quietly(() => board.apply({ kind: "add", strokes: fresh.map((stroke) => ({ stroke })) }));
 }
 
@@ -5006,6 +5125,7 @@ async function openLogInk(applet: NonNullable<ReturnType<typeof appletParts>>): 
   const d = new LogInk({ page, board: applet.board, api: applet.api, level: () => settings.ink.level, kv: applet.host.kv, events: inkEvents, readStatus: () => applet.host.sync.status() });
   const opened = await d.open();
   device = d;
+  inkSource = d;
   addQuietly(opened.visible);
   keeper.attach(d);
   d.noteStatus(await applet.host.sync.status().catch(() => null));
@@ -5045,6 +5165,7 @@ async function openDevice(): Promise<void> {
   });
   const opened = await d.open();
   device = d;
+  inkSource = d;
   addQuietly(opened.visible);
   // Strokes written while the store opened are handed over now.
   keeper.attach(d);
@@ -5072,6 +5193,10 @@ async function pullInk(): Promise<void> {
   addQuietly([...r.add, ...r.show]);
   const gone = r.hide.filter((id) => board.strokes.has(id));
   if (gone.length > 0) quietly(() => board.apply(board.removal(gone)));
+  if (r.held !== undefined) heldCounts = r.held;
+  // The page's own load is in: a section shown with its ink may fetch it now.
+  inkPulled = true;
+  if (regions.size > 0) settleHeld();
   showSync();
 }
 
@@ -5487,6 +5612,8 @@ function paintSelectBar(): void {
   selectConvert.textContent = sections ? "Convert again…" : "Convert…";
   for (const id of ["#select-type", "#select-guides"]) must<HTMLElement>(id).hidden = !(ink || empty);
   for (const id of ["#select-agent", "#select-delete"]) must<HTMLElement>(id).hidden = n + m === 0;
+  // A section, or a mix with one: copied where its ink is, as one step.
+  must<HTMLElement>("#select-duplicate").hidden = m === 0 || agentUi === null;
   // One stroke: it can be smoothed, and one that was cleaned up or smoothed can go back to the ink as written.
   const one = n === 1 && m === 0 ? board.strokes.get([...selected][0]!) : undefined;
   if (one === undefined) selectMoreOpen = false;

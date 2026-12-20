@@ -22,13 +22,26 @@ export const KEEPALIVE_MAX_CHARS = 60_000;
 
 /** What GET /api/strokes came to. */
 export type PullAnswer =
-  | { readonly kind: "ok"; readonly strokes: readonly unknown[]; readonly hidden: readonly string[]; readonly cursor: string | null }
+  | { readonly kind: "ok"; readonly strokes: readonly unknown[]; readonly hidden: readonly string[]; readonly cursor: string | null; readonly held?: readonly HeldCount[] }
   /** The cursor is not one this server gave (a log replaced): ask again without it. */
   | { readonly kind: "bad-cursor" }
   | { readonly kind: "unreachable" };
 
+/** One converted section's ink the server left out of the page's load (held=count): how many strokes, how many bytes. */
+export interface HeldCount {
+  readonly region: string;
+  readonly count: number;
+  readonly bytes: number;
+}
+
+/** One section's ink, asked for by "Show my ink" (GET /api/strokes/section). */
+export const API_SECTION_INK = API_STROKES + "/section";
+
 export interface SyncTransport extends OpsTransport {
+  /** What is new since the cursor; the ink converted sections keep out of sight is counted, not sent. */
   pullStrokes(page: string, since: string | null): Promise<PullAnswer>;
+  /** One section's ink, as JSON for the caller to decode; null when the server could not give it. */
+  sectionInk?(page: string, region: string): Promise<readonly unknown[] | null>;
   canvasCall(call: CanvasCall): Promise<CanvasAnswer>;
   /** A last send as the page goes away: fetch with keepalive, its answer never read. */
   keepalive(method: "POST" | "PUT", path: string, body: string): void;
@@ -64,7 +77,13 @@ export function parsePull(value: unknown): PullAnswer | undefined {
   const o = value as Record<string, unknown>;
   if (!Array.isArray(o.strokes)) return undefined;
   const hidden = Array.isArray(o.hidden) ? o.hidden.filter((h): h is string => typeof h === "string") : [];
-  return { kind: "ok", strokes: o.strokes, hidden, cursor: typeof o.cursor === "string" ? o.cursor : null };
+  const held = Array.isArray(o.held)
+    ? o.held.flatMap((h): HeldCount[] => {
+        const r = typeof h === "object" && h !== null ? (h as Record<string, unknown>) : {};
+        return typeof r.region === "string" && typeof r.count === "number" && typeof r.bytes === "number" ? [{ region: r.region, count: r.count, bytes: r.bytes }] : [];
+      })
+    : undefined;
+  return { kind: "ok", strokes: o.strokes, hidden, cursor: typeof o.cursor === "string" ? o.cursor : null, ...(held !== undefined ? { held } : {}) };
 }
 
 /** The error code of a JSON error body. */
@@ -148,7 +167,8 @@ export function httpTransport(fetchFn: FetchLike): SyncTransport {
       void fetchFn(path, { method, headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => undefined);
     },
     async pullStrokes(page, since) {
-      const q = "?page=" + encodeURIComponent(page) + (since !== null ? "&since=" + encodeURIComponent(since) : "");
+      // held=count: the ink a converted section keeps out of sight stays on the Mac until "Show my ink" asks for it.
+      const q = "?page=" + encodeURIComponent(page) + "&held=count" + (since !== null ? "&since=" + encodeURIComponent(since) : "");
       let reply: FetchReply;
       try {
         reply = await fetchFn(API_STROKES + q, { method: "GET", cache: "no-store" });
@@ -158,6 +178,17 @@ export function httpTransport(fetchFn: FetchLike): SyncTransport {
       if (reply.status === 400 && since !== null) return { kind: "bad-cursor" };
       if (reply.status !== 200) return { kind: "unreachable" };
       return parsePull(json(await reply.text().catch(() => ""))) ?? { kind: "unreachable" };
+    },
+    async sectionInk(page, region) {
+      let reply: FetchReply;
+      try {
+        reply = await fetchFn(API_SECTION_INK + "?page=" + encodeURIComponent(page) + "&region=" + encodeURIComponent(region), { method: "GET", cache: "no-store" });
+      } catch {
+        return null;
+      }
+      if (reply.status !== 200) return null;
+      const list = (json(await reply.text().catch(() => "")) as { strokes?: unknown } | undefined)?.strokes;
+      return Array.isArray(list) ? list : null;
     },
   };
 }

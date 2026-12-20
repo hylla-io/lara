@@ -165,6 +165,7 @@ export function projectEntry(w: Work, e: OutEntry): void {
       const old = w.regions.get(p.region as string);
       if (old === undefined) break;
       const next: Record<string, unknown> = { ...old, state: p.state };
+      if (p.image !== undefined) next.image = p.image;
       if (p.state === "converted") {
         next.result = p.result as ResultIn;
         if (p.by !== undefined) next.by = p.by;
@@ -172,6 +173,7 @@ export function projectEntry(w: Work, e: OutEntry): void {
         else delete next.model;
       }
       if (p.state === "ink") {
+        delete next.image;
         delete next.result;
         delete next.by;
         delete next.model;

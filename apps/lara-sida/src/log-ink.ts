@@ -10,9 +10,10 @@
  * lastError); appletSyncWords says it in plain words.
  */
 import { type Stroke, strokeFromJson } from "linje";
-import { foldStrokes, type Json, type LoggedEntry } from "lara-delat";
+import { foldCanvas, foldStrokes, inkHeldBack, type Json, type LoggedEntry } from "lara-delat";
+import type { HeldCount } from "./canvas-transport.ts";
 import type { Op, ThinLevel } from "lara-yta";
-import { readLinje, type LocalApi } from "./applet-api.ts";
+import type { LocalApi } from "./applet-api.ts";
 import type { AppletStatus } from "./applet-boot.ts";
 import { isUnreachable } from "./applet-boot.ts";
 import { type DeviceCounts, mapAdds, type PullResult } from "./canvas-device.ts";
@@ -44,6 +45,8 @@ export interface PageInk extends KeepingDevice {
   keepView(view: KeptView, send?: boolean): Promise<void>;
   loadView(): Promise<KeptView | null>;
   pull(): Promise<PullResult | null>;
+  /** A converted section's ink, for "Show my ink" (it is not loaded with the page): these of its strokes still shown in the log. */
+  sectionInk(region: string, ids: readonly string[]): Promise<Stroke[]>;
   forget(ids: readonly string[]): Promise<void>;
   adopt(ops: readonly WireOp[]): Promise<void>;
 }
@@ -156,13 +159,46 @@ export class LogInk implements PageInk {
     });
   }
 
+  /**
+   * The strokes converted sections keep out of sight (lara-delat inkKept: the result stands in place of the ink), by
+   * stroke id: their section. Left out of the page's load, as the Mac leaves them out; "Show my ink" asks for them.
+   */
+  #heldOf(entries: readonly LoggedEntry[]): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const r of foldCanvas(entries, this.page).regions) if (inkHeldBack(r)) for (const id of r.strokeIds) out.set(id, r.id);
+    return out;
+  }
+
+  /** The held ink of the last load or pull, counted per section. */
+  #counts(held: ReadonlyMap<string, string>, strokes: readonly { readonly id: string }[], sizes: (id: string) => number): HeldCount[] {
+    const tally = new Map<string, { count: number; bytes: number }>();
+    for (const s of strokes) {
+      const region = held.get(s.id);
+      if (region === undefined) continue;
+      const t = tally.get(region) ?? { count: 0, bytes: 0 };
+      t.count += 1;
+      t.bytes += sizes(s.id);
+      tally.set(region, t);
+    }
+    return [...tally].map(([region, t]) => ({ region, ...t }));
+  }
+
+  /** Held ink counted at the last open, for the measures. */
+  held: readonly HeldCount[] = [];
+
   async open(): Promise<{ visible: Stroke[]; unreadable: number }> {
     await this.#o.board.open();
-    const f = foldStrokes(this.#ofPage(), this.page, readLinje);
+    const entries = this.#ofPage();
+    const f = foldStrokes(entries, this.page, (outline) => outline as unknown as { id: string } & Json);
+    const held = this.#heldOf(entries);
     const visible: Stroke[] = [];
     let unreadable = f.skipped;
     for (const id of f.hidden) this.#ink.set(id, { hidden: true });
+    const byId = new Map(f.strokes.map((s) => [s.id, s]));
+    this.held = this.#counts(held, f.strokes, (id) => JSON.stringify(byId.get(id) ?? "").length);
     for (const s of f.strokes) {
+      // Kept out of sight: not read, not drawn, not held in the page (only counted).
+      if (held.has(s.id)) continue;
       this.#ink.set(s.id, { hidden: false });
       try {
         visible.push(strokeFromJson(s));
@@ -278,7 +314,9 @@ export class LogInk implements PageInk {
     } catch {
       return null;
     }
-    const f = foldStrokes(this.#ofPage(), this.page, readLinje);
+    const entries = this.#ofPage();
+    const f = foldStrokes(entries, this.page, (outline) => outline as unknown as { id: string } & Json);
+    const held = this.#heldOf(entries);
     const add: Stroke[] = [];
     const show: Stroke[] = [];
     const visible = new Set<string>();
@@ -286,6 +324,8 @@ export class LogInk implements PageInk {
       visible.add(s.id);
       // A change of this page still being written: the page already shows it as it will be.
       if (this.#pending.has(s.id)) continue;
+      // Kept out of sight by its converted section: neither read nor sent to the page.
+      if (held.has(s.id) && !this.#ink.has(s.id)) continue;
       const mine = this.#ink.get(s.id);
       if (mine !== undefined && !mine.hidden) continue;
       let stroke: Stroke;
@@ -304,6 +344,21 @@ export class LogInk implements PageInk {
       this.#ink.set(id, { hidden: true });
     }
     return { add, show, hide };
+  }
+
+  async sectionInk(_region: string, ids: readonly string[]): Promise<Stroke[]> {
+    const want = new Set(ids);
+    const out: Stroke[] = [];
+    for (const s of foldStrokes(this.#ofPage(), this.page, (outline) => outline as unknown as { id: string } & Json).strokes) {
+      if (!want.has(s.id)) continue;
+      try {
+        out.push(strokeFromJson(s));
+        this.#ink.set(s.id, { hidden: false });
+      } catch {
+        // Unreadable here: left in the log.
+      }
+    }
+    return out;
   }
 
   /** The log keeps what it holds; with "never-store" the page stops writing ink, and that is all. */

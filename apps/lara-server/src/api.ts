@@ -4,7 +4,8 @@
  * every write must come from the page's own origin and be JSON, and every body is capped.
  * CONTRACT.md lists every answer. Every refusal is JSON { error, message }.
  */
-import { API_HIDE, API_SHOW, API_STROKES } from "lara-sida";
+import { API_HIDE, API_SHOW, API_STROKES, isPageId } from "lara-sida";
+import type { StrokeJson } from "linje";
 import { type CanvasApi, canvasMethods, isCanvasPath, isConvertPath, MAX_CONVERT_BODY } from "./canvas-api.ts";
 import { API_EXPORT, type Exporter } from "./export.ts";
 import { API_HAND, API_HAND_ADVISE, API_HAND_TWEAK, type HandApi, isHandPath, MAX_HAND_BODY } from "./hand-api.ts";
@@ -51,6 +52,12 @@ export interface ApiDeps {
   readonly projects?: ProjectsRoute;
   /** The Library (CONTRACT.md, "Library"): previews, pins and a page's copy; absent in a server built before it. */
   readonly library?: LibraryRoute;
+  /** The strokes converted sections keep out of sight on a page, by stroke id: their section (canvas.ts heldInk). */
+  readonly heldInk?: (page: string) => Promise<ReadonlyMap<string, string>>;
+  /** One section's ink, for "Show my ink": its visible strokes; null when the page has no such section. */
+  readonly sectionInk?: (page: string, region: string) => Promise<readonly StrokeJson[] | null>;
+  /** Settings › Storage: what is kept and how much (storage.ts). */
+  readonly storage?: () => Promise<unknown>;
   /** Told after a write that changed searchable text (sections, readings), so search can index it. */
   readonly textChanged?: () => void;
   readonly log: (line: string) => void;
@@ -58,8 +65,13 @@ export interface ApiDeps {
 
 const isStrokePath = (path: string): boolean => path === API_STROKES || path.startsWith(API_STROKES + "/");
 
+/** One section's ink, fetched when "Show my ink" asks for it: GET ?page=&region=. */
+export const API_SECTION_INK = API_STROKES + "/section";
+/** Settings › Storage: GET. */
+export const API_STORAGE = "/api/storage";
+
 export function isApiPath(path: string): boolean {
-  return isStrokePath(path) || path === API_OPS || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || isSectionsPath(path) || isCanvasPath(path) || path === API_EXPORT || isCoursePath(path) || isTutorPath(path) || isExplainersPath(path) || isAgentPath(path) || isProjectsPath(path) || isModelsPath(path) || isLibraryPath(path);
+  return path === API_STORAGE || isStrokePath(path) || path === API_OPS || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || isSectionsPath(path) || isCanvasPath(path) || path === API_EXPORT || isCoursePath(path) || isTutorPath(path) || isExplainersPath(path) || isAgentPath(path) || isProjectsPath(path) || isModelsPath(path) || isLibraryPath(path);
 }
 
 const json = (status: number, value: unknown): Response =>
@@ -83,7 +95,7 @@ const tooLarge = (limit: number): Response => refuse(413, "too-large", "the requ
 /** The methods a path takes. */
 function methodsOf(path: string): readonly string[] {
   if (isModelsPath(path)) return modelsMethods(path);
-  if (path === API_EXPORT) return ["GET"];
+  if (path === API_EXPORT || path === API_STORAGE || path === API_SECTION_INK) return ["GET"];
   if (path === API_OPS) return ["POST"];
   if (isTutorPath(path)) return tutorMethods(path);
   if (isAgentPath(path)) return agentMethods(path);
@@ -108,9 +120,23 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
       if (path === API_STROKES) {
         // Read from the index, and only the stroke entries the answer holds: a page that comes
         // back asks with since and gets only what is new.
-        const { strokes, hidden, cursor, skipped } = await deps.store.changes(page, query.get("since"));
+        // held=count (a page that loads only the ink that shows): a converted section's kept ink is counted, not sent.
+        const held = query.get("held") === "count" && deps.heldInk !== undefined && isPageId(page) ? await deps.heldInk(page) : undefined;
+        const { strokes, hidden, cursor, skipped, held: counts } = await deps.store.changes(page, query.get("since"), held);
         if (skipped > 0) deps.log("lara-server: page " + page + ": " + skipped + " unreadable entries skipped");
-        return json(200, { page, strokes, hidden, cursor });
+        return json(200, { page, strokes, hidden, cursor, ...(counts !== undefined ? { held: counts } : {}) });
+      }
+      if (path === API_SECTION_INK) {
+        if (deps.sectionInk === undefined) return refuse(404, "not-found", "not found");
+        const region = query.get("region") ?? "";
+        if (!isPageId(page) || !/^[A-Za-z0-9._-]{1,128}$/.test(region)) return refuse(400, "bad-request", "page and region must be ids");
+        const strokes = await deps.sectionInk(page, region);
+        if (strokes === null) return refuse(404, "not-found", "this page has no section " + region);
+        return json(200, { page, region, strokes });
+      }
+      if (path === API_STORAGE) {
+        if (deps.storage === undefined) return refuse(404, "not-found", "not found");
+        return json(200, await deps.storage());
       }
       if (path === API_EXPORT) {
         if (deps.exporter === null) return refuse(403, "export-off", "the export is turned off on this server (--no-export)");

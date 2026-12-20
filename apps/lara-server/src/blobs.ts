@@ -57,6 +57,8 @@ export interface BlobStore {
   put(hash: string, bytes: Uint8Array): Promise<"stored" | "had">;
   get(hash: string): Promise<Uint8Array | null>;
   bytes(): number;
+  /** One blob's size in bytes, or null when it is not held. */
+  size(hash: string): number | null;
 }
 
 export async function openBlobStore(options: { files: BlobFiles; caps?: { maxBytes: number; otherBytes: () => number } }): Promise<BlobStore> {
@@ -80,5 +82,6 @@ export async function openBlobStore(options: { files: BlobFiles; caps?: { maxByt
     },
     get: (hash) => (isSha256Hex(hash) && sizes.has(hash) ? options.files.read(hash) : Promise.resolve(null)),
     bytes: () => total,
+    size: (hash) => sizes.get(hash) ?? null,
   };
 }

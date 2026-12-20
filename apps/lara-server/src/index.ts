@@ -71,6 +71,7 @@ import { strokeFromJson } from "linje";
 import { createSectionStore } from "./sections.ts";
 import { createSectionsApi } from "./sections-api.ts";
 import { createCanvasStore } from "./canvas.ts";
+import { folderBytes, startDailySweep, type StorageReport, storageReport } from "./storage.ts";
 import { createCanvasApi } from "./canvas-api.ts";
 import { checkTypedClaim, createConverter, DEFAULT_CONVERT_TIMEOUT_MS } from "./convert.ts";
 import { type ConceptDoc, type EmbedSettings, indexFolder, makeEmbedder, meaningSearcher, meaningSwitch, type Meter, nodeIndexFiles, type Searcher, wordSearcher } from "./meaning.ts";
@@ -985,6 +986,32 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   });
   // The Library (library.ts): each page's preview and pin in the change log, the previews' bytes beside the synced blobs.
   const library = createLibraryRoute({ log: stores.log, blobs: stores.sync.blobs, pages, now, newId: () => crypto.randomUUID() });
+  // Settings › Storage (storage.ts): the kept ink against "Keep at most", and what notes, pictures, previews and explainers take.
+  const blobKeys = async (kind: string, read: (p: Record<string, unknown>) => unknown): Promise<number> => {
+    const keys = new Set<string>();
+    for (const { entry } of await stores.log.select((row) => row.kind === kind)) {
+      const k = typeof entry.payload === "object" && entry.payload !== null ? read(entry.payload as Record<string, unknown>) : undefined;
+      if (typeof k === "string") keys.add(k);
+    }
+    let n = 0;
+    for (const k of keys) n += stores.sync.blobs.size(k) ?? 0;
+    return n;
+  };
+  const storage = (): Promise<StorageReport> =>
+    storageReport({
+      keptInk: () => canvas.keptInk(),
+      notes: () => ({ bytes: stores.sync.log.bytes(), pages: stores.sync.log.pages() }),
+      pictures: () => blobKeys("canvas.region.state", (p) => (p.image as { blob?: unknown } | undefined)?.blob),
+      previews: () => blobKeys("library.thumb", (p) => p.blob),
+      explainers: () => folderBytes(join(options.dataDir, "explainers"), ".json"),
+      titleOf: async (id) => (await pages.list()).find((p) => p.id === id)?.title ?? null,
+    });
+  // Once a day the Mac removes the kept ink that is due, and gives its bytes back to the disk (storage.ts).
+  const sweep = startDailySweep({
+    sweep: () => canvas.sweepInk(),
+    compact: { reclaimable: () => stores.sync.log.reclaimable(), run: () => stores.sync.log.compactPurged() },
+    log,
+  });
   const floor = await openReplayFloor({ files: privateTextFile(join(options.dataDir, "replay.json")) });
   const listeners: ReturnType<typeof Bun.serve>[] = [];
   const watchers: FSWatcher[] = [];
@@ -1025,6 +1052,12 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       }),
       sections: sectionsApi,
       canvas: createCanvasApi({ canvas, converter, blobs: stores.sync.blobs, readerReady: () => reader.ready, onTextChanged: () => search.changed(), math, correct: notebook.correctRegion, log }),
+      heldInk: (p) => canvas.heldInk(p),
+      sectionInk: async (p, region) => {
+        const r = await canvas.region(p, region);
+        return r === null ? null : stores.store.some(p, new Set(r.strokeIds));
+      },
+      storage,
       textChanged: () => search.changed(),
       exporter: options.exportEnabled === false ? null : createExporter({ pages, strokes: stores.store, readings, sections, canvas, log }),
       log,
@@ -1098,6 +1131,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   }
 
   const stop = (): void => {
+    sweep.stop();
     for (const w of watchers) w.close();
     for (const l of listeners) l.stop(true);
   };

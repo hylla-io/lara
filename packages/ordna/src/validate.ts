@@ -5,7 +5,7 @@
  */
 import { boxOfXy, type Rect, union } from "./geometry.ts";
 import { type Problem, read } from "./spec.ts";
-import { type Action, LIMITS, REPLY, type Reply, type Shape } from "./vocabulary.ts";
+import { type Action, LIMITS, PAGE_REPLY, REPLY, type Reply, type Shape } from "./vocabulary.ts";
 import type { PageView } from "./view.ts";
 
 export interface Context {
@@ -13,6 +13,8 @@ export interface Context {
   readonly page?: string;
   /** Where places may be: the page's bounds, widened by the margin. */
   readonly bounds?: Rect;
+  /** The turn comes from the person's own page: its page-only actions (remove, duplicate) are taken too. */
+  readonly fromPage?: boolean;
 }
 
 export type Checked = { readonly ok: true; readonly reply: Reply } | { readonly ok: false; readonly problems: readonly Problem[] };
@@ -91,7 +93,7 @@ function placesOf(a: Action, path: string, page: string | undefined): { path: st
 /** Reads a reply value: the tables, then totals and places. */
 export function validateReply(value: unknown, context: Context = {}): Checked {
   const problems: Problem[] = [];
-  const reply = read(REPLY, value, "", problems) as Reply | undefined;
+  const reply = read(context.fromPage === true ? PAGE_REPLY : REPLY, value, "", problems) as Reply | undefined;
   if (reply === undefined || problems.length > 0) return { ok: false, problems };
   let shapes = 0;
   let labels = 0;
@@ -113,7 +115,8 @@ export function validateReply(value: unknown, context: Context = {}): Checked {
     if (a.do === "say") says += 1;
     if (a.do === "ask") asks += 1;
     if (a.do === "move" && a.dx === 0 && a.dy === 0) problems.push({ path, reason: "a move of 0, 0 does nothing" });
-    if (a.do === "move" || a.do === "align" || a.do === "distribute") {
+    if (a.do === "duplicate" && a.dx === 0 && a.dy === 0) problems.push({ path, reason: "a copy at 0, 0 would cover the original" });
+    if (a.do === "move" || a.do === "align" || a.do === "distribute" || a.do === "remove" || a.do === "duplicate") {
       const seen = new Set<string>();
       a.items.forEach((r, j) => {
         if (seen.has(r)) problems.push({ path: path + ".items[" + j + "]", reason: "names " + r + " twice" });
@@ -128,7 +131,7 @@ export function validateReply(value: unknown, context: Context = {}): Checked {
           break;
         }
       }
-      if (a.do === "move" && (Math.abs(a.dx) > b.w || Math.abs(a.dy) > b.h)) problems.push({ path, reason: "moves further than the page is wide or high" });
+      if ((a.do === "move" || a.do === "duplicate") && (Math.abs(a.dx) > b.w || Math.abs(a.dy) > b.h)) problems.push({ path, reason: "moves further than the page is wide or high" });
     }
   });
   if (shapes > LIMITS.shapes) problems.push({ path: "actions", reason: "holds " + shapes + " shapes; a turn may hold at most " + LIMITS.shapes });

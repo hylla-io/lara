@@ -105,7 +105,9 @@ body.lib-dragging{-webkit-user-select:none;user-select:none;cursor:grabbing}
 /* chosen notes, the note with Undo, options */
 .lib-selbar,.lib-toast{position:fixed;left:50%;bottom:calc(18px + var(--sab));translate:-50% 0;z-index:30;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:6px 6px 6px 16px;border-radius:18px;background:var(--raise);border:1px solid var(--line);box-shadow:var(--shadow-lift)}
 .lib-selbar .bar-words,.lib-toast .t{font-weight:560;margin-right:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.lib-toast{z-index:31}
+.lib-toast{z-index:31;column-gap:12px}
+.lib-toast .t{margin-right:0;flex:1 1 auto;overflow-wrap:anywhere}
+.lib-toast .btn{min-height:44px;min-width:44px}
 /* The toast's words wrap to two lines rather than lose their end ("Its notes are in Notes.") */
 .lib-toast .t{white-space:normal;overflow:visible;line-height:1.3;padding:4px 0}
 .lib-toast .btn{flex:none}

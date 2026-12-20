@@ -43,7 +43,7 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
     const watch = watchPage(page);
     const pg = "menu-" + name;
 
-    await suite.step("notebook menu (" + name + "): every tool, colour and width does its work, and undo and redo", async () => {
+    await suite.step("notebook menu (" + name + "): every tool and colour does its work, and undo and redo; no width swatches beside the pen's size slider", async () => {
       await fresh(page, base, pg);
       for (let i = 0; i < 3; i++) await draw(page, penLine([60, 160 + i * 60], [300, 170 + i * 60]));
       await eventually("three strokes", async () => (await count(page)) === 3);
@@ -53,17 +53,14 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       }
       await openMore(page);
       await page.click(PANEL + ' [data-ink="red"]');
-      await page.click(PANEL + ' [data-width="bold"]');
-      assert((await pressed(page, PANEL + ' [data-ink="red"]')) && (await pressed(page, PANEL + ' [data-width="bold"]')), "red and bold are not marked");
+      // The line's width is the pen's size slider (the pill); the menu repeats no width.
+      assert((await page.locator(PANEL + " [data-width]").count()) === 0, "the menu still has width swatches");
+      assert(await pressed(page, PANEL + ' [data-ink="red"]'), "red is not marked");
       await closeMenu(page);
       await draw(page, penLine([60, 420], [300, 430]));
-      await eventually("a red, bold stroke is stored", async () => {
-        const last = (await stored(page, base, pg)).at(-1);
-        return last?.color === "var(--pen-red)" && (last.baseWidth ?? 0) > 4;
-      });
+      await eventually("a red stroke is stored", async () => (await stored(page, base, pg)).at(-1)?.color === "var(--pen-red)");
       await openMore(page);
       await page.click(PANEL + ' [data-ink="ink"]');
-      await page.click(PANEL + ' [data-width="medium"]');
       await page.click("#undo");
       await eventually("undo", async () => (await count(page)) === 3);
       await page.click("#redo");

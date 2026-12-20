@@ -52,11 +52,22 @@ test("the old routes' never-store answer and refusals read as op results", async
 });
 
 test("the pull sends the cursor, and a 400 to a cursor means ask again without it", async () => {
-  const { fetch, calls } = fakeFetch({ "/api/strokes?page=p1&since=": { status: 400, body: { error: "bad-request" } }, "/api/strokes?page=p1": { status: 200, body: { page: "p1", strokes: [], hidden: ["x"], cursor: "1.4" } } });
+  const { fetch, calls } = fakeFetch({ "/api/strokes?page=p1&held=count&since=": { status: 400, body: { error: "bad-request" } }, "/api/strokes?page=p1": { status: 200, body: { page: "p1", strokes: [], hidden: ["x"], cursor: "1.4", held: [{ region: "r1", count: 6, bytes: 12000 }, { region: 3 }] } } });
   const t = httpTransport(fetch);
   expect(await t.pullStrokes("p1", "1.9")).toEqual({ kind: "bad-cursor" });
-  expect(await t.pullStrokes("p1", null)).toEqual({ kind: "ok", strokes: [], hidden: ["x"], cursor: "1.4" });
-  expect(calls).toEqual(["GET /api/strokes?page=p1&since=1.9", "GET /api/strokes?page=p1"]);
+  // The ink a converted section keeps out of sight comes as counts only.
+  expect(await t.pullStrokes("p1", null)).toEqual({ kind: "ok", strokes: [], hidden: ["x"], cursor: "1.4", held: [{ region: "r1", count: 6, bytes: 12000 }] });
+  expect(calls).toEqual(["GET /api/strokes?page=p1&held=count&since=1.9", "GET /api/strokes?page=p1&held=count"]);
+});
+
+test("one section's ink is asked for on its own; an answer that does not read is none", async () => {
+  const a = strokeToJson(line({ id: "a", from: [0, 0], to: [5, 5] }));
+  const { fetch, calls } = fakeFetch({ "/api/strokes/section?page=p1&region=r1": { status: 200, body: { page: "p1", region: "r1", strokes: [a] } }, "/api/strokes/section?page=p1&region=r2": { status: 404, body: {} } });
+  const t = httpTransport(fetch);
+  expect(await t.sectionInk!("p1", "r1")).toEqual([a]);
+  expect(await t.sectionInk!("p1", "r2")).toBeNull();
+  expect(await httpTransport(fakeFetch({ "/api/strokes/section": "throw" }).fetch).sectionInk!("p1", "r1")).toBeNull();
+  expect(calls).toEqual(["GET /api/strokes/section?page=p1&region=r1", "GET /api/strokes/section?page=p1&region=r2"]);
 });
 
 test("answers that do not read are not taken for results", () => {

@@ -140,6 +140,16 @@ export {
   originalDays,
   inkOriginalOf,
   inkPurgeDue,
+  inkKept,
+  inkHeldBack,
+  type HeldRegion,
+  INK_CAP_STOPS,
+  type InkCap,
+  DEFAULT_INK_CAP,
+  BYTES_PER_WRITTEN_PAGE,
+  isInkCap,
+  inkCapOf,
+  capBytes,
   INK_LEVELS,
   type InkKeep,
   type InkLevel,
@@ -202,6 +212,7 @@ export {
   stepLines,
   type StepVerdict,
 } from "./canvas.ts";
+export { type KeepPlan, keepPlan, type KeptSection, type PurgeDue } from "./ink-keep.ts";
 export {
   type BoardStroke,
   type Canvas,
@@ -239,6 +250,8 @@ export { displayLatex, firstRelation, latexRows, ROW_ENVIRONMENTS } from "./late
 // Pages: live or removed, Recently deleted, erased ink, and the last-writer order (page-life.ts).
 export { foldPageList, foldPageListOf, isTitledKind, type RemovedPage } from "./board.ts";
 export { KIND_PAGE_RESTORE, MAX_UPTO } from "./kinds.ts";
+// The stub a purged stroke's add keeps once the server has reclaimed its bytes (kinds.ts).
+export { isPurgedStub, purgedStub } from "./kinds.ts";
 export {
   ERASED_DAYS,
   type ErasedGroup,

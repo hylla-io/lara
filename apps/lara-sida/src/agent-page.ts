@@ -88,6 +88,11 @@ export interface AgentPage {
   unpick(): void;
   /** Moves these items (section:, text:, stroke: references) together, as one turn: one undo. Whether it was kept. */
   move(refs: readonly string[], dx: number, dy: number, words: string): Promise<boolean>;
+  /**
+   * The Select bar's Delete or Duplicate of these items, as one turn where the ink is (a section's hidden ink is never
+   * loaded for it): one undo. Whether it was kept.
+   */
+  pageTurn(action: { readonly do: "remove"; readonly items: readonly string[] } | { readonly do: "duplicate"; readonly items: readonly string[]; readonly dx: number; readonly dy: number }, words: string): Promise<boolean>;
 }
 
 const LONG_PRESS_MS = 450;
@@ -771,6 +776,18 @@ export function createAgentPage(host: AgentHost): AgentPage {
     },
     pickedSection: () => sectionOf(picked),
     unpick,
+    async pageTurn(action, words) {
+      if (action.items.length === 0) return false;
+      const c = await host.client();
+      const out = await c.act(host.page, [{ ...action, items: [...action.items] }]);
+      if (failed(out) || !out.ok) {
+        announce(failed(out) ? out.error : "That was not done: " + (out.problems[0]?.reason ?? "the page changed") + ".");
+        return false;
+      }
+      if (picked !== null && action.do === "remove" && action.items.includes(picked.ref)) unpick();
+      await took(out, words);
+      return true;
+    },
     async move(refs, dx, dy, words) {
       const r = (n: number): number => Math.round(n * 100) / 100;
       if (refs.length === 0 || (r(dx) === 0 && r(dy) === 0)) return false;

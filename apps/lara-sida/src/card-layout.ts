@@ -43,10 +43,16 @@ export function wantedBox(section: Box, size: { readonly w: number; readonly h: 
   return { x, y: section.y + section.h + CARD_GAP, ...size };
 }
 
-/** A section's dot on the screen: 44 by 44 points centred on the section's top right corner. */
+/** A section's dot on the screen: 44 by 44 points, just outside the section's top right corner (DOT_IN). */
 export function dotBox(section: Box): Box {
-  return { x: section.x + section.w - 22, y: section.y - 22, w: 44, h: 44 };
+  return { x: section.x + section.w - DOT_IN, y: section.y - 44 + DOT_IN, w: 44, h: 44 };
 }
+/**
+ * How far the dot's 44-point target reaches into its section, from the right and from the top: its centre sits 12 points
+ * out from the top-right corner on each axis, so the visible dot (at most 18 points across) is wholly outside the frame
+ * and the frame's edges stop short of it.
+ */
+export const DOT_IN = 10;
 
 /** Where a phone shows a section's open card, and whether it is docked at the screen's foot. */
 export interface CardSpot {

@@ -332,3 +332,30 @@ describe("order while thinning", () => {
     expect(d.depth).toBe(0);
   });
 });
+
+describe("only the ink that shows is loaded", () => {
+  test("a converted section's ink is counted, not sent; asked for, it comes, is kept on the device, and is not asked for again", async () => {
+    const store = new MemoryDeviceStore({ lasting: true });
+    const server = new FakeServer();
+    const clock = new FakeClock();
+    for (const s of [stroke("loose"), stroke("h1", 50), stroke("h2", 90)]) server.strokes.set(s.meta.id, strokeToJson(s));
+    server.held.set("r1", ["h1", "h2"]);
+    const d = device(store, server, clock);
+    await d.open();
+    const pulled = (await d.pull())!;
+    expect(pulled.add.map((s) => s.meta.id)).toEqual(["loose"]);
+    expect(pulled.held).toEqual([{ region: "r1", count: 2, bytes: 200 }]);
+    expect(d.has("h1")).toBe(false);
+    // "Show my ink": the device holds none of it, so the server is asked once; then it is on the device.
+    expect((await d.sectionInk("r1", ["h1", "h2"])).map((s) => s.meta.id)).toEqual(["h1", "h2"]);
+    expect(server.sectionAsks).toEqual(["r1"]);
+    expect((await store.loadPage("p1")).ink.map((k) => k.id).sort()).toEqual(["h1", "h2", "loose"]);
+    expect((await d.sectionInk("r1", ["h1", "h2"])).map((s) => s.meta.id)).toEqual(["h1", "h2"]);
+    expect(server.sectionAsks).toEqual(["r1"]);
+    // Offline, what the device does not hold is simply not there yet.
+    server.down = true;
+    server.strokes.set("h3", strokeToJson(stroke("h3", 120)));
+    expect((await d.sectionInk("r1", ["h1", "h3"])).map((s) => s.meta.id)).toEqual(["h1"]);
+    d.sender.stop();
+  });
+});

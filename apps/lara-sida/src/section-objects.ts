@@ -162,23 +162,29 @@ export function nearView(box: Box, view: { readonly width: number; readonly heig
 // ---- how long the original ink is kept -----------------------------------------------------------
 
 export const ORIGINAL_CHOICES: readonly (readonly [InkOriginal, string])[] = [
-  ["30d", "30 days"],
-  ["7d", "7 days"],
   ["1d", "1 day"],
+  ["7d", "7 days"],
+  ["30d", "30 days"],
+  ["90d", "90 days"],
+  ["1y", "1 year"],
   ["forever", "Forever"],
 ];
 
-const daysWords = (days: number): string => plural(days, "day", "days");
+const daysWords = (days: number): string => (days === 365 ? "1 year" : plural(days, "day", "days"));
+/** The kept time of a choice in words: "30 days", "1 year". */
+const originalWords = (o: Exclude<InkOriginal, "forever">): string => ORIGINAL_CHOICES.find(([id]) => id === o)![1];
 
-/** What a section's card says once its original ink was removed. */
-export function inkRemovedLine(days: number): string {
+/** What a section's card says once its original ink was removed: after the kept time, or to keep within the size. */
+export function inkRemovedLine(days: number, why?: "size"): string {
+  if (why === "size") return "The original ink was removed to keep your notes within Keep at most (Settings › Storage).";
   return "The original ink was removed after " + daysWords(days) + ".";
 }
 
 /** The one line beside "Keep this ink": how long the original ink stays, or that it is kept. */
 export function inkKeptLine(original: InkOriginal, kept: boolean): string {
-  if (kept || original === "forever") return "Your original ink is kept.";
-  return "Your original ink is removed " + daysWords(Number(original.slice(0, -1))) + " after converting.";
+  if (kept) return "Your original ink is kept.";
+  if (original === "forever") return "Your original ink is kept, within Keep at most.";
+  return "Your original ink is removed " + originalWords(original) + " after converting.";
 }
 
 // ---- a picture kept with the old paper's colour baked in -------------------------------------------

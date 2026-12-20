@@ -18,6 +18,7 @@ import { closeMenu, openMenu, openMore, PANEL } from "./notebook.ts";
 import { FAKE_EXPLAINER } from "./explainers.ts";
 import { startServer } from "./server.ts";
 import { Suite as Runner } from "./harness.ts";
+import { archiveProject, bringBack, entryBody, makeProject, movePage, parseEntryReply, parseProjects, type ProjectsState } from "../../../apps/lara-sida/src/projects-data.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
 
@@ -39,6 +40,37 @@ async function madePage(page: Page, base: string, title: string): Promise<string
   const made = await page.request.post(base + "/api/pages", { headers: { Origin: base, "Content-Type": "application/json" }, data: JSON.stringify({ title }) });
   assert(made.status() === 200, "the page was not made: " + made.status());
   return ((await made.json()) as { page: { id: string } }).page.id;
+}
+
+/** Posts one pärm entry, as the menu does; the new view. */
+async function post(page: Page, base: string, w: Parameters<typeof entryBody>[0]): Promise<{ id: string; state: ProjectsState }> {
+  const res = await page.request.post(base + "/api/projects/entry", { headers: { Origin: base, "Content-Type": "application/json" }, data: entryBody(w) });
+  const got = res.status() === 200 ? parseEntryReply(await res.json()) : null;
+  assert(got !== null, "the projects entry was not taken: " + res.status());
+  return got;
+}
+
+/**
+ * The project named so, in the list (made, brought back from Recently deleted, or out of the archive, as
+ * needed), holding the page when one is given; its id. A step that needs it does not lean on what the step
+ * before it left behind.
+ */
+export async function ensureProject(page: Page, base: string, name: string, holding?: string): Promise<string> {
+  const read = async (): Promise<ProjectsState> => {
+    const s = parseProjects(await (await page.request.get(base + "/api/projects")).json());
+    assert(s !== null, "GET /api/projects did not answer a view");
+    return s;
+  };
+  let s = await read();
+  let p = s.view.projects.find((x) => x.name === name);
+  const gone = s.view.removed.find((x) => x.name === name);
+  if (p === undefined && gone !== undefined) s = (await post(page, base, bringBack(s, gone.id))).state;
+  else if (p === undefined) s = (await post(page, base, makeProject(s, name)!)).state;
+  p = s.view.projects.find((x) => x.name === name);
+  assert(p !== undefined, "the project " + name + " could not be made ready");
+  if (p.archived === true) s = (await post(page, base, archiveProject(s, p.id, false))).state;
+  if (holding !== undefined && (await projects(page, base)).items["page:" + holding] !== p.id) await post(page, base, movePage(s, holding, p.id));
+  return p.id;
 }
 
 async function fresh(page: Page, base: string, pageId: string): Promise<void> {
@@ -178,7 +210,8 @@ export async function projectSteps(suite: Suite, browser: Browser, base: string,
       await openProjects(page);
       await options(page, id, "project-archive");
       await eventually("archived on the server", async () => (await projects(page, base)).projects.find((p) => p.id === id)?.archived === true);
-      assert((await page.locator('#project-list [data-project="' + id + '"]').count()) === 0, "an archived project is still in the list");
+      // The server's answer reaches the page a moment after the server keeps it: the list drops the row then.
+      await eventually("the list drops the archived project", async () => (await page.locator('#project-list [data-project="' + id + '"]').count()) === 0);
       await page.click("#project-archived");
       await options(page, id, "project-archive");
       await eventually("back from the archive", async () => (await projects(page, base)).projects.find((p) => p.id === id)?.archived === undefined);
@@ -199,6 +232,10 @@ export async function projectSteps(suite: Suite, browser: Browser, base: string,
       await openProjects(page);
       await options(page, id, "project-delete");
       await eventually("deleted again", async () => (await projects(page, base)).removed.some((p) => p.id === id));
+      // The page has its answer when its Undo note is up; that note closes the menu. Opening the menu before it
+      // would see the menu open, and then see it closed under it.
+      await page.locator('[data-act="undo-project-delete"]').waitFor({ state: "visible" });
+      await page.locator(PANEL).waitFor({ state: "hidden" });
       await openMore(page);
       await page.locator("#deleted-projects").waitFor({ state: "visible" });
       await page.click("#deleted-projects > summary");
@@ -208,13 +245,15 @@ export async function projectSteps(suite: Suite, browser: Browser, base: string,
       await page.screenshot({ path: join(shots, name + "-projects-recently-deleted.png") });
       await page.click('#deleted-projects [aria-label="Restore Matematik ' + name + '"]');
       await eventually("restored from More", async () => (await projects(page, base)).items["page:" + pg] === id);
+      // The page has drawn the answer when the project has left Recently deleted; the next step leaves this page.
+      await page.locator('#deleted-projects [aria-label="Restore Matematik ' + name + '"]').waitFor({ state: "detached" });
       await closeMenu(page);
       noErrors(watch, "projects delete " + name);
     });
 
     if (name === "ipad") {
       await suite.step("projects (ipad): Explainers narrowed to a project under View; one made from a page shows its project", async () => {
-        const id = (await idOf(page, base, "Matematik ipad"))!;
+        const id = await ensureProject(page, base, "Matematik ipad", pg);
         const keep = (x: string, place: unknown) =>
           page.evaluate(async ([body]) => (await fetch("/api/explainers", { method: "POST", headers: { "Content-Type": "application/json" }, body })).status, [
             JSON.stringify({ id: x, madeAt: Date.now(), model: "fake-tutor", question: place === null ? "What is a limit?" : null, place, doc: FAKE_EXPLAINER }),
@@ -259,9 +298,11 @@ export async function projectSteps(suite: Suite, browser: Browser, base: string,
     const watch = watchPage(page);
     await suite.step("projects (" + name + ", dark): Projects open, a colour picked", async () => {
       await fresh(page, base, "p1");
-      const id = (await idOf(page, base, "Matematik " + name))!;
+      const id = await ensureProject(page, base, "Matematik " + name);
       await openProjects(page);
       await options(page, id, "project-colour");
+      // Blue, as the light step left it; set here, so this step stands alone.
+      await page.click('#project-acts-' + id + ' [data-colour-pick="blue"]');
       await page.locator('#project-acts-' + id + ' [data-colour-pick="blue"][aria-pressed="true"]').waitFor();
       await noSideways(page, "dark " + name);
       await still(page);

@@ -58,6 +58,8 @@ import { announce, el, getJson, must, ok, postJson, reducedMotion, sendJson } fr
 import { createTapRecogniser } from "./gestures.ts";
 import { layoutMap } from "./graph-layout.ts";
 import { lassoSelect, strokesBox } from "./lasso.ts";
+import { type AgentPage, createAgentPage } from "./agent-page.ts";
+import { pickAgentClient } from "./device-agent.ts";
 import { setInlineText, spokenTitle } from "./math-inline.ts";
 import { mathSvg } from "./math-view.ts";
 import type { Refused } from "./outbox.ts";
@@ -262,6 +264,8 @@ function shown(stroke: string): string {
 // ---- state ------------------------------------------------------------------------------------
 
 const board = new Board({ historyLimit: 200 });
+/** The agent on the page (agent-page.ts): made once the page's parts are; its neat drawings stand in for the ink they cover. */
+let agentUi: AgentPage | null = null;
 let view: View = HOME;
 let tool: CanvasTool = "pen";
 let previousTool: CanvasTool = "pencil";
@@ -319,6 +323,7 @@ const rectOfRegion = (r: { readonly rect: Region["rect"] }): Rect => ({ minX: r.
 function hiddenInk(): Set<string> {
   const out = new Set<string>();
   for (const r of regions.values()) if (inkHidden(r, showOf(r))) for (const id of r.strokeIds) out.add(id);
+  for (const id of agentUi?.covered() ?? []) out.add(id);
   return out;
 }
 
@@ -762,6 +767,7 @@ function frame(now: number): void {
   if (overlayDirty) {
     overlayDirty = false;
     placeOverlay();
+    agentUi?.place();
   }
   if (labelDirty) {
     labelDirty = false;
@@ -2933,6 +2939,8 @@ canvasEl.addEventListener("pointerdown", (e) => {
       return;
     } else touchTap(e, "down");
   }
+  // The agent takes a section, a text box or a neat drawing with the Select tool, and watches a finger for a long press.
+  if (agentUi?.pointerDown(e, toCanvas(view, at))) return;
   const touches = [...routes.entries()].filter(([id, r]) => touchIds.has(id) && r !== "palm").length;
   const drawing = core.activeCount > 0;
   const seen = e.pointerType === "touch" ? touchPenSeen({ penSeen, fingerDraws: fingerDraws(fingerSetting, penSeen), drawing }) : penSeen;
@@ -2989,6 +2997,7 @@ canvasEl.addEventListener("pointermove", (e) => {
     lastTouch.set(e.pointerId, at);
     touchTap(e, "move");
   }
+  if (agentUi?.pointerMove(e, toCanvas(view, at))) return;
   if (route === "core" || (route === undefined && e.pointerType === "pen")) {
     if (e.pointerType === "pen") markPen(e.timeStamp);
     if (e.pointerType === "pen" && e.buttons !== 0) penTap(e, "move");
@@ -3024,6 +3033,7 @@ function endPointer(e: PointerEvent, cancelled: boolean): void {
     palm.penUp(e.pointerId, e.timeStamp);
     penTap(e, cancelled ? "cancel" : "up");
   }
+  if (agentUi?.pointerUp(e, cancelled)) return;
   if (route === "core") {
     onPen(core.handleAll(recordOf(e, cancelled ? "cancel" : "up")));
     return;
@@ -3085,11 +3095,28 @@ canvasEl.addEventListener(
 
 // ---- keys --------------------------------------------------------------------------------------------
 
+/** Which way the history is being walked, while it is: an agent turn's mark takes its turn back or does it again. */
+let replaying: "undo" | "redo" | null = null;
+let markSeen: "none" | "live" | "dead" = "none";
+function walk(dir: "undo" | "redo"): boolean {
+  // A mark whose turn is already so (taken back in the agent's History) is passed over.
+  for (;;) {
+    replaying = dir;
+    markSeen = "none";
+    let did = false;
+    try {
+      did = dir === "undo" ? board.undo() : board.redo();
+    } finally {
+      replaying = null;
+    }
+    if (!did || (markSeen as string) !== "dead") return did;
+  }
+}
 function undo(): void {
-  if (board.undo()) announce("Undone.");
+  if (walk("undo")) announce("Undone.");
 }
 function redo(): void {
-  if (board.redo()) announce("Redone.");
+  if (walk("redo")) announce("Redone.");
 }
 
 const inField = (t: EventTarget | null): boolean => t instanceof HTMLElement && t.closest("input, textarea, select, [contenteditable]") !== null;
@@ -3407,6 +3434,13 @@ askPage.addEventListener("click", () => {
   shell.close();
   openNoteTutor(null);
 });
+// The agent on this page: a sheet beside the page that acts on it (agent-page.ts).
+const agentButton = el("button", { class: "btn", attrs: { type: "button", id: "agent-open" } }, [canvasIcon("agent", true), "Agent"]);
+agentButton.addEventListener("click", () => {
+  shell.close();
+  noteTutor.close();
+  agentUi?.open(menuButton);
+});
 const notebookMore = el("details", { class: "more", attrs: { id: "nb-more" } }, [
   el("summary", {}, [canvasIcon("more"), el("span", { class: "t" }, [el("b", { text: "More" }), el("span", { class: "muted small", text: "pens, colours, this page, pen and fingers" })])]),
   el("div", { class: "body" }, [
@@ -3427,6 +3461,7 @@ shell.tools(
       el("li", {}, [el("div", { class: "btns undo-row" }, [undoRedo("undo", false), undoRedo("redo", false)])]),
       el("li", {}, [paperMore]),
       el("li", {}, [askPage]),
+      el("li", {}, [agentButton]),
       el("li", {}, [notebookMore]),
     ]),
   ],
@@ -3930,6 +3965,13 @@ const keeper = new InkKeeper({
 const deviceWord = /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? "this iPad" : "this device";
 
 board.listen((op) => {
+  const mark = agentUi?.replay(op, replaying) ?? "none";
+  if (mark !== "none") {
+    markSeen = mark;
+    labelDirty = true;
+    requestFrame();
+    return;
+  }
   // A stroke stamped at its lift is on the paper already; any other change draws its tiles again.
   if (!stamping) markChanged(op);
   labelDirty = true;
@@ -4302,6 +4344,8 @@ async function start(): Promise<void> {
   for (const b of toolButtons) if (b.dataset.tool === "portal") b.setAttribute("aria-disabled", String(support !== "canvas"));
   must<HTMLButtonElement>("#convert-view").setAttribute("aria-disabled", String(support !== "canvas"));
   renderOverlay();
+  // The neat drawings the agent laid on this page, and its conversation, from the Mac (or this device with the Mac off).
+  if (support === "canvas" || (inApplet() && macReachable() === false)) void agentUi?.load();
   initialView(state, (await device?.loadView()) ?? null);
   if ([...regions.values()].some((r) => r.state === "converting")) startPolling();
   if (applet !== null) offerWaiting();
@@ -4312,6 +4356,45 @@ addEventListener("pageshow", (e) => {
   if ((e as PageTransitionEvent).persisted && support === "canvas") void loadExplainerGraph();
 });
 
+agentUi = createAgentPage({
+  page,
+  app: must<HTMLElement>("#app"),
+  main: must<HTMLElement>("#main"),
+  overlay,
+  canvas: canvasEl,
+  view: () => view,
+  size,
+  tool: () => tool,
+  selectedStrokes: () => [...selected],
+  insideSelection,
+  regions: () => [...regions.values()],
+  sectionName: (id) => {
+    const r = regions.get(id);
+    const n = r ? nameOf(r) : "a section";
+    return n.startsWith("Section ") ? "s" + n.slice(1) : n;
+  },
+  refresh: async () => {
+    // Inside Zephium a turn the Mac wrote comes by the log: a round pulls it first.
+    const applet = appletParts();
+    if (applet !== null && macReachable() !== false && (await syncRound(applet.host, SYNC_FIRST_MS))) await applet.board.refresh().catch(() => 0);
+    await pullInk();
+    await refreshCanvas();
+  },
+  convert: (region, want) => void convert(region, want as Want),
+  record: (op) => {
+    board.record(op);
+    labelDirty = true;
+    requestFrame();
+  },
+  redrawInk: () => redraw(),
+  takePointer: (id) => {
+    routes.delete(id);
+    fingers.delete(id);
+    gesture = fingerUp(gesture, view, id);
+    panTrail = [];
+  },
+  client: pickAgentClient,
+});
 canvasEl.dataset.view = "0.00,0.00,1.0000";
 must<HTMLButtonElement>("#select-done").append(canvasIcon("close", true));
 measureCanvas();

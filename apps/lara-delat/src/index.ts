@@ -274,3 +274,13 @@ export {
   deviceResult, LEAN_NOTE_START, LINES_FORM, type ModelReading, READ_WORDS, BUSY_PROGRESS, busyWords, readFailureWords, type ReaderMessage, type ReaderModel, type ReaderPart, type ReaderReply, type Reading, readRegion, readTypedClaim, MAX_TYPED_CLAIM, TYPED_CLAIM_SYSTEM,
   type Want,
 } from "./reading.ts";
+// The agent on a page: its kinds, folds and change history (agent-kinds.ts, agent.ts), and the engine over ordna (agent-engine.ts).
+export {
+  type AgentTurnFields, GROUP_ID, KIND_AGENT_TURN, KIND_CANVAS_NEAT_REMOVE, KIND_CANVAS_NEAT_SET, NEAT_LIMITS, NEAT_SHOWS, type NeatLabel, type NeatLayer, type NeatShape, type NeatShow, readNeatLayer, type TurnCost, TURN_ID, type TurnProblem,
+} from "./agent-kinds.ts";
+export {
+  type CanvasNeat, type ChangeLine, changesForModel, coveredInk, describeActions, directionWords, drawingName, foldChanges, foldNeat, foldTurns, MODEL_RULE, MODEL_YOU, type Names, namesOf, type TurnBy, turnBy, type TurnRecordView,
+} from "./agent.ts";
+export {
+  act, type ActOptions, agentStateView, CHANGES_SHOWN, outcomeView, TURNS_SHOWN, type AgentLog, type AgentModel, askModel, type AskResult, historyOf, messageText, newTurnId, QUICK, type Quick, quickActions, readView as readAgentView, redoTurn, runTurn, type Selection, selectionRefs, setNeatShow, type TurnInput, type TurnOutcome, undoTurn, type UndoOutcome, viewFromEntries,
+} from "./agent-engine.ts";

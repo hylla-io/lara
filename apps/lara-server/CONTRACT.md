@@ -1073,3 +1073,22 @@ same `data/devices.json` (pair-route.ts). The answer holds the device's secret: 
 - At most 5 pairs a minute (a sliding window, for the whole server): then 429 `too-many` with `Retry-After`.
 - The page keeps the link only in memory and the shown elements, for 5 minutes or until Done, and draws its QR code
   with lara-sida's own encoder (`qr.ts`). Inside Zephium the section only says Lära is running inside Zephium.
+
+## Agent on a page
+
+The agent acts on a notebook page at once; each turn is one change group (`meta.group` `turn-<id>`) ending in an
+`agent.turn` record that holds its undo plan, so one undo takes the whole turn back. Source: `src/agent-route.ts`,
+logic in `lara-delat` (`agent-engine.ts`, folds in `agent.ts`) over `ordna`. The model is `LARA_AGENT` (else
+`LARA_TUTOR`'s choice), at most `AGENT_MAX_CALLS_PER_DAY` calls a day, written to `data/ledger-agent.jsonl`.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /api/agent?page=` | | `{v, page, on, reason?, who?, sends, costKind, today?, turns[], changes[], neat[]}`: `turns` newest last (`turn, state "applied"\|"undone", by "agent"\|"rule"\|"you", request?, say[], ask?, problems[], cost?, redoable`), `changes` the page's history in plain words (`by, text, refs, turn?, state?`), `neat` the neat layers (`id, rect, cover.strokeIds, shapes, labels, show "neat"\|"ink", by`). |
+| `POST /api/agent/turn` | `{page, request ≤ 2000, visible?, selection? {refs?, strokes?}, quick? "tidy"\|"line-up"\|"section"}` | `{ok, turn?, say[], ask?, problems[], convert[{region, want}], model, calls, cost?, costKind}`. With `quick` and no model (or `section`), done by rule, `model` "rule" or "you". No model and no `quick`: `{ok:false, on:false, reason}`. |
+| `POST /api/agent/act` | `{page, actions[]}`: the person's own `move` or `resize` (a drag) | as `/turn`, `model` "you": one undoable turn in the history. |
+| `POST /api/agent/undo` | `{page, turn}` | `{ok, problems[]}`; the record turns "undone". |
+| `POST /api/agent/redo` | `{page, turn}` | as `/turn`: the actions again under fresh ids, `redoOf` the old turn; a turn is done again once. |
+| `POST /api/agent/neat` | `{page, id, show "neat"\|"ink"}` | `{ok}` |
+
+Errors: 400 bad body; 404 no such neat layer; 422 an entry that does not read (`not-kept`); 429 the day's cap;
+503 the model failed; 507 the log is full. An undo that cannot be done whole says so in `problems` (200). Ink is never deleted: a neat layer covers it.

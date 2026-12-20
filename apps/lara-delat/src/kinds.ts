@@ -30,6 +30,7 @@ import {
   SETTINGS_TARGET,
   type SettingsPatch,
 } from "./canvas.ts";
+import { type AgentTurnFields, GROUP_ID, KIND_AGENT_TURN, KIND_CANVAS_NEAT_REMOVE, KIND_CANVAS_NEAT_SET, type NeatLayer, readNeatLayer, readTurnFields, TURN_KEYS } from "./agent-kinds.ts";
 
 /** The longest name of the reader's model kept on a reading. */
 export const MAX_READER_MODEL = 200;
@@ -71,11 +72,17 @@ export const CHANGE_KINDS = [
   "canvas.portal.remove",
   "canvas.view.set",
   "settings.set",
+  // The agent on a page (agent-kinds.ts).
+  KIND_CANVAS_NEAT_SET,
+  KIND_CANVAS_NEAT_REMOVE,
+  KIND_AGENT_TURN,
 ] as const;
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
 
 export interface ChangeMeta {
   readonly seen?: string;
+  /** The undo group an entry belongs to: every entry of one agent turn carries "turn-<id>", its undo "turn-<id>-undo". */
+  readonly group?: string;
 }
 
 /** The linje stroke formats an entry may carry: linje reads both, and writes 2 only when a stroke needs it. */
@@ -207,8 +214,8 @@ export type Change =
       readonly error?: string;
       /** With converting: one plain line of how it goes, such as "The reading service is busy. Trying again…". */
       readonly progress?: string;
-      /** Who set a converted result: the reader, or the person correcting it by hand. */
-      readonly by?: "reader" | "person";
+      /** Who set a converted result: the reader, the person correcting it by hand, or the agent on the page. */
+      readonly by?: "reader" | "person" | "agent";
       /** With by "reader": the model that read it, as the provider named it (a reading made on a device names it). */
       readonly model?: string;
       /** With converted: the ids of the results this one replaces, as the writing device saw them (see board.ts, conflicts). */
@@ -219,7 +226,13 @@ export type Change =
   | { readonly kind: "canvas.portal.remove"; readonly v: 1; readonly page: string; readonly portal: string; readonly meta?: ChangeMeta }
   | { readonly kind: "canvas.view.set"; readonly v: 1; readonly page: string; readonly view: CanvasView; readonly meta?: ChangeMeta }
   /** A change to the person's settings, the same on every page: each setting given replaces the one before. */
-  | { readonly kind: "settings.set"; readonly v: 1; readonly patch: SettingsPatch; readonly meta?: ChangeMeta };
+  | { readonly kind: "settings.set"; readonly v: 1; readonly patch: SettingsPatch; readonly meta?: ChangeMeta }
+  /** A neat layer made or changed (agent-kinds.ts); the ink it covers is never hidden by an entry. */
+  | { readonly kind: "canvas.neat.set"; readonly v: 1; readonly page: string; readonly neat: NeatLayer; readonly meta?: ChangeMeta }
+  /** A neat layer ended for good; its id is not used again. */
+  | { readonly kind: "canvas.neat.remove"; readonly v: 1; readonly page: string; readonly neat: string; readonly meta?: ChangeMeta }
+  /** The record of one agent turn on a page: applied, or undone. */
+  | ({ readonly kind: "agent.turn"; readonly v: 1; readonly page: string; readonly meta?: ChangeMeta } & AgentTurnFields);
 
 const PAGE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_TITLE = 200;
@@ -237,10 +250,10 @@ export function isChangeKind(kind: string): kind is ChangeKind {
 
 function meta(value: unknown): ChangeMeta | undefined {
   if (value === undefined) return undefined;
-  const m = exactKeys(value, "meta", [], ["seen"]);
-  if (m.seen === undefined) return {};
-  if (typeof m.seen !== "string" || m.seen.length > 64) throw new ContractError("meta.seen must be a cursor");
-  return { seen: m.seen };
+  const m = exactKeys(value, "meta", [], ["seen", "group"]);
+  if (m.seen !== undefined && (typeof m.seen !== "string" || m.seen.length > 64)) throw new ContractError("meta.seen must be a cursor");
+  if (m.group !== undefined && (typeof m.group !== "string" || !GROUP_ID.test(m.group))) throw new ContractError("meta.group must be 1 to 64 of a-z, 0-9 and -");
+  return { ...(m.seen !== undefined ? { seen: m.seen as string } : {}), ...(m.group !== undefined ? { group: m.group as string } : {}) };
 }
 
 /** The most versions one write may name as replaced: a resolution names every version in conflict. */
@@ -397,8 +410,8 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       checkStateFields(p.state, p, kind);
       if (p.want !== undefined && !isConvertWant(p.want)) throw new ContractError(kind + ": want must be text, latex, lean, graph, image or auto");
       if (p.error !== undefined && (typeof p.error !== "string" || p.error.length > MAX_REGION_ERROR)) throw new ContractError(kind + ": error must be text of at most " + MAX_REGION_ERROR + " characters");
-      if (p.by !== undefined && p.by !== "reader" && p.by !== "person") throw new ContractError(kind + ': by must be "reader" or "person"');
-      if (p.model !== undefined && (p.by !== "reader" || typeof p.model !== "string" || p.model === "" || p.model.length > MAX_READER_MODEL)) throw new ContractError(kind + ': model is the reader\'s model, 1 to ' + MAX_READER_MODEL + ' characters, with by "reader"');
+      if (p.by !== undefined && p.by !== "reader" && p.by !== "person" && p.by !== "agent") throw new ContractError(kind + ': by must be "reader", "person" or "agent"');
+      if (p.model !== undefined && ((p.by !== "reader" && p.by !== "agent") || typeof p.model !== "string" || p.model === "" || p.model.length > MAX_READER_MODEL)) throw new ContractError(kind + ': model is the reader\'s or the agent\'s model, 1 to ' + MAX_READER_MODEL + ' characters, with by "reader" or "agent"');
       const change = {
         kind,
         v: 1,
@@ -410,7 +423,7 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
         ...(p.result !== undefined ? { result: readRegionResult(p.result, kind + ": result") } : {}),
         ...(p.error !== undefined ? { error: p.error as string } : {}),
         ...(p.progress !== undefined ? { progress: p.progress as string } : {}),
-        ...(p.by !== undefined ? { by: p.by as "reader" | "person" } : {}),
+        ...(p.by !== undefined ? { by: p.by as "reader" | "person" | "agent" } : {}),
         ...(p.model !== undefined ? { model: p.model as string } : {}),
         ...(p.base !== undefined ? { base: p.state === "converted" ? readBase(p.base, kind) : refuseBase(kind) } : {}),
       } as const;
@@ -435,6 +448,21 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       const p = exactKeys(payload, kind, ["v", "patch"], ["meta"]);
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       return withMeta({ kind, v: 1, patch: readSettingsPatch(p.patch, kind + ": patch") }, meta(p.meta));
+    }
+    case "canvas.neat.set": {
+      const p = exactKeys(payload, kind, ["v", "page", "neat"], ["meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      return withMeta({ kind, v: 1, page: page(p), neat: readNeatLayer(p.neat, kind + ": neat") }, meta(p.meta));
+    }
+    case "canvas.neat.remove": {
+      const p = exactKeys(payload, kind, ["v", "page", "neat"], ["meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      return withMeta({ kind, v: 1, page: page(p), neat: readCanvasId(p.neat, kind + ": neat") }, meta(p.meta));
+    }
+    case "agent.turn": {
+      const p = exactKeys(payload, kind, ["v", "page", "turn", "state"], [...TURN_KEYS, "meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      return withMeta({ kind, v: 1, page: page(p), ...readTurnFields(p, kind) }, meta(p.meta));
     }
   }
 }
@@ -494,5 +522,11 @@ export function targetsOf(change: Change): string[] {
       return ["view:" + change.page];
     case "settings.set":
       return [SETTINGS_TARGET];
+    case "canvas.neat.set":
+      return ["neat:" + change.page + "/" + change.neat.id];
+    case "canvas.neat.remove":
+      return ["neat:" + change.page + "/" + change.neat];
+    case "agent.turn":
+      return ["turn:" + change.page + "/" + change.turn];
   }
 }

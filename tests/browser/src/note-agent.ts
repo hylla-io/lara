@@ -147,7 +147,7 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         const shown = await page.locator(PANEL + " .menu-tools > .nb-rows > li").evaluateAll((ls) =>
           ls.flatMap((li) => [...li.querySelectorAll<HTMLElement>(":scope > button, :scope > .btns > button, :scope > details > summary > .t > b")].map((e) => e.textContent?.trim() ?? "")),
         );
-        assert(JSON.stringify(shown) === JSON.stringify(["New page", "Pages", "Mark to convert", "Undo", "Redo", "Paper", "Ask about this page", "More"]), "the daily items: " + JSON.stringify(shown));
+        assert(JSON.stringify(shown) === JSON.stringify(["New page", "Pages", "Mark to convert", "Undo", "Redo", "Paper", "Ask about this page", "Agent", "More"]), "the daily items: " + JSON.stringify(shown));
         // Every first-level item is an icon and a word, at least 44 points tall.
         const rows = await page.locator(PANEL + " .menu-tools > .nb-rows > li").evaluateAll((ls) =>
           ls.flatMap((li) => [...li.querySelectorAll<HTMLElement>(":scope > button, :scope > .btns > button, :scope > details > summary")].map((e) => ({ icon: e.querySelector("svg") !== null, h: e.getBoundingClientRect().height, t: e.textContent?.trim() ?? "" }))),

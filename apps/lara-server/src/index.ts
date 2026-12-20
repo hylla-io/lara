@@ -33,6 +33,8 @@ import { createNotebook } from "./notebook.ts";
 import { createPageStore } from "./pages.ts";
 import { makeReader, type Reader, type ReaderKind, spent, todayLedger } from "./reader.ts";
 import type { CostMeter } from "./spend.ts";
+import { todayCost } from "./spend.ts";
+import { AGENT_MAX_CALLS_PER_DAY, createAgentRoute } from "./agent-route.ts";
 import { createReadingStore } from "./readings.ts";
 import { createNonceMemory, openReplayFloor } from "./replay.ts";
 import { jsonlLedger } from "uttag";
@@ -389,6 +391,11 @@ export interface StartOptions {
   /** What the tutor's calls cost, read from a ledger; given in tests with tutorModel. Left out, it is the tutor ledger's when LARA_TUTOR is set. */
   readonly tutorCost?: CostMeter;
   /**
+   * The agent's model on a page; given in tests. Left out, the agent is on only when LARA_AGENT (else LARA_TUTOR) is
+   * set: the tutor's harness, with its own ledger (data/ledger-agent.jsonl) and AGENT_MAX_CALLS_PER_DAY. null: off.
+   */
+  readonly agentModel?: Model | null;
+  /**
    * The voice engine behind narration (CONTRACT.md, "Narration"); given in tests with fake speakers. Left out, it is
    * lara-rost's engine over <data>/rost, made at the first narration request, reading its key at each call.
    */
@@ -737,6 +744,38 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     ...(tutorCost !== undefined ? { cost: tutorCost } : {}),
   });
   explainerDocs = async () => explainerSearchDocs(await explainers.records());
+  // The agent on a page: the tutor's harness (LARA_AGENT, else LARA_TUTOR's choice), with its own ledger and daily cap.
+  const agentLedger = todayLedger({ ledger: jsonlLedger({ path: join(options.dataDir, "ledger-agent.jsonl") }), now });
+  let agentAt: Model | null = options.agentModel ?? null;
+  let agentWho: string | null = options.agentModel?.id ?? null;
+  let agentKind: "reported" | "list-price-subscription" = "reported";
+  let agentOff: string | undefined;
+  const agentPick = (env("LARA_AGENT") ?? "").trim() !== "" ? env("LARA_AGENT") : env("LARA_TUTOR");
+  if (options.agentModel === undefined && (agentPick ?? "").trim() !== "") {
+    try {
+      const vars: Record<string, string | undefined> = { LARA_TUTOR: agentPick, LARA_TUTOR_PROVIDERS: env("LARA_AGENT_PROVIDERS") ?? env("LARA_TUTOR_PROVIDERS") };
+      for (const k of ENV_KEYS) vars[k] = env(k);
+      const choice = tutorChoice(vars);
+      agentWho = tutorWhoWords(choice);
+      agentKind = "kind" in choice && choice.kind === "claude-code" ? "list-price-subscription" : "reported";
+      agentAt = tutorModel(vars, { ledger: agentLedger, now, maxCalls: AGENT_MAX_CALLS_PER_DAY, onLedgerError: () => log("lara-server: the agent ledger could not be written") });
+    } catch (e) {
+      agentOff = "The agent's model on your Mac could not start. Tidy, Line these up and Make this a section still work, by rule.";
+      log("lara-server: the agent is off: " + (e as Error).message);
+    }
+  }
+  log("lara-server: agent " + (agentAt !== null ? "on" : "off"));
+  const agent = createAgentRoute({
+    log: stores.log,
+    model: agentAt,
+    ...(agentOff !== undefined ? { offReason: agentOff } : {}),
+    who: agentWho,
+    costKind: agentKind,
+    today: () => todayCost({ kind: agentKind, entries: () => agentLedger.entries(), now }),
+    now,
+    newId: () => crypto.randomUUID(),
+    note: log,
+  });
   const floor = await openReplayFloor({ files: privateTextFile(join(options.dataDir, "replay.json")) });
   const listeners: ReturnType<typeof Bun.serve>[] = [];
   const watchers: FSWatcher[] = [];
@@ -758,6 +797,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       course: createCourseApi(course, { checkClaim: (text) => checkTypedClaim({ model: reader.ready ? reader.model : null, math, text }) }),
       tutor,
       explainers,
+      agent,
       hand: createHandApi({
         store: createHandStore({
           handFile: privateTextFile(join(options.dataDir, "hand.json")),

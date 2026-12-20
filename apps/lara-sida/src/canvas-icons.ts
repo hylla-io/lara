@@ -26,9 +26,10 @@ const ICONS: Readonly<Record<string, readonly Shape[]>> = {
   "ask": [["path",{"d":"M5 5.5A1.5 1.5 0 0 1 6.5 4h11A1.5 1.5 0 0 1 19 5.5v9a1.5 1.5 0 0 1-1.5 1.5H11l-4 3.5V16H6.5A1.5 1.5 0 0 1 5 14.5z"}],["path",{"d":"M10.2 8.4a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.3"}],["path",{"d":"M12 13.4v.1"}]],
   "more": [["circle",{"cx":"6","cy":"12","r":"1.3"}],["circle",{"cx":"12","cy":"12","r":"1.3"}],["circle",{"cx":"18","cy":"12","r":"1.3"}]],
   "search": [["circle",{"cx":"11","cy":"11","r":"6.5"}],["path",{"d":"M20 20l-4.2-4.2"}]],
+  "agent": [["path",{"d":"M11 3.5l1.6 4.4 4.4 1.6-4.4 1.6L11 15.5l-1.6-4.4L5 9.5l4.4-1.6z"}],["path",{"d":"M17.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"}]],
 };
 
-export type IconName = "pen" | "pencil" | "eraser" | "lasso" | "undo" | "redo" | "text" | "portal" | "pages" | "close" | "check" | "x" | "q" | "right" | "left" | "section" | "plus" | "paper" | "ask" | "more" | "search";
+export type IconName = "pen" | "pencil" | "eraser" | "lasso" | "undo" | "redo" | "text" | "portal" | "pages" | "close" | "check" | "x" | "q" | "right" | "left" | "section" | "plus" | "paper" | "ask" | "more" | "search" | "agent";
 
 export const ICON_NAMES = Object.keys(ICONS) as readonly IconName[];
 

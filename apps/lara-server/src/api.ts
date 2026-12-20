@@ -16,6 +16,7 @@ import { API_GRAPH, isStudyPath, type StudyApi } from "./study-api.ts";
 import { type CourseApi, courseMethods, isCoursePath } from "./course.ts";
 import { isTutorPath, tutorMethods, type TutorRoute } from "./tutor-route.ts";
 import { type ExplainersRoute, explainersMethods, isExplainersPath } from "./explainers.ts";
+import { agentMethods, type AgentRoute, isAgentPath } from "./agent-route.ts";
 
 /** A stroke of 100,000 samples is about 3 MB as JSON; a picture to read is at most about 6 MB. */
 export const MAX_BODY = 8 * 1024 * 1024;
@@ -39,6 +40,8 @@ export interface ApiDeps {
   readonly tutor?: TutorRoute;
   /** The tutor's explainers (CONTRACT.md, "Explainers"); absent in a server built before them. */
   readonly explainers?: ExplainersRoute;
+  /** The agent on a page (CONTRACT.md, "Agent on a page"); absent in a server built before it. */
+  readonly agent?: AgentRoute;
   /** Told after a write that changed searchable text (sections, readings), so search can index it. */
   readonly textChanged?: () => void;
   readonly log: (line: string) => void;
@@ -47,7 +50,7 @@ export interface ApiDeps {
 const isStrokePath = (path: string): boolean => path === API_STROKES || path.startsWith(API_STROKES + "/");
 
 export function isApiPath(path: string): boolean {
-  return isStrokePath(path) || path === API_OPS || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || isSectionsPath(path) || isCanvasPath(path) || path === API_EXPORT || isCoursePath(path) || isTutorPath(path) || isExplainersPath(path);
+  return isStrokePath(path) || path === API_OPS || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || isSectionsPath(path) || isCanvasPath(path) || path === API_EXPORT || isCoursePath(path) || isTutorPath(path) || isExplainersPath(path) || isAgentPath(path);
 }
 
 const json = (status: number, value: unknown): Response =>
@@ -71,6 +74,7 @@ function methodsOf(path: string): readonly string[] {
   if (path === API_EXPORT) return ["GET"];
   if (path === API_OPS) return ["POST"];
   if (isTutorPath(path)) return tutorMethods(path);
+  if (isAgentPath(path)) return agentMethods(path);
   if (isExplainersPath(path)) return explainersMethods(path);
   if (isCoursePath(path)) return courseMethods(path);
   if (isSectionsPath(path)) return sectionMethods(path);
@@ -101,6 +105,7 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
       return (
         (await deps.course?.get(path)) ??
         (await deps.tutor?.get(path, query)) ??
+        (await deps.agent?.get(path, query)) ??
         (await deps.explainers?.get(path, query)) ??
         (await deps.study.get(path)) ??
         (await deps.hand.get(path)) ??
@@ -162,6 +167,7 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
     return (
       (await deps.course?.post(path, body)) ??
       (await deps.tutor?.post(path, body)) ??
+      (await deps.agent?.post(path, body)) ??
       (await deps.explainers?.post(path, body)) ??
       (await deps.study.post(path, body)) ??
       (await deps.hand.post(path, body)) ??

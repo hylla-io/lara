@@ -244,13 +244,13 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         const two = [[x0 + 60, 520], [x0 + 140, 530]];
         await page.evaluate(touches, { points: two, ids: (pointer += 10) });
         await eventually("two-finger tap undoes", async () => (await count(page)) === 2);
-        assert((await page.textContent("#tap-toast")) === "Undo" && (await page.locator("#tap-toast").isVisible()), "no Undo toast");
+        assert((await page.textContent("#tap-toast")) === "Undone" && (await page.locator("#tap-toast").isVisible()), "no small Undone word");
         await page.screenshot({ path: join(shots, name + "-first-tap-undo.png") });
         await page.evaluate(touches, { points: two, ids: (pointer += 10) });
         await eventually("again: undoes again", async () => (await count(page)) === 1);
         await page.evaluate(touches, { points: [[x0 + 60, 520], [x0 + 120, 530], [x0 + 180, 525]], ids: (pointer += 10) });
         await eventually("three-finger tap redoes", async () => (await count(page)) === 2);
-        assert((await page.textContent("#tap-toast")) === "Redo", "no Redo toast");
+        assert((await page.textContent("#tap-toast")) === "Redone", "no small Redone word");
         assert((await page.getAttribute("#ink", "data-view")) === view, "a tap moved the view");
         await page.evaluate(touches, { points: two, move: [90, 60], ids: (pointer += 10) });
         await eventually("a two-finger drag moves the page", async () => (await page.getAttribute("#ink", "data-view")) !== view);

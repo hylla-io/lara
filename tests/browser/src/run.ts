@@ -43,6 +43,7 @@ import { funTopicSteps } from "./fun-topics.ts";
 import { noteAgentSteps } from "./note-agent.ts";
 import { pageAgentSteps } from "./page-agent.ts";
 import { firstUseSteps } from "./first-use.ts";
+import { touchTapSteps } from "./touch-taps.ts";
 import { zephiumPairSteps } from "./zephium-pair.ts";
 import { modelsSteps } from "./models.ts";
 import { a11yLog, a11ySteps, proofLeanSteps, syncConflictSteps } from "./sync-and-a11y.ts";
@@ -213,6 +214,8 @@ async function main(): Promise<number> {
     // 12b. The agent on the page, on its own server with a fake agent model, and with none: tidy, undo by fingers, drags, history.
     await pageAgentSteps(suite, browser, shots);
     await firstUseSteps(suite, browser, shots);
+    // 12c. Touch as met on a real iPad, fresh storage: who draws with a finger, quiet taps, no mark from a press that closes.
+    await touchTapSteps(suite, browser, shots);
     // 13. Settings › Zephium on its own server with an https name: pairing from the page, the code, Paired devices, and inside Zephium.
     await zephiumPairSteps(suite, browser, shots);
     await modelsSteps(suite, browser, shots);

@@ -74,6 +74,8 @@ import { CORNER_KEY, mountShell } from "./shell.ts";
 import { createNoteTutor } from "./note-tutor.ts";
 import { createProjectsMenu } from "./projects-menu.ts";
 import { deviceKeep } from "./device-keep.ts";
+import { installFingerHint } from "./finger-hint.ts";
+import { FINGER_HINT_KEY, fingerStyle, isPhoneSized, touchEnvOf } from "./touch-rules.ts";
 import { readByWords } from "./read-by.ts";
 import { noteExplainers, pageNote, sectionNote } from "./note-ask.ts";
 import { micIcon, mountSpeechButton, type SpeechButton } from "./speech-button.ts";
@@ -307,7 +309,7 @@ const portals = new Map<string, Portal>();
 /** Regions whose first write has not been answered; a refresh keeps them. */
 const unsaved = new Set<string>();
 let showModes: Record<string, ShowMode> = parseShowModes(localGet(SHOW_KEY));
-let penSeen = localGet(PEN_SEEN_KEY) === "1";
+let penSeen = deviceKeep.get(PEN_SEEN_KEY) === "1";
 let snapOn = parseSnapSetting(localGet(SNAP_KEY));
 let selected: ReadonlySet<string> = new Set();
 let trail = EMPTY_TRAIL;
@@ -319,7 +321,9 @@ let pending: PendingPortal | null = parsePendingPortal(sessionGet(PENDING_PORTAL
 const forNewPaper = (): PaperChoice | null => paperForNew(parsePaperChoice(deviceKeep.get(PAPER_NEW_KEY)), settings.paper);
 let paperChoice: PaperChoice = paperOf(parsePaperChoice(localGet(paperKey(page))), forNewPaper(), parsePaper(localGet(PAPER_KEY)));
 let paperKind = paperChoice.style;
-let fingerSetting = parseFinger(localGet(FINGER_KEY));
+let fingerSetting = parseFinger(deviceKeep.get(FINGER_KEY));
+/** A phone-sized touch screen: with no choice made, a finger draws there only (touch-rules.ts). */
+const onPhone = isPhoneSized(touchEnvOf(globalThis));
 /** Whether one finger moves the page while the pen is in use; off unless chosen. */
 let oneFingerPans = parseOneFingerPan(localGet(ONE_FINGER_PAN_KEY));
 /** Seconds the pen counts as in use after it was last seen. */
@@ -2811,8 +2815,10 @@ function finish(l: Live, stroke: Stroke, original: Stroke | undefined): void {
   }
 }
 
+/** The stroke starting now is a finger's: cancelled, it is dropped (touch-rules.ts). */
+let fingerStroke = false;
 const core = createCaptureCore({
-  style: () => canvasStyle(tool, view.scale, snapOn, { color: inkPick.stroke, widthFactor: widthPick.factor }),
+  style: () => fingerStyle(canvasStyle(tool, view.scale, snapOn, { color: inkPick.stroke, widthFactor: widthPick.factor }), fingerStroke),
   seed: Math.floor(performance.timeOrigin + performance.now()) >>> 0,
   // Fingers reach the core only when this page routes them there: to draw on a device with no
   // pen, or to shape a snapped line while the Pencil holds it.
@@ -2879,8 +2885,6 @@ let gesture = NO_GESTURE;
 let panTrail: PanSample[] = [];
 let mousePan: { x: number; y: number } | null = null;
 let spaceHeld = false;
-/** Set when the pen is first seen on this device; written in idle time, not in the handler. */
-let penSeenDirty = false;
 const palm = new PalmGuard();
 const taps = createTapRecogniser();
 /** The touches on the glass, and where each was last, so a finger stroke can turn into a pinch without a jump. */
@@ -2895,8 +2899,7 @@ function markPen(time: number): void {
   palm.penSeen(time);
   if (penSeen) return;
   penSeen = true;
-  penSeenDirty = true;
-  scheduleIdle();
+  void deviceKeep.set(PEN_SEEN_KEY, "1");
 }
 
 function startFinger(id: number, at: { x: number; y: number }, time: number): void {
@@ -2927,8 +2930,8 @@ function touchTap(e: PointerEvent, kind: "down" | "move" | "up" | "cancel"): voi
   stopMotion();
   if (tapView !== null) setView(tapView);
   tapFired = true;
-  (result.action === "undo" ? undo : redo)();
-  tapToast(result.action === "undo" ? "Undo" : "Redo");
+  // Silent when nothing changed; else a small status word, never a button.
+  if ((result.action === "undo" ? undo : redo)()) tapToast(result.action === "undo" ? "Undone" : "Redone");
 }
 
 /** The Pencil touching the glass, for the tap recogniser; its hover is not fed. */
@@ -2939,8 +2942,9 @@ function penTap(e: PointerEvent, kind: "down" | "move" | "up" | "cancel"): void 
 const tapNote = el("p", { class: "tap-toast", attrs: { id: "tap-toast", "aria-hidden": "true" } });
 tapNote.hidden = true;
 must<HTMLElement>("#app").append(tapNote);
+installFingerHint({ canvas: canvasEl, host: must<HTMLElement>("#app"), fingerDraws: () => fingerDraws(fingerSetting, onPhone), keep: deviceKeep });
 let tapNoteTimer: ReturnType<typeof setTimeout> | null = null;
-/** "Undo" or "Redo" for 600 ms in the middle of the screen; a screen reader hears it from announce. */
+/** "Undone" or "Redone" for 600 ms, small at the top; a screen reader hears it from announce. */
 function tapToast(words: string): void {
   tapNote.textContent = words;
   tapNote.hidden = false;
@@ -2956,11 +2960,18 @@ function tapToast(words: string): void {
 }
 
 canvasEl.addEventListener("pointerdown", (e) => {
+  // A press that puts away what was open does only that: no stroke, dot or pan, pen or finger.
+  const closing = shell.isOpen || menuFor !== null || cardFor !== null;
   if (shell.isOpen) shell.close();
   // A tap on the paper, or the pen starting to write, puts away what a dot opened.
   closeRegionMenu(false);
   closeCard(false);
   stopMotion();
+  if (closing) {
+    if (e.pointerType === "pen") markPen(e.timeStamp);
+    e.preventDefault();
+    return;
+  }
   const at = local(e);
   if (e.pointerType === "pen") {
     markPen(e.timeStamp);
@@ -2992,7 +3003,7 @@ canvasEl.addEventListener("pointerdown", (e) => {
   if (agentUi?.pointerDown(e, toCanvas(view, at))) return;
   const touches = [...routes.entries()].filter(([id, r]) => touchIds.has(id) && r !== "palm").length;
   const drawing = core.activeCount > 0;
-  const seen = e.pointerType === "touch" ? touchPenSeen({ penSeen, fingerDraws: fingerDraws(fingerSetting, penSeen), drawing }) : penSeen;
+  const seen = e.pointerType === "touch" ? touchPenSeen({ penSeen, fingerDraws: fingerDraws(fingerSetting, onPhone), drawing, fingerDrawing: [...routes].some(([id, r]) => r === "core" && touchIds.has(id) && id !== e.pointerId) }) : penSeen;
   const route = routePointer({ pointerType: e.pointerType, penSeen: seen, panKey: spaceHeld || e.button === 1, drawing, fingers: touches });
   if (route === "ignore") return;
   try {
@@ -3003,6 +3014,7 @@ canvasEl.addEventListener("pointerdown", (e) => {
   if (route === "draw" || route === "constrain") {
     routes.set(e.pointerId, "core");
     paintStamps.push(e.timeStamp);
+    fingerStroke = e.pointerType === "touch";
     onPen(core.handleAll(recordOf(e, "down")));
     e.preventDefault();
     return;
@@ -3015,7 +3027,7 @@ canvasEl.addEventListener("pointerdown", (e) => {
   if (e.pointerType === "touch") {
     // While the pen is in use one finger alone waits: a hand resting long after a lift must not
     // throw the page. A second finger joins it, and the two pan and pinch.
-    const others = [...routes.entries()].filter(([id, r]) => id !== e.pointerId && touchIds.has(id) && (r === "finger" || r === "held")).length;
+    const others = [...routes.entries()].filter(([id, r]) => id !== e.pointerId && touchIds.has(id) && (r === "finger" || r === "held" || r === "core")).length;
     if (touchRole({ penInUse: palm.penInUse(e.timeStamp, penInUseS * 1000), oneFingerPans, palmSized: false, fingers: others }) === "held") {
       routes.set(e.pointerId, "held");
       return;
@@ -3161,11 +3173,16 @@ function walk(dir: "undo" | "redo"): boolean {
     if (!did || (markSeen as string) !== "dead") return did;
   }
 }
-function undo(): void {
-  if (walk("undo")) announce("Undone.");
+/** Whether anything changed. */
+function undo(): boolean {
+  const did = walk("undo");
+  if (did) announce("Undone.");
+  return did;
 }
-function redo(): void {
-  if (walk("redo")) announce("Redone.");
+function redo(): boolean {
+  const did = walk("redo");
+  if (did) announce("Redone.");
+  return did;
 }
 
 const inField = (t: EventTarget | null): boolean => t instanceof HTMLElement && t.closest("input, textarea, select, [contenteditable]") !== null;
@@ -3724,15 +3741,15 @@ const oneFingerButton = must<HTMLButtonElement>("#one-finger-pan");
 const penInUseSelect = must<HTMLSelectElement>("#pen-in-use");
 
 function paintMoreSettings(): void {
-  fingerButton.setAttribute("aria-checked", String(fingerDraws(fingerSetting, penSeen)));
+  fingerButton.setAttribute("aria-checked", String(fingerDraws(fingerSetting, onPhone)));
   oneFingerButton.setAttribute("aria-checked", String(oneFingerPans));
   penInUseSelect.value = String(penInUseS);
   for (const b of document.querySelectorAll<HTMLElement>("[data-paper]")) b.setAttribute("aria-pressed", String(b.dataset.paper === paperKind));
 }
 
 fingerButton.addEventListener("click", () => {
-  fingerSetting = fingerDraws(fingerSetting, penSeen) ? "off" : "on";
-  localSet(FINGER_KEY, fingerSetting);
+  fingerSetting = fingerDraws(fingerSetting, onPhone) ? "off" : "on";
+  void deviceKeep.set(FINGER_KEY, fingerSetting);
   paintMoreSettings();
   announce(fingerSetting === "on" ? "One finger draws; two fingers move the canvas." : "Fingers move the canvas; the pen draws.");
 });
@@ -4120,11 +4137,6 @@ function runIdle(): void {
 }
 
 function keepNow(): void {
-  if (penSeenDirty) {
-    penSeenDirty = false;
-    localSet(PEN_SEEN_KEY, "1");
-    paintMoreSettings();
-  }
   const joined = joinQueue.splice(0).filter((s) => board.strokes.has(s.meta.id));
   if (joined.length > 0) joinRegions(joined);
   for (const fn of idleJobs.splice(0)) {
@@ -4138,10 +4150,6 @@ function keepNow(): void {
 
 /** The page goes away, or out of sight: what idle time has not done is started now, and the unsent leave once more. */
 function leavePage(): void {
-  if (penSeenDirty) {
-    penSeenDirty = false;
-    localSet(PEN_SEEN_KEY, "1");
-  }
   const joined = joinQueue.splice(0).filter((s) => board.strokes.has(s.meta.id));
   if (joined.length > 0) joinRegions(joined);
   if (viewTimer !== null) {
@@ -4433,6 +4441,12 @@ async function start(): Promise<void> {
     // A round now, so what other devices wrote comes in without waiting for the host's own.
     void applet.host.sync.now().catch(() => undefined);
   }
+  // The touch choices kept on this device (inside ro, the host's kv): read, then used.
+  void Promise.all([FINGER_KEY, PEN_SEEN_KEY, FINGER_HINT_KEY].map((k) => deviceKeep.load(k))).then(() => {
+    fingerSetting = parseFinger(deviceKeep.get(FINGER_KEY));
+    penSeen = penSeen || deviceKeep.get(PEN_SEEN_KEY) === "1";
+    paintMoreSettings();
+  });
   const [settingsAnswer, canvasAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(canvasPath(page)), pullInk(), loadPages(), loadReader(), projectsMenu.load(), deviceKeep.load(PAPER_NEW_KEY)]);
   if (ok(settingsAnswer)) {
     settingsOnServer = true;

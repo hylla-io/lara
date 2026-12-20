@@ -86,9 +86,9 @@ export function parseFinger(v: string | null): FingerSetting | null {
   return v === "on" || v === "off" ? v : null;
 }
 
-/** Whether one finger draws: as chosen, or until a pen is first seen when nothing was chosen. */
-export function fingerDraws(setting: FingerSetting | null, penSeen: boolean): boolean {
-  return setting === null ? !penSeen : setting === "on";
+/** Whether one finger draws: as chosen; with nothing chosen, only on a phone, which has no Pencil (touch-rules.ts). */
+export function fingerDraws(setting: FingerSetting | null, phone: boolean): boolean {
+  return setting === null ? phone : setting === "on";
 }
 
 /**
@@ -96,8 +96,9 @@ export function fingerDraws(setting: FingerSetting | null, penSeen: boolean): bo
  * answer (a finger then shapes a snapped line or is a palm); otherwise the setting decides, since
  * those rules let one finger draw only where no pen was seen.
  */
-export function touchPenSeen(o: { readonly penSeen: boolean; readonly fingerDraws: boolean; readonly drawing: boolean }): boolean {
-  return o.drawing ? o.penSeen : !o.fingerDraws;
+export function touchPenSeen(o: { readonly penSeen: boolean; readonly fingerDraws: boolean; readonly drawing: boolean; readonly fingerDrawing?: boolean }): boolean {
+  // A second finger on a finger's own stroke pans and pinches: only the Pencil's stroke is shaped by a finger.
+  return o.drawing ? o.penSeen && o.fingerDrawing !== true : !o.fingerDraws;
 }
 
 export function clearQuestion(strokes: number): string {

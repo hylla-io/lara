@@ -215,6 +215,9 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         }
         assert(await page.locator("#clear-page").isHidden(), "Clear shows on a page with no ink");
         await closeMenu(page);
+        // The card is still open: the first press on the paper only puts it away, and leaves no mark.
+        await draw(page, [{ x: 60, y: 420, pressure: 0.4 }, { x: 60, y: 420, pressure: 0.4 }]);
+        await card.waitFor({ state: "hidden" });
         await draw(page, penLine([60, 420], [260, 430]));
         await eventually("one stroke", async () => /Canvas, 1 stroke/.test((await page.getAttribute("#ink", "aria-label")) ?? ""));
         await openMenu(page);

@@ -23,7 +23,7 @@ export interface TapRule {
 export const defaultTapRule: TapRule = {
   maxDurationMs: 350,
   maxMovePx: 14,
-  maxSpreadMs: 150,
+  maxSpreadMs: 250,
   penGraceMs: 300,
   actions: { 2: "undo", 3: "redo" },
 };

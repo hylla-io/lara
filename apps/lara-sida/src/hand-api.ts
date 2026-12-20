@@ -151,6 +151,13 @@ function cleanSample(v: unknown): TrainerSample | undefined {
   return { strokes: v.strokes as Stroke[], baseline: v.baseline, xHeight: v.xHeight, source: "photo" };
 }
 
+/** A letter's box on the photo, in fractions of the image, inside it; undefined when it does not read. */
+function photoBox(v: unknown): PhotoPlace["box"] | undefined {
+  const in01 = (n: unknown): n is number => finite(n) && n >= 0 && n <= 1;
+  if (!isObj(v) || !in01(v.x) || !in01(v.y) || !finite(v.w) || !finite(v.h) || v.w <= 0 || v.h <= 0 || v.x + v.w > 1 + 1e-9 || v.y + v.h > 1 + 1e-9) return undefined;
+  return { x: v.x, y: v.y, w: v.w, h: v.h };
+}
+
 /** An older server's writing: paths and a box in fractions of the image. */
 function oldPlace(v: unknown): PhotoPlace | undefined {
   if (!isObj(v) || !isObj(v.box) || !Array.isArray(v.paths)) return undefined;
@@ -193,7 +200,9 @@ function currentTrace(value: Obj): Trace {
     if (!isObj(s) || !isIndex(s.index)) continue;
     const char = charOf(s.char);
     const sample = cleanSample(s.sample);
-    if (char !== undefined && sample !== undefined) writings.push({ char, sample });
+    // Where the letter is on the photo, when the server says: its box, for the letter's crop and its frame on the photo.
+    const box = photoBox(s.box);
+    if (char !== undefined && sample !== undefined) writings.push({ char, sample, ...(box === undefined ? {} : { place: { paths: [], box } }) });
     else leftOut.push({ ...(char === undefined ? {} : { char }), index: s.index, reason: "This writing could not be read." });
   }
   const left = Array.isArray(value.left) ? value.left.slice(0, MAX_LETTERS) : [];

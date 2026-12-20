@@ -26,3 +26,12 @@ test("each failure in one plain sentence; with no agent, the tools still work", 
   expect(tweakFailure(502, null)).toContain("Nothing was changed");
   expect(tweakFailure(400, { error: "bad-request", message: "say" })).toBe("Say what to change in a few words.");
 });
+
+test("the cost after an ask: cents as cents, less than a cent in words, never four decimals", async () => {
+  const { tweakCostWords } = await import("./hand-tweak-api.ts");
+  const c = (usd: number | null) => ({ usd, calls: 1, unknownCalls: 0, kind: "reported" as const });
+  expect(tweakCostWords(c(0.0123))).toBe("This cost about $0.01.");
+  expect(tweakCostWords(c(0.004))).toBe("This cost under a cent.");
+  expect(tweakCostWords(c(0.004))).not.toMatch(/\$0\.0/);
+  expect(tweakCostWords(null)).toBeNull();
+});

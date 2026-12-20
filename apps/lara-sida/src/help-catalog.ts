@@ -528,8 +528,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Teach Lära your handwriting, word by word, so typed math can be shown in your own hand.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "5cac6516597e99d7f8173e2a60347af12cc70f795e5e7e162df2223d09ec9b57",
-    "estimateMs": 80424,
+    "hash": "3a71ac5a815754054170e239b1dfad3bbf1ac281bef2574994661229343d3e2d",
+    "estimateMs": 80788,
     "tryIt": {
       "href": "/hand.html",
       "label": "Open My hand"
@@ -541,7 +541,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Lära starts with the right hand and ordinary letters",
-        "say": "Lära starts with the right hand and ordinary letters. Change them any time under Your hand."
+        "say": "Lära starts with the right hand and ordinary letters. Change them any time under Letters."
       },
       {
         "title": "Tap Start training",
@@ -573,7 +573,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Stop whenever you like",
-        "say": "Stop whenever you like. The cross under Next stops here, and shows your hand, built from what you wrote."
+        "say": "Stop whenever you like. The cross at the top left stops here, and shows your hand, built from what you wrote."
       }
     ]
   },
@@ -584,16 +584,16 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "See each letter Lära fitted from your writing, change its shape, fix one part, and try your hand.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "5060ee82c1f91ced221465486f1a3fa82fb4ab91a8f146ae87424532d756c2e6",
-    "estimateMs": 36845,
+    "hash": "023e02936681a8a1cdc61eae4d6479e1518a1bd5891fc078f50613fd8f3fd912",
+    "estimateMs": 35755,
     "tryIt": {
       "href": "/hand.html#hand",
-      "label": "Open Your hand"
+      "label": "Open Letters"
     },
     "steps": [
       {
-        "title": "Your hand shows each letter Lära fitted from your writing",
-        "say": "Your hand shows each letter Lära fitted from your writing."
+        "title": "Letters shows each letter Lära fitted from your writing",
+        "say": "Letters shows each letter Lära fitted from your writing."
       },
       {
         "title": "Tap a letter to open it",
@@ -604,8 +604,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Lean, Roundness and Size change it. Undo takes each change back."
       },
       {
-        "title": "To fix one part, tap Rub out and redraw",
-        "say": "To fix one part, tap Rub out and redraw. Rub out the part that is wrong. Draw it again, and tap Use this."
+        "title": "To fix one part, tap Erase and redraw",
+        "say": "To fix one part, tap Erase and redraw. Erase the part that is wrong. Draw it again, and tap Use this."
       },
       {
         "title": "Try it shows a line, a paragraph and maths in your hand",

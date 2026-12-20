@@ -5,7 +5,7 @@
  * into prompts, and each line written goes into the hand without being kept as done; a maths x
  * written in the walk is kept under math:x. "Write them" opens the walk on the missing letters. The
  * photo flow is answered by a route with a fixed tracing (no model). The pen's sliders are pressed
- * by keys and kept in the shared writing setting. The pen's pad and a letter's "Rub out and redraw"
+ * by keys and kept in the shared writing setting. The pen's pad and a letter's "Erase and redraw"
  * turn by key, by handle and by two fingers, and what is drawn on them turned is kept upright.
  *
  * Run alone: bun src/run.ts --only hand-more [--shots <folder>]
@@ -16,6 +16,7 @@ import { DEFAULT_METRICS, fromTraced } from "../../../packages/handstil/src/inde
 import { promptText, stored, writeCurrent } from "./hand.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { checkKeyboard } from "./keyboard.ts";
+import { contrastAtLeast, noRawWords, primaries, seenTimes, shotName } from "./hand-look.ts";
 
 const SIZES = [
   ["ipad", { width: 1180, height: 820 }, "light"],
@@ -24,14 +25,29 @@ const SIZES = [
   ["phone-dark", { width: 390, height: 844 }, "dark"],
 ] as const;
 
-/** A 1 by 1 PNG: the photo the person "takes". */
-const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+/** Where "a" and "b" are written on the photo, in fractions of it. */
+const BOXES = [{ x: 0.1, y: 0.1, w: 0.1, h: 0.2 }, { x: 0.4, y: 0.1, w: 0.1, h: 0.2 }];
 
-/** The tracing the server's reader would send for "a b": the server's own shape ({ samples, left }), built by handstil. */
+/** Runs in the page: the photo the person "takes", 1000 by 500, with an a and a b written in its boxes, as PNG in base64. */
+function photoPng(boxes: typeof BOXES): string {
+  const c = document.createElement("canvas");
+  c.width = 1000;
+  c.height = 500;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#fbfaf7";
+  g.fillRect(0, 0, 1000, 500);
+  g.fillStyle = "#1b1a18";
+  g.font = "90px serif";
+  g.textBaseline = "bottom";
+  ["a", "b"].forEach((ch, i) => g.fillText(ch, boxes[i]!.x * 1000 + 20, (boxes[i]!.y + boxes[i]!.h) * 500));
+  return c.toDataURL("image/png").split(",")[1]!;
+}
+
+/** The tracing the server's reader would send for "a b": the server's own shape ({ samples, left }), built by handstil, each with its box. */
 function traceReply(): unknown {
   const letter = (c: string, x: number) => ({ char: c, line: 0, box: { x, y: 0.1, width: 0.1, height: 0.2 }, strokes: [[{ x, y: 0.1 }, { x: x + 0.05, y: 0.2 }, { x: x + 0.1, y: 0.3 }, { x: x + 0.02, y: 0.28 }]] });
   const done = fromTraced([letter("a", 0.1), letter("b", 0.4)], { imageSize: { width: 1000, height: 500 }, metrics: DEFAULT_METRICS });
-  return { samples: done.samples, left: [] };
+  return { samples: done.samples.map((s) => ({ ...s, box: BOXES[s.index] })), left: [] };
 }
 
 /** Every visible control in the part named is at least 44 px each way. */
@@ -96,7 +112,7 @@ function twoFingerTwist(args: { selector: string; deg: number; ids: [number, num
 }
 
 const say = async (page: Page): Promise<string> => (await page.textContent("#walk-say")) ?? "";
-const atEnd = async (page: Page): Promise<boolean> => (await say(page)) === "That is the whole walk";
+const atEnd = async (page: Page): Promise<boolean> => (await page.getAttribute("#walk", "data-end")) !== null;
 
 /** Presses Next until the walk is over, writing each maths prompt with an x in it; resolves the maths prompts written. */
 async function walkToEnd(page: Page): Promise<string[]> {
@@ -122,7 +138,8 @@ export async function handMoreSteps(suite: Suite, browser: Browser, base: string
     const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2, colorScheme });
     const page = await ctx.newPage();
     const watch = watchPage(page);
-    const shot = (what: string, full = false) => page.screenshot({ path: join(shots, name + "-" + what + ".png"), animations: "disabled", fullPage: full });
+    const shot = (what: string, full = false) => page.screenshot({ path: join(shots, shotName(viewport, colorScheme, what)), animations: "disabled", fullPage: full });
+    await page.route("**/api/models", (r) => (r.request().method() === "GET" ? r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ jobs: [{ job: "read", title: "Reading your handwriting", routes: [], route: "openrouter", where: "On your Mac, through OpenRouter", model: "qwen/qwen3.8-27b", name: null, price: { kind: "list", words: "$0.10 in, $0.40 out per million tokens" }, sends: "Your writing goes as a picture to Alibaba through OpenRouter.", allowedProviders: [], spend: null }] }) }) : r.fallback()));
     // Each size walks from the start: the first load of the hand has nothing done and nothing written yet
     // (the server keeps one hand for the whole unit, and the size before moved its walk on).
     let fresh = true;
@@ -142,13 +159,23 @@ export async function handMoreSteps(suite: Suite, browser: Browser, base: string
       const maths = await walkToEnd(page);
       assert(maths.length > 0, "no maths prompt with an x was asked");
       await eventually("the maths x kept under math:x", async () => ((await stored(page, base)).progress?.entries?.["math:x"]?.samples?.length ?? 0) > 0, 10_000);
-      assert((await page.textContent(".walk-next")) === "See my hand", "the end's action: " + (await page.textContent(".walk-next")));
-      assert((await page.locator("#walk .btn.primary:visible").count()) === 1, "the end has more or less than one primary action");
+      assert((await page.textContent(".walk-see")) === "See my hand", "the end's action: " + (await page.textContent(".walk-see")));
+      await primaries(page, 1, "the end of the walk", "#walk");
       assert(await page.locator(".walk-keep").isVisible(), "no Keep writing at the end");
       assert(await page.locator(".walk-own-open").isVisible(), "no Write my own text at the end");
       assert(!(await page.locator(".walk-keep").evaluate((b) => b.classList.contains("primary"))), "Keep writing is a primary action");
+      // The two that go on writing look pressable: a frame of their own.
+      const frames = await page.locator(".walk-keep, .walk-own-open").evaluateAll((bs) => bs.map((b) => { const s = getComputedStyle(b); return parseFloat(s.borderTopWidth) >= 1 && !/rgba\(0, 0, 0, 0\)|transparent/.test(s.borderTopColor); }));
+      assert(frames.every(Boolean), "a way on at the end does not look like a button");
+      // Nothing to write on at the end: no line, no tools, no ✕ beside See my hand; one centred block.
+      assert((await page.locator("#walk .walk-line:visible, #walk .toolpill:visible, .walk-close:visible, .walk-next:visible").count()) === 0, "a line, the tools, ✕ or Next show at the end");
+      const block = (await page.locator(".walk-done").boundingBox())!;
+      assert(Math.abs(block.x + block.width / 2 - viewport.width / 2) < 2, "the end's block is not centred");
+      await seenTimes(page, "See my hand", 1, "the end of the walk");
+      await seenTimes(page, "Your hand is ready.", 1, "the end of the walk");
       await bigEnough(page, "#walk", "the end of the walk");
-      await wholeOnScreen(page, ".walk-end, .walk-end .btn, .walk-next", "the end of the walk");
+      await wholeOnScreen(page, ".walk-done, .walk-done .btn", "the end of the walk");
+      await contrastAtLeast(page, ".walk-done-h, .walk-done .btn", "the end of the walk");
       await shot("hand-walk-end");
       await checkKeyboard(page, "the end of the walk " + name);
       noErrors(watch, "walk end " + name);
@@ -160,6 +187,7 @@ export async function handMoreSteps(suite: Suite, browser: Browser, base: string
       await eventually("a line to keep writing", async () => !(await atEnd(page)));
       assert(await page.locator(".walk-keep").isHidden(), "Keep writing still shows on a prompt");
       assert((await page.textContent(".walk-next")) === "Next", "Next reads " + (await page.textContent(".walk-next")));
+      assert(await page.locator(".walk-done").isHidden(), "the end's block shows on a prompt");
       const first = await promptText(page);
       const samples = async (): Promise<number> => Object.values((await stored(page, base)).progress?.entries ?? {}).reduce((n, e) => n + (e.samples?.length ?? 0), 0);
       const had = await samples();
@@ -249,7 +277,7 @@ export async function handMoreSteps(suite: Suite, browser: Browser, base: string
         await eventually("on", async () => (await say(page)) + (await promptText(page)) !== was);
       }
       assert(await page.locator(".walk-keep").isVisible(), "the end does not offer more after your own text");
-      await page.click(".walk-next");
+      await page.click(".walk-see");
       await page.locator("#walk").waitFor({ state: "hidden" });
       assert(new URL(page.url()).hash === "#hand", "See my hand went to " + page.url());
       noErrors(watch, "own text " + name);
@@ -272,19 +300,37 @@ export async function handMoreSteps(suite: Suite, browser: Browser, base: string
       await page.route("**/api/hand/trace", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(traceReply()) }));
       const part = page.locator("#photo-part");
       await part.locator("summary").click();
-      await page.setInputFiles("#photo-file", { name: "page.png", mimeType: "image/png", buffer: Buffer.from(PNG, "base64") });
+      // What the photo goes to is said once, by the model's name in words, before the photo is taken.
+      await eventually("the reader named", async () => /Qwen/.test((await page.textContent("#photo-part .sends-line")) ?? ""));
+      await page.setInputFiles("#photo-file", { name: "page.png", mimeType: "image/png", buffer: Buffer.from(await page.evaluate(photoPng, BOXES), "base64") });
       await page.locator("#photo-next:not([hidden])").waitFor();
       assert(/Photo ready/.test((await page.textContent("#photo-status")) ?? ""), "the status: " + (await page.textContent("#photo-status")));
+      // The photo is shown at a size to see, never a speck.
+      const photo = (await page.locator("#photo-img").boundingBox())!;
+      assert(photo.width >= 200, "the photo shows " + photo.width.toFixed(0) + " px wide");
       await page.fill("#photo-expect", "a b");
       await page.getByRole("button", { name: "Trace the letters" }).click();
       await eventually("two letters listed", async () => (await page.locator("#photo-letters li").count()) === 2);
+      // Each letter is shown as it is on the photo: a crop with ink in it.
+      const inked = await page.locator("#photo-letters .letter-crop").evaluateAll((cs) => (cs as HTMLCanvasElement[]).map((c) => { const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i]! < 100) n++; return n; }));
+      assert(inked.length === 2 && inked.every((n) => n > 40), "the letters' crops are blank: " + inked.join(", "));
       const had = (await stored(page, base)).progress?.entries?.["a"]?.samples?.length ?? 0;
       await page.locator("#photo-letters li").first().getByRole("button", { name: "Accept" }).click();
       await eventually("accepted", async () => (await page.getAttribute("#photo-add", "aria-disabled")) === "false");
       await page.locator("#photo-letters li").nth(1).getByRole("button", { name: "Reject" }).click();
+      // Each choice is said by an icon and a word in its row, not by a faint fill alone; one status line; Add the one primary action, counting.
+      assert((await page.locator("#photo-letters li").first().locator(".traced-state").innerText()).trim() === "Accepted", "the accepted row does not say so");
+      assert((await page.locator("#photo-letters li").nth(1).locator(".traced-state").innerText()).trim() === "Rejected", "the rejected row does not say so");
+      assert((await page.locator("#photo-letters .traced-state svg").count()) === 2, "a state has no icon");
+      assert((await page.locator("#photo-part [role=status]").count()) === 1, "more than one status line");
+      await seenTimes(page, /accepted, \d+ rejected/, 0, "from a photo");
+      await primaries(page, 1, "from a photo");
+      assert((await page.textContent("#photo-add")) === "Add 1 letter to your hand", "Add reads " + (await page.textContent("#photo-add")));
+      await noRawWords(page, "from a photo");
+      await contrastAtLeast(page, "#photo-part .small, #photo-part .muted, #photo-part .sends-line, #photo-part .traced-state, #photo-part b", "from a photo");
       await bigEnough(page, "#photo-part", "from a photo");
       await shot("hand-photo", true);
-      await page.getByRole("button", { name: "Add the accepted letters to your hand" }).click();
+      await page.getByRole("button", { name: "Add 1 letter to your hand" }).click();
       await eventually("the photo's a kept in the hand", async () => ((await stored(page, base)).progress?.entries?.["a"]?.samples?.length ?? 0) > had, 10_000);
       await page.unroute("**/api/hand/trace");
       noErrors(watch, "photo " + name);
@@ -355,18 +401,18 @@ export async function handMoreSteps(suite: Suite, browser: Browser, base: string
       noErrors(watch, "pen pad " + name);
     });
 
-    await suite.step("hand more " + name + ": a letter's Rub out and redraw turns by key, by its handle and by two fingers; a line drawn on it turned is kept upright", async () => {
+    await suite.step("hand more " + name + ": a letter's Erase and redraw turns by key, by its handle and by two fingers; a line drawn on it turned is kept upright", async () => {
       await page.goto(base + "/hand.html#hand");
       await page.locator(".glyph-chip").first().waitFor();
       const letter = (await page.locator(".glyph-chip").first().textContent()) ?? "";
       await page.locator(".glyph-chip").first().click();
       await eventually("the letter", async () => (await page.textContent("#place-h")) === "Your " + letter);
       assert((await page.locator(".hand-letter .pad-handle:visible").count()) === 0, "the turn handle shows while the shape is only seen");
-      await page.getByRole("button", { name: "Rub out and redraw" }).click();
+      await page.getByRole("button", { name: "Erase and redraw" }).click();
       await page.locator(".glyph-redraw:not([hidden])").waitFor();
       const handle = page.locator(".hand-letter .pad-handle");
       const turned = async (): Promise<number> => Number(await handle.getAttribute("aria-valuenow"));
-      await page.getByRole("button", { name: "Draw", exact: true }).focus();
+      await page.getByRole("button", { name: "Pen", exact: true }).focus();
       await page.keyboard.press("]");
       await eventually("] turns the letter", async () => (await turned()) === 5);
       await page.keyboard.press("\\");
@@ -382,7 +428,7 @@ export async function handMoreSteps(suite: Suite, browser: Browser, base: string
       for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
       await eventually("the handle turned it to 30°", async () => (await turned()) === 30);
       assert(/rotate\(30deg\)/.test((await page.locator(".glyph-fig").getAttribute("style")) ?? ""), "the figure is not turned");
-      await page.getByRole("button", { name: "Draw", exact: true }).click();
+      await page.getByRole("button", { name: "Pen", exact: true }).click();
       await page.evaluate(alongTurned, { selector: ".glyph-stage", deg: 30, half: phone ? 60 : 90, id: ++pointer, pointerType: "pen" as const });
       assert((await page.locator(".glyph-drawn path").count()) === 1, "the redrawn part is not drawn");
       await bigEnough(page, ".hand-letter", "the turned letter");

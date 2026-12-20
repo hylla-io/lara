@@ -17,6 +17,7 @@ import { BUILTIN_HAND, write } from "../../../packages/handstil/src/index.ts";
 import { fire, onStage, stored, walkGeometry, writeCurrent } from "./hand.ts";
 import { assert, eventually, noErrors, Suite, type Suite as SuiteType, watchPage } from "./harness.ts";
 import { checkKeyboard } from "./keyboard.ts";
+import { noOverlap, shotName, wholeOnScreen } from "./hand-look.ts";
 import { startServer } from "./server.ts";
 import { type PenPoint, playMany, playStroke } from "./strokes.ts";
 
@@ -82,7 +83,7 @@ export async function handTrainSteps(suite: SuiteType, browser: Browser, base: s
     const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2, colorScheme });
     const page = await ctx.newPage();
     const watch = watchPage(page);
-    const shot = (what: string) => page.screenshot({ path: join(shots, name + "-train-" + what + ".png"), animations: "disabled" });
+    const shot = (what: string) => page.screenshot({ path: join(shots, shotName(viewport, colorScheme, "train-" + what)), animations: "disabled" });
     const mid = { x: viewport.width * (phone ? 0.55 : 0.5), y: viewport.height * 0.55 };
     // Each size walks from the start, with no writing kept yet: the walk this page loads has nothing done yet (the server keeps
     // one hand for the whole suite, and earlier sizes moved its walk on).
@@ -196,6 +197,9 @@ export async function handTrainSteps(suite: SuiteType, browser: Browser, base: s
       assert(small.ring, "no ring of the real size while dragging");
       const smallPt = Number(await page.getAttribute(".walk-eraser-size", "aria-valuenow"));
       assert(smallPt <= 3, "the small size is " + smallPt + " pt");
+      // The eraser's panel opens under the prompt's band, whole on the screen.
+      await noOverlap(page, ".walk-top", "#walk-eraser-panel", "the eraser's panel");
+      await wholeOnScreen(page, "#walk-eraser-panel", "the eraser's panel");
       await shot("eraser");
       // A press on the page with a panel open only puts the panel away; Escape does it from the keys.
       await page.focus(".walk-eraser-size");
@@ -294,6 +298,12 @@ export async function handTrainSteps(suite: SuiteType, browser: Browser, base: s
           .map((e) => (e.getAttribute("aria-label") ?? e.id ?? e.textContent ?? "").slice(0, 30)),
       );
       assert(small.length === 0, "walk targets under 44 px: " + small.join(", "));
+      // The pen's panel never covers the prompt: it opens under the band, whole on the screen, a phone's too.
+      await noOverlap(page, ".walk-top", "#walk-pen-panel", "the pen's panel");
+      await wholeOnScreen(page, "#walk-pen-panel, #walk-pen-panel button, #walk-pen-panel input, #walk-pen-panel [role=slider]", "the pen's panel");
+      // Line thickness and Writing size: two sizes, two plain names; no note under them says what a pinch does.
+      assert((await page.textContent("#walk-pen-panel .size-label")) === "Line thickness", "the pen's size reads " + (await page.textContent("#walk-pen-panel .size-label")));
+      assert(!/Pinch/.test(await page.locator("#walk-pen-panel").innerText()), "a note in the pen's panel");
       await shot("pen");
       await checkKeyboard(page, "the walk's tools " + name);
       await page.focus("#walk-zoom");
@@ -362,6 +372,11 @@ export async function handTrainSteps(suite: SuiteType, browser: Browser, base: s
       await eventually("wider by a key", async () => Number(await page.getAttribute("#pen-width", "aria-valuenow")) > w0);
       const w = await page.evaluate(() => ({ text: document.querySelector("#pen .size-value")?.textContent ?? "", said: document.querySelector("#pen-width")?.getAttribute("aria-valuetext") ?? "" }));
       assert(/ pt$/.test(w.text) && / points?$/.test(w.said), "the width: " + JSON.stringify(w));
+      // The size shown while a key changes it is a dot in a bubble, never a lone speck in the page.
+      await page.keyboard.press("ArrowDown");
+      await page.locator(".size-preview").waitFor();
+      const bubble = await page.evaluate(() => getComputedStyle(document.querySelector(".size-preview")!).boxShadow);
+      assert(/\b2[0-9]px\b/.test(bubble), "the size shown has no bubble: " + bubble);
       await shot("tips");
       await page.locator('#pen .tip[data-tip="pen"]').click();
       noErrors(watch, "tips " + name);

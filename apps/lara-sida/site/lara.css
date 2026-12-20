@@ -958,3 +958,9 @@ span.bmath{display:block}
 
 /* ============ the spacing scale: every gap is one of these (the notebook's panel follows it; tests/browser notebook-tools.ts) ============ */
 :root{--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--row-h:48px}
+
+/* ---- one slider look: the Pen and Eraser panels' dragged size (size-slider.ts) drawn as the hand pages' ranges are
+   (hand.css .hand-slider): a thin track, the fill in the one accent, a plain white thumb; the label over it centred ---- */
+.size-track{width:4px;background:var(--line-2)}
+.size-thumb{background:#fff;border:1px solid var(--line-2);box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.size-label{max-width:6.5em;text-align:center;line-height:1.2}

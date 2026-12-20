@@ -32,7 +32,7 @@ export interface PenPanelHost {
 /** A width in points as the pen profile keeps it: CSS pixels, to a tenth, in its range. */
 const widthPx = (pt: number): number => Math.min(PEN_WIDTH.max, Math.max(PEN_WIDTH.min, Math.round(pxOfPt(pt) * 10) / 10));
 
-/** The pen's panel: Width (dragged, in points) beside Tip; `extra` rows sit under the tips. */
+/** The pen's panel: Line thickness (dragged, in points) beside Tip; `extra` rows sit under the tips. */
 export function penPanel(id: string, host: PenPanelHost, extra: readonly HTMLElement[] = []): Panel {
   const tips = PEN_TIPS.map((tip) => {
     const b = el("button", { class: "tip", attrs: { type: "button", "data-tip": tip, "aria-pressed": "false" } }, [tipIcon(tip), el("span", { class: "tip-name", text: TIP_WORDS[tip] }), el("span", { class: "tip-line", attrs: { "aria-hidden": "true" } }), canvasIcon("check", true)]);
@@ -52,7 +52,8 @@ export function penPanel(id: string, host: PenPanelHost, extra: readonly HTMLEle
   };
   const width = mountSizeSlider({
     id,
-    label: "Width",
+    // "Line thickness", not "Width": the walk's pen also has a Writing size, and two "sizes" side by side read as one.
+    label: "Line thickness",
     range: PEN_SIZE,
     kind: "pen",
     value: () => ptOfPx(host.pen().width),

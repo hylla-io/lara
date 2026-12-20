@@ -128,3 +128,12 @@ test("every failure is a plain sentence; the server's message is shown when it s
   expect(serverMessage("text")).toBe("");
   expect(serverError({ error: "full" })).toBe("full");
 });
+
+test("a current tracing's letter keeps its box on the photo, when the server gives one that lies inside it", () => {
+  const done = fromTraced([{ char: "a", line: 0, box: { x: 0.1, y: 0.1, width: 0.1, height: 0.2 }, strokes: [[{ x: 0.1, y: 0.12 }, { x: 0.15, y: 0.25 }, { x: 0.19, y: 0.12 }]] }], { imageSize: { width: 1000, height: 500 } });
+  const s = done.samples[0]!;
+  const t = parseTrace({ samples: [{ ...s, box: { x: 0.1, y: 0.1, w: 0.1, h: 0.2 } }, { ...s, index: 1, box: { x: 0.95, y: 0.1, w: 0.2, h: 0.2 } }], left: [] }, { width: 1000, height: 500 });
+  expect(t.writings[0]!.place?.box).toEqual({ x: 0.1, y: 0.1, w: 0.1, h: 0.2 });
+  // A box past the photo's edge is not used: that letter is shown by its traced shape.
+  expect(t.writings[1]!.place).toBeUndefined();
+});

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { simpleScheduler, toJson } from "karta";
 import { COURSE_NO_PLAN, COURSE_NOT_BUILT } from "lara-delat";
-import { API_COURSE, API_COURSE_ANSWER, API_COURSE_HINT, courseReader, createCourse, createCourseApi, problemTitle } from "./course.ts";
+import { API_COURSE, API_COURSE_ANSWER, API_COURSE_HINT, API_COURSE_LEAN, type Course, courseReader, createCourse, createCourseApi, problemTitle } from "./course.ts";
 import { builtCourse, courseGraph, courseJson, curriculum, memoryCourseFiles } from "./course-fixture.ts";
 import { courseFiles } from "lara-bok";
 import { memoryTextFile } from "./test-fakes.ts";
@@ -346,5 +346,33 @@ describe("problemTitle", () => {
     const long = problemTitle([{ kind: "text", text: "word ".repeat(40) }]);
     expect(long.length).toBeLessThanOrEqual(80);
     expect(long.endsWith("…")).toBe(true);
+  });
+});
+
+describe("proof practice: Check with Lean", () => {
+  const course = (kind: string) => ({ problem: async (id: string) => (id === "p/proof" ? { problem: { answer: { kind } } } : null) }) as unknown as Course;
+  const post = async (api: ReturnType<typeof createCourseApi>, body: unknown) => {
+    const r = (await api.post(API_COURSE_LEAN, JSON.stringify(body)))!;
+    return { status: r.status, body: (await r.json()) as any };
+  };
+
+  test("a proof problem's typed claim goes to the checker, and its verdict comes back as a section keeps it", async () => {
+    const asked: string[] = [];
+    const api = createCourseApi(course("proof"), { checkClaim: async (text) => (asked.push(text), { ok: true, latex: "x", lean: { statement: "theorem t : True", checked: "yes", truth: { verdict: "proved" } } }) });
+    const r = await post(api, { problem: "p/proof", statement: "It is true." });
+    expect(r).toEqual({ status: 200, body: { latex: "x", lean: { statement: "theorem t : True", checked: "yes", truth: { verdict: "proved" } } } });
+    expect(asked).toEqual(["It is true."]);
+  });
+
+  test("refused plainly: not a proof, no such problem, an empty or long claim, no math service, a claim not read", async () => {
+    const never = async () => ({ ok: false as const, error: "never asked" });
+    expect((await post(createCourseApi(course("number"), { checkClaim: never }), { problem: "p/proof", statement: "x" })).status).toBe(409);
+    expect((await post(createCourseApi(course("proof"), { checkClaim: never }), { problem: "p/none", statement: "x" })).status).toBe(404);
+    expect((await post(createCourseApi(course("proof"), { checkClaim: never }), { problem: "p/proof", statement: " " })).status).toBe(400);
+    expect((await post(createCourseApi(course("proof"), { checkClaim: never }), { problem: "p/proof", statement: "x".repeat(2001) })).status).toBe(400);
+    expect((await post(createCourseApi(course("proof"), { checkClaim: never }), { problem: "p/proof", statement: "x", more: 1 })).status).toBe(400);
+    expect((await post(createCourseApi(course("proof")), { problem: "p/proof", statement: "x" })).status).toBe(503);
+    const notRead = await post(createCourseApi(course("proof"), { checkClaim: async () => ({ ok: false, error: "the reader could not read this; convert again" }) }), { problem: "p/proof", statement: "x" });
+    expect([notRead.status, notRead.body.error]).toEqual([422, "not-read"]);
   });
 });

@@ -7,7 +7,8 @@
   },
   "voices": {
     "port": 8791,
-    "usdPerDay": 1
+    "usdPerDay": 1,
+    "macVoices": false
   },
   "reader": {
     "kind": "openrouter",
@@ -30,5 +31,8 @@
     ],
     "dimensions": 1536,
     "usdPerDay": 0.5
+  },
+  "applet": {
+    "icon": false
   }
 }

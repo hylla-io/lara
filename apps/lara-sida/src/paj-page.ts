@@ -18,7 +18,7 @@ import { asConcept, asProblem, courseHref, routePath } from "./course-data.ts";
 import { announce, el, getJson, must, ok, postJson, sendJson } from "./dom.ts";
 import {
   API_EXPLAINERS, API_EXPLAINERS_MAKE, asExplainerList, asKeptExplainer, EXPLAINER_VIEWS, type ExplainerView, type KeptExplainer, keptHash, listLede, MAKE_COST, makeBody, makeFailure, madeWords,
-  type MakeAsk, MAKING, NONE_YET, type PajRoute, parsePajHash,
+  type MakeAsk, MAKING, NONE_YET, type PajRoute, parsePajHash, type DeviceAskPlace, deviceExplainerId, deviceKeepBody, sendOutcome, waitingWords,
 } from "./explainer-data.ts";
 import { API_EXPLAINER_NEW, narratedScene, narratedSteps, NEW_NOT_SET_UP, newVoiceLabel, type NewVoice, readNewVoice } from "./explainer-voice.ts";
 import { mountVoiceView } from "./explainer-voice-view.ts";
@@ -270,17 +270,24 @@ function showStage(scene: Scene, moved: boolean, steps: readonly Scene[] | null 
 }
 
 async function showList(concept: string | null, moved: boolean, mine0: number): Promise<void> {
+  // Made on this device while the Mac was off: sent first when it answers, so the list below holds them.
+  const waits = inApplet() ? await sendWaiting() : 0;
   const answer = await getJson(API_EXPLAINERS + (concept === null ? "" : "?concept=" + encodeURIComponent(concept)));
   if (mine0 !== shown) return;
   const got = answer.status === 200 ? asExplainerList(answer.body) : null;
   const rows = got?.explainers ?? [];
+  // The ones still on this device show too, under the Mac's; with the Mac off they are the list.
+  const here = concept === null ? (await deviceKept()).filter((d) => !rows.some((r) => r.id === d.id)) : [];
+  if (mine0 !== shown) return;
   listView.hidden = false;
-  mine.replaceChildren(...rows.map((r) => row(keptHash(r.id), r.title, r.gist, { "data-explainer": r.id })));
-  mine.hidden = rows.length === 0;
+  mine.replaceChildren(...rows.map((r) => row(keptHash(r.id), r.title, r.gist, { "data-explainer": r.id })), ...here.map((d) => row(keptHash(d.id), d.doc.title, d.doc.gist, { "data-explainer": d.id })));
+  mine.hidden = rows.length + here.length === 0;
+  const waiting = waitingWords(waits);
+  mineNone.textContent = waiting ?? "";
   if (concept === null) {
     listHeading.textContent = "Explainers";
-    listLedeLine.textContent = listLede(rows.length);
-    mineNone.hidden = true;
+    listLedeLine.textContent = listLede(rows.length + here.length);
+    mineNone.hidden = waiting === null;
     examples.hidden = false;
     setTitle(null);
   } else {
@@ -297,7 +304,7 @@ async function showList(concept: string | null, moved: boolean, mine0: number): 
     shell.trail([{ label: "Explainers", href: LIST_HASH }, { label: name }]);
     document.title = "Explainers of " + name + " · Lära";
   }
-  if (answer.status !== 200) {
+  if (answer.status !== 200 && here.length === 0) {
     listLedeLine.textContent = needsMacWords("Your explainers cannot be read just now. Try again in a moment.");
   }
   if (moved) listHeading.focus({ preventScroll: true });
@@ -477,20 +484,52 @@ async function awayState(): Promise<Awaited<ReturnType<typeof deviceState>> | nu
   return applet === null ? null : deviceState(applet.host as unknown as DeviceHost);
 }
 
-/** Explainers made on this device, kept in the host's kv (a few, newest first), never sent to the Mac. */
-async function deviceKept(): Promise<KeptExplainer[]> {
+/** One made on this device: where it was asked from, and "stays" once the Mac said it will never take it. */
+type DeviceRecord = KeptExplainer & { readonly place: DeviceAskPlace; readonly stays?: true };
+
+const readAskPlace = (v: unknown): DeviceAskPlace => {
+  const p = v as { kind?: unknown; id?: unknown } | null;
+  return p !== null && typeof p === "object" && (p.kind === "concept" || p.kind === "problem" || p.kind === "unit") && typeof p.id === "string" ? { kind: p.kind, id: p.id } : null;
+};
+
+/** Explainers made on this device, kept in the host's kv (a few, newest first) until the Mac has them. */
+async function deviceKept(): Promise<DeviceRecord[]> {
   const applet = appletParts();
   const v = applet === null ? null : await applet.host.kv.get(DEVICE_EXPLAINERS_KEY).catch(() => null);
   if (!Array.isArray(v)) return [];
-  return v.flatMap((x): KeptExplainer[] => {
-    const r = x as Partial<KeptExplainer> | null;
+  return v.flatMap((x): DeviceRecord[] => {
+    const r = x as (Partial<KeptExplainer> & { place?: unknown; stays?: unknown }) | null;
     if (r === null || typeof r.id !== "string" || typeof r.madeAt !== "number" || typeof r.model !== "string") return [];
     const doc = validateExplainer(r.doc);
-    return doc.ok ? [{ id: r.id, madeAt: r.madeAt, model: r.model, question: typeof r.question === "string" ? r.question : null, doc: doc.value, concepts: [] }] : [];
+    return doc.ok ? [{ id: r.id, madeAt: r.madeAt, model: r.model, question: typeof r.question === "string" ? r.question : null, doc: doc.value, concepts: [], place: readAskPlace(r.place), ...(r.stays === true ? { stays: true as const } : {}) }] : [];
   });
 }
 
-async function keepOnDevice(list: readonly KeptExplainer[]): Promise<void> {
+/**
+ * The Mac answers: each explainer made on this device while it was off is sent to it once (POST /api/explainers, signed
+ * by the device through Zephium; the Mac checks it as its own and keeps it once by its id). Resolves how many still wait.
+ */
+async function sendWaiting(): Promise<number> {
+  const all = await deviceKept();
+  const next = [...all];
+  let changed = false;
+  for (const x of all.filter((d) => d.stays !== true)) {
+    const answer = await postJson(API_EXPLAINERS, deviceKeepBody(x, x.place));
+    const out = sendOutcome(answer.status);
+    if (out === "waits") {
+      if (answer.status === null) break;
+      continue;
+    }
+    changed = true;
+    const i = next.findIndex((d) => d.id === x.id);
+    if (out === "kept") next.splice(i, 1);
+    else next[i] = { ...x, stays: true };
+  }
+  if (changed) await keepOnDevice(next);
+  return next.filter((d) => d.stays !== true).length;
+}
+
+async function keepOnDevice(list: readonly DeviceRecord[]): Promise<void> {
   const applet = appletParts();
   if (applet === null) return;
   // kv keeps 64 KB a value: the newest that fit.
@@ -526,7 +565,7 @@ async function makeHere(ask: MakeAsk, mine0: number): Promise<string | null> {
       },
     });
     if (!out.ok) return NOT_MADE_HERE;
-    const x: KeptExplainer = { id: DEVICE_EXPLAINER_PREFIX + Date.now().toString(36), madeAt: Date.now(), model: out.model, question: ask.question ?? null, doc: out.doc, concepts: [] };
+    const x: DeviceRecord = { id: deviceExplainerId(DEVICE_EXPLAINER_PREFIX, Date.now()), madeAt: Date.now(), model: out.model, question: ask.question ?? null, doc: out.doc, concepts: [], place: askPlace(ask) };
     await keepOnDevice([x, ...(await deviceKept())]);
     kept.set(x.id, x);
     announce("The explainer is ready.");

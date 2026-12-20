@@ -15,7 +15,7 @@ const HOST = "127.0.0.1:4555";
 async function setup(env: Record<string, string> = {}) {
   const dir = await mkdtemp(join(tmpdir(), "rost-chooser-"));
   const fetch = fakeFetch(() => audioResponse());
-  const engine = await createVoiceEngine({ run: fakeMacRunner(), fetch, env: envWith(env), clock: fixedClock, dir, runId: "t", capUsd: 0 });
+  const engine = await createVoiceEngine({ macVoices: true, run: fakeMacRunner(), fetch, env: envWith(env), clock: fixedClock, dir, runId: "t", capUsd: 0 });
   const settingsPath = join(dir, "voice.json");
   const handle = createChooser({ engine, host: "127.0.0.1", port: 4555, settingsPath, clock: fixedClock });
   return { handle, settingsPath, fetch };
@@ -150,7 +150,7 @@ test("the reader's ranked voices come first and are what the page opens on, each
 
 test("behind tailscale serve: the allowed name answers, and writes from its https page are taken", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rost-chooser-"));
-  const engine = await createVoiceEngine({ run: fakeMacRunner(), fetch: fakeFetch(() => audioResponse()), env: envWith({}), clock: fixedClock, dir, runId: "t", capUsd: 0 });
+  const engine = await createVoiceEngine({ macVoices: true, run: fakeMacRunner(), fetch: fakeFetch(() => audioResponse()), env: envWith({}), clock: fixedClock, dir, runId: "t", capUsd: 0 });
   const handle = createChooser({ engine, host: "127.0.0.1", port: 4555, allowHosts: ["mac.tail-1.ts.net"], behindHttps: true, settingsPath: join(dir, "voice.json"), clock: fixedClock });
   const name = "mac.tail-1.ts.net:4555";
   expect((await handle(get("/", name))).status).toBe(200);
@@ -160,4 +160,17 @@ test("behind tailscale serve: the allowed name answers, and writes from its http
   expect((await choose("https://mac.tail-1.ts.net:4555")).status).toBe(200);
   expect((await choose("http://mac.tail-1.ts.net:4555")).status).toBe(403);
   expect((await choose("https://evil.example")).status).toBe(403);
+});
+
+test("the favicon is served as SVG and PNG, behind the Host rule, and the policy lets the page show it", async () => {
+  const { handle } = await setup();
+  const site = join(import.meta.dir, "../../lara-sida/site/brand");
+  const svg = await handle(get("/favicon.svg"));
+  expect([svg.status, svg.headers.get("content-type"), svg.headers.get("x-content-type-options")]).toEqual([200, "image/svg+xml", "nosniff"]);
+  expect(await svg.text()).toBe(await Bun.file(join(site, "icon.svg")).text());
+  const png = await handle(get("/favicon-32.png"));
+  expect([png.status, png.headers.get("content-type")]).toEqual([200, "image/png"]);
+  expect(new Uint8Array(await png.arrayBuffer())).toEqual(await Bun.file(join(site, "favicon-32.png")).bytes());
+  expect(png.headers.get("content-security-policy")).toContain("img-src 'self'");
+  expect((await handle(get("/favicon.svg", "evil.example:4555"))).status).toBe(421);
 });

@@ -5,7 +5,7 @@
 import { SILENT_WAV_BYTES } from "@hylla-io/paj";
 import { join } from "node:path";
 import { DOCK_CSS, dockHtml } from "./dock.ts";
-import { HOUSE_CSS, houseBar } from "./house.ts";
+import { FAVICON_LINKS, HOUSE_CSS, houseBar } from "./house.ts";
 import { filterChips, VOICE_LIST_CSS } from "./voice-filter.ts";
 import type { RequestCheck } from "./narration-api.ts";
 
@@ -20,7 +20,7 @@ const HEADERS = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-re
 export function renderMakePage(): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark">
-<title>Make narration</title><link rel="stylesheet" href="/make/house.css"><link rel="stylesheet" href="/make/app.css"></head>
+<title>Make narration</title>${FAVICON_LINKS}<link rel="stylesheet" href="/make/house.css"><link rel="stylesheet" href="/make/app.css"></head>
 <body class="h-app"><a class="h-skip" href="#main">Skip to the page</a>
 ${houseBar("make")}
 ${dockHtml("sample")}

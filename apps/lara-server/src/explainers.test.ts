@@ -229,7 +229,8 @@ describe("through handleApi", () => {
     const s = setup([answer(good())]);
     const d = deps(s.route);
     expect((await call(d, "GET", API_EXPLAINERS)).status).toBe(200);
-    expect((await call(d, "POST", API_EXPLAINERS)).status).toBe(405);
+    expect((await call(d, "PUT", API_EXPLAINERS)).status).toBe(405);
+    expect((await call(d, "POST", API_EXPLAINERS, { "content-type": "application/json", origin: "https://evil.example" }, {})).status).toBe(403);
     expect((await call(d, "GET", API_EXPLAINERS_MAKE)).status).toBe(405);
     expect((await call(d, "POST", API_EXPLAINERS_MAKE, { "content-type": "application/json", origin: "https://evil.example" }, { concept: "c/limit" })).status).toBe(403);
     expect((await call(d, "POST", API_EXPLAINERS_MAKE, { "content-type": "application/json", origin: "http://127.0.0.1:8000" }, { concept: "c/limit" })).status).toBe(200);
@@ -250,5 +251,44 @@ describe("explainers made from a note", () => {
     const made = good();
     expect(doc.meaning).toBe([made.title, made.gist, ...made.steps.map((x: { idea: string }) => x.idea)].join("\n"));
     expect(explainerMeaningText(made as never)).toBe(doc.meaning!);
+  });
+});
+
+describe("an explainer made on a device while the Mac was off", () => {
+  const fromDevice = (over: Record<string, unknown> = {}) => ({ id: "device-mabc12-x7", madeAt: 5000, model: "device-model", question: "Why does it head for 6?", place: { concept: "c/limit" }, doc: good({ concepts: [] }), ...over });
+  const send = async (route: ReturnType<typeof createExplainersRoute>, body: unknown) => {
+    const res = (await route.post(API_EXPLAINERS, JSON.stringify(body)))!;
+    return { status: res.status, body: (await res.json()) as any };
+  };
+
+  test("is kept on the Mac as its own, listed, in the graph and said to search; sent again it is not kept twice", async () => {
+    const s = setup([]);
+    const first = await send(s.route, fromDevice());
+    expect(first.status).toBe(200);
+    expect(first.body.kept).toBe("device-mabc12-x7");
+    expect(s.changed.length).toBe(1);
+    const again = await send(s.route, fromDevice());
+    expect([again.status, again.body.already]).toEqual([200, true]);
+    expect(s.changed.length).toBe(1);
+    expect((await s.get(API_EXPLAINERS)).body.explainers.map((e: { id: string }) => e.id)).toEqual(["device-mabc12-x7"]);
+    const kept = parseRecord(s.files.map.get("device-mabc12-x7")!)!;
+    expect(kept.for).toEqual({ place: { concept: "c/limit" }, question: "Why does it head for 6?" });
+    expect(kept.model).toBe("device-model");
+    // The model was never asked: the device made it.
+    expect(s.model.requests.length).toBe(0);
+  });
+
+  test("is checked as the Mac checks its own: a broken doc, an unknown concept, a foreign id or field is refused", async () => {
+    const s = setup([]);
+    expect((await send(s.route, fromDevice({ doc: { lara: "explainer", v: 1 } }))).status).toBe(422);
+    expect((await send(s.route, fromDevice({ doc: good({ concepts: ["c/nowhere"] }) }))).status).toBe(422);
+    expect((await send(s.route, fromDevice({ id: "x1" }))).status).toBe(400);
+    expect((await send(s.route, fromDevice({ id: "device-../etc" }))).status).toBe(400);
+    expect((await send(s.route, fromDevice({ extra: 1 }))).status).toBe(400);
+    expect((await send(s.route, fromDevice({ place: { concept: 3 } }))).status).toBe(400);
+    expect(s.files.map.size).toBe(0);
+    // Another explainer under the same id is not overwritten.
+    await send(s.route, fromDevice());
+    expect((await send(s.route, fromDevice({ doc: good({ concepts: [], title: "Other" }) }))).status).toBe(409);
   });
 });

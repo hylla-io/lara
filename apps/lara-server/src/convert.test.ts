@@ -5,7 +5,7 @@ import { openBlobStore } from "./blobs.ts";
 import { createCanvasStore } from "./canvas.ts";
 import { createCanvasApi } from "./canvas-api.ts";
 import { openChangeLog } from "./changelog.ts";
-import { checkReply, convertPicture, convertSchema, convertTask, createConverter, LEAN_BUSY_NOTE, LEAN_BY, LEAN_NO_VERDICT_NOTE, LEAN_TIMED_OUT_NOTE, leanNoVerdictNote, leanStep, leanTruth, LINES_FORM, RESTART_MESSAGE, type Timers, timeoutMessage, withLeanNote } from "./convert.ts";
+import { checkReply, checkTypedClaim, convertPicture, convertSchema, convertTask, createConverter, LEAN_BUSY_NOTE, LEAN_BY, LEAN_NO_VERDICT_NOTE, LEAN_TIMED_OUT_NOTE, leanNoVerdictNote, leanStep, leanTruth, LINES_FORM, RESTART_MESSAGE, type Timers, timeoutMessage, withLeanNote } from "./convert.ts";
 import type { LeanRoute, MathAnswer, MathDoor } from "./math.ts";
 import { counterIds, memoryBlobFiles, memoryLogFiles } from "./test-fakes.ts";
 
@@ -404,4 +404,26 @@ test("at most two model calls at once; a third region waits, still converting, a
   await Promise.all(jobs);
   for (const id of ["r1", "r2", "r3"]) expect((await s.canvas.region("p1", id))?.state).toBe("converted");
   expect(timers.pending).toBe(0);
+});
+
+test("a claim typed in proof practice goes the Lean path: the reader writes the statement, Lean checks it and tries to decide it", async () => {
+  const proved: MathAnswer = { kind: "passed", status: 200, body: JSON.stringify({ elaborates: true, truth: { verdict: "proved", by: "norm_num" } }) };
+  const m = fakeMath({ answers: { "check-statement": proved } });
+  const reader = model([reply({ kind: "lean", latex: "n^2 \\ge 0", lean: "theorem t (n : ℤ) : n ^ 2 ≥ 0" })]);
+  const out = await checkTypedClaim({ model: reader, math: m.door, text: "for every integer n, n squared is at least 0" });
+  expect(out).toEqual({ ok: true, latex: "n^2 \\ge 0", lean: { statement: "theorem t (n : ℤ) : n ^ 2 ≥ 0", checked: "yes", by: LEAN_BY, truth: { verdict: "proved", tactic: "norm_num" } } });
+  expect(m.sent).toEqual([{ route: "check-statement", body: { lean: "theorem t (n : ℤ) : n ^ 2 ≥ 0", truth: true } }]);
+  // The typed words go to the reader as text, never a picture.
+  expect(reader.requests[0]!.messages[0]!.parts.every((p) => p.type === "text")).toBe(true);
+});
+
+test("a typed claim with no reader is built from its LaTeX by rule; with Lean off it is said plainly; empty is refused", async () => {
+  const m = fakeMath({ answers: { skeleton: { kind: "passed", status: 200, body: JSON.stringify({ lean: "theorem t : (1 : ℤ) + 1 = 2" }) }, "check-statement": { kind: "passed", status: 200, body: JSON.stringify({ elaborates: true, truth: { verdict: "refuted", by: "decide" } }) } } });
+  const out = await checkTypedClaim({ model: null, math: m.door, text: "1 + 1 = 2" });
+  expect(out.ok && out.lean.truth).toEqual({ verdict: "refuted", tactic: "decide" });
+  expect(m.sent.map((s) => s.route)).toEqual(["skeleton", "check-statement"]);
+  const off = await checkTypedClaim({ model: null, math: fakeMath({ ready: false }).door, text: "1 + 1 = 2" });
+  expect(off.ok && off.lean.checked).toBe("not-run");
+  expect(off.ok && off.note).toBe("Lean did not check this: the math service is not ready.");
+  expect(await checkTypedClaim({ model: null, math: m.door, text: "  " })).toEqual({ ok: false, error: "write the claim first" });
 });

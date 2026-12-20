@@ -47,6 +47,19 @@ export async function buildApplet(options: { statics: ReadonlyMap<string, Uint8A
   return { manifest: await buildManifest(list), files };
 }
 
+/** The applet's icon in its copy: the full-bleed square (Zephium rounds it), a PNG of 512 px, far under its 256 KiB cap. */
+export const APPLET_ICON_PATH = "brand/icon-square-512.png";
+
+/**
+ * The manifest as sent at /applet/manifest.json. With icon false (the default), exactly lara-delat's
+ * five keys: a Zephium build that refuses unknown manifest keys (serde deny_unknown_fields) keeps
+ * refreshing. With icon true, also "icon": the icon's path, when the copy holds that file.
+ */
+export function servedManifest(applet: Applet, options: { readonly icon: boolean }): Record<string, unknown> {
+  const sendIcon = options.icon && applet.files.has(APPLET_ICON_PATH);
+  return sendIcon ? { ...applet.manifest, icon: APPLET_ICON_PATH } : { ...applet.manifest };
+}
+
 /** The file a /applet/files/ path names, or null. */
 export function appletFile(applet: Applet, urlPath: string): AppletFile | null {
   if (!urlPath.startsWith(APPLET_FILES_PREFIX)) return null;

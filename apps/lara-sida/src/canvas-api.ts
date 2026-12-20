@@ -86,6 +86,15 @@ export interface Region {
   readonly error?: string;
   readonly created: number;
   readonly changed: number;
+  /** The result was changed on two devices apart: every version kept (lara-delat board.ts). */
+  readonly conflict?: { readonly versions: readonly ResultVersion[] };
+}
+
+/** One version of a result in a conflict. */
+export interface ResultVersion {
+  readonly id: string;
+  readonly result: RegionResult;
+  readonly time: number;
 }
 
 export interface PortalEnd {
@@ -318,6 +327,7 @@ export function parseRegion(v: unknown): Region | undefined {
   const image = blob !== undefined && iw !== undefined && ih !== undefined ? { blob, width: iw, height: ih } : undefined;
   const result = o.result === undefined ? undefined : parseResult(o.result);
   const error = str(o.error, 2000);
+  const conflict = parseConflict(o.conflict);
   return {
     id,
     page,
@@ -331,7 +341,23 @@ export function parseRegion(v: unknown): Region | undefined {
     ...(error !== undefined ? { error } : {}),
     created: num(o.created) ?? 0,
     changed: num(o.changed) ?? 0,
+    ...(conflict ? { conflict } : {}),
   };
+}
+
+/** A conflict as the fold sends it; one with fewer than two versions that read is none. */
+export function parseConflict(v: unknown): { versions: ResultVersion[] } | undefined {
+  const list = rec(v)?.versions;
+  if (!Array.isArray(list)) return undefined;
+  const versions: ResultVersion[] = [];
+  for (const x of list.slice(0, 16)) {
+    const o = rec(x);
+    const id = str(o?.id, 128);
+    const result = o?.result === undefined ? undefined : parseResult(o.result);
+    if (id === undefined || result === undefined) continue;
+    versions.push({ id, result, time: num(o?.time) ?? 0 });
+  }
+  return versions.length > 1 ? { versions } : undefined;
 }
 
 function parseEnd(v: unknown): PortalEnd | undefined {

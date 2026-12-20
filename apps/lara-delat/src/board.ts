@@ -99,6 +99,24 @@ export interface CanvasRegion {
   /** Epoch milliseconds, as the writing device gave them. */
   readonly created: number;
   readonly changed: number;
+  /** Two devices changed the result, neither having seen the other's: both versions are kept here, nothing lost. */
+  readonly conflict?: ResultConflict;
+}
+
+/** One version of a section's result in a conflict: the entry that wrote it, and what it wrote. */
+export interface ResultVersion {
+  /** The entry's id; a write that names it in its base replaces it. */
+  readonly id: string;
+  readonly result: RegionResult;
+  readonly by?: "reader" | "person";
+  readonly device: string;
+  /** Epoch milliseconds, as the writing device gave them. */
+  readonly time: number;
+}
+
+export interface ResultConflict {
+  /** Every version no write has replaced yet, oldest first: two or more. */
+  readonly versions: readonly ResultVersion[];
 }
 
 export interface CanvasPortal {
@@ -119,6 +137,11 @@ export interface Canvas {
 }
 
 export interface FoldedCanvas extends Canvas {
+  /**
+   * Each region's result versions not replaced yet, by region id: one, or two and more in a conflict. A device that
+   * writes a converted result names them as its base, since it has seen them all.
+   */
+  readonly heads: ReadonlyMap<string, readonly string[]>;
   /** Every region id a set has used on the page, removed ones too. */
   readonly usedRegions: ReadonlySet<string>;
   readonly usedPortals: ReadonlySet<string>;
@@ -136,6 +159,10 @@ interface LiveRegion {
   created: number;
   changed: number;
   removed: boolean;
+  /** Result versions not replaced yet, by entry id. */
+  heads: Map<string, ResultVersion & { seq: number }>;
+  /** Entry ids some write named as replaced: one arriving after its successor is not a head. */
+  replaced: Set<string>;
 }
 
 interface LivePortal {
@@ -163,7 +190,28 @@ function toRegion(page: string, r: LiveRegion): CanvasRegion {
     ...(r.model !== undefined && r.by === "reader" && r.result !== undefined ? { model: r.model } : {}),
     created: r.created,
     changed: r.changed,
+    ...(r.heads.size > 1 ? { conflict: { versions: [...r.heads.values()].sort(byTime).map(({ seq: _seq, ...v }) => v) } } : {}),
   };
+}
+
+const byTime = (a: { time: number; id: string }, b: { time: number; id: string }): number => a.time - b.time || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/**
+ * Keeps both when two devices write the same thing apart: a write names, as its base, the versions it replaces (the
+ * ones its device had seen); a version no write names stays a head. Two heads are a conflict. A write with no base (an
+ * older writer) replaces every head, as the later one always did. A device's own earlier versions are always seen.
+ * The order the entries come in changes which version shows first, never which are kept. Pure, on the given maps.
+ */
+export function keepVersion<V extends { id: string; device: string; seq: number }>(heads: Map<string, V>, replaced: Set<string>, v: V, base: readonly string[] | undefined): void {
+  if (base === undefined) heads.clear();
+  else {
+    for (const b of base) {
+      replaced.add(b);
+      heads.delete(b);
+    }
+    for (const [id, h] of heads) if (h.device === v.device && h.seq < v.seq) heads.delete(id);
+  }
+  if (!replaced.has(v.id)) heads.set(v.id, v);
 }
 
 function toPortal(page: string, p: LivePortal): CanvasPortal {
@@ -191,7 +239,7 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
     switch (change.kind) {
       case "canvas.region.set": {
         const old = regions.get(change.region.id);
-        if (old === undefined) regions.set(change.region.id, { shape: change.region, state: "ink", created: t, changed: t, removed: false });
+        if (old === undefined) regions.set(change.region.id, { shape: change.region, state: "ink", created: t, changed: t, removed: false, heads: new Map(), replaced: new Set() });
         else if (!old.removed) {
           old.shape = change.region;
           old.changed = t;
@@ -201,6 +249,12 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
       case "canvas.region.state": {
         const old = regions.get(change.region);
         if (old === undefined || old.removed) break;
+        if (change.state === "converted" && change.result !== undefined) {
+          const version = { id: entry.id, result: change.result, ...(change.by !== undefined ? { by: change.by } : {}), device: entry.device, time: t, seq: entry.seq };
+          keepVersion(old.heads, old.replaced, version, change.base);
+          // A version some later write already replaced (it came in after it) changes nothing shown.
+          if (!old.heads.has(entry.id)) break;
+        } else if (change.state === "ink") old.heads.clear();
         old.state = change.state;
         if (change.image !== undefined) old.image = change.image;
         if (change.state === "converted" && change.result !== undefined) old.result = change.result;
@@ -223,7 +277,7 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
       case "canvas.region.remove": {
         const old = regions.get(change.region);
         if (old !== undefined) old.removed = true;
-        else regions.set(change.region, { shape: { id: change.region, rect: { x: 0, y: 0, w: 0, h: 0 }, strokeIds: [] }, state: "ink", created: t, changed: t, removed: true });
+        else regions.set(change.region, { shape: { id: change.region, rect: { x: 0, y: 0, w: 0, h: 0 }, strokeIds: [] }, state: "ink", created: t, changed: t, removed: true, heads: new Map(), replaced: new Set() });
         break;
       }
       case "canvas.portal.set": {
@@ -248,6 +302,7 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
     regions: [...regions.values()].filter((r) => !r.removed).map((r) => toRegion(page, r)).sort(byCreated),
     portals: [...portals.values()].filter((p) => !p.removed).map((p) => toPortal(page, p)).sort(byCreated),
     ...(view !== undefined ? { view } : {}),
+    heads: new Map([...regions].filter(([, r]) => !r.removed && r.heads.size > 0).map(([id, r]) => [id, [...r.heads.keys()]])),
     usedRegions: new Set(regions.keys()),
     usedPortals: new Set(portals.keys()),
     skipped,
@@ -387,6 +442,16 @@ export interface PageSummary {
   readonly updated: number;
   /** Visible strokes. */
   readonly strokes: number;
+  /** Two devices renamed the page, neither having seen the other's name: both names are kept here. */
+  readonly conflict?: { readonly versions: readonly TitleVersion[] };
+}
+
+/** One name of a page in a conflict: the entry that wrote it. */
+export interface TitleVersion {
+  readonly id: string;
+  readonly title: string;
+  readonly device: string;
+  readonly time: number;
 }
 
 /** What the page fold needs of an entry: the server keeps these in its index. */
@@ -417,6 +482,8 @@ interface PageFold {
   title: string | null;
   added: Set<string>;
   hidden: Set<string>;
+  heads: Map<string, TitleVersion & { seq: number }>;
+  replaced: Set<string>;
 }
 
 /** Folds rows and the page entries (create and rename) into summaries, newest page first. Pure. */
@@ -424,11 +491,11 @@ export function foldPages(options: { rows: readonly PageRow[]; titled: readonly 
   const byPage = new Map<string, PageFold>();
   const fold = (page: string, time: number): PageFold => {
     let f = byPage.get(page);
-    if (!f) byPage.set(page, (f = { created: time, updated: time, title: null, added: new Set(), hidden: new Set() }));
+    if (!f) byPage.set(page, (f = { created: time, updated: time, title: null, added: new Set(), hidden: new Set(), heads: new Map(), replaced: new Set() }));
     return f;
   };
-  const titles = new Map<string, string>();
-  for (const e of options.titled) titles.set(e.id, (e.payload as { title: string }).title);
+  const titles = new Map<string, Entry>();
+  for (const e of options.titled) titles.set(e.id, e);
   for (const row of options.rows) {
     if (row.page === null) continue;
     const f = fold(row.page, row.time);
@@ -440,17 +507,35 @@ export function foldPages(options: { rows: readonly PageRow[]; titled: readonly 
     else if (row.kind === "stroke.hide") for (const t of ids) f.hidden.add(t);
     else if (row.kind === "stroke.show") for (const t of ids) f.hidden.delete(t);
     else if (row.kind === KIND_PAGE_CREATE || row.kind === KIND_PAGE_RENAME) {
-      const title = titles.get(row.id);
-      if (title !== undefined) f.title = title;
+      const e = titles.get(row.id);
+      if (e !== undefined) {
+        const p = e.payload as { title: string; base?: unknown };
+        const base = row.kind === KIND_PAGE_RENAME && Array.isArray(p.base) ? (p.base as string[]) : undefined;
+        keepVersion(f.heads, f.replaced, { id: e.id, title: p.title, device: e.device, time: e.time, seq: e.seq }, base);
+        if (f.heads.has(e.id)) f.title = p.title;
+      }
     }
   }
   const out: PageSummary[] = [];
   for (const [id, f] of byPage) {
     let strokes = 0;
     for (const t of f.added) if (!f.hidden.has(t)) strokes += 1;
-    out.push({ id, title: f.title ?? id, created: f.created, updated: f.updated, strokes });
+    const conflict = f.heads.size > 1 ? { conflict: { versions: [...f.heads.values()].sort(byTime).map(({ seq: _seq, ...v }) => v) } } : {};
+    out.push({ id, title: f.title ?? id, created: f.created, updated: f.updated, strokes, ...conflict });
   }
   return out.sort((a, b) => b.created - a.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** The names of a page no rename has replaced yet: what a device that renames it now has seen, so its base. */
+export function titleHeads(titled: readonly Entry[], page: string): string[] {
+  const heads = new Map<string, { id: string; device: string; seq: number }>();
+  const replaced = new Set<string>();
+  for (const e of titled) {
+    if (pageOfEntry(e) !== page || (e.kind !== KIND_PAGE_CREATE && e.kind !== KIND_PAGE_RENAME)) continue;
+    const base = (e.payload as { base?: unknown }).base;
+    keepVersion(heads, replaced, { id: e.id, device: e.device, seq: e.seq }, e.kind === KIND_PAGE_RENAME && Array.isArray(base) ? (base as string[]) : undefined);
+  }
+  return [...heads.keys()];
 }
 
 /** The pages of a whole log of entries. */

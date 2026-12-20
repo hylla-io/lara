@@ -18,7 +18,8 @@ export interface UpSettings {
   /** The data folder, relative to the repository's root unless absolute. Voices keep theirs in <dataDir>/rost. */
   readonly dataDir: string;
   readonly server: { readonly port: number };
-  readonly voices: { readonly port: number; readonly usdPerDay: number };
+  /** macVoices: also offer the Mac's own "say" voices; off, so voices come through a provider's API. */
+  readonly voices: { readonly port: number; readonly usdPerDay: number; readonly macVoices: boolean };
   readonly reader: { readonly kind: ReaderKind; readonly model: string | null; readonly providers: readonly string[]; readonly usdPerDay: number };
   /** LARA_TUTOR for the notebook server: "claude-code:opus" or "openrouter:<model id>"; null leaves the shell's own. */
   readonly tutor: string | null;
@@ -32,6 +33,11 @@ export interface UpSettings {
    * the person switches search by meaning on in Settings.
    */
   readonly embeddings: Embeddings;
+  /**
+   * The Zephium applet. icon: the applet manifest names its icon file (the server's --applet-icon).
+   * Off by default: a Zephium build that refuses unknown manifest keys would stop refreshing the copy.
+   */
+  readonly applet: { readonly icon: boolean };
 }
 
 export interface Embeddings {
@@ -64,12 +70,13 @@ export const DEFAULT_SETTINGS: UpSettings = {
   behindHttps: false,
   dataDir: "data",
   server: { port: 8790 },
-  voices: { port: 8791, usdPerDay: 1 },
+  voices: { port: 8791, usdPerDay: 1, macVoices: false },
   reader: { kind: "openrouter", model: null, providers: [], usdPerDay: 1 },
   tutor: null,
   tutorProviders: [],
   math: true,
   embeddings: DEFAULT_EMBEDDINGS,
+  applet: { icon: false },
 };
 
 /** Words that mark a field as a secret. Keys come from the shell's environment, never from this file. */
@@ -151,7 +158,7 @@ export function parseSettings(text: string, file = SETTINGS_FILE): UpSettings {
         "Remove it, set the key in your shell (for example: export OPENROUTER_API_KEY=...), and start again.",
     );
   }
-  const top = objectAt(raw, file, ["host", "behindHttps", "dataDir", "server", "voices", "reader", "tutor", "tutorProviders", "math", "embeddings"]);
+  const top = objectAt(raw, file, ["host", "behindHttps", "dataDir", "server", "voices", "reader", "tutor", "tutorProviders", "math", "embeddings", "applet"]);
   const d = DEFAULT_SETTINGS;
   let host: string | null = d.host;
   if (top.host !== undefined && top.host !== null) {
@@ -167,10 +174,11 @@ export function parseSettings(text: string, file = SETTINGS_FILE): UpSettings {
   }
   const s = top.server === undefined ? {} : objectAt(top.server, "server", ["port"]);
   const server = { port: s.port === undefined ? d.server.port : portAt(s.port, "server.port") };
-  const v = top.voices === undefined ? {} : objectAt(top.voices, "voices", ["port", "usdPerDay"]);
+  const v = top.voices === undefined ? {} : objectAt(top.voices, "voices", ["port", "usdPerDay", "macVoices"]);
   const voices = {
     port: v.port === undefined ? d.voices.port : portAt(v.port, "voices.port"),
     usdPerDay: v.usdPerDay === undefined ? d.voices.usdPerDay : dollarsAt(v.usdPerDay, "voices.usdPerDay", 100),
+    macVoices: v.macVoices === undefined ? d.voices.macVoices : boolAt(v.macVoices, "voices.macVoices"),
   };
   if (voices.port === server.port) throw new SettingsError("server.port and voices.port must differ");
   const r = top.reader === undefined ? {} : objectAt(top.reader, "reader", ["kind", "model", "providers", "usdPerDay"]);
@@ -210,7 +218,9 @@ export function parseSettings(text: string, file = SETTINGS_FILE): UpSettings {
     usdPerMillion: e.usdPerMillion === undefined || e.usdPerMillion === null ? de.usdPerMillion : dollarsAt(e.usdPerMillion, "embeddings.usdPerMillion", 1000),
   };
   if (embeddings.on && embeddings.providers.length === 0) throw new SettingsError('embeddings.providers must name the providers allowed to serve the model, such as ["google-vertex"]');
-  return { host, behindHttps, dataDir, server, voices, reader, tutor, tutorProviders, math, embeddings };
+  const a = top.applet === undefined ? {} : objectAt(top.applet, "applet", ["icon"]);
+  const applet = { icon: a.icon === undefined ? d.applet.icon : boolAt(a.icon, "applet.icon") };
+  return { host, behindHttps, dataDir, server, voices, reader, tutor, tutorProviders, math, embeddings, applet };
 }
 
 export interface Commands {
@@ -234,7 +244,9 @@ export function buildCommands(settings: UpSettings, where: { readonly bun: strin
       "--max-usd-per-day", String(r.usdPerDay),
       "--data", data,
       ...(settings.math ? [] : ["--no-math"]),
+      ...(settings.voices.macVoices ? ["--mac-voices"] : []),
       ...embedFlags(settings.embeddings),
+      ...(settings.applet.icon ? ["--applet-icon"] : []),
     ],
     voices: [
       where.bun, join(where.root, "apps", "lara-rost", "src", "serve.ts"),
@@ -242,6 +254,7 @@ export function buildCommands(settings: UpSettings, where: { readonly bun: strin
       ...access,
       "--cap", String(settings.voices.usdPerDay),
       "--data", join(data, "rost"),
+      ...(settings.voices.macVoices ? ["--mac-voices"] : []),
     ],
   };
 }
@@ -284,7 +297,7 @@ export function featuresOff(settings: UpSettings, env: Env): string[] {
   if (tutor === null) off.push("The tutor is off: no tutor in " + SETTINGS_FILE + " and LARA_TUTOR is not set.");
   else if (tutor.startsWith("openrouter:") && !set(env, "OPENROUTER_API_KEY")) off.push("The tutor is off: OPENROUTER_API_KEY is not set.");
   const voiceKeys = ["OPENAI_API_KEY", "OPENROUTER_API_KEY"].filter((k) => !set(env, k));
-  if (voiceKeys.length === 2) off.push("Paid voices are off: OPENAI_API_KEY and OPENROUTER_API_KEY are not set. The Mac's own voices work.");
+  if (voiceKeys.length === 2) off.push("Voices are off: OPENAI_API_KEY and OPENROUTER_API_KEY are not set." + (settings.voices.macVoices ? " The Mac's own voices work." : ""));
   else if (voiceKeys.length === 1) off.push("Some paid voices are off: " + voiceKeys[0] + " is not set.");
   if (!settings.math) off.push("Math checks are off: math is false in " + SETTINGS_FILE + ".");
   if (settings.embeddings.on && !set(env, "OPENROUTER_API_KEY")) off.push("Search by meaning is off: OPENROUTER_API_KEY is not set. Search by words works.");

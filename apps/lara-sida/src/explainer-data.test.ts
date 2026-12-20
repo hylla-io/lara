@@ -85,3 +85,18 @@ test("the make address carries a note (page, section, text) and makeBody sends i
   const long = (parsePajHash(makeHref({ note: { page: "p1", text: "a".repeat(5000) } }).slice(9), 3) as { ask: { note: { text: string } } }).ask.note.text;
   expect(long.length).toBe(NOTE_TEXT_MAX);
 });
+
+test("made on a device with the Mac off: one calm line while they wait, a body the Mac checks, ids two devices never share", async () => {
+  const { waitingWords, deviceKeepBody, sendOutcome, deviceExplainerId } = await import("./explainer-data.ts");
+  expect([waitingWords(0), waitingWords(1), waitingWords(3)]).toEqual([null, "1 explainer waits for the Mac", "3 explainers wait for the Mac"]);
+  const doc = { lara: "explainer", v: 1, title: "T", concepts: [], gist: "G", steps: [] } as never;
+  const x = { id: "device-abc-0001", madeAt: 7, model: "m", question: "Why?", doc, concepts: [] };
+  expect(JSON.parse(deviceKeepBody(x, { kind: "problem", id: "p/1" }))).toEqual({ id: "device-abc-0001", madeAt: 7, model: "m", question: "Why?", place: { problem: "p/1" }, doc });
+  expect(JSON.parse(deviceKeepBody(x, null)).place).toBeNull();
+  // Kept (now or before): the device's copy goes. Never taken: it stays here, no longer waiting. Else: sent again later.
+  expect([200, 400, 409, 422, 507, 503, null].map(sendOutcome)).toEqual(["kept", "stays", "stays", "stays", "waits", "waits", "waits"]);
+  const a = deviceExplainerId("device-", 1_000_000, () => 0.1);
+  const b = deviceExplainerId("device-", 1_000_000, () => 0.9);
+  expect(a).toMatch(/^device-[0-9a-z]+-[0-9a-z]{4}$/);
+  expect(a).not.toBe(b);
+});

@@ -9,7 +9,7 @@
  * Entries this page appended are known by id, so reading them again later adds nothing.
  */
 import { strokeFromJson } from "linje";
-import { ContractError, type Entry, isChangeKind, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, payloadBytes, readChange } from "lara-delat";
+import { ContractError, type Entry, foldCanvas, isChangeKind, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, pageOfEntry, payloadBytes, readChange, titleHeads } from "lara-delat";
 
 /** Where the kept cursor lives in the host's kv. */
 export const BOARD_CURSOR_KEY = "lara.board.cursor";
@@ -162,7 +162,8 @@ export class LogBoard {
    * One change, as one log.append with a fresh lower-case uuid; resolves the entry once the host
    * has it on disk. The payload is checked first as the server will check it.
    */
-  async append(kind: string, payload: Json): Promise<LoggedEntry> {
+  async append(kind: string, payload0: Json): Promise<LoggedEntry> {
+    const payload = this.withBase(kind, payload0);
     const withSeen = this.seen !== null && this.seen !== "" && typeof payload === "object" && payload !== null && !Array.isArray(payload) && !("meta" in payload) ? ({ ...payload, meta: { seen: this.seen } } as Json) : payload;
     checkPayload(kind, withSeen);
     const id = this.#newId();
@@ -171,6 +172,23 @@ export class LogBoard {
     this.#take(logged);
     this.#tell();
     return logged;
+  }
+
+  /**
+   * A converted result and a rename name, as their base, the versions this device has seen (board.ts keepVersion):
+   * a result or a name changed on another device that this one has not seen yet stays, as a conflict, not lost.
+   */
+  withBase(kind: string, payload: Json): Json {
+    if (typeof payload !== "object" || payload === null || Array.isArray(payload) || "base" in payload) return payload;
+    const p = payload as Record<string, Json>;
+    const page = typeof p.page === "string" ? p.page : null;
+    if (page === null) return payload;
+    if (kind === "canvas.region.state" && p.state === "converted" && typeof p.region === "string") {
+      const ofPage = this.#entries.filter((e) => pageOfEntry(e.entry) === page);
+      return { ...p, base: [...(foldCanvas(ofPage, page).heads.get(p.region) ?? [])] };
+    }
+    if (kind === "page.rename") return { ...p, base: titleHeads(this.#entries.map((e) => e.entry), page) };
+    return payload;
   }
 
   /** Adds an entry not held yet, at its place in local order; false when its id is held. */

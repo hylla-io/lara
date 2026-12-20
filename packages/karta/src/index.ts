@@ -1,5 +1,6 @@
 export * from "./types.ts";
 export { licenceAllowsRedistribution, problemLicence, sourceMayShare } from "./licence.ts";
+export { hasMathematics, statementBody, THIN_STATEMENT_CHARS, thinStatement } from "./statement.ts";
 export { DEFAULT_LIMITS, type Limits, wordCount } from "./limits.ts";
 export { assertGraph, type CheckOptions, checkGraph, GraphFaults } from "./check.ts";
 export { parseGraph, readGraph, toJson } from "./json.ts";

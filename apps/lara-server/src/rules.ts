@@ -14,6 +14,7 @@ export const USAGE = [
   "         [--read-model <openrouter model id>] [--provider <slug>]... [--max-usd-per-day 1] [--estimate-usd-per-call 0.05]",
   "         [--reader openrouter | claude-code]   (claude-code: the claude program, safe-mode, no tools, no key; --read-model haiku by default)",
   "         [--allow-remote-math]   (FUNDERA_URL may then be a remote https address)",
+  "         [--mac-voices]   (also offer the Mac's own say voices; off: voices come through a provider's API)",
   "         [--no-export]   (GET /api/export answers 403; whoever can reach the page could otherwise download every note)",
   "         [--convert-timeout 120]   (seconds one canvas conversion may take before it is stopped and marked failed)",
   "         [--embed openai:<model> | openrouter:<model>] [--embed-provider <slug>]... [--embed-dimensions <n>]",
@@ -22,6 +23,8 @@ export const USAGE = [
   "                             nothing is sent until search by meaning is switched on in Settings)",
   "         [--behind-https]   (an HTTPS proxy such as \"tailscale serve\" is in front of this http listener: for an --allow-host name",
   "                             the page's Origin must be https, and answers carry Strict-Transport-Security; needs --allow-host)",
+  "         [--applet-icon]   (the applet manifest names its icon, brand/icon-square-512.png; off: a Zephium that refuses",
+  "                             unknown manifest keys would stop refreshing the copy)",
   "       bun apps/lara-server/src/index.ts up [the flags above] [--no-math]",
   "         (also starts the math service from services/fundera with uv, on a free port, and stops it on exit)",
   "       bun apps/lara-server/src/index.ts pair --base https://<mac>.<tailnet>.ts.net[:port] [--label <name>] [--data <folder>]",
@@ -55,6 +58,8 @@ export interface ServerArgs {
   readonly allowRemoteMath: boolean;
   /** Turns GET /api/export off. */
   readonly noExport: boolean;
+  /** Offers the Mac's own "say" voices too; off by default, so voices come through a provider's API. */
+  readonly macVoices: boolean;
   /**
    * An HTTPS proxy ("tailscale serve") is in front of the loopback listener: a request for an
    * --allow-host name came over https, so its page's Origin is https and its answers carry HSTS.
@@ -72,6 +77,8 @@ export interface ServerArgs {
   readonly embedUsdPerMillionTokens: number | null;
   /** How long one canvas conversion may take, in milliseconds (--convert-timeout, given in seconds). */
   readonly convertTimeoutMs: number;
+  /** The applet manifest names its icon file (the key "icon"); off by default (--applet-icon). */
+  readonly appletIcon: boolean;
 }
 
 /** The time limit of one canvas conversion when --convert-timeout is not given. */
@@ -136,7 +143,9 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   let estimateUsdPerCall = DEFAULT_ESTIMATE_USD_PER_CALL;
   let allowRemoteMath = false;
   let noExport = false;
+  let macVoices = false;
   let behindHttps = false;
+  let appletIcon = false;
   let embed: EmbedSpec | null = null;
   let embedMaxUsdPerDay = DEFAULT_EMBED_MAX_USD_PER_DAY;
   let embedDimensions: number | null = null;
@@ -224,8 +233,14 @@ export function parseArgs(args: readonly string[]): ServerArgs {
       case "--no-export":
         noExport = true;
         break;
+      case "--mac-voices":
+        macVoices = true;
+        break;
       case "--behind-https":
         behindHttps = true;
+        break;
+      case "--applet-icon":
+        appletIcon = true;
         break;
       case "--embed": {
         const v = value(++i, "--embed");
@@ -270,7 +285,7 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   if (behindHttps && allowHosts.length === 0) throw new Error("--behind-https needs the proxy's name: give --allow-host <mac>.<tailnet>.ts.net\n" + USAGE);
   if (reader === "claude-code" && providers.length > 0) throw new Error("--provider routes OpenRouter; it does not go with --reader claude-code\n" + USAGE);
   if (embedProviders.length > 0 && embed?.provider !== "openrouter") throw new Error("--embed-provider routes OpenRouter; give --embed openrouter:<model> with it\n" + USAGE);
-  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes, reader, readModel, providers, maxUsdPerDay, estimateUsdPerCall, allowRemoteMath, noExport, behindHttps, embed, embedProviders, embedDimensions, embedMaxUsdPerDay, embedUsdPerMillionTokens, convertTimeoutMs };
+  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes, reader, readModel, providers, maxUsdPerDay, estimateUsdPerCall, allowRemoteMath, noExport, macVoices, behindHttps, embed, embedProviders, embedDimensions, embedMaxUsdPerDay, embedUsdPerMillionTokens, convertTimeoutMs, appletIcon };
 }
 
 /**
@@ -456,6 +471,7 @@ const TYPES: Readonly<Record<string, string>> = {
   svg: "image/svg+xml",
   png: "image/png",
   ico: "image/x-icon",
+  webmanifest: "application/manifest+json",
   txt: "text/plain; charset=utf-8",
   wav: "audio/wav",
   m4a: "audio/mp4",

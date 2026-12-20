@@ -12,8 +12,10 @@ import type { BookProgress, Left } from "./progress.ts";
 import type { DryRun, DryStage } from "./dry-run.ts";
 import { DEFAULT_RETAG_BATCH, RETAG_FOUND } from "./retag.ts";
 import { TOPICS } from "./topics.ts";
+import { DEFAULT_STATEMENT_BATCH, STATEMENT_NOTES_GUESS, STATEMENT_REWRITE_GUESS, STATEMENTS_SCHEMA, type StatementsOwed } from "./statements.ts";
 
-export type CourseStage = "A" | "B" | "C" | "sets" | "retag" | "D" | "E";
+/** A2 and B2: the statement repair's Savant question and Sonnet rewrite (course run --repair-statements). */
+export type CourseStage = "A" | "B" | "A2" | "B2" | "C" | "sets" | "retag" | "D" | "E";
 export type CourseModel = "savant" | "sonnet";
 
 /** One kind of call the run would make: how many, and the tokens of each. Tokens are guesses at 4 characters a token. */
@@ -75,6 +77,12 @@ export interface CoursePlanOptions {
    * then counts every window of the sets, the second pass, the curriculum and the games.
    */
   upstreamChanges?: boolean;
+  /**
+   * The statement repair of each book (course run --repair-statements): what its logs do not
+   * answer, from the dry run when it ran (exact), else guessed from the book graphs. Without it
+   * the repair asks nothing and has no line.
+   */
+  statements?: { owed: StatementsOwed[]; exact: boolean };
 }
 
 /** The sets stage's calls from the graph: per set, the batches of tagLayout and the input tokens of each. */
@@ -248,6 +256,26 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
     bookConcepts.push(n * perChapter);
     concepts += n * perChapter;
   }
+  for (const s of o.statements?.owed ?? []) {
+    const book = course.books.find((b) => b.source.id === s.book);
+    if (book === undefined) continue;
+    const prefix = tok(SAVANT_SYSTEM.length + savantPlan(book).prefix.length);
+    const mean = (xs: readonly number[]): number => (xs.length === 0 ? 0 : Math.ceil(xs.reduce((k, x) => k + x, 0) / xs.length));
+    const how = o.statements!.exact ? "counted from the repair's call logs by a dry run of the run" : "guessed from the book graph on disk (books/" + s.book + ".json), as though nothing were answered; exact once stages A and B are done";
+    out.push({
+      stage: "A2", model: "savant",
+      what: s.book + ": the statement repair, one question a chapter for the whole statements of its problems that only name their exercise (" + s.problems + " problems in " + s.chapters + " chapter" + (s.chapters === 1 ? "" : "s") + "); " + how,
+      calls: s.savant.calls, worstCalls: s.savant.worst, inputTokens: mean(s.savantQuestionTokens), cachedInputTokens: s.savant.worst > 0 ? prefix : 0,
+      outputTokens: mean(s.savantNumbers) * STATEMENT_NOTES_GUESS,
+    });
+    const fixed = sonnetSystem + tok(1000 + JSON.stringify(STATEMENTS_SCHEMA).length);
+    out.push({
+      stage: "B2", model: "sonnet", what: s.book + ": the statement rewrites, one call a batch of up to " + DEFAULT_STATEMENT_BATCH + " problems of a chapter, from its new notes; " + how,
+      calls: s.sonnet.calls, worstCalls: s.sonnet.worst, inputTokens: fixed + mean(s.sonnetBatchTokens), worstInputTokens: fixed + Math.max(0, ...s.sonnetBatchTokens) + DEFAULT_STATEMENT_BATCH * STATEMENT_REWRITE_GUESS + 300,
+      cachedInputTokens: 0, outputTokens: DEFAULT_STATEMENT_BATCH * STATEMENT_REWRITE_GUESS,
+      guess: "the new notes are guessed at " + STATEMENT_NOTES_GUESS + " tokens an exercise of the chapter, and each statement out at " + STATEMENT_REWRITE_GUESS,
+    });
+  }
   const dry = o.dryRun;
   if (o.from === "D") {
     out.push({ stage: "C", model: "sonnet", what: "stages A to C skipped (--from D): the library as the last run left it, merged again by rule", calls: 0, worstCalls: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 });
@@ -404,7 +432,8 @@ export function planTotals(plan: readonly PlannedCall[], prices: CoursePrices, c
   const worstCalls = plan.reduce((n, c) => n + c.worstCalls, 0);
   const s = prices.savant;
   const fresh = s === undefined ? 0 : course.books.reduce((n, b) => {
-    const prefix = plan.find((c) => c.stage === "A" && c.what.startsWith(b.source.id + ":"))?.cachedInputTokens ?? 0;
+    // The book's first call that reads it: stage A's, else the statement repair's (the cache of an earlier run is long gone).
+    const prefix = plan.find((c) => (c.stage === "A" || c.stage === "A2") && c.worstCalls > 0 && c.what.startsWith(b.source.id + ":"))?.cachedInputTokens ?? 0;
     return n + prefix * (s.input - s.cachedInput) / 1_000_000;
   }, 0);
   const of = (model: "savant" | "sonnet"): ModelTotals => {

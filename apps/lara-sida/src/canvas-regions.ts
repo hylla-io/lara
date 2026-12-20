@@ -476,3 +476,43 @@ export function stateChanges(before: ReadonlyMap<string, Region>, after: readonl
     return b !== undefined && b.state !== r.state && (r.state === "converted" || r.state === "failed");
   });
 }
+
+// ---- two versions of one result ------------------------------------------------------------------
+
+/** The dot's words for a section whose result was changed on two devices apart. */
+export const CONFLICT_DOT_WORDS = "changed on two devices; choose the version to keep";
+/** The card's one line over the versions. */
+export const CONFLICT_LINE = "This was changed on two devices at once. Both are kept until you choose.";
+export const KEEP_THIS = "Keep this one";
+
+/** A version's heading: "Earlier" and "Later" for two, "Version n" beyond, oldest first as the fold lists them. */
+export function versionName(i: number, count: number): string {
+  if (count === 2) return i === 0 ? "Earlier" : "Later";
+  return "Version " + (i + 1);
+}
+
+/** A version's text as one plain string, for its box and for a screen reader; a picture says so. */
+export function versionText(result: RegionResult): string {
+  if (result.kind === "text") return result.text ?? "";
+  if (result.kind === "latex") return result.latex ?? "";
+  if (result.kind === "lean") return result.lean?.statement ?? result.latex ?? "";
+  if (result.kind === "graph") return "A graph.";
+  return "A picture.";
+}
+
+/** The body of "Keep this one": the version's own result, written once as a person's change (the server names every version as replaced). */
+export function keepVersionBody(page: string, result: RegionResult): string {
+  return JSON.stringify({ page, result });
+}
+
+// ---- why it looks like this ----------------------------------------------------------------------
+
+/**
+ * The one line a section's More says when the person changed how it is shown, so a changed look is never taken for a
+ * changed text, with the way back: written in their hand, it is "Shown in your hand. The text is the same." and
+ * "Show as plain text" goes to the typed text. Null when it is shown as it plainly is.
+ */
+export function shownWhy(mode: ShowMode, kind: ResultKind | undefined): { readonly line: string; readonly back: string; readonly to: ShowMode } | null {
+  if (mode === "hand" && kind === "text") return { line: "Shown in your hand. The text is the same.", back: "Show as plain text", to: "result" };
+  return null;
+}

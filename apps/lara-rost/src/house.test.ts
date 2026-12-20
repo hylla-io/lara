@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { HOUSE_CSS, houseBar } from "./house.ts";
+import { BRAND_MARK, FAVICON_PNG_FILE, HOUSE_CSS, houseBar, ICON_SVG } from "./house.ts";
 import { createMakePage, renderMakePage } from "./make-page.ts";
 import { accessCheck } from "./narration-api.ts";
 import { renderPage } from "./page.ts";
@@ -42,4 +42,22 @@ test("both pages link the house style first, and the make page serves it under /
   const r = page(new Request("http://127.0.0.1:4557/make/house.css", { headers: { host: "127.0.0.1:4557" } })) as Response;
   expect(r.headers.get("content-type")).toContain("text/css");
   expect(await r.text()).toBe(HOUSE_CSS);
+});
+
+test("the favicon files are the site's brand icon and its 32 px PNG, byte for byte; both pages link them", async () => {
+  const brand = join(import.meta.dir, "../../lara-sida/site/brand");
+  expect(ICON_SVG).toBe(await Bun.file(join(brand, "icon.svg")).text());
+  expect(await Bun.file(FAVICON_PNG_FILE).bytes()).toEqual(await Bun.file(join(brand, "favicon-32.png")).bytes());
+  const links = '<link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">';
+  expect(renderPage([], null)).toContain(links);
+  expect(renderMakePage()).toContain(links);
+});
+
+test("the bar's brand mark is the module grid: the icon's navy tile and its twelve dots, hidden from readers", () => {
+  const bar = houseBar("choose");
+  expect(bar).toContain('<span class="h-brand-mark" aria-hidden="true">' + BRAND_MARK + "</span>");
+  expect(bar).not.toContain("<i></i>");
+  expect(BRAND_MARK.match(/<circle [^>]*\/>/g)).toEqual(ICON_SVG.match(/<circle [^>]*\/>/g));
+  expect(BRAND_MARK.match(/<circle /g)?.length).toBe(12);
+  expect(BRAND_MARK).toContain('fill="#0F1C2E"');
 });

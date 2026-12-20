@@ -14,6 +14,7 @@ const TYPES: Readonly<Record<string, string>> = {
   webp: "image/webp",
   gif: "image/gif",
   ico: "image/x-icon",
+  webmanifest: "application/manifest+json",
   wav: "audio/wav",
   mp3: "audio/mpeg",
   m4a: "audio/mp4",

@@ -10,6 +10,7 @@ import type { CourseStage } from "./plan.ts";
 import { SETS_TAG, tagLayout } from "./problem-sets.ts";
 import { DEFAULT_RETAG_BATCH, RETAG_TAG } from "./retag.ts";
 import { SAVANT_TAG } from "./savant.ts";
+import { STATEMENTS_SAVANT_TAG, STATEMENTS_TAG, type StatementsOwed } from "./statements.ts";
 
 /**
  * The plan's count of the calls a run would really make: the run itself, over every call log it
@@ -72,11 +73,18 @@ export interface DryRun {
    * become a problem of the week, whose hints are asked).
    */
   downstreamBound?: { sets?: number; retag?: number; D?: number; E?: number };
+  /**
+   * The statement repair of each book, as the run reads its logs before it asks. Its Sonnet calls
+   * follow Savant's answers, which the stand-ins never give, so the stand-ins cannot count them:
+   * the plan counts the repair from these.
+   */
+  statements?: StatementsOwed[];
 }
 
 const STAGE_OF: readonly [string, CourseStage, "savant" | "sonnet"][] = [
   [SAVANT_TAG, "A", "savant"], [PIECES_TAG, "B", "sonnet"], [LIBRARY_JOIN_TAG, "C", "sonnet"], [SETS_TAG, "sets", "sonnet"],
   [RETAG_TAG, "retag", "sonnet"], [CURRICULUM_TAG, "D", "sonnet"], [GAMES_TAG, "E", "sonnet"],
+  [STATEMENTS_SAVANT_TAG, "A2", "savant"], [STATEMENTS_TAG, "B2", "sonnet"],
 ];
 
 /** The input tokens of a request at 4 characters a token: system, every text part and the reply schema. */
@@ -120,6 +128,8 @@ export interface DryRunOptions {
   tracks?: readonly TrackSpec[];
   /** As the run is asked: calls whose answer was lost are counted when they would be asked again. */
   retryLost?: boolean;
+  /** As the run is asked: course run --repair-statements. */
+  repairStatements?: boolean;
 }
 
 /** Runs the course over a memory overlay of its folder with the stand-ins, and counts what reached them. Writes nothing. */
@@ -127,17 +137,18 @@ export async function dryRunCourse(o: DryRunOptions): Promise<DryRun> {
   const seen = new Map<CourseStage, DryStage & { windows: Set<string> }>();
   const store = overlayStore(o.store);
   const model = standIn(seen);
-  await runCourse({
-    dir: o.dir, course: o.course, store, savant: model, sonnet: model, retryLost: o.retryLost ?? true,
+  const run = await runCourse({
+    dir: o.dir, course: o.course, store, savant: model, sonnet: model, retryLost: o.retryLost ?? true, ...(o.repairStatements === true ? { repairStatements: true } : {}),
     ...(o.from !== undefined ? { from: o.from } : {}), ...(o.maxRounds !== undefined ? { maxRounds: o.maxRounds } : {}),
     ...(o.maxQuestions !== undefined ? { maxQuestions: o.maxQuestions } : {}), ...(o.maxChapters !== undefined ? { maxChapters: o.maxChapters } : {}),
     ...(o.weeks !== undefined ? { weeks: o.weeks } : {}), ...(o.tracks !== undefined ? { tracks: o.tracks } : {}),
   });
   const stages = [...seen.values()].map(({ windows: _, ...s }) => s);
+  const statements = o.repairStatements === true ? { statements: run.statements } : {};
   const olympiad = o.course.sets.filter((s) => s.kind === "olympiad").reduce((n, s) => n + s.items.length, 0);
   const games = 1 + Math.min(o.weeks ?? 4, olympiad);
   const asks = (stage: CourseStage): boolean => (seen.get(stage)?.calls ?? 0) > 0;
-  if (!asks("C")) return asks("retag") ? { stages, downstreamBound: { E: games } } : { stages };
+  if (!asks("C")) return asks("retag") ? { stages, downstreamBound: { E: games }, ...statements } : { stages, ...statements };
   // The join asks: its answers may change the graph every later stage is built on.
   const files = courseFiles(o.dir);
   const merged = await readMerged(store, files.merged);
@@ -146,5 +157,5 @@ export async function dryRunCourse(o: DryRunOptions): Promise<DryRun> {
   const sets = merged === null ? 0 : tagLayout(merged, o.course.sets, bookTracks).batches.length;
   const retag = o.course.sets.reduce((n, s) => n + Math.ceil(s.items.length / DEFAULT_RETAG_BATCH), 0);
   const D = graph === null ? 0 : curriculumLayout(graph, o.tracks ?? LEARNER_TRACKS, bookTracks).parts.length;
-  return { stages, downstreamBound: { sets, retag, D, E: games } };
+  return { stages, downstreamBound: { sets, retag, D, E: games }, ...statements };
 }

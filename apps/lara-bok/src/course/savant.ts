@@ -1,4 +1,4 @@
-import { shortHash } from "karta";
+import { LICENCES, shortHash, type Source } from "karta";
 import type { Model, Request, Response } from "uttag";
 import { addUsage, askTwice, CallLog, type Checked, lostMessage, settleLost, type Usage } from "../call-log.ts";
 import type { LostCall } from "../calls.ts";
@@ -62,7 +62,29 @@ const text = (r: Response): Checked<string> =>
 
 /** The key of a book's Savant call log: lines under another key belong to another book or other settings. */
 export function savantLogKey(book: Book): string {
-  return `${shortHash(book.text)}-${shortHash(JSON.stringify([book.source, "course-savant-v2"]))}`;
+  return savantLogKeys(book).key;
+}
+
+/**
+ * The same source under every licence record. A log's key holds the whole source, so a licence
+ * corrected in course.json would make the book's logs read as another book's: lines under the
+ * key of the same book with any other licence or share flag are this book's too. Nothing Savant
+ * is asked depends on the licence; stage B's checks read the licence of the run, not of the log.
+ */
+export function licenceVariants(source: Source): Source[] {
+  return LICENCES.flatMap((licence) => [false, true].map((redistributable) => ({ ...source, licence, redistributable })));
+}
+
+/** A log key from a book's text and its source, and the keys of the same book under every other licence record. */
+export function keysOverLicences(book: Book, keyOf: (textHash: string, source: Source) => string): { key: string; olderKeys: string[] } {
+  const text = shortHash(book.text);
+  const key = keyOf(text, book.source);
+  return { key, olderKeys: [...new Set(licenceVariants(book.source).map((s) => keyOf(text, s)))].filter((k) => k !== key) };
+}
+
+/** savantLogKey with the keys a licence correction leaves behind. */
+export function savantLogKeys(book: Book): { key: string; olderKeys: string[] } {
+  return keysOverLicences(book, (text, source) => `${text}-${shortHash(JSON.stringify([source, "course-savant-v2"]))}`);
 }
 
 const OTHER_BOOK = "lara-bok: the course's Savant call log belongs to another book or other settings; give another course folder";
@@ -84,9 +106,9 @@ export class BookReader {
   chapters: OutlineChapter[] = [];
 
   static async open(o: BookReaderOptions): Promise<BookReader> {
-    const key = savantLogKey(o.book);
+    const { key, olderKeys } = savantLogKeys(o.book);
     const log = await CallLog.open({
-      store: o.store, path: o.calls, key, model: o.model, tag: SAVANT_TAG, otherJob: OTHER_BOOK,
+      store: o.store, path: o.calls, key, olderKeys, model: o.model, tag: SAVANT_TAG, otherJob: OTHER_BOOK,
       ...(o.estimateUsd ? { estimateUsd: o.estimateUsd } : {}),
     });
     const reader = new BookReader(o, log);

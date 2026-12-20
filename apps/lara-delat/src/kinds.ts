@@ -112,7 +112,15 @@ export type JsonObject = { readonly [key: string]: Json };
 export type Change =
   | { readonly kind: "stroke.add"; readonly v: 1; readonly page: string; readonly stroke: StrokeJsonOutline; readonly meta?: ChangeMeta }
   | { readonly kind: "stroke.hide" | "stroke.show"; readonly v: 1; readonly page: string; readonly ids: readonly string[]; readonly meta?: ChangeMeta }
-  | { readonly kind: "page.create" | "page.rename"; readonly v: 1; readonly page: string; readonly title: string; readonly meta?: ChangeMeta }
+  | {
+      readonly kind: "page.create" | "page.rename";
+      readonly v: 1;
+      readonly page: string;
+      readonly title: string;
+      /** With page.rename: the ids of the names this one replaces, as the writing device saw them (see board.ts, conflicts). */
+      readonly base?: readonly string[];
+      readonly meta?: ChangeMeta;
+    }
   | {
       readonly kind: "note.text";
       readonly v: 1;
@@ -197,6 +205,8 @@ export type Change =
       readonly by?: "reader" | "person";
       /** With by "reader": the model that read it, as the provider named it (a reading made on a device names it). */
       readonly model?: string;
+      /** With converted: the ids of the results this one replaces, as the writing device saw them (see board.ts, conflicts). */
+      readonly base?: readonly string[];
       readonly meta?: ChangeMeta;
     }
   | { readonly kind: "canvas.portal.set"; readonly v: 1; readonly page: string; readonly portal: PortalShape; readonly meta?: ChangeMeta }
@@ -225,6 +235,19 @@ function meta(value: unknown): ChangeMeta | undefined {
   if (m.seen === undefined) return {};
   if (typeof m.seen !== "string" || m.seen.length > 64) throw new ContractError("meta.seen must be a cursor");
   return { seen: m.seen };
+}
+
+/** The most versions one write may name as replaced: a resolution names every version in conflict. */
+export const MAX_BASE = 16;
+
+/** A write's base: the entry ids of the versions it replaces. */
+function readBase(value: unknown, kind: string): string[] {
+  if (!Array.isArray(value) || value.length > MAX_BASE || !value.every(isShortId)) throw new ContractError(kind + ": base must be at most " + MAX_BASE + " entry ids");
+  return value as string[];
+}
+
+function refuseBase(kind: string): never {
+  throw new ContractError(kind + ": base goes only with state converted");
 }
 
 function withMeta<T extends object>(base: T, m: ChangeMeta | undefined): T & { meta?: ChangeMeta } {
@@ -263,10 +286,10 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
     }
     case "page.create":
     case "page.rename": {
-      const p = exactKeys(payload, kind, ["v", "page", "title"], ["meta"]);
+      const p = exactKeys(payload, kind, ["v", "page", "title"], kind === "page.rename" ? ["base", "meta"] : ["meta"]);
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       if (typeof p.title !== "string" || p.title.length > MAX_TITLE) throw new ContractError(kind + ": title must be text of at most " + MAX_TITLE + " characters");
-      return withMeta({ kind, v: 1, page: page(p), title: p.title }, meta(p.meta));
+      return withMeta({ kind, v: 1, page: page(p), title: p.title, ...(p.base !== undefined ? { base: readBase(p.base, kind) } : {}) }, meta(p.meta));
     }
     case "note.text": {
       const p = exactKeys(payload, kind, ["v", "page", "region", "text", "source"], ["meta"]);
@@ -357,7 +380,7 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       return withMeta({ kind, v: 1, page: page(p), region: readCanvasId(p.region, kind + ": region") }, meta(p.meta));
     }
     case "canvas.region.state": {
-      const p = exactKeys(payload, kind, ["v", "page", "region", "state"], ["want", "image", "result", "error", "by", "model", "meta"]);
+      const p = exactKeys(payload, kind, ["v", "page", "region", "state"], ["want", "image", "result", "error", "by", "model", "base", "meta"]);
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       if (!isRegionState(p.state)) throw new ContractError(kind + ": state must be ink, converting, converted or failed");
       checkStateFields(p.state, p, kind);
@@ -377,6 +400,7 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
         ...(p.error !== undefined ? { error: p.error as string } : {}),
         ...(p.by !== undefined ? { by: p.by as "reader" | "person" } : {}),
         ...(p.model !== undefined ? { model: p.model as string } : {}),
+        ...(p.base !== undefined ? { base: p.state === "converted" ? readBase(p.base, kind) : refuseBase(kind) } : {}),
       } as const;
       return withMeta(change, meta(p.meta));
     }

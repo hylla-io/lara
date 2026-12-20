@@ -8,8 +8,8 @@ import type { LoadedCourse } from "./course.ts";
 import { courseFiles } from "./course.ts";
 import { parseOutline } from "./outline.ts";
 import { headingNumber } from "./outline.ts";
-import { DEFAULT_MAX_QUESTIONS, DEFAULT_MAX_ROUNDS, ITEM_RULE_ATTEMPT, MAX_REPAIRS, piecesLogKey, piecesSlot, REPAIR_ATTEMPT, splitAttempt, splitParts } from "./pieces.ts";
-import { SAVANT_SLOTS, savantLogKey, savantPlan, sectionsOf } from "./savant.ts";
+import { DEFAULT_MAX_QUESTIONS, DEFAULT_MAX_ROUNDS, ITEM_RULE_ATTEMPT, MAX_REPAIRS, piecesLogKeys, piecesSlot, REPAIR_ATTEMPT, splitAttempt, splitParts } from "./pieces.ts";
+import { SAVANT_SLOTS, savantLogKeys, savantPlan, sectionsOf } from "./savant.ts";
 
 /** Calls still to make: the expected count (every answer accepted first time) and the worst. */
 export interface Left {
@@ -129,9 +129,9 @@ const add = (into: Left, more: Left): void => {
 };
 
 /** The log's lines, or undefined when they belong to another key: the run would refuse that log, so nothing in it counts. */
-function linesOf(text: string | null, key: string): CallLine[] | undefined {
+function linesOf(text: string | null, keys: { key: string; olderKeys: readonly string[] }): CallLine[] | undefined {
   const lines = readCalls(text);
-  return lines.some((l) => l.type === "intent" && l.key !== key) ? undefined : lines;
+  return lines.some((l) => l.type === "intent" && l.key !== keys.key && !keys.olderKeys.includes(l.key)) ? undefined : lines;
 }
 
 export interface ProgressOptions {
@@ -145,8 +145,8 @@ export async function bookProgress(store: StateStore, dir: string, book: Book, o
   const qs = o.maxQuestions ?? DEFAULT_MAX_QUESTIONS;
   const files = courseFiles(dir);
   const id = book.source.id;
-  const savant: Recorded = recordedAnswers(linesOf(await store.read(files.savantCalls(id)), savantLogKey(book)) ?? []);
-  const sonnet: Recorded = recordedAnswers(linesOf(await store.read(files.sonnetCalls(id)), piecesLogKey(book, rounds, qs, DEFAULT_MAX_QUOTED_WORDS, DEFAULT_LIMITS)) ?? []);
+  const savant: Recorded = recordedAnswers(linesOf(await store.read(files.savantCalls(id)), savantLogKeys(book)) ?? []);
+  const sonnet: Recorded = recordedAnswers(linesOf(await store.read(files.sonnetCalls(id)), piecesLogKeys(book, rounds, qs, DEFAULT_MAX_QUOTED_WORDS, DEFAULT_LIMITS)) ?? []);
   const p: BookProgress = {
     outline: { calls: 0, worst: 0 }, chapterNotes: { calls: 0, worst: 0 }, followUps: { calls: 0, worst: 0 }, pieces: { calls: 0, worst: 0 },
     rework: { chapters: [], left: { calls: 0, worst: 0 } }, split: { chapters: [], left: { calls: 0, worst: 0 } }, done: false,

@@ -24,6 +24,16 @@ body.notebook { position: fixed; inset: 0; overflow: hidden; overscroll-behavior
 .handle[data-state="converted"]::before { border-color: var(--accent); background: var(--accent); }
 .handle[data-state="failed"]::before { border-color: var(--bad); }
 .handle[data-state="converting"]::before { border-color: var(--accent); border-right-color: transparent; }
+.shown-why { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.shown-why p { margin: 0; }
+/* Changed on two devices apart: one quiet dot more, beside the section's own. */
+.handle[data-conflict]::after { content: ""; position: absolute; right: 6px; top: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-2); border: 2px solid var(--surface); }
+.conflict .versions { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.conflict .version { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-m, 10px); }
+.conflict .version h3 { margin: 0; font-size: 14px; color: var(--ink-2); }
+.conflict .version-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.conflict .version-body p { margin: 0; }
+.conflict .version .btn { align-self: flex-start; }
 .handle[aria-expanded="true"]::before { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent); }
 @media (prefers-reduced-motion: no-preference) {
   .handle[data-state="converting"]::before { animation: turn 1.4s linear infinite; }
@@ -219,3 +229,5 @@ button.doubt::after { content: ""; position: absolute; left: 50%; top: 50%; widt
 .ask-row { display: flex; flex-direction: column; gap: 6px; }
 .ask-row ul { margin: 0; padding-left: 18px; }
 .ask-row > a, .ask-row > p { margin: 2px 2px 4px; }
+/* "Explainers: 1": a whole target on touch. */
+.ask-row > a, .ask-row li > a { display: inline-flex; align-items: center; min-height: 44px; }

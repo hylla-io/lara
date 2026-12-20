@@ -1,7 +1,10 @@
 import type { Graph, Licence, Problem, Source } from "./types.ts";
 
-/** Licences under which quoted text may be shared. cc-by-nc allows it for non-commercial use only. */
-const SHAREABLE: ReadonlySet<Licence> = new Set<Licence>(["public-domain", "cc-by", "cc-by-sa", "cc-by-nc", "apache-2.0"]);
+/**
+ * Licences under which quoted text may be shared. cc-by-nc and cc-by-nc-sa allow it for
+ * non-commercial use only; the -sa licences ask that adaptations keep the same licence.
+ */
+const SHAREABLE: ReadonlySet<Licence> = new Set<Licence>(["public-domain", "cc-by", "cc-by-sa", "cc-by-nc", "cc-by-nc-sa", "apache-2.0"]);
 
 export function licenceAllowsRedistribution(licence: Licence): boolean {
   return SHAREABLE.has(licence);

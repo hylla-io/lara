@@ -174,9 +174,12 @@ export function createCanvasStore(options: { log: ChangeLog; now: () => number; 
     },
     async setState(page, id, change, opts = {}) {
       checkPage(page);
-      const payload = { page, region: id, ...(change as unknown as Record<string, Json>) };
+      const folded = await fold(page);
+      // A converted result names the versions the Mac has seen as replaced (board.ts keepVersion): every one it holds.
+      const withBase = change.state === "converted" && change.result !== undefined ? { base: [...(folded.heads.get(id) ?? [])] } : {};
+      const payload = { page, region: id, ...(change as unknown as Record<string, Json>), ...withBase };
       checked("canvas.region.state", payload);
-      const before = (await fold(page)).regions.find((r) => r.id === id);
+      const before = folded.regions.find((r) => r.id === id);
       if (before === undefined) return null;
       const hide = opts.hideStrokes === true && before.strokeIds.length > 0;
       // An entry id given by a device: the same change may also arrive by its sync, and the log keeps one.

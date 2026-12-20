@@ -1,7 +1,7 @@
 /** The chooser page, its script and its styles: built on the server, escaped, nothing loaded from elsewhere. */
 import { KEY_VARS, recommendedVoices, type VoiceGroup, type VoiceInfo } from "./catalog.ts";
 import { DOCK_CSS, dockHtml, markPlaying, wireDock } from "./dock.ts";
-import { houseBar } from "./house.ts";
+import { FAVICON_LINKS, houseBar } from "./house.ts";
 import { BLOCKED } from "./sound.ts";
 import { applyVoiceFilter, filterChips, filterCounts, filterKeys, FIRST_FILTER, MAX_RECOMMENDED, pinVoice, rowShown, showCounts, VOICE_LIST_CSS } from "./voice-filter.ts";
 import type { VoiceChoice } from "./settings.ts";
@@ -79,7 +79,7 @@ export function renderPage(groups: readonly VoiceGroup[], choice: VoiceChoice | 
   const speeds = SPEEDS.map((s) => `<option value="${s}"${s === 1 ? " selected" : ""}>${s === 1 ? "1 (normal)" : String(s)}</option>`).join("");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark">
-<title>Choose a narration voice</title><link rel="stylesheet" href="/house.css"><link rel="stylesheet" href="/app.css"></head>
+<title>Choose a narration voice</title>${FAVICON_LINKS}<link rel="stylesheet" href="/house.css"><link rel="stylesheet" href="/app.css"></head>
 <body class="h-app"><a class="h-skip" href="#voices">Skip to the voices</a>
 ${houseBar("choose")}
 ${dockHtml("player")}

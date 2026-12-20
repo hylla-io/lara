@@ -16,7 +16,7 @@ const KOKORO = "openrouter:hexgrad/kokoro-82m:af_heart";
 async function setup(env: Record<string, string> = { OPENROUTER_API_KEY: SECRET }, capUsd = 1, extra: Partial<NarrationApiOptions> = {}) {
   const dir = await mkdtemp(join(tmpdir(), "rost-api-"));
   const fetch = fakeFetch(() => audioResponse());
-  const base = await createVoiceEngine({ run: fakeMacRunner({ seconds: 1.5 }), fetch, env: envWith(env), clock: fixedClock, dir, runId: "t", capUsd });
+  const base = await createVoiceEngine({ macVoices: true, run: fakeMacRunner({ seconds: 1.5 }), fetch, env: envWith(env), clock: fixedClock, dir, runId: "t", capUsd });
   const joined: string[] = [];
   const joiner: Joiner = async (parts, format) => {
     joined.push(format);

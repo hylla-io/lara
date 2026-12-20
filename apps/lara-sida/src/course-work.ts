@@ -8,6 +8,8 @@ import type { AnswerReply, CourseBlock, GameBody, ProblemBody, SetSource } from 
 import { blocksView } from "./content-views.ts";
 import { API_COURSE_ANSWER, API_COURSE_HINT, answerInput, asAnswer, asHint, bookPlace, GAME_WORDS, hintsLeft, nextRoute, routeHash, sendFailure, tutorHref, verdictWords } from "./course-data.ts";
 import { el, postJson } from "./dom.ts";
+import { API_COURSE_LEAN, CHECK_WITH_LEAN, CLAIM_HINT, CLAIM_LABEL, claimLine, leanBody } from "./proof-lean.ts";
+import { inApplet, macReachable, NEEDS_MAC, onMacChange } from "./transport.ts";
 
 export interface WorkContext {
   readonly say: (text: string) => void;
@@ -139,7 +141,9 @@ export function drawProblem(p: ProblemBody, ctx: WorkContext): Node[] {
     verdict.show(reply, res.status);
     ctx.say(verdict.box.textContent ?? "");
   };
-  if (kind === "none") {
+  if (kind === "none" && p.answer.kind === "proof") {
+    out.push(proofForm(p, ctx));
+  } else if (kind === "none") {
     out.push(el("p", { class: "muted sect work-note", text: "Work this one on paper or in your notebook. An answer like this is not checked here." }));
   } else {
     const check = el("button", { class: "btn primary lg", text: "Check", attrs: { type: "submit" } });
@@ -187,6 +191,53 @@ export function drawProblem(p: ProblemBody, ctx: WorkContext): Node[] {
   if (hints) out.push(hints);
   if (ctx.tutorOn) out.push(el("div", { class: "btns sect" }, [el("a", { class: "btn", text: "Ask the tutor about it", attrs: { href: tutorHref({ problem: p.id }) } })]));
   return out;
+}
+
+/**
+ * A problem whose answer is a proof: the learner's own words in a box, and beside it "Check with Lean", which turns a
+ * claim from them into a Lean statement and says what Lean found, in the four sentences a Lean section says. Lean runs
+ * on the Mac: inside Zephium with the Mac away, the button says so and sends nothing.
+ */
+function proofForm(p: ProblemBody, ctx: WorkContext): HTMLElement {
+  const boxId = uid("claim");
+  const hintId = uid("claim-hint");
+  const box = el("textarea", { attrs: { id: boxId, name: "claim", rows: "3", autocomplete: "off", spellcheck: "false", maxlength: "2000", "aria-describedby": hintId } });
+  const check = el("button", { class: "btn primary", text: CHECK_WITH_LEAN, attrs: { type: "submit", "data-act": "check-lean" } });
+  const hint = el("p", { class: "small muted", text: CLAIM_HINT, attrs: { id: hintId } });
+  const line = el("p", { class: "verdict", attrs: { role: "status" } });
+  const away = (): boolean => inApplet() && macReachable() === false;
+  const mark = (): void => {
+    check.setAttribute("aria-disabled", String(away()));
+    hint.textContent = away() ? NEEDS_MAC : CLAIM_HINT;
+  };
+  mark();
+  onMacChange(mark);
+  const form = el("form", { class: "sect answer proof-answer" }, [el("label", { class: "sect-h", text: CLAIM_LABEL, attrs: { for: boxId } }), el("div", { class: "claim-row" }, [box, check]), hint, line]);
+  let busy = false;
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    if (away()) {
+      line.textContent = NEEDS_MAC;
+      ctx.say(NEEDS_MAC);
+      return;
+    }
+    const text = box.value.trim();
+    if (text === "") {
+      line.textContent = "Write a claim first.";
+      return;
+    }
+    busy = true;
+    check.setAttribute("aria-disabled", "true");
+    check.textContent = "Checking…";
+    const res = await postJson(API_COURSE_LEAN, leanBody(p.id, text));
+    busy = false;
+    check.textContent = CHECK_WITH_LEAN;
+    mark();
+    line.textContent = claimLine(res.status, res.body, NEEDS_MAC, away());
+    ctx.say(line.textContent);
+  });
+  return form;
 }
 
 // ---- a game --------------------------------------------------------------------------------------

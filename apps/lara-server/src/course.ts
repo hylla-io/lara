@@ -19,7 +19,7 @@ import {
   type NextThing, type ProblemRef, type ProblemView, type SetSource, type TopicGroupView, type TopiclessView, type TopicProblemsView, TRACK_GROUPS, type TrackGroup, type TrackNext, type TrackView, type UnitRowsView, type UnitView,
 } from "lara-delat";
 import { privateTextFile, type TextFile } from "./files.ts";
-import { readSetEntries, type SetEntry, setTextOf, setTextReader, type SetTexts, sentenceCase, statementBlocks } from "./set-text.ts";
+import { readSetEntries, type SetEntry, setTextOf, shownSetName, setTextReader, type SetTexts, sentenceCase, statementBlocks } from "./set-text.ts";
 import type { MathDoor } from "./math.ts";
 import { checkAnswer } from "./study-api.ts";
 import { GRADES, type GradeName, isGradeName } from "./study.ts";
@@ -32,6 +32,8 @@ export const API_COURSE_PROBLEM = "/api/course/problem/";
 export const API_COURSE_GAME = "/api/course/game/";
 export const API_COURSE_ANSWER = "/api/course/answer";
 export const API_COURSE_HINT = "/api/course/hint";
+/** POST { problem, statement }: a claim typed in proof practice, checked by Lean (convert.ts checkTypedClaim). */
+export const API_COURSE_LEAN = "/api/course/lean";
 /** GET /api/course/topic/<track>/<concept>: one topic group's problems; /api/course/topic/<track>: the topicless ones. */
 export const API_COURSE_TOPIC = "/api/course/topic/";
 export const API_COURSE_UNIT = "/api/course/unit/";
@@ -456,7 +458,7 @@ export function createCourse(deps: CourseDeps): Course {
       if (t === null) return null;
       const statement: CourseBlock[] = t.item !== null ? statementBlocks(t.item.statement) : t.copy === "shared" ? x.statement.map(sentBlock) : [];
       const damaged = t.item !== null && likelyDamaged(t.item.statement);
-      return { statement, from: { title: t.entry.title, link: t.entry.link, copy: t.copy, file: t.file, ...(damaged ? { damaged: true } : {}) } };
+      return { statement, from: { title: shownSetName(t.entry.title), link: t.entry.link, copy: t.copy, file: t.file, ...(damaged ? { damaged: true } : {}) } };
     };
     const bookRef = (source: string, chapter: string | null | undefined, section: string | null | undefined): BookRef => ({
       book: source, section: sectionLine(chapter, section), title: sources.get(source)?.title ?? source,
@@ -847,7 +849,7 @@ export function isCoursePath(path: string): boolean {
 
 /** The methods a course path takes. */
 export function courseMethods(path: string): readonly string[] {
-  return path === API_COURSE_ANSWER || path === API_COURSE_HINT ? ["POST"] : ["GET"];
+  return path === API_COURSE_ANSWER || path === API_COURSE_HINT || path === API_COURSE_LEAN ? ["POST"] : ["GET"];
 }
 
 export interface CourseApi {
@@ -883,7 +885,10 @@ function topicParts(path: string, prefix = API_COURSE_TOPIC): { track: string; c
   }
 }
 
-export function createCourseApi(course: Course): CourseApi {
+/** Checks a typed claim with Lean; given by the server, which holds the reader and the math service. */
+export type CheckClaim = (text: string) => Promise<{ readonly ok: true; readonly latex: string; readonly lean: unknown; readonly note?: string } | { readonly ok: false; readonly error: string }>;
+
+export function createCourseApi(course: Course, options: { readonly checkClaim?: CheckClaim } = {}): CourseApi {
   const guarded = async (work: () => Promise<Response | null>): Promise<Response | null> => {
     try {
       return await work();
@@ -925,9 +930,21 @@ export function createCourseApi(course: Course): CourseApi {
       }),
     post: (path, raw) =>
       guarded(async () => {
-        if (path !== API_COURSE_ANSWER && path !== API_COURSE_HINT) return null;
+        if (path !== API_COURSE_ANSWER && path !== API_COURSE_HINT && path !== API_COURSE_LEAN) return null;
         const body = parseJson(raw);
         if (!isRecord(body)) return refuse(400, "bad-request", "send a JSON object");
+        if (path === API_COURSE_LEAN) {
+          // Proof practice: the learner's own claim, checked by Lean; only a problem whose answer is a proof offers it.
+          if (!isString(body.problem) || body.problem === "") return refuse(400, "bad-request", "name the problem");
+          if (!isString(body.statement) || body.statement.trim() === "" || body.statement.length > 2000) return refuse(400, "bad-request", "statement must be 1 to 2000 characters");
+          for (const k of Object.keys(body)) if (k !== "problem" && k !== "statement") return refuse(400, "bad-request", "unknown field " + k);
+          const p = (await course.problem(body.problem))?.problem ?? null;
+          if (p === null) return refuse(404, "not-found", "no problem has this id");
+          if (p.answer.kind !== "proof") return refuse(409, "not-a-proof", "this problem's answer is not a proof");
+          if (options.checkClaim === undefined) return refuse(503, "no-math", "this server has no math service");
+          const out = await options.checkClaim(body.statement);
+          return out.ok ? json(200, { latex: out.latex, lean: out.lean, ...(out.note !== undefined ? { note: out.note } : {}) }) : refuse(422, "not-read", out.error);
+        }
         const keys = ["problem", "concept", "game"].filter((k) => k in body);
         if (keys.length !== 1 || !isString(body[keys[0]!]) || (body[keys[0]!] as string) === "") return refuse(400, "bad-request", "name exactly one of problem, concept or game");
         if (path === API_COURSE_HINT) {

@@ -592,6 +592,14 @@ span.bmath{display:block}
 .problem-card{margin:40px 0 28px}
 .problem-card .q>:last-child{margin-bottom:0}
 .answer .field{max-width:520px;align-items:center}
+/* "Explainers: 1" under a concept: a whole target on touch, though it reads as a quiet link. */
+.xr-count a{display:inline-flex;align-items:center;min-height:44px}
+/* Proof practice: the claim's box, and Check with Lean beside it (under it on a phone), never inside it. */
+.proof-answer .claim-row{display:flex;gap:10px;align-items:flex-end;max-width:640px}
+.proof-answer textarea{flex:1 1 auto;min-width:0;min-height:88px;padding:10px 12px;border:1px solid var(--line-2);border-radius:12px;background:var(--surface);color:var(--ink);font:inherit;resize:vertical}
+.proof-answer .claim-row .btn{flex:none}
+.proof-answer .small{margin:8px 0 0}
+@media (max-width:599px){.proof-answer .claim-row{flex-direction:column;align-items:stretch}.proof-answer .claim-row .btn{align-self:flex-start}}
 .choices{border:0;margin:0 0 16px;padding:0;min-width:0}
 .options{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 .options li{display:flex;align-items:center;gap:12px;min-height:56px;padding:6px 6px;border-bottom:1px solid var(--line)}

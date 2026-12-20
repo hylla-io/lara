@@ -4,7 +4,7 @@ import { type Graph, simpleScheduler, type Source, toJson } from "karta";
 import { courseFiles, parseProblemSet, type ProblemSet, setProblem, setUnits } from "lara-bok";
 import { courseReader, createCourse, createCourseApi } from "./course.ts";
 import { courseGraph, curriculum, memoryCourseFiles } from "./course-fixture.ts";
-import { readSetEntries, setTextReader, shownFile, statementBlocks, withLocalStatements } from "./set-text.ts";
+import { readSetEntries, setTextReader, shownFile, shownSetName, statementBlocks, withLocalStatements } from "./set-text.ts";
 import { memoryTextFile } from "./test-fakes.ts";
 
 const OLYMP_FILE = "../sets/olymp.md";
@@ -196,4 +196,20 @@ describe("set problems in the course's views", () => {
     expect(week.statement[0].text).toBe("Find every prime p for which p squared plus two is prime.");
     expect(week.from).toMatchObject({ copy: "own", file: "sets/olymp.md" });
   });
+});
+
+test("a set is shown by its collection's name: no year range, credit or note from its title", () => {
+  const cases: [string, string][] = [
+    ["International Mathematical Olympiad problems, 1976-2026 (1997-2026 from LaTeX notes)", "International Mathematical Olympiad"],
+    ["William Lowell Putnam Mathematical Competition problems, 1985-2026 (Kedlaya archive LaTeX)", "William Lowell Putnam Mathematical Competition"],
+    ["Miklós Schweitzer Memorial Competition problems (English), 2000-2022", "Miklós Schweitzer Memorial Competition"],
+    ["IMO Shortlist problems, 2006-2025 (official booklets; damaged years left out)", "IMO Shortlist"],
+    ["CEMC Problem of the Week 2025-26, Problems A-E", "CEMC Problem of the Week"],
+    ["Symbolic Logic (Book VIII, Sec. 9: soriteses)", "Symbolic Logic"],
+    ["The Canterbury Puzzles, and Other Curious Problems", "The Canterbury Puzzles, and Other Curious Problems"],
+    ["A Tangled Tale", "A Tangled Tale"],
+    ["(only a note)", "(only a note)"],
+  ];
+  for (const [title, shown] of cases) expect([title, shownSetName(title)]).toEqual([title, shown]);
+  for (const [, shown] of cases) expect(shown).not.toMatch(/\b(19|20)\d\d\b/u);
 });

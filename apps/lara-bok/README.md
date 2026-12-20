@@ -148,6 +148,19 @@ file and karta `Source`). Every model is passed in; tests use fakes.
   printed, is refused: nothing is invented. Places must be the chapter's sections; assemble and karta's
   checker run as in the read pass. A refused reply is asked again once with its faults, then held.
   Its whole system prompt is `GRAPH_BUILDER_SYSTEM`, ten lines.
+- Statement repair (`repairStatements`, `course run --repair-statements`): stage A of the first runs asked for each
+  exercise's number and where its answer is, never its statement, so many problems only name their exercise
+  ("Evaluate the limit of a polynomial algebraically."). karta's `thinStatement` finds them: a body under 60
+  characters with no mathematics, or one a model marked as not in the notes. For each chapter holding some, Savant
+  gets one new question on the same book prefix (the whole statements of the listed exercises, in LaTeX, each with its
+  section, as books number exercises again in each section), then Sonnet rewrites only those statements in batches of
+  25 (`STATEMENTS_SCHEMA`, refs p1, p2...), checked as stage B's problems are: the number must be printed in the new
+  notes, the statement must pose the exercise, and a book that may not be shared keeps at most 8 words in a row from
+  it. Ids, concept ties, hints and solutions stay; a statement not recovered keeps its old text and is listed in
+  `held.json` (reason `thin-statement`, with its section). Its two logs, `jobs/<id>/statements-savant-calls.jsonl` and
+  `statements-sonnet-calls.jsonl`, are its own, so the logs of stages A and B replay as they are; a statement is in no
+  message of stages C to E, so they replay too. Without the flag the repair asks nothing and replays its logs, so a later
+  run keeps the repaired statements. `course plan --repair-statements` counts it per book (lines A2 and B2).
 - Stage C: the library join already here, then `mergeLibrary`.
 - Problem sets (`parseProblemSet`, `ingestProblemSets`): olympiad papers by year and number, puzzle
   collections by number; each problem gets its source, year, number, topic tags (concepts of the
@@ -190,6 +203,7 @@ file and karta `Source`). Every model is passed in; tests use fakes.
 ```sh
 bun apps/lara-bok/src/cli.ts course plan --library <folder> [--savant-usd-in <p> --savant-usd-cached-in <p> --savant-usd-out <p>] [--sonnet-usd-in <p> --sonnet-usd-out <p>]
 bun apps/lara-bok/src/cli.ts course run --library <folder> --yes-spend-up-to <usd> <all five prices>
+bun apps/lara-bok/src/cli.ts course run --library <folder> --repair-statements --yes-spend-up-to <usd> <all five prices> [--sonnet-notional-cap <usd>]
 bun apps/lara-bok/src/cli.ts course run --library <folder> --from D --yes-spend-up-to <usd> --sonnet-usd-in <p> --sonnet-usd-out <p> [--sonnet-notional-cap <usd>]
 bun apps/lara-bok/src/cli.ts course plan-curriculum --library <folder> [--sonnet-usd-in <p> --sonnet-usd-out <p>]
 ```

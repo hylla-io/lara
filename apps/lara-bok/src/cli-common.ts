@@ -43,6 +43,7 @@ export const OPTIONS = {
   "savant-usd-out": { type: "string" }, "sonnet-usd-in": { type: "string" }, "sonnet-usd-out": { type: "string" },
   "sonnet-model": { type: "string" }, "max-rounds": { type: "string" }, "max-chapters": { type: "string" }, "sonnet-notional-cap": { type: "string" }, "max-questions": { type: "string" }, weeks: { type: "string" },
   "concepts-per-chapter": { type: "string" }, "call-timeout-seconds": { type: "string" }, from: { type: "string" },
+  "repair-statements": { type: "boolean" },
 } as const;
 
 export type Flags = ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>["values"];

@@ -45,7 +45,7 @@ async function setup(env: Record<string, string> = KEY, dir?: string) {
     newId: () => "n-test-" + String((n += 1)).padStart(4, "0") + "-" + Math.random().toString(16).slice(2, 6),
     engine: async () => {
       made += 1;
-      return createVoiceEngine({ run, fetch, env: envWith(env), clock: fixedClock, dir: folder, runId: "t", capUsd: 1 });
+      return createVoiceEngine({ macVoices: true, run, fetch, env: envWith(env), clock: fixedClock, dir: folder, runId: "t", capUsd: 1 });
     },
   });
   const call = async (path: string, body?: unknown, headers: Record<string, string> = {}) => {
@@ -251,7 +251,7 @@ describe("a made voice stays with its explainer", () => {
       log: () => undefined,
       explainers: store,
       newId: () => "n-test-" + String((n += 1)).padStart(4, "0") + "-" + Math.random().toString(16).slice(2, 6),
-      engine: async () => createVoiceEngine({ run: fakeMacRunner({ seconds: 1.5 }), fetch, env: envWith(env), clock: fixedClock, dir: folder, runId: "t", capUsd: 1 }),
+      engine: async () => createVoiceEngine({ macVoices: true, run: fakeMacRunner({ seconds: 1.5 }), fetch, env: envWith(env), clock: fixedClock, dir: folder, runId: "t", capUsd: 1 }),
     });
     const call = async (path: string, body?: unknown) => {
       const init: RequestInit = body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };

@@ -64,7 +64,7 @@ test("bun run up starts both servers with no keys, and a stop frees both ports",
     expect(run.out()).toContain("Notebook: http://127.0.0.1:" + serverPort + "/");
     expect(run.out()).toContain("Voices:   http://127.0.0.1:" + voicesPort + "/");
     expect(run.out()).toContain("Reading handwriting is off: OPENROUTER_API_KEY is not set.");
-    expect(run.out()).toContain("Paid voices are off");
+    expect(run.out()).toContain("Voices are off");
     run.proc.kill("SIGTERM");
     expect(await run.proc.exited).toBe(0);
     await run.drained;

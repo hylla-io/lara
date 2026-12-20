@@ -175,3 +175,34 @@ export function madeWords(at: number, now: number): string {
 /** The list's title for the person's own: what the list holds, never a count said twice. */
 export const listLede = (mine: number): string => (mine === 0 ? "Short animated scenes with captions. The tutor makes new ones from your course." : "Made for you by the tutor. Pick one to watch or read.");
 export const NONE_YET = "None yet. Open an idea in your course and choose Explain this to me.";
+
+// ---- made on a device, waiting for the Mac -------------------------------------------------------
+
+/** Where a device-made explainer was asked from, as kept on the device. */
+export type DeviceAskPlace = { readonly kind: "concept" | "problem" | "unit"; readonly id: string } | null;
+
+/** The calm line while explainers made on this device wait for the Mac: "1 explainer waits for the Mac". */
+export function waitingWords(n: number): string | null {
+  return n <= 0 ? null : n === 1 ? "1 explainer waits for the Mac" : n + " explainers wait for the Mac";
+}
+
+/** The body of POST /api/explainers for one made on this device; the Mac checks it as its own. */
+export function deviceKeepBody(x: KeptExplainer, place: DeviceAskPlace): string {
+  return JSON.stringify({ id: x.id, madeAt: x.madeAt, model: x.model, question: x.question, place: place === null ? null : { [place.kind]: place.id }, doc: x.doc });
+}
+
+/**
+ * What an answer to that POST means for the copy on this device: "kept" (the Mac has it now, or had it: the device's
+ * copy goes), "stays" (the Mac will never take it: kept on this device only, and no longer said to wait), or "waits"
+ * (the Mac did not answer, or is full or busy: sent again next time).
+ */
+export function sendOutcome(status: number | null): "kept" | "stays" | "waits" {
+  if (status === 200) return "kept";
+  if (status === 400 || status === 409 || status === 422) return "stays";
+  return "waits";
+}
+
+/** A new id for an explainer made on this device: the time, and a little chance, so two devices never pick the same. */
+export function deviceExplainerId(prefix: string, now: number, random: () => number = Math.random): string {
+  return prefix + now.toString(36) + "-" + Math.floor(random() * 36 ** 4).toString(36).padStart(4, "0");
+}

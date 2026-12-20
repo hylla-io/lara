@@ -40,6 +40,7 @@ test("flags, case by case", () => {
     estimateUsdPerCall: DEFAULT_ESTIMATE_USD_PER_CALL,
     allowRemoteMath: false,
     noExport: false,
+    macVoices: false,
     behindHttps: false,
     embed: null,
     embedMaxUsdPerDay: DEFAULT_EMBED_MAX_USD_PER_DAY,
@@ -47,6 +48,7 @@ test("flags, case by case", () => {
     embedDimensions: null,
     embedUsdPerMillionTokens: null,
     convertTimeoutMs: 120_000,
+    appletIcon: false,
   };
   const cases: Array<[string[], unknown]> = [
     [["--embed", "openai:text-embedding-3-small"], { ...base, embed: { provider: "openai", model: "text-embedding-3-small" } }],
@@ -93,6 +95,8 @@ test("flags, case by case", () => {
     [["--max-usd-per-day", "0.25", "--estimate-usd-per-call", "0.01"], { ...base, maxUsdPerDay: 0.25, estimateUsdPerCall: 0.01 }],
     [["--allow-remote-math"], { ...base, allowRemoteMath: true }],
     [["--no-export"], { ...base, noExport: true }],
+    [["--mac-voices"], { ...base, macVoices: true }],
+    [["--applet-icon"], { ...base, appletIcon: true }],
     [["--reader", "claude-code"], { ...base, reader: "claude-code" }],
     [["--reader", "claude-code", "--read-model", "haiku"], { ...base, reader: "claude-code", readModel: "haiku" }],
     [["--reader", "openrouter"], base],
@@ -244,6 +248,10 @@ test("types and caching", () => {
   expect(contentType("noext")).toBe("application/octet-stream");
   expect(contentType("/silence.wav")).toBe("audio/wav");
   expect(contentType("/narration/one.m4a")).toBe("audio/mp4");
+  // the brand files: the icons and the web app manifest
+  expect(contentType("/brand/icon.svg")).toBe("image/svg+xml");
+  expect(contentType("/brand/apple-touch-icon.png")).toBe("image/png");
+  expect(contentType("/brand/lara.webmanifest")).toBe("application/manifest+json");
   expect(cacheControl({ contentType: "text/html; charset=utf-8", dev: false })).toBe("no-store");
   expect(cacheControl({ contentType: "text/css", dev: true })).toBe("no-store");
   expect(cacheControl({ contentType: "text/css", dev: false })).toBe("no-cache");

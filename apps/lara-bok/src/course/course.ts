@@ -14,6 +14,7 @@ import { type LoadDeps, loadText, TEXT_FORMATS, type TextFormat } from "./loader
 import { buildBookGraph, type Held } from "./pieces.ts";
 import { ingestProblemSets, parseProblemSet, type ProblemSet, SET_KINDS, type SetKind, setProblemId } from "./problem-sets.ts";
 import { retagProblemSets } from "./retag.ts";
+import { repairStatements, type StatementsOwed } from "./statements.ts";
 import { answersOfCallLog, type Tidied, tidyConcepts } from "./titles.ts";
 
 const parseJson = (text: string | null): unknown => {
@@ -123,6 +124,9 @@ export function courseFiles(dir: string) {
   return {
     savantCalls: (book: string) => join(dir, "jobs", book, "savant-calls.jsonl"),
     sonnetCalls: (book: string) => join(dir, "jobs", book, "sonnet-calls.jsonl"),
+    /** The statement repair's two logs: their own, so the logs of stages A and B replay as they are. */
+    statementsSavantCalls: (book: string) => join(dir, "jobs", book, "statements-savant-calls.jsonl"),
+    statementsSonnetCalls: (book: string) => join(dir, "jobs", book, "statements-sonnet-calls.jsonl"),
     bookGraph: (book: string) => join(dir, "books", book + ".json"),
     setsCalls: join(dir, "jobs", "sets-calls.jsonl"),
     /** The second tagging pass, with the topics: its own log, so the first pass's log stays as it is. */
@@ -162,6 +166,12 @@ export interface RunCourseOptions {
   onStage?: (line: string) => void;
   /** "D": skip stages A to C and build on the library as the last run left it (library.json), merged again by rule. */
   from?: "D";
+  /**
+   * Ask the statement repair's calls (course run --repair-statements): for each chapter holding
+   * problems that only name their exercise, one Savant question and a Sonnet rewrite a batch.
+   * Without it the repair asks nothing and replays only what its logs hold.
+   */
+  repairStatements?: boolean;
 }
 
 export interface CourseResult {
@@ -176,6 +186,8 @@ export interface CourseResult {
   untagged: { source: string; name: string; why: string }[];
   /** Books stopped by a call that could not reach its endpoint; their finished answers stay in their call logs. */
   stopped: { id: string; title: string; reason: string }[];
+  /** The statement repair of each book read: what its logs did not answer when it began (the plan's count). */
+  statements: StatementsOwed[];
   usage: { savant: Usage; sonnet: Usage };
 }
 
@@ -201,6 +213,7 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
   const held: Held[] = [];
   const books: CourseResult["books"] = [];
   const stopped: CourseResult["stopped"] = [];
+  const owedStatements: StatementsOwed[] = [];
   let library = await loadLibrary(o.store, o.dir);
   let joinedLibrary: typeof library;
   if (o.from === "D") {
@@ -216,11 +229,18 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
     for (const book of o.course.books) {
       say("Stages A and B: " + book.source.title);
       let r: Awaited<ReturnType<typeof buildBookGraph>>;
+      let fixed: Awaited<ReturnType<typeof repairStatements>>;
       try {
         r = await buildBookGraph({
           ...common, book, savant: o.savant, sonnet: o.sonnet, savantCalls: files.savantCalls(book.source.id), sonnetCalls: files.sonnetCalls(book.source.id),
           ...(o.maxRounds !== undefined ? { maxRounds: o.maxRounds } : {}), ...(o.maxQuestions !== undefined ? { maxQuestions: o.maxQuestions } : {}),
           ...(o.maxChapters !== undefined ? { maxChapters: o.maxChapters } : {}),
+          ...(o.estimateSavantUsd ? { estimateSavantUsd: o.estimateSavantUsd } : {}), ...(o.estimateSonnetUsd ? { estimateSonnetUsd: o.estimateSonnetUsd } : {}),
+        });
+        // After stage B, before the book joins the library: only statements change, so the join and every later stage replay as they are.
+        fixed = await repairStatements({
+          ...common, book, graph: r.graph, chapters: r.chapters, savant: o.savant, sonnet: o.sonnet, ask: o.repairStatements === true,
+          savantCalls: files.statementsSavantCalls(book.source.id), sonnetCalls: files.statementsSonnetCalls(book.source.id),
           ...(o.estimateSavantUsd ? { estimateSavantUsd: o.estimateSavantUsd } : {}), ...(o.estimateSonnetUsd ? { estimateSonnetUsd: o.estimateSonnetUsd } : {}),
         });
       } catch (e) {
@@ -232,10 +252,15 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
       }
       add(savantUsage, r.usage.savant);
       add(sonnetUsage, r.usage.sonnet);
-      held.push(...r.held);
-      await o.store.write(files.bookGraph(book.source.id), toJson(r.graph));
-      books.push({ id: book.source.id, graph: r.graph, questions: r.questions });
-      library = addBook(library, r.graph, { replace: true });
+      add(savantUsage, fixed.usage.savant);
+      add(sonnetUsage, fixed.usage.sonnet);
+      held.push(...r.held, ...fixed.held);
+      owedStatements.push(fixed.owed);
+      if (fixed.found > 0 && (o.repairStatements === true || fixed.rewritten > 0))
+        say("Statements: " + fixed.rewritten + " of " + fixed.found + " problems that only named their exercise were posed again from the book" + (fixed.held.length > 0 ? "; " + fixed.held.length + " keep their old text (held.json)" : ""));
+      await o.store.write(files.bookGraph(book.source.id), toJson(fixed.graph));
+      books.push({ id: book.source.id, graph: fixed.graph, questions: r.questions });
+      library = addBook(library, fixed.graph, { replace: true });
     }
     if (books.length === 0 && stopped.length > 0) {
       throw new Error("lara-bok: every book stopped on a call that could not reach its endpoint (" + stopped.map((s) => s.title).join(", ") + "); their finished answers are kept. Run again with --retry-lost to ask those calls again.");
@@ -299,7 +324,7 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
   await o.store.write(files.games, JSON.stringify(games.games, null, 2) + "\n");
   await o.store.write(files.held, JSON.stringify({ held, untagged: retag.untagged }, null, 2) + "\n");
   return {
-    books, graph: ready, courseGraph, curriculum: cur.curriculum, games: games.games, held, untagged: retag.untagged, stopped,
+    books, graph: ready, courseGraph, curriculum: cur.curriculum, games: games.games, held, untagged: retag.untagged, stopped, statements: owedStatements,
     usage: { savant: savantUsage, sonnet: sonnetUsage },
   };
 }

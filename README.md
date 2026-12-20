@@ -30,6 +30,10 @@ The applet (`apps/`):
 Also: `services/fundera` (Python: SymPy and Lean with mathlib, sandboxed), `experiments/`,
 and `tests/browser` (a headless WebKit suite).
 
+Brand: `apps/lara-sida/site/brand/` holds the icon (`icon.svg`, the module grid), `icon-square.svg`
+(full bleed), `wordmark.svg` and the PNGs made from them; re-render the PNGs with
+`bun scripts/brand-icons.ts` (headless WebKit from `tests/browser`).
+
 ## Run it
 
 ```sh
@@ -61,6 +65,18 @@ tailscale serve --bg --https=8791 http://127.0.0.1:8791
 If a port is already taken, it says "Lära is already running on port N; nothing started".
 
 To run the tests: `bun test`. The server sends nothing anywhere unless you configure a model.
+
+## What leaves this computer
+
+Your notes stay on your Mac. Some features send a part of them to a model or voice provider you set up, and what is
+sent there leaves your control: the provider keeps it under its own terms. Nothing is sent until you use the feature.
+Reading handwriting sends a picture of the part you marked to the reader (OpenRouter, only to the providers named in
+`lara.local.json`, or Anthropic through the `claude` program). The tutor and "Explain this to me" send your question
+and the text of the place you asked about (a concept, a problem's statement, a section's converted text) to the tutor's
+model, the same way. Search by meaning sends the text of your notes, and a part kept as a picture, to the embedding
+model through OpenRouter. A voice sends an explainer's captions to OpenAI, or to OpenRouter and from there only to
+Together. With the Mac off, a tablet does the same through the connection you chose on it. Lära has no telemetry: it
+sends nothing about how you use it, to us or anyone.
 
 ## Roadmap
 

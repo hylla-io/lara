@@ -61,7 +61,9 @@ export async function createRostHandler(options: RostHandlerOptions): Promise<(r
 
 async function main(argv: readonly string[]): Promise<void> {
   const access = takeAccessFlags(argv);
-  const flags = parseFlags(access.rest, ["port", "host", "data", "cap"]);
+  // Off unless asked for: voices come through a provider's API, and the Mac's own "say" voices are not offered.
+  const macVoices = access.rest.includes("--mac-voices");
+  const flags = parseFlags(access.rest.filter((a) => a !== "--mac-voices"), ["port", "host", "data", "cap"]);
   const port = portFlag(flags);
   const host = flags.get("host") ?? "127.0.0.1";
   const dir = rostDir(requireFlag(flags, "data"));
@@ -76,6 +78,7 @@ async function main(argv: readonly string[]): Promise<void> {
     dir,
     runId,
     onLedgerFault: (error) => console.error(error.message),
+    macVoices,
     ...(capUsd === undefined ? {} : { capUsd }),
   });
   const fetchHandler = await createRostHandler({

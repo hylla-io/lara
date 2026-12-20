@@ -71,6 +71,9 @@ export function showCounts(chips: ParentNode, list: ParentNode): void {
       if (key === "all" || f.indexOf(" " + key + " ") >= 0) n += 1;
     }
     spans[i]!.textContent = String(n);
+    // A chip that would show nothing is not offered (with the Mac's own voices off, "This Mac" is empty).
+    var chip = typeof spans[i]!.closest === "function" ? spans[i]!.closest("button") : null;
+    if (chip) (chip as HTMLElement).hidden = n === 0;
   }
 }
 
@@ -108,7 +111,7 @@ export function pinVoice(pin: Element, list: Element, voice: string): Element | 
 export function filterChips(counts: Record<FilterKey, number> | null): string {
   const chips = FILTERS.map(
     (f) =>
-      `<button type="button" class="h-chip" data-filter-key="${f.key}" aria-pressed="${f.key === FIRST_FILTER ? "true" : "false"}">${f.label}${f.more === undefined ? "" : `<span class="h-sr">${f.more}</span>`}<span class="h-chip-n" data-count="${f.key}">${counts === null ? "" : counts[f.key]}</span></button>`,
+      `<button type="button" class="h-chip" data-filter-key="${f.key}"${counts !== null && counts[f.key] === 0 ? " hidden" : ""} aria-pressed="${f.key === FIRST_FILTER ? "true" : "false"}">${f.label}${f.more === undefined ? "" : `<span class="h-sr">${f.more}</span>`}<span class="h-chip-n" data-count="${f.key}">${counts === null ? "" : counts[f.key]}</span></button>`,
   ).join("");
   return `<div class="h-chips filters" role="group" aria-label="Show voices">${chips}</div>`;
 }

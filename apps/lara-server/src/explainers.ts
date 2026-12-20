@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { explainerText, validateExplainer, type ExplainerDoc } from "@hylla-io/paj/explainer";
 import type { Graph } from "karta";
 import { COURSE_NOT_BUILT, type CostView, isRecord, TUTOR_OFF } from "lara-delat";
-import { askForExplainer, joinKnownIdeas, type MakeOutcome } from "lara-larare";
+import { askForExplainer, checkAgainstCourse, joinKnownIdeas, type MakeOutcome } from "lara-larare";
 import type { Model } from "uttag";
 import type { ExplainerSearchDoc } from "./search.ts";
 import { type CostMeter, isExplainerCall, metered } from "./spend.ts";
@@ -58,6 +58,8 @@ export function readVoiceRef(v: unknown): ExplainerVoiceRef | null {
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 export const isExplainerId = (s: string): boolean => ID.test(s);
+/** The id of an explainer made on a device (lara-sida device-tutor.ts DEVICE_EXPLAINER_PREFIX). */
+export const DEVICE_PREFIX = "device-";
 
 /** A kept record read back, or null when it is not one: a damaged file is left out of every list. */
 export function parseRecord(text: string | null): ExplainerRecord | null {
@@ -179,7 +181,8 @@ export interface ExplainersRoute {
 export const isExplainersPath = (path: string): boolean => path === API_EXPLAINERS || path.startsWith(API_EXPLAINERS + "/");
 export function explainersMethods(path: string): readonly string[] {
   if (path === API_EXPLAINERS_MAKE) return ["POST"];
-  if (path === API_EXPLAINERS || path === API_EXPLAINERS_GRAPH) return ["GET"];
+  if (path === API_EXPLAINERS) return ["GET", "POST"];
+  if (path === API_EXPLAINERS_GRAPH) return ["GET"];
   return ["GET", "DELETE"];
 }
 
@@ -269,6 +272,46 @@ export function createExplainersRoute(deps: ExplainersDeps): ExplainersRoute {
     return json(200, { on: true, explainer: summary(record, await titles()), placeKey: keyOfPlace(asked.place), ...(cost !== null ? { cost } : {}) });
   };
 
+  /**
+   * An explainer a device made while the Mac was off, sent when the Mac is back (POST /api/explainers, signed by the
+   * device through Zephium). Checked as the Mac checks its own (paj's strict check, then against the course), kept once
+   * by its id: the same one sent again is answered as kept, so a retry never makes a second.
+   */
+  const keepFromDevice = async (raw: string): Promise<Response> => {
+    let body: unknown;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return refuse(400, "bad-request", "the body is not JSON");
+    }
+    if (!isRecord(body)) return refuse(400, "bad-request", "send { id, madeAt, model, question, place, doc }");
+    for (const k of Object.keys(body)) if (!["id", "madeAt", "model", "question", "place", "doc"].includes(k)) return refuse(400, "bad-request", "unknown field " + k);
+    const { id, madeAt, model, question } = body;
+    if (typeof id !== "string" || !isExplainerId(id) || !id.startsWith(DEVICE_PREFIX)) return refuse(400, "bad-request", "id must be a device explainer's id");
+    if (typeof madeAt !== "number" || !Number.isSafeInteger(madeAt) || madeAt <= 0) return refuse(400, "bad-request", "madeAt must be epoch milliseconds");
+    if (typeof model !== "string" || model === "" || model.length > 200) return refuse(400, "bad-request", "model must be 1 to 200 characters");
+    if (question !== null && (typeof question !== "string" || question.trim() === "" || question.length > MAX_QUESTION)) return refuse(400, "bad-request", "question must be null or 1 to " + MAX_QUESTION + " characters");
+    const place = body.place === null || body.place === undefined ? { ok: true as const, place: null } : isRecord(body.place) ? readPlace(body.place) : { ok: false as const, message: "place must be an object" };
+    if (!place.ok) return refuse(400, "bad-request", "place: " + ("message" in place ? place.message : "does not read"));
+    const graph = await deps.graph();
+    const checked = graph === null ? validateExplainer(body.doc) : checkAgainstCourse(body.doc, graph);
+    if (!checked.ok) return refuse(422, "not-made", NOT_MADE);
+    const doc = "doc" in checked ? checked.doc : checked.value;
+    const record: ExplainerRecord = { v: 1, id, madeAt, model, for: { place: place.place, question: question as string | null }, doc };
+    const had = await deps.files.read(id);
+    if (had !== null) {
+      const old = parseRecord(had);
+      if (old !== null && JSON.stringify(old.doc) === JSON.stringify(record.doc)) return json(200, { kept: id, already: true });
+      return refuse(409, "taken", "another explainer has this id");
+    }
+    if ((await deps.files.ids()).length >= MAX_EXPLAINERS) return refuse(507, "full", "At most " + MAX_EXPLAINERS + " explainers are kept. Delete one to make room.");
+    const turned = turn.then(() => deps.files.write(id, JSON.stringify(record) + "\n"));
+    turn = turned.catch(() => undefined);
+    await turned;
+    deps.changed?.();
+    return json(200, { kept: id, explainer: summary(record, await titles()) });
+  };
+
   return {
     records,
     async get(path, query) {
@@ -278,6 +321,7 @@ export function createExplainersRoute(deps: ExplainersDeps): ExplainersRoute {
       return null;
     },
     async post(path, raw) {
+      if (path === API_EXPLAINERS) return keepFromDevice(raw);
       return path === API_EXPLAINERS_MAKE ? make(raw) : null;
     },
     async delete(path) {

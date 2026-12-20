@@ -13,7 +13,7 @@
  * converting as failed.
  */
 import type { Model } from "blicka";
-import { isRecord, LEAN_NOTE_START, LEAN_TRUTH, type LeanResult, type LeanTruth, type RegionResult, readRegion, type Want } from "lara-delat";
+import { isRecord, LEAN_NOTE_START, LEAN_TRUTH, type LeanResult, type LeanTruth, type RegionResult, readRegion, readTypedClaim, type Want } from "lara-delat";
 import { CanvasInputError, type CanvasStore, type Region } from "./canvas.ts";
 import type { MathDoor } from "./math.ts";
 
@@ -147,6 +147,29 @@ export async function convertPicture(input: { model: Model | null; math: MathDoo
   const step = await leanStep(input.math, reading.statement, reading.result.latex ?? "");
   const note = [reading.result.note, step.note].filter((n): n is string => n !== undefined).join(" ").slice(0, 2000);
   return { ok: true, result: { ...reading.result, lean: step.lean, ...(note !== "" ? { note } : {}) } };
+}
+
+/** What a typed claim came to: the LaTeX read, Lean's verdict (the same LeanResult a section keeps), and a note. */
+export type ClaimOutcome = { readonly ok: true; readonly latex: string; readonly lean: LeanResult; readonly note?: string } | { readonly ok: false; readonly error: string };
+
+/**
+ * A claim the person typed in proof practice, through the same path a section converted to Lean takes: the reader
+ * turns it into a Lean statement (with no reader, the math service builds one from it as LaTeX, by rule), then the
+ * math service checks it and tries to prove it or its negation. Never throws.
+ */
+export async function checkTypedClaim(input: { model: Model | null; math: MathDoor; text: string; signal?: AbortSignal }): Promise<ClaimOutcome> {
+  const text = input.text.trim();
+  if (text === "") return { ok: false, error: "write the claim first" };
+  if (input.model === null) {
+    const step = await leanStep(input.math, "", text);
+    return { ok: true, latex: text, lean: step.lean, ...(step.note !== undefined ? { note: step.note } : {}) };
+  }
+  const read = await readTypedClaim({ model: input.model, text, ...(input.signal ? { signal: input.signal } : {}) });
+  if (!read.ok) return { ok: false, error: read.error };
+  const latex = read.reading.result.latex ?? "";
+  const step = await leanStep(input.math, read.reading.statement, latex);
+  const note = [read.reading.result.note, step.note].filter((n): n is string => n !== undefined && n !== "").join(" ").slice(0, 2000);
+  return { ok: true, latex, lean: step.lean, ...(note !== "" ? { note } : {}) };
 }
 
 /** The reader's own note with any earlier Lean note taken off, then the new Lean note. */

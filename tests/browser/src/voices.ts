@@ -170,8 +170,9 @@ async function toggleTwice(page: Page): Promise<void> {
 
 /** Presses every chip; each shows exactly as many rows as its number says, and the voice pinned above stays. */
 async function everyChip(page: Page, root: string, list: string, pinned: string | null): Promise<void> {
-  const keys = await page.locator(root + " button[data-filter-key]").evaluateAll((bs) => bs.map((b) => b.getAttribute("data-filter-key") ?? ""));
-  assert(keys.length === 6, "expected six chips, saw " + keys.length);
+  const keys = await page.locator(root + " button[data-filter-key]").evaluateAll((bs) => bs.filter((b) => !(b as HTMLElement).hidden).map((b) => b.getAttribute("data-filter-key") ?? ""));
+  // Voices come through an API only: the Mac's own voices are off, so no empty "This Mac" chip is offered.
+  assert(keys.join(" ") === "rec en-us en-gb other all", "the chips offered are " + keys.join(" "));
   for (const key of [...keys.slice(1), keys[0]!]) {
     const chip = page.locator(root + ' button[data-filter-key="' + key + '"]');
     await chip.scrollIntoViewIfNeeded();
@@ -211,6 +212,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, size: "pho
       await page.goto(server.base + "/");
       await page.locator("#list .v-row").first().waitFor();
       await opensSparse(page, "#list", size);
+      assert((await page.locator('.v-row[data-voice^="mac:"]').count()) === 0, "a Mac voice is offered with the Mac's own voices off");
       const pressed = await page.locator('#voices button[data-filter-key][aria-pressed="true"]').getAttribute("data-filter-key");
       assert(pressed === "rec", "the chip on at open is " + pressed + ", not Recommended");
       await shot(page, watch, join(shots, size + "-voices-chooser.png"));

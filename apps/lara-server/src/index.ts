@@ -21,7 +21,7 @@ import { networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
 import { siteLayout } from "lara-sida";
 import { MANIFEST_PATH, toBase64url } from "lara-delat";
-import { type Applet, appletFile, buildApplet, readTree } from "./applet.ts";
+import { type Applet, appletFile, buildApplet, readTree, servedManifest } from "./applet.ts";
 import { rangeResponse } from "./range.ts";
 import { nodeBlobFiles, openBlobStore } from "./blobs.ts";
 import { type ChangeLog, nodeLogFiles, openChangeLog } from "./changelog.ts";
@@ -66,7 +66,7 @@ import { createSectionStore } from "./sections.ts";
 import { createSectionsApi } from "./sections-api.ts";
 import { createCanvasStore } from "./canvas.ts";
 import { createCanvasApi } from "./canvas-api.ts";
-import { createConverter } from "./convert.ts";
+import { checkTypedClaim, createConverter } from "./convert.ts";
 import { type ConceptDoc, type EmbedSettings, indexFolder, makeEmbedder, meaningSearcher, meaningSwitch, type Meter, nodeIndexFiles, type Searcher, wordSearcher } from "./meaning.ts";
 import type { Embedder } from "uttag";
 import { nodeLauncherEdges, runUp, startMath } from "./launcher.ts";
@@ -131,7 +131,7 @@ export {
 export { DEFAULT_MATH_URL, HEALTH_TTL_MS, isMathOp, MATH_OPS, type MathAnswer, type MathDoor, mathDoor, type MathOp, type MathSetup, type MathStatus, SECRET_VARIABLE } from "./math.ts";
 export { checkMathUrl } from "./math-url.ts";
 export { API_CONFIG, API_MATH, API_PAGES, API_READ, API_READINGS, createNotebook, isNotebookPath, loadStyle, type Notebook, type NotebookDeps } from "./notebook.ts";
-export { type Applet, appletFile, buildApplet } from "./applet.ts";
+export { type Applet, APPLET_ICON_PATH, appletFile, buildApplet, servedManifest } from "./applet.ts";
 export { type Command, parseCommand, runDeviceCommand } from "./cli.ts";
 export { API_OPS, type ApiDeps, handleApi, isApiPath, MAX_BODY, MAX_OPS_BODY } from "./api.ts";
 export { API_EXPORT, createExporter, EXPORT_VERSION, type ExportDeps, type Exporter, type PageExport } from "./export.ts";
@@ -358,6 +358,8 @@ export interface StartOptions {
   readonly fetch?: typeof fetch;
   /** FUNDERA_URL may name a remote https service (--allow-remote-math). */
   readonly allowRemoteMath?: boolean;
+  /** Offers the Mac's own "say" voices too (--mac-voices); off by default. */
+  readonly macVoices?: boolean;
   /** Replaces the reader made from the environment; given in tests. */
   readonly reader?: Reader;
   /** GET /api/export answers 403 when false (--no-export). Defaults to true. */
@@ -389,6 +391,8 @@ export interface StartOptions {
    * lara-rost's engine over <data>/rost, made at the first narration request, reading its key at each call.
    */
   readonly voiceEngine?: VoiceEngine;
+  /** The applet manifest names its icon (--applet-icon); off by default, so the manifest keeps its five keys. */
+  readonly appletIcon?: boolean;
 }
 
 export interface RunningServer {
@@ -432,7 +436,7 @@ async function serveStatic(ctx: Context, request: Request, path: string, head: b
 
 function serveApplet(ctx: Context, path: string, head: boolean): Response {
   const applet = ctx.applet();
-  if (path === MANIFEST_PATH) return reply(200, head ? "" : JSON.stringify(applet.manifest), "application/json");
+  if (path === MANIFEST_PATH) return reply(200, head ? "" : JSON.stringify(servedManifest(applet, { icon: ctx.options.appletIcon ?? false })), "application/json");
   const f = appletFile(applet, path);
   if (f === null) return text(404, "not found");
   return reply(200, head ? "" : new Uint8Array(f.bytes), f.type, cacheControl({ contentType: f.type, dev: ctx.options.dev }));
@@ -748,7 +752,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         }),
         { math },
       ),
-      course: createCourseApi(course),
+      course: createCourseApi(course, { checkClaim: (text) => checkTypedClaim({ model: reader.ready ? reader.model : null, math, text }) }),
       tutor,
       explainers,
       hand: createHandApi({
@@ -809,6 +813,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
           dir: join(resolve(options.dataDir), "rost"),
           runId: "lara-server-" + new Date(now()).toISOString() + "-" + crypto.randomUUID().slice(0, 8),
           onLedgerFault: (e) => log("lara-server: the voice ledger could not be written: " + e.message),
+          macVoices: options.macVoices === true,
         }),
     }),
     bundles: () => bundles,
@@ -896,6 +901,7 @@ export function serverOptions(args: ServerArgs, dataDir: string, env?: (name: st
     maxUsdPerDay: args.maxUsdPerDay,
     estimateUsdPerCall: args.estimateUsdPerCall,
     allowRemoteMath: args.allowRemoteMath,
+    macVoices: args.macVoices,
     exportEnabled: !args.noExport,
     behindHttps: args.behindHttps,
     embedSettings:
@@ -903,6 +909,7 @@ export function serverOptions(args: ServerArgs, dataDir: string, env?: (name: st
         ? null
         : { spec: args.embed, providers: args.embedProviders, dimensions: args.embedDimensions, maxUsdPerDay: args.embedMaxUsdPerDay, usdPerMillionTokens: args.embedUsdPerMillionTokens },
     convertTimeoutMs: args.convertTimeoutMs,
+    appletIcon: args.appletIcon,
     ...(env ? { env } : {}),
     ...(args.tlsCert !== null && args.tlsKey !== null ? { tls: { cert: args.tlsCert, key: args.tlsKey } } : {}),
   };

@@ -213,7 +213,12 @@ export {
   pageRowsOf,
   type PageSummary,
   type ReadStroke,
+  type ResultConflict,
+  type ResultVersion,
   type Section,
+  titleHeads,
+  type TitleVersion,
+  keepVersion,
 } from "./board.ts";
 export { displayLatex, firstRelation, latexRows, ROW_ENVIRONMENTS } from "./latex-lines.ts";
 export {
@@ -265,6 +270,6 @@ export {
 } from "./course.ts";
 export {
   AgentReplyError, askChecked, AUTO_KINDS, type Checked, checkReply, CONVERT_MAX_OUTPUT_TOKENS, CONVERT_SYSTEM, CONVERT_TAG, convertSchema, convertTask, DEVICE_LEAN_NOTE,
-  deviceResult, LEAN_NOTE_START, LINES_FORM, type ModelReading, READ_WORDS, type ReaderMessage, type ReaderModel, type ReaderPart, type ReaderReply, type Reading, readRegion,
+  deviceResult, LEAN_NOTE_START, LINES_FORM, type ModelReading, READ_WORDS, type ReaderMessage, type ReaderModel, type ReaderPart, type ReaderReply, type Reading, readRegion, readTypedClaim, MAX_TYPED_CLAIM, TYPED_CLAIM_SYSTEM,
   type Want,
 } from "./reading.ts";

@@ -12,7 +12,7 @@ import { placeWindow, type WholeBookPlan } from "../whole-book.ts";
 import { GRAPH_BUILDER_SYSTEM } from "./prompts.ts";
 import { DEFAULT_MAX_CHAPTERS, OutlineRefused } from "./outline.ts";
 import { inNotes, type NotesMatch, numberInNotes, plainTitle } from "./notes-match.ts";
-import { BookReader, MAX_QUESTIONS_LIMIT, sectionsOf } from "./savant.ts";
+import { BookReader, keysOverLicences, MAX_QUESTIONS_LIMIT, sectionsOf } from "./savant.ts";
 
 /** The ledger tag of stage B's calls; each call adds its id. */
 export const PIECES_TAG = "lara-bok:course-pieces";
@@ -97,7 +97,7 @@ export { inNotes, labelledInNotes, mathKey, type NotesMatch, numberInNotes, plai
 /** Why a piece, or a whole chapter, waits for a person. */
 export const HELD_REASONS = [
   "copied", "not-in-notes", "number-not-in-notes", "section", "no-concept", "unknown-title", "points-at-dropped", "other",
-  "malformed", "more-than-half", "no-notes", "no-outline",
+  "malformed", "more-than-half", "no-notes", "no-outline", "thin-statement",
 ] as const;
 export type HeldReason = (typeof HELD_REASONS)[number];
 
@@ -533,8 +533,19 @@ export interface BookGraphOptions {
   maxChapters?: number;
 }
 
+/** One chapter of Savant's outline, and the problems stage B added for it, by id. */
+export interface ChapterProblems {
+  /** The chapter's index in the outline: its slot in stage A. */
+  index: number;
+  /** As the book's outline names it. */
+  label: string;
+  problems: string[];
+}
+
 export interface BookGraphResult {
   graph: Graph;
+  /** Each chapter with its notes, in outline order, with the problems added for it; empty when no outline was read. */
+  chapters: ChapterProblems[];
   justifications: Justification[];
   held: Held[];
   /** Questions stage B put to the book. */
@@ -547,7 +558,12 @@ export const piecesSlot = (c: number, round: number): number => c * 10 + round;
 
 /** The key of a book's stage B call log: lines under another key belong to another book or other settings. */
 export function piecesLogKey(book: Book, maxRounds: number, maxQuestions: number, maxQuotedWords: number, limits: Limits): string {
-  return `${shortHash(book.text)}-${shortHash(JSON.stringify([book.source, maxRounds, maxQuestions, maxQuotedWords, limits, "course-pieces-v1"]))}`;
+  return piecesLogKeys(book, maxRounds, maxQuestions, maxQuotedWords, limits).key;
+}
+
+/** piecesLogKey with the keys of the same book and settings under every other licence record (keysOverLicences). */
+export function piecesLogKeys(book: Book, maxRounds: number, maxQuestions: number, maxQuotedWords: number, limits: Limits): { key: string; olderKeys: string[] } {
+  return keysOverLicences(book, (text, source) => `${text}-${shortHash(JSON.stringify([source, maxRounds, maxQuestions, maxQuotedWords, limits, "course-pieces-v1"]))}`);
 }
 
 const OTHER_PIECES = "lara-bok: the course's Sonnet call log belongs to another book or other settings; give another course folder";
@@ -575,9 +591,9 @@ export async function buildBookGraph(o: BookGraphOptions): Promise<BookGraphResu
     ...(o.estimateSavantUsd ? { estimateUsd: o.estimateSavantUsd } : {}), ...(o.retryLost !== undefined ? { retryLost: o.retryLost } : {}),
     ...(o.onLost ? { onLost: o.onLost } : {}),
   });
-  const key = piecesLogKey(o.book, maxRounds, maxQuestions, maxQuotedWords, limits);
+  const { key, olderKeys } = piecesLogKeys(o.book, maxRounds, maxQuestions, maxQuotedWords, limits);
   const log = await CallLog.open({
-    store: o.store, path: o.sonnetCalls, key, model: o.sonnet, tag: PIECES_TAG, otherJob: OTHER_PIECES,
+    store: o.store, path: o.sonnetCalls, key, olderKeys, model: o.sonnet, tag: PIECES_TAG, otherJob: OTHER_PIECES,
     ...(o.estimateSonnetUsd ? { estimateUsd: o.estimateSonnetUsd } : {}),
   });
   const sonnetUsage: Usage = { calls: 0, inputTokens: 0, outputTokens: 0 };
@@ -595,8 +611,9 @@ export async function buildBookGraph(o: BookGraphOptions): Promise<BookGraphResu
   const read = await reader.outline();
   if (read === null) {
     held.push({ stage: "B", what: o.book.source.id + ": the outline", faults: ["Savant gave no outline that could be read, twice; no chapter was asked"], grain: "chapter", reason: "no-outline", book: o.book.source.id });
-    return { graph, justifications, held, questions, usage: { savant: reader.usage, sonnet: sonnetUsage } };
+    return { graph, chapters: [], justifications, held, questions, usage: { savant: reader.usage, sonnet: sonnetUsage } };
   }
+  const chapters: ChapterProblems[] = [];
   const maxChapters = o.maxChapters ?? DEFAULT_MAX_CHAPTERS;
   if (read.chapters.length > maxChapters) throw new OutlineRefused(o.book.source.id, read.chapters.length, maxChapters);
   const book = o.book.source.id;
@@ -611,6 +628,7 @@ export async function buildBookGraph(o: BookGraphOptions): Promise<BookGraphResu
       held.push({ stage: "B", what: where, faults: ["Savant gave no answer twice"], grain: "chapter", reason: "no-notes", book, chapter });
       continue;
     }
+    const problemsBefore = new Set(graph.problems.map((p) => p.id));
     const followUps: { question: string; answer: string }[] = [];
     const request = { system: GRAPH_BUILDER_SYSTEM, temperature: 0 } as const;
     /**
@@ -704,6 +722,7 @@ export async function buildBookGraph(o: BookGraphOptions): Promise<BookGraphResu
         followUps.push({ question, answer: answer ?? "(The reader gave no answer.)" });
       }
     }
+    chapters.push({ index: c, label: chapter, problems: graph.problems.filter((p) => !problemsBefore.has(p.id)).map((p) => p.id) });
     o.onChapter?.(c + 1, read.chapters.length);
   }
   // Places use the local headings; a person reads the chapter as the book's own outline names it.
@@ -713,7 +732,7 @@ export async function buildBookGraph(o: BookGraphOptions): Promise<BookGraphResu
     if (local !== undefined && local !== outlined.label && !names.has(local)) names.set(local, outlined.label);
   }
   graph = renameChapters(graph, names);
-  return { graph, justifications, held, questions, usage: { savant: reader.usage, sonnet: sonnetUsage } };
+  return { graph, chapters, justifications, held, questions, usage: { savant: reader.usage, sonnet: sonnetUsage } };
 }
 
 /**

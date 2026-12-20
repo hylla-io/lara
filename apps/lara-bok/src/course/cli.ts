@@ -12,6 +12,7 @@ import { type CoursePrices, coursePlan, DEFAULT_SONNET_NOTIONAL_CAP, formatCours
 import { formatHeld, heldReport } from "./held.ts";
 import { type Held, heldSummary } from "./pieces.ts";
 import { type BookProgress, courseProgress } from "./progress.ts";
+import { statementsGuess } from "./statements.ts";
 
 /** The most one Savant request may take: a reasoning model reading half a million tokens took over five minutes. */
 export const DEFAULT_CALL_TIMEOUT_SECONDS = 1200;
@@ -33,6 +34,10 @@ export const COURSE_USAGE = [
   "      The folder holds course.json (books and problem sets); answers are kept in its call logs, so a second run pays for nothing done.",
   "      --from D skips stages A to C and builds the curriculum and games on the library as the last run left it (library.json); Savant is not called,",
   "      so only the two Sonnet prices are needed. plan takes --from D too.",
+  "      --repair-statements also asks the statement repair: for each chapter holding problems whose statement only names the exercise",
+  "      (under 60 characters with no mathematics, or marked as not in the notes), one Savant question for their whole statements and one",
+  "      Sonnet call a batch of up to 25 to rewrite only those; each in its own call log, so the logs of every stage replay as they are.",
+  "      Without it the repair asks nothing and replays what its logs hold. plan takes --repair-statements too, and counts it.",
   "  lara-bok course held --library <course folder> [--max-rounds <n>] [--max-questions <n>]",
   "      What waits for a person in held.json, by book and chapter: why, and what a rerun would do about each piece (taken from the call log",
   "      with no call, asked again with so many calls, or needs a person). Replays the call logs in memory; sends nothing and writes nothing.",
@@ -73,6 +78,8 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
   const dir = need(f.library, "--library");
   if (f.from !== undefined && f.from !== "D") throw new UsageError("--from takes only D: the curriculum and the games");
   const from = f.from === "D" ? ("D" as const) : undefined;
+  const repair = f["repair-statements"] === true;
+  if (repair && from !== undefined) throw new UsageError("--repair-statements works on the books of stages A and B; leave out --from D");
   if (sub === "plan-curriculum") return planCurriculumCli(dir, f, deps);
   if (sub === "held") return heldCli(dir, f, deps);
   if (sub === "run" && f["yes-spend-up-to"] === undefined) {
@@ -88,7 +95,7 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
   // The plan reads the call logs the run replays, so it counts only calls not yet answered.
   const progress = await courseProgress(deps.store, dir, course, options);
   const files = courseFiles(dir);
-  const counted = await countedStages(deps, dir, course, progress, { ...options, maxChapters, retryLost: f["retry-lost"] === true }, from);
+  const counted = await countedStages(deps, dir, course, progress, { ...options, maxChapters, retryLost: f["retry-lost"] === true, repairStatements: repair }, from);
   if ("dryRunFailed" in counted && counted.dryRunFailed !== undefined) deps.print("lara-bok: the plan could not replay the run over its call logs (" + counted.dryRunFailed + "); stages C to E are estimated.");
   const plan = coursePlan(course, { ...options, progress, ...counted });
   const totals = planTotals(plan, prices, course);
@@ -148,6 +155,7 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
       onLost: (lost) => recordLost(deps, ledger, lost, "lara-bok:course"),
       onStage: (line) => deps.print(line),
       ...(from !== undefined ? { from } : {}),
+      ...(repair ? { repairStatements: true } : {}),
       ...options,
     });
   } catch (e) {
@@ -180,7 +188,7 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
  */
 async function countedStages(
   deps: CliDeps, dir: string, course: LoadedCourse, progress: ReadonlyMap<string, BookProgress>,
-  o: { conceptsPerChapter?: number; maxRounds?: number; maxQuestions?: number; weeks?: number; maxChapters: number; retryLost: boolean }, from: "D" | undefined,
+  o: { conceptsPerChapter?: number; maxRounds?: number; maxQuestions?: number; weeks?: number; maxChapters: number; retryLost: boolean; repairStatements: boolean }, from: "D" | undefined,
 ) {
   const files = courseFiles(dir);
   const settled = from === "D" || course.books.every((b) => progress.get(b.source.id)?.done === true);
@@ -188,10 +196,10 @@ async function countedStages(
   if (settled) {
     try {
       const dryRun = await dryRunCourse({
-        dir, course, store: deps.store, maxChapters: o.maxChapters, retryLost: o.retryLost, ...(from !== undefined ? { from } : {}),
+        dir, course, store: deps.store, maxChapters: o.maxChapters, retryLost: o.retryLost, ...(from !== undefined ? { from } : {}), ...(o.repairStatements ? { repairStatements: true } : {}),
         ...(o.maxRounds !== undefined ? { maxRounds: o.maxRounds } : {}), ...(o.maxQuestions !== undefined ? { maxQuestions: o.maxQuestions } : {}), ...(o.weeks !== undefined ? { weeks: o.weeks } : {}),
       });
-      return { dryRun, ...(from !== undefined ? { from } : {}) };
+      return { dryRun, ...(from !== undefined ? { from } : {}), ...(dryRun.statements !== undefined ? { statements: { owed: dryRun.statements, exact: true } } : {}) };
     } catch (e) {
       dryRunFailed = e instanceof Error ? e.message : String(e);
     }
@@ -217,7 +225,12 @@ async function countedStages(
   const sets = merged !== null && (covers || from === "D") && course.sets.length > 0
     ? await setsCount(deps.store, files.setsCalls, merged, course.sets, "the graph in merged.json", course.bookTracks ? { bookTracks: course.bookTracks } : {})
     : undefined;
+  // The statement repair, guessed from the book graphs of the last run until stages A and B are done.
+  const statements = o.repairStatements
+    ? { owed: await Promise.all(course.books.map(async (b) => statementsGuess(b.source.id, await readMerged(deps.store, files.bookGraph(b.source.id))))), exact: false }
+    : undefined;
   return {
+    ...(statements !== undefined ? { statements } : {}),
     ...(join !== undefined ? { join } : {}), ...(stageD !== undefined ? { stageD } : {}), ...(sets !== undefined ? { sets } : {}), ...(from !== undefined ? { from } : {}),
     ...(upstreamChanges ? { upstreamChanges } : {}), ...(dryRunFailed !== undefined ? { dryRunFailed } : {}),
   };

@@ -48,6 +48,22 @@ export function chapterQuestion(chapter: string | undefined, sections: readonly 
   ].join("\n");
 }
 
+/**
+ * Stage A's question of the statement repair: the whole statements of the listed exercises of
+ * one chapter. Asked only of chapters whose problems name an exercise without posing it.
+ */
+export function statementsQuestion(chapter: string | undefined, numbers: readonly string[]): string {
+  return [
+    `For ${chapter !== undefined ? `the chapter "${chapter}"` : "the book"}, give the statement of each exercise listed below, as the book prints it.`,
+    "For each exercise: its number as printed; its whole statement, with every expression, equation, function, matrix, set and given value written out in LaTeX between $ signs, in the book's notation; and its section.",
+    "Books number exercises again in each section: give each listed exercise of its own section, with that section.",
+    "When an exercise uses a figure, a table or an earlier example, say in words and LaTeX what it gives.",
+    "When the chapter has no exercise of a number, say so. Never make up an exercise or a value.",
+    "The exercises:",
+    ...numbers.map((n) => `- ${n}`),
+  ].join("\n");
+}
+
 export function followUpQuestion(chapter: string | undefined, question: string): string {
   return `A question about ${chapter !== undefined ? `the chapter "${chapter}"` : "the book"} from the person turning your notes into data:\n${question}`;
 }

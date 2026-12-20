@@ -48,6 +48,7 @@ async function twoEngines(capUsd?: number) {
   const make = async (pid: number) => {
     const fetch = gatedFetch(gate);
     const engine = await createVoiceEngine({
+      macVoices: true,
       run: fakeMacRunner(),
       fetch,
       env: envWith({ OPENROUTER_API_KEY: "k" }),

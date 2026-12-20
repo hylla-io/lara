@@ -12,7 +12,7 @@ import { CACHE_FILE } from "./cache.ts";
 import { findVoice } from "./catalog.ts";
 import type { Clock } from "./edges.ts";
 import { UnknownVoiceError, type VoiceEngine } from "./engine.ts";
-import { HOUSE_CSS } from "./house.ts";
+import { FAVICON_PNG_FILE, HOUSE_CSS, ICON_SVG } from "./house.ts";
 import { MissingKeyError } from "./openai.ts";
 import { choiceText, MAX_SAMPLE_CHARS, PAGE_CSS, PAGE_JS, renderPage, SPEEDS } from "./page.ts";
 import { rangeResponse } from "./range.ts";
@@ -43,7 +43,7 @@ const BASE_HEADERS = {
   "Referrer-Policy": "no-referrer",
   "Cache-Control": "no-store",
   "Content-Security-Policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 
 function reply(body: BodyInit, type: string, status = 200): Response {
@@ -104,6 +104,8 @@ export function createChooser(options: ChooserOptions): (request: Request) => Pr
       if (path === "/app.js") return reply(PAGE_JS, "text/javascript; charset=utf-8");
       if (path === "/app.css") return reply(PAGE_CSS, "text/css; charset=utf-8");
       if (path === "/house.css") return reply(HOUSE_CSS, "text/css; charset=utf-8");
+      if (path === "/favicon.svg") return reply(ICON_SVG, "image/svg+xml");
+      if (path === "/favicon-32.png") return reply(await Bun.file(FAVICON_PNG_FILE).bytes(), "image/png");
       // A tenth of a second of silence, played inside a tap so later sound is allowed (iOS's autoplay rule).
       if (path === "/silence.wav") return rangeResponse(request, new Uint8Array(SILENT_WAV_BYTES), { ...BASE_HEADERS, "Content-Type": "audio/wav" });
       if (path.startsWith("/audio/")) {

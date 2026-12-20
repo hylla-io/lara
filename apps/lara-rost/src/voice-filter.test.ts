@@ -89,6 +89,13 @@ test("the chooser opens on his voice and the recommended ones only; each voice i
   expect(html).not.toContain("<table");
 });
 
+test("with the Mac's own voices off, the page has no Mac row and offers no empty \"This Mac\" chip", () => {
+  const html = renderPage(buildCatalog([], () => true).filter((g) => g.provider !== "mac"), null);
+  expect(html).not.toContain('data-voice="mac:');
+  expect(html).toContain('data-filter-key="mac" hidden');
+  expect(html).not.toContain('data-filter-key="rec" hidden');
+});
+
 test("with no voice chosen nothing is pinned, and the page says so in one line", () => {
   const html = renderPage(groups, null);
   expect(rowsOf(html, "pin")).toEqual([]);

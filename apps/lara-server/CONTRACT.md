@@ -578,15 +578,25 @@ with drop-after-convert is two: the state and the hide), so the canvas syncs lik
 kinds (lara-delat, each payload `v: 1` with optional `meta.seen`):
 - `canvas.region.set`: `{ v, page, region: { id, rect, lasso?, title?, strokeIds } }`, target `region:<page>/<id>`;
 - `canvas.region.remove`: `{ v, page, region: <id> }`, the same target;
-- `canvas.region.state`: `{ v, page, region: <id>, state, want?, image?, result?, error?, by?: "reader" | "person" }`,
+- `canvas.region.state`: `{ v, page, region: <id>, state, want?, image?, result?, error?, by?: "reader" | "person", base? }`,
   the same target; `converting` carries `image`, `converted` `result`, `failed` `error`, and no
-  state carries a field of another (`ink` carries none);
+  state carries a field of another (`ink` carries none); `base` (with `converted` only, at most 16 entry ids)
+  names the results this one replaces, the ones its writer had seen;
 - `canvas.portal.set`: `{ v, page, portal: { id, from, to, label?, by } }`, target `portal:<page>/<id>`;
 - `canvas.portal.remove`: `{ v, page, portal: <id> }`, the same target;
 - `canvas.view.set`: `{ v, page, view: { x, y, zoom } }`, target `view:<page>`;
 - `settings.set`: `{ v, patch }`, target `settings` (no page).
 A page's canvas is its entries folded in arrival order; the settings are every `settings.set`
 folded over the defaults. An entry that does not read is skipped, the rest still apply.
+
+**Two devices, one change.** A converted result and a `page.rename` (which takes `base?` too) name,
+as `base`, the versions they replace: a writer names every version it has seen (the Mac every one it
+holds; a device the ones in its log). A version no later write names stays. Two or more such
+versions are a conflict: nothing is lost, the later one shows, and the region carries
+`conflict: { versions: [{ id, result, by?, device, time }] }` (a page summary `conflict: { versions:
+[{ id, title, device, time }] }`), oldest first. Choosing one is one ordinary write of that version,
+which names them all and so ends it. A write with no `base` (an older writer) replaces every version,
+as before. Strokes never conflict: adds and hides only add up.
 
 ## Search
 
@@ -967,6 +977,11 @@ rewritten); the rest stay `newIdeas` ("Not in your course yet"); no concept is e
   `on` says whether a new one can be made now, so a page offers making only then.
 - `GET /api/explainers/<id>` → 200 `{ v: 1, explainer: { ...record, concepts: [{ id, title }] } }`; 404.
 - `DELETE /api/explainers/<id>` → 200 `{ deleted }`; 404. Origin is checked as for every write.
+- `POST /api/explainers` `{ id: "device-…", madeAt, model, question, place: { concept | problem | unit } | null, doc }`: an
+  explainer a device made with the Mac off, sent when the Mac is back (through Zephium, signed by the device). Checked
+  as the Mac checks its own (paj's strict check, then its concepts against the course): 422 `not-made`. Kept by its id
+  once: the same one again is 200 `{ kept, already: true }`; another under that id 409 `taken`; 400 for a field or id
+  that does not read; 507 `full` as for making.
 - `GET /api/explainers/graph` → 200 `{ v: 1, nodes: [{ id: "explainer:<id>", kind: "explainer", title }], edges: [{ from,
   to, kind: "explains" }] }`: each kept explainer as a node beside the course graph, an edge to each concept it explains.
 

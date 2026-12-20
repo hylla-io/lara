@@ -21,7 +21,7 @@ import { API_CONFIG, API_PAGES, pageLabel, type PageInfo, parsePageList, parsePa
 import {
   API_CANVAS_PORTAL, API_CANVAS_REGION, API_SETTINGS, blobPath, type CanvasSupport, canvasPath, convertBody, convertFailure, convertPath, errorCode,
   parseCanvas, parsePortalReply, parseRegionReply, parseSettings, type Portal, portalBody, portalDeletePath, type Region, regionBody, regionDeletePath, type RegionResult,
-  resultPath, type Settings, settingsBody, type SettingsPatch, supportFor, type Want,
+  resultPath, type ResultVersion, type Settings, settingsBody, type SettingsPatch, supportFor, type Want,
 } from "./canvas-api.ts";
 import { appletParts, isUnreachable, syncRound, SYNC_FIRST_MS, type AppletStatus } from "./applet-boot.ts";
 import { addLeanWaiting, convertOnDevice, LEAN_WAITING_KEY, readLeanWaiting } from "./device-convert.ts";
@@ -47,7 +47,7 @@ import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
   bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, KIND_NAMES, leanPieces, leanReason, leanTruthBy, leanWords, makePortal, portalWords as portalWordsFor, moreHint, parseAt, parsePendingPortal, parseShowModes,
   PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, type ReaderSaid, regionName, resultPlace, afterDot, dotOpens, outlineLook, sectionOf, SHOW_KEY, showChoices, showName, type ShowMode,
-  stateChanges, stateWords, stillConverting, strokesInShape, portalEndAt,
+  stateChanges, stateWords, stillConverting, strokesInShape, portalEndAt, CONFLICT_DOT_WORDS, CONFLICT_LINE, KEEP_THIS, versionName, versionText, shownWhy,
 } from "./canvas-regions.ts";
 import type { SenderClock, SenderEvents } from "./canvas-sender.ts";
 import { type DeviceStore, MemoryDeviceStore } from "./canvas-store.ts";
@@ -935,13 +935,15 @@ function renderOverlay(): void {
       h = hb;
     }
     h.dataset.state = r.state;
-    h.setAttribute("aria-label", nameOf(r) + ", " + stateWords(r) + ": options");
+    // One quiet dot more when the result was changed on two devices apart; opening it shows both.
+    h.toggleAttribute("data-conflict", r.conflict !== undefined);
+    h.setAttribute("aria-label", nameOf(r) + ", " + (r.conflict !== undefined ? CONFLICT_DOT_WORDS : stateWords(r)) + ": options");
     const opens = dotOpens(r);
     h.setAttribute("aria-controls", opens === "card" ? "card-" + r.id : "region-menu");
     h.setAttribute("aria-expanded", String(opens === "card" ? cardFor === r.id : menuFor === r.id));
     const mode = showOf(r);
     const place = cardPlace(r, mode);
-    const sig = place === null ? "" : JSON.stringify([r.changed, r.result, r.image, mode, checkedSteps.get(r.id)?.latex ?? null, checking.has(r.id), support, reader?.ready ?? null, nameOf(r), noteExplainers(explainerGraph, page, r.id).length]);
+    const sig = place === null ? "" : JSON.stringify([r.changed, r.result, r.image, mode, checkedSteps.get(r.id)?.latex ?? null, checking.has(r.id), support, reader?.ready ?? null, nameOf(r), noteExplainers(explainerGraph, page, r.id).length, r.conflict?.versions.map((v) => v.id) ?? null]);
     const had = cards.get(r.id);
     if (editing === r.id) continue;
     if (place === null) {
@@ -1363,7 +1365,7 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
   if (!res) return { card, plate: null };
   const kind = isTextBlock(r) ? "typed text" : res.kind === "image" ? "a picture" : KIND_NAMES[res.kind];
   const head = el("div", { class: "result-head" }, [el("span", { class: "k", text: name + " · " + kind })]);
-  const choices = showChoices(r);
+  const choices = r.conflict !== undefined ? [] : showChoices(r);
   if (choices.length > 1) {
     const seg = el("div", { class: "seg", attrs: { role: "group", "aria-label": "Show" } });
     for (const m of choices) {
@@ -1380,6 +1382,11 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
     head.append(seg);
   }
   card.append(head);
+  // Changed on two devices apart: both versions side by side, one choice; nothing else until it is made.
+  if (r.conflict !== undefined) {
+    card.append(conflictBox(r, r.conflict.versions));
+    return { card, plate: null };
+  }
   // Showing only the ink, the card is its head and, closed under it, what the dot opened before converting.
   if (mode === "ink") {
     card.append(moreRow(r, [askRow(r), sectionActions(r)], ["ask, convert again, remove"]));
@@ -1488,9 +1495,50 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
   if (who.length > 0) extra.push(el("p", { class: "small muted", text: who.join(" ") }));
   // A Lean note that the summary already says is not said again.
   if (res.note && !(res.kind === "lean" && res.lean && leanReason(res.note) !== null)) extra.push(el("p", { class: "small muted", text: res.note }));
+  // Shown another way than plain (in the person's hand): one line that the text is unchanged, and the way back.
+  const why = shownWhy(mode, res.kind);
+  if (why !== null) {
+    const back = el("button", { class: "btn quiet", text: why.back, attrs: { type: "button", "data-act": "show-plain" } });
+    back.addEventListener("click", () => {
+      showModes = { ...showModes, [r.id]: why.to };
+      localSet(SHOW_KEY, JSON.stringify(showModes));
+      renderOverlay();
+      cards.get(r.id)?.el.querySelector<HTMLButtonElement>('[data-act="show-' + why.to + '"]')?.focus();
+      announce(name + ": shown as plain text.");
+    });
+    // Said only once the person's hand is found: with none stored, the box above says so and the typed text shows.
+    const line = el("div", { class: "shown-why", attrs: { hidden: "" } }, [el("p", { class: "small", text: why.line }), back]);
+    void myHand().then((h) => line.toggleAttribute("hidden", h === null));
+    extra.unshift(line);
+  }
   extra.push(askRow(r), sectionActions(r));
   card.append(moreRow(r, extra, [moreHint({ source: source !== undefined, edit: checks && canEdit, ask: true, convertAgain: r.strokeIds.length > 0 })]));
   return { card, plate };
+}
+
+/**
+ * Two versions of one result, side by side, each with "Keep this one". Choosing writes one change: that version, as the
+ * person's own (the writer names every version it saw as replaced, so the conflict ends everywhere).
+ */
+function conflictBox(r: Region, versions: readonly ResultVersion[]): HTMLElement {
+  const name = nameOf(r);
+  const lineId = "conflict-" + r.id;
+  const list = el("ul", { class: "versions", attrs: { "aria-labelledby": lineId } });
+  versions.forEach((v, i) => {
+    const title = versionName(i, versions.length);
+    const keep = el("button", { class: "btn", text: KEEP_THIS, attrs: { type: "button", "data-act": "keep-" + i, "aria-label": KEEP_THIS + ": " + title.toLowerCase() + " version of " + name } });
+    keep.addEventListener("click", () => {
+      const { conflict: _gone, ...rest } = r;
+      regions.set(r.id, rest);
+      void saveResult(r.id, v.result).then(() => {
+        announce(name + ": kept the " + title.toLowerCase() + " version.");
+        handles.get(r.id)?.focus();
+      });
+    });
+    const shown = v.result.kind === "latex" && v.result.latex !== undefined ? (mathSvg({ latex: v.result.latex, em: 16 }) ?? el("pre", { text: v.result.latex })) : el("p", { class: "text", text: versionText(v.result) });
+    list.append(el("li", { class: "version" }, [el("h3", { class: "k", text: title }), el("div", { class: "version-body" }, [shown]), keep]));
+  });
+  return el("div", { class: "conflict result-body" }, [el("p", { class: "small", text: CONFLICT_LINE, attrs: { id: lineId } }), list]);
 }
 
 /** The closed "More" row of a card; a redraw keeps it open if the person opened it. */

@@ -4,7 +4,7 @@
  * strokes name (synced before any create) is listed too, titled by its id. The list is built
  * from the log's index; only the create and rename entries are read from the file.
  */
-import { cursorAt, type Entry, foldPages as foldPagesShared, isPageId, KIND_PAGE_CREATE, KIND_PAGE_RENAME, type Json, type PageSummary } from "lara-delat";
+import { cursorAt, type Entry, foldPages as foldPagesShared, isPageId, KIND_PAGE_CREATE, KIND_PAGE_RENAME, type Json, type PageSummary, titleHeads } from "lara-delat";
 import type { ChangeLog, IndexRow } from "./changelog.ts";
 import { MAC_PAGE_DEVICE } from "./store.ts";
 
@@ -56,10 +56,10 @@ export function createPageStore(options: { log: ChangeLog; now: () => number; ne
     if (!found) throw new Error("the page just written is not in the log");
     return found;
   };
-  const write = (kind: string, page: string, title: string, when: (has: (target: string) => boolean) => boolean = () => true) =>
+  const write = (kind: string, page: string, title: string, when: (has: (target: string) => boolean) => boolean = () => true, base?: readonly string[]) =>
     log.appendLocal((turn) =>
       when(turn.has)
-        ? [{ id: options.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: options.now(), kind, payload: { v: 1, page, title, meta: { seen: cursorAt(turn.head) } } as Json }]
+        ? [{ id: options.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: options.now(), kind, payload: { v: 1, page, title, ...(base !== undefined ? { base: [...base] } : {}), meta: { seen: cursorAt(turn.head) } } as Json }]
         : [],
     );
   return {
@@ -76,7 +76,9 @@ export function createPageStore(options: { log: ChangeLog; now: () => number; ne
       const t = checkTitle(title);
       if (t === "") throw new PageInputError("a title is at least one character");
       if (!log.rows().some((r) => r.page === id)) return null;
-      await write(KIND_PAGE_RENAME, id, t);
+      // The names the Mac holds are all replaced: a rename here has seen every one (board.ts keepVersion).
+      const heads = titleHeads((await log.select(isTitled)).map((x) => x.entry), id);
+      await write(KIND_PAGE_RENAME, id, t, undefined, heads);
       return one(id);
     },
     async ensureFirst() {

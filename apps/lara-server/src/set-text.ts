@@ -29,6 +29,26 @@ export interface SetEntry {
 
 const isString = (v: unknown): v is string => typeof v === "string";
 
+/**
+ * A set's name as the learner sees it: the collection's name, never a year range, a credit or a note baked into the
+ * source's title. "International Mathematical Olympiad problems, 1976-2026 (1997-2026 from ...)" is shown as
+ * "International Mathematical Olympiad"; "Symbolic Logic (Book VIII, Sec. 9: soriteses)" as "Symbolic Logic"; a title
+ * with none ("A Tangled Tale") as it is. The title itself is kept as written, for its credit and licence. Pure.
+ */
+export function shownSetName(title: string): string {
+  const cut = title
+    // Notes in brackets: a credit, the part of a book, "(English)".
+    .replace(/\s*\([^()]*\)/gu, " ")
+    // From the first year on: "problems, 1976-2026", "Problem of the Week 2025-26, Problems A-E".
+    .replace(/[\s,]*\b(?:1[5-9]|20)\d{2}(?:\s*[-\u2013]\s*\d{2,4})?\b.*$/u, "")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/[\s,;:]+$/u, "");
+  if (cut === "") return title.trim();
+  // With a year or note cut off, "problems" at the end is the rest of that phrase ("... Olympiad problems, 1976-2026").
+  return cut === title.trim() ? cut : cut.replace(/\s+problems$/iu, "");
+}
+
 /** The problem sets course.json lists, by source id; one that does not read is left out. */
 export function readSetEntries(course: unknown): Map<string, SetEntry> {
   const out = new Map<string, SetEntry>();

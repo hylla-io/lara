@@ -254,11 +254,8 @@
   }
   .h-brand { display: inline-flex; align-items: center; gap: 10px; min-height: var(--target); padding: 0 10px; border-radius: var(--r-md); color: var(--ink); text-decoration: none; font: 600 var(--t-lg)/1 var(--serif); letter-spacing: -.01em; }
   .h-app a.h-brand { color: var(--ink); text-decoration: none; }
-  .h-brand-mark { display: inline-grid; grid-template-columns: repeat(3, 5px); gap: 3px; align-items: end; height: 18px; }
-  .h-brand-mark i { display: block; width: 5px; border-radius: 2px; background: var(--accent); }
-  .h-brand-mark i:nth-child(1) { height: 10px; background: var(--fig-amber); }
-  .h-brand-mark i:nth-child(2) { height: 18px; background: var(--fig-teal); }
-  .h-brand-mark i:nth-child(3) { height: 13px; background: var(--accent); }
+  .h-brand-mark { display: inline-block; flex: none; width: 24px; height: 24px; }
+  .h-brand-mark svg { display: block; width: 100%; height: 100%; }
   .h-brand-sub { font: italic 400 var(--t-md)/1 var(--serif); color: var(--ink-3); }
   .h-nav { display: flex; align-items: center; gap: 2px; margin-left: auto; }
   .h-nav a, .h-nav button {

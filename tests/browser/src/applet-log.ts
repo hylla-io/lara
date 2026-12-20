@@ -30,7 +30,7 @@ interface HostEntry {
 }
 
 /** The host's side: what Zephium keeps on disk, here in the test. */
-class HostState {
+export class HostState {
   entries: HostEntry[] = [];
   kv = new Map<string, string>();
   blobs = new Map<string, string>();
@@ -72,8 +72,13 @@ const HOST_SCRIPT = `(() => {
   });
 })();`;
 
-async function hostPage(browser: Browser, base: string, state: HostState): Promise<{ page: Page; close: () => Promise<void>; raw: string[] }> {
-  const ctx = await browser.newContext({ viewport: { width: 1024, height: 1366 }, hasTouch: true, deviceScaleFactor: 2 });
+export async function hostPage(
+  browser: Browser,
+  base: string,
+  state: HostState,
+  look: { viewport?: { width: number; height: number }; colorScheme?: "light" | "dark"; reducedMotion?: "reduce" | "no-preference" } = {},
+): Promise<{ page: Page; close: () => Promise<void>; raw: string[] }> {
+  const ctx = await browser.newContext({ viewport: look.viewport ?? { width: 1024, height: 1366 }, hasTouch: true, deviceScaleFactor: 2, colorScheme: look.colorScheme ?? "light", ...(look.reducedMotion ? { reducedMotion: look.reducedMotion } : {}) });
   const page = await ctx.newPage();
   const raw: string[] = [];
   page.on("request", (r) => {

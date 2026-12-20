@@ -42,6 +42,8 @@ import { problemSetSteps } from "./problem-sets.ts";
 import { funTopicSteps } from "./fun-topics.ts";
 import { noteAgentSteps } from "./note-agent.ts";
 import { zephiumPairSteps } from "./zephium-pair.ts";
+import { a11yLog, a11ySteps, proofLeanSteps, syncConflictSteps } from "./sync-and-a11y.ts";
+import { brandSteps } from "./brand.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -204,6 +206,15 @@ async function main(): Promise<number> {
     await noteAgentSteps(suite, browser, shots);
     // 13. Settings › Zephium on its own server with an https name: pairing from the page, the code, Paired devices, and inside Zephium.
     await zephiumPairSteps(suite, browser, shots);
+    // 14. Two devices: a conflict kept and chosen; why a section looks as it does; a device's explainers sent once the Mac is back.
+    await syncConflictSteps(suite, browser, server.base, shots);
+    // 15. Proof practice: Check with Lean beside the claim, on its own server.
+    await proofLeanSteps(suite, browser, shots);
+    // 16. The accessibility pass on the last two days' screens, light and dark, measured.
+    await a11ySteps(suite, browser, server.base, shots);
+    for (const line of a11yLog) console.log("measured " + line);
+    // 17. Lära's icon: favicon, touch icon and web app manifest on every page, and the voice pages' mark.
+    await brandSteps(suite, browser, server.base);
   } finally {
     await browser.close();
     await server.stop();

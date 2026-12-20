@@ -37,6 +37,11 @@ export interface EngineOptions {
   readonly sleep?: (ms: number) => Promise<void>;
   /** Written into lock files; this process's id unless a test gives one. */
   readonly pid?: number;
+  /**
+   * Offer the Mac's own "say" voices. Off unless asked for (--mac-voices; voices.macVoices in lara.local.json): voices
+   * come through a provider's API, and with it off "say" is never run, not even to list its voices.
+   */
+  readonly macVoices?: boolean;
 }
 
 export interface SpeakOptions {
@@ -74,12 +79,16 @@ export async function createVoiceEngine(options: EngineOptions): Promise<VoiceEn
   const paid = new Map<string, Speaker>();
   let macVoices: Promise<MacVoice[]> | undefined;
 
+  const withMac = options.macVoices === true;
+
   const catalog = async () => {
+    const hasKey = (variable: string) => options.env(variable) !== undefined;
+    if (!withMac) return buildCatalog([], hasKey).filter((g) => g.provider !== "mac");
     macVoices ??= listMacVoices(options.run).catch((error: unknown) => {
       macVoices = undefined;
       throw error;
     });
-    return buildCatalog(await macVoices, (variable) => options.env(variable) !== undefined);
+    return buildCatalog(await macVoices, hasKey);
   };
 
   const speakerFor = (provider: "openai" | "openrouter", model: string): Speaker => {

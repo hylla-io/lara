@@ -93,6 +93,10 @@ test("the command lines with defaults: loopback only, no model, math on; an abso
   const other = buildCommands({ ...DEFAULT_SETTINGS, dataDir: "/tmp/x", math: false, reader: { kind: "claude-code", model: null, providers: [], usdPerDay: 0.25 } }, where);
   expect(other.server).toEqual(["/bin/bun", "/repo/apps/lara-server/src/index.ts", "up", "--port", "8790", "--reader", "claude-code", "--max-usd-per-day", "0.25", "--data", "/tmp/x", "--no-math"]);
   expect(other.voices.slice(-2)).toEqual(["--data", "/tmp/x/rost"]);
+  // The Mac's own voices are off unless the file asks for them; then both servers offer them.
+  const mac = buildCommands(parseSettings(JSON.stringify({ voices: { macVoices: true } })), where);
+  expect([mac.server.at(-1), mac.voices.at(-1)]).toEqual(["--mac-voices", "--mac-voices"]);
+  expect(featuresOff(parseSettings(JSON.stringify({ voices: { macVoices: true } })), {})).toContain("Voices are off: OPENAI_API_KEY and OPENROUTER_API_KEY are not set. The Mac's own voices work.");
 });
 
 test("no secret is ever on a command line, whatever the environment holds", () => {
@@ -112,7 +116,7 @@ test("what is off names only the missing variables", () => {
   expect(featuresOff(s, {})).toEqual([
     "Reading handwriting is off: OPENROUTER_API_KEY is not set.",
     "The tutor is off: OPENROUTER_API_KEY is not set.",
-    "Paid voices are off: OPENAI_API_KEY and OPENROUTER_API_KEY are not set. The Mac's own voices work.",
+    "Voices are off: OPENAI_API_KEY and OPENROUTER_API_KEY are not set.",
     "Math checks are off: math is false in lara.local.json.",
   ]);
   const env = { OPENROUTER_API_KEY: "secret-value-1", OPENAI_API_KEY: "secret-value-2" };
@@ -157,4 +161,17 @@ test("embeddings: off by default, so the server names no embedder; on, the flags
   expect(refused('{"embeddings":{"usdPerDay":101}}')).toContain("embeddings.usdPerDay");
   expect(refused('{"embeddings":{"on":true,"providers":[]}}')).toContain("embeddings.providers");
   expect(refused('{"embeddings":{"apiKey":"x"}}')).toContain("embeddings.apiKey");
+});
+
+test("applet.icon: off by default and in the example, so the server sends the applet manifest's five keys; on, it passes --applet-icon", () => {
+  expect(DEFAULT_SETTINGS.applet).toEqual({ icon: false });
+  const example = parseSettings(readFileSync(join(import.meta.dir, "..", "lara.example.json"), "utf8"));
+  expect(example.applet).toEqual({ icon: false });
+  expect(buildCommands(example, where).server).not.toContain("--applet-icon");
+  const on = parseSettings('{"applet":{"icon":true}}');
+  expect(on.applet).toEqual({ icon: true });
+  expect(buildCommands(on, where).server.at(-1)).toBe("--applet-icon");
+  expect(buildCommands(on, where).voices).not.toContain("--applet-icon");
+  expect(refused('{"applet":{"icon":"yes"}}')).toContain("applet.icon");
+  expect(refused('{"applet":{"logo":true}}')).toContain("logo");
 });

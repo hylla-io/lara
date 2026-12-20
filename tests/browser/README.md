@@ -29,9 +29,12 @@ What it does:
   a page;
 - plays the demo, checks frames change and that every demo scene renders, sees the sound switch,
   and changes the theme with the picker;
-- on `/hand.html`, writes three samples of one letter as synthesised pen events in the trainer's
-  writing box, sees the fitted ideal and twelve variations, moves the per-letter variation slider
-  and sees them redrawn, and sees the hand saved to the server;
+- on `/hand.html` (`src/hand.ts`, `src/hand-pages.ts`; `bun src/hand.ts` runs them alone), opens
+  the full-screen walk, writes each word with synthesised Pencil events on its lines, presses Next,
+  sees a palm on Next while the Pencil is down do nothing, turns the page by its handle and by two
+  fingers and finds the writing stored upright, stops early with ✕ and sees the hand built from it;
+  then, at iPad and phone sizes in light and dark, the all-caps switch, a letter's sliders, Undo and
+  rub out and redraw, the agent box with a fixed reply (and its no-model words), Try it and Pen and tip;
 - on `/course.html` (its own server; `src/course.ts`), sees one calm sentence for an empty course,
   then fills the course folder with lara-server's fixture and presses every control: the next thing,
   the Read and Map views of today, a track and a concept (a node's gist card, Close, Escape, More),

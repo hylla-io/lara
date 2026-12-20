@@ -263,10 +263,11 @@ export async function liveCheckSteps(suite: Suite, browser: Browser, shots: stri
         noErrors(watch, "explainer cost " + name);
       });
 
-      await suite.step("livecheck " + name + ": an empty hand shows no Start over row with nothing in it", async () => {
-        await page.goto(base + "/hand.html#train");
-        await page.locator(".box.now .hs-pad").waitFor();
-        assert(await page.locator(".hand-restart").isHidden(), "the Start over row shows on an empty hand");
+      await suite.step("livecheck " + name + ": an empty hand shows no Start over with nothing in it", async () => {
+        await page.goto(base + "/hand.html#hand");
+        await page.locator("#place-h").waitFor();
+        await page.locator("details.more", { hasText: "Settings for your hand" }).locator("summary").click();
+        assert(await page.locator("#restart").isHidden(), "Start over shows on an empty hand");
         await shot("hand-empty");
         noErrors(watch, "empty hand " + name);
       });

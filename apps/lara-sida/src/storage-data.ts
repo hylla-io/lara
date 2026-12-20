@@ -19,6 +19,10 @@ export interface StorageFacts {
   readonly pictures: { readonly bytes: number };
   readonly previews: { readonly bytes: number };
   readonly explainers: { readonly bytes: number; readonly count: number };
+  /** The change log as it was before removed ink was given back, kept a while (lara-server changelog.ts); null for none. */
+  readonly backup: { readonly bytes: number; readonly until: number } | null;
+  /** With ?original=&cap=: what those choices would remove now. */
+  readonly preview: { readonly sections: number; readonly bytes: number } | null;
 }
 
 const rec = (v: unknown): Record<string, unknown> | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
@@ -40,7 +44,27 @@ export function parseStorage(v: unknown): StorageFacts | null {
     pictures: { bytes: size(rec(o.pictures)?.bytes) },
     previews: { bytes: size(rec(o.previews)?.bytes) },
     explainers: { bytes: size(e?.bytes), count: size(e?.count) },
+    backup: rec(o.backup) === undefined ? null : { bytes: size(rec(o.backup)?.bytes), until: size(rec(o.backup)?.until) },
+    preview: rec(o.preview) === undefined ? null : { sections: size(rec(o.preview)?.sections), bytes: size(rec(o.preview)?.bytes) },
   };
+}
+
+const ORIGINAL_DAYS: Record<InkOriginal, number> = { "1d": 1, "7d": 7, "30d": 30, "90d": 90, "1y": 365, forever: Number.POSITIVE_INFINITY };
+const capOf = (c: InkCap): number => (c === "none" ? Number.POSITIVE_INFINITY : c);
+
+/** Whether a choice keeps less original ink than the one before it: a shorter time, or a smaller cap. Then it is asked first. */
+export function keepsLess(before: { original?: InkOriginal; cap?: InkCap }, next: { original?: InkOriginal; cap?: InkCap }): boolean {
+  if (next.original !== undefined && before.original !== undefined && ORIGINAL_DAYS[next.original] < ORIGINAL_DAYS[before.original]) return true;
+  if (next.cap !== undefined && before.cap !== undefined && capOf(next.cap) < capOf(before.cap)) return true;
+  return false;
+}
+
+/** The question asked before a choice that keeps less: what it removes, from the Mac's preview (null: the Mac did not say). */
+export function keepsLessWords(preview: { readonly sections: number; readonly bytes: number } | null): string {
+  const after = " It goes from every device a day from now; until then, changing this back keeps it.";
+  if (preview === null) return "This may remove kept original ink for good, and Lära on your Mac cannot say how much just now." + after;
+  if (preview.sections === 0) return "This removes no kept original ink now; later ink goes sooner.";
+  return "This removes the kept original ink of " + preview.sections + (preview.sections === 1 ? " section" : " sections") + " (" + sizeWords(preview.bytes) + ") for good." + after;
 }
 
 /** A size in plain words: "340 KB", "1.4 MB", "12 MB", "1.2 GB". */
@@ -92,6 +116,12 @@ export function dayWords(at: number, now: number, offsetMinutes = 0): string {
   return "on " + date.getUTCDate() + " " + MONTHS[date.getUTCMonth()];
 }
 
+/** A date in words: "3 January". */
+function dateWords(at: number): string {
+  const d = new Date(at);
+  return d.getUTCDate() + " " + MONTHS[d.getUTCMonth()];
+}
+
 /** One line under the kept ink: what is kept and when the next goes. */
 export function keptLine(k: StorageFacts["keptInk"], now: number, offsetMinutes = 0): string {
   if (k.sections === 0) return "No original ink is kept now: converted sections keep it only until it is due to go.";
@@ -109,5 +139,6 @@ export function storageRows(f: StorageFacts): { readonly id: string; readonly ti
     { id: "pictures", title: "Pictures", size: sizeWords(f.pictures.bytes), note: "Sections kept as pictures." },
     { id: "previews", title: "Previews", size: sizeWords(f.previews.bytes), note: "The small pictures of your notes in the Library." },
     { id: "explainers", title: "Explainers", size: sizeWords(f.explainers.bytes), note: plural(f.explainers.count, "explainer", "explainers") + " the tutor made for you." },
+    ...(f.backup !== null ? [{ id: "backup", title: "Earlier notes", size: sizeWords(f.backup.bytes), note: "Your notes as they were before removed ink was given back to the disk, kept until " + dateWords(f.backup.until) + " in case it was removed by mistake." }] : []),
   ];
 }

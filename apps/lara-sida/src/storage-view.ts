@@ -7,7 +7,7 @@
 import { API_SETTINGS, DEFAULT_INK_CAP, INK_CAPS, type InkCap, type InkOriginal, parseSettings, settingsBody } from "./canvas-api.ts";
 import { el, getJson, must, ok, sendJson } from "./dom.ts";
 import { ORIGINAL_CHOICES } from "./section-objects.ts";
-import { API_STORAGE, capPages, capWords, keptLine, keptShare, keptWords, parseStorage, storageRows } from "./storage-data.ts";
+import { API_STORAGE, capPages, capWords, keepsLess, keepsLessWords, keptLine, keptShare, keptWords, parseStorage, storageRows } from "./storage-data.ts";
 
 export function mountStorage(): { load(): Promise<void> } {
   const original = must<HTMLSelectElement>("#ink-original");
@@ -19,6 +19,45 @@ export function mountStorage(): { load(): Promise<void> } {
   const rows = must<HTMLElement>("#storage-rows");
   original.replaceChildren(...ORIGINAL_CHOICES.map(([id, label]) => el("option", { text: label, attrs: { value: id } })));
   let capNow: InkCap = DEFAULT_INK_CAP;
+  let originalNow: InkOriginal = "30d";
+  const ask = must<HTMLElement>("#ink-confirm");
+  const askWords = must<HTMLElement>("#ink-confirm-words");
+  const askYes = must<HTMLButtonElement>("#ink-confirm-yes");
+  const askNo = must<HTMLButtonElement>("#ink-confirm-no");
+  /** The answer to the open question: true to make the choice. */
+  let answer: ((yes: boolean) => void) | null = null;
+  let askedFrom: HTMLElement | null = null;
+  const close = (yes: boolean): void => {
+    ask.hidden = true;
+    const a = answer;
+    answer = null;
+    askedFrom?.focus();
+    a?.(yes);
+  };
+  askYes.addEventListener("click", () => close(true));
+  askNo.addEventListener("click", () => close(false));
+  ask.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") close(false);
+  });
+  /**
+   * A choice that keeps less is asked once, with what it removes now (the Mac's preview); one that keeps more, or one
+   * that removes nothing now, is made at once.
+   */
+  const confirmed = async (patch: { original?: InkOriginal; cap?: InkCap }, from: HTMLElement): Promise<boolean> => {
+    if (!keepsLess({ original: originalNow, cap: capNow }, patch)) return true;
+    const q = new URLSearchParams();
+    if (patch.original !== undefined) q.set("original", patch.original);
+    if (patch.cap !== undefined) q.set("cap", String(patch.cap));
+    const got = await getJson(API_STORAGE + "?" + q.toString());
+    const preview = ok(got) ? (parseStorage(got.body)?.preview ?? null) : null;
+    if (preview !== null && preview.sections === 0) return true;
+    answer?.(false);
+    askWords.textContent = keepsLessWords(preview);
+    ask.hidden = false;
+    askedFrom = from;
+    askNo.focus();
+    return new Promise((resolve) => (answer = resolve));
+  };
 
   const showCap = (c: InkCap): void => {
     const words = capWords(c) + ", " + capPages(c);
@@ -34,26 +73,38 @@ export function mountStorage(): { load(): Promise<void> } {
   original.addEventListener("change", () => {
     const pick = ORIGINAL_CHOICES.find(([id]) => id === original.value);
     if (pick === undefined) return;
-    void save({ original: pick[0] }, pick[0] === "forever" ? "Original ink is kept, within Keep at most." : "Original ink is kept for " + pick[1] + " after converting.").then(() => load());
+    void (async () => {
+      if (!(await confirmed({ original: pick[0] }, original))) {
+        original.value = originalNow;
+        said.textContent = "Nothing changed.";
+        return;
+      }
+      await save({ original: pick[0] }, pick[0] === "forever" ? "Original ink is kept, within Keep at most." : "Original ink is kept for " + pick[1] + " after converting.");
+      await load();
+    })();
   });
   // The words follow the thumb; the choice is kept when it is let go.
   cap.addEventListener("input", () => showCap(INK_CAPS[Number(cap.value)] ?? DEFAULT_INK_CAP));
   cap.addEventListener("change", () => {
     const next = INK_CAPS[Number(cap.value)] ?? DEFAULT_INK_CAP;
     if (next === capNow) return;
-    void save({ cap: next }, next === "none" ? "No limit: original ink goes only by time." : "Keeping at most " + capWords(next) + " of original ink.").then((done) => {
+    void (async () => {
+      const yes = await confirmed({ cap: next }, cap);
+      const done = yes && (await save({ cap: next }, next === "none" ? "No limit: original ink goes only by time." : "Keeping at most " + capWords(next) + " of original ink."));
+      if (!yes) said.textContent = "Nothing changed.";
       if (done) capNow = next;
       else cap.value = String(INK_CAPS.indexOf(capNow));
       showCap(capNow);
       void load();
-    });
+    })();
   });
 
   async function load(): Promise<void> {
     const [settingsAnswer, storageAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(API_STORAGE)]);
     if (ok(settingsAnswer)) {
       const s = parseSettings(settingsAnswer.body);
-      original.value = s.ink.original ?? "30d";
+      originalNow = s.ink.original ?? "30d";
+      original.value = originalNow;
       capNow = s.ink.cap ?? DEFAULT_INK_CAP;
       cap.value = String(INK_CAPS.indexOf(capNow));
       showCap(capNow);

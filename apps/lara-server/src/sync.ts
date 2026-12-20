@@ -20,6 +20,8 @@ import {
   HEADER_TS,
   isChangeKind,
   isPurgedStub,
+  isPurgedStubAdd,
+  entryTargets,
   checkProjectPayload,
   isProjectKind,
   checkLibraryPayload,
@@ -88,6 +90,13 @@ export function checkEntry(entry: Entry): void {
   }
 }
 
+/** A device's entry that would remove ink for good: a purge, or a stub of a stroke the log has not purged. */
+function removesInk(entry: Entry, turn: { purged(target: string): boolean }): boolean {
+  if (entry.kind === "stroke.purge") return true;
+  if (!isPurgedStubAdd(entry.kind, entry.payload)) return false;
+  return !entryTargets(entry).every((t) => turn.purged(t));
+}
+
 const plain = (status: number, message: string): Response =>
   new Response(message + "\n", { status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
 
@@ -144,7 +153,10 @@ export async function handleSync(deps: SyncDeps, request: Request): Promise<Resp
       const push = validatePushBody(parseJson(new TextDecoder().decode(body)));
       if (push.device !== device) throw new ContractError("the body's device is not the signing device");
       for (const e of push.entries) checkEntry(e);
-      const result = await deps.log.append(push.entries);
+      // Only the Mac removes ink for good (its sweep, canvas.ts sweepInk), and the log gives back the bytes of what a
+      // purge names: a device's new purge, or a new stub of a stroke not yet purged, is not stored (nor said held), so
+      // no device, by a fault or on purpose, takes ink away. The same entry again, or a stub of a purged stroke, is.
+      const result = await deps.log.appendLocal((turn) => push.entries.filter((e) => turn.hasId(e.id) || !removesInk(e, turn)));
       if (result.gaps.length > 0) deps.onGaps?.(result.gaps);
       return json(200, { v: 1, have: result.have });
     }

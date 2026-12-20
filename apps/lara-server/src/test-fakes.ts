@@ -54,6 +54,13 @@ export function memoryLogFiles(): LogFiles & { data: Map<string, Uint8Array>; ap
     async remove(path: string) {
       data.delete(path);
     },
+    // A hard link: the bytes under the new name stay as they are when the old name is replaced.
+    async link(existing: string, newPath: string) {
+      const d = data.get(existing);
+      if (d === undefined) throw new Error("no such file: " + existing);
+      if (data.has(newPath)) throw new Error("the file exists: " + newPath);
+      data.set(newPath, d);
+    },
   };
   return fake;
 }

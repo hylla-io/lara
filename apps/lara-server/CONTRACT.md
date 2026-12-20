@@ -763,8 +763,10 @@ The one rule, wherever a stub is met: it is the purge of that stroke, carried in
 (lara-delat `isPurgedStubAdd`). `/sync/pull` sends it as the log holds it, to a device that had not
 seen the add; every fold (the Mac's index, a device's board, the agent's view, the page list's
 counts, the erased list) treats it exactly as a `stroke.purge` of that id: gone for good, no later
-add or show brings it back. `/sync/push` takes one (and so does the applet's own check): a device
-that compacted its own copy may send it again, and a refused stub would refuse its whole batch. A
+add or show brings it back. `/sync/push` takes one without refusing the batch (and so does the applet's own check): a device
+that compacted its own copy may send it again. Only the Mac removes ink for good: a pushed entry the log does not
+hold yet that is a `stroke.purge`, or a stub of a stroke no purge names, is not stored and not in `have`; the rest of
+the batch is. A
 device whose board held the whole stroke turns it into the stub when the purge arrives (lara-delat
 `stubPurged`), so it keeps no bytes of it either.
 

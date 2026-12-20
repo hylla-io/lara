@@ -109,6 +109,18 @@ test("a region keeps when it was first converted; converting again restarts noth
   expect(foldCanvas(purged, "p1").regions[0]?.inkRemoved).toEqual({ days: 7 });
 });
 
+test("Back to my ink restarts the kept time: a result after it keeps the ink the full time from then", () => {
+  const shape = { id: "r1", rect: { x: 0, y: 0, w: 1, h: 1 }, strokeIds: ["a"] };
+  const list = [
+    e("canvas.region.set", { v: 1, page: "p1", region: shape }, 1),
+    e("canvas.region.state", { v: 1, page: "p1", region: "r1", state: "converted", result: { kind: "text", text: "x" } }, 100),
+    e("canvas.region.state", { v: 1, page: "p1", region: "r1", state: "ink" }, 150),
+  ];
+  expect(foldCanvas(list, "p1").regions[0]).not.toHaveProperty("converted");
+  const again = [...list, e("canvas.region.state", { v: 1, page: "p1", region: "r1", state: "converted", result: { kind: "text", text: "y" } }, 900)];
+  expect(foldCanvas(again, "p1").regions[0]).toMatchObject({ converted: 900 });
+});
+
 test("Keep this ink is kept for every device: a set without it leaves the last choice", () => {
   const shape = { id: "r1", rect: { x: 0, y: 0, w: 1, h: 1 }, strokeIds: [] };
   const kept = [e("canvas.region.set", { v: 1, page: "p1", region: { ...shape, keepInk: true } })];

@@ -46,6 +46,12 @@ import {
   type Settings,
   type SettingsPatch,
   DEFAULT_SETTINGS,
+  type InkCap,
+  type InkOriginal,
+  capBytes,
+  isPageMark,
+  isPageRemoved,
+  originalDays,
 } from "lara-delat";
 import type { ChangeLog, IndexRow, LocalTurn } from "./changelog.ts";
 import { MAC_PAGE_DEVICE } from "./store.ts";
@@ -114,6 +120,25 @@ export interface CanvasStore {
   keptInk(): Promise<KeepPlan & { readonly cap: ReturnType<typeof inkCapOf>; readonly original: ReturnType<typeof inkOriginalOf> }>;
   /** The strokes of a page that a converted section keeps out of sight, by stroke id: the section's id. */
   heldInk(page: string): Promise<Map<string, string>>;
+  /** What the kept-ink choices given would remove now (the rest as set): asked before a choice that keeps less is made. */
+  purgePreview(choice: { readonly original?: InkOriginal; readonly cap?: InkCap }): Promise<{ readonly sections: number; readonly bytes: number }>;
+}
+
+/** No kept ink is removed this soon after the server starts: a clock or a setting that is wrong can still be seen to. */
+export const PURGE_AFTER_START_MS = 10 * 60_000;
+/** A setting that keeps less ink waits this long, from when the Mac first saw it, before the sweep uses it. */
+export const SETTING_HOLD_MS = 86_400_000;
+
+/** The choice that keeps more of two: the longer kept time, the larger cap ("forever" and "none" keep the most). */
+export function looserOriginal(a: InkOriginal, b: InkOriginal): InkOriginal {
+  const da = originalDays(a);
+  const db = originalDays(b);
+  return da === null ? a : db === null ? b : da >= db ? a : b;
+}
+export function looserCap(a: InkCap, b: InkCap): InkCap {
+  const ba = capBytes(a);
+  const bb = capBytes(b);
+  return ba === null ? a : bb === null ? b : ba >= bb ? a : b;
 }
 
 /** stroke.purge is read too: a section whose original ink was removed says so. */
@@ -125,9 +150,29 @@ export function createCanvasStore(options: {
   newId: () => string;
   /** A stroke's bytes as the log holds them (its add's line); given in tests to stand for large ink. */
   inkBytes?: (row: IndexRow) => number;
+  /** Whether the Mac holds a picture's bytes: a section kept as a picture keeps its ink until it does. */
+  blobHeld?: (key: string) => boolean;
+  /**
+   * The sweep's guards (see sweepInk): no purge in the first afterStartMs after this store is made, and a setting that
+   * keeps less is used only holdMs after this server first saw it (until then, the looser of it and the one before).
+   */
+  guard?: { readonly afterStartMs?: number; readonly holdMs?: number };
 }): CanvasStore {
   const inkBytes = options.inkBytes ?? ((row: IndexRow) => row.bytes);
   const { log } = options;
+  const startedAt = options.now();
+  const afterStartMs = options.guard?.afterStartMs ?? PURGE_AFTER_START_MS;
+  const holdMs = options.guard?.holdMs ?? SETTING_HOLD_MS;
+  /** When this server first saw each settings entry (by its position); those in the log at the start, at the start. */
+  const settingsSeen = new Map<number, number>();
+  let seenUpTo = 0;
+  const noteSettingsSeen = (): void => {
+    const rows = log.rows();
+    const t = options.now();
+    for (let i = rows.length - 1; i >= 0 && rows[i]!.at > seenUpTo; i--) if (rows[i]!.kind === KIND_SETTINGS_SET && !settingsSeen.has(rows[i]!.at)) settingsSeen.set(rows[i]!.at, t);
+    seenUpTo = rows.at(-1)?.at ?? 0;
+  };
+  noteSettingsSeen();
   const checkPage = (page: string): void => {
     if (!isPageId(page)) throw new CanvasInputError("page must be 1 to 64 of a-z, 0-9 and -, starting with a letter or digit");
   };
@@ -164,6 +209,7 @@ export function createCanvasStore(options: {
   let blobsCache = new Set<string>();
 
   const settings = async (): Promise<Settings> => {
+    noteSettingsSeen();
     const rows = log.rows();
     let last = 0;
     for (let i = rows.length - 1; i >= 0; i--) {
@@ -193,16 +239,31 @@ export function createCanvasStore(options: {
     const rows = log.rows();
     const lastAt = new Map<string, number>();
     const bytes = new Map<string, number>();
+    // A device's clock may be behind: a section's converted time counts from no earlier than the newest time the Mac
+    // itself had written before that result arrived (its arrival is later than that), so a wrong clock never ages ink.
+    const floors = new Map<number, number>();
+    let macTime = 0;
     for (const r of rows) {
       if (r.page !== null && CANVAS_KINDS.has(r.kind)) lastAt.set(r.page, r.at);
       if (r.kind === "stroke.add") for (const t of r.targets) if (!bytes.has(t)) bytes.set(t, inkBytes(r));
+      if (r.kind === "canvas.region.state" && r.time < macTime) floors.set(r.at, macTime);
+      if (r.device === MAC_PAGE_DEVICE && r.time > macTime) macTime = r.time;
     }
+    // A page in the trash can be restored: its kept ink waits until it is (lara-delat page-life.ts).
+    const marks = (await log.select((r) => r.page !== null && isPageMark(r.kind))).map((x) => x.entry);
     const out: KeptSection[] = [];
     const strokes = new Map<string, readonly string[]>();
     for (const [page, at] of [...lastAt].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
       let had = keptByPage.get(page);
-      if (had === undefined || had.at !== at) keptByPage.set(page, (had = { at, regions: (await fold(page)).regions.filter((r) => inkKept(r)) }));
+      if (had === undefined || had.at !== at) {
+        const list = await log.select((row) => row.page === page && CANVAS_KINDS.has(row.kind));
+        const fair = list.map((x) => (floors.has(x.at) ? { at: x.at, entry: { ...x.entry, time: floors.get(x.at)! } } : x));
+        keptByPage.set(page, (had = { at, regions: foldCanvas(fair, page).regions.filter((r) => inkKept(r)) }));
+      }
+      if (marks.length > 0 && isPageRemoved(rows, marks, page)) continue;
       for (const r of had.regions) {
+        // A picture is drawn from its ink until the Mac holds the picture itself.
+        if (r.result?.kind === "image" && (r.image === undefined || (options.blobHeld !== undefined && !options.blobHeld(r.image.blob)))) continue;
         let n = 0;
         for (const id of r.strokeIds) n += bytes.get("stroke:" + page + "/" + id) ?? 0;
         out.push({ page, region: r.id, converted: r.converted!, bytes: n, pinned: r.keepInk === true });
@@ -213,15 +274,25 @@ export function createCanvasStore(options: {
     keptAt = head;
     return keptCache;
   };
+  /** The rules the sweep uses: the settings, except that one keeping less waits holdMs from when it was first seen. */
+  const rules = async (s: Settings): Promise<{ original: InkOriginal; cap: InkCap }> => {
+    noteSettingsSeen();
+    const now = options.now();
+    const before = foldSettings(await log.select((row) => row.kind === KIND_SETTINGS_SET && (settingsSeen.get(row.at) ?? now) <= now - holdMs));
+    return { original: looserOriginal(inkOriginalOf(s), inkOriginalOf(before)), cap: looserCap(inkCapOf(s), inkCapOf(before)) };
+  };
   const plan = async (): Promise<{ plan: KeepPlan; strokes: Map<string, readonly string[]>; s: Settings }> => {
     const s = await settings();
     const k = await kept();
-    return { plan: keepPlan(k.kept, { original: inkOriginalOf(s), cap: inkCapOf(s) }, options.now()), strokes: k.strokes, s };
+    return { plan: keepPlan(k.kept, await rules(s), options.now()), strokes: k.strokes, s };
   };
   // One sweep at a time: a page opened during the daily sweep waits for it, and never writes a purge twice.
   let sweeping: Promise<number> | null = null;
   const sweepInk = (): Promise<number> =>
-    (sweeping ??= (async () => {
+    // Outside the one-at-a-time promise: a run that ended before its first await would never let go of it.
+    options.now() - startedAt < afterStartMs
+      ? Promise.resolve(0)
+      : (sweeping ??= (async () => {
       try {
         const { plan: p, strokes } = await plan();
         if (p.due.length === 0) return 0;
@@ -313,6 +384,13 @@ export function createCanvasStore(options: {
       return out;
     },
     sweepInk,
+    async purgePreview(choice) {
+      const s = await settings();
+      const k = await kept();
+      const p = keepPlan(k.kept, { original: choice.original ?? inkOriginalOf(s), cap: choice.cap ?? inkCapOf(s) }, options.now());
+      const size = new Map(k.kept.map((x) => [x.page + "/" + x.region, x.bytes]));
+      return { sections: p.due.length, bytes: p.due.reduce((n, d) => n + (size.get(d.page + "/" + d.region) ?? 0), 0) };
+    },
     async keptInk() {
       const { plan: p, s } = await plan();
       return { ...p, cap: inkCapOf(s), original: inkOriginalOf(s) };

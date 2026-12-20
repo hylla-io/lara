@@ -17,8 +17,12 @@
  * byte for byte. The new file is written beside the old one (changes.jsonl.compact), synced, and
  * renamed over it; the index is then built from the new bytes. It runs in the write turn, and every
  * read by byte range does too, so no read takes an old offset into the new file.
+ *
+ * The old file is kept: just before the rename it gets a second name, changes.jsonl.before-<ms> (a hard link, so
+ * no byte is copied), and stays for 30 days (BACKUP_KEEP_MS). One such copy at most: while one is younger than
+ * that, no compaction runs, so a purge that should not have happened can still be undone from it.
  */
-import { mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
+import { link, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   type Conflict,
@@ -54,7 +58,27 @@ export interface LogFiles {
   rename?(from: string, to: string): Promise<void>;
   /** Removes a file; nothing happens when it does not exist. */
   remove?(path: string): Promise<void>;
+  /** Gives an existing file a second name (a hard link), then syncs the folder where the system allows. */
+  link?(existing: string, newPath: string): Promise<void>;
 }
+
+/** How long the log as it was before a compaction is kept beside it. */
+export const BACKUP_KEEP_MS = 30 * 86_400_000;
+/** The name of the kept copy, before the time (epoch ms) of the compaction that made it. */
+export const BACKUP_PREFIX = "changes.jsonl.before-";
+
+const syncFolder = async (dir: string): Promise<void> => {
+  try {
+    const folder = await open(dir, "r");
+    try {
+      await folder.sync();
+    } finally {
+      await folder.close();
+    }
+  } catch {
+    // Not every system allows it; the name is made, only its durability through a power cut is less sure.
+  }
+};
 
 export const nodeLogFiles: LogFiles = {
   // fsync (FileHandle.sync, which Bun implements) before the write counts as done.
@@ -109,17 +133,12 @@ export const nodeLogFiles: LogFiles = {
   },
   async rename(from, to) {
     await rename(from, to);
-    // The folder holds the name: syncing it keeps the rename through a power cut. Not every system allows it.
-    try {
-      const folder = await open(dirname(to), "r");
-      try {
-        await folder.sync();
-      } finally {
-        await folder.close();
-      }
-    } catch {
-      // The rename is done; only its durability through a power cut is less sure.
-    }
+    // The folder holds the name: syncing it keeps the rename through a power cut.
+    await syncFolder(dirname(to));
+  },
+  async link(existing, newPath) {
+    await link(existing, newPath);
+    await syncFolder(dirname(newPath));
   },
   async remove(path) {
     await rm(path, { force: true });
@@ -165,6 +184,8 @@ export interface Compacted {
   readonly before: number;
   readonly after: number;
   readonly stubbed: number;
+  /** Set when nothing was compacted because the copy kept from the last one is still young: when it may go. */
+  readonly waitUntil?: number;
 }
 
 export interface Caps {
@@ -190,6 +211,8 @@ export interface LocalTurn {
   nextSeq(device: string): number;
   has(target: string): boolean;
   hasId(id: string): boolean;
+  /** Whether a stroke.purge names this target ("stroke:<page>/<id>"). */
+  purged(target: string): boolean;
 }
 
 export interface ChangeLog {
@@ -260,9 +283,16 @@ export function highestOf(values: Iterable<number>): number {
   return top;
 }
 
-export async function openChangeLog(options: { dir: string; files?: LogFiles; caps?: Caps }): Promise<ChangeLog> {
+export async function openChangeLog(options: {
+  dir: string;
+  files?: LogFiles;
+  caps?: Caps;
+  /** The copy of the old file a compaction keeps (see the top of this file); false only in tests that compact often. */
+  backup?: false | { readonly now?: () => number; readonly keepMs?: number };
+}): Promise<ChangeLog> {
   const files = options.files ?? nodeLogFiles;
   const path = join(options.dir, "log", "changes.jsonl");
+  const backup = options.backup === false ? null : { now: options.backup?.now ?? Date.now, keepMs: options.backup?.keepMs ?? BACKUP_KEEP_MS };
   /** Where a compaction writes the new file before the rename. */
   const temp = path + ".compact";
   let rows: Row[] = [];
@@ -442,8 +472,23 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
     const before = size;
     const picked = rows.filter(reclaimableRow);
     if (picked.length === 0) return { before, after: before, stubbed: 0 };
-    const { writeAll, rename: move } = files;
+    const { writeAll, rename: move, link: keep, remove } = files;
     if (writeAll === undefined || move === undefined) throw new Error("these log files cannot be rewritten, so the log is not compacted");
+    // The copy the last compaction kept: while it is young, nothing is compacted; once old, it goes after this one.
+    let oldCopies: string[] = [];
+    let copy: string | null = null;
+    if (backup !== null) {
+      if (keep === undefined || remove === undefined) throw new Error("these log files cannot keep a copy of the log, so the log is not compacted");
+      const t = backup.now();
+      oldCopies = (await files.list(dirname(path))).filter((n) => n.startsWith(BACKUP_PREFIX));
+      // A name whose time does not read, or reads later than now (a clock set back), counts as young.
+      const young = oldCopies.map((n) => Number(n.slice(BACKUP_PREFIX.length))).filter((at) => !Number.isSafeInteger(at) || at > t || t - at < backup.keepMs);
+      if (young.length > 0) {
+        const until = Math.max(...young.map((at) => (Number.isSafeInteger(at) ? at + backup.keepMs : Number.MAX_SAFE_INTEGER)));
+        return { before, after: before, stubbed: 0, waitUntil: until };
+      }
+      copy = join(dirname(path), BACKUP_PREFIX + t);
+    }
     const raw = (await files.readAll(path)) ?? new Uint8Array();
     if (raw.length !== size) {
       stale = true;
@@ -476,16 +521,29 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
       await files.remove?.(temp).catch(() => undefined);
       throw e;
     }
+    if (copy !== null) {
+      try {
+        // The old file keeps a second name; the rename below then leaves it whole under that name.
+        await keep!.call(files, path, copy);
+      } catch (e) {
+        await files.remove?.(temp).catch(() => undefined);
+        throw e;
+      }
+    }
     try {
       await move.call(files, temp, path);
     } catch (e) {
       // Whichever file is in place now, the index is read from it again before the next read or write.
       stale = true;
       await files.remove?.(temp).catch(() => undefined);
+      // The copy is the file still in place: it is not a copy of anything older, so it goes.
+      if (copy !== null) await files.remove?.(copy).catch(() => undefined);
       await load().catch(() => undefined);
       throw e;
     }
     indexAll(out);
+    // The new copy is in place: the ones older than the keep time go now, so one copy at most is kept.
+    for (const n of oldCopies) await remove!.call(files, join(dirname(path), n)).catch(() => undefined);
     return { before, after: out.length, stubbed: picked.length };
   };
 
@@ -506,6 +564,7 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
           },
           has: (target) => targets.has(target),
           hasId: (id) => byId.has(id),
+          purged: (target) => purgedTargets.has(target),
         };
         return store(build(turn));
       }),

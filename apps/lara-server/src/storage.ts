@@ -53,6 +53,32 @@ export interface StorageReport {
   readonly pictures: { readonly bytes: number };
   readonly previews: { readonly bytes: number };
   readonly explainers: { readonly bytes: number; readonly count: number };
+  /** The change log as it was before the last time removed ink was given back, kept for a while (changelog.ts). */
+  readonly backup: { readonly bytes: number; readonly until: number } | null;
+  /** With ?original=&cap=: what those choices would remove now. */
+  readonly preview?: { readonly sections: number; readonly bytes: number };
+}
+
+/** The copy of the change log a compaction kept in the log folder (changelog.ts BACKUP_PREFIX): its size and when it may go. */
+export async function logBackup(dir: string, prefix: string, keepMs: number): Promise<{ bytes: number; until: number } | null> {
+  let names: string[];
+  try {
+    names = (await readdir(dir)).filter((n) => n.startsWith(prefix));
+  } catch {
+    return null;
+  }
+  let bytes = 0;
+  let until = 0;
+  for (const n of names) {
+    try {
+      bytes += (await stat(join(dir, n))).size;
+      const at = Number(n.slice(prefix.length));
+      until = Math.max(until, Number.isSafeInteger(at) ? at + keepMs : 0);
+    } catch {
+      // Gone since it was listed.
+    }
+  }
+  return names.length === 0 ? null : { bytes, until };
 }
 
 export interface StorageDeps {
@@ -63,10 +89,12 @@ export interface StorageDeps {
   readonly explainers: () => Promise<{ readonly bytes: number; readonly count: number }>;
   /** A page's name, or null when the page has none (the id is said then). */
   readonly titleOf: (page: string) => Promise<string | null>;
+  readonly backup?: () => Promise<{ readonly bytes: number; readonly until: number } | null>;
+  readonly preview?: () => Promise<{ readonly sections: number; readonly bytes: number }>;
 }
 
 export async function storageReport(deps: StorageDeps): Promise<StorageReport> {
-  const [k, pictures, previews, explainers] = await Promise.all([deps.keptInk(), deps.pictures(), deps.previews(), deps.explainers()]);
+  const [k, pictures, previews, explainers, backup, preview] = await Promise.all([deps.keptInk(), deps.pictures(), deps.previews(), deps.explainers(), deps.backup?.() ?? null, deps.preview?.()]);
   const next = k.next === null ? null : { at: k.next.at, page: k.next.page, title: (await deps.titleOf(k.next.page)) ?? k.next.page };
   return {
     v: 1,
@@ -75,12 +103,17 @@ export async function storageReport(deps: StorageDeps): Promise<StorageReport> {
     pictures: { bytes: pictures },
     previews: { bytes: previews },
     explainers,
+    backup,
+    ...(preview !== undefined ? { preview } : {}),
   };
 }
 
 export const DAY_MS = 86_400_000;
 /** Purged bytes worth a rewrite of the log: below this the sweep leaves them for another day. */
 export const COMPACT_AT_BYTES = 4 * 1024 * 1024;
+
+/** The first daily sweep: just past the ten minutes after a start in which no kept ink goes (canvas.ts PURGE_AFTER_START_MS). */
+export const FIRST_SWEEP_MS = 11 * 60_000;
 
 export interface SweepTimer {
   set(run: () => void, ms: number): unknown;
@@ -93,13 +126,13 @@ export const realTimer: SweepTimer = {
 };
 
 /**
- * Runs the sweep once a day, the first a minute after the start (a server started each morning still sweeps). One run
+ * Runs the sweep once a day, the first FIRST_SWEEP_MS after the start (a server started each morning still sweeps). One run
  * at a time; a run that fails is logged and the next day tries again. stop() ends it.
  */
 export function startDailySweep(o: {
   readonly sweep: () => Promise<number>;
   /** The purged bytes compaction would give back, and the compaction itself; absent: no compaction. */
-  readonly compact?: { readonly reclaimable: () => number; readonly run: () => Promise<{ readonly before: number; readonly after: number }> };
+  readonly compact?: { readonly reclaimable: () => number; readonly run: () => Promise<{ readonly before: number; readonly after: number; readonly waitUntil?: number }> };
   readonly timer?: SweepTimer;
   readonly every?: number;
   readonly first?: number;
@@ -115,7 +148,7 @@ export function startDailySweep(o: {
       if (n > 0) o.log("lara-server: removed the kept original ink of " + n + (n === 1 ? " section" : " sections") + " (Settings › Storage)");
       if (o.compact !== undefined && o.compact.reclaimable() >= COMPACT_AT_BYTES) {
         const c = await o.compact.run();
-        o.log("lara-server: the change log gave back " + Math.max(0, c.before - c.after) + " bytes of removed ink");
+        if (c.waitUntil === undefined) o.log("lara-server: the change log gave back " + Math.max(0, c.before - c.after) + " bytes of removed ink");
       }
     } catch (e) {
       o.log("lara-server: the daily sweep of kept ink failed: " + (e as Error).message);
@@ -129,7 +162,7 @@ export function startDailySweep(o: {
       void runNow().then(() => schedule(o.every ?? DAY_MS));
     }, ms);
   };
-  schedule(o.first ?? 60_000);
+  schedule(o.first ?? FIRST_SWEEP_MS);
   return {
     stop() {
       stopped = true;

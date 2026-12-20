@@ -56,8 +56,8 @@ export interface ApiDeps {
   readonly heldInk?: (page: string) => Promise<ReadonlyMap<string, string>>;
   /** One section's ink, for "Show my ink": its visible strokes; null when the page has no such section. */
   readonly sectionInk?: (page: string, region: string) => Promise<readonly StrokeJson[] | null>;
-  /** Settings › Storage: what is kept and how much (storage.ts). */
-  readonly storage?: () => Promise<unknown>;
+  /** Settings › Storage: what is kept and how much (storage.ts); ?original=&cap= adds what those choices would remove. */
+  readonly storage?: (query: URLSearchParams) => Promise<unknown>;
   /** Told after a write that changed searchable text (sections, readings), so search can index it. */
   readonly textChanged?: () => void;
   readonly log: (line: string) => void;
@@ -136,7 +136,7 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
       }
       if (path === API_STORAGE) {
         if (deps.storage === undefined) return refuse(404, "not-found", "not found");
-        return json(200, await deps.storage());
+        return json(200, await deps.storage(query));
       }
       if (path === API_EXPORT) {
         if (deps.exporter === null) return refuse(403, "export-off", "the export is turned off on this server (--no-export)");

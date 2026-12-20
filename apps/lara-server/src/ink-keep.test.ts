@@ -119,7 +119,7 @@ class FakeTimer implements SweepTimer {
   }
 }
 
-test("the daily sweep: a minute after the start, then each day; compaction only when the removed ink is worth it; stop ends it", async () => {
+test("the daily sweep: just past the guarded first ten minutes after the start, then each day; compaction only when the removed ink is worth it; stop ends it", async () => {
   const timer = new FakeTimer();
   const said: string[] = [];
   let swept = 0;
@@ -131,7 +131,7 @@ test("the daily sweep: a minute after the start, then each day; compaction only 
     timer,
     log: (l) => said.push(l),
   });
-  expect(timer.waiting?.ms).toBe(60_000);
+  expect(timer.waiting?.ms).toBe(11 * 60_000);
   await timer.fire();
   expect([swept, compacted]).toEqual([1, 0]);
   expect(timer.waiting?.ms).toBe(DAY_MS);
@@ -164,5 +164,18 @@ test("Settings › Storage: kept ink against the cap, the next to go by name, an
     pictures: { bytes: 3 * MB },
     previews: { bytes: MB },
     explainers: { bytes: 2 * MB, count: 5 },
+    backup: null,
   });
+  // The kept copy of the log, and what a choice would remove, when asked.
+  const more = await storageReport({
+    keptInk: async () => ({ keptBytes: 0, pinnedBytes: 0, sections: 0, cap: 200, original: "30d", next: null }),
+    notes: () => ({ bytes: 0, pages: 0 }),
+    pictures: async () => 0,
+    previews: async () => 0,
+    explainers: async () => ({ bytes: 0, count: 0 }),
+    titleOf: async () => null,
+    backup: async () => ({ bytes: 7 * MB, until: 99 }),
+    preview: async () => ({ sections: 12, bytes: 30 * MB }),
+  });
+  expect(more).toMatchObject({ backup: { bytes: 7 * MB, until: 99 }, preview: { sections: 12, bytes: 30 * MB } });
 });

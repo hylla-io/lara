@@ -371,6 +371,8 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
           else delete old.cost;
         }
         if (change.state === "ink") {
+          // Back to my ink: the ink is the section again, so a later result keeps it for the full time anew.
+          delete old.converted;
           delete old.result;
           delete old.image;
           delete old.by;

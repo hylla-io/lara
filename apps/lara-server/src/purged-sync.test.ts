@@ -135,30 +135,32 @@ test("a purge across a compaction: the stub travels by pull, a device that held 
   expect(ids((await s.store.list("p1")).strokes)).toEqual(["s2", "s3"]);
 });
 
-test("a pushed stub is the purge of its stroke on every fold: a later add of its id never comes back", async () => {
+test("a device never removes ink on the Mac: its new purge, or its stub of a stroke no purge names, is not stored; the rest of its push is", async () => {
   const s = await server();
   const phone = await s.pair();
   const p = device(phone.device);
   await p.board.open();
-  // The phone's own entries: a stub of a stroke the server never saw whole, then a whole add of the same id.
-  await p.board.append("stroke.add", { v: 1, page: "p1", stroke: purgedStub("g") as unknown as Json });
-  await p.board.append("stroke.add", { v: 1, page: "p1", stroke: stroke("g", 5) });
+  // Another device's ink on the Mac, then the phone's own entries: a stub of that stroke, a purge of it, and a stroke.
+  await s.store.add("p1", JSON.stringify(stroke("m", 9)));
+  await p.board.append("stroke.add", { v: 1, page: "p1", stroke: purgedStub("m") as unknown as Json });
+  await p.board.append("stroke.purge", { v: 1, page: "p1", ids: ["m"], region: "r1", days: 0 });
   await p.board.append("stroke.add", { v: 1, page: "p1", stroke: stroke("k", 70) });
   expect((await round(s, phone, p, "")).push).toBe(200);
-  const list = await s.store.list("p1");
   const changes = await s.store.changes("p1", null);
-  expect(ids(list.strokes)).toEqual(["k"]);
-  expect(ids(changes.strokes)).toEqual(["k"]);
-  expect(changes.hidden).toEqual(["g"]);
-  expect(await s.store.some("p1", new Set(["g", "k"]))).toEqual([...changes.strokes]);
-  expect(foldPages({ rows: s.log.rows(), titled: [] })[0]!.strokes).toBe(1);
-  // The device's own fold is the same.
-  const f = visible(p.board.entries());
-  expect(ids(f.strokes)).toEqual(["k"]);
-  expect(f.hidden).toEqual(["g"]);
-  expect(foldPages({ rows: pageRowsOf(p.board.entries()), titled: [] })).toEqual(foldPages({ rows: s.log.rows(), titled: [] }));
-  // A hide of it is never offered back.
-  expect(erasedGroups(s.log.rows(), "p1")).toEqual([]);
+  expect(ids(changes.strokes)).toEqual(["k", "m"]);
+  expect(changes.hidden).toEqual([]);
+  expect(s.log.rows().map((r) => r.kind)).toEqual(["stroke.add", "stroke.add"]);
+  // Nothing of it is for compaction to give back.
+  expect(s.log.reclaimable()).toBe(0);
+  expect(foldPages({ rows: s.log.rows(), titled: [] })[0]!.strokes).toBe(2);
+  // A stub of a stroke the Mac's own purge names is taken: it removes nothing more.
+  await s.log.append([{ id: "99999999-0000-4000-8000-0000000000aa", device: "mac-page", seq: 1, time: 1, kind: "stroke.purge", payload: { v: 1, page: "p1", ids: ["m"], region: "r1", days: 0 } }]);
+  const q = await s.pair();
+  const d2 = device(q.device);
+  await d2.board.open();
+  await d2.board.append("stroke.add", { v: 1, page: "p1", stroke: purgedStub("m") as unknown as Json });
+  expect((await round(s, q, d2, "")).push).toBe(200);
+  expect(s.log.rows().filter((r) => r.stub).length).toBe(1);
 });
 
 test("a stub passes the server's check and the applet's, and a stroke that does not read is still refused", () => {

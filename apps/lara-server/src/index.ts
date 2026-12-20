@@ -20,11 +20,11 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
 import { siteLayout } from "lara-sida";
-import { MANIFEST_PATH, toBase64url } from "lara-delat";
+import { INK_ORIGINAL, type InkCap, type InkOriginal, isInkCap, MANIFEST_PATH, toBase64url } from "lara-delat";
 import { type Applet, appletFile, buildApplet, readTree, servedManifest } from "./applet.ts";
 import { rangeResponse } from "./range.ts";
 import { nodeBlobFiles, openBlobStore } from "./blobs.ts";
-import { type ChangeLog, nodeLogFiles, openChangeLog } from "./changelog.ts";
+import { BACKUP_KEEP_MS, BACKUP_PREFIX, type ChangeLog, nodeLogFiles, openChangeLog } from "./changelog.ts";
 import { deviceRegistryAt, parseCommand, runDeviceCommand, takeExitWithParent, watchParent } from "./cli.ts";
 import { privateTextFile } from "./files.ts";
 import { DEFAULT_MATH_URL, mathDoor } from "./math.ts";
@@ -71,7 +71,7 @@ import { strokeFromJson } from "linje";
 import { createSectionStore } from "./sections.ts";
 import { createSectionsApi } from "./sections-api.ts";
 import { createCanvasStore } from "./canvas.ts";
-import { folderBytes, startDailySweep, type StorageReport, storageReport } from "./storage.ts";
+import { folderBytes, logBackup, startDailySweep, type StorageReport, storageReport } from "./storage.ts";
 import { createCanvasApi } from "./canvas-api.ts";
 import { checkTypedClaim, createConverter, DEFAULT_CONVERT_TIMEOUT_MS } from "./convert.ts";
 import { type ConceptDoc, type EmbedSettings, indexFolder, makeEmbedder, meaningSearcher, meaningSwitch, type Meter, nodeIndexFiles, type Searcher, wordSearcher } from "./meaning.ts";
@@ -632,7 +632,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   log("lara-server: reader " + (reader.ready ? "ready, " + (reader.kind ?? "openrouter") + ", model " + reader.modelName + ((reader.fallbackModels ?? []).length > 0 ? ", then " + reader.fallbackModels!.join(", ") : "") : "not ready: " + reader.why));
   const readings = createReadingStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
   const sections = createSectionStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
-  const canvas = createCanvasStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
+  const canvas = createCanvasStore({ log: stores.log, now, newId: () => crypto.randomUUID(), blobHeld: (key) => stores.sync.blobs.size(key) !== null });
   // The searcher is chosen below, once the documents can be read; requests reach it through this.
   let searcher: Searcher = wordSearcher();
   const search: Searcher = {
@@ -997,8 +997,17 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     for (const k of keys) n += stores.sync.blobs.size(k) ?? 0;
     return n;
   };
-  const storage = (): Promise<StorageReport> =>
+  const choice = (q: URLSearchParams | undefined): { original?: InkOriginal; cap?: InkCap } | null => {
+    const o = q?.get("original");
+    const c = q?.get("cap");
+    const cap: unknown = c === null || c === undefined ? undefined : c === "none" ? "none" : Number(c);
+    const out = { ...(o !== null && o !== undefined && (INK_ORIGINAL as readonly string[]).includes(o) ? { original: o as InkOriginal } : {}), ...(cap !== undefined && isInkCap(cap) ? { cap } : {}) };
+    return Object.keys(out).length === 0 ? null : out;
+  };
+  const storage = (query?: URLSearchParams): Promise<StorageReport> =>
     storageReport({
+      backup: () => logBackup(join(options.dataDir, "log"), BACKUP_PREFIX, BACKUP_KEEP_MS),
+      ...(choice(query) !== null ? { preview: () => canvas.purgePreview(choice(query)!) } : {}),
       keptInk: () => canvas.keptInk(),
       notes: () => ({ bytes: stores.sync.log.bytes(), pages: stores.sync.log.pages() }),
       pictures: () => blobKeys("canvas.region.state", (p) => (p.image as { blob?: unknown } | undefined)?.blob),

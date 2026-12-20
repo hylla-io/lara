@@ -549,6 +549,25 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
               assert((await page.textContent("#storage-said")) === "Original ink is kept for 1 year after converting.", "said " + (await page.textContent("#storage-said")));
               await page.selectOption("#ink-original", "30d");
               await eventually("30 days again", async () => (await settingsNow()).original === "30d");
+              // A choice that keeps less asks once, with what it removes now (the Mac's preview, given here); Keep it changes nothing.
+              const preview = (url: URL): boolean => url.pathname === "/api/storage" && url.search !== "";
+              await page.route(preview, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ v: 1, keptInk: {}, preview: { sections: 12, bytes: 30_000_000 } }) }));
+              await page.selectOption("#ink-original", "7d");
+              await page.locator("#ink-confirm").waitFor({ state: "visible" });
+              const words = (await page.textContent("#ink-confirm-words")) ?? "";
+              assert(words.startsWith("This removes the kept original ink of 12 sections (30 MB) for good."), "the question reads " + JSON.stringify(words));
+              assert((await page.evaluate(() => document.activeElement?.id)) === "ink-confirm-no", "Keep it is not where the focus is");
+              await page.keyboard.press("Escape");
+              await page.locator("#ink-confirm").waitFor({ state: "hidden" });
+              await page.locator("#storage-said", { hasText: "Nothing changed." }).waitFor();
+              assert((await settingsNow()).original === "30d" && (await page.inputValue("#ink-original")) === "30d", "Keep it changed the choice");
+              await page.selectOption("#ink-original", "7d");
+              await page.locator("#ink-confirm").waitFor({ state: "visible" });
+              await page.click("#ink-confirm-yes");
+              await eventually("7 days kept once asked", async () => (await settingsNow()).original === "7d");
+              await page.unroute(preview);
+              await page.selectOption("#ink-original", "30d");
+              await eventually("30 days once more", async () => (await settingsNow()).original === "30d");
             }
             noErrors(watch, "storage " + name + " " + scheme);
             await ctx.close();

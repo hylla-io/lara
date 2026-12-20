@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { capPages, capWords, dayWords, keptLine, keptShare, keptWords, parseStorage, sizeWords, storageRows } from "./storage-data.ts";
+import { capPages, capWords, dayWords, keepsLess, keepsLessWords, keptLine, keptShare, keptWords, parseStorage, sizeWords, storageRows } from "./storage-data.ts";
 
 const DAY = 86_400_000;
 const answer = {
@@ -57,4 +57,26 @@ test("each other thing kept says what it is", () => {
   expect(rows.map((r) => [r.title, r.size])).toEqual([["Notes", "48 MB"], ["Pictures", "3.1 MB"], ["Previews", "900 KB"], ["Explainers", "2 MB"]]);
   expect(rows[0]!.note).toBe("Everything written on 12 pages, with what it was turned into; the kept ink is part of it.");
   expect(rows[3]!.note).toBe("1 explainer the tutor made for you.");
+});
+
+test("a choice that keeps less is asked first, with what it removes; one that keeps more is not", () => {
+  expect(keepsLess({ original: "30d", cap: 200 }, { original: "7d" })).toBe(true);
+  expect(keepsLess({ original: "30d", cap: 200 }, { original: "1y" })).toBe(false);
+  expect(keepsLess({ original: "forever", cap: 200 }, { original: "1y" })).toBe(true);
+  expect(keepsLess({ original: "30d", cap: "none" }, { cap: 10000 })).toBe(true);
+  expect(keepsLess({ original: "30d", cap: 200 }, { cap: 50 })).toBe(true);
+  expect(keepsLess({ original: "30d", cap: 50 }, { cap: 200 })).toBe(false);
+  expect(keepsLessWords({ sections: 12, bytes: 30_000_000 })).toBe("This removes the kept original ink of 12 sections (30 MB) for good. It goes from every device a day from now; until then, changing this back keeps it.");
+  expect(keepsLessWords({ sections: 1, bytes: 400_000 })).toStartWith("This removes the kept original ink of 1 section (400 KB) for good.");
+  expect(keepsLessWords(null)).toStartWith("This may remove kept original ink for good, and Lära on your Mac cannot say how much just now.");
+});
+
+test("the copy of the notes kept after a compaction is its own row, with the day it may go", () => {
+  const f = parseStorage({ ...answer, backup: { bytes: 40_000_000, until: Date.UTC(2027, 1, 9, 12) }, preview: { sections: 2, bytes: 5 } })!;
+  expect(f.backup).toEqual({ bytes: 40_000_000, until: Date.UTC(2027, 1, 9, 12) });
+  expect(f.preview).toEqual({ sections: 2, bytes: 5 });
+  const row = storageRows(f).at(-1)!;
+  expect(row).toEqual({ id: "backup", title: "Earlier notes", size: "40 MB", note: "Your notes as they were before removed ink was given back to the disk, kept until 9 February in case it was removed by mistake." });
+  expect(parseStorage(answer)!.backup).toBeNull();
+  expect(storageRows(parseStorage(answer)!).map((r) => r.id)).toEqual(["notes", "pictures", "previews", "explainers"]);
 });

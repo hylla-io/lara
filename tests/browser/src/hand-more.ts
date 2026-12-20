@@ -16,7 +16,7 @@ import { DEFAULT_METRICS, fromTraced } from "../../../packages/handstil/src/inde
 import { promptText, stored, writeCurrent } from "./hand.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { checkKeyboard } from "./keyboard.ts";
-import { contrastAtLeast, noRawWords, primaries, seenTimes, shotName } from "./hand-look.ts";
+import { contrastAtLeast, noRawWords, primaries, seenTimes, shotName } from "./look.ts";
 
 const SIZES = [
   ["ipad", { width: 1180, height: 820 }, "light"],

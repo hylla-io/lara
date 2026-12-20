@@ -44,8 +44,7 @@ export async function brandSteps(suite: Suite, browser: Browser, base: string): 
         const watch = watchPage(page);
         try {
           for (const path of PAGES) {
-            // Each page settles before the next: leaving mid-load would cancel its own API reads.
-            await page.goto(base + path, { waitUntil: "networkidle" });
+            await page.goto(base + path);
             const links = await headLinks(page);
             const rels = links.map((l) => l.rel + (l.type === "" ? "" : " " + l.type)).sort();
             assert(JSON.stringify(rels) === JSON.stringify(["apple-touch-icon", "icon image/png", "icon image/svg+xml", "manifest"]), path + ": the icon links are " + JSON.stringify(rels));

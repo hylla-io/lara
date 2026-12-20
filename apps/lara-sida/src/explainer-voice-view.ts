@@ -1,23 +1,23 @@
 /**
  * The voice of an explainer's player: one quiet line placed inside the player, right under Play (MountOptions.slot), so
- * it is on screen whenever Play is. With no narration made for the scene in the chosen voice it says "No voice yet."
- * beside one button, "Add voice: Heart, $0.0012", and a closed More that says where the captions go; pressing it
- * makes the narration (progress in the same place, "Making the voice: 7 of 19"), then the player plays with the
- * voice and the line says once what it cost. With one made it says which voice. A voice made for an earlier version
- * of the explainer is brought up to date by the server when the new sentences cost under a cent ("Updating the
- * voice: 3 of 24", then "Voice updated." once); else the line says so and offers "Update voice" at its price. "Change voice" opens a compact chooser below: the chosen voice first, the recommended few, the rest
- * behind chips; each row plays a sample and chooses; one small player stays at the top while the list scrolls.
+ * it is on screen whenever Play is. With no narration made for the scene in the chosen voice it shows one button,
+ * "Add voice: Heart, under a cent", and nothing else at rest: a closed More holds where the captions go and Change
+ * voice. Pressing Add voice makes the narration (progress in the same place, "Making the voice: 7 of 19"), then the
+ * player plays with the voice and the line says once what it cost. With one made it says which voice. A voice made
+ * for an earlier version of the explainer is brought up to date by the server when the new sentences cost under a
+ * cent ("Updating the voice: 3 of 24", then "Voice updated." once); else the line says so and offers "Update voice"
+ * at its price. Change voice opens a compact chooser below: the current voice first, the recommended few, the rest
+ * behind chips; each row's round Play plays its sample in place (and pauses it), and Choose chooses.
  *
  * Sound starts inside the tap: Add voice unlocks the player's own audio element before any await, and a sample's
  * tap plays a silent clip from this origin on the sample element at once, then the sample on the same element.
  * Nothing here moves the scroll position; focus moves only when the button it was on goes away.
  */
-import { type Answer, el } from "./dom.ts";
+import { type Answer, announce, el } from "./dom.ts";
 import { mediaSrc, needsMacWords } from "./transport.ts";
 import {
   VOICE_NOT_SET_UP,
   addLabel,
-  NO_VOICE_YET,
   OLDER_VOICE,
   updateLabel,
   UPDATING_PREFIX,
@@ -120,17 +120,14 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
   const add = el("button", { class: "btn ev-add", attrs: { type: "button" } });
   const change = el("button", { class: "btn quiet ev-change", text: "Change voice", attrs: { type: "button", "aria-expanded": "false", "aria-controls": "ev-pick" } });
   const where = el("p");
-  const more = el("details", { class: "more ev-more" }, [el("summary", { text: "More" }), el("div", { class: "body" }, [where])]);
-  const npName = el("b");
-  const npNote = el("span");
-  const npToggle = el("button", { class: "btn icon primary", attrs: { type: "button", "aria-label": "Pause" } }, [icon(PAUSE)]);
-  const nowPlaying = el("div", { class: "nowplaying ev-np" }, [npToggle, el("span", { class: "t" }, [npName, npNote])]);
-  const pin = el("ul", { class: "rows ev-pin", attrs: { "aria-label": "Your voice" } });
+  // Everything but the one action waits under More: where the captions go, and Change voice.
+  const more = el("details", { class: "more ev-more" }, [el("summary", { text: "More" }), el("div", { class: "body" }, [where, change])]);
+  const pin = el("ul", { class: "rows ev-pin", attrs: { "aria-label": "Current voice" } });
   const chips = el("div", { class: "chips ev-chips", attrs: { role: "group", "aria-label": "Show voices" } });
   const list = el("ul", { class: "rows ev-list", attrs: { "aria-label": "Other voices" } });
   const pickSay = el("p", { class: "ev-pick-say" });
-  const pick = el("section", { class: "ev-pick", attrs: { id: "ev-pick", "aria-label": "Choose a voice" } }, [nowPlaying, pin, chips, list, pickSay]);
-  const line = el("div", { class: "ev ev-line" }, [say, add, change, more]);
+  const pick = el("section", { class: "ev-pick", attrs: { id: "ev-pick", "aria-label": "Choose a voice" } }, [pin, chips, list, pickSay]);
+  const line = el("div", { class: "ev ev-line" }, [say, add, more]);
   root.replaceChildren(pick);
 
   let token = 0;
@@ -151,7 +148,6 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
     line.hidden = state === null;
     add.hidden = true;
     more.hidden = true;
-    change.hidden = true;
     if (state === null) return;
     if (!state.setUp) {
       // Said once on this device, under the first explainer it is true of; then left out: the captions follow the
@@ -165,21 +161,21 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
       say.textContent = VOICE_NOT_SET_UP;
       return;
     }
-    change.hidden = false;
+    where.textContent = state.where;
     if (state.narration !== null) {
       say.textContent = note ?? voiceLine(state.voice.name);
+      more.hidden = false;
       return;
     }
     if (state.updating !== undefined) {
-      change.hidden = true;
       // From the first moment the line shows, it says what is happening; the job's own progress follows.
       if (!say.textContent?.startsWith(UPDATING_PREFIX)) say.textContent = updatingWords({ state: "making", total: state.updating.total, progress: [] });
       return;
     }
-    say.textContent = state.older === true ? OLDER_VOICE : NO_VOICE_YET;
+    // At rest the button says it all ("Add voice: Heart, under a cent"); the line speaks only when it has news.
+    say.textContent = state.older === true ? OLDER_VOICE : "";
     add.textContent = (state.older === true ? updateLabel : addLabel)(state.voice.name, state.estimateUsd);
     add.hidden = false;
-    where.textContent = state.where;
     more.hidden = false;
   };
 
@@ -275,54 +271,63 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
   });
 
   // ---- the chooser ----
-  const showNp = (name: string, note: string): void => {
-    npToggle.hidden = false;
-    npName.textContent = name;
-    npNote.textContent = note;
+  // Each row's own round Play plays its sample in place and pauses it; its second line says what the sample is doing
+  // ("Getting the sample.", "Playing the sample."), so no box waits at the top with nothing in it.
+  const rowOf = (voice: string | null): HTMLElement | null => (voice === null ? null : pick.querySelector<HTMLElement>('.voice[data-voice="' + CSS.escape(voice) + '"]'));
+  const rowNote = (voice: string | null, words: string | null): void => {
+    const about = rowOf(voice)?.querySelector<HTMLElement>(".t span");
+    if (about === null || about === undefined) return;
+    about.textContent = words ?? about.dataset["about"] ?? "";
+    if (words !== null) announce(words);
   };
   const markPlaying = (): void => {
-    for (const row of pick.querySelectorAll<HTMLElement>(".voice")) row.classList.toggle("on", row.dataset.voice === sampling);
-  };
-  /** The small player keeps its place while the chooser is open, so a sample never moves the list. */
-  const idleNp = (): void => {
-    npToggle.hidden = true;
-    npName.textContent = "Samples";
-    npNote.textContent = "Press play on a voice to hear it.";
+    for (const row of pick.querySelectorAll<HTMLElement>(".voice")) {
+      const on = row.dataset["voice"] === sampling;
+      row.classList.toggle("on", on);
+      const b = row.querySelector<HTMLButtonElement>('button[data-action="sample"]');
+      const name = row.querySelector("b")?.textContent ?? "";
+      const playing = on && !audio.paused && !audio.src.endsWith(UNLOCK_SRC);
+      b?.setAttribute("aria-label", (playing ? "Pause the sample of " : "Play a sample of ") + name);
+      if (b !== null && b !== undefined) setIcon(b, playing ? PAUSE : PLAY);
+      if (!on) rowNote(row.dataset["voice"] ?? null, null);
+    }
   };
   function stopSample(): void {
     press += 1;
     audio.pause();
     sampling = null;
-    idleNp();
     markPlaying();
   }
   audio.addEventListener("playing", () => {
-    if (sampling !== null) npNote.textContent = "Sample";
-    npToggle.setAttribute("aria-label", "Pause");
-    setIcon(npToggle, PAUSE);
+    if (sampling === null || audio.src.endsWith(UNLOCK_SRC)) return;
+    rowNote(sampling, "Playing the sample.");
+    markPlaying();
   });
   audio.addEventListener("pause", () => {
-    npToggle.setAttribute("aria-label", "Play");
-    setIcon(npToggle, PLAY);
+    if (sampling !== null && !audio.src.endsWith(UNLOCK_SRC)) rowNote(sampling, null);
+    markPlaying();
   });
   audio.addEventListener("error", () => {
-    if (sampling !== null && !audio.src.endsWith(UNLOCK_SRC)) npNote.textContent = "The sample could not be played.";
-  });
-  npToggle.addEventListener("click", () => {
-    if (audio.paused) {
-      options.pausePlayer();
-      audio.play()?.catch(() => undefined);
-    } else audio.pause();
+    if (sampling !== null && !audio.src.endsWith(UNLOCK_SRC)) rowNote(sampling, "The sample could not be played.");
   });
 
   const sample = async (row: VoiceRow): Promise<void> => {
     if (voices === null) return;
+    // The same row again: its sample pauses, or plays on from where it was.
+    if (sampling === row.voice && audio.src !== "" && !audio.src.endsWith(UNLOCK_SRC)) {
+      if (audio.paused) {
+        options.pausePlayer();
+        audio.play()?.catch(() => undefined);
+      } else audio.pause();
+      return;
+    }
     press += 1;
     const mine = press;
     options.pausePlayer();
+    if (sampling !== null) rowNote(sampling, null);
     sampling = row.voice;
     markPlaying();
-    showNp(row.name, "Getting the sample.");
+    rowNote(row.voice, "Getting the sample.");
     // Inside the tap, before any await: this play() is what lets the element play the sample when it comes.
     audio.src = UNLOCK_SRC;
     try {
@@ -334,14 +339,14 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
     if (mine !== press) return;
     const url = answer.status === 200 ? (answer.body as { audio?: unknown } | null)?.audio : undefined;
     if (typeof url !== "string") {
-      npNote.textContent = refusalWords(answer.status, answer.body);
+      rowNote(row.voice, refusalWords(answer.status, answer.body));
       return;
     }
     // Inside Zephium the clip's bytes come through the host; a browser loads the path as it is.
     const src = await mediaSrc(url);
     if (mine !== press) return;
     if (src === null) {
-      npNote.textContent = needsMacWords("The sample cannot play inside ro yet.");
+      rowNote(row.voice, needsMacWords("The sample cannot play inside ro yet."));
       return;
     }
     audio.src = src;
@@ -349,8 +354,8 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
       await audio.play();
     } catch (e) {
       if (mine !== press) return;
-      if (nameOfError(e) === "NotAllowedError") npNote.textContent = "This browser blocked sound. Press play.";
-      else if (nameOfError(e) !== "AbortError") npNote.textContent = "The sample could not be played.";
+      if (nameOfError(e) === "NotAllowedError") rowNote(row.voice, "This browser blocked sound. Press play.");
+      else if (nameOfError(e) !== "AbortError") rowNote(row.voice, "The sample could not be played.");
     }
   };
 
@@ -372,14 +377,14 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
   };
 
   const rowView = (row: VoiceRow, chosen: boolean): HTMLLIElement => {
-    const play = el("button", { class: "btn icon", attrs: { type: "button", "aria-label": "Play a sample of " + row.name, "data-action": "sample" } }, [icon(PLAY)]);
+    const play = el("button", { class: "btn icon ev-play", attrs: { type: "button", "aria-label": "Play a sample of " + row.name, "data-action": "sample" } }, [icon(PLAY)]);
     play.addEventListener("click", () => void sample(row));
     const end: HTMLElement = chosen
-      ? el("span", { class: "end", text: "Your voice" })
+      ? el("span", { class: "end", text: "Current" })
       : el("button", { class: "btn", text: "Choose", attrs: { type: "button", "aria-label": "Choose " + row.name, "data-action": "choose" } });
     if (end instanceof HTMLButtonElement) end.addEventListener("click", () => void choose(row, end));
     return el("li", { attrs: { "data-filter": row.filter } }, [
-      el("div", { class: "voice", attrs: { "data-voice": row.voice } }, [el("span", { class: "t" }, [el("b", { text: row.name }), el("span", { text: row.about })]), play, end]),
+      el("div", { class: "voice", attrs: { "data-voice": row.voice } }, [el("span", { class: "t" }, [el("b", { text: row.name }), el("span", { text: row.about, attrs: { "data-about": row.about } })]), play, end]),
     ]);
   };
 
@@ -391,7 +396,6 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
   const openPick = async (): Promise<void> => {
     pick.hidden = false;
     change.setAttribute("aria-expanded", "true");
-    idleNp();
     pin.replaceChildren();
     list.replaceChildren();
     chips.replaceChildren();

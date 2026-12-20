@@ -15,7 +15,8 @@ import { routeLine } from "./route-view.ts";
 import { needsMacWords } from "./transport.ts";
 import { mountSpeechButton } from "./speech-button.ts";
 import { pieceNode, type ReplyNames } from "./tutor-blocks.ts";
-import { distinctTurns, humanWho, API_TUTOR_ASK, askFailure, asTutorReply, asTutorState, followUps, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
+import { humanWho } from "lara-delat";
+import { distinctTurns, API_TUTOR_ASK, askFailure, asTutorReply, asTutorState, followUps, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
 
 /** Where the sheet asks: a page, or one of its sections, with what can be sent of it. */
 export interface NoteAt {

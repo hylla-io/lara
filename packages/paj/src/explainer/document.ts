@@ -33,7 +33,7 @@ export type ExplainerScene =
 export type SceneKind = ExplainerScene["kind"];
 
 export interface ExplainerStep {
-  /** The step's short name, its chapter in the player: one to four words ("Two sides close in"); derived from the idea when left out. */
+  /** The step's short name, its chapter in the player: two to four words ("Two sides close in"), no step number; derived from the idea when left out or thin. */
   readonly title?: string;
   /** One idea, in plain words; inline mathematics between dollar signs. */
   readonly idea: string;
@@ -295,7 +295,7 @@ export function formatSpec(): string {
     "- title at most 80 characters; gist one or two plain sentences, at most 280.",
     "- concepts: ids from the context only (at most " + EXPLAINER_LIMITS.concepts + "). An idea you use that has no id there goes in newIdeas (at most " + EXPLAINER_LIMITS.newIdeas + "); never invent an id.",
     "- steps: 1 to " + EXPLAINER_LIMITS.steps + ", in order, each one idea in plain words (idea, at most 300 characters); say nothing twice.",
-    "- title of a step: its chapter's short name, 1 to 4 plain words, at most 32 characters, as \"Two sides close in\"; never a cut sentence.",
+    "- title of a step: its chapter's short name, 2 to 4 plain words that say what the step shows, at most 32 characters, as \"Two sides close in\" (not a bare \"Limit\"); no step number, never a cut sentence, never ending on the, a, of, and, to or is.",
     "- math: optional, one LaTeX formula for the step. Inline maths in idea and say goes between $ signs. Write one backslash, as \\\\frac in JSON.",
     "- say: optional, 1 to " + EXPLAINER_LIMITS.sentences + " sentences spoken while the step plays; the idea is spoken when it is left out. A graph, figure or nodes picture shows one part per sentence. Any other picture has its own beats (tangent, secant, area: 5; rewrite: one per line; numberLine: 1 + intervals + 1 if points; vectors: 4, 5 with scale; unitCircle: 3 or 4): one sentence per beat replaces its own words, else your first sentence opens it, your next ones replace its bare count of points, and it says the rest.",
     "- scene: optional, a picture of one of these kinds, with exactly these fields; nothing else is drawn:",

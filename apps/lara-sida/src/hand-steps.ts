@@ -69,6 +69,17 @@ export function startOffer(o: { readonly done: number; readonly total: number; r
   return { button: "Continue training", gist: gist + " · " + o.done + " of " + o.total + " done" };
 }
 
+const shapes = (n: number): string => n + (n === 1 ? " shape" : " shapes");
+
+/** Start over's one question, asked before the whole hand is cleared (its Undo stands for a while after). */
+export const restartQuestion = (n: number): string => "Clear all " + shapes(n) + " you trained?";
+
+/** The note after the whole hand was cleared, beside its Undo. */
+export const clearedWords = (n: number): string => "Cleared " + shapes(n) + ".";
+
+/** How long the Undo after clearing the whole hand stands, as in the Library. */
+export const CLEAR_UNDO_MS = 8000;
+
 /** The words for the walk's progress, for a screen reader: "3 of 34". */
 export const progressWords = (done: number, total: number): string => Math.min(done + 1, total) + " of " + total;
 

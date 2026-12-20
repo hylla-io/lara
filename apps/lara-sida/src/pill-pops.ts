@@ -101,7 +101,7 @@ export function penPopBody(d: PenPopDeps, id = "pen-size"): Panel {
     });
     return b;
   });
-  const all = d.more === undefined ? [] : [Object.assign(el("button", { class: "btn quiet", text: "All pen settings", attrs: { type: "button", "data-act": "pen-all" } }), { onclick: d.more })];
+  const all = d.more === undefined ? [] : [Object.assign(el("button", { class: "btn link", text: "All pen settings", attrs: { type: "button", "data-act": "pen-all" } }), { onclick: d.more })];
   const panel = penPanel(id, d, [el("div", { class: "pop-swatches", attrs: { role: "group", "aria-label": "Colour" } }, swatches), d.said, ...all]);
   const paint = (): void => {
     for (const b of swatches) b.setAttribute("aria-pressed", String(b.dataset.popInk === d.ink()));

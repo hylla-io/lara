@@ -16,7 +16,7 @@
 import { emptyGraph } from "karta";
 import { askForExplainer, createTutor, type MakeOutcome, parseTutorState, type TutorReply, type TutorState, type Where } from "lara-larare/core";
 import type { Model } from "uttag/core";
-import { modelWords } from "./settings-data.ts";
+import { connectionWords, modelWords } from "lara-delat";
 
 export const DEVICE_TUTOR_KEY = "lara.device.tutor";
 export const DEVICE_LEARNER = "me";
@@ -42,14 +42,6 @@ export function unavailableLines(place: DevicePlace): string[] {
 
 /** What the page says above the tutor with the Mac off: one line. */
 export const OFFLINE_TUTOR_LEDE = "The Mac is off. Answers can't use your notes.";
-
-/** A connection as a person knows it: the service it reaches ("OpenRouter"), else the name it was given in ro. */
-export function connectionWords(name: string, host: string | undefined): string {
-  const h = (host ?? "").toLowerCase().replace(/:\d+$/, "");
-  if (h === "openrouter.ai" || h.endsWith(".openrouter.ai")) return "OpenRouter";
-  if (h === "api.openai.com") return "OpenAI";
-  return name;
-}
 
 /**
  * The plain line under the box with the Mac off, said once: the model by its name (never its id), the service, and

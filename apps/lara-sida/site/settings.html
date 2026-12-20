@@ -13,26 +13,6 @@
 <link rel="manifest" href="/brand/lara.webmanifest">
 <title>Settings · Lära</title>
 <link rel="stylesheet" href="/lara.css">
-<style>
-/* Settings: one section-label style (sans, small caps) and one gap above each section; a label inside a section is a quiet sub-label. */
-.p-settings h2.sect-h{font:650 13px/1.3 var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);margin:0 0 12px}
-.p-settings main>.sect,.p-settings main>div>.sect{margin:0 0 40px}
-.p-settings .choices>legend.more-h{font-weight:600;font-size:15px;margin:16px 0 6px;padding:0}
-/* A job's model and price at rest; opened, the list and the line under it say them, so the top line steps aside. */
-#models-list details[open]>summary .m-sum{display:none}
-#models-list .m-now{margin:0 0 4px;font-weight:560}
-#models-list .m-more{margin-top:8px;border-top:1px solid var(--line)}
-#models-list .m-more>summary{font-weight:560;min-height:48px}
-.m-attempts{margin-top:4px}
-.m-attempts>summary{min-height:44px;font-weight:500}
-.ink-cap-value{flex:none;font-weight:600;min-width:5ch;text-align:right}
-#storage-sect select:disabled,#storage-sect input:disabled{opacity:.55;cursor:not-allowed}
-/* Every switch and list on the page is a 44 px target: the switch's track drawn 32 px inside it. */
-.p-settings main button.switch{height:44px;margin:0;padding:6px 0;background-clip:content-box;border-radius:16px/22px}
-.p-settings main button.switch:after{top:9px}
-.p-settings main select{min-height:44px}
-.p-settings main p:empty{display:none}
-</style>
 <script src="/assets/theme-boot.js"></script>
 <script type="module" src="/assets/settings-page.js"></script>
 </head>
@@ -155,7 +135,7 @@
     <p class="small muted num" id="ink-cap-words"></p>
     <div class="card" id="ink-confirm" role="alertdialog" aria-labelledby="ink-confirm-words" hidden>
       <p id="ink-confirm-words"></p>
-      <div class="btns"><button class="btn primary" type="button" id="ink-confirm-yes">Remove it</button><button class="btn" type="button" id="ink-confirm-no">Keep it</button></div>
+      <div class="btns"><button class="btn danger" type="button" id="ink-confirm-yes">Remove it</button><button class="btn" type="button" id="ink-confirm-no">Keep it</button></div>
     </div>
     <p class="small muted" id="storage-said" role="status"></p>
     <dl class="dl" id="storage-rows" hidden></dl>
@@ -163,7 +143,7 @@
 
   <section class="sect" id="zephium-sect" aria-labelledby="zephium-h">
     <h2 class="sect-h" id="zephium-h">Lära in ro</h2>
-    <style>#zephium-sect .zp-gap{margin:12px 0 0}#zephium-qr{width:min(264px,100%);margin:12px 0 0;border-radius:12px;overflow:hidden;border:1px solid var(--line)}#zephium-qr svg{display:block;width:100%;height:auto}#zephium-made .btns+p{margin:8px 0 0}#zephium-devices{margin-top:20px}#zephium-list .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 0}#zephium-name-form label{display:block;font-weight:560;margin:0 0 6px}#zephium-qr-toggle{padding:0;min-width:0;text-decoration:underline;text-underline-offset:3px}#zephium-done{margin-top:12px}</style>
+    <style>#zephium-sect .zp-gap{margin:12px 0 0}#zephium-qr{width:min(264px,100%);margin:12px 0 0;border-radius:12px;overflow:hidden;border:1px solid var(--line)}#zephium-qr svg{display:block;width:100%;height:auto}#zephium-made .btns+p{margin:8px 0 0}#zephium-devices{margin-top:20px}#zephium-list .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 0}#zephium-name-form label{display:block;font-weight:560;margin:0 0 6px}#zephium-done{margin-top:12px}</style>
     <p id="zephium-inside" hidden></p>
     <div id="zephium-browser">
       <p class="small muted">Use Lära as an applet inside the ro browser on your iPhone or iPad.</p>
@@ -171,13 +151,13 @@
       <form id="zephium-name-form" class="zp-gap" hidden>
         <label for="zephium-name">Name for this device</label>
         <div class="field"><input id="zephium-name" type="text" maxlength="64" autocomplete="off" spellcheck="false"></div>
-        <div class="btns zp-gap"><button class="btn primary" type="submit" id="zephium-make">Make the link</button><button class="btn quiet" type="button" id="zephium-cancel">Cancel</button></div>
+        <div class="btns zp-gap"><button class="btn primary" type="submit" id="zephium-make">Make the link</button><button class="btn" type="button" id="zephium-cancel">Cancel</button></div>
       </form>
       <div id="zephium-made" class="zp-gap" hidden>
         <div class="btns"><a class="btn primary lg" id="zephium-open">Open in ro</a><button class="btn lg" type="button" id="zephium-copy">Copy the link</button></div>
         <p class="small" id="zephium-where"></p>
         <div class="field zp-gap" id="zephium-link-box" hidden><input id="zephium-link-text" type="text" readonly aria-label="The pairing link"></div>
-        <button class="btn quiet zp-gap" type="button" id="zephium-qr-toggle" aria-expanded="false" aria-controls="zephium-qr">Show a code for another device</button>
+        <button class="btn link zp-gap" type="button" id="zephium-qr-toggle" aria-expanded="false" aria-controls="zephium-qr">Show a code for another device</button>
         <div id="zephium-qr" hidden></div>
         <p class="small muted zp-gap" id="zephium-warning">This link lets one device read and write your notebook. Do not share it. It leaves this page in 5 minutes.</p>
         <button class="btn" type="button" id="zephium-done">Done</button>
@@ -190,6 +170,11 @@
     </div>
   </section>
 
+  <section class="sect" id="pen-sect" aria-labelledby="pen-h">
+    <h2 class="sect-h" id="pen-h">Pen and fingers</h2>
+    <ul class="rows"><li><a class="row" href="/hand.html#pen" id="pen-go"><span class="t"><b>Pen and tip</b><span>Width, pressure and a pad to try it, as in My hand and the notebook</span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a></li></ul>
+    <div id="finger-sets" role="group" aria-label="Fingers"></div>
+  </section>
   <section class="sect" aria-labelledby="look-h">
     <h2 class="sect-h" id="look-h">Appearance</h2>
     <div class="set">

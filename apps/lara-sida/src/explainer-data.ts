@@ -26,18 +26,68 @@ export interface ExplainerList {
 }
 
 /**
- * The list as shown: explainers alike (the same title and gist: one made twice) are one row, the newest; the order
- * is otherwise kept. Ones in different groups (groupOf: a project) are never one row: each is where it was kept.
+ * The stored content of a kept explainer as one string: its document and the question it answered, every object's
+ * keys in one order, so two copies of the same content give the same string however their files were written.
  */
-export function distinctExplainers<T extends Pick<ExplainerSummary, "id" | "title" | "gist" | "madeAt">>(rows: readonly T[], groupOf: (id: string) => string = () => ""): T[] {
-  const newest = new Map<string, T>();
-  const keyOf = (r: T): string => groupOf(r.id) + "\u0000" + r.title.trim() + "\u0000" + r.gist.trim();
-  for (const r of rows) {
-    const k = keyOf(r);
-    const had = newest.get(k);
-    if (had === undefined || r.madeAt > had.madeAt) newest.set(k, r);
+export function contentKey(x: { readonly doc: unknown; readonly question: string | null }): string {
+  return canonical({ doc: x.doc, question: x.question });
+}
+
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return "[" + v.map(canonical).join(",") + "]";
+  if (typeof v === "object" && v !== null) {
+    const o = v as Record<string, unknown>;
+    return "{" + Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => JSON.stringify(k) + ":" + canonical(o[k])).join(",") + "}";
   }
-  return rows.filter((r) => newest.get(keyOf(r)) === r);
+  return JSON.stringify(v) ?? "null";
+}
+
+/** One row of the list and every kept copy it stands for (its own id first): deleting the row deletes them all. */
+export interface FoldedRow<T> {
+  readonly row: T;
+  readonly copies: readonly string[];
+}
+
+type Foldable = Pick<ExplainerSummary, "id" | "title" | "gist" | "madeAt" | "steps">;
+const lookAlike = (groupOf: (id: string) => string, r: Foldable): string => groupOf(r.id) + "\u0000" + r.title.trim() + "\u0000" + r.gist.trim() + "\u0000" + r.steps;
+
+/** The ids whose content must be read to know whether they are copies: those that look alike (title, gist, steps) in one group. */
+export function twinCandidates(rows: readonly Foldable[], groupOf: (id: string) => string = () => ""): string[] {
+  const by = new Map<string, string[]>();
+  for (const r of rows) by.set(lookAlike(groupOf, r), [...(by.get(lookAlike(groupOf, r)) ?? []), r.id]);
+  return [...by.values()].filter((ids) => ids.length > 1).flat();
+}
+
+/**
+ * The list as shown: explainers whose stored content is the same (contentOf: the same contentKey) in the same group
+ * (groupOf: a project) are one row, the newest, standing for all of them; the order is otherwise kept. An explainer
+ * whose content is not known (contentOf null), or that differs in any way, is a row of its own.
+ */
+export function foldExplainers<T extends Pick<ExplainerSummary, "id" | "madeAt">>(rows: readonly T[], groupOf: (id: string) => string, contentOf: (id: string) => string | null): FoldedRow<T>[] {
+  const keyOf = (r: T): string => {
+    const c = contentOf(r.id);
+    return c === null ? "\u0001" + r.id : groupOf(r.id) + "\u0000" + c;
+  };
+  const groups = new Map<string, T[]>();
+  for (const r of rows) groups.set(keyOf(r), [...(groups.get(keyOf(r)) ?? []), r]);
+  const out: FoldedRow<T>[] = [];
+  for (const r of rows) {
+    const all = groups.get(keyOf(r))!;
+    const newest = all.reduce((a, b) => (b.madeAt > a.madeAt ? b : a));
+    if (newest !== r) continue;
+    out.push({ row: r, copies: [r.id, ...all.filter((x) => x !== r).map((x) => x.id)] });
+  }
+  return out;
+}
+
+/**
+ * The list folded by content: only the ones that look alike are read (read: the kept explainer, or null when it
+ * cannot be read, which keeps it a row of its own), so a list with no copies reads nothing more.
+ */
+export async function foldKept<T extends Foldable>(rows: readonly T[], groupOf: (id: string) => string, read: (id: string) => Promise<Pick<KeptExplainer, "doc" | "question"> | null>): Promise<FoldedRow<T>[]> {
+  const ids = twinCandidates(rows, groupOf);
+  const keys = new Map(await Promise.all(ids.map(async (id) => [id, await read(id).then((x) => (x === null ? null : contentKey(x)), () => null)] as const)));
+  return foldExplainers(rows, groupOf, (id) => keys.get(id) ?? null);
 }
 
 export interface KeptExplainer {

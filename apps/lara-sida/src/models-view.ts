@@ -182,7 +182,7 @@ export function mountModels(
     const rows = j.fallbacks.map((m) =>
       el("li", { class: "m-item" }, [
         el("span", { class: "t", text: modelName(m) }),
-        Object.assign(el("button", { class: "btn quiet", text: "Remove", attrs: { type: "button", "aria-label": "Remove " + modelName(m) + " from the models tried next" } }), {
+        Object.assign(el("button", { class: "btn", text: "Remove", attrs: { type: "button", "aria-label": "Remove " + modelName(m) + " from the models tried next" } }), {
           onclick: () => void change(j, fallbacksChoice(j, j.fallbacks!.filter((x) => x !== m))),
         }),
       ]),
@@ -209,7 +209,7 @@ export function mountModels(
     if (j.route !== "openrouter" || j.providers === null || j.allowedProviders.length === 0) return null;
     const list = j.providers;
     const btn = (text: string, label: string, disabled: boolean, run: () => void): HTMLButtonElement => {
-      const b = el("button", { class: "btn quiet m-icon", text, attrs: { type: "button", "aria-label": label } });
+      const b = el("button", { class: "btn m-icon", text, attrs: { type: "button", "aria-label": label } });
       b.disabled = disabled;
       b.addEventListener("click", run);
       return b;
@@ -223,7 +223,7 @@ export function mountModels(
       ]),
     );
     const missing = j.allowedProviders.filter((s) => !list.includes(s));
-    const adds = missing.map((s) => el("button", { class: "btn quiet", text: "Add " + providerName(s), attrs: { type: "button" } }));
+    const adds = missing.map((s) => el("button", { class: "btn", text: "Add " + providerName(s), attrs: { type: "button" } }));
     adds.forEach((b, i) => b.addEventListener("click", () => void change(j, providersChoice(j, toggleProvider(list, j.allowedProviders, missing[i]!)))));
     return el("div", {}, [
       el("h3", { class: "more-h", text: "Providers, in the order asked" }),
@@ -262,7 +262,7 @@ export function mountModels(
     // Chosen in another section (listening and fixing, in Speech): one editor for one setting, and a quiet link to it.
     if (j.changeIn !== null) {
       const to = CHANGE_IN[j.changeIn];
-      const link = el("a", { class: "btn quiet", text: to.words, attrs: { href: to.href, id: id + "-change-in" } });
+      const link = el("a", { class: "btn link", text: to.words, attrs: { href: to.href, id: id + "-change-in" } });
       link.addEventListener("click", (e) => {
         const target = document.querySelector<HTMLElement>(to.href);
         if (target === null) return;
@@ -293,11 +293,11 @@ export function mountModels(
     const status = el("p", { class: "small", attrs: { id: id + "-said", role: "status" }, text: last?.words ?? "" });
     const quiet: HTMLElement[] = [];
     if (here) {
-      const b = el("button", { class: "btn quiet", text: "Use everywhere", attrs: { type: "button", id: id + "-everywhere" } });
+      const b = el("button", { class: "btn", text: "Use everywhere", attrs: { type: "button", id: id + "-everywhere" } });
       b.addEventListener("click", () => void everywhere(raw.job));
       quiet.push(b);
     } else if (last?.offer === "only-here") {
-      const b = el("button", { class: "btn quiet", text: "Only on this device", attrs: { type: "button", id: id + "-only-here" } });
+      const b = el("button", { class: "btn", text: "Only on this device", attrs: { type: "button", id: id + "-only-here" } });
       b.addEventListener("click", () => void onlyHere(raw.job));
       quiet.push(b);
     }

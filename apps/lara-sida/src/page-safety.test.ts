@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PageInfo } from "./api.ts";
-import { agoWords, deletedPageWords, erasedWords, nextPageAfterDelete, parseErased, parsePagesAnswer, recentlyDeletedPages, startPage } from "./page-safety.ts";
+import { agoWords, erasedWords, nextPageAfterDelete, parseErased, parsePagesAnswer, recentlyDeletedPages, startPage } from "./page-safety.ts";
 
 const page = (id: string, updated: number): PageInfo => ({ id, title: "", created: updated, updated, strokes: 0 });
 const DAY = 24 * 60 * 60 * 1000;
@@ -31,7 +31,7 @@ test("GET /api/pages reads { pages, removed }; an older answer has none removed"
   expect(parsePagesAnswer({ pages: [] }).removed).toEqual([]);
 });
 
-test("Recently deleted keeps 30 days, latest first, and says when and how long", () => {
+test("Recently deleted keeps 30 days, latest first", () => {
   const now = 100 * DAY;
   const removed = [
     { ...page("old", 1), removed: now - 31 * DAY },
@@ -39,8 +39,6 @@ test("Recently deleted keeps 30 days, latest first, and says when and how long",
     { ...page("b", 1), removed: now - 3 * 60_000 },
   ];
   expect(recentlyDeletedPages(removed, now).map((p) => p.id)).toEqual(["b", "a"]);
-  expect(deletedPageWords(removed[2]!, now)).toBe("Deleted 3 minutes ago; kept 30 more days");
-  expect(deletedPageWords(removed[1]!, now)).toBe("Deleted 2 days ago; kept 28 more days");
 });
 
 test("erased ink reads newest first and says how much and when", () => {

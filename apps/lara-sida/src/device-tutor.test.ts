@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { newTutorState } from "lara-larare/core";
-import { capReachedWords, connectionWords, deviceTutorFooter, fitState, macOffAdvice, OFFLINE_TUTOR_LEDE, unavailableLines, whereOf } from "./device-tutor.ts";
+import { capReachedWords, deviceTutorFooter, fitState, macOffAdvice, OFFLINE_TUTOR_LEDE, unavailableLines, whereOf } from "./device-tutor.ts";
 
 test("what the tutor is told it cannot see, with the place's name when the page knows it", () => {
   const free = unavailableLines(null);
@@ -17,8 +17,6 @@ test("the Mac-off page in plain words: one line, the model's name, the service, 
   // Never a raw id, never a lowercase service slug.
   expect(footer).not.toMatch(/[a-z0-9]\/[a-z0-9]|openrouter/);
   // A connection to a service Lära does not know by name keeps the name it was given.
-  expect(connectionWords("Work", "llm.example.com:8443")).toBe("Work");
-  expect(connectionWords("x", "api.openai.com")).toBe("OpenAI");
   expect(macOffAdvice("no-connections")).toBe("The Mac is off. To ask from this device, add a connection in ro's Settings\u00a0›\u00a0Applets.");
   expect(macOffAdvice("not-chosen")).toBe("The Mac is off. To ask from this device, choose a connection in Settings.");
   expect(capReachedWords("This connection has made its requests for today; the cap resets at midnight, this device's time.")).toBe("Today's limit is reached. Ask again after midnight.");

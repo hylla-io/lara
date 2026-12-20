@@ -241,6 +241,13 @@ export function editableText(result: RegionResult): string | undefined {
   return undefined;
 }
 
+/** The [start, end) of each formula in a text, its signs included: $$…$$, $…$, \(…\) and \[…\]. */
+export function formulaSpans(text: string): [number, number][] {
+  const out: [number, number][] = [];
+  for (const m of text.matchAll(/\$\$[\s\S]+?\$\$|\$[^$\n]+\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]/gu)) out.push([m.index, m.index + m[0].length]);
+  return out;
+}
+
 /**
  * The text cut at each doubt's first place, in order; a doubt whose words are not in the text,
  * or overlap an earlier one, is left out of the underlining (the page lists it below instead).
@@ -248,20 +255,29 @@ export function editableText(result: RegionResult): string | undefined {
 export function doubtSegments(text: string, doubts: readonly { readonly text: string }[]): { segments: DoubtSegment[]; unplaced: number[] } {
   const spans: { start: number; end: number; doubt: number }[] = [];
   const unplaced: number[] = [];
+  const formulas = formulaSpans(text);
   doubts.forEach((d, i) => {
     let from = 0;
     for (;;) {
-      const at = d.text === "" ? -1 : text.indexOf(d.text, from);
-      if (at < 0) {
+      const found = d.text === "" ? -1 : text.indexOf(d.text, from);
+      if (found < 0) {
         unplaced.push(i);
         return;
       }
-      const end = at + d.text.length;
+      // A doubt never cuts a formula in two: it takes in the whole of any formula it touches, so each is drawn whole.
+      let at = found;
+      let end = found + d.text.length;
+      for (const [a, b] of formulas) {
+        if (at < b && a < end) {
+          at = Math.min(at, a);
+          end = Math.max(end, b);
+        }
+      }
       if (!spans.some((s) => at < s.end && s.start < end)) {
         spans.push({ start: at, end, doubt: i });
         return;
       }
-      from = at + 1;
+      from = found + 1;
     }
   });
   spans.sort((a, b) => a.start - b.start);
@@ -359,9 +375,17 @@ export function checkLeanFailure(status: number | null, code: string | undefined
   return "Lean could not check this just now (" + status + "). Try again in a moment.";
 }
 
-/** The reason in a "not checked" note, or null when the note gives none. */
+/** An older server's ending for a time-out; the card's one action is "Check again", so the words say that verb. */
+const OLD_AGAIN = /;\s*convert again in a minute\.?$/u;
+const CHECK_AGAIN = '. Try "Check again" in a minute.';
+
+/**
+ * The reason in a "not checked" note, or null when the note gives none. A note kept from an older server that says
+ * "convert again in a minute" says the card's own verb instead: 'Try "Check again" in a minute.'
+ */
 export function leanReason(note: string | undefined): string | null {
-  return note !== undefined && note.startsWith(NOT_CHECKED) && note.length > NOT_CHECKED.length ? note.slice(NOT_CHECKED.length) : null;
+  if (note === undefined || !note.startsWith(NOT_CHECKED) || note.length <= NOT_CHECKED.length) return null;
+  return note.slice(NOT_CHECKED.length).replace(OLD_AGAIN, CHECK_AGAIN);
 }
 
 const OPENS: Readonly<Record<string, string>> = { "(": ")", "[": "]", "{": "}", "⦃": "⦄" };
@@ -418,12 +442,24 @@ export function portalWords(
   p: { readonly to: { readonly page: string; readonly region?: string }; readonly label?: string; readonly by: "person" | "agent" },
   names: { readonly here: string; readonly regionName: (id: string) => string | undefined; readonly pageName: (id: string) => string | undefined },
 ): string {
-  let where: string;
-  if (p.to.page === names.here) {
-    const region = p.to.region !== undefined ? names.regionName(p.to.region) : undefined;
-    where = region !== undefined ? region + " on this page" : "a place on this page";
-  } else where = "page " + (names.pageName(p.to.page) || p.to.page);
-  return "Portal" + (p.label ? " " + p.label : "") + " to " + where + (p.by === "agent" ? ", made by the agent" : "");
+  return "Portal" + (p.label ? " " + p.label : "") + " to " + portalWhere(p, names) + (p.by === "agent" ? ", made by the agent" : "");
+}
+
+/** What pressing a portal's chip does, for its tooltip: "Go to Step 2 on this page", "Go to page Algebra". */
+export function portalTip(
+  p: { readonly to: { readonly page: string; readonly region?: string } },
+  names: { readonly here: string; readonly regionName: (id: string) => string | undefined; readonly pageName: (id: string) => string | undefined },
+): string {
+  return "Go to " + portalWhere(p, names);
+}
+
+function portalWhere(
+  p: { readonly to: { readonly page: string; readonly region?: string } },
+  names: { readonly here: string; readonly regionName: (id: string) => string | undefined; readonly pageName: (id: string) => string | undefined },
+): string {
+  if (p.to.page !== names.here) return "page " + (names.pageName(p.to.page) || p.to.page);
+  const region = p.to.region !== undefined ? names.regionName(p.to.region) : undefined;
+  return region !== undefined ? region + " on this page" : "a place on this page";
 }
 
 /** A portal's end at a canvas point: the region there, if the point is inside one, else the place. */

@@ -6,7 +6,7 @@ export const HELP_PAGE = "/help.html";
 
 export function helpRow(path: string = location.pathname): HTMLElement {
   const a = document.createElement("a");
-  a.className = "btn quiet menu-help-link";
+  a.className = "btn link menu-help-link";
   a.href = HELP_PAGE;
   a.textContent = "Help";
   if (path === HELP_PAGE) a.setAttribute("aria-current", "page");

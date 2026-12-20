@@ -1,5 +1,5 @@
 /**
- * What a change to how the person writes did, in one line, and the one quiet offer after it:
+ * What a change to how the person writes did, in one line, and the one offer after it (a plain .btn):
  * "Only on this device" right after a shared change, "Use everywhere" while this device keeps its
  * own. Shared by the notebook (≡ › More › Pen) and "My hand" (Pen and tip, all caps).
  */
@@ -17,7 +17,7 @@ let n = 0;
 export function writingOffer(store: WritingStore, after: () => void): WritingOffer {
   const id = "writing-said-" + ++n;
   const line = el("p", { class: "small", attrs: { id, role: "status", tabindex: "-1" } });
-  const offer = el("button", { class: "btn quiet", attrs: { type: "button", "data-writing-offer": "" } });
+  const offer = el("button", { class: "btn", attrs: { type: "button", "data-writing-offer": "" } });
   offer.hidden = true;
   const element = el("div", { class: "writing-said" }, [line, offer]);
   const said = (s: WritingSaid): void => {

@@ -8,13 +8,13 @@
  */
 import { type Hand, HandError } from "handstil";
 import { createTrainer, loadTrainer, type TrainerSample, type TrainerState } from "handstil/trainer";
-import { announce, must } from "./dom.ts";
+import { announce, el, must } from "./dom.ts";
 import { API_HAND, handFailure } from "./hand-api.ts";
 import { writeAllCaps } from "./hand-caps.ts";
 import { type Edited, type Snapshot, undo as undoEdit } from "./hand-edit.ts";
 import { mountReview } from "./hand-review-view.ts";
 import { createHandSaver, LOCAL_KEY, type SaveState, saveStateText } from "./hand-save.ts";
-import { handTitle, handTrail, type HandRoute, keyLabel, LETTERS_LEDE, PLACE_LABEL, routeOf, startOffer } from "./hand-steps.ts";
+import { CLEAR_UNDO_MS, clearedWords, handTitle, handTrail, type HandRoute, keyLabel, LETTERS_LEDE, PLACE_LABEL, restartQuestion, routeOf, startOffer } from "./hand-steps.ts";
 import { mountPen, mountTry } from "./hand-try-view.ts";
 import { mountWalk } from "./hand-walk-view.ts";
 import { addSamples, ownKeys, progressOf, progressText, publishedHand, readWalk, retrainLetters, startOver, walkPlan, walkTrainer, type WalkRecord } from "./hand-walk.ts";
@@ -214,7 +214,7 @@ function drawStart(): void {
 }
 const penLine = (p: PenProfile): string => p.tip.charAt(0).toUpperCase() + p.tip.slice(1) + ", " + penPt(p.width) + " pt";
 
-// ---- start over: quiet, inside the hand's settings, and always asked once more ----------------------
+// ---- start over: quiet, inside the hand's settings, asked once more, then Undo for a while ------------
 
 const restart = must<HTMLElement>("#restart");
 /** Start over has something to clear only when a shape is trained; it shows on every place the settings do. */
@@ -229,22 +229,58 @@ function askRestart(on: boolean): void {
   restartAsk.hidden = !on;
   restartAll.hidden = on;
   if (on) {
-    const n = ownKeys(state).length;
-    restartWords.textContent = "Clear all " + n + (n === 1 ? " shape" : " shapes") + " you trained? It cannot be undone.";
+    restartWords.textContent = restartQuestion(ownKeys(state).length);
     restartYes.focus();
   } else restartAll.focus();
 }
 restartAll.addEventListener("click", () => askRestart(true));
 must<HTMLButtonElement>("#restart-no").addEventListener("click", () => askRestart(false));
+/** The note after clearing, with its one action, Undo, at the bottom of the screen, as the Library's. */
+const toastText = el("span", { class: "t" });
+const toastUndo = el("button", { class: "btn primary", text: "Undo", attrs: { type: "button", id: "restart-undo" } });
+const toast = el("div", { class: "hand-toast", attrs: { id: "hand-toast", role: "status" } }, [toastText, toastUndo]);
+toast.hidden = true;
+must<HTMLElement>("#app").append(toast);
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let undoClear: (() => void) | null = null;
+function hideToast(): void {
+  if (toastTimer !== null) clearTimeout(toastTimer);
+  toastTimer = null;
+  undoClear = null;
+  const hadFocus = toast.contains(document.activeElement);
+  toast.hidden = true;
+  if (hadFocus) must<HTMLElement>("#place-h").focus();
+}
+// Somewhere else on the hand, or training again: the Undo would take back more than the clearing, so it goes.
+addEventListener("hashchange", () => {
+  if (!toast.hidden) hideToast();
+});
+toastUndo.addEventListener("click", () => {
+  const back = undoClear;
+  hideToast();
+  back?.();
+});
 restartYes.addEventListener("click", () => {
+  const before = { state, walk, undos: [...undos] };
+  const n = ownKeys(state).length;
   const r = startOver(state, walk);
   undos.length = 0;
   commit(r.state, r.walk);
   restartAsk.hidden = true;
   restartAll.hidden = false;
   review.show(null);
-  announce("Cleared the whole hand. Start training again when you like.");
-  must<HTMLElement>("#place-h").focus();
+  undoClear = () => {
+    undos.splice(0, undos.length, ...before.undos);
+    commit(before.state, before.walk);
+    if (routeOf(location.hash).place === "hand") review.show(routeOf(location.hash).key);
+    announce("Your hand is back: " + n + (n === 1 ? " shape." : " shapes."));
+  };
+  if (toastTimer !== null) clearTimeout(toastTimer);
+  toastText.textContent = clearedWords(n);
+  toast.hidden = false;
+  // The one action takes the focus, so a keyboard reaches Undo at once; it goes by itself after a while.
+  toastUndo.focus({ preventScroll: true });
+  toastTimer = setTimeout(hideToast, CLEAR_UNDO_MS);
 });
 
 // ---- the places ---------------------------------------------------------------------------------

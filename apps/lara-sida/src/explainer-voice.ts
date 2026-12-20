@@ -3,6 +3,7 @@
  * page shows for it, and the scene paj plays when a narration is made. The page's part is explainer-voice-view.ts;
  * the server's is lara-server's narration-route.ts (CONTRACT.md, "Narration").
  */
+import { aboutCost, plainCost } from "lara-delat";
 import { type NarrationResult, type Scene, withNarration, withNarrationParts } from "@hylla-io/paj";
 
 export const API_EXPLAINER_VOICE = "/api/explainer-voice";
@@ -110,22 +111,9 @@ export function readJob(body: unknown): MakeJob | null {
   return { state: body.state, total: body.total, progress: body.progress, ...(charged === null ? {} : { chargedUsd: charged }) };
 }
 
-/** A price as a person reads it at a glance: "free", "under a cent", or dollars and cents ("$0.12"); never four decimals. */
-export function priceText(usd: number): string {
-  if (!(usd > 0)) return "free";
-  if (usd < 0.01) return "under a cent";
-  return "$" + usd.toFixed(2);
-}
-
-/** A price said before anything is made, at a glance: "about $0.12"; "under a cent"; "free". */
-export function aboutPrice(usd: number): string {
-  if (!(usd > 0)) return "free";
-  if (usd < 0.01) return "under a cent";
-  return "about $" + usd.toFixed(2);
-}
 
 /** The switch on the making view: a new explainer is made with this voice. */
-export const newVoiceLabel = (name: string, usd: number): string => "With voice: " + name + " · " + aboutPrice(usd);
+export const newVoiceLabel = (name: string, usd: number): string => "With voice: " + name + " · " + aboutCost(usd);
 /** The making view without a key: the explainer is made, silent, and the line says why. */
 export const NEW_NOT_SET_UP = "Voice is not set up on your Mac yet, so the explainer is made without one.";
 /** Under the player, said once on a device: the explainer plays with captions only. */
@@ -135,13 +123,13 @@ export const VOICE_NOT_SET_UP = "Captions only: voice is not set up on your Mac 
 export const NO_VOICE_YET = "No voice yet.";
 /** The line for a voice made before the explainer changed, when the new sentences cost a cent or more. */
 export const OLDER_VOICE = "The voice was made for an earlier version.";
-export const updateLabel = (name: string, usd: number): string => "Update voice: " + name + ", " + priceText(usd);
+export const updateLabel = (name: string, usd: number): string => "Update voice: " + name + ", " + plainCost(usd);
 export const VOICE_UPDATED = "Voice updated.";
 /** Said once, right after a voice was made: what it cost. */
-export const voiceMadeWords = (usd: number | undefined): string => (usd === undefined ? "Voice made." : usd > 0 ? "Voice made for " + priceText(usd) + "." : "Voice made, at no cost.");
+export const voiceMadeWords = (usd: number | undefined): string => (usd === undefined ? "Voice made." : usd > 0 ? "Voice made for " + plainCost(usd) + "." : "Voice made, at no cost.");
 
 /** The one button under a scene with no narration yet. */
-export const addLabel = (name: string, usd: number): string => "Add voice: " + name + ", " + priceText(usd);
+export const addLabel = (name: string, usd: number): string => "Add voice: " + name + ", " + plainCost(usd);
 
 /** The line under a scene whose narration is made. */
 export const voiceLine = (name: string): string => "Voice: " + name;

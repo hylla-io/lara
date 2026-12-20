@@ -3,7 +3,7 @@ import type { Stroke } from "linje";
 import { rasterise, type Surface2D } from "lara-yta";
 import type { Region, RegionResult } from "./canvas-api.ts";
 import {
-  afterDot, bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, dotOpens, goesLine, outlineLook, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanPieces, leanTruthBy, leanWords, makePortal, portalWords, parseAt, parsePendingPortal, parseShowModes, placeQuery,
+  afterDot, bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, dotOpens, goesLine, outlineLook, defaultShow, doubtSegments, formulaSpans, editResult, fixDoubt, inkHidden, leanPieces, leanTruthBy, leanWords, makePortal, portalTip, portalWords, parseAt, parsePendingPortal, parseShowModes, placeQuery,
   pngFits, pollDelay, rasterScale, regionName, regionStatus, resultPlace, sectionOf, shownAs, showChoices, showName, stateChanges, stateWords, strokesInShape, portalEndAt,
   stillConverting,
 } from "./canvas-regions.ts";
@@ -84,6 +84,20 @@ test("doubts are underlined at their first place; one that is not in the text is
   expect(unplaced).toEqual([1]);
 });
 
+test("a doubt never cuts a formula in two: it takes in the whole formula it touches, so the formula is drawn whole", () => {
+  const text = "Solve $x^2 - 5x + 6 = 0$ for $x$.";
+  expect(formulaSpans(text)).toEqual([[6, 24], [29, 32]]);
+  const cases: Array<[string, { text: string; doubt?: number }[]]> = [
+    ["5x", [{ text: "Solve " }, { text: "$x^2 - 5x + 6 = 0$", doubt: 0 }, { text: " for $x$." }]],
+    ["Solve $x", [{ text: "Solve $x^2 - 5x + 6 = 0$", doubt: 0 }, { text: " for $x$." }]],
+    ["for", [{ text: "Solve $x^2 - 5x + 6 = 0$ " }, { text: "for", doubt: 0 }, { text: " $x$." }]],
+  ];
+  for (const [doubt, want] of cases) expect([doubt, doubtSegments(text, [{ text: doubt }]).segments]).toEqual([doubt, want]);
+  // Two doubts in one formula: the second overlaps the first once widened, so it is listed apart.
+  expect(doubtSegments(text, [{ text: "x^2" }, { text: "6 = 0" }]).unplaced).toEqual([1]);
+  expect(formulaSpans("a \\(x\\) and \\[y\\] and $$z$$")).toEqual([[2, 7], [12, 17], [22, 27]]);
+});
+
 test("fixing a doubt replaces its words and settles it; a hand edit of Lean is no longer checked", () => {
   const r: RegionResult = { kind: "text", text: "the cat sat", doubts: [{ text: "cat", alternatives: ["cot"] }, { text: "sat" }] };
   expect(fixDoubt(r, 0, "cot")).toEqual({ kind: "text", text: "the cot sat", doubts: [{ text: "sat" }] });
@@ -105,7 +119,9 @@ test("Lean's words say the true state: read, proved, false or undecided, refused
     [{ statement: "t", checked: "no" }, undefined, "Lean did not accept this statement and gave no reason."],
     [{ statement: "t", checked: "not-run" }, undefined, "Not checked by Lean."],
     [{ statement: "t", checked: "not-run" }, "Lean did not check this: the math service is not ready.", "Not checked by Lean: the math service is not ready."],
-    [{ statement: "t", checked: "not-run" }, "Lean did not check this: it ran past its time limit. Lean is likely still warming up; convert again in a minute.", "Not checked by Lean: it ran past its time limit. Lean is likely still warming up; convert again in a minute."],
+    // An older server's note says "convert again"; the card's one action is Check again, so the words say that verb.
+    [{ statement: "t", checked: "not-run" }, "Lean did not check this: it ran past its time limit. Lean is likely still warming up; convert again in a minute.", 'Not checked by Lean: it ran past its time limit. Lean is likely still warming up. Try "Check again" in a minute.'],
+    [{ statement: "t", checked: "not-run" }, 'Lean did not check this: Lean is likely still warming up. Try "Check again" in a minute.', 'Not checked by Lean: Lean is likely still warming up. Try "Check again" in a minute.'],
   ];
   for (const [lean, note, words] of cases) expect({ lean, note, words: leanWords(lean, note) }).toEqual({ lean, note, words });
   for (const [lean, note] of cases) expect(/\b0 errors|Checked by Lean|accepts/.test(leanWords(lean, note))).toBe(false);
@@ -142,6 +158,17 @@ test("a portal's name says truly where it goes: a section or a place on this pag
   expect(portalWords(p({ page: "p2" }), names)).toBe("Portal to page Algebra");
   expect(portalWords(p({ page: "p3" }), names)).toBe("Portal to page p3");
   expect(portalWords(p({ page: "p2" }, { label: "proof", by: "agent" }), names)).toBe("Portal proof to page Algebra, made by the agent");
+});
+
+test("a portal chip's tooltip says what pressing it does: go to where it leads", () => {
+  const names = { here: "p1", regionName: (id: string) => (id === "r2" ? "Section 2" : undefined), pageName: (id: string) => (id === "p2" ? "Algebra" : undefined) };
+  const cases: Array<[{ page: string; region?: string }, string]> = [
+    [{ page: "p1" }, "Go to a place on this page"],
+    [{ page: "p1", region: "r2" }, "Go to Section 2 on this page"],
+    [{ page: "p2" }, "Go to page Algebra"],
+    [{ page: "p3" }, "Go to page p3"],
+  ];
+  for (const [to, want] of cases) expect([to, portalTip({ to }, names)]).toEqual([to, want]);
 });
 
 test("a Lean statement is cut into pieces that keep together: its name, each binder, and its claim", () => {

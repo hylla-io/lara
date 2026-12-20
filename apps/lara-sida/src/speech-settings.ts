@@ -8,7 +8,7 @@
 import { APPLE_DICTATION, fixerAvailability, fixerOf, type ListenerSpec, listenerAvailability, type SpeechSettings } from "tal";
 import { type FixerModel, SPEECH_CHAT_PROVIDERS } from "lara-delat";
 import { el, ok, sendJson } from "./dom.ts";
-import { plainPrice, providerWords } from "./settings-data.ts";
+import { plainPrice, providerWords } from "lara-delat";
 import { canRecord, keepOwnSpeech, loadOwnSpeech, ownSpeech, speechSetup } from "./speech-button.ts";
 import { API_SPEECH_SETTINGS, fixerPriceWords, priceWords, speechEnv, type SpeechWire, withSpeechSettings } from "./speech-data.ts";
 import { appletParts } from "./applet-boot.ts";
@@ -39,8 +39,8 @@ export function deviceLine(scope: { readonly isSecureContext?: boolean; readonly
 export function mountSpeechSettings(sect: HTMLElement): void {
   const body = el("div", { attrs: { id: "speech-body" } });
   const said = el("p", { class: "small muted", attrs: { id: "speech-said", role: "status" } });
-  // One quiet offer under what was said: keep the last change on this device only, or share this device's own.
-  const offer = el("button", { class: "btn quiet", attrs: { type: "button", id: "speech-offer" } });
+  // One offer under what was said: keep the last change on this device only, or share this device's own.
+  const offer = el("button", { class: "btn", attrs: { type: "button", id: "speech-offer" } });
   offer.hidden = true;
   sect.append(body, said, offer);
   sect.hidden = false;

@@ -10,7 +10,7 @@
  * result shown and the host's log holding the reader's canvas.region.state entry; the tutor's answer
  * streamed; with no connection, the one calm line; the Settings section.
  */
-import { rawIn } from "./settings-look.ts";
+import { rawIn } from "./look.ts";
 import type { Browser, Page } from "playwright";
 import { join } from "node:path";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
@@ -199,8 +199,6 @@ const states = (s: HostState) => s.entries.filter((e) => e.kind === "canvas.regi
 // ---- the tutor with the Mac off: how it looks (its steps are the tutor and over-cap steps below) ----------------
 
 /** Words a person should never read: a model's id, a key's name, a lowercase service slug, a test fixture, "$0.0000". */
-const RAW_WORDS = [/\b[a-z0-9.-]+\/[a-z0-9.:-]+\b/, /\b[A-Z][A-Z0-9]*_API_KEY\b/, /\bopenrouter\b/, /\bfake-/, /\$0\.0000/];
-const rawWords = (text: string): string[] => RAW_WORDS.map((r) => r.exec(text)?.[0] ?? "").filter((w) => w !== "");
 
 /** The lowest contrast of the visible text matching sel against what is behind it, and the visible filled (primary) buttons. */
 async function tutorLooks(page: Page, sel: string): Promise<{ contrast: number; primaries: number }> {
@@ -253,7 +251,7 @@ async function checkMacOffTutor(page: Page, width: number): Promise<void> {
   const goes = (await page.textContent(".xr-under .goes")) ?? "";
   assert(/^Qwen 3\.8 27B answers on this device, through OpenRouter\. Up to [\d,]+ tokens a day\.$/.test(goes), "the footer: " + goes);
   const body = await page.locator("body").innerText();
-  const raw = rawWords(body);
+  const raw = rawIn(body);
   assert(raw.length === 0, "the page shows words no one should read: " + raw.join(", "));
   assert(body.split("The Mac is off").length === 2, "the Mac-off line is said more than once");
   assert(body.split("tokens a day").length === 2, "the limit is said more than once");
@@ -384,7 +382,7 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       assert(goBox.height >= 44 && goBox.width >= 44, "the next step is under 44 points: " + JSON.stringify(goBox));
       const body = await page.locator("body").innerText();
       assert(body.split(/Settings\s›\sApplets/).length === 2, "the instruction is said more than once");
-      assert(rawWords(body).length === 0, "the page shows words no one should read: " + rawWords(body).join(", "));
+      assert(rawIn(body).length === 0, "the page shows words no one should read: " + rawIn(body).join(", "));
       await go.focus();
       assert(await go.evaluate((e) => e.matches(":focus-visible") || getComputedStyle(e).outlineStyle !== "none"), "the next step shows no focus");
       await page.screenshot({ path: join(shots, name + "-light-device-tutor-no-connection.png") });

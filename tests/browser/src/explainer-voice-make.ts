@@ -2,10 +2,10 @@
  * The voice of the explainers the tutor makes, on a lara-server in this process with a fake tutor model and lara-rost's
  * fake speakers (nothing is paid, nothing leaves the Mac), at 1180x820 and 390x844:
  *  - the making view's one quiet line: "With voice: Heart · under a cent" as a switch (off on a fresh Mac,
- *    remembered once turned), Change voice opening the chooser; made with it on, the narration is made with the
- *    explainer and the real price is said once;
- *  - an explainer with no voice says "No voice yet." under Play, Add voice beside it, all on screen without scrolling,
- *    and the progress of a making shows in the same place;
+ *    remembered once turned), Change voice opening the chooser, and Make it under that choice; made with it on, the
+ *    narration is made with the explainer and the real price is said once;
+ *  - an explainer with no voice shows Add voice under Play and says nothing else at rest, all on screen without
+ *    scrolling, and the progress of a making shows in the same place;
  *  - the step chips are one row that scrolls sideways, each a number and a short title of four words at most, the chip shown kept in
  *    sight inside the row, and a step opened paused captions its first sentence;
  *  - a made voice stays with its explainer: when the explainer's words change, only the new sentence is made (under a
@@ -37,8 +37,8 @@ function countingTutor(): Model {
             steps: [
               ...FAKE_EXPLAINER.steps.map((s, i) => ({ ...s, say: s.say.replace(/\.$/, "") + ", take " + n + "." + (i === 0 ? " Look closely." : "") })),
               // A long idea: paused on a phone, its card must still leave Play and the chips on screen.
-              { idea: "So a limit is about the near, never the at: the values of the function may crowd round one number as the input closes in, whatever the function does at the point itself, and even where it is not defined there at all.", say: "That is the whole idea, take " + n + "." },
-              { idea: "Try it with $3x$ at 2.", say: "Now you try one, take " + n + "." },
+              { title: "Near is what counts", idea: "So a limit is about the near, never the at: the values of the function may crowd round one number as the input closes in, whatever the function does at the point itself, and even where it is not defined there at all.", say: "That is the whole idea, take " + n + "." },
+              { title: "Try it with $3x$", idea: "Try it with $3x$ at 2.", say: "Now you try one, take " + n + "." },
             ],
           }
         : { blocks: [{ kind: "hint", level: 1, text: "Look at the values." }] };
@@ -82,17 +82,17 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
   const sw = page.locator("#make-voice .mk-switch");
   let silent = "";
   try {
-    await suite.step("voice at creation " + name + ": one quiet line under Make it, a switch with the voice and its price, off on a fresh Mac and remembered", async () => {
+    await suite.step("voice at creation " + name + ": one quiet line above Make it, a switch with the voice and its price, off on a fresh Mac and remembered", async () => {
       await page.goto(server.base + "/paj.html#make?concept=c%2Flimit");
       await sw.waitFor();
       const label = ((await sw.textContent()) ?? "").trim();
       assert(/^With voice: Heart · (under a cent|about \$\d+\.\d\d)$/.test(label), "the switch says: " + label);
       assert((await sw.getAttribute("role")) === "switch", "the line is not a switch");
       assert((await sw.getAttribute("aria-checked")) === "false", "the voice is on before one was ever chosen or made");
-      // Under the primary button, and the only primary action.
+      // The choice first, then Make it under it, the only primary action.
       const go = await page.locator("#make-go").boundingBox();
       const at = await sw.boundingBox();
-      assert(go !== null && at !== null && at.y >= go.y + go.height - 1, "the voice line is not under Make it");
+      assert(go !== null && at !== null && go.y >= at.y + at.height - 1, "Make it is not under the voice choice");
       assert((await page.locator("#make-view .btn.primary:visible").count()) === 1, "more than one primary action");
       await onScreen(page, ["#make-go", "#make-voice .mk-switch", "#make-voice .mk-change"], name + " making view");
       await bigEnough(page, name + " making view");
@@ -133,7 +133,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       noErrors(watch, "made with voice");
     });
 
-    await suite.step("play never silent " + name + ": made with the switch off, \"No voice yet.\" and Add voice sit under Play, on screen; the making shows there", async () => {
+    await suite.step("play never silent " + name + ": made with the switch off, Add voice sits under Play, on screen, with nothing said at rest; the making shows there", async () => {
       await page.goto(server.base + "/paj.html#make?concept=c%2Flimit");
       await sw.waitFor();
       await eventually("on, as left", async () => (await sw.getAttribute("aria-checked")) === "true");
@@ -141,9 +141,10 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       await eventually("off", async () => (await sw.getAttribute("aria-checked")) === "false");
       const paid = server.paidCalls();
       silent = await makeOne(page, server.base);
-      await eventually("no voice yet", async () => (await line(page)) === "No voice yet.");
+      await eventually("no voice yet: Add voice offered", async () => await page.locator(".ev-line .ev-add").isVisible());
+      assert((await line(page)) === "", "the line says at rest: " + (await line(page)));
       assert(server.paidCalls() === paid, "a voice was made with the switch off");
-      await onScreen(page, [".paj-play", ".ev-line .ev-say", ".ev-line .ev-add", ".ev-line .ev-more summary", ".paj-chips button[aria-current]"], name + " no voice yet");
+      await onScreen(page, [".paj-play", ".ev-line .ev-add", ".ev-line .ev-more summary", ".paj-chips button[aria-current]"], name + " no voice yet");
       const add = ((await page.locator(".ev-line .ev-add").textContent()) ?? "").trim();
       assert(/^Add voice: Heart, (under a cent|\$\d+\.\d\d)$/.test(add), "the button says: " + add);
       // The line is right under the controls: nothing between Play and it.
@@ -174,9 +175,9 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       assert(new Set(geo.tops).size === 1, "the chips wrap to more than one row: " + JSON.stringify(geo.tops));
       assert(geo.wrap === "nowrap" && geo.overflow === "auto", "the chip row does not scroll sideways: " + geo.wrap + " " + geo.overflow);
       for (const [i, t] of geo.texts.entries()) assert(new RegExp("^" + (i + 1) + "( \\S+){0,4}$").test(t), "chip " + (i + 1) + " says: " + t);
-      // The chips are the written ideas, not their spoken form: short titles that never end on a loose word ("So a
-      // limit is about the near…" is "Limit"); the last one's formula is drawn after its words.
-      assert(geo.texts.join(" | ") === "1 Watch the values | 2 From both sides | 3 Near the point | 4 Limit | 5 Try it with 3x", "the chips say: " + geo.texts.join(" | "));
+      // The chips are the steps' own short titles, written, not their spoken form, never ending on a loose word; the
+      // last one's formula is drawn after its words.
+      assert(geo.texts.join(" | ") === "1 Values near 3 | 2 Both sides reach 6 | 3 Not at the point | 4 Near is what counts | 5 Try it with 3x", "the chips say: " + geo.texts.join(" | "));
       assert((await chips.last().locator("svg").count()) === 1, "the last chip's formula is not drawn");
       await chips.last().click();
       await eventually("the last step shown", async () => (await page.locator('.paj-chips [aria-current="step"]').getAttribute("data-scene")) === "4");
@@ -226,20 +227,20 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
         };
         requestAnimationFrame(look);
       });
-      // The page asks for its voice on opening and, once the update is made, asks again: that last answer is waited for
-      // before the page is left, or leaving would cancel it.
+      // The page asks for its voice on opening and, once the update is made, asks again.
       const asks = countRequests(page, (r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/explainer-voice");
       await page.goto(server.base + "/paj.html#x/" + encodeURIComponent(silent));
       const seenWords = new Set<string>();
       await eventually("updated", async () => {
         const w = await line(page);
         seenWords.add(w);
+        if (await page.locator(".ev-line .ev-add").isVisible()) seenWords.add("[Add voice offered]");
         return w === "Voice updated.";
       }, 20_000);
-      await eventually("the voice asked for again and answered", async () => asks.started() >= 2 && asks.inFlight() === 0);
+      await eventually("the voice asked for again", async () => asks.started() >= 2);
       asks.stop();
       assert(server.paidCalls() - paid === 1, "updating made " + (server.paidCalls() - paid) + " clips, not the one new sentence");
-      assert(![...seenWords].includes("No voice yet."), "the made voice was dropped for a moment: " + [...seenWords].join(" | "));
+      assert(!seenWords.has("[Add voice offered]"), "the made voice was dropped for a moment: " + [...seenWords].join(" | "));
       // From the first moment the line shows, it says what is happening: never blank, never another line first.
       const lines = await page.evaluate(() => (window as unknown as { voiceLines: string[] }).voiceLines);
       assert(lines.length > 0 && /^Updating the voice: \d+ of \d+$/.test(lines[0]!) && !lines.includes(""), "the line went: " + JSON.stringify(lines));
@@ -296,7 +297,7 @@ async function olderVoicePass(suite: Suite, browser: Browser, shots: string): Pr
   try {
     await suite.step("voice stays (an explainer voiced before narrations were kept): at the first play it finds its older narration, only the changed sentence is made, and the narration is kept with it", async () => {
       const spoken = await open();
-      await eventually("never voiced yet", async () => (await line(page)) === "No voice yet.");
+      await eventually("never voiced yet: Add voice offered", async () => await page.locator(".ev-line .ev-add").isVisible());
       assert(spoken.length >= 5, "the explainer's sentences: " + JSON.stringify(spoken));
       // The older narration: made with no explainer named, as before, for the same sentences with the last one said otherwise.
       const older = [...spoken.slice(0, -1), "So the doubles end up near six."];

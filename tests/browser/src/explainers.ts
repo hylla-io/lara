@@ -22,9 +22,9 @@ export const FAKE_EXPLAINER = {
   lara: "explainer", v: 1, title: "Why a limit can be reached without arriving", concepts: ["c/limit"],
   gist: "Values can head for a number even where the function is never that number.",
   steps: [
-    { idea: "Watch the values of $2x$ as $x$ comes close to 3.", say: "Watch the values. They climb.", scene: { kind: "graph", x: [0, 5], curves: [{ fn: "2x", label: "f" }], points: [{ x: 3, label: "P" }] } },
-    { idea: "From both sides they head for 6.", math: "\\lim_{x \\to 3} 2x = 6", say: "From both sides. They head for six." },
-    { idea: "Near the point, not at it: that is all a limit asks.", say: "Here are the numbers near 3. An open stretch around it. The point itself is left out of the question.", scene: { kind: "numberLine", range: [0, 6], intervals: [{ from: 2.5, to: 3.5, left: "open", right: "open" }], points: [{ at: 3, label: "3" }] } },
+    { title: "Values near 3", idea: "Watch the values of $2x$ as $x$ comes close to 3.", say: "Watch the values. They climb.", scene: { kind: "graph", x: [0, 5], curves: [{ fn: "2x", label: "f" }], points: [{ x: 3, label: "P" }] } },
+    { title: "Both sides reach 6", idea: "From both sides they head for 6.", math: "\\lim_{x \\to 3} 2x = 6", say: "From both sides. They head for six." },
+    { title: "Not at the point", idea: "Near the point, not at it: that is all a limit asks.", say: "Here are the numbers near 3. An open stretch around it. The point itself is left out of the question.", scene: { kind: "numberLine", range: [0, 6], intervals: [{ from: 2.5, to: 3.5, left: "open", right: "open" }], points: [{ at: 3, label: "3" }] } },
   ],
   newIdeas: [{ name: "Epsilon-delta definition", why: "the exact form of near" }],
 };
@@ -221,12 +221,11 @@ export async function explainerSteps(suite: Suite, browser: Browser, shots: stri
         await eventually("the place's turns put away", async () => (await page.locator(".msg").count()) === 0);
         await page.goto(base + "/tutor.html#problem=p%2Flimit-1");
         await page.locator(".msg.you", { hasText: "How do I start?" }).first().waitFor();
-        await page.waitForLoadState("networkidle");
         noErrors(watch, "the tutor at a place");
       });
 
       if (name === "phone") {
-        await suite.step("explainers phone: deleted after a plain confirm; Keep it keeps it", async () => {
+        await suite.step("explainers phone: deleted after a plain confirm, with every copy; Undo brings them all back; Keep it keeps it", async () => {
           await page.goto(base + "/paj.html");
           const rows = page.locator("#my-explainers a.row");
           await rows.first().waitFor();
@@ -246,6 +245,27 @@ export async function explainerSteps(suite: Suite, browser: Browser, shots: stri
           await page.click("#confirm-yes");
           await page.waitForURL(/\/paj\.html#all$/);
           await eventually("one fewer", async () => (await page.locator("#my-explainers a.row").count()) === n - 1);
+          // The note says so, with Undo, which takes the focus; Undo brings the row back, with the copies it stood for.
+          const toast = page.locator("#xr-toast");
+          await toast.waitFor({ state: "visible" });
+          assert(/^Deleted “.+”\.$/.test(((await toast.locator(".t").textContent()) ?? "").trim()), "the note says: " + (await toast.locator(".t").textContent()));
+          assert(await page.locator("#xr-undo").evaluate((b) => b === document.activeElement), "Undo does not have the focus");
+          await shot("deleted");
+          await page.click("#xr-undo");
+          await eventually("back", async () => (await page.locator("#my-explainers a.row").count()) === n);
+          assert(await toast.isHidden(), "the note stayed after Undo");
+          // Deleted again and left to go: gone for good, every copy, so a fresh list does not show it.
+          await rows.first().click();
+          await page.locator(".paj-player svg").first().waitFor();
+          await page.click(".menu-btn");
+          await page.locator("#shell-menu button", { hasText: "Delete this explainer" }).click();
+          await page.click("#confirm-yes");
+          await toast.waitFor({ state: "visible" });
+          await eventually("the note gone by itself", async () => await toast.isHidden(), 15_000);
+          await page.reload();
+          await page.locator("#list-lede").waitFor();
+          await page.waitForLoadState("networkidle");
+          assert((await page.locator("#my-explainers a.row").count()) === n - 1, "a deleted explainer, or a copy of it, came back");
           noErrors(watch, "deleting");
         });
       }

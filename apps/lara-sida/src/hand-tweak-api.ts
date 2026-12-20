@@ -36,7 +36,7 @@ export function parseTweakReply(value: unknown, hand: Hand): TweakReply | undefi
  * cent."), never as $0.0040. Null when nothing was counted.
  */
 export function tweakCostWords(c: CostView | null): string | null {
-  return costWords(c)?.replace(/about (?:less than \$0\.01|\$0\.00\d*)/, "under a cent") ?? null;
+  return costWords(c);
 }
 
 /** One plain sentence for a tweak request that did not work. */

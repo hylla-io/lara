@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { FITTED_BY, LETTERS_LEDE, figureKeyWords, glyphHash, handTitle, handTrail, keyLabel, progressWords, routeOf, startOffer } from "./hand-steps.ts";
+import { CLEAR_UNDO_MS, clearedWords, FITTED_BY, LETTERS_LEDE, figureKeyWords, restartQuestion, glyphHash, handTitle, handTrail, keyLabel, progressWords, routeOf, startOffer } from "./hand-steps.ts";
 
 test("the hash names the place, and #hand/<key> a letter", () => {
   const cases: [string, string, string | null][] = [
@@ -47,4 +47,14 @@ test("handstil is named once, as Lära (handstil), where the fitted shapes are f
   expect(LETTERS_LEDE.split("handstil").length - 1).toBe(1);
   expect(FITTED_BY).toBe("Lära");
   for (const n of [0, 1, 3]) expect(figureKeyWords(n)).not.toContain("handstil");
+});
+
+test("start over asks once, and its Undo note says what went", () => {
+  expect(restartQuestion(1)).toBe("Clear all 1 shape you trained?");
+  expect(restartQuestion(26)).toBe("Clear all 26 shapes you trained?");
+  // No promise that it cannot be undone: an Undo follows it.
+  expect(restartQuestion(3)).not.toContain("undone");
+  expect(clearedWords(1)).toBe("Cleared 1 shape.");
+  expect(clearedWords(4)).toBe("Cleared 4 shapes.");
+  expect(CLEAR_UNDO_MS).toBeGreaterThanOrEqual(5000);
 });

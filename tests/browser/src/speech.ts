@@ -21,6 +21,7 @@ import { builtCourse } from "../../../apps/lara-server/src/course-fixture.ts";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
 import type { Model } from "../../../packages/uttag/src/index.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { rawIn } from "./look.ts";
 import { openMenu, openMore, PANEL } from "./notebook.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
@@ -121,12 +122,8 @@ async function talk(page: Page, scope: string): Promise<void> {
 const lineOf = async (page: Page, scope: string): Promise<string> => (await page.textContent(scope + ' [data-speech="line"] .t')) ?? "";
 const sideways = async (page: Page): Promise<number> => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 
-/** Words a person should never read: a model's slug, a key's name, a test fixture's name, "$0.0000". */
-const RAW_WORDS = [/\b[a-z0-9.-]+\/[a-z0-9.:-]+\b/, /\b[A-Z][A-Z0-9]*_API_KEY\b/, /\bfake-/, /\$0\.0000/];
-async function rawWords(page: Page, scope: string): Promise<string[]> {
-  const text = await page.locator(scope).innerText();
-  return RAW_WORDS.map((r) => r.exec(text)?.[0] ?? "").filter((w) => w !== "");
-}
+/** Words a person should never read, in scope (look.ts). */
+const rawWords = async (page: Page, scope: string): Promise<string[]> => rawIn(await page.locator(scope).innerText());
 
 /**
  * In the page: the visible buttons and links inside scope drawn filled (a background that stands out from what is

@@ -6,7 +6,7 @@
  */
 import type { CostView, TutorBlockView, TutorReplyView } from "lara-delat";
 import { courseHref } from "./course-data.ts";
-import { modelWords } from "./settings-data.ts";
+import { aboutCost, humanWho } from "lara-delat";
 
 export const API_TUTOR = "/api/tutor";
 export const API_TUTOR_ASK = "/api/tutor/ask";
@@ -88,27 +88,6 @@ export function asCost(v: unknown): CostView | null {
   return { usd: v.usd, calls: v.calls, unknownCalls: v.unknownCalls, kind: v.kind };
 }
 
-/** Dollars as a person reads them: "$0.04", "under a cent", "$1.20"; never four decimals. */
-export function dollars(usd: number): string {
-  if (usd < 0.005) return "under a cent";
-  return "$" + usd.toFixed(2);
-}
-
-/** "about $0.04", or "under a cent" (no "about" before it). */
-const aboutDollars = (usd: number): string => (usd < 0.005 ? "under a cent" : "about " + dollars(usd));
-
-/**
- * The model in a "who" line as a person reads it: an id becomes its name ("qwen/qwen3.8-27b, through OpenRouter" is
- * "Qwen 3.8 27B, through OpenRouter"); words that are already a name ("Claude Opus, through Claude Code") stay.
- */
-export function humanWho(who: string): string {
-  const w = who.trim();
-  const m = /^(\S+?)(,?)(\s.*)?$/su.exec(w);
-  if (m === null) return w;
-  const first = m[1]!;
-  if (!/[/:_-]/.test(first) && !/\d/.test(first)) return w;
-  return modelWords(first) + m[2] + (m[3] ?? "");
-}
 
 /** Where a question goes, said once: the model by name (its route waits behind "Where it goes"), and the day's limit. */
 export function goesWords(who: string | null): string {
@@ -149,7 +128,7 @@ export function costWords(c: CostView | null | undefined): string | null {
   if (c.usd === null) return c.calls === 1 ? "Its cost was not reported." : "Their cost was not reported.";
   const missing = c.unknownCalls === 0 ? "" : c.unknownCalls === 1 ? "; one call did not report its cost" : "; " + c.unknownCalls + " calls did not report their cost";
   if (c.usd === 0 && c.unknownCalls === 0) return "This was free.";
-  return "This cost " + aboutDollars(c.usd) + kindWords(c) + missing + ".";
+  return "This cost " + aboutCost(c.usd) + kindWords(c) + missing + ".";
 }
 
 /** Today's line on the Tutor page, behind the daily limit: "Today: 3 calls, about $0.12." null with no calls yet. */
@@ -158,7 +137,7 @@ export function todayCostWords(c: CostView | null | undefined): string | null {
   const calls = c.calls === 1 ? "1 call" : c.calls + " calls";
   if (c.usd === null) return "Today: " + calls + ", cost not reported.";
   const missing = c.unknownCalls === 0 ? "" : ", " + c.unknownCalls + " without a reported cost";
-  return "Today: " + calls + ", " + aboutDollars(c.usd) + kindWords(c) + missing + ".";
+  return "Today: " + calls + ", " + aboutCost(c.usd) + kindWords(c) + missing + ".";
 }
 
 /** Today's cost with one more answer's added: the same kind, unknown calls counted. */

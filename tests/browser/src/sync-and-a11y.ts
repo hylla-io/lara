@@ -51,7 +51,7 @@ function twoDevices(state: HostState): void {
 
 export async function syncConflictSteps(suite: Suite, browser: Browser, base: string, shots: string): Promise<void> {
   for (const [name, viewport] of SIZES) {
-    await suite.step("sync " + name + ": a result changed on two devices apart shows one quiet dot; both versions side by side; Keep this one writes one entry", async () => {
+    await suite.step("sync " + name + ": a result changed on two devices apart shows one dot, drawn as a double ring; both versions side by side; Keep this one writes one entry", async () => {
       const state = new HostState();
       twoDevices(state);
       const { page, close } = await hostPage(browser, base, state, { viewport });
@@ -65,6 +65,9 @@ export async function syncConflictSteps(suite: Suite, browser: Browser, base: st
         // The marker is a button of at least 44 by 44 px, whatever its drawn dot.
         const hit = await dot.boundingBox();
         assert(hit !== null && hit.width >= 44 && hit.height >= 44 && (await dot.evaluate((n) => n.tagName)) === "BUTTON", "the conflict marker is not a 44 px button: " + JSON.stringify(hit));
+        // One dot, no stray second one: the conflict is the section's own dot drawn as a double ring (a shape, not a colour).
+        const look = await dot.evaluate((n) => ({ after: getComputedStyle(n, "::after").content, ring: getComputedStyle(n, "::before").boxShadow }));
+        assert(look.after === "none" && / 0px 0px 0px 4px/.test(look.ring), "the conflict marker's look: " + JSON.stringify(look));
         await page.screenshot({ path: join(shots, name + "-sync-conflict-dot.png") });
         await dot.click();
         const versions = page.locator(".canvas-card:not([hidden]) .conflict .version");

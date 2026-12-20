@@ -230,6 +230,6 @@ test("GET names the tutor's model and who serves it, for the notebook's sends li
   expect((await (await createTutorRoute({ ...base, who: "Claude Opus, through Claude Code" }).get(API_TUTOR))!.json()).who).toBe("Claude Opus, through Claude Code");
   expect("who" in (await (await createTutorRoute(base).get(API_TUTOR))!.json())).toBe(false);
   expect(tutorWhoWords({ kind: "claude-code", model: "opus" })).toBe("Claude Opus, through Claude Code");
-  expect(tutorWhoWords({ kind: "openrouter", model: "moonshotai/kimi-k2", providers: ["wafer", "groq"] })).toBe("moonshotai/kimi-k2, through OpenRouter on wafer, groq");
+  expect(tutorWhoWords({ kind: "openrouter", model: "moonshotai/kimi-k2", providers: ["wafer", "groq"] })).toBe("Kimi K2, through OpenRouter on Wafer and Groq");
   expect(tutorWhoWords({ error: "no" })).toBeNull();
 });

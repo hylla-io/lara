@@ -57,16 +57,6 @@ export function fingerStyle(style: StrokeStyle, finger: boolean): StrokeStyle {
 
 /** Kept on this device once the line has been shown ("1"). */
 export const FINGER_HINT_KEY = "lara-finger-hint";
-/** The line on an iPad or a larger touch screen, where a Pencil is likely. */
-export const FINGER_HINT = "Write with Apple Pencil. To draw with a finger: ≡ → More.";
-/** The line on a phone-sized screen, where there is no Pencil. */
-export const FINGER_HINT_PHONE = "Fingers move the page. To draw with a finger: ≡ → More.";
-
-export function fingerHintWords(phone: boolean): string {
-  return phone ? FINGER_HINT_PHONE : FINGER_HINT;
-}
-/** How long the line stays, in milliseconds. */
-export const FINGER_HINT_MS = 4000;
 
 /** Whether a one-finger tap on the paper shows the line now. */
 export function showsFingerHint(o: { readonly fingerDraws: boolean; readonly penThisSession: boolean; readonly shown: boolean; readonly consumed: boolean }): boolean {

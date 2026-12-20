@@ -17,7 +17,7 @@ import { BUILTIN_HAND, write } from "../../../packages/handstil/src/index.ts";
 import { fire, onStage, stored, walkGeometry, writeCurrent } from "./hand.ts";
 import { assert, eventually, noErrors, Suite, type Suite as SuiteType, watchPage } from "./harness.ts";
 import { checkKeyboard } from "./keyboard.ts";
-import { noOverlap, shotName, wholeOnScreen } from "./hand-look.ts";
+import { noOverlap, shotName, wholeOnScreen } from "./look.ts";
 import { startServer } from "./server.ts";
 import { type PenPoint, playMany, playStroke } from "./strokes.ts";
 

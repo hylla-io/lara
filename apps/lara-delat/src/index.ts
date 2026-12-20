@@ -352,3 +352,5 @@ export {
   checkLibraryPayload, duplicatePlan, foldLibrary, isLibraryKind, KIND_LIBRARY_PIN, KIND_LIBRARY_THUMB, LIBRARY_KINDS, type LibraryChange, libraryReply, type LibraryThumb, type LibraryView, MAX_THUMB_BYTES,
   MAX_THUMB_SIDE, type PlannedEntry, readLibrary,
 } from "./library.ts";
+
+export { aboutCost, connectionWords, humanWho, listWords, MODEL_NAMES, modelWords, plainCost, plainPrice, PROVIDER_NAMES, providerWords, whoWords } from "./words.ts";

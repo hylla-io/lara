@@ -5,7 +5,8 @@
  */
 import { API_CONFIG } from "./api.ts";
 import { getJson, must, ok, sendJson } from "./dom.ts";
-import { connectionWords, mathRow, meaningFacts, modelWords, parseOpenness, type Row, setupLines, spendFacts } from "./settings-data.ts";
+import { connectionWords, modelWords } from "lara-delat";
+import { mathRow, meaningFacts, parseOpenness, type Row, setupLines, spendFacts } from "./settings-data.ts";
 
 /** The switch for search by meaning (CONTRACT.md, "Search"). */
 const API_SEARCH_MEANING = "/api/search/meaning";
@@ -23,9 +24,16 @@ import { mountModels } from "./models-view.ts";
 import { awayModelWords } from "./models-data.ts";
 import { mountDeviceCheck } from "./device-check.ts";
 import { mountStorage } from "./storage-view.ts";
-import { MEASURES_KEY, parsePenInUse, PEN_IN_USE_KEY } from "./canvas-prefs.ts";
+import { FINGER_KEY, MEASURES_KEY, parsePenInUse, PEN_IN_USE_KEY } from "./canvas-prefs.ts";
+import { mountFingerSwitches, storedFingerHost } from "./finger-switches.ts";
+import { deviceKeep } from "./device-keep.ts";
+import { announce } from "./dom.ts";
 
 const shell = mountShell({ place: "settings" });
+
+// ---- pen and fingers: the notebook's own view of the finger choices (finger-switches.ts), kept on this device ----
+
+void deviceKeep.load(FINGER_KEY).then(() => must<HTMLElement>("#finger-sets").append(...mountFingerSwitches(storedFingerHost(), announce).rows));
 
 // ---- appearance ----------------------------------------------------------------------------------
 

@@ -3,6 +3,7 @@
  * and providers, or why it is not ready), the math service, and today's spend against the cap.
  * Only what the server sent is shown; a missing part reads as unknown, never as a made-up value.
  */
+import { listWords, modelWords, providerWords } from "lara-delat";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -87,21 +88,6 @@ export function dollars(usd: number): string {
   return "$" + usd.toFixed(2);
 }
 
-/**
- * A cost as said at the top of a page: "free" for nothing, "under a cent" below one cent, else cents ("$0.04") or
- * dollars ("$1.20"). Never "$0.0000": the exact figure waits behind a Details.
- */
-export function costWords(usd: number): string {
-  if (usd <= 0) return "free";
-  if (usd < 0.01) return "under a cent";
-  return "$" + usd.toFixed(2);
-}
-
-/** A price phrase made plain: each "$0.0045" under a cent says "under a cent" ("$0.0045 a minute" is "under a cent a minute"). */
-export function plainPrice(words: string): string {
-  return words.replace(/\$(\d+(?:\.\d+)?)/g, (all, n: string) => (Number(n) > 0 && Number(n) < 0.01 ? "under a cent" : all));
-}
-
 export interface SpendFacts {
   readonly spent: string;
   readonly cap: string;
@@ -116,88 +102,11 @@ export function spendFacts(limits: { readonly maxUsdPerDay: number; readonly spe
   return { spent: spent > 0 && spent < 0.01 ? "Under a cent" : dollars(spent), cap: dollars(cap), percent };
 }
 
-/**
- * The one table of names, used everywhere a model, a provider or a connection is shown: a person reads
- * "DeepSeek V4.1 Flash", "OpenRouter", "Google AI Studio", never an id or a slug. A name not in the table is made from
- * its id by the rules below (modelWords, providerWords).
- */
-export const MODEL_NAMES: Readonly<Record<string, string>> = {
-  "qwen/qwen3.8-27b": "Qwen 3.8 27B",
-  "deepseek/deepseek-v4.1-flash": "DeepSeek V4.1 Flash",
-  "google/gemini-embedding-2": "Gemini Embedding 2",
-  "openai/whisper-large-v3": "Whisper large v3",
-  opus: "Opus",
-  sonnet: "Sonnet",
-  haiku: "Haiku",
-};
-export const PROVIDER_NAMES: Readonly<Record<string, string>> = {
-  openrouter: "OpenRouter",
-  "claude-code": "Claude Code",
-  anthropic: "Anthropic",
-  openai: "OpenAI",
-  wafer: "Wafer",
-  "sail-research": "Sail Research",
-  together: "Together",
-  "google-vertex": "Google Vertex",
-  "google-ai-studio": "Google AI Studio",
-  google: "Google",
-};
-/** Makers' own spelling of their names, for a model or provider not in the tables. */
-const BRANDS: Readonly<Record<string, string>> = { deepseek: "DeepSeek", openai: "OpenAI", openrouter: "OpenRouter", gpt: "GPT", ai: "AI", tts: "TTS", api: "API" };
-
 const KIND_WORDS: Readonly<Record<string, string>> = { openrouter: "OpenRouter", "claude-code": "Claude Code" };
 
 /** The kind as a name: OpenRouter, Claude Code, or the server's own word for a kind this page does not know. */
 export const kindName = (kind: string): string => KIND_WORDS[kind] ?? kind;
 
-const cap = (w: string): string => (w === "" ? w : (BRANDS[w.toLowerCase()] ?? w.charAt(0).toUpperCase() + w.slice(1)));
-
-/**
- * A model id as a person reads it: "qwen/qwen3.8-27b" is "Qwen 3.8 27B", "deepseek/deepseek-v4.1-flash" is
- * "DeepSeek V4.1 Flash", "google/gemini-2.5-flash" is "Gemini 2.5 Flash", "haiku" is "Haiku". The table above first;
- * else the maker before the slash and a ":variant" are left out.
- */
-export function modelWords(id: string): string {
-  const known = MODEL_NAMES[id] ?? MODEL_NAMES[id.toLowerCase()];
-  if (known !== undefined) return known;
-  const name = (id.split("/").pop() ?? id).split(":")[0] ?? "";
-  const words = name
-    .split(/[-_\s]+/)
-    .filter((w) => w !== "")
-    .flatMap((w) => {
-      // A size such as 27b or 8x7b reads in capitals.
-      if (/^\d+(\.\d+)?(x\d+)?[bmk]$/i.test(w)) return [w.toUpperCase().replace("X", "x")];
-      // A version as v4.1 is one word: "V4.1".
-      if (/^v\d[\d.]*$/i.test(w)) return ["V" + w.slice(1)];
-      // Letters then a version, as qwen3.8: two words.
-      const m = /^([a-z]+)(\d[\d.]*)$/i.exec(w);
-      return m ? [cap(m[1]!), m[2]!] : [cap(w)];
-    });
-  // Two numbers in a row are one version: "claude-haiku-5-5" is "Claude Haiku 5.5".
-  const merged: string[] = [];
-  for (const w of words) {
-    const last = merged[merged.length - 1];
-    if (last !== undefined && /^\d+$/.test(w) && /^\d+(\.\d+)*$/.test(last)) merged[merged.length - 1] = last + "." + w;
-    else merged.push(w);
-  }
-  return merged.length > 0 ? merged.join(" ") : id;
-}
-
-/** A provider's routing name as a name: "wafer" is "Wafer", "google-ai-studio" is "Google AI Studio". */
-export const providerWords = (slug: string): string =>
-  PROVIDER_NAMES[slug] ??
-  PROVIDER_NAMES[slug.toLowerCase()] ??
-  slug
-    .split(/[-_\s/]+/)
-    .filter((w) => w !== "")
-    .map(cap)
-    .join(" ");
-
-/** A connection in ro by its name: a known provider's name as the company writes it ("openrouter" is "OpenRouter"), else the person's own name for it. */
-export const connectionWords = (name: string): string => PROVIDER_NAMES[name.toLowerCase()] ?? name;
-
-/** "a", "a and b", "a, b and c". */
-const listWords = (items: readonly string[]): string => (items.length <= 1 ? (items[0] ?? "") : items.slice(0, -1).join(", ") + " and " + items[items.length - 1]);
 
 export interface Row {
   readonly mark: "ok" | "bad";
@@ -232,7 +141,7 @@ export function mathRow(math: { readonly ready: true } | { readonly ready: false
 
 /** The companies behind provider slugs: "google-vertex" and "google-ai-studio" are both Google. */
 export function companies(providers: readonly string[]): string[] {
-  return [...new Set(providers.map((p) => cap(p.split(/[-_/\s]+/)[0] ?? p)).filter((w) => w !== ""))];
+  return [...new Set(providers.map((p) => providerWords(p.split(/[-_/\s]+/)[0] ?? p)).filter((w) => w !== ""))];
 }
 
 /** What search by meaning says on Settings: one switch, what is sent and to whom, and today's spend or "Price not known". */

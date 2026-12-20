@@ -79,7 +79,7 @@ describe("model choices on a running server", () => {
   test("a new tutor model is named at once in what the tutor says it sends to", async () => {
     expect(((await put({ tutor: { route: "openrouter", model: "vendor/tutor-2", providers: ["sail-research"] } })) as Response).status).toBe(200);
     const t = await get("/api/tutor");
-    expect(t.who).toBe("vendor/tutor-2, through OpenRouter on sail-research");
+    expect(t.who).toBe("Tutor 2, through OpenRouter on Sail Research");
   });
 
   test("a provider outside Lära's list is refused with a plain reason, and nothing changes", async () => {
@@ -94,7 +94,7 @@ describe("model choices on a running server", () => {
     const own = (await (await fetch(base + "/api/config", { headers: mine })).json()) as { reader: unknown };
     expect(own.reader).toEqual({ ready: true, kind: "claude-code", model: "haiku", providers: [] });
     const who = ((await (await fetch(base + "/api/tutor", { headers: mine })).json()) as { who: string }).who;
-    expect(who).toBe("vendor/mine, through OpenRouter on together");
+    expect(who).toBe("Mine, through OpenRouter on Together");
     expect(((await get("/api/config")).reader as { model: string }).model).toBe("vendor/reader-2");
   });
 
@@ -119,7 +119,7 @@ describe("model choices on a running server", () => {
     const own = (await (await fetch(base + "/api/config?lara-models=" + mine)).json()) as { reader: unknown };
     expect(own.reader).toEqual({ ready: true, kind: "claude-code", model: "haiku", providers: [] });
     const who = ((await (await fetch(base + "/api/tutor?lara-models=" + mine)).json()) as { who: string }).who;
-    expect(who).toBe("vendor/mine, through OpenRouter on together");
+    expect(who).toBe("Mine, through OpenRouter on Together");
     // The header wins over the field.
     const header = { "x-lara-models": JSON.stringify({ read: { route: "openrouter", model: "vendor/from-header", providers: ["together"] } }) };
     expect((((await (await fetch(base + "/api/config?lara-models=" + mine, { headers: header })).json()) as { reader: { model: string } }).reader.model)).toBe("vendor/from-header");

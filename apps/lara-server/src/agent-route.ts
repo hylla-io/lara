@@ -42,6 +42,7 @@ import {
 import type { ChangeLog } from "./changelog.ts";
 import { MAC_PAGE_DEVICE } from "./store.ts";
 import { isPageMark, isPageRemoved, PAGE_REMOVED_WORDS, pageRowsOf } from "lara-delat";
+import { humanWho } from "lara-delat";
 
 /** Whether the page is removed now, from its own entries (page-life.ts). */
 async function removedPage(log: Pick<ChangeLog, "entriesOfPage">, page: string): Promise<boolean> {
@@ -149,7 +150,7 @@ export function createAgentRoute(deps: AgentRouteDeps): AgentRoute {
     queue = run.catch(() => undefined);
     return run;
   };
-  const sends = (): string => "Sends a short description of this page (no picture), its recent changes and your words to " + (deps.who !== null && deps.who.trim() !== "" ? deps.who : "the agent's model") + ".";
+  const sends = (): string => "Sends a short description of this page (no picture), its recent changes and your words to " + (deps.who !== null && deps.who.trim() !== "" ? humanWho(deps.who) : "the agent's model") + ".";
 
   const body = (raw: string): { page: string; body: Record<string, unknown> } | Response => {
     let v: unknown;

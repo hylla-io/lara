@@ -86,17 +86,12 @@ async function still(page: Page): Promise<void> {
 
 const READY = "html[data-library-ready]";
 
-/** The Library at an address, ready; a Library still drawing previews is left only once it is quiet. */
+/** The Library at an address, ready. */
 async function openLibrary(page: Page, url: string): Promise<void> {
-  await libraryQuiet(page);
   await page.goto(url);
   await page.locator(READY).waitFor({ state: "attached" });
 }
 
-/** A Library is left only once quiet: no preview being drawn or kept, none being fetched (their requests would be cancelled). */
-async function libraryQuiet(page: Page): Promise<void> {
-  await page.locator("html[data-library-drawing]").waitFor({ state: "detached" });
-}
 
 /** A project's options in the Library's side column, as a right click (or a long press) opens them; then one of them. */
 async function projectOption(page: Page, id: string, act: string): Promise<void> {
@@ -156,7 +151,6 @@ export async function projectSteps(suite: Suite, browser: Browser, base: string,
       await eventually("moved again", async () => (await projects(page, base)).items["page:" + pg] === id);
       await tile.waitFor({ state: "detached" });
       // In the note, the chip names its project, and a tutor talk about it shows it as a quiet tag.
-      await libraryQuiet(page);
       await fresh(page, base, pg);
       await openMenu(page);
       await eventually("the chip names the note's project", async () => ((await page.textContent("#project-chip")) ?? "").includes(math));
@@ -190,7 +184,6 @@ export async function projectSteps(suite: Suite, browser: Browser, base: string,
       await checkKeyboard(page, "library projects " + name);
       await noSideways(page, "library projects " + name);
       // New page, in a note of the project: it lands in the same project.
-      await libraryQuiet(page);
       await fresh(page, base, pg);
       await openMenu(page);
       await Promise.all([page.waitForURL((u) => u.searchParams.get("page") !== null && u.searchParams.get("page") !== pg), page.click("#page-new")]);

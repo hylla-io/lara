@@ -17,6 +17,7 @@ import { createTutor, fileNotesStore, parseTutorState, placeKey, type Tutor, typ
 import type { Model } from "uttag";
 import { privateTextFile, type TextFile } from "./files.ts";
 import { type CostMeter, isExplainerCall, metered, todayCost } from "./spend.ts";
+import { whoWords } from "lara-delat";
 
 export const API_TUTOR = "/api/tutor";
 export const API_TUTOR_ASK = "/api/tutor/ask";
@@ -76,8 +77,7 @@ export interface TutorRouteDeps {
 /** The tutor's model and who serves it, in words, from LARA_TUTOR as lara-larare's tutorChoice read it; null for a refused choice. */
 export function tutorWhoWords(choice: { kind: "claude-code"; model: string } | { kind: "openrouter"; model: string; providers: readonly string[] } | { error: string }): string | null {
   if ("error" in choice) return null;
-  if (choice.kind === "claude-code") return "Claude " + choice.model.charAt(0).toUpperCase() + choice.model.slice(1) + ", through Claude Code";
-  return choice.model + ", through OpenRouter" + (choice.providers.length > 0 ? " on " + choice.providers.join(", ") : "");
+  return choice.kind === "claude-code" ? whoWords("claude-code", choice.model) : whoWords("openrouter", choice.model, choice.providers);
 }
 
 /** What the server adds for a unit: its title, and its concepts' and problems' ids. */

@@ -253,6 +253,11 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         const pid = "prob-" + name;
         await seedProblem(page, base, pg, pid);
         await fresh(page, base, pg);
+        // The section's text on the paper draws its maths: never a raw "$x^2$".
+        const plate = page.locator('#overlay [data-plate="' + pid + '"]');
+        await plate.locator(".imath svg").first().waitFor();
+        const plateText = (await plate.textContent()) ?? "";
+        assert(!plateText.includes("$") && plateText.includes("Solve") && plateText.includes("for"), "the problem's text on the paper: " + plateText);
         await openCard(page, pid);
         const card = page.locator("#card-" + pid);
         await card.locator('[data-act="ask"]').click();

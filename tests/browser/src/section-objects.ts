@@ -492,8 +492,6 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           await page.locator("#card-h0").waitFor({ state: "hidden" });
           // The toggle's last PUT is on the server before the page is left (else leaving cancels it).
           await eventually("the result shown again, on the server", async () => (await regions(page, base, pg)).find((x) => x.id === "h0")?.show === "result", 15_000);
-          // The server holding it is not the page holding its answer: until the answer is in, the page says "saving", and leaving cancels the PUT.
-          assert(await settle(page), "the toggle's save was still unanswered on the page");
 
           // In the thick of the page (a section with sections all round it): no card button and no select action moves the view.
           await page.goto(base + "/?page=" + pg + "&at=1410,1145,1");

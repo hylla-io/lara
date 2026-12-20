@@ -10,6 +10,8 @@
  * frame, which draws only the new piece of ink; a finished stroke is stamped once onto the
  * committed bitmap; the device keeps every stroke first and tells the server in the background.
  */
+import { mountFingerSwitches } from "./finger-switches.ts";
+import { pageWork } from "./busy.ts";
 import { createLiveOutline, outlineCommands, polygonChange, type Sample, type Stroke, type StrokePath, strokePath } from "linje";
 import { createCaptureCore, type PenEvent, type PointerPoint, type PointerRecord } from "linje/pen";
 import {
@@ -50,7 +52,7 @@ import { type Box, type CardAsk, cardWidth, DOT_IN, dotBox, fitScale, inPlaceSca
 import { Measures } from "./canvas-measures.ts";
 import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
-  bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, leanPieces, leanReason, leanTruthBy, leanWords, makePortal, portalWords as portalWordsFor, parseAt, parsePendingPortal, parseShowModes,
+  bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, leanPieces, leanReason, leanTruthBy, leanWords, makePortal, portalWords as portalWordsFor, portalTip, parseAt, parsePendingPortal, parseShowModes,
   PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, type ReaderSaid, regionName, regionStatus, resultPlace, afterDot, shownAs, dotOpens, outlineLook, sectionOf, SHOW_KEY, showChoices, type ShowMode,
   stateChanges, stateWords, stillConverting, strokesInShape, portalEndAt, CONFLICT_DOT_WORDS, CONFLICT_LINE, KEEP_THIS, versionName, versionText, shownWhy,
 } from "./canvas-regions.ts";
@@ -67,7 +69,7 @@ import { lassoSelect, strokesBox } from "./lasso.ts";
 import { type AgentPage, createAgentPage } from "./agent-page.ts";
 import { type AgentMode, defaultAgentMode, modeSwitch } from "./agent-mode.ts";
 import { pickAgentClient } from "./device-agent.ts";
-import { setInlineText, spokenTitle } from "./math-inline.ts";
+import { inlineMathNodes, setInlineText, spokenTitle } from "./math-inline.ts";
 import { mathSvg } from "./math-view.ts";
 import type { Refused } from "./outbox.ts";
 import { parsePencilDetail, pencilAction, PENCIL_EVENT } from "./pencil.ts";
@@ -1312,7 +1314,7 @@ function renderOverlay(): void {
       overlay.prepend(sh);
       shimmers.set(r.id, sh);
     }
-    // One quiet dot more when the result was changed on two devices apart; opening it shows both.
+    // Changed on two devices apart, the dot is drawn as a double ring and named so; opening it shows both.
     h.toggleAttribute("data-conflict", r.conflict !== undefined);
     h.setAttribute("aria-label", nameOf(r) + ", " + (r.conflict !== undefined ? CONFLICT_DOT_WORDS : stateWords(r)) + ": options");
     const opens = dotOpens(r);
@@ -1332,7 +1334,8 @@ function renderOverlay(): void {
   for (const [id, c] of chips) if (!here.some((p) => p.id === id)) (c.remove(), chips.delete(id));
   for (const p of here) {
     if (chips.has(p.id)) continue;
-    const c = el("button", { class: "chip portal", text: "→", attrs: { type: "button", "aria-label": portalWords(p) } });
+    // The arrow alone does not say what it does: its name says where it goes, and the tooltip says pressing it goes there.
+    const c = el("button", { class: "chip portal", text: "→", attrs: { type: "button", "aria-label": portalWords(p), title: portalTip(p, portalNames) } });
     c.addEventListener("click", () => follow(p));
     overlay.append(c);
     chips.set(p.id, c);
@@ -1463,15 +1466,18 @@ function paintStatus(r: Region): void {
 /** The names of this notebook's pages, as the pages row last read them, so a portal names the page it goes to. */
 const pageTitles = new Map<string, string>();
 
+const portalNames = {
+  get here(): string {
+    return page;
+  },
+  regionName: (id: string): string | undefined => {
+    const r = regions.get(id);
+    return r ? nameOf(r) : undefined;
+  },
+  pageName: (id: string): string | undefined => pageTitles.get(id),
+};
 function portalWords(p: Portal): string {
-  return portalWordsFor(p, {
-    here: page,
-    regionName: (id) => {
-      const r = regions.get(id);
-      return r ? nameOf(r) : undefined;
-    },
-    pageName: (id) => pageTitles.get(id),
-  });
+  return portalWordsFor(p, portalNames);
 }
 
 const clampN = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
@@ -1981,7 +1987,7 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
     const shown = plateKind(r, mode);
     plate = el("div", { class: "canvas-card result-plate" + (shown === "near" ? " near" : "") + (res.kind === "image" ? " picture" : ""), attrs: { role: "group", "aria-label": name + ", " + (mode === "hand" ? "in your hand" : "result"), "data-plate": r.id } }, [el("div", { class: "result-body plate-inner" })]);
     // Until the hand is found, and when none is stored, the typed text stands in place of the ink: never a blank.
-    if (res.kind === "text" && mode === "hand") plate.firstElementChild!.append(el("p", { class: "text", text: res.text ?? "" }));
+    if (res.kind === "text" && mode === "hand") plate.firstElementChild!.append(el("p", { class: "text" }, inlineMathNodes(res.text ?? "", 16)));
     if (res.kind === "text" && mode === "hand") {
       card.classList.add("in-hand");
       body.append(
@@ -2193,12 +2199,13 @@ function conflictBox(r: Region, versions: readonly ResultVersion[]): HTMLElement
 function textWithDoubts(r: Region, text: string): HTMLElement {
   const p = el("p", { class: "text" });
   const { segments } = doubtSegments(text, r.result?.doubts ?? []);
-  for (const s of segments) p.append(s.doubt === undefined ? document.createTextNode(s.text) : doubtButton(r, s.doubt, s.text));
+  // Words as text and each formula drawn (a doubt never cuts one in two); the model's text is never set as HTML.
+  for (const s of segments) p.append(...(s.doubt === undefined ? inlineMathNodes(s.text, 16) : [doubtButton(r, s.doubt, s.text)]));
   return p;
 }
 
 function doubtButton(r: Region, index: number, text: string): HTMLButtonElement {
-  const b = el("button", { class: "doubt", text, attrs: { type: "button", "aria-label": "Unsure: " + (r.result?.doubts?.[index]?.text ?? text) + ". Fix it" } });
+  const b = el("button", { class: "doubt", attrs: { type: "button", "aria-label": "Unsure: " + (r.result?.doubts?.[index]?.text ?? text) + ". Fix it" } }, inlineMathNodes(text, 16));
   b.addEventListener("click", () => {
     const card = cards.get(r.id)?.el;
     const d = r.result?.doubts?.[index];
@@ -4474,10 +4481,25 @@ const measuresList = el("dl", { class: "dl", attrs: { id: "measures-list" } });
 // Shown while Settings › Advanced › Show measures is on.
 const measuresBox = el("section", { attrs: { id: "measures", "aria-label": "Measures" } }, [el("h3", { class: "sect-h", text: "Measures" }), measuresList]);
 measuresBox.hidden = true;
-// Fingers, clean-up and how much ink is kept: in the one "Pen and fingers" row (below), with the pen.
+// Fingers (finger-switches.ts, the same view as Settings › Pen and fingers), clean-up and how much ink is kept: in the
+// one "Pen and fingers" row (below), with the pen.
+const fingerUi = mountFingerSwitches(
+  {
+    finger: () => fingerDraws(fingerSetting),
+    setFinger: (on) => {
+      fingerSetting = on ? "on" : "off";
+      void deviceKeep.set(FINGER_KEY, fingerSetting);
+    },
+    oneFinger: () => oneFingerPans,
+    setOneFinger: (on) => {
+      oneFingerPans = on;
+      localSet(ONE_FINGER_PAN_KEY, on ? "on" : null);
+    },
+  },
+  announce,
+);
 const fingerSets = el("div", { class: "body sets finger-sets", attrs: { id: "settings", role: "group", "aria-label": "Fingers and ink" } }, [
-  setRow("Finger draws", "Off: fingers move the page", (t, n) => switchButton("finger-draws", t, n)).row,
-  setRow("One finger moves the page while writing", "Off: a resting hand cannot push it; two fingers still move it", (t, n) => switchButton("one-finger-pan", t, n)).row,
+  ...fingerUi.rows,
   setRow("Hold to clean up", "Hold the pen still at the end of a line or shape; writing is never changed", (t, n) => switchButton("snap-shapes", t, n)).row,
   setRow("How much ink is kept", null, () => selectOf("ink-level", [["least", "Less"], ["default", "Default"], ["full", "Everything the pen gives"]]), true).row,
   measuresBox,
@@ -4658,27 +4680,11 @@ snapButton.addEventListener("click", () => {
   paintSettings();
 });
 
-const fingerButton = inSets<HTMLButtonElement>("#finger-draws");
-const oneFingerButton = inSets<HTMLButtonElement>("#one-finger-pan");
-
 function paintMoreSettings(): void {
-  fingerButton.setAttribute("aria-checked", String(fingerDraws(fingerSetting)));
-  oneFingerButton.setAttribute("aria-checked", String(oneFingerPans));
+  fingerUi.paint();
   for (const b of document.querySelectorAll<HTMLElement>("[data-paper]")) b.setAttribute("aria-pressed", String(b.dataset.paper === paperKind));
 }
 
-fingerButton.addEventListener("click", () => {
-  fingerSetting = fingerDraws(fingerSetting) ? "off" : "on";
-  void deviceKeep.set(FINGER_KEY, fingerSetting);
-  paintMoreSettings();
-  announce(fingerSetting === "on" ? "One finger draws; two fingers move the canvas." : "Fingers move the canvas; the pen draws.");
-});
-oneFingerButton.addEventListener("click", () => {
-  oneFingerPans = !oneFingerPans;
-  localSet(ONE_FINGER_PAN_KEY, oneFingerPans ? "on" : null);
-  paintMoreSettings();
-  announce(oneFingerPans ? "One finger moves the page, even while writing." : "While writing, two fingers move the page.");
-});
 // The expert choices are in Settings › Advanced: read again when they change there (another tab, or back from it).
 addEventListener("storage", (e) => {
   if ((e as StorageEvent).key === PEN_IN_USE_KEY) penInUseS = parsePenInUse(localGet(PEN_IN_USE_KEY));
@@ -5937,15 +5943,7 @@ if (appletParts() !== null) {
  * The page's own first reads, while any is out: html[data-page-loading] (the start, the agent's state, the
  * explainers' counts). A test waits for it to go before it leaves the page, so it never cancels one of them.
  */
-let pageReads = 0;
-function pageRead<T>(p: Promise<T>): Promise<T> {
-  pageReads += 1;
-  document.documentElement.toggleAttribute("data-page-loading", true);
-  return p.finally(() => {
-    pageReads -= 1;
-    document.documentElement.toggleAttribute("data-page-loading", pageReads > 0);
-  });
-}
+const pageRead = pageWork;
 
 async function start(): Promise<void> {
   // The device's ink paints first, with no network; the server is asked only after.

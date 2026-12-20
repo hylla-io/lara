@@ -256,7 +256,7 @@ export async function fixesSteps(suite: Suite, browser: Browser, shots: string):
         noErrors(watch, "lim " + name);
       });
 
-      await suite.step("fixes " + name + ": My hand saves by itself; Start over sits in the hand's settings, asks once, and clears the whole hand", async () => {
+      await suite.step("fixes " + name + ": My hand saves by itself; Start over sits in the hand's settings, asks once, clears the whole hand, and Undo brings it back", async () => {
         await page.goto(base + "/hand.html#walk");
         await page.locator("#walk:not([hidden])").waitFor();
         await writeAndNext(page);
@@ -269,10 +269,22 @@ export async function fixesSteps(suite: Suite, browser: Browser, shots: string):
         await page.locator("details.more", { hasText: "Settings for your hand" }).locator("summary").click();
         await page.getByRole("button", { name: "Start over with the whole hand" }).click();
         const words = page.locator("#restart-words");
-        assert(/^Clear all \d+ shapes? you trained\? It cannot be undone\.$/.test((await words.innerText()).trim()), "the confirm says " + (await words.innerText()));
+        assert(/^Clear all \d+ shapes? you trained\?$/.test((await words.innerText()).trim()), "the confirm says " + (await words.innerText()));
         await shot("hand-start-over-ask", true);
         await page.getByRole("button", { name: "Keep them" }).click();
         assert((await chips.count()) === n, "Keep them cleared shapes");
+        await page.getByRole("button", { name: "Start over with the whole hand" }).click();
+        // The destructive act is the red button inside its confirm.
+        assert(await page.locator("#restart-yes.btn.danger").isVisible(), "Clear the whole hand is not the danger button");
+        await page.getByRole("button", { name: "Clear the whole hand" }).click();
+        await eventually("no shape left", async () => (await chips.count()) === 0);
+        // Then a note with one action, Undo, which takes the focus and brings every shape back.
+        await page.locator("#hand-toast:not([hidden])").waitFor();
+        assert(((await page.textContent("#hand-toast .t")) ?? "") === "Cleared " + n + (n === 1 ? " shape." : " shapes."), "the note says " + (await page.textContent("#hand-toast .t")));
+        assert((await page.evaluate(() => document.activeElement?.id)) === "restart-undo", "Undo does not have the focus");
+        await page.click("#restart-undo");
+        await eventually("every shape back", async () => (await chips.count()) === n);
+        await page.locator("#hand-toast").waitFor({ state: "hidden" });
         await page.getByRole("button", { name: "Start over with the whole hand" }).click();
         await page.getByRole("button", { name: "Clear the whole hand" }).click();
         await eventually("no shape left", async () => (await chips.count()) === 0);

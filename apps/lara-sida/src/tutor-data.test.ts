@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { distinctTurns, goesWords, humanWho } from "./tutor-data.ts";
-import { aboutHash, addCost, askBody, askFailure, asCost, asTutorReply, asTutorState, costWords, dollars, followUps, parseAbout, QUESTION_MAX, todayCostWords, tutorWho, proseOfMath, tutorPieces, unitHref } from "./tutor-data.ts";
+import { distinctTurns, goesWords } from "./tutor-data.ts";
+import { aboutHash, addCost, askBody, askFailure, asCost, asTutorReply, asTutorState, costWords, followUps, parseAbout, QUESTION_MAX, todayCostWords, tutorWho, proseOfMath, tutorPieces, unitHref } from "./tutor-data.ts";
 
 test("what a question is about comes from the hash, and goes back into it", () => {
   expect(parseAbout("#concept=c%2Flimit")).toEqual({ concept: "c/limit" });
@@ -115,8 +115,6 @@ test("cost is shown as the ledger recorded it, and says what kind of number it i
   expect(todayCostWords(r(null, 1, 1))).toBe("Today: 1 call, cost not reported.");
   expect(todayCostWords(r(0, 0))).toBeNull();
   expect(addCost(r(0.1, 2), r(null, 1, 1))).toEqual(r(0.1, 3, 1));
-  expect(dollars(1.2)).toBe("$1.20");
-  expect(dollars(0.0001)).toBe("under a cent");
   expect(todayCostWords(r(0.0001, 2))).toBe("Today: 2 calls, under a cent.");
   expect(asCost({ usd: 0.02, calls: 1, unknownCalls: 0, kind: "reported" })).toEqual(r(0.02));
   for (const bad of [null, { usd: -1, calls: 1, unknownCalls: 0, kind: "reported" }, { usd: 1, calls: 1, unknownCalls: 0, kind: "guess" }]) expect(asCost(bad)).toBeNull();
@@ -129,9 +127,6 @@ test("a unit's chip goes to the unit in its track", () => {
 });
 
 test("a model's id reads as its name; a name, and the route after it, stay as they are", () => {
-  expect(humanWho("qwen/qwen3.8-27b, through OpenRouter on wafer")).toBe("Qwen 3.8 27B, through OpenRouter on wafer");
-  expect(humanWho("Claude Opus, through Claude Code")).toBe("Claude Opus, through Claude Code");
-  expect(humanWho("fake-tutor")).toBe("Fake Tutor");
   expect(goesWords("google/gemini-2.5-flash")).toBe("Your question and the idea it is about go to Gemini 2.5 Flash. At most 50 questions a day.");
   expect(goesWords(null)).toContain("the tutor's model");
   for (const w of [goesWords("qwen/qwen3.8-27b"), goesWords("fake-tutor")]) expect(w).not.toMatch(/\/|fake-|_KEY/);

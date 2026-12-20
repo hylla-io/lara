@@ -8,6 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@hylla-io/paj": "workspace:*"
+    "@hylla-io/paj": "workspace:*",
+    "lara-delat": "workspace:*"
   }
 }

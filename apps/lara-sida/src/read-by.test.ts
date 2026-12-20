@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { plainCost, readByWords } from "./read-by.ts";
+import { readByWords } from "./read-by.ts";
 
 test("who read a section and what it cost, in plain words, each only when known; who served it waits for Where it goes", () => {
   expect(readByWords("qwen/qwen3.8-27b", "wafer", 0.0002)).toEqual({ line: "Read by Qwen 3.8 27B · under a cent.", route: "Served by Wafer." });
@@ -14,7 +14,4 @@ test("no raw id, slash or four-place dollars ever reaches the line", () => {
     const { line } = readByWords(model, "wafer", cost);
     expect(line).not.toMatch(/\/|\$0\.0{3}/);
   }
-  expect(plainCost(0)).toBe("free");
-  expect(plainCost(0.0049)).toBe("under a cent");
-  expect(plainCost(0.25)).toBe("$0.25");
 });

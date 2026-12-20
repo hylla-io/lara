@@ -3,7 +3,8 @@
  * defensively, and each step as one line a person reads: "1. DeepSeek V4.1 Flash via Wafer · 2.1 s · 221 tokens,
  * 0 thinking · $0.00016 · Answered (thinking off)." Nothing here invents a number.
  */
-import { costWords, dollars, modelWords, providerWords } from "./settings-data.ts";
+import { modelWords, plainCost, providerWords } from "lara-delat";
+import { dollars } from "./settings-data.ts";
 
 export const API_MODELS_READ_CHECK = "/api/models/read-check";
 
@@ -74,6 +75,6 @@ export function checkWords(c: CheckView): string {
   if (!c.ok) return "Could not read it: " + reason(c.words) + ". Try again.";
   const ms = c.steps.reduce((sum, s) => sum + (s.ms ?? 0), 0);
   const time = c.steps.some((s) => s.ms !== null) ? " in " + seconds(ms) : "";
-  const cost = c.costUsd !== null ? ", " + costWords(c.costUsd) : "";
+  const cost = c.costUsd !== null ? ", " + plainCost(c.costUsd) : "";
   return "Works: read the test picture" + time + cost + ".";
 }

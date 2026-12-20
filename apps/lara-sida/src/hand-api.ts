@@ -315,7 +315,7 @@ export function handFailure(status: number | null, body: unknown, what: "load" |
     if (what === "advise") return "Lära on your Mac cannot propose changes to a hand yet.";
     return what === "save" ? "Lära on your Mac does not keep a hand yet." + copy : "Lära on your Mac does not keep a hand yet.";
   }
-  if (status === 503) return "The reader is not switched on on your Mac yet, so this cannot be done right now.";
+  if (status === 503) return "The reader on your Mac is not switched on yet, so this cannot be done right now.";
   if (status === 402) return "The spending limit for the reader is reached. Nothing was charged for this.";
   if (status === 502) return "The reader did not give a usable answer. Try again.";
   const said = serverMessage(body);

@@ -452,8 +452,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Watch an explainer, add a voice at its price, and choose the voice.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "cf10ab4768eab4a1f3d58516650b3f3fc20f01bab6321bfcf4c72084afaeb690",
-    "estimateMs": 30755,
+    "hash": "a0bc21007c6c58b5dd8076478845faa8f0c3e9e796a09f05d7a8594452c7dcec",
+    "estimateMs": 31482,
     "tryIt": {
       "href": "/paj.html",
       "label": "Open Explainers"
@@ -473,7 +473,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "What it cost is said once, in the same line",
-        "say": "What it cost is said once, in the same line. Change voice lets you hear samples, and pick another."
+        "say": "What it cost is said once, in the same line. Under More, Change voice lets you hear samples, and pick another."
       }
     ]
   },

@@ -142,7 +142,7 @@ test("the reader's ranked voices that can speak come first and are what the page
   const section = rec.map((m) => m[5]).join("\n");
   expect(section).toContain('<span class="v-price">about $0.01</span>');
   expect(section).toContain('<span class="v-price">about $0.05</span>');
-  expect(section).toContain('<span class="v-price">Free</span>');
+  expect(section).toContain('<span class="v-price">free</span>');
   // OpenAI has no key in this setup: its voices are not offered, and one line says so.
   expect(section).not.toContain("openai:");
   expect(html).toContain("OpenAI voices are off: they need an OpenAI key on the Mac.");

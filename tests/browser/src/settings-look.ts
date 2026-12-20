@@ -12,105 +12,9 @@
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { findBadTargets, findLowContrast, rawIn, SCHEMES as THEMES, shownText, SIZES, still } from "./look.ts";
 import { startModelsServer } from "./models.ts";
 
-const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
-const THEMES = ["light", "dark"] as const;
-
-/** What must never be on screen: a model slug ("qwen/qwen3.8-27b"), a key's name, a test fixture's name, four zero places. */
-export const RAW = [/\b[a-z][a-z0-9-]*\/[a-z0-9][a-z0-9.:_-]*\b/i, /\b[A-Z][A-Z0-9]+_[A-Z0-9_]+\b/, /\bfake-/i, /\$0\.0000/, /\$0\.00\d/, /\bopenrouter:/i];
-
-/** The raw words found in a text, each with a little around it. */
-export function rawIn(text: string): string[] {
-  const out: string[] = [];
-  for (const re of RAW) {
-    const m = re.exec(text);
-    if (m) out.push(JSON.stringify(text.slice(Math.max(0, m.index - 30), m.index + m[0].length + 30)));
-  }
-  return out;
-}
-
-/** The visible text of a part of the page; a select says only its chosen option, as it shows. */
-export async function shownText(page: Page, scope: string): Promise<string> {
-  return page.locator(scope).first().evaluate((root) => {
-    const copy = root.cloneNode(true) as HTMLElement;
-    const live = [...root.querySelectorAll("select")];
-    copy.querySelectorAll("select").forEach((s, i) => s.replaceWith(document.createTextNode(live[i]?.selectedOptions[0]?.textContent ?? "")));
-    // Off-screen copies are not seen: closed details and hidden nodes are dropped by innerText of the live root,
-    // so the copy is laid out in the page for a moment to read its innerText the same way.
-    copy.style.position = "absolute";
-    copy.style.left = "-99999px";
-    copy.style.width = root.getBoundingClientRect().width + "px";
-    root.parentElement!.append(copy);
-    copy.querySelectorAll("details").forEach((d, i) => ((d as HTMLDetailsElement).open = (root.querySelectorAll("details")[i] as HTMLDetailsElement).open));
-    const t = copy.innerText;
-    copy.remove();
-    return t;
-  });
-}
-
-/** Each visible control (button, summary, select, input, link-button) with no name or under 44 by 44 px. */
-export async function badTargets(page: Page, scope: string): Promise<string[]> {
-  return page.locator(scope).first().evaluate((root) => {
-    const out: string[] = [];
-    for (const n of root.querySelectorAll<HTMLElement>("button, select, input, summary, a.btn")) {
-      if (n.offsetParent === null || n.getClientRects().length === 0) continue;
-      // Inside a closed details only its summary shows.
-      const shut = n.closest("details:not([open])");
-      if (shut !== null && !(n.tagName === "SUMMARY" && n.parentElement === shut)) continue;
-      const label = n.getAttribute("aria-label") ?? (n.id ? document.querySelector("label[for='" + n.id + "']")?.textContent : null) ?? (n.getAttribute("aria-labelledby") ? document.getElementById(n.getAttribute("aria-labelledby")!.split(" ")[0]!)?.textContent : null) ?? n.textContent ?? "";
-      if (label.trim() === "") out.push("no name: " + n.outerHTML.slice(0, 90));
-      const box = (n instanceof HTMLInputElement && (n.type === "radio" || n.type === "checkbox") ? (n.closest("li") as HTMLElement) ?? n : n).getBoundingClientRect();
-      if (box.height < 44 || (box.width < 44 && !(n instanceof HTMLInputElement && n.type === "range"))) out.push("small " + Math.round(box.width) + "x" + Math.round(box.height) + ": " + (label.trim().slice(0, 40) || n.tagName));
-    }
-    return out;
-  });
-}
-
-/** Each visible text whose colour on its background is under 4.5:1. */
-export async function lowContrast(page: Page, scope: string): Promise<string[]> {
-  return page.locator(scope).first().evaluate((root) => {
-    const rgb = (c: string): [number, number, number, number] | null => {
-      const m = /rgba?\(([^)]+)\)/.exec(c);
-      if (!m) return null;
-      const p = m[1]!.split(/[ ,/]+/).filter(Boolean).map(Number);
-      return [p[0]!, p[1]!, p[2]!, p[3] ?? 1];
-    };
-    const lum = ([r, g, b]: number[]) => {
-      const f = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-      return 0.2126 * f(r!) + 0.7152 * f(g!) + 0.0722 * f(b!);
-    };
-    const bgOf = (n: Element | null): number[] => {
-      for (let e = n; e !== null; e = e.parentElement) {
-        const c = rgb(getComputedStyle(e).backgroundColor);
-        if (c !== null && c[3] > 0.9) return c;
-      }
-      return rgb(getComputedStyle(document.body).backgroundColor) ?? [255, 255, 255, 1];
-    };
-    const out: string[] = [];
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    const seen = new Set<Element>();
-    for (let t = walker.nextNode(); t !== null; t = walker.nextNode()) {
-      const e = t.parentElement;
-      if (e === null || seen.has(e) || (t.textContent ?? "").trim() === "" || e.getClientRects().length === 0 || e.closest("[hidden],details:not([open])>*:not(summary)") !== null) continue;
-      const shut = e.closest("details:not([open])");
-      if (shut !== null && e.closest("summary")?.parentElement !== shut) continue;
-      seen.add(e);
-      const s = getComputedStyle(e);
-      if (s.visibility === "hidden" || Number(s.opacity) < 0.5) continue;
-      const fg = rgb(s.color);
-      if (fg === null) continue;
-      // A disabled control says so by fading; its words are not asked to pass.
-      if (e.closest(":disabled, [aria-disabled=true]") !== null) continue;
-      const a = lum(fg), b = lum(bgOf(e));
-      const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-      if (ratio < 4.5) out.push(ratio.toFixed(2) + ": " + (t.textContent ?? "").trim().slice(0, 50));
-    }
-    return out;
-  });
-}
-
-const still = (page: Page): Promise<unknown> => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
 const summaryOf = (page: Page, job: string) => page.locator("#m-" + job + "-d > summary");
 
 export async function settingsLookSteps(suite: Suite, browser: Browser, shots: string): Promise<void> {
@@ -133,6 +37,16 @@ export async function settingsLookSteps(suite: Suite, browser: Browser, shots: s
         await suite.step("settings look " + size + " " + theme + ": start high, one label style and gap, no raw ids, one primary, 44 px, contrast", async () => {
           await server.reset();
           const { page, watch } = await open(viewport, theme);
+          // Pen and fingers: the pen's own view (My hand's, the notebook's) one row away, and the notebook's finger switches here.
+          assert((await page.getAttribute("#pen-sect #pen-go", "href")) === "/hand.html#pen", "Pen and tip does not open the pen's view");
+          const finger = page.locator("#pen-sect #finger-draws");
+          await finger.waitFor();
+          const was = (await finger.getAttribute("aria-checked")) === "true";
+          await finger.click();
+          await eventually("the finger choice kept on this device", async () => (await page.evaluate(() => localStorage.getItem("lara-finger-draws"))) === (was ? "off" : "on"));
+          assert((await finger.getAttribute("aria-checked")) === String(!was), "the switch did not show the new choice");
+          await finger.click();
+          await eventually("and back", async () => (await finger.getAttribute("aria-checked")) === String(was));
           // Spent today, at the top: a sum under a cent says so.
           assert(((await page.textContent("#spend-spent")) ?? "") === "Under a cent", "the spend at the top: " + (await page.textContent("#spend-spent")));
           // Each job: its model and price once; spend only above zero.
@@ -159,9 +73,9 @@ export async function settingsLookSteps(suite: Suite, browser: Browser, shots: s
           assert(primaries === 1, "primary buttons on Settings: " + primaries);
           // The closed parts too, opened: Speech's More and Advanced.
           for (const d of ["#speech-more", "#advanced"]) await page.locator(d + " > summary").click();
-          const small = await badTargets(page, "main");
+          const small = await findBadTargets(page, "main");
           assert(small.length === 0, "controls:\n" + small.join("\n"));
-          const dim = await lowContrast(page, "main");
+          const dim = await findLowContrast(page, "main");
           assert(dim.length === 0, "low contrast:\n" + dim.join("\n"));
           for (const d of ["#speech-more", "#advanced"]) await page.locator(d + " > summary").click();
           await page.locator("h1").scrollIntoViewIfNeeded();
@@ -189,9 +103,9 @@ export async function settingsLookSteps(suite: Suite, browser: Browser, shots: s
           await page.locator("#m-read-route-openrouter").waitFor();
           const more = await shownText(page, "#m-read");
           assert(rawIn(more).length === 0, "raw words in Details: " + rawIn(more).join(" | "));
-          const small2 = await badTargets(page, "#m-read");
+          const small2 = await findBadTargets(page, "#m-read");
           assert(small2.length === 0, "controls in Details:\n" + small2.join("\n"));
-          const dim2 = await lowContrast(page, "#m-read");
+          const dim2 = await findLowContrast(page, "#m-read");
           assert(dim2.length === 0, "low contrast in Details:\n" + dim2.join("\n"));
           await page.locator("#m-read-more").scrollIntoViewIfNeeded();
           await still(page);

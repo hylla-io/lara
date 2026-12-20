@@ -27,8 +27,9 @@ body.notebook { position: fixed; inset: 0; overflow: hidden; overscroll-behavior
 .handle[data-state="converting"]::before { border-color: var(--accent); border-right-color: transparent; }
 .shown-why { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .shown-why p { margin: 0; }
-/* Changed on two devices apart: one quiet dot more, beside the section's own. */
-.handle[data-conflict]::after { content: ""; position: absolute; right: 6px; top: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-2); border: 2px solid var(--surface); }
+/* Changed on two devices apart: the section's own dot drawn as a double ring (two versions), a shape and not a colour;
+   its name says so (CONFLICT_DOT_WORDS). No second dot beside it. */
+.handle[data-conflict]::before { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ink-2); }
 .conflict .versions { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
 .conflict .version { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-m, 10px); }
 .conflict .version h3 { margin: 0; font-size: 14px; color: var(--ink-2); }
@@ -148,8 +149,7 @@ button.doubt::after { content: ""; position: absolute; left: 50%; top: 50%; widt
 .menu .tools .tool[aria-pressed="true"] { color: var(--bg); }
 .menu .tools .tool[aria-disabled="true"], .btn[aria-disabled="true"] { opacity: 0.45; }
 .menu .swatches { gap: 2px; justify-content: space-between; padding: 8px 0; }
-.btn[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
-.btn.danger { background: var(--bad); color: var(--bg); border-color: var(--bad); }
+.btn[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb,var(--accent) 10%,var(--surface)); color: var(--ink); }
 .write-btns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .write-btns .btn { min-width: 0; gap: 6px; padding: 0 6px; font-size: 14px; }
 .sw[data-ink="ink"] i { background: var(--pen); }
@@ -303,7 +303,7 @@ details.route > p { margin: 0 0 4px; }
 .paper-colours { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .paper-colour { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14.5px; cursor: pointer; }
 .paper-colour i { width: 20px; height: 20px; flex: none; border-radius: 50%; border: 1px solid var(--line-2); }
-.paper-colour[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); font-weight: 600; }
+.paper-colour[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
 /* Each swatch's colour is paper.ts's, set on it by the page (--swatch). */
 .paper-colour i { background: var(--swatch, linear-gradient(135deg, var(--surface) 50%, var(--ink) 50%)); }
 #paper .seg button { flex: 1; justify-content: center; }
@@ -397,7 +397,7 @@ details.route > p { margin: 0 0 4px; }
 .pen-ahead { margin-top: 12px; }
 .notebook .hand-switch .switch { height: 44px; margin: 0; background: transparent; }
 .notebook .hand-switch .switch::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 32px; border-radius: 16px; background: var(--line-2); }
-.notebook .hand-switch .switch[aria-checked="true"]::before { background: var(--ok); }
+.notebook .hand-switch .switch[aria-checked="true"]::before { background: var(--accent); }
 .notebook .hand-switch .switch::after { top: 9px; }
 .notebook .hand-switch .switch:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 18px; }
 
@@ -456,6 +456,8 @@ details.route > p { margin: 0 0 4px; }
 #shell-menu > .menu-sync { padding: 0 var(--space-3); margin-left: 0; margin-right: 0; }
 #shell-menu h2 { margin: var(--space-4) 0 var(--space-2); padding: 0 var(--space-3); }
 #shell-menu > h2 { margin-top: var(--space-4); }
+/* The search's group headings ("Concepts", "Explainers", "In your notebook") start where the panel's own do. */
+#shell-menu :is(.menu-hits, .menu-concepts, .menu-explainers) > .sect-h { margin-left: 0; margin-right: 0; padding: 0 var(--space-3); }
 #shell-menu .page-head { gap: var(--space-2); }
 #shell-menu .menu-tools { gap: var(--space-2); }
 /* The first level: one list of rows, each an icon and a word, ruled apart, none boxed. */
@@ -534,10 +536,9 @@ details.route > p { margin: 0 0 4px; }
 .card-act:hover { background: var(--sunk); }
 .card-act:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .card-act[aria-pressed="true"] > svg { color: var(--accent); fill: currentColor; }
-/* Every destructive action on the notebook has one look: red words, never a filled red button; Undo or a question follows. */
-.notebook .card-act.danger, .notebook .card-act.danger > svg, .notebook .btn.danger, .notebook .btn.quiet.danger { color: var(--bad); }
-.notebook .btn.danger { background: transparent; border-color: color-mix(in srgb, var(--bad) 55%, var(--line-2)); }
-.notebook .btn.quiet.danger { border-color: transparent; }
+/* A destructive action that opens its question, or has Undo, is red words on no fill (Clear this page, Delete this page,
+   a card's Remove, the Library's Delete); the act itself inside its question is lara.css's .btn.danger token, filled red. */
+.notebook .card-act.danger, .notebook .card-act.danger > svg { color: var(--bad); }
 /* A button that cannot be pressed yet keeps words that can be read (contrast 4.5:1), not a faded fill. */
 .notebook .btn:disabled, .notebook .btn[aria-disabled="true"] { opacity: 1; background: var(--sunk); border-color: var(--line-2); color: var(--ink-2); }
 .notebook .btn.quiet:disabled, .notebook .btn.quiet[aria-disabled="true"] { background: transparent; border-color: transparent; }
@@ -552,6 +553,8 @@ body.notebook .menu { animation-name: rise-solid; }
 @keyframes sheet-solid { from { transform: translateY(30px); } }
 body.notebook .menu-btn.float { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
 body.notebook .toolpill { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* The bars over the page (Selection, Making a portal) are solid too: no ink seen through their words. */
+body.notebook .selbar { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
 /* "Undone", "Redone": body text on the surface, seen at full strength at once (the fade only ends it). */
 @media (prefers-reduced-motion: no-preference) {
   .tap-toast.show { animation: tap-fade-solid 1600ms ease-out both; }

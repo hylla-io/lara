@@ -22,7 +22,7 @@
 <div class="view" id="main" tabindex="-1">
 <main class="page" id="list-view" hidden>
   <div class="head">
-    <h1 id="list-h" tabindex="-1">Explainers</h1>
+    <h1 class="sr" id="list-h" tabindex="-1">Explainers</h1>
     <p class="lede" id="list-lede">Short animated scenes with captions. Pick one to watch.</p>
   </div>
   <p class="small muted" id="mine-none" hidden></p>
@@ -34,12 +34,12 @@
 </main>
 <main class="page" id="make-view" hidden>
   <div class="head">
-    <h1 id="make-h" tabindex="-1">A new explainer</h1>
+    <h1 class="sr" id="make-h" tabindex="-1">A new explainer</h1>
     <p class="lede" id="make-what"></p>
   </div>
-  <div class="btns sect" id="make-acts"><button class="btn primary lg" type="button" id="make-go">Make it</button></div>
   <div class="mk-voice" id="make-voice" hidden></div>
   <div class="ev mk-pick" id="make-pick" hidden></div>
+  <div class="btns sect" id="make-acts"><button class="btn primary lg" type="button" id="make-go">Make it</button></div>
   <p class="small muted" id="make-cost"></p>
   <p class="btns next-step" id="make-next" hidden><a class="btn" href="/settings.html#models-sect">Choose a tutor model</a></p>
   <p class="xr-making" id="make-wait" role="status" hidden><span class="spin" aria-hidden="true"></span><span id="make-wait-words"></span></p>
@@ -64,6 +64,7 @@
   <p id="confirm-words"></p>
   <div class="btns"><button class="btn danger" type="button" id="confirm-yes">Delete</button><button class="btn" type="button" id="confirm-no">Keep it</button></div>
 </div>
+<div class="xr-toast" id="xr-toast" role="status" hidden><span class="t" id="xr-toast-words"></span><button class="btn primary" type="button" id="xr-undo">Undo</button></div>
 </div>
 </div>
 </body>

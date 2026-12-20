@@ -5,7 +5,8 @@
  * steps as a calm page with their mathematics). The address says what is shown: "#x/<id>" (with "?view=read"), the
  * ones of a concept "#concept=<id>", the making of a new one "#make?concept=<id>&q=…", a demo "#scene-<n>". Making
  * says what it costs first and starts only on the person's press; a kept one is deleted from the panel's tools,
- * after a plain confirm.
+ * after a plain confirm, with every copy of the same content the list showed as its one row, and a note with Undo that
+ * brings them all back (explainer-delete.ts).
  * Sound comes from paj's narrator chain (prepared audio, else silent captions with a visible note; never the
  * browser's speech); the player starts it only inside its own Play button's click. Under the player, the voice line
  * (explainer-voice-view.ts) makes the narration at the price shown, in the chosen voice. On a narrow screen scenes
@@ -16,23 +17,25 @@ import { TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
 import { demoScenes, demoScenesFor, type FrameKind } from "@hylla-io/paj/demo";
 import { explainerScene, explainerSteps } from "@hylla-io/paj/explainer";
 import { asConcept, asProblem, courseHref, routePath } from "./course-data.ts";
-import { announce, el, getJson, must, ok, postJson, sendJson } from "./dom.ts";
+import { announce, el, getJson, must, postJson } from "./dom.ts";
 import {
   API_EXPLAINERS, API_EXPLAINERS_MAKE, asExplainerList, asKeptExplainer, EXPLAINER_VIEWS, type ExplainerView, type KeptExplainer, keptHash, listLede, MAKE_COST, makeBody, makeFailure, madeWords,
   type MakeAsk, MAKING, NONE_YET, type PajRoute, parsePajHash, type DeviceAskPlace, deviceExplainerId, deviceKeepBody, sendOutcome, waitingWords,
-  distinctExplainers,
+  foldKept,
 } from "./explainer-data.ts";
+import { BROUGHT_BACK, deletedWords, NOT_DELETED, pendingDeletes } from "./explainer-delete.ts";
 import { API_EXPLAINER_NEW, narratedScene, narratedSteps, NEW_NOT_SET_UP, newVoiceLabel, type NewVoice, readNewVoice } from "./explainer-voice.ts";
 import { mountVoiceView } from "./explainer-voice-view.ts";
 import { explainerRows, explainerTrail, LIST_HASH, stepChip, stepChipLabel } from "./explainer-list.ts";
 import { singleFrameScheduler } from "./frames.ts";
 import { pageNarrator, stageOptions } from "./paj-choice.ts";
 import { emSized, inlineMathNodes, inlineOnly, plainTitle, setInlineText } from "./math-inline.ts";
-import { asCost, costWords, humanWho } from "./tutor-data.ts";
+import { asCost, costWords } from "./tutor-data.ts";
+import { humanWho } from "lara-delat";
 import { mathSvg } from "./math-view.ts";
 import { mountShell } from "./shell.ts";
 import { explainerProject, filterExplainers, loadProjects, madeFromTag } from "./explainer-projects.ts";
-import { inApplet, needsMacWords } from "./transport.ts";
+import { inApplet, needsMacWords, send } from "./transport.ts";
 import { appletParts } from "./applet-boot.ts";
 import { type DeviceHost, deviceModel, deviceState } from "./device-models.ts";
 import { deviceFailure } from "./device-settings.ts";
@@ -211,6 +214,8 @@ function mountScenes(scenes: readonly Scene[], scene: Scene, play: boolean): voi
     noteUnmade: false,
   });
   host.dataset["frame"] = scene.stage !== undefined && scene.stage.height > scene.stage.width ? "tall" : "wide";
+  // Play is the round Play of every player (lara.css .play-btn), its focus ring round with it.
+  host.querySelector(".paj-play")?.classList.add("play-btn");
   const chipRow = host.querySelector<HTMLElement>(".paj-chips ol");
   if (chipRow !== null) edgeFade(chipRow);
   // The chips are one row that scrolls sideways; paj moves the step shown into sight within that row only.
@@ -296,12 +301,18 @@ async function showList(concept: string | null, moved: boolean, mine0: number): 
   const answer = await getJson(API_EXPLAINERS + (concept === null ? "" : "?concept=" + encodeURIComponent(concept)));
   if (mine0 !== shown) return;
   const got = answer.status === 200 ? asExplainerList(answer.body) : null;
-  // Two explainers alike (the same title and gist, made twice) are listed once, the newest; never two in different projects.
+  // Copies of the same content (one made twice, alike) are one row, the newest, standing for all of them; never one
+  // row across two projects. One waiting out its Undo is left out.
   const projectsNow = concept === null && (got?.explainers.length ?? 0) > 1 ? await loadProjects() : null;
   if (mine0 !== shown) return;
-  const rows = distinctExplainers(got?.explainers ?? [], (id) => (projectsNow === null ? "" : explainerProject(projectsNow, id)));
+  const gone = deletes.hidden();
+  const folded = (await foldKept((got?.explainers ?? []).filter((r) => !gone.has(r.id)), (id) => (projectsNow === null ? "" : explainerProject(projectsNow, id)), readKept)).filter((f) => !gone.has(f.row.id));
+  if (mine0 !== shown) return;
+  copiesOf.clear();
+  for (const f of folded) copiesOf.set(f.row.id, f.copies);
+  const rows = folded.map((f) => f.row);
   // The ones still on this device show too, under the Mac's; with the Mac off they are the list.
-  const here = concept === null ? (await deviceKept()).filter((d) => !rows.some((r) => r.id === d.id)) : [];
+  const here = concept === null ? (await deviceKept()).filter((d) => !gone.has(d.id) && !folded.some((f) => f.copies.includes(d.id))) : [];
   if (mine0 !== shown) return;
   listView.hidden = false;
   mine.replaceChildren(...rows.map((r) => row(keptHash(r.id), r.title, r.gist, { "data-explainer": r.id })), ...here.map((d) => row(keptHash(d.id), d.doc.title, d.doc.gist, { "data-explainer": d.id })));
@@ -431,11 +442,10 @@ async function showKept(id: string, as: ExplainerView, moved: boolean, mine0: nu
 }
 
 function askDelete(x: KeptExplainer): void {
-  confirmWords.textContent = "Delete “" + plainTitle(x.doc.title) + "”? It cannot be undone.";
+  confirmWords.textContent = "Delete “" + plainTitle(x.doc.title) + "”?";
   confirmBox.hidden = false;
   confirmBox.dataset["id"] = x.id;
-  confirmBox.dataset["title"] = x.doc.title;
-  confirmBox.dataset["gist"] = x.doc.gist;
+  confirmBox.dataset["title"] = plainTitle(x.doc.title);
   confirmNo.focus();
 }
 
@@ -449,32 +459,87 @@ confirmBox.addEventListener("keydown", (e) => {
 confirmYes.addEventListener("click", async () => {
   const id = confirmBox.dataset["id"] ?? "";
   confirmYes.setAttribute("aria-disabled", "true");
-  if (id.startsWith(DEVICE_EXPLAINER_PREFIX)) await keepOnDevice((await deviceKept()).filter((d) => d.id !== id));
-  const answer = id.startsWith(DEVICE_EXPLAINER_PREFIX) ? { status: 200, body: null } : await sendJson("DELETE", API_EXPLAINERS + "/" + encodeURIComponent(id));
+  // The row and every copy it stands for (the same content, kept again) go together, and come back together on Undo.
+  const ids = copiesOf.get(id) ?? (await copiesNow(id));
   confirmYes.setAttribute("aria-disabled", "false");
-  if (!ok(answer) && answer.status !== 404) {
-    confirmWords.textContent = needsMacWords("It could not be deleted just now. Try again in a moment.");
-    return;
-  }
-  kept.delete(id);
-  // Its twins (made again, alike, and listed as one) go with it: the row the person deleted does not come back.
-  await deleteTwins(id, confirmBox.dataset["title"] ?? "", confirmBox.dataset["gist"] ?? "");
   confirmBox.hidden = true;
-  announce("Deleted.");
-  location.hash = LIST_HASH;
+  const title = confirmBox.dataset["title"] ?? "";
+  deletes.start({ ids, title });
+  // The list in its place (Back does not lead to the one deleted), then the note, its Undo taking the focus.
+  history.replaceState(null, "", LIST_HASH);
+  await show(false);
+  showToast(deletedWords(title), true);
 });
 
-/** Deletes the kept explainers alike to the one deleted (the same title and gist), which the list showed as one row. */
-async function deleteTwins(id: string, title: string, gist: string): Promise<void> {
-  if (id.startsWith(DEVICE_EXPLAINER_PREFIX) || title === "") return;
+/** The copies of a kept explainer, read afresh: opened from a link, the list was not drawn first. */
+async function copiesNow(id: string): Promise<readonly string[]> {
+  if (id.startsWith(DEVICE_EXPLAINER_PREFIX)) return [id];
   const answer = await getJson(API_EXPLAINERS);
   const rows = answer.status === 200 ? (asExplainerList(answer.body)?.explainers ?? []) : [];
-  for (const r of rows) {
-    if (r.id === id || r.title.trim() !== title.trim() || r.gist.trim() !== gist.trim()) continue;
-    await sendJson("DELETE", API_EXPLAINERS + "/" + encodeURIComponent(r.id));
-    kept.delete(r.id);
-  }
+  const projects = rows.length > 1 ? await loadProjects() : null;
+  const folded = await foldKept(rows, (x) => (projects === null ? "" : explainerProject(projects, x)), readKept);
+  return folded.find((f) => f.copies.includes(id))?.copies ?? [id];
 }
+
+/** A kept explainer, read once (the list reads only the ones that look alike, to know whether they are copies). */
+async function readKept(id: string): Promise<KeptExplainer | null> {
+  const had = kept.get(id);
+  if (had !== undefined) return had;
+  const answer = await getJson(API_EXPLAINERS + "/" + encodeURIComponent(id));
+  const got = answer.status === 200 ? asKeptExplainer(answer.body) : null;
+  if (got !== null) kept.set(id, got);
+  return got;
+}
+
+/** Each row's copies, as the list last drew them: its own id first. */
+const copiesOf = new Map<string, readonly string[]>();
+
+/** Deletes waiting out their Undo (explainer-delete.ts); deleted for good when the note goes, or the page is left. */
+const deletes = pendingDeletes({
+  clock: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+  remove: async (ids, keepalive) => {
+    hideToast();
+    const onDevice = ids.filter((id) => id.startsWith(DEVICE_EXPLAINER_PREFIX));
+    if (onDevice.length > 0) await keepOnDevice((await deviceKept()).filter((d) => !onDevice.includes(d.id)));
+    const answers = await Promise.all(
+      ids.filter((id) => !id.startsWith(DEVICE_EXPLAINER_PREFIX)).map((id) =>
+        send(API_EXPLAINERS + "/" + encodeURIComponent(id), { method: "DELETE", headers: { "Content-Type": "application/json" }, keepalive }).then((r) => r.status, () => null),
+      ),
+    );
+    for (const id of ids) kept.delete(id);
+    return answers.every((s) => s !== null && ((s >= 200 && s < 300) || s === 404));
+  },
+  failed: () => {
+    showToast(needsMacWords(NOT_DELETED), false);
+    if (!listView.hidden) void show(false);
+  },
+});
+addEventListener("pagehide", () => void deletes.flush(true));
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") void deletes.flush(true);
+});
+
+// The note at the bottom after a delete: its words and Undo, the way the Library says a delete.
+const toast = must<HTMLElement>("#xr-toast");
+const toastWords = must<HTMLElement>("#xr-toast-words");
+const undoButton = must<HTMLButtonElement>("#xr-undo");
+function showToast(words: string, undo: boolean): void {
+  toastWords.textContent = words;
+  undoButton.hidden = !undo;
+  toast.hidden = false;
+  if (undo) undoButton.focus({ preventScroll: true });
+  else announce(words);
+}
+function hideToast(): void {
+  if (toast.contains(document.activeElement)) listHeading.focus({ preventScroll: true });
+  toast.hidden = true;
+}
+undoButton.addEventListener("click", () => {
+  if (deletes.undo() === null) return;
+  hideToast();
+  announce(BROUGHT_BACK);
+  if (!listView.hidden) void show(false);
+});
 
 // ---- making one ------------------------------------------------------------------------------------
 

@@ -78,3 +78,44 @@ test("a step's chapter is a short title, never a cut sentence: its own title, el
     expect(text).not.toMatch(/\b(the|a|an|of|is|for|to)$/i);
   }
 });
+
+test("a thin or cluttered heading is made a better short title: no step number, no filler at either end, the idea when it says more", () => {
+  const words = (idea: string, title?: string) => {
+    const c = stepChip(title === undefined ? { idea } : { idea, title }, 3);
+    return c.number + " " + c.parts.map((p) => (p.math ? "$" + p.text + "$" : p.text)).join("");
+  };
+  const cases: [string, string | undefined, string][] = [
+    // "4 Limit": a one-word heading, and an idea that says more about the limit.
+    ["So the limit of $2x$ at 3 is 6.", "Limit", "4 Limit of $2x$"],
+    ["The limits from both sides agree.", "Limit", "4 Limits from both sides"],
+    // The idea says nothing of the heading's word: the heading stays.
+    ["Watch the values of $2x$ as $x$ comes close to 3.", "Limit", "4 Limit"],
+    // A step number and filler words are never part of the title.
+    ["They head for 6.", "Step 4: The limit of the", "4 Limit"],
+    ["The limit is 6.", "Step 4: The limit of the", "4 Limit is 6"],
+    ["Anything.", "4. Two sides close in", "4 Two sides close in"],
+    ["Anything.", "(4) Near the point and", "4 Near the point"],
+    ["Anything.", "Squeeze both sides to the middle", "4 Squeeze both sides"],
+    ["Anything.", "$\\lim_{x \\to 3}$", "4 $\\lim_{x \\to 3}$"],
+    // No heading: the idea's first clause, its step number and a one-word label left off.
+    ["4. Take the limit as $x$ nears 3.", undefined, "4 Take the limit"],
+    ["Limit: the values crowd round 6.", undefined, "4 Values crowd round 6"],
+    ["Limit: it.", undefined, "4 Limit"],
+    ["Step 4 - Double each one.", undefined, "4 Double each one"],
+    // The thin "4 Limit" a long idea used to give: a later clause that says more.
+    ["So a limit is about the near, never the at: the values of the function may crowd round one number.", undefined, "4 Values of the function"],
+    ["Why?", undefined, "4 Why"],
+  ];
+  for (const [idea, title, want] of cases) expect([idea, title, words(idea, title)]).toEqual([idea, title, want]);
+  for (const [idea, title] of cases) {
+    const text = stepChip(title === undefined ? { idea } : { idea, title }, 3).parts.map((p) => p.text).join("");
+    expect(text.split(" ").filter((w) => w !== "").length).toBeLessThanOrEqual(6);
+    expect(text).not.toMatch(/\b(the|a|an|of|and|to|is)$/i);
+    expect(text).not.toMatch(/^(step\s*)?\d/i);
+  }
+});
+
+test("a demo scene's chip drops a leading step number and a filler word at its end", () => {
+  expect(stepChipLabel("Step 2: The limit of", 1)).toBe("2 The limit");
+  expect(stepChipLabel("3. Watch the values", 2)).toBe("3 Watch the values");
+});

@@ -170,7 +170,11 @@ export function mountReview(root: HTMLElement, host: HandHost): ReviewView {
   const missingLine = el("p", { class: "small muted" });
   const missingBtn = el("button", { class: "btn", text: "Write them", attrs: { type: "button" } });
   const missing = el("div", { class: "hand-missing" }, [missingLine, el("div", { class: "btns" }, [missingBtn])]);
-  const empty = el("p", { class: "muted", text: "Nothing is written yet. Start training, and each shape you write shows here." });
+  // Nothing written yet: the way to begin is a real control, not a word in a sentence.
+  const empty = el("div", { class: "hand-empty" }, [
+    el("p", { class: "muted", text: "Nothing is written yet. Each shape you write shows here." }),
+    el("div", { class: "btns next-step" }, [el("a", { class: "btn primary", text: "Start training", attrs: { href: "#walk", id: "hand-empty-train" } })]),
+  ]);
   const overview = el("div", { class: "hand-overview" }, [lineFig, empty, el("section", { class: "sect" }, [lettersH, letters]), el("section", { class: "sect" }, [mathsH, maths]), missing]);
   let missingKeys: string[] = [];
   missingBtn.addEventListener("click", () => host.retrain(missingKeys));

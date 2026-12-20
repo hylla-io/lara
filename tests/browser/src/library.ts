@@ -66,8 +66,6 @@ async function made(page: Page, base: string, title: string): Promise<string> {
 
 /** The Library opened at an address, ready. */
 async function openLibrary(page: Page, url: string): Promise<void> {
-  // Leaving a Library that is still drawing previews, or fetching kept ones, would cancel their requests: wait for the quiet.
-  await page.locator("html[data-library-drawing]").waitFor({ state: "detached" });
   await page.goto(url);
   await page.locator(READY).waitFor({ state: "attached" });
 }
@@ -598,15 +596,12 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
     assert(byLibrary.faint > 400, "the Library's preview has no ruling: " + byLibrary.faint);
     // Drawn by the notebook as the page is left.
     const b = await convertedNote(page, base, "Converted B");
-    await page.locator("html[data-library-drawing]").waitFor({ state: "detached" });
     await page.goto(base + "/?page=" + b);
     await page.locator("#ink").waitFor();
     await page.locator('[data-plate="sec-' + b + '"]').waitFor();
     await page.waitForLoadState("networkidle");
     await openLibrary(page, base + "/?project=notes");
     await eventually("the notebook's preview kept", async () => (await libraryOf(page, base)).thumbs[b] !== undefined, 10_000);
-    // The Library may be drawing another note's preview: leaving now would cancel its calls.
-    await page.locator("html[data-library-drawing]").waitFor({ state: "detached" });
     await openLibrary(page, base + "/?project=notes");
     await tile(page, b).locator(".lib-thumb.shown img").waitFor();
     const byNotebook = previewCounts(await thumbPixels(page, b));

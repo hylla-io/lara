@@ -174,7 +174,7 @@ export async function pageAgentSteps(suite: Suite, browser: Browser, shots: stri
           // The model's human name, never its route id.
           assert(model === "Answers: Fake Agent.", "the model line: " + model);
           const sends = (await page.textContent("#agent-sends")) ?? "";
-          assert(sends.includes("no picture") && sends.includes("fake-agent"), "the sends line: " + sends);
+          assert(sends.includes("no picture") && sends.includes("Fake Agent") && !sends.includes("fake-agent"), "the sends line: " + sends);
           assert(await page.locator("#agent-q").evaluate((e) => document.activeElement === e || document.activeElement?.closest("#agent-sheet") !== null), "the focus did not move into the sheet");
           const quick = await page.locator("#agent-sheet .agent-quick button").allTextContents();
           assert(JSON.stringify(quick) === JSON.stringify(["Tidy this", "Line these up", "Make this a section"]), "the quick asks: " + JSON.stringify(quick));

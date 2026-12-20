@@ -21,6 +21,7 @@
 
 import { deviceModelsHeaders, deviceModelsPath, LOCAL_KEY } from "./models-data.ts";
 import { deviceKeep } from "./device-keep.ts";
+import { pageWork } from "./busy.ts";
 
 /** The line a page shows when it needs the Mac and the Mac does not answer. */
 export const NEEDS_MAC = "This needs the Mac. It is not reachable right now.";
@@ -206,8 +207,9 @@ const page = createTransport({
   local: () => localAnswer,
   // globalThis.LARA_APPLET_ONLY is set only by the applet pack's build (apps/lara-applet/src/lara-site.ts),
   // written in place so the build folds it: that bundle keeps no fetch here, and its network scan
-  // sees every raw fetch left in the pages. Never set at run time.
-  fetch: (path, init) => ((globalThis as { LARA_APPLET_ONLY?: boolean }).LARA_APPLET_ONLY === true ? Promise.reject(new TypeError("this bundle reaches its server only through appletHost")) : init === undefined ? fetch(path) : fetch(path, init)),
+  // sees every raw fetch left in the pages. Never set at run time. Each request marks the page busy while it is out
+  // (busy.ts), so a test leaves the page only once its requests are answered.
+  fetch: (path, init) => ((globalThis as { LARA_APPLET_ONLY?: boolean }).LARA_APPLET_ONLY === true ? Promise.reject(new TypeError("this bundle reaches its server only through appletHost")) : pageWork(init === undefined ? fetch(path) : fetch(path, init))),
   setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
   clearTimeout: (id) => globalThis.clearTimeout(id as ReturnType<typeof setTimeout>),
   deviceHeaders: (path) => deviceModelsHeaders(path, () => deviceKeep.get(LOCAL_KEY)),

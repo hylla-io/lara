@@ -5,7 +5,7 @@
  * what is offered and checks every change; nothing here invents a model or a price.
  */
 import { thinkWords } from "lara-delat";
-import { costWords, modelWords, plainPrice, providerWords } from "./settings-data.ts";
+import { modelWords, plainCost, plainPrice, providerWords } from "lara-delat";
 
 export const API_MODELS = "/api/models";
 
@@ -171,7 +171,7 @@ export function spendWords(j: Pick<JobView, "spend">): string | null {
   if (m === undefined || m.calls === 0) return null;
   if (m.usd === null) return m.unknownCalls > 0 ? "Spent this month: cost not reported" : null;
   if (m.usd <= 0 && m.unknownCalls === 0) return null;
-  const line = "Spent this month: " + costWords(m.usd) + (m.unknownCalls > 0 ? ", and " + m.unknownCalls + " not reported" : "");
+  const line = "Spent this month: " + plainCost(m.usd) + (m.unknownCalls > 0 ? ", and " + m.unknownCalls + " not reported" : "");
   if (m.subscriptionCalls === 0) return line;
   return line + (m.subscriptionCalls === m.calls ? " at list price, on your Claude plan" : ", partly at list price on your Claude plan");
 }

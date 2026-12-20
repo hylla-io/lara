@@ -2,8 +2,9 @@
  * Explainers with a voice, in the one app: lara-server runs in this process with lara-rost's fake speakers (the
  * Mac's say is a fake runner, the paid voice's fetch answers silent MP3 frames), so nothing is paid and no request
  * leaves the Mac. At iPad and phone sizes: Add voice makes the narration and the player plays it, captions moving
- * with the sound; a new visit finds it made; Change voice opens the chooser, a sample plays in the small player that
- * stays at the top, a chip sorts, and Choose changes the voice the line offers.
+ * with the sound; a new visit finds it made; Change voice, under More, opens the chooser, a sample plays from its own
+ * row's round Play and pauses there, a chip sorts, the current voice is marked Current, and Choose changes the voice
+ * the line offers.
  */
 import { tempDir } from "./test-tmp.ts";
 import { rm } from "node:fs/promises";
@@ -147,15 +148,17 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
     await page.screenshot({ path: join(shots, name + "-voice-" + what + ".png") });
   };
   try {
-    await suite.step("explainer voice " + name + ": under Play, \"No voice yet.\" with one button and its price; More says where the captions go", async () => {
+    await suite.step("explainer voice " + name + ": under Play, one button with its price and nothing said at rest; More says where the captions go and holds Change voice", async () => {
       await page.goto(server.base + "/paj.html#scene-1");
       await eventually("the Add voice button", async () => /^Add voice: Heart, (under a cent|\$\d+\.\d\d)$/.test((await seen(page)).add ?? ""));
-      assert((await seen(page)).line === "No voice yet.", "the line says: " + (await seen(page)).line);
-      await onScreen(page, [".paj-play", ".ev-line .ev-say", ".ev-line .ev-add", ".ev-line .ev-more summary"], name + " no voice yet");
+      assert((await seen(page)).line === "", "the line says at rest: " + (await seen(page)).line);
+      assert(await page.locator(".ev-line .ev-change").isHidden(), "Change voice shows outside More");
+      await onScreen(page, [".paj-play", ".ev-line .ev-add", ".ev-line .ev-more summary"], name + " no voice yet");
       assert(!(await page.locator(".ev-line .ev-more").evaluate((d) => (d as HTMLDetailsElement).open)), "More is open at first");
       assert((await page.locator("#voice .ev-pick").isHidden()), "the chooser is open at first");
       await page.click(".ev-line .ev-more summary");
-      const where = (await page.locator(".ev-line .ev-more .body").innerText()).trim();
+      const where = (await page.locator(".ev-line .ev-more .body p").innerText()).trim();
+      assert(await page.locator(".ev-line .ev-more .ev-change").isVisible(), "More does not hold Change voice");
       assert(where === "The captions are sent to OpenRouter, which passes them only to Together.", "More says: " + where);
       await shot("add");
       await page.click(".ev-line .ev-more summary");
@@ -201,11 +204,17 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       noErrors(watch, "a new visit");
     });
 
-    await suite.step("explainer voice " + name + ": Change voice opens the chooser; a sample plays in place; the small player pauses and plays", async () => {
+    await suite.step("explainer voice " + name + ": Change voice opens the chooser; a sample plays in place from its row's Play, which pauses and plays it", async () => {
+      await page.click(".ev-line .ev-more summary");
       await page.click(".ev-line .ev-change");
       await page.locator("#voice .ev-pin .voice").first().waitFor();
       const pinned = await page.locator("#voice .ev-pin .voice").getAttribute("data-voice");
       assert(pinned === "openrouter:hexgrad/kokoro-82m:af_heart", "the first voice is " + pinned);
+      assert(((await page.locator("#voice .ev-pin .voice .end").textContent()) ?? "").trim() === "Current", "the current voice is not marked Current");
+      // No box waits at the top with nothing in it, and a row names no model.
+      assert((await page.locator("#voice .ev-np, #voice .nowplaying").count()) === 0, "an empty samples box is drawn");
+      const about = ((await page.locator("#voice .ev-pin .voice .t span").textContent()) ?? "").trim();
+      assert(/^(free|under a cent|\$\d+\.\d\d) · [^·]+$/.test(about), "the row says more than its price and language: " + about);
       assert((await page.getAttribute(".ev-line .ev-change", "aria-expanded")) === "true", "Change voice is not marked open");
       const rec = await page.locator('#voice .ev-chips .chip[aria-pressed="true"]').getAttribute("data-key");
       assert(rec === "rec", "the chip on at open is " + rec);
@@ -229,13 +238,16 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
         return s !== null && !s.paused && s.src.includes("/api/narration/clip/");
       });
       assert((await seen(page)).scrollTop === y, "the sample press scrolled the page");
-      assert(((await page.locator("#voice .ev-np b").textContent()) ?? "") === "Emma", "the small player names another voice");
       assert(await emma.evaluate((r) => r.classList.contains("on")), "the row is not marked as playing");
-      await page.click("#voice .ev-np button");
+      const emmaPlay = emma.locator('button[data-action="sample"]');
+      await eventually("its Play named Pause while it plays", async () => (await emmaPlay.getAttribute("aria-label")) === "Pause the sample of Emma");
+      const calls = server.paidCalls();
+      await emmaPlay.click();
       await eventually("the sample paused", async () => (await seen(page)).sample?.paused === true);
-      assert((await page.getAttribute("#voice .ev-np button", "aria-label")) === "Play", "the paused small player's button is not named Play");
-      await page.click("#voice .ev-np button");
+      assert((await emmaPlay.getAttribute("aria-label")) === "Play a sample of Emma", "the paused row's button is not named Play");
+      await emmaPlay.click();
       await eventually("the sample again", async () => (await seen(page)).sample?.paused === false);
+      assert(server.paidCalls() === calls, "playing the paused sample on asked for it again");
       await bigEnough(page, name + " chooser");
       assert((await seen(page)).overflow === 0, "the chooser scrolls sideways");
       await shot("chooser");

@@ -74,12 +74,6 @@ export function agoWords(then: number, now: number): string {
   return d === 1 ? "yesterday" : d + " days ago";
 }
 
-/** A deleted page's line: "Deleted 3 minutes ago; kept 30 more days". */
-export function deletedPageWords(p: DeletedPage, now: number): string {
-  const left = Math.max(0, RECENTLY_DELETED_DAYS - Math.floor((now - p.removed) / DAY_MS));
-  return "Deleted " + agoWords(p.removed, now) + "; kept " + left + (left === 1 ? " more day" : " more days");
-}
-
 /** One hide still standing: when, and the strokes. */
 export interface ErasedInk {
   readonly id: string;

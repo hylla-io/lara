@@ -17,11 +17,10 @@ import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { closeMenu, draw, openMenu, openMore, openRow, PANEL, pressDot } from "./notebook.ts";
+import { contrastAtLeast, rawIn, SCHEMES, SIZES, still, targets44 } from "./look.ts";
 import { startServer } from "./server.ts";
 import { penLine } from "./strokes.ts";
 
-const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
-const SCHEMES = ["light", "dark"] as const;
 
 interface Box {
   readonly x: number;
@@ -30,11 +29,7 @@ interface Box {
   readonly height: number;
 }
 const overlap = (a: Box, b: Box): boolean => a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5 && a.y < b.y + b.height - 0.5 && b.y < a.y + a.height - 0.5;
-/** Words no person should read at the top of a screen: a model slug, an env-var name, a test fake, four-place dollars. */
-const RAW = /\b[a-z0-9-]+\/[a-z0-9.:-]+\b|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|fake-|\$0\.0{3}/u;
 
-/** Once nothing moves: a picture or a measure of what is drawn, never mid-fade. */
-const still = (page: Page): Promise<unknown> => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
 
 async function region(page: Page, base: string, pg: string, id: string, rect: { x: number; y: number; w: number; h: number }, result: Record<string, unknown> | null): Promise<void> {
   const put = await page.request.put(base + "/api/canvas/region", { data: { page: pg, region: { id, rect, strokeIds: ["ink-" + id] } } });
@@ -42,60 +37,6 @@ async function region(page: Page, base: string, pg: string, id: string, rect: { 
   if (result === null) return;
   const res = await page.request.post(base + "/api/canvas/region/" + id + "/result", { data: { page: pg, result } });
   assert(res.ok(), "POST result answered " + res.status() + " " + (await res.text()));
-}
-
-/** Runs in the page: the contrast of an element's text on what is really behind it (the first painted ground up the tree). */
-function contrastOf(sel: string): { ratio: number; text: string } | null {
-  const e = document.querySelector<HTMLElement>(sel);
-  if (!e) return null;
-  const rgb = (c: string): [number, number, number, number] => {
-    const m = /rgba?\(([^)]+)\)/.exec(c);
-    if (!m) return [0, 0, 0, 0];
-    const p = m[1]!.split(/[ ,/]+/).filter(Boolean).map(Number);
-    return [p[0]!, p[1]!, p[2]!, p.length > 3 ? p[3]! : 1];
-  };
-  const lum = ([r, g, b]: number[]): number => {
-    const f = (v: number): number => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-    return 0.2126 * f(r!) + 0.7152 * f(g!) + 0.0722 * f(b!);
-  };
-  const fg = rgb(getComputedStyle(e).color);
-  let bg: [number, number, number, number] = [255, 255, 255, 1];
-  for (let n: HTMLElement | null = e; n; n = n.parentElement) {
-    const c = rgb(getComputedStyle(n).backgroundColor);
-    if (c[3] > 0.9) {
-      bg = c;
-      break;
-    }
-    if (n === document.body) bg = rgb(getComputedStyle(document.documentElement).backgroundColor);
-  }
-  const a = lum(fg);
-  const b = lum(bg);
-  return { ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), text: (e.textContent ?? "").trim().slice(0, 40) };
-}
-
-async function contrastAtLeast(page: Page, sel: string, least: number, where: string): Promise<void> {
-  const c = await page.evaluate(contrastOf, sel);
-  assert(c !== null, where + ": nothing at " + sel);
-  assert(c.ratio >= least, where + ": " + sel + " (" + c.text + ") has contrast " + c.ratio.toFixed(2) + ", under " + least);
-}
-
-/** Every visible button and link inside, at least 44 by 44 points. */
-async function targets44(page: Page, scope: string, where: string): Promise<void> {
-  const small = await page.evaluate((s) => {
-    const out: string[] = [];
-    for (const e of document.querySelectorAll<HTMLElement>(s + " button, " + s + " a[href], " + s + " summary")) {
-      const r = e.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0 || getComputedStyle(e).visibility === "hidden") continue;
-      // A switch draws its 52 by 32 track and takes presses on a wider frame (its ::before), as lara.css sets it.
-      if (e.classList.contains("switch")) {
-        const hit = getComputedStyle(e, "::before");
-        if (hit.content !== "none" && r.height - parseFloat(hit.top) - parseFloat(hit.bottom) >= 43.5) continue;
-      }
-      if (r.height < 43.5 || r.width < 43.5) out.push((e.textContent ?? e.getAttribute("aria-label") ?? "").trim().slice(0, 30) + " " + Math.round(r.width) + "x" + Math.round(r.height));
-    }
-    return out;
-  }, scope);
-  assert(small.length === 0, where + ": targets under 44 points: " + small.join(", "));
 }
 
 /** The visible text of an element, as a person reads it. */
@@ -167,12 +108,12 @@ export async function notebookCriticSteps(suite: Suite, browser: Browser, shots:
           });
           assert(red[0] === bad && /rgba\(0, 0, 0, 0\)|transparent/.test(red[1]!), "Remove is not red words: " + red.join(" "));
           const text = await seen(page, c);
-          assert(!RAW.test(text), "the card shows a raw id or price: " + (RAW.exec(text)?.[0] ?? ""));
+          assert(rawIn(text).length === 0, "the card shows a raw id or price: " + rawIn(text).join(", "));
           assert(!/Section \d+ ·|More\s+(source|ask|edit)/.test(text), "the card's head names its section or lists More: " + text.slice(0, 80));
-          await targets44(page, c, "the card");
+          await targets44(page, c, "the card", { links: true });
           const box = await page.locator(c).boundingBox();
           assert(box && box.y >= 0 && box.y + box.height <= viewport.height + 0.5 && box.x >= 0 && box.x + box.width <= viewport.width + 0.5, "the card is not wholly on the screen: " + JSON.stringify(box));
-          for (const sel of [c + " .result-foot .k", c + " .card-act", c + ' .view-seg button[aria-pressed="false"]', c + " .card-act .small"]) await contrastAtLeast(page, sel, 4.5, tag);
+          for (const sel of [c + " .result-foot .k", c + " .card-act", c + ' .view-seg button[aria-pressed="false"]', c + " .card-act .small"]) await contrastAtLeast(page, sel, tag, 4.5);
           // The finger hint never shows over an open card.
           assert(!(await page.locator("#finger-hint").isVisible()), "the finger hint shows over the card");
           await shot("card-checked");
@@ -211,9 +152,9 @@ export async function notebookCriticSteps(suite: Suite, browser: Browser, shots:
           assert((await page.innerText(sheet + " h2")) === "Turn this into", "the sheet's title: " + (await page.innerText(sheet + " h2")));
           assert((await page.locator(sheet + " .card-acts .card-act").count()) === 2, "the sheet's foot is not a list of two");
           const text = await seen(page, sheet);
-          assert(!RAW.test(text), "the sheet shows a raw id: " + (RAW.exec(text)?.[0] ?? ""));
-          await targets44(page, sheet, "the convert sheet");
-          await contrastAtLeast(page, sheet + " .btn.primary", 4.5, tag);
+          assert(rawIn(text).length === 0, "the sheet shows a raw id: " + rawIn(text).join(", "));
+          await targets44(page, sheet, "the convert sheet", { links: true });
+          await contrastAtLeast(page, sheet + " .btn.primary", tag, 4.5);
           await shot("convert-sheet");
           await page.keyboard.press("Escape");
           await page.locator(sheet).waitFor({ state: "hidden" });
@@ -261,9 +202,9 @@ export async function notebookCriticSteps(suite: Suite, browser: Browser, shots:
           for (const sel of ["#clear-page", "#page-delete-here"]) {
             const bg = await page.locator(sel).evaluate((e) => getComputedStyle(e).backgroundColor);
             assert(/rgba\(0, 0, 0, 0\)|transparent/.test(bg), sel + " is a filled button: " + bg);
-            await contrastAtLeast(page, sel, 4.5, tag);
+            await contrastAtLeast(page, sel, tag, 4.5);
           }
-          await targets44(page, PANEL, "the ≡ menu");
+          await targets44(page, PANEL, "the ≡ menu", { links: true });
           await shot("menu-more");
           await closeMenu(page);
           noErrors(watch, "critic menu " + tag);
@@ -307,8 +248,8 @@ export async function notebookCriticSteps(suite: Suite, browser: Browser, shots:
         assert(acts.join("|") === "Draw with a finger|Got it", "the hint offers: " + acts.join("|"));
         const hb = await page.locator("#finger-hint").boundingBox();
         assert(hb && hb.x >= 0 && hb.x + hb.width <= viewport.width + 0.5, "the hint is cut off at this width: " + JSON.stringify(hb));
-        await targets44(page, "#finger-hint", "the finger hint");
-        await contrastAtLeast(page, "#finger-hint-words", 4.5, name);
+        await targets44(page, "#finger-hint", "the finger hint", { links: true });
+        await contrastAtLeast(page, "#finger-hint-words", name, 4.5);
         if (shots !== null) {
           await still(page);
           await page.screenshot({ path: join(shots, "critic-finger-hint-" + name + "-light.png") });

@@ -25,7 +25,7 @@
   <section id="start" aria-labelledby="start-h">
     <div class="head">
       <p class="eyebrow"><span class="dot"></span><span id="start-gist">Loading your hand…</span></p>
-      <h1 id="start-h" tabindex="-1">My hand</h1>
+      <h1 class="sr" id="start-h" tabindex="-1">My hand</h1>
       <p class="lede">Write words and lines as you always do. Lära learns your hand from them and writes back in it.</p>
     </div>
     <div class="btns sect"><a class="btn primary lg" id="start-train" href="#walk">Start training</a></div>
@@ -59,7 +59,7 @@
           <div class="btns"><button type="button" class="btn" id="restart-all">Start over with the whole hand</button></div>
           <div class="hand-restart-ask" id="restart-ask" hidden>
             <p id="restart-words" role="status"></p>
-            <div class="btns"><button type="button" class="btn" id="restart-yes">Clear the whole hand</button><button type="button" class="btn" id="restart-no">Keep them</button></div>
+            <div class="btns"><button type="button" class="btn danger" id="restart-yes">Clear the whole hand</button><button type="button" class="btn" id="restart-no">Keep them</button></div>
           </div>
         </div>
       </div>

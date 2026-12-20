@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { accentName, buildCatalog, findVoice, keyNeed, modelName, PAID_MODELS, parseVoiceId, priceWords, recommendedVoices, usdPerExplainer, voiceId, voiceLabel } from "./catalog.ts";
+import { accentName, buildCatalog, findVoice, keyNeed, modelName, PAID_MODELS, parseVoiceId, recommendedVoices, usdPerExplainer, voiceId, voiceLabel } from "./catalog.ts";
 import { parseSayVoices } from "./say.ts";
 import { SAY_LISTING } from "./testing/fakes.ts";
 
@@ -76,7 +76,6 @@ test("display words: a model, an accent, a price and a missing key as a person r
   expect(accentName("en_GB")).toBe("UK English");
   expect(accentName("mixed")).toBe("Many languages");
   expect(accentName("sv_SE")).toBe("Swedish (Sweden)");
-  expect([0, 0.0003, 0.0099, 0.0108, 0.054, 0.081].map(priceWords)).toEqual(["Free", "under a cent", "under a cent", "about $0.01", "about $0.05", "about $0.08"]);
   expect(keyNeed("openai")).toBe("Needs an OpenAI key on the Mac");
   // No id, slug or variable name in any of them.
   for (const m of PAID_MODELS) expect(modelName(m.provider, m.model)).not.toMatch(/[/:_]/);

@@ -87,7 +87,7 @@ import { createLibraryRoute } from "./library.ts";
 import { tutorChoice, tutorModel } from "lara-larare";
 import { type CallStep, ENV_KEYS, type Ledger, type Model, withLimits } from "uttag";
 import { DIRECT_KEYS, DIRECT_PROVIDERS, directModel, directWho, isDirectRoute } from "./direct-models.ts";
-import { TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
+import { modelWords, TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
 import { handleSync, hasSignature, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps, verifyApiRequest } from "./sync.ts";
 import { createNarrationRoute, isNarrationPath } from "./narration-route.ts";
 import { createPairRoute, isPairPath, type PairCall, replayLastSeen } from "./pair-route.ts";
@@ -769,7 +769,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const tutorLedger = todayLedger({ ledger: jsonlLedger({ path: join(options.dataDir, "ledger-tutor.jsonl") }), now });
   let tutorCost: CostMeter | undefined = options.tutorCost;
   // The tutor's model in words, for the notebook's "Sends the text of this section to …" line.
-  let tutorWho: string | null = options.tutorModel?.id ?? null;
+  let tutorWho: string | null = options.tutorModel?.id ? modelWords(options.tutorModel.id) : null;
   // The tutor's model is the saved choice over LARA_TUTOR (live-models.ts); with neither, it is off.
   let tutorCostKind: CostMeter["kind"] = "reported";
   /**
@@ -891,7 +891,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   let agentNow: { model: Model | null; who: string | null; kind: "reported" | "list-price-subscription"; off?: string } = { model: null, who: null, kind: "reported" };
   const setAgent = (c: ChatChoice | null): void => {
     if (options.agentModel !== undefined) {
-      agentNow = { model: options.agentModel, who: options.agentModel?.id ?? null, kind: "reported" };
+      agentNow = { model: options.agentModel, who: options.agentModel?.id ? modelWords(options.agentModel.id) : null, kind: "reported" };
       return;
     }
     if (c === null) {

@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { companies, dollars, kindName, mathRow, meaningFacts, modelWords, NOT_SET_UP, parseOpenness, providerWords, readerName, readerRow, setupLines, spendFacts, connectionWords, costWords, plainPrice } from "./settings-data.ts";
+import { expect, test } from "bun:test";
+import { companies, dollars, kindName, mathRow, meaningFacts, NOT_SET_UP, parseOpenness, readerName, readerRow, setupLines, spendFacts } from "./settings-data.ts";
 
 const WORDS_FOR_DEVELOPERS = /OPENROUTER_API_KEY|FUNDERA_SECRET|--read-model|server|environment|\b\d{3}\b/;
 
@@ -12,11 +12,6 @@ test("an OpenRouter reader: model, kind and providers, in a person's words", () 
 });
 
 test("model ids and providers read as names", () => {
-  expect(modelWords("qwen/qwen3.8-27b")).toBe("Qwen 3.8 27B");
-  expect(modelWords("haiku")).toBe("Haiku");
-  expect(modelWords("mistralai/mixtral-8x7b:free")).toBe("Mixtral 8x7B");
-  expect(modelWords("")).toBe("");
-  expect(providerWords("wafer")).toBe("Wafer");
   expect(readerName({ kind: "openrouter", model: "qwen/qwen3.8-27b", providers: ["wafer"] })).toBe("Qwen 3.8 27B through OpenRouter, on Wafer");
   expect(readerName({ kind: "openrouter", model: "m", providers: ["a", "b", "c"] })).toBe("M through OpenRouter, on A, B and C");
 });
@@ -116,20 +111,3 @@ test("the model, providers and size of search by meaning wait under For setting 
   expect(setupLines(parseOpenness({ embeddings: { ready: false, on: false, why: "no embedder is named" } }))).toEqual([{ term: "Search by meaning off", detail: "no embedder is named" }]);
 });
 
-describe("one table of names, and costs said plainly", () => {
-  test("models, providers and connections by the names their makers use", () => {
-    expect(modelWords("deepseek/deepseek-v4.1-flash")).toBe("DeepSeek V4.1 Flash");
-    expect(modelWords("deepseek/deepseek-v9-pro")).toBe("DeepSeek V9 Pro");
-    expect(modelWords("claude-haiku-5-5")).toBe("Claude Haiku 5.5");
-    expect(modelWords("openai/gpt-6.3-astra")).toBe("GPT 6.3 Astra");
-    expect(providerWords("google-ai-studio")).toBe("Google AI Studio");
-    expect(providerWords("sail-research")).toBe("Sail Research");
-    expect(connectionWords("openrouter")).toBe("OpenRouter");
-    expect(connectionWords("work")).toBe("work");
-  });
-  test("a cost: free, under a cent, or cents; never four zero places", () => {
-    expect([0, 0.00001, 0.0099, 0.01, 0.041, 1.2].map(costWords)).toEqual(["free", "under a cent", "under a cent", "$0.01", "$0.04", "$1.20"]);
-    expect(plainPrice("$0.0045 a minute")).toBe("under a cent a minute");
-    expect(plainPrice("$4 per million characters")).toBe("$4 per million characters");
-  });
-});

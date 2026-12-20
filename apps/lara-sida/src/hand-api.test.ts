@@ -115,7 +115,7 @@ test("every failure is a plain sentence; the server's message is shown when it s
     [404, { error: "not-found" }, "advise", "Lära on your Mac cannot propose changes to a hand yet."],
     [413, { error: "too-large", message: "the body is too large" }, "save", "Not saved: the hand and its samples are too large to keep. Remove some samples, then it saves again."],
     [413, { error: "too-large" }, "trace", "The photo is too large to send. Try a smaller photo."],
-    [503, { error: "no-reader" }, "trace", "The reader is not switched on on your Mac yet, so this cannot be done right now."],
+    [503, { error: "no-reader" }, "trace", "The reader on your Mac is not switched on yet, so this cannot be done right now."],
     [402, { error: "limit" }, "advise", "The spending limit for the reader is reached. Nothing was charged for this."],
     [502, { error: "reader-failed" }, "trace", "The reader did not give a usable answer. Try again."],
     [422, { error: "bad-hand", message: "glyphs.a[0].advance: must be a number" }, "save", "Not saved: Lära on your Mac says the hand is not valid (glyphs.a[0].advance: must be a number)."],

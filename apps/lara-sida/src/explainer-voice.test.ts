@@ -1,20 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { demoScenes } from "@hylla-io/paj/demo";
 import { sentencesOf } from "@hylla-io/paj";
-import { aboutPrice, newVoiceLabel, readNewVoice, updateLabel, updatingWords, voiceMadeWords, VOICE_UPDATED, addLabel, CLIP_BASE, MAKE_FAILED, narratedScene, NO_ANSWER, priceText, progressWords, readJob, readList, readState, refusalWords, shownUnder, voiceLine } from "./explainer-voice.ts";
+import { newVoiceLabel, readNewVoice, updateLabel, updatingWords, voiceMadeWords, VOICE_UPDATED, addLabel, CLIP_BASE, MAKE_FAILED, narratedScene, NO_ANSWER, progressWords, readJob, readList, readState, refusalWords, shownUnder, voiceLine } from "./explainer-voice.ts";
 
 const voice = { id: "openrouter:hexgrad/kokoro-82m:af_heart", name: "Heart" };
 
 describe("explainer voice words", () => {
   test("prices read plainly", () => {
-    expect(priceText(0)).toBe("free");
-    expect(priceText(0.0012)).toBe("under a cent");
-    expect(priceText(0.001)).toBe("under a cent");
-    expect(priceText(0.012)).toBe("$0.01");
-    expect(priceText(0.5)).toBe("$0.50");
-    expect(priceText(1)).toBe("$1.00");
     expect(addLabel("Heart", 0.0012)).toBe("Add voice: Heart, under a cent");
-    for (const usd of [0.00001, 0.0012, 0.0099, 0.0123]) expect(priceText(usd)).not.toMatch(/\$0\.0\d\d/);
     expect(addLabel("Albert", 0)).toBe("Add voice: Albert, free");
     expect(voiceLine("Heart")).toBe("Voice: Heart");
   });
@@ -66,11 +59,6 @@ describe("explainer voice words", () => {
 
 describe("voice at creation, updates and the price after", () => {
   test("the price before making is said at a glance", () => {
-    expect(aboutPrice(0.0055)).toBe("under a cent");
-    expect(aboutPrice(0.0123)).toBe("about $0.01");
-    expect(aboutPrice(0.02)).toBe("about $0.02");
-    expect(aboutPrice(1)).toBe("about $1.00");
-    expect(aboutPrice(0)).toBe("free");
     expect(newVoiceLabel("Heart", 0.0055)).toBe("With voice: Heart · under a cent");
   });
 

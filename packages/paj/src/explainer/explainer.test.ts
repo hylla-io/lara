@@ -223,4 +223,6 @@ test("a step may carry its own short title, the chapter's name in the player; a 
   }
   expect(validateExplainer(doc("x".repeat(33))).ok).toBe(false);
   expect(formatSpec()).toContain("title of a step");
+  // A thin one-word title ("4 Limit") and a step number are asked against by name.
+  expect(formatSpec()).toMatch(/2 to 4 plain words.*not a bare "Limit".*no step number/);
 });

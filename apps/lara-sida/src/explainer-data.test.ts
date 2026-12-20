@@ -101,12 +101,51 @@ test("made on a device with the Mac off: one calm line while they wait, a body t
   expect(a).not.toBe(b);
 });
 
-import { distinctExplainers } from "./explainer-data.ts";
-test("an explainer made twice is listed once, the newest; different ones keep their order", () => {
-  const r = (id: string, title: string, madeAt: number, gist = "Values head for a number.") => ({ id, title, gist, madeAt });
-  const rows = [r("b", "Why a limit", 2), r("a", "Why a limit", 1), r("c", "Chain rule", 3), r("d", "Why a limit", 0, "Another gist.")];
-  expect(distinctExplainers(rows).map((x) => x.id)).toEqual(["b", "c", "d"]);
-  expect(distinctExplainers([])).toEqual([]);
-  // Alike, but kept in two projects: both stay, each in its own.
-  expect(distinctExplainers(rows, (id) => (id === "a" ? "maths" : "notes")).map((x) => x.id)).toEqual(["b", "a", "c", "d"]);
+import { contentKey, foldExplainers, foldKept, twinCandidates } from "./explainer-data.ts";
+
+const aDoc = (title: string, idea = "Values head for 6.") => ({ lara: "explainer", v: 1, title, concepts: [], gist: "Values head for a number.", steps: [{ idea }] });
+
+test("content is the same only when the stored document and question are: key order does not matter, a comma does", () => {
+  const a = contentKey({ doc: aDoc("Why a limit"), question: null });
+  const reordered = { steps: [{ idea: "Values head for 6." }], gist: "Values head for a number.", concepts: [], title: "Why a limit", v: 1, lara: "explainer" };
+  const cases: [string, unknown, string | null, boolean][] = [
+    ["the same, keys reordered", reordered, null, true],
+    ["one step's words differ", aDoc("Why a limit", "Values head for 6, always."), null, false],
+    ["the title differs", aDoc("Why a limit?"), null, false],
+    ["the question differs", aDoc("Why a limit"), "Why?", false],
+  ];
+  for (const [what, d, q, same] of cases) expect([what, contentKey({ doc: d, question: q }) === a]).toEqual([what, same]);
+});
+
+test("rows fold only when their content is the same, in the same project; the newest stands for all its copies", () => {
+  const r = (id: string, madeAt: number) => ({ id, madeAt });
+  const rows = [r("b", 2), r("a", 1), r("c", 3), r("d", 0), r("e", 5)];
+  const content: Record<string, string> = { a: "X", b: "X", d: "X", c: "Y" };
+  const of = (id: string) => content[id] ?? null;
+  // a, b and d are one content: one row, b's place, the newest of them; c differs; e's content is not known.
+  expect(foldExplainers(rows, () => "", of).map((f) => [f.row.id, [...f.copies]])).toEqual([["b", ["b", "a", "d"]], ["c", ["c"]], ["e", ["e"]]]);
+  // The same content kept in two projects is two rows, each with its own copies.
+  const project = (id: string) => (id === "a" ? "maths" : "notes");
+  expect(foldExplainers(rows, project, of).map((f) => [f.row.id, [...f.copies]])).toEqual([["b", ["b", "d"]], ["a", ["a"]], ["c", ["c"]], ["e", ["e"]]]);
+  expect(foldExplainers([], () => "", of)).toEqual([]);
+});
+
+test("only rows that look alike are read; one that cannot be read stays a row of its own", async () => {
+  const s = (id: string, title: string, madeAt: number, steps = 1) => ({ id, title, gist: "Values head for a number.", madeAt, steps });
+  const rows = [s("b", "Why a limit", 2), s("a", "Why a limit", 1), s("c", "Chain rule", 3), s("d", "Why a limit", 0, 2), s("f", "Why a limit", 0)];
+  expect(twinCandidates(rows).sort()).toEqual(["a", "b", "f"]);
+  const read: string[] = [];
+  const docs: Record<string, unknown> = { a: aDoc("Why a limit"), b: aDoc("Why a limit"), f: aDoc("Why a limit", "Other words.") };
+  const folded = await foldKept(rows, () => "", async (id) => {
+    read.push(id);
+    return docs[id] === undefined ? null : { doc: docs[id] as never, question: null };
+  });
+  expect(read.sort()).toEqual(["a", "b", "f"]);
+  // Alike on the surface, different inside (f): separate rows.
+  expect(folded.map((f) => [f.row.id, [...f.copies]])).toEqual([["b", ["b", "a"]], ["c", ["c"]], ["d", ["d"]], ["f", ["f"]]]);
+  // A read that throws keeps the row apart.
+  const failing = await foldKept(rows, () => "", async () => {
+    throw new Error("no answer");
+  });
+  expect(failing.length).toBe(rows.length);
 });

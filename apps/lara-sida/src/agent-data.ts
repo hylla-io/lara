@@ -5,7 +5,7 @@
  * page's undo history, so two fingers take back the whole turn and three fingers do it again.
  */
 import type { Op } from "lara-yta";
-import { humanWho } from "./tutor-data.ts";
+import { aboutCost, humanWho } from "lara-delat";
 
 export const API_AGENT = "/api/agent";
 export const API_AGENT_TURN = "/api/agent/turn";
@@ -194,11 +194,6 @@ export function parseTurnReply(v: unknown): TurnReply | null {
 
 // ---- words ---------------------------------------------------------------------------------------
 
-/** Dollars as a person reads them: "$0.04", "under a cent"; never four decimals. */
-export function dollars(usd: number): string {
-  return usd < 0.005 ? "under a cent" : "$" + usd.toFixed(2);
-}
-
 /** The quiet line after a turn: what it cost, as the model reported it; by rule, nothing. */
 export function turnCostWords(t: { readonly model?: string; readonly cost?: TurnCost; readonly by?: string; readonly redoOf?: string }, kind: CostKind): string {
   if (t.by === "rule" || t.model === "rule") return "Done by rule, with no model: no cost.";
@@ -209,7 +204,7 @@ export function turnCostWords(t: { readonly model?: string; readonly cost?: Turn
   if (c === undefined) return "Its cost was not reported.";
   const tokens = c.inputTokens !== undefined && c.outputTokens !== undefined ? " (" + (c.inputTokens + c.outputTokens).toLocaleString("en") + " tokens)" : "";
   if (c.usd === undefined) return "Its cost was not reported" + tokens + ".";
-  return "This turn cost " + (c.usd < 0.005 ? "" : "about ") + dollars(c.usd) + (kind === "list-price-subscription" ? " at list price, on your subscription" : "") + tokens + ".";
+  return "This turn cost " + aboutCost(c.usd) + (kind === "list-price-subscription" ? " at list price, on your subscription" : "") + tokens + ".";
 }
 
 /** The sheet's model line: who answers. */

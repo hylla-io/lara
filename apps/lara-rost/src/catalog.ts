@@ -311,12 +311,6 @@ export function accentName(language: string): string {
   }
 }
 
-/** A price in plain words: "Free", "under a cent", or "about $0.05". Exact figures live in receipts and logs. */
-export function priceWords(usd: number): string {
-  if (usd <= 0) return "Free";
-  if (usd < 0.01) return "under a cent";
-  return "about $" + usd.toFixed(2);
-}
 
 /** What a voice needs before it can speak, in words: "Needs an OpenAI key on the Mac". */
 export function keyNeed(provider: Exclude<ProviderId, "mac">): string {

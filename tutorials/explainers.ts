@@ -86,11 +86,12 @@ export default tutorial({
           },
         },
         {
-          say: "Change voice lets you hear samples, and pick another.",
+          say: "Under More, Change voice lets you hear samples, and pick another.",
           hold: 800,
           do: async (page, kit) => {
+            await kit.tap(".ev-line .ev-more > summary");
             await kit.tap(".ev-line .ev-change");
-            // The samples: your voice first, then another to hear (the list comes from the Mac a moment later).
+            // The samples: the current voice first, then another to hear (the list comes from the Mac a moment later).
             const other = page.locator("#voice .ev-list li:not([hidden]) .voice").first();
             await other.waitFor();
             await other.evaluate((e) => e.scrollIntoView({ block: "center" }));

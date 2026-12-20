@@ -9,7 +9,7 @@
  */
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
-import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { assert, eventually, noErrors, settle, type Suite, watchPage } from "./harness.ts";
 import { pressDot } from "./notebook.ts";
 import { type PenPoint, playStroke } from "./strokes.ts";
 
@@ -147,6 +147,9 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
       await page.reload();
       await page.locator(plateOf(1)).waitFor();
       await page.locator(plateOf(0) + " svg.math").waitFor();
+      // The page's own reads (the stored hand, the reader) can make a result again when they land; measured after them.
+      assert(await settle(page), "the notebook's first reads are still out");
+      for (const i of [0, 1]) await page.locator(plateOf(i)).waitFor({ state: "visible" });
       assert((await openCards()) === 0, "a card shows at rest");
       const plates = [await boxOf(page, plateOf(0)), await boxOf(page, plateOf(1))];
       for (const [i, p] of plates.entries()) {

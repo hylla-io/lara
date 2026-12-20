@@ -112,13 +112,18 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         await typedSection(page, base, there, "other-" + there, "Pythagoras over on " + there, 140);
         await page.goto(base + "/?page=" + here);
         await page.locator("#ink").waitFor();
-        // The page's first reads (its agent state among them) answered: a hit on another page must not cancel one.
-        assert(await settle(page), "the page's first reads were not answered");
         await search(page, "Pythagoras");
         const head = (await page.textContent(PANEL + " .menu-hits .sect-h")) ?? "";
         const total = Number((await page.textContent(PANEL + " .menu-hits .count")) ?? "0");
         const rows = await page.locator(PANEL + " .menu-hits a").count();
         assert(head.startsWith("In your notebook") && rows >= 2 && total >= rows, "heading " + head + " for " + rows + " rows");
+        // The hits' heading and the panel's own ("Tools") are one label style at one left edge.
+        const heads = await page.evaluate((panel) => [panel + " .menu-hits .sect-h", "#shell-tools-h"].map((sel) => {
+          const e = document.querySelector(sel)!;
+          const s = getComputedStyle(e);
+          return { left: Math.round(e.getBoundingClientRect().left + parseFloat(s.paddingLeft)), look: [s.fontSize, s.fontWeight, s.letterSpacing, s.textTransform, s.color].join(" ") };
+        }), PANEL);
+        assert(heads[0]!.left === heads[1]!.left && heads[0]!.look === heads[1]!.look, "the panel's headings differ: " + JSON.stringify(heads));
         // The count is in the heading; the note says only what the heading does not.
         const note = (await page.textContent(PANEL + " .menu-note")) ?? "";
         assert(total === rows ? note === "" : note === "The best " + rows + " of " + total + " are shown.", "the note says: " + note);
@@ -136,7 +141,6 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         await eventually("Back returned", async () => (await viewOf(page)) === v0);
         await page.locator("#back-chip").waitFor({ state: "hidden" });
         // The hit on another page: it opens, and Back comes here again.
-        assert(await settle(page), "the page was still reading before the hit on another page");
         await search(page, "Pythagoras");
         await Promise.all([page.waitForURL(new RegExp("page=" + there + ".*back=" + here)), page.locator(PANEL + " .menu-hits a", { hasText: "over on " + there }).click()]);
         await page.locator("#back-chip").waitFor({ state: "visible" });

@@ -191,6 +191,11 @@ export async function shellSteps(suite: Suite, browser: Browser, base: string, s
         await page.click("#sync-" + s);
         assert((await page.getAttribute("#app", "data-sync")) === s, "the dot is not " + s);
         assert(((await fb.getAttribute("aria-label")) ?? "").includes(words), "the button's name does not say " + words);
+        // Not colour alone: saved a filled disc, saving a ring, offline a ring struck through.
+        const shape = await page.locator(".menu-btn .sync").evaluate((d) => ({ fill: getComputedStyle(d).backgroundColor, ring: getComputedStyle(d).boxShadow.includes("inset"), strike: !["none", "normal", ""].includes(getComputedStyle(d, "::after").content) }));
+        const want = s === "saved" ? { filled: true, ring: false, strike: false } : s === "saving" ? { filled: false, ring: true, strike: false } : { filled: false, ring: true, strike: true };
+        const filled = !/rgba\(0, 0, 0, 0\)|transparent/.test(shape.fill);
+        assert(filled === want.filled && shape.ring === want.ring && shape.strike === want.strike, "the dot's shape for " + s + ": " + JSON.stringify(shape));
       }
       await fb.click();
       assert((await page.locator(".menu-sync").innerText()).includes("All saved"), "the panel does not say the sync state");

@@ -17,6 +17,7 @@
  * previews come from the host's log with the Mac off (applet-api.ts). The pure parts are
  * library-data.ts; the previews library-thumbs.ts.
  */
+import { pageWork } from "./busy.ts";
 import { DEFAULT_PROJECT, type Project } from "parm";
 import { API_PAGES, parsePageReply, removePagePath, renameBody, renamePath } from "./api.ts";
 import { canvasPath, parseCanvas, parseSearch, parseSettings, searchPath } from "./canvas-api.ts";
@@ -257,7 +258,7 @@ function tookProjects(next: ProjectsState): void {
 
 async function writeProject(w: ParmWrite | null): Promise<string | null> {
   if (w === null) return null;
-  const answer = await postJson(API_PROJECTS_ENTRY, entryBody(w));
+  const answer = await pageWork(postJson(API_PROJECTS_ENTRY, entryBody(w)));
   const got = ok(answer) ? parseEntryReply(answer.body) : null;
   if (got === null) {
     say(projectWriteFailure(answer));
@@ -382,7 +383,7 @@ function paintBin(): void {
 }
 
 async function restoreNote(id: string, name: string): Promise<void> {
-  const answer = await postJson(restorePagePath(id), "{}");
+  const answer = await pageWork(postJson(restorePagePath(id), "{}"));
   if (!ok(answer)) {
     say(answer.status === 404 ? "That note is not in Recently deleted any more." : "The note was not restored. Try again.");
     return void refresh();
@@ -734,7 +735,7 @@ async function drawFromInk(id: string): Promise<void> {
     }
     put(box, src);
   }
-  await sendJson("PUT", API_LIBRARY_THUMB, JSON.stringify({ of: id, png: t.png, paper: t.paper, strokes: t.strokes }));
+  await pageWork(sendJson("PUT", API_LIBRARY_THUMB, JSON.stringify({ of: id, png: t.png, paper: t.paper, strokes: t.strokes })));
 }
 
 // ---- options menus ----------------------------------------------------------------------------------
@@ -927,7 +928,7 @@ async function moveNotes(ids: string[], to: string): Promise<void> {
 
 async function duplicate(n: Note): Promise<void> {
   closeMenu(false);
-  const answer = await postJson(duplicatePath(n.id), "{}");
+  const answer = await pageWork(postJson(duplicatePath(n.id), "{}"));
   const made = ok(answer) ? parsePageReply(answer.body) : undefined;
   if (made === undefined) return say(answer.status === null ? "Lära on your Mac is not answering. Try again when it is back." : answer.status === 404 ? "Lära on your Mac cannot copy notes yet." : "The note was not copied. Try again.");
   // The copy is in the note's project, and on this device on the same paper.
@@ -945,7 +946,7 @@ async function duplicate(n: Note): Promise<void> {
 
 async function pin(n: Note, pinned: boolean): Promise<void> {
   closeMenu(false);
-  const answer = await postJson(API_LIBRARY_PIN, JSON.stringify({ of: n.id, pinned }));
+  const answer = await pageWork(postJson(API_LIBRARY_PIN, JSON.stringify({ of: n.id, pinned })));
   if (!ok(answer)) return say(answer.status === null ? "Lära on your Mac is not answering. Try again when it is back." : "That did not work. Try again.");
   library = parseLibrary(answer.body);
   library = { thumbs: new Map([...pages].filter((p) => p.thumb !== null).map((p) => [p.id, p.thumb!])), pins: library.pins };
@@ -1111,7 +1112,7 @@ newProjectForm.addEventListener("submit", (e) => {
 
 newNote.addEventListener("click", async () => {
   newNote.disabled = true;
-  const answer = await postJson(API_PAGES, JSON.stringify({ title: newNoteTitle(new Date()) }));
+  const answer = await pageWork(postJson(API_PAGES, JSON.stringify({ title: newNoteTitle(new Date()) })));
   const made = ok(answer) ? parsePageReply(answer.body) : undefined;
   if (made === undefined) {
     newNote.disabled = false;

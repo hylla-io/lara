@@ -19,7 +19,7 @@ html.walk-open,html.walk-open body{overflow:hidden}
 .walk-desc{stroke:var(--line-2);stroke-width:1;stroke-dasharray:2 7}
 .hand-ink{fill:var(--ink)}
 .walk-progress{position:absolute;z-index:3;top:0;left:0;right:0;height:3px;background:var(--line)}
-.walk-progress span{display:block;height:100%;width:0;background:var(--hand);transition:width .3s var(--ease)}
+.walk-progress span{display:block;height:100%;width:0;background:var(--accent);transition:width .3s var(--ease)}
 /* the band: its own ground and a hairline under it; the words between the two corner controls */
 .walk-top{position:relative;z-index:2;grid-row:1;padding:calc(var(--sat) + 14px) 128px 12px;background:var(--paper);border-bottom:1px solid var(--line);text-align:center}
 .walk-say{margin:0;font-size:13px;color:var(--ink-3)}
@@ -91,7 +91,8 @@ html.walk-open,html.walk-open body{overflow:hidden}
 /* the house switch, its target 44 px tall: the track is drawn inside it */
 .hand-switch .switch{height:44px;margin:0;background:transparent}
 .hand-switch .switch:before{content:"";position:absolute;left:0;right:0;top:6px;height:32px;border-radius:16px;background:var(--line-2)}
-.hand-switch .switch[aria-checked=true]:before{background:var(--ok)}
+.hand-switch .switch[aria-checked=true]:before{background:var(--accent)}
+.hand-switch .switch[aria-checked=true]:after{background:var(--on-accent)}
 .hand-switch .switch:after{top:9px}
 .hand-switch .switch:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:18px}
 .hand-label{display:block;font-weight:560;margin:14px 0 6px}
@@ -174,8 +175,6 @@ html.walk-open,html.walk-open body{overflow:hidden}
 .pen-ahead{margin-top:12px}
 
 /* ---- the patterns of every hand page ---- */
-/* a button looks like one: the quiet ones get a frame too */
-.p-hand .btn.quiet,.walk .btn.quiet{border-color:var(--line-2)}
 /* a heading the page focused for a screen reader shows no ring: it is not a control */
 #start-h:focus,#place-h:focus{outline:none}
 /* a details row says its name, and its note under it, at every width */
@@ -196,5 +195,15 @@ html.walk-open,html.walk-open body{overflow:hidden}
 .traced-accepted .traced-state .i{color:var(--ok)}
 .traced-rejected{opacity:1}
 .traced-rejected .letter-crop,.traced-rejected>svg{opacity:.45}
-.traced-item .btn[aria-pressed=true]{border-width:2px;border-color:var(--ink);background:var(--sunk)}
+.traced-item .btn[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface));color:var(--ink)}
 .traced-item .btns{margin-left:auto}
+
+/* ---- Letters with nothing written: its one line and the way to begin ---- */
+.hand-empty p{margin:0 0 var(--gap-2)}
+
+/* ---- after clearing the whole hand: a note at the bottom with its one action, Undo, as the Library's ---- */
+.hand-toast{position:fixed;left:50%;bottom:calc(18px + var(--sab));translate:-50% 0;z-index:31;display:flex;align-items:center;gap:12px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:6px 6px 6px 16px;border-radius:18px;background:var(--raise);border:1px solid var(--line);box-shadow:var(--shadow-lift)}
+.hand-toast[hidden]{display:none}
+.hand-toast .t{flex:1 1 auto;font-weight:560;line-height:1.3;padding:4px 0}
+.hand-toast .btn{flex:none}
+@media (max-width:599px){.hand-toast{left:12px;right:12px;translate:none}}

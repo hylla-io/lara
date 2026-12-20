@@ -143,7 +143,7 @@ math{font-family:var(--math);font-size:1.1em}
 .places{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .places a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:68px;padding:8px 4px;border-radius:var(--r);border:1px solid var(--line);background:var(--surface);text-decoration:none;font-size:13.5px;font-weight:560;color:var(--ink-2);text-align:center}
 .places a .i{color:var(--a)}
-.places a[aria-current]{border-color:color-mix(in srgb,var(--a) 55%,transparent);background:color-mix(in srgb,var(--a) 10%,var(--surface));color:var(--ink)}
+.places a[aria-current]{border-color:color-mix(in srgb,var(--accent) 55%,transparent);background:color-mix(in srgb,var(--accent) 10%,var(--surface));color:var(--ink)}
 @container app (max-width:599px){
   .menu,.menu.right{top:auto;left:0;right:0;bottom:0;width:100%;max-height:78%;border-radius:var(--r-l) var(--r-l) 0 0;padding-bottom:calc(16px + var(--sab));animation:sheet .26s var(--ease) both}
 }
@@ -182,7 +182,7 @@ h3{font-size:16px;margin:0 0 6px}
 /* the depth switch (option 1): one of a few, used for One line | Short | Deep, Ink | Result | Both */
 .seg{display:inline-flex;padding:3px;gap:2px;border-radius:14px;background:var(--sunk);border:1px solid var(--line);max-width:100%;overflow-x:auto}
 .seg button{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border:0;border-radius:11px;background:none;color:var(--ink-3);font-size:14.5px;font-weight:560;white-space:nowrap}
-.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--on-accent);box-shadow:0 1px 3px rgba(0,0,0,.1)}
 .seg a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:11px;color:var(--ink-3);text-decoration:none;font-size:14.5px;font-weight:560;white-space:nowrap}
 .seg a[aria-current]{background:var(--ink);color:var(--bg);box-shadow:0 1px 3px rgba(0,0,0,.1)}
 .seg .pip{width:7px;height:7px;border-radius:50%;border:1.5px solid currentColor}
@@ -194,7 +194,7 @@ h3{font-size:16px;margin:0 0 6px}
 /* a switch */
 .switch{flex:none;position:relative;width:52px;height:32px;border-radius:16px;border:0;background:var(--line-2);padding:0;margin:6px 0}
 .switch:after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .2s var(--ease)}
-.switch[aria-checked=true]{background:var(--ok)}
+.switch[aria-checked=true]{background:var(--accent)}
 .switch[aria-checked=true]:after{transform:translateX(20px)}
 /* a setting row: words left, control right */
 .set{display:flex;align-items:center;gap:16px;min-height:56px;padding:8px 0;border-bottom:1px solid var(--line)}
@@ -219,7 +219,7 @@ h3{font-size:16px;margin:0 0 6px}
 .state{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid var(--line-2)}
 .state.learned{background:var(--ok);border-color:var(--ok)}
 .state.due{border-color:var(--unsure);background:color-mix(in srgb,var(--unsure) 25%,transparent)}
-.state.now{border-color:var(--a,var(--accent));box-shadow:0 0 0 3px color-mix(in srgb,var(--a,var(--accent)) 25%,transparent)}
+.state.now{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 25%,transparent)}
 .card{padding:20px 22px;border-radius:var(--r-l);border:1px solid var(--line);background:var(--surface)}
 .card.sunk{background:var(--sunk)}
 .card+.card{margin-top:14px}
@@ -228,13 +228,13 @@ h3{font-size:16px;margin:0 0 6px}
 .index{position:relative;padding:26px 28px 24px;border-radius:6px 6px var(--r) var(--r);background:var(--raise);border:1px solid var(--line);box-shadow:var(--shadow);border-top:4px solid var(--a,var(--accent))}
 .index .tabs{position:absolute;top:-36px;left:18px;display:flex;gap:4px}
 .index .tabs span{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;border-radius:8px 8px 0 0;background:var(--sunk);border:1px solid var(--line);border-bottom:0;font-size:13px;color:var(--ink-3)}
-.index .tabs .on{background:var(--a,var(--accent));color:var(--bg);border-color:transparent}
+.index .tabs .on{background:var(--accent);color:var(--on-accent);border-color:transparent}
 .index .q{font-family:var(--serif);font-size:clamp(20px,2.4vw,26px);line-height:1.4;margin:6px 0 0}
 .deck{display:flex;gap:8px;overflow-x:auto;padding:6px 2px 10px;list-style:none;margin:0}
 .deck li{flex:none;min-width:64px;min-height:56px;display:grid;place-items:center;padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:14px;font-family:var(--math)}
 .deck .done{border-color:color-mix(in srgb,var(--ok) 50%,transparent);color:var(--ok)}
 .deck .miss{border-color:color-mix(in srgb,var(--bad) 50%,transparent);color:var(--bad)}
-.deck .now{border-color:var(--a);box-shadow:0 0 0 2px var(--a)}
+.deck .now{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
 /* meters: always with their numbers */
 .meter{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--ink-3)}
 .meter .track{flex:1;min-width:60px;height:6px;border-radius:3px;background:var(--line)}
@@ -513,15 +513,49 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .menu-concepts .row .t b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .menu-concepts .row .t span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .menu-sync{display:flex;align-items:center;gap:8px;margin:4px 6px 6px;color:var(--ink-3)}
-.menu-sync .sync-dot{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.menu-sync .sync-dot{position:relative;width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
 [data-sync=saving] .menu-sync .sync-dot{background:var(--unsure)}
 [data-sync=offline] .menu-sync .sync-dot{background:var(--ink-3)}
+/* The sync dot says its state by shape, not colour alone (each shape 3:1 or more on its ground; the button's name says it in
+   words): saved a filled disc, saving a ring, offline a ring struck through. */
+.sync{right:3px;top:3px;width:10px;height:10px;border:0;box-shadow:0 0 0 2px var(--bg)}
+[data-sync=saving] .sync,[data-sync=offline] .sync,[data-sync=saving] .menu-sync .sync-dot,[data-sync=offline] .menu-sync .sync-dot{background:transparent;box-shadow:inset 0 0 0 2px var(--c),0 0 0 2px var(--bg)}
+[data-sync=saving] .sync,[data-sync=saving] .menu-sync .sync-dot{--c:var(--unsure)}
+[data-sync=offline] .sync,[data-sync=offline] .menu-sync .sync-dot{--c:var(--ink-3)}
+[data-sync=offline] .sync:after,[data-sync=offline] .menu-sync .sync-dot:after{content:"";position:absolute;inset:auto;left:-1px;right:-1px;top:50%;height:2px;margin-top:-1px;border:0;background:var(--ink-3);transform:rotate(-45deg)}
+@media (prefers-reduced-motion:reduce){[data-sync=saving] .sync{animation:none}}
+/* The phone's trail is one step up and the page: the step up reads as Back (‹ and its name), with no › between. */
+@container app (max-width:599px){
+  .crumbs li+li:before{content:none}
+  .crumbs li:has(+li[aria-current])>a:before{content:"\2039";content:"\2039" / "";margin-right:6px;font-size:1.3em;line-height:1}
+  .crumbs li:has(+li[aria-current]){margin-right:12px}
+  .crumbs li:has(+li[aria-current])>a{color:var(--ink)}
+  .stage-app .crumbs li:has(+li[aria-current])>a{color:var(--stage-ink)}
+}
 .menu-views .seg{display:flex;width:100%}
 .menu-views .seg button{flex:1;justify-content:center}
 .menu-tools{display:flex;flex-direction:column;gap:8px}
 /* settings: today's spend */
 .spend{display:flex;align-items:baseline;gap:8px;margin:0 0 10px}
 .spend .h2{margin:0}
+/* settings (site/settings.html): one gap under each section; its labels are .sect-h and .more-h, its buttons the .btn set */
+.p-settings main>.sect,.p-settings main>div>.sect{margin:0 0 var(--gap-4)}
+.p-settings main p:empty{display:none}
+/* a job's model and price at rest; opened, the list and the line under it say them, so the top line steps aside */
+#models-list details[open]>summary .m-sum{display:none}
+#models-list .m-now{margin:0 0 4px;font-weight:560}
+#models-list .m-more{margin-top:8px;border-top:1px solid var(--line)}
+#models-list .m-more>summary{font-weight:560;min-height:48px}
+.m-attempts{margin-top:4px}
+.m-attempts>summary{min-height:44px;font-weight:500}
+.ink-cap-value{flex:none;font-weight:600;min-width:5ch;text-align:right}
+#storage-sect select:disabled,#storage-sect input:disabled{opacity:.55;cursor:not-allowed}
+/* every switch and list is a 44 px target: the switch's track drawn 32 px inside it; on, the one accent with a knob that reads on it */
+.p-settings main button.switch{height:44px;margin:0;padding:6px 0;background-clip:content-box;border-radius:16px/22px}
+.p-settings main button.switch:after{top:9px}
+.p-settings main .switch[aria-checked=true]{background-color:var(--accent)}
+.p-settings main .switch[aria-checked=true]:after{background:var(--on-accent)}
+.p-settings main select{min-height:44px}
 
 /* ============ 17. the course and the tutor (course-page.ts, content-views.ts, tutor-page.ts) ============ */
 .loading{display:grid;gap:14px;max-width:560px}
@@ -559,7 +593,7 @@ span.bmath{display:block}
 .cnode.learned{border-left:4px solid var(--ok)}
 .cnode.due{border-left:4px solid var(--unsure)}
 .cnode.now{border-left:4px solid var(--a)}
-.cnode[aria-pressed=true]{border-color:var(--a);box-shadow:0 0 0 2px var(--a)}
+.cnode[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
 .cmap-card{padding:18px 20px 16px;border-radius:var(--r-l);border:1px solid var(--line);background:var(--raise,var(--surface));box-shadow:var(--shadow)}
 .cmap-card h2{margin:0 0 8px}
 .cmap-card h2:focus{outline:none}
@@ -581,7 +615,7 @@ span.bmath{display:block}
 .wild-card .btns:empty{display:none}
 .wild-ways{margin-top:16px;max-width:640px}
 .shelf-box{margin-top:28px;max-width:640px;display:grid;gap:6px}
-.shelf{width:100%;min-height:44px;margin:0;accent-color:var(--a,var(--accent))}
+.shelf{width:100%;min-height:44px;margin:0;accent-color:var(--accent)}
 .imath{display:inline-block;vertical-align:middle;max-width:100%;overflow-x:auto;margin:0 -3px}
 .imath svg{display:block;fill:currentColor}
 /* a formula inside a sentence sits on the line's baseline (math-inline.ts sets how far its picture hangs below) */
@@ -605,11 +639,11 @@ span.bmath{display:block}
 .choices{border:0;margin:0 0 16px;padding:0;min-width:0}
 .options{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 .options li{display:flex;align-items:center;gap:12px;min-height:56px;padding:6px 6px;border-bottom:1px solid var(--line)}
-.options input{width:22px;height:22px;flex:none;margin:0;accent-color:var(--a,var(--accent))}
+.options input{width:22px;height:22px;flex:none;margin:0;accent-color:var(--accent)}
 .options label{flex:1;min-width:0;padding:8px 0;cursor:pointer}
 .options label>:last-child{margin-bottom:0}
 .opts{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 24px}
-.opt[aria-pressed=true]{border-color:var(--a);background:color-mix(in srgb,var(--a) 12%,var(--surface));box-shadow:0 0 0 1px var(--a)}
+.opt[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--surface));box-shadow:0 0 0 1px var(--accent)}
 .matches{list-style:none;padding:0;margin:0 0 20px;border-top:1px solid var(--line)}
 .match{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,220px);gap:8px 16px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .match select{-webkit-appearance:none;appearance:none;height:44px;width:100%;padding:0 34px 0 12px;border-radius:12px;border:1px solid var(--line-2);background:linear-gradient(45deg,transparent 50%,var(--ink-3) 50%) calc(100% - 19px) 50%/6px 6px no-repeat,linear-gradient(135deg,var(--ink-3) 50%,transparent 50%) calc(100% - 13px) 50%/6px 6px no-repeat,var(--surface);font-size:15px}
@@ -694,7 +728,7 @@ span.bmath{display:block}
 .traced-item svg{flex:none;background:var(--paper);border-radius:8px}
 .traced-item svg path{fill:none;stroke:var(--ink);stroke-linecap:round;stroke-linejoin:round}
 .traced-rejected{opacity:.75}
-.btn[aria-pressed=true]{background:var(--sunk);border-color:var(--ink)}
+.btn[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface));color:var(--ink)}
 /* tune in words */
 .advise-explain:empty{display:none}
 .advise-list>li{padding:14px 0;border-bottom:1px solid var(--line)}
@@ -710,7 +744,7 @@ span.bmath{display:block}
 .app .hs-trainer .btn.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .app .hs-trainer .btn.lg{padding:0 22px;font-size:16px;border-radius:14px}
 .app .hs-trainer .seg button{padding:0 16px;border:0;border-radius:11px;background:none;color:var(--ink-3);font-size:14.5px;font-weight:560}
-.app .hs-trainer .seg button[aria-pressed=true]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.app .hs-trainer .seg button[aria-pressed=true]{background:var(--accent);color:var(--on-accent);box-shadow:0 1px 3px rgba(0,0,0,.1)}
 .app .hs-trainer .chip{padding:0 14px;border-radius:22px;border:1px solid var(--line-2);background:var(--surface)}
 /* my hand, Train: five boxes a letter (the writing box sits in the one to write in), the set's letters as buttons */
 .hand-boxes .box{background:var(--paper)}
@@ -730,7 +764,7 @@ span.bmath{display:block}
 /* my hand, Variations: his letter drawn fresh, its sliders, the whole hand's switches */
 .hand-vary-pick{margin:0 0 4px}
 .app .hs-trainer .hand-vary-pick .chip{font-family:var(--hand-font);font-size:18px;min-width:44px;justify-content:center;color:var(--ink)}
-.app .hs-trainer .hand-vary-pick .chip[aria-pressed=true]{background:var(--sunk);border-color:var(--ink)}
+.app .hs-trainer .hand-vary-pick .chip[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface));color:var(--ink)}
 .hand-vary-line{margin:0}
 .hand-vary-on{display:grid;gap:12px}
 .hand-vary-row{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
@@ -744,7 +778,7 @@ span.bmath{display:block}
 /* the shared switch, its touch target grown to 44 px tall: the track is drawn inside it */
 .app .hs-trainer .hand-switch .switch{height:44px;min-width:52px;margin:0;padding:0;border:0;background:none}
 .hand-switch .switch:before{content:"";position:absolute;left:0;right:0;top:6px;height:32px;border-radius:16px;background:var(--line-2)}
-.hand-switch .switch[aria-checked=true]:before{background:var(--ok)}
+.hand-switch .switch[aria-checked=true]:before{background:var(--accent)}
 .hand-switch .switch:after{top:9px}
 .app .hs-settings>.hs-tool,.app .hs-settings>.hs-natural{display:none}
 /* explainers: the list, then one scene on the dark stage; paj reads the --paj-* properties */
@@ -773,10 +807,10 @@ span.bmath{display:block}
 .explainer .paj-controls{order:2;flex-wrap:nowrap}
 .explainer .paj-controls .paj-play{flex:none}
 /* a scene with no narration made has nothing to turn on: the voice line under the player says so, and Sound is not shown */
-.explainer .paj-player:has(.paj-status[data-narration=none]) .paj-sound{display:none}
+.explainer .paj-player:has(.paj-status[data-narration=none]) .paj-sound{visibility:hidden}
 .explainer .paj-controls input[type=range]{min-width:0}
 .explainer .paj-status{order:3;text-align:center}
-/* the voice's line sits in the player right under Play (explainer-voice-view.ts): "No voice yet." and Add voice */
+/* the voice's line sits in the player right under Play (explainer-voice-view.ts): Add voice, and More */
 .explainer .paj-player>.ev-line{order:3}
 .explainer .xr-cost{text-align:center;color:var(--stage-mute);margin:8px auto 0}
 /* a phone keeps the last two crumbs; the first one shown has no mark before it */
@@ -787,6 +821,16 @@ span.bmath{display:block}
 .p-explain .crumbs li[aria-current]{display:block;overflow:hidden;text-overflow:ellipsis}
 @container app (max-width:599px){.p-explain .crumbs li[aria-current]{white-space:normal;line-height:1.2;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}}
 .explainer-h{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* the player's Play is the round .play-btn; its focus ring follows the disc, in the focus colour, clear of the stage */
+.explainer .paj-player .paj-play:focus-visible{outline:3px solid var(--focus);outline-offset:3px;border-radius:50%}
+/* one selected chip, the step shown and a voice filter alike: the control accent, as every chip in the app */
+.explainer .paj-player .paj-chips button[aria-current="step"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--stage-ink)}
+/* the note after a delete, with Undo, as the Library says one */
+.xr-toast{position:fixed;left:50%;bottom:calc(18px + var(--sab));translate:-50% 0;z-index:31;display:flex;align-items:center;gap:12px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:6px 6px 6px 16px;border-radius:18px;background:var(--raise);border:1px solid var(--line);box-shadow:var(--shadow-lift);color:var(--ink)}
+.xr-toast .t{flex:1 1 auto;min-width:0;font-weight:560;line-height:1.3;padding:4px 0;overflow-wrap:anywhere}
+.xr-toast .btn{flex:none;min-height:44px;min-width:44px}
+/* every note with Undo (the Library's, the notebook's, My hand's, Explainers'): on a phone it spans the width, so its words keep one or two lines */
+@media (max-width:599px){.xr-toast,.lib-toast,.hand-toast{left:12px;right:12px;translate:none}}
 /* a phone: the scene starts under the bar, the picture spans the whole width, and the words keep their margins */
 @container app (max-width:599px){
   .view>.stage.explainer{justify-content:flex-start;padding-left:0;padding-right:0;padding-top:4px}
@@ -803,7 +847,7 @@ span.bmath{display:block}
 .ev.ev-line .more{margin:0;max-width:none;border:0;background:none}
 .ev.ev-line .more[open]{flex-basis:100%}
 .ev.ev-line .more>summary{padding:0 10px}
-.ev.ev-line .more>.body{padding:0 0 6px}
+.ev.ev-line .more>.body{padding:0 0 6px;text-align:center}
 .ev-say:empty{display:none}
 .ev-say:focus{outline:none}
 .ev .btn.quiet{background:transparent;border-color:transparent;color:var(--stage-mute);text-decoration:underline;text-underline-offset:3px;padding:0 10px}
@@ -812,8 +856,6 @@ span.bmath{display:block}
 .ev .more>summary:after{margin-left:0;border-color:var(--stage-mute)}
 .ev .more>.body p{margin:0;text-align:center}
 .ev-pick{margin:12px 0 0;text-align:left;color:var(--stage-ink)}
-.ev-pick .nowplaying{min-height:66px;background:var(--stage-2);border:1px solid rgba(255,255,255,.1);margin:0 0 8px;border-radius:var(--r)}
-.ev-pick .nowplaying .t span{color:var(--stage-mute)}
 .ev-pick .rows{border-color:rgba(255,255,255,.1)}
 .ev-pick .rows>li{border-color:rgba(255,255,255,.08)}
 .ev-pick .voice{min-height:60px;padding:6px}
@@ -823,13 +865,13 @@ span.bmath{display:block}
 .ev-pick .voice.on{background:rgba(255,255,255,.07);border-radius:var(--r-s)}
 .ev-pick .chips{margin:12px 0}
 .ev-pick .chip{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.16);color:var(--stage-ink)}
-.ev-pick .chip[aria-pressed=true]{background:var(--stage-ink);border-color:var(--stage-ink);color:var(--stage)}
+.ev-pick .chip[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--stage-ink)}
 .ev-pick .chip .n{color:inherit;opacity:.7}
 .ev-pick-say:empty{display:none}
 .ev-ico{fill:currentColor;stroke:none}
 :root[data-stage=paper] .ev .more,:root[data-stage=paper] .ev-pick .rows,:root[data-stage=paper] .ev-pick .rows>li{border-color:rgba(0,0,0,.12)}
 :root[data-stage=paper] .ev-pick .chip,:root[data-stage=paper] .ev-pick .voice.on{background:rgba(0,0,0,.05);border-color:rgba(0,0,0,.18)}
-:root[data-stage=paper] .ev-pick .chip[aria-pressed=true]{background:var(--stage-ink);color:var(--stage)}
+:root[data-stage=paper] .ev-pick .chip[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--stage-ink)}
 
 /* Explainers the tutor makes: the making line, the Read view, the delete confirm. */
 .xr-making{display:flex;align-items:center;gap:12px;margin:18px 0 0;color:var(--ink-2)}
@@ -848,7 +890,7 @@ span.bmath{display:block}
 .app .xr-confirm .btn.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .xr-read .sect-h{margin-top:26px}
 /* a long explainer name on a phone takes two lines; the mark goes with the crumb before it, so no line runs under it */
-@container app (max-width:599px){.p-explain .crumbs li[aria-current]:before{content:none}.p-explain .crumbs li[aria-current]{padding-left:10px}}
+@container app (max-width:599px){.p-explain .crumbs li[aria-current]:before{content:none}.p-explain .crumbs li+li[aria-current]{padding-left:10px}}
 .tutor-page .about .chip{gap:4px;padding:0 4px 0 14px;color:var(--ink)}
 .tutor-page .about .chip a{color:inherit;font-weight:560;text-decoration:none}
 .tutor-page .about .chip .btn{min-height:40px;min-width:40px;padding:0;border-radius:20px}
@@ -859,16 +901,15 @@ span.bmath{display:block}
 .mk-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:10px 0 0}
 .mk-switch{display:inline-flex;align-items:center;gap:10px;min-height:44px;padding:0 6px 0 0;border:0;background:none;color:var(--ink-2);font:inherit;font-size:15px;text-align:left;cursor:pointer}
 .mk-switch .switch{margin:0}
-.mk-switch[aria-checked=true] .switch{background:var(--ok)}
+.mk-switch[aria-checked=true] .switch{background:var(--accent)}
 .mk-switch[aria-checked=true] .switch:after{transform:translateX(20px)}
 .mk-voice .btn.quiet{text-decoration:underline;text-underline-offset:3px;padding:0 10px}
 .mk-pick{max-width:640px;margin:8px 0 0;color:var(--ink)}
 .mk-pick .ev-pick{color:var(--ink)}
-.mk-pick .ev-pick .nowplaying{background:var(--sunk);border-color:var(--line)}
-.mk-pick .ev-pick .nowplaying .t span,.mk-pick .ev-pick .voice .t span,.mk-pick .ev-pick .voice .end{color:var(--ink-3)}
+.mk-pick .ev-pick .voice .t span,.mk-pick .ev-pick .voice .end{color:var(--ink-3)}
 .mk-pick .ev-pick .rows,.mk-pick .ev-pick .rows>li{border-color:var(--line)}
 .mk-pick .ev-pick .chip{background:var(--surface);border-color:var(--line-2);color:var(--ink)}
-.mk-pick .ev-pick .chip[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--surface)}
+.mk-pick .ev-pick .chip[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface));color:var(--ink)}
 .mk-pick .ev-pick .voice.on{background:var(--sunk)}
 
 /* ---- projects (pärm): a project's icon in its colour, and the quiet tag explainers and tutor talks show it with ----
@@ -940,7 +981,7 @@ span.bmath{display:block}
 .tool-panel .tip .tip-sample{display:block;width:100%;height:28px}
 /* Chosen: a frame, a shaded ground and a check, never the colour alone. */
 .tool-panel .tip>.i.sm{visibility:hidden;flex:none}
-.tool-panel .tip[aria-pressed=true]{border-color:var(--ink);background:var(--sunk)}
+.tool-panel .tip[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface));color:var(--ink)}
 .tool-panel .tip[aria-pressed=true]>.i.sm{visibility:visible}
 .tool-panel .tip:focus-visible,.size-slider:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .size-field{display:flex;flex-direction:column;align-items:center;gap:var(--space-1)}
@@ -956,8 +997,6 @@ span.bmath{display:block}
 .size-preview[data-kind=eraser]{border:2px solid var(--ink);box-shadow:0 0 0 2px var(--bg);background:color-mix(in srgb,var(--ink) 6%,transparent)}
 .size-preview[data-kind=pen]{background:var(--pen);box-shadow:0 0 0 2px var(--bg)}
 
-/* ============ the spacing scale: every gap is one of these (the notebook's panel follows it; tests/browser notebook-tools.ts) ============ */
-:root{--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--row-h:48px}
 
 /* ---- the tutor page: the Mac off as one quiet line, its next step, and the composer on the text column ---- */
 .tutor-page .lede.mac-off{font-size:14px;line-height:1.4;color:var(--ink-2);background:var(--sunk);border:1px solid var(--line);border-radius:var(--r);padding:10px 14px;margin-top:14px;max-width:none}
@@ -984,6 +1023,7 @@ span.bmath{display:block}
      .btn          outlined: every other action.
      .btn.link     quiet text with an affordance (underlined, ink): a way to go somewhere, never a dead-looking word.
      .btn.danger   filled red: a destructive act, only inside its confirm.
+     .btn.quiet.danger  red words, no fill: the button that opens that confirm, or acts with Undo after.
      .play-btn     the round Play of every player (Help and explainers): a filled disc, ▶ or ❚❚, named Play or Pause.
    Focus: rings are for controls a keyboard reaches. A heading the page focuses on load (tabindex="-1") shows none.
    One chevron column: a row's chevron and an accordion's chevron are centred --chev-col from the right edge, and an
@@ -991,7 +1031,9 @@ span.bmath{display:block}
    One vertical rhythm: --gap-1 8 px inside a group, --gap-2 16 px between a block and its note, --gap-3 24 px between
      blocks, --gap-4 34 px between sections. A list's last line is the next accordion's top line: never two lines.
    Edge fade: .fade-x on a row that scrolls sideways; data-more-left / data-more-right fade the side with more. */
-:root{--gap-1:8px;--gap-2:16px;--gap-3:24px;--gap-4:34px;--chev-col:19px;--on-bad:#fff}
+:root{--gap-1:8px;--gap-2:16px;--gap-3:24px;--gap-4:34px;--chev-col:19px;--on-bad:#fff;
+  /* the one spacing scale, in a panel's steps: 4, 8 (= --gap-1), 12, 16 (= --gap-2); a row 48 high (tests/browser notebook-tools.ts) */
+  --space-1:4px;--space-2:var(--gap-1);--space-3:12px;--space-4:var(--gap-2);--row-h:48px}
 :root[data-theme=dark]{--on-bad:#111214}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--on-bad:#111214}}
 .sect-h,.label{font-family:var(--sans)}
@@ -1000,6 +1042,8 @@ span.bmath{display:block}
 .btn.link{background:transparent;border-color:transparent;color:var(--ink);padding:0 6px;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
 .btn.danger{background:var(--bad);color:var(--on-bad);border-color:var(--bad)}
 .app .xr-confirm .btn.danger{background:var(--bad);color:var(--on-bad);border-color:var(--bad)}
+/* a destructive act that opens its confirm, or has Undo after: red words on no fill (the filled red is for the act itself) */
+.btn.quiet.danger,.app .btn.quiet.danger{background:transparent;border-color:transparent;color:var(--bad)}
 .play-btn{display:inline-grid;place-items:center;flex:none;width:56px;height:56px;min-width:56px;padding:0;border-radius:50%;border:0;background:var(--ink);color:var(--bg);font-size:20px;line-height:1}
 h1[tabindex="-1"]:focus,h2[tabindex="-1"]:focus,h3[tabindex="-1"]:focus{outline:none}
 .row>svg.i:last-child{width:18px;height:18px;margin-right:calc(var(--chev-col) - 15px)}
@@ -1035,6 +1079,11 @@ h1[tabindex="-1"]:focus,h2[tabindex="-1"]:focus,h3[tabindex="-1"]:focus{outline:
 .paged .group-label{margin:var(--gap-3) 0 var(--gap-1)}
 .paged .more-rows{margin-top:var(--gap-2)}
 .next-step{margin-top:var(--gap-3)}
+.next-step:has(#hand-empty-train){margin-bottom:var(--gap-4)}
 .xr-under{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px}
 .xr-under .goes{flex:1 1 16em;margin-top:6px}
 .explainer .paj-chips button .imath.inl{font-size:inherit}
+/* the ≡ panel (shell.ts) on the label token: the search's groups ("Concepts", "In your notebook") and the panel's own
+   ("View", "Tools", "Go to") one style, at one left edge, where a row's words start */
+.menu h2,.menu .sect-h{font:650 12.5px/1.3 var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+.menu h2:not(.body *),.menu .sect-h:not(.body *){margin-left:6px;margin-right:6px}

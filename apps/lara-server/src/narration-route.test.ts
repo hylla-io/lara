@@ -15,7 +15,6 @@ import {
   DEFAULT_VOICE,
   isNarrationPath,
   NOT_SET_UP,
-  priceWords,
   AUTO_UPDATE_USD,
   type ExplainerVoiceStore,
   olderFit,
@@ -72,13 +71,6 @@ async function makeIt(t: Awaited<ReturnType<typeof setup>>, voice = DEFAULT_VOIC
 }
 
 describe("narration route", () => {
-  test("prices read as the page writes them", () => {
-    expect(priceWords(0)).toBe("free");
-    expect(priceWords(0.0012)).toBe("$0.0012");
-    expect(priceWords(0.001)).toBe("$0.001");
-    expect(priceWords(2)).toBe("$2.00");
-  });
-
   test("names its paths and nothing else", () => {
     for (const p of ["/api/explainer-voice", "/api/explainer-voice/voices", "/api/voices", "/api/narration/make", "/api/narration/clip/x.mp3", "/api/prices/refresh"]) expect(isNarrationPath(p)).toBe(true);
     for (const p of ["/api/tutor", "/api/explainers", "/paj.html", "/api/course"]) expect(isNarrationPath(p)).toBe(false);

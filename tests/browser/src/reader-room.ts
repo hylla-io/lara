@@ -15,7 +15,7 @@ import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
 import { READ_WORDS, thinkWords } from "../../../apps/lara-delat/src/index.ts";
-import { plainCost } from "../../../apps/lara-sida/src/read-by.ts";
+import { plainCost } from "../../../apps/lara-delat/src/words.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { chooseTool, draw, openCard } from "./notebook.ts";
 import { penLine } from "./strokes.ts";

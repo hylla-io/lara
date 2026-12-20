@@ -162,8 +162,8 @@ export function mountZephiumPair(): void {
     const li = el("li", { class: "row" }, [el("span", { class: "t" }, [el("b", { text: shown }), el("span", { text: deviceLine(d, Date.now()) })]), end]);
     remove.addEventListener("click", () => {
       const ask = el("span", { class: "small", text: "Remove " + shown + "? ro there stops reaching Lära." });
-      const yes = el("button", { class: "btn primary", text: "Remove", attrs: { type: "button" } });
-      const no = el("button", { class: "btn quiet", text: "Keep", attrs: { type: "button" } });
+      const yes = el("button", { class: "btn danger", text: "Remove", attrs: { type: "button" } });
+      const no = el("button", { class: "btn", text: "Keep", attrs: { type: "button" } });
       end.replaceChildren(ask, yes, no);
       no.focus();
       no.addEventListener("click", () => {

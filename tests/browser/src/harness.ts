@@ -73,9 +73,29 @@ async function settleAll(step: string): Promise<void> {
   for (const url of loud) if (url !== null) console.log("note " + step + ": " + url + " was still saving or drawing " + SETTLE_MS / 1000 + " s after the step");
 }
 
+/**
+ * A watched page is never left with its own request in flight: its goto, reload and close first wait for settle (the
+ * page's own marks: not saving, not drawing, not loading), so no step can hand the next one a "request … cancelled".
+ * A step needs no wait of its own for that; it still asserts what it means to.
+ */
+const wrapped = new WeakSet<Page>();
+function leaveOnlyQuiet(page: Page): void {
+  if (wrapped.has(page)) return;
+  wrapped.add(page);
+  const p = page as unknown as Record<"goto" | "reload" | "close", (...a: unknown[]) => Promise<unknown>>;
+  for (const name of ["goto", "reload", "close"] as const) {
+    const real = p[name].bind(page);
+    p[name] = async (...args: unknown[]) => {
+      if (!(await settle(page))) console.log("note: " + page.url() + " was still busy " + SETTLE_MS / 1000 + " s before its " + name);
+      return real(...args);
+    };
+  }
+}
+
 /** Collects what went wrong on a page; take() empties it. */
 export function watchPage(page: Page): { take(): string[] } {
   watched.add(page);
+  leaveOnlyQuiet(page);
   page.on("close", () => watched.delete(page));
   let found: string[] = [];
   page.on("console", (m) => {

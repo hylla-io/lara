@@ -107,6 +107,13 @@ export async function handSteps(suite: SuiteType, page: Page, base: string, watc
     assert((await page.locator("#start [data-all-caps], #start [data-handed]").count()) === 0, "which hand or all caps is on the start too");
     assert((await page.locator("[data-all-caps]").count()) === 1 && (await page.locator("[data-handed]").count()) === 2, "which hand or all caps is not there once");
     assert((await page.locator('#place [data-handed="right"]').getAttribute("aria-pressed")) === "true", "right-handed is not the default");
+    // Letters with nothing written: the way to begin is a real control (a link that looks and acts as the one primary button).
+    await page.goto(base + "/hand.html#hand");
+    await page.locator("#hand-empty-train").waitFor({ state: "visible" });
+    assert((await page.locator("#hand-empty-train").evaluate((a) => a.tagName === "A" && a.getAttribute("href") === "#walk" && a.classList.contains("btn") && a.classList.contains("primary"))), "Start training on the empty Letters is not a primary link to the walk");
+    assert((await page.locator(".btn.primary:visible").count()) === 1, "the empty Letters has more or less than one primary action");
+    await page.goto(base + "/hand.html");
+    await eventually("the gist again", async () => !((await page.textContent("#start-gist")) ?? "").startsWith("Loading"));
     noErrors(watch, "opening /hand.html");
   });
 

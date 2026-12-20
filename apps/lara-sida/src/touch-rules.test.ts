@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { defaultTapRule } from "./gestures.ts";
-import { createOneFingerTap, FINGER_HINT, FINGER_HINT_PHONE, fingerHintWords, fingerStyle, insideAny, isPhoneSized, nearOutline, showsFingerHint, touchEnvOf } from "./touch-rules.ts";
+import { createOneFingerTap, fingerStyle, insideAny, isPhoneSized, nearOutline, showsFingerHint, touchEnvOf } from "./touch-rules.ts";
 
 test("a phone is a touch screen with a short side under 600 CSS px; an iPad, a desktop touch screen or a Mac is not", () => {
   const cases: [string, Parameters<typeof isPhoneSized>[0], boolean][] = [
@@ -52,13 +52,6 @@ test("one finger tapped, case by case", () => {
   expect(run([["down", 1, 0, 0], ["cancel", 1, 0, 50]]).at(-1)).toBe(false);
   // After a two-finger touch ends, one finger taps again.
   expect(run([["down", 1, 0, 0], ["down", 2, 50, 20], ["up", 1, 0, 100], ["up", 2, 50, 110], ["down", 3, 0, 300], ["up", 3, 0, 380]]).at(-1)).toBe(true);
-});
-
-test("the hint's words: fingers on a phone, the Pencil on a larger screen", () => {
-  expect(fingerHintWords(true)).toBe(FINGER_HINT_PHONE);
-  expect(FINGER_HINT_PHONE).toBe("Fingers move the page. To draw with a finger: ≡ → More.");
-  expect(fingerHintWords(false)).toBe(FINGER_HINT);
-  expect(FINGER_HINT).toBe("Write with Apple Pencil. To draw with a finger: ≡ → More.");
 });
 
 test("keep-out rects: a point inside any, edges included; none, nothing", () => {

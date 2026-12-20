@@ -53,9 +53,9 @@ export const TUTORIAL_EXPLAINER = {
   lara: "explainer", v: 1, title: "Why x squared is an even function", concepts: ["c/function"],
   gist: "Squaring forgets the sign, so x and −x give the same value.",
   steps: [
-    { idea: "Here is the graph of $x^2$.", say: "Here is the graph of x squared.", scene: { kind: "graph", x: [-3, 3], curves: [{ fn: "x^2", label: "f" }], points: [{ x: -2, label: "A" }, { x: 2, label: "B" }] } },
-    { idea: "At $x = 2$ and at $x = -2$ it gives 4.", math: "(-2)^2 = 2^2 = 4", say: "At two, and at minus two, it gives four." },
-    { idea: "Squaring forgets the sign, so each side of the graph mirrors the other.", math: "(-x)^2 = x^2", say: "Squaring forgets the sign. So each side mirrors the other." },
+    { title: "Graph of $x^2$", idea: "Here is the graph of $x^2$.", say: "Here is the graph of x squared.", scene: { kind: "graph", x: [-3, 3], curves: [{ fn: "x^2", label: "f" }], points: [{ x: -2, label: "A" }, { x: 2, label: "B" }] } },
+    { title: "Same value at ±2", idea: "At $x = 2$ and at $x = -2$ it gives 4.", math: "(-2)^2 = 2^2 = 4", say: "At two, and at minus two, it gives four." },
+    { title: "Each side mirrors", idea: "Squaring forgets the sign, so each side of the graph mirrors the other.", math: "(-x)^2 = x^2", say: "Squaring forgets the sign. So each side mirrors the other." },
   ],
   newIdeas: [{ name: "Odd function", why: "the other mirror: f(−x) = −f(x)" }],
 };

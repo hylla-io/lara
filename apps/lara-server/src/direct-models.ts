@@ -19,6 +19,7 @@
  * the daily caps then count each call at that, never at nothing.
  */
 import { anthropicApi, isModelError, type Model, ModelError, openAiCompatible, withUsage } from "uttag";
+import { whoWords } from "lara-delat";
 
 export type DirectRoute = "anthropic" | "openai";
 export const DIRECT_ROUTES: readonly DirectRoute[] = ["anthropic", "openai"];
@@ -170,5 +171,5 @@ export function thinkable(route: string, model: string | null): boolean {
 
 /** Where a direct model runs, in words: "Claude Opus 5.5, straight to Anthropic". */
 export function directWho(route: DirectRoute, id: string): string {
-  return (directModelOf(route, id)?.name ?? id) + ", straight to " + (route === "anthropic" ? "Anthropic" : "OpenAI");
+  return whoWords(route, directModelOf(route, id)?.name ?? id);
 }

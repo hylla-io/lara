@@ -16,6 +16,7 @@
  */
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { plainCost } from "lara-delat";
 import {
   type Clock,
   cleanSentences,
@@ -218,13 +219,6 @@ const refuse = (status: number, error: string, message: string): Response => jso
 
 const NARRATION_ID = /^[a-z0-9][a-z0-9-]{7,63}$/;
 
-/** "free", or dollars with no trailing zeros, as the page writes prices ("$0.0012", "$0.001"). */
-export function priceWords(usd: number): string {
-  if (!(usd > 0)) return "free";
-  const fixed = Math.max(usd, 0.0001).toFixed(4).replace(/0+$/, "");
-  return "$" + (fixed.endsWith(".") ? fixed + "00" : fixed);
-}
-
 /** A voice's name as a person reads it ("Heart"); its id stays in the answer's id and data attributes. */
 const nameOf = (voice: string): string => voiceLabel(voice);
 
@@ -403,7 +397,7 @@ export function createNarrationRoute(deps: NarrationRouteDeps): (request: Reques
           if (r !== null && r.status === 202 && typeof body?.id === "string") {
             const job = { id: body.id, total: typeof body.total === "number" ? body.total : sentences.length };
             updating.set(explainer, job);
-            deps.log("lara-server: an explainer's voice is brought up to date (" + priceWords(row.estimateUsd) + ")");
+            deps.log("lara-server: an explainer's voice is brought up to date ($" + row.estimateUsd.toFixed(4) + ")");
             return json(200, { setUp: true, voice, narration: null, estimateUsd: row.estimateUsd, where, updating: job } satisfies ExplainerVoice);
           }
           deps.log("lara-server: an explainer's voice could not be brought up to date: " + (r === null ? "no answer" : r.status));
@@ -457,8 +451,8 @@ export function createNarrationRoute(deps: NarrationRouteDeps): (request: Reques
     const rows: VoiceRow[] = [...usable.filter((r) => r.voice === chosen), ...usable.filter((r) => r.voice !== chosen)].map((r) => ({
       voice: r.voice,
       name: nameOf(r.voice),
-      // The price first, so a narrow screen never cuts it.
-      about: priceWords(r.estimateUsd) + " · " + languageWords(r.language) + " · " + (r.provider === "mac" ? "this Mac" : r.modelLabel.split(",")[0]!),
+      // The price first, so a narrow screen never cuts it; then the language. No model: the name and the sample say the voice.
+      about: plainCost(r.estimateUsd) + " · " + languageWords(r.language),
       filter: filterKeys(r.provider, r.language, recommended.has(r.voice)),
       sceneUsd: r.estimateUsd,
       sampleUsd: sampleUsd.get(r.voice) ?? 0,

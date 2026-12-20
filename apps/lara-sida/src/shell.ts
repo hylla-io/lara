@@ -359,7 +359,8 @@ export function mountShell(options: ShellOptions): Shell {
 
   const topSlot = make("div", { class: "menu-top" });
   topSlot.hidden = true;
-  const syncLine = make("p", { class: "menu-sync small" });
+  // The panel says the sync state in words beside the dot's shape; a screen reader hears it change.
+  const syncLine = make("p", { class: "menu-sync small", role: "status" });
   syncLine.hidden = true;
 
   const query = make("input", { type: "search", name: "q", "aria-label": "Search your notebook", placeholder: "Search your notebook", enterkeyhint: "search", autocomplete: "off", maxlength: "200" });

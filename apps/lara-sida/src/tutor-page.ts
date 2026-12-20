@@ -370,8 +370,10 @@ async function startOnDevice(): Promise<boolean> {
   // One line, as a quiet banner: the Mac is off, and what that means for the answers.
   lede.textContent = OFFLINE_TUTOR_LEDE;
   lede.classList.add("mac-off");
-  // What goes where, on this device, said once: the model's name, the service, the one daily limit.
-  goesRoute.set(deviceTutorFooter({ model: s.settings.tutorModel, connection: s.connection, host: s.list.find((c) => c.name === s.connection)?.host, capTokens: s.settings.capTokens }));
+  // What goes where, on this device, said once in one plain line: the model's name, the connection chosen, the one daily
+  // limit. The connection is the person's own choice, so it stays in the line; nothing waits behind "Where it goes".
+  goesRoute.set("");
+  goesLine.textContent = deviceTutorFooter({ model: s.settings.tutorModel, connection: s.connection, host: s.list.find((c) => c.name === s.connection)?.host, capTokens: s.settings.capTokens });
   form.hidden = false;
   drawAbout();
   drawThread();

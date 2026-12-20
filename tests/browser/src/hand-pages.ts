@@ -11,7 +11,7 @@ import { onTheLine, promptText, stored, writeCurrent } from "./hand.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { openExamples } from "./paj.ts";
 import { checkKeyboard } from "./keyboard.ts";
-import { contrastAtLeast, noOverlap, noRawWords, noRingOnFocusedHeading, primaries, seenTimes, shotName } from "./hand-look.ts";
+import { contrastAtLeast, noOverlap, noRawWords, noRingOnFocusedHeading, primaries, seenTimes, shotName } from "./look.ts";
 
 const SIZES = [
   ["ipad", { width: 1180, height: 820 }, "light"],
@@ -114,6 +114,11 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
         // One name for each place: the trail never says it twice (My hand › Letters, not My hand › Your hand).
         const crumbs = (await page.locator(".bar .crumbs").innerText()).split(/\s*›\s*|\n/).map((s) => s.trim()).filter((s) => s !== "");
         assert(new Set(crumbs).size === crumbs.length && !crumbs.includes("Your hand"), "the trail: " + crumbs.join(" › "));
+        // On a phone the step up reads as Back: a ‹ before My hand, and no › between it and the page.
+        if (name.startsWith("phone")) {
+          const marks = await page.locator(".bar .crumbs li").evaluateAll((ls) => ls.map((l) => [getComputedStyle(l, "::before").content, getComputedStyle(l.querySelector("a") ?? l, "::before").content]));
+          assert(marks[0]![1]!.includes("\u2039") && marks.every(([sep]) => !sep!.includes("\u203a")), "the phone's trail: " + JSON.stringify(marks));
+        }
         // The page put its focus on the heading, for a screen reader: no ring shows on it.
         await noRingOnFocusedHeading(page, "#place-h", heading);
         await page.goBack();

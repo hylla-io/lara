@@ -29,7 +29,7 @@ import { type DeviceHost, deviceState } from "./device-models.ts";
 import { inApplet, macReachable } from "./transport.ts";
 import { parseAgentState, parseTurnReply } from "./agent-data.ts";
 import { APP_TITLE, type DeviceSettings, KV_USAGE, localDay, READ_PROVIDERS, readUsage } from "./device-settings.ts";
-import { modelWords } from "./settings-data.ts";
+import { modelWords } from "lara-delat";
 
 /** The device's log as the engine needs it (LogBoard fits). */
 export interface DeviceLog {

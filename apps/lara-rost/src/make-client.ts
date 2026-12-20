@@ -3,6 +3,7 @@
  * /api routes, shows every voice with its cost for this scene and where the text goes, makes the narration only
  * with the estimate on the button the person pressed, and plays the scene with paj's player and the made audio.
  */
+import { aboutCost } from "lara-delat/words";
 import { createAutoNarrator, mountPlayer, withNarration, type MountedPlayer, type NarrationResult, type Scene } from "@hylla-io/paj";
 import { demoScenes } from "@hylla-io/paj/demo";
 import { markPlaying, wireDock } from "./dock.ts";
@@ -48,8 +49,8 @@ interface Job {
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 /** An exact price, for the receipt only: as short as it stays exact to the tenth of a cent ($0.0110 is "$0.011"). */
 const money = (n: number): string => "$" + n.toFixed(4).replace(/(\.\d{3})0$/, "$1");
-/** A price in plain words, as catalog.ts's priceWords says it (that module reaches the disk, so it is not bundled here). */
-const words = (usd: number): string => (usd <= 0 ? "Free" : usd < 0.01 ? "under a cent" : "about $" + usd.toFixed(2));
+/** A price in plain words: lara-delat's one cost function, as every page says one. */
+const words = aboutCost;
 const PLAY_GLYPH = "\u{25B6}\u{FE0E}";
 /** The page's own line under the Make button, for what is not about the sound: pricing, making, errors. */
 const note = (text: string, tone?: "busy" | "ok" | "warn" | "danger"): void => {
@@ -185,7 +186,7 @@ function renderPlan(plan: Plan): void {
   const prices = new Set(ordered.map((x) => words(x.row.estimateUsd)));
   const same = prices.size === 1 ? [...prices][0]! : null;
   $("plan").classList.toggle("no-prices", same !== null);
-  $("plan-sum").textContent = same === null ? "Prices are for this whole scene." : same === "Free" ? "Every voice here is free." : "Each voice costs " + same + " for this scene.";
+  $("plan-sum").textContent = same === null ? "Prices are for this whole scene." : same === "free" ? "Every voice here is free." : "Each voice costs " + same + " for this scene.";
   $("plan").hidden = false;
   showKeys();
   updateMake();

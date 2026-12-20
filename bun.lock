@@ -48,6 +48,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@hylla-io/paj": "workspace:*",
+        "lara-delat": "workspace:*",
       },
     },
     "apps/lara-server": {

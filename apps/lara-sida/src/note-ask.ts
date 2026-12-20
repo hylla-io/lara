@@ -4,6 +4,7 @@
  * whom, the addresses and bodies of GET /api/tutor?note= and POST /api/tutor/ask, and the explainers made from a note
  * (the "explains" edges of GET /api/explainers/graph that end at it).
  */
+import { humanWho } from "lara-delat";
 import type { Region, RegionResult } from "./canvas-api.ts";
 import { type NotePlace, NOTE_TEXT_MAX } from "./explainer-data.ts";
 import { API_TUTOR, QUESTION_MAX } from "./tutor-data.ts";
@@ -74,7 +75,7 @@ export const placeWords = (section: boolean): string => (section ? "This section
 
 /** The one line under the box: what is sent, and to whom. */
 export const sendsLine = (section: boolean, who: string | null): string =>
-  "Sends the text of this " + (section ? "section" : "page") + " to " + (who !== null && who.trim() !== "" ? who.trim() : "the tutor's model") + ".";
+  "Sends the text of this " + (section ? "section" : "page") + " to " + (who !== null && who.trim() !== "" ? humanWho(who) : "the tutor's model") + ".";
 
 /** The tutor's model in words, from GET /api/tutor; null when the server does not say. */
 export function readWho(body: unknown): string | null {

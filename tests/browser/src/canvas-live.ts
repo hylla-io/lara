@@ -178,6 +178,11 @@ export async function canvasLiveSteps(suite: Suite, browser: Browser, base: stri
       }
       const chip = (await page.getAttribute("#overlay .chip.portal", "aria-label")) ?? "";
       assert(chip === "Portal to a place on this page", "the portal chip says: " + chip);
+      // The arrow alone says nothing: its tooltip says what pressing it does, and it is a 44 px target.
+      const tip = (await page.getAttribute("#overlay .chip.portal", "title")) ?? "";
+      assert(tip === "Go to a place on this page", "the portal chip's tooltip: " + tip);
+      const chipHit = await boxOf(page, "#overlay .chip.portal");
+      assert(chipHit.width >= 44 && chipHit.height >= 44, "the portal chip is under 44 px: " + JSON.stringify(chipHit));
       await shot("graph-lean-rest");
       await pressDot(page, dot(no));
       const footNo = ((await page.locator(card(no) + " .result-foot .k").textContent()) ?? "").trim();
@@ -190,7 +195,9 @@ export async function canvasLiveSteps(suite: Suite, browser: Browser, base: stri
       if (overlap(lateCard, chipBox)) assert(!(await onTop(page, "#overlay .chip.portal")), "the portal chip is drawn over the open card");
       for (const id of [g, no, late]) assert(await onTop(page, dot(id)), "the dot of " + id + " is covered");
       const footLate = ((await page.locator(card(late) + " .result-foot .k").textContent()) ?? "").trim();
-      assert(footLate === "Not checked by Lean: it ran past its time limit. Lean is likely still warming up; convert again in a minute.", "a time-out says: " + footLate);
+      // One verb with the card's button: an older note's "convert again" reads as "Check again".
+      assert(footLate === 'Not checked by Lean: it ran past its time limit. Lean is likely still warming up. Try "Check again" in a minute.', "a time-out says: " + footLate);
+      assert(!/convert again in a minute/i.test((await page.locator(card(late)).textContent()) ?? ""), "the card's note says convert again beside Check again");
       // The reason is said once, in the summary: nowhere else in the card.
       const said = ((await page.locator(card(late)).textContent()) ?? "").split("time limit").length - 1;
       assert(said === 1, "the reason is said " + said + " times");

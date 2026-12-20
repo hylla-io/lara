@@ -20,7 +20,7 @@ export function dockHtml(audioId: string): string {
 <section class="dock" id="dock" aria-label="Sample player">
 <div class="dock-in">
 <button type="button" class="h-btn dock-toggle" id="dock-toggle" aria-label="Play" disabled><span class="dock-icon" aria-hidden="true">${PLAY_ICON}</span></button>
-<div class="dock-text"><p class="dock-name" id="dock-name"><span id="dock-voice">No voice playing yet</span><span class="dock-model" id="dock-model"></span></p><p id="status" class="h-status dock-status" role="status" aria-live="polite"></p></div>
+<div class="dock-text"><p class="dock-name" id="dock-name"><span id="dock-voice">Nothing playing</span><span class="dock-model" id="dock-model"></span></p><p id="status" class="h-status dock-status" role="status" aria-live="polite"></p></div>
 <audio id="${audioId}" preload="none"></audio>
 </div>
 <div class="dock-line" aria-hidden="true"><i id="dock-bar"></i></div>
@@ -33,7 +33,7 @@ export const DOCK_CSS = `
 html { scroll-padding-top: calc(var(--dock-top) + var(--dock-h) + 8px); }
 .dock-space { height: var(--dock-h); }
 .dock { position: fixed; z-index: 19; top: var(--dock-top); left: 0; right: 0; min-height: var(--dock-h); padding: 0 var(--sar) 0 var(--sal);
-  background: color-mix(in srgb, var(--bg) 92%, transparent); -webkit-backdrop-filter: saturate(1.4) blur(14px); backdrop-filter: saturate(1.4) blur(14px);
+  background: var(--bg);
   border-bottom: 1px solid var(--line); }
 .dock-in { display: flex; align-items: center; gap: 12px; max-width: 1180px; margin: 0 auto; padding: 7px 12px; }
 .dock-toggle { flex: none; width: 46px; min-width: 46px; height: 46px; padding: 0; border-radius: 50%; }

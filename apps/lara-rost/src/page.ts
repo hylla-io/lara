@@ -1,5 +1,6 @@
 /** The chooser page, its script and its styles: built on the server, escaped, nothing loaded from elsewhere. */
-import { accentName, LEAVES, modelName, priceWords, recommendedVoices, type VoiceGroup, type VoiceInfo, voiceLabel } from "./catalog.ts";
+import { aboutCost } from "lara-delat/words";
+import { accentName, LEAVES, modelName, recommendedVoices, type VoiceGroup, type VoiceInfo, voiceLabel } from "./catalog.ts";
 import { DOCK_CSS, dockHtml, markPlaying, wireDock } from "./dock.ts";
 import { FAVICON_LINKS, houseBar } from "./house.ts";
 import { BLOCKED } from "./sound.ts";
@@ -16,9 +17,9 @@ export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-/** The row's price for one explainer, in words: "Free", "under a cent", "about $0.05". */
+/** The row's price for one explainer, in words (lara-delat's aboutCost): "free", "under a cent", "about $0.05". */
 function priceShort(v: VoiceInfo): string {
-  return escapeHtml(priceWords(v.usdPerExplainer));
+  return escapeHtml(aboutCost(v.usdPerExplainer));
 }
 
 /** A voice's name as a person reads it ("Heart", not "af_heart"); ids stay in data attributes only. */
@@ -77,7 +78,7 @@ function aboutVoices(groups: readonly VoiceGroup[]): string {
   for (const g of groups) for (const v of g.voices) if (!seen.has(voiceModel(v))) seen.set(voiceModel(v), v);
   if (seen.size === 0) return "";
   const rows = [...seen].map(([model, v]) => {
-    const price = v.usdPerExplainer === 0 ? "Free" : `${priceWords(v.usdPerExplainer)} an explainer${v.priceKnown ? "" : " (an estimate)"}`;
+    const price = v.usdPerExplainer === 0 ? "Free" : `${aboutCost(v.usdPerExplainer)} an explainer${v.priceKnown ? "" : " (an estimate)"}`;
     const ends = v.provider === "openai" ? " OpenAI ends these voices on 6 January 2027." : "";
     return `<dt>${escapeHtml(model)}</dt><dd>${escapeHtml(`${price}. ${LEAVES[v.provider]}${ends}`)}</dd>`;
   });

@@ -19,7 +19,7 @@ import {
   summaryAfterGist, todayLede, problemGroups, PROBLEM_PAGE, trackWords, tutorHref, VIEW_LABELS, type ViewId, waitingWords, walkStart, aboutWords, asTopicProblems, asUnitRows, topicCountWords, topicPath, unitPath,
 } from "./course-data.ts";
 import { el, getJson, postJson, reducedMotion } from "./dom.ts";
-import { API_EXPLAINERS, asExplainerList, conceptExplainersHref, distinctExplainers, explainersCount, makeHref } from "./explainer-data.ts";
+import { API_EXPLAINERS, asExplainerList, asKeptExplainer, conceptExplainersHref, explainersCount, foldKept, makeHref } from "./explainer-data.ts";
 import { tutorPlaceHref } from "./tutor-data.ts";
 import { mathSvg } from "./math-view.ts";
 import { emSized } from "./math-inline.ts";
@@ -424,9 +424,10 @@ function readConcept(c: ConceptBody, trackName: string | null, ctx: ViewContext)
   // "Explainers: 2" shows only once some are kept: a link that would open an empty list is not drawn.
   const kept = el("p", { class: "small xr-count", attrs: { hidden: "" } });
   out.push(kept);
-  void getJson(API_EXPLAINERS + "?concept=" + encodeURIComponent(c.id)).then((a) => {
-    // Counted as listed: two alike (one made twice) are one explainer to read.
-    const n = a.status === 200 ? distinctExplainers(asExplainerList(a.body)?.explainers ?? []).length : 0;
+  void getJson(API_EXPLAINERS + "?concept=" + encodeURIComponent(c.id)).then(async (a) => {
+    // Counted as listed: copies of the same content (one made twice, alike) are one explainer to read.
+    const rows = a.status === 200 ? (asExplainerList(a.body)?.explainers ?? []) : [];
+    const n = (await foldKept(rows, () => "", async (id) => asKeptExplainer((await getJson(API_EXPLAINERS + "/" + encodeURIComponent(id))).body))).length;
     const words = explainersCount(n);
     if (words === null) return;
     kept.replaceChildren(el("a", { text: words, attrs: { href: conceptExplainersHref(c.id) } }));

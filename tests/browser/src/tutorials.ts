@@ -6,8 +6,9 @@
  * this run, silent narration): the player plays the video and the narration together, captions, chapters, speed,
  * Read as text, stills when the video cannot play, reduced motion, and keyboard reach.
  */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, shotsDir } from "./test-tmp.ts";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { HELP_TUTORIALS } from "../../../apps/lara-sida/src/help-catalog.ts";
@@ -105,7 +106,7 @@ export async function tutorialSteps(suite: Suite, browser: Browser, shots: strin
 
   if (only !== null) return;
   const server = await startServer();
-  const media = await mkdtemp(join(tmpdir(), "lara-help-media-"));
+  const media = await tempDir("lara-help-media-");
   try {
     for (const [name, viewport] of SIZES) {
       for (const scheme of ["light", "dark"] as const) {
@@ -310,7 +311,7 @@ if (import.meta.main) {
   const { Suite } = await import("./harness.ts");
   const argv = process.argv.slice(2);
   const at = (name: string): string | null => (argv.indexOf(name) >= 0 ? (argv[argv.indexOf(name) + 1] ?? null) : null);
-  const shots = at("--shots") ?? (await mkdtemp(join(tmpdir(), "lara-browser-shots-")));
+  const shots = at("--shots") ?? (await shotsDir("lara-browser-shots-"));
   await mkdir(shots, { recursive: true });
   const only = at("--only")?.split(",").filter((s) => s !== "") ?? null;
   const browser = await webkit.launch({ headless: true });

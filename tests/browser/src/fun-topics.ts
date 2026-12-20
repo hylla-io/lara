@@ -8,8 +8,9 @@
  * page shows its gist, what it needs and its olympiad problems, with no empty group. At 1180x820
  * and 390x844, console clean, nothing sideways. Run alone: bun src/fun-topics.ts [--shots <folder>].
  */
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { shotsDir } from "./test-tmp.ts";
+import { mkdir, writeFile } from "node:fs/promises";
+
 import { dirname, join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
 import { courseFiles, parseProblemSet, type ProblemSet, setProblem, setUnits, topicGroups, topicId, topicLayout, withTopics } from "../../../apps/lara-bok/src/index.ts";
@@ -219,7 +220,7 @@ export async function funTopicSteps(suite: Suite, browser: Browser, shots: strin
 
 if (import.meta.main) {
   const i = process.argv.indexOf("--shots");
-  const shots = i >= 0 ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-topics-shots-"));
+  const shots = i >= 0 ? process.argv[i + 1]! : await shotsDir("lara-topics-shots-");
   await mkdir(shots, { recursive: true });
   const browser = await webkit.launch({ headless: true });
   const suite = new Suite();

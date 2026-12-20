@@ -13,8 +13,9 @@
  * - Projects: a delete whose answer comes late (a slow link) does not close the menu the person opened again since.
  * Nothing leaves this Mac: the servers run in this process or as the suite's own, and no model is called.
  */
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, shotsDir } from "./test-tmp.ts";
+import { rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import { type Browser, type Page, type Route, webkit } from "playwright";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
@@ -294,7 +295,7 @@ export async function roFixesSteps(suite: Suite, browser: Browser, base: string,
   }
 
   // ---- the agent: one heading, History as a view, a formula's full stop ----
-  const data = await mkdtemp(join(tmpdir(), "lara-ro-fixes-agent-"));
+  const data = await tempDir("lara-ro-fixes-agent-");
   const running = await startLara({
     port: 0, tailscale: false, allowHosts: [], dev: false, dataDir: data, log: () => undefined, env: () => undefined,
     fetch: (async () => {
@@ -488,7 +489,7 @@ export async function roFixesSteps(suite: Suite, browser: Browser, base: string,
 /** Run alone: bun tests/browser/src/ro-fixes.ts [--shots <folder>] */
 if (import.meta.main) {
   const i = process.argv.indexOf("--shots");
-  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-ro-fixes-shots-"));
+  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await shotsDir("lara-ro-fixes-shots-");
   const server = await startServer();
   const browser = await webkit.launch({ headless: true });
   const suite = new Runner();

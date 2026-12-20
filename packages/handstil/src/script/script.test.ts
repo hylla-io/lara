@@ -1,6 +1,7 @@
+import { tempDirSync, removeTempDirs } from "./test-tmp.ts";
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
+
 import { join } from "node:path";
 import { BUILTIN_HAND } from "../builtin.ts";
 import { HandError } from "../form.ts";
@@ -9,9 +10,11 @@ import { fittedHand } from "../test-hands.ts";
 import { write } from "../write.ts";
 import { drawText, exportScript, packHand, type ScriptOptions, type ScriptResult, unpackHand } from "./index.ts";
 
+afterAll(removeTempDirs);
+
 type Module = { write(text: string, options: ScriptOptions): ScriptResult; characters: readonly string[]; name: string };
 
-const dir = mkdtempSync(join(tmpdir(), "handstil-script-"));
+const dir = tempDirSync("handstil-script-");
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 async function load(code: string, file: string): Promise<Module> {

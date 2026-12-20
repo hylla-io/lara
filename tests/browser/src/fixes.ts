@@ -7,8 +7,9 @@
  * map that says "This idea" once, the back chip's name, checked lines lined up at "=", and \lim
  * drawn as one upright word (F), and Start over on My hand, behind More, with a confirm (G).
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./test-tmp.ts";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+
 import { dirname, join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { toJson } from "../../../packages/karta/src/index.ts";
@@ -44,7 +45,7 @@ function fakeTutor(): Model {
 }
 
 async function fixesServer(): Promise<{ base: string; stop(): Promise<void> }> {
-  const data = await mkdtemp(join(tmpdir(), "lara-fixes-browser-"));
+  const data = await tempDir("lara-fixes-browser-");
   for (const [name, text] of courseFiles()) {
     const path = join(data, "course", name);
     await mkdir(dirname(path), { recursive: true });

@@ -11,8 +11,9 @@
  *   handwriting not converted yet sends nothing (asserted on what the fake embedder received).
  * - Offline, the word hits answer and the panel says so in one line; switched off, nothing is sent.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./test-tmp.ts";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+
 import { dirname, join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { builtCourse } from "../../../apps/lara-server/src/course-fixture.ts";
@@ -70,7 +71,7 @@ function fakeEmbedder() {
 }
 
 async function meaningServer() {
-  const data = await mkdtemp(join(tmpdir(), "lara-meaning-browser-"));
+  const data = await tempDir("lara-meaning-browser-");
   for (const [name, text] of builtCourse().files) {
     const path = join(data, "course", name);
     await mkdir(dirname(path), { recursive: true });

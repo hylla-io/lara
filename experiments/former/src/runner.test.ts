@@ -1,6 +1,6 @@
-import { expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from 'bun:test';
+import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { referenceTasks } from './content/index.ts';
 import { FORMS } from './forms.ts';
@@ -10,6 +10,8 @@ import { formatSummary, summarise } from './summary.ts';
 import { mistakeModel, perfectModel } from './testing.ts';
 import { trialKey } from './plan.ts';
 import { doneKeys } from './records.ts';
+
+afterAll(removeTempDirs);
 
 const tasks = referenceTasks();
 
@@ -90,7 +92,7 @@ test('the summary prints one table: form x task x model', async () => {
 });
 
 test('the file sink appends JSON lines that read back', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'former-'));
+  const dir = await tempDir('former-');
   try {
     const path = join(dir, 'out.jsonl');
     await appendLineToFile(path, JSON.stringify({ a: 1 }));

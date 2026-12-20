@@ -6,8 +6,9 @@
  * tutor is off on a test server, and then nothing offers to ask it; its "on" state and replies
  * come from a route, since no model is called. The map always fits: no node past the edge.
  */
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./test-tmp.ts";
+import { mkdir, writeFile } from "node:fs/promises";
+
 import { dirname, join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { builtCourse } from "../../../apps/lara-server/src/course-fixture.ts";
@@ -18,7 +19,7 @@ import { freePort, launchServer, quietEnv } from "./server.ts";
 const REPO = join(import.meta.dir, "..", "..", "..");
 
 export async function courseServer(): Promise<{ base: string; data: string; stop(): Promise<void> }> {
-  const data = await mkdtemp(join(tmpdir(), "lara-course-data-"));
+  const data = await tempDir("lara-course-data-");
   const port = freePort();
   // The tutor stays off whatever this Mac's environment says: no model is ever called.
   const env = quietEnv(process.env);

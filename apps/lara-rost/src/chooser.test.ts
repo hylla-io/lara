@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from "bun:test";
+
 import { join } from "node:path";
 import { SILENT_WAV_BYTES } from "@hylla-io/paj";
 import { createChooser, hostHeaderFor, MAX_BODY_BYTES } from "./chooser.ts";
@@ -10,10 +10,12 @@ import { readChoice } from "./settings.ts";
 import { recommendedVoices } from "./catalog.ts";
 import { audioResponse, envWith, fakeFetch, fakeMacRunner, fixedClock } from "./testing/fakes.ts";
 
+afterAll(removeTempDirs);
+
 const HOST = "127.0.0.1:4555";
 
 async function setup(env: Record<string, string> = {}) {
-  const dir = await mkdtemp(join(tmpdir(), "rost-chooser-"));
+  const dir = await tempDir("rost-chooser-");
   const fetch = fakeFetch(() => audioResponse());
   const engine = await createVoiceEngine({ macVoices: true, run: fakeMacRunner(), fetch, env: envWith(env), clock: fixedClock, dir, runId: "t", capUsd: 0 });
   const settingsPath = join(dir, "voice.json");
@@ -149,7 +151,7 @@ test("the reader's ranked voices come first and are what the page opens on, each
 });
 
 test("behind tailscale serve: the allowed name answers, and writes from its https page are taken", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "rost-chooser-"));
+  const dir = await tempDir("rost-chooser-");
   const engine = await createVoiceEngine({ macVoices: true, run: fakeMacRunner(), fetch: fakeFetch(() => audioResponse()), env: envWith({}), clock: fixedClock, dir, runId: "t", capUsd: 0 });
   const handle = createChooser({ engine, host: "127.0.0.1", port: 4555, allowHosts: ["mac.tail-1.ts.net"], behindHttps: true, settingsPath: join(dir, "voice.json"), clock: fixedClock });
   const name = "mac.tail-1.ts.net:4555";

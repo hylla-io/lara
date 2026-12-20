@@ -2,11 +2,14 @@
  * A test server never outlives its parent: the parent is killed with SIGKILL (no handler can run)
  * and the server's port must be free soon after. Every wait is for a state, never for a time.
  */
-import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from "bun:test";
+import { rm, writeFile } from "node:fs/promises";
+
 import { join } from "node:path";
 import { freePort } from "./server.ts";
+
+afterAll(removeTempDirs);
 
 const SERVER_TS = join(import.meta.dir, "server.ts");
 /** After the parent dies the server has this long to stop. */
@@ -32,11 +35,11 @@ async function until(what: string, ms: number, done: () => boolean): Promise<voi
 }
 
 test("a test server stops when its parent is killed with SIGKILL", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "lara-orphan-test-"));
+  const dir = await tempDir("lara-orphan-test-");
   try {
     const script = join(dir, "parent.ts");
     await writeFile(script, 'import { startServer } from ' + JSON.stringify(SERVER_TS) + ';\nconst s = await startServer();\nconsole.log("UP " + s.base);\nsetInterval(() => {}, 1000);\n');
-    const parent = Bun.spawn(["bun", script], { stdout: "pipe", stderr: "pipe" });
+    const parent = Bun.spawn(["bun", script], { stdout: "pipe", stderr: "pipe", env: { ...process.env, TMPDIR: dir } }); // the SIGKILLed parent cannot clean up: what it makes lands inside dir
     let out = "";
     void (async () => {
       const d = new TextDecoder();
@@ -55,7 +58,7 @@ test("a test server stops when its parent is killed with SIGKILL", async () => {
 }, START_MS + STOP_MS + 5000);
 
 test("the flag alone: closing the server's stdin stops it", async () => {
-  const data = await mkdtemp(join(tmpdir(), "lara-orphan-data-"));
+  const data = await tempDir("lara-orphan-data-");
   const port = freePort();
   const child = Bun.spawn(["bun", join(import.meta.dir, "..", "..", "..", "apps/lara-server/src/index.ts"), "--port", String(port), "--data", data, "--exit-when-stdin-closes"], {
     stdin: "pipe",

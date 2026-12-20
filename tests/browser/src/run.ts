@@ -6,8 +6,9 @@
  *
  *   bun run browser [--shots <folder>]
  */
-import { mkdir, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { shotsDir } from "./test-tmp.ts";
+import { mkdir } from "node:fs/promises";
+
 import { join } from "node:path";
 import { type Browser, type BrowserContextOptions, webkit } from "playwright";
 import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
@@ -68,7 +69,7 @@ async function context(browser: Browser, options: BrowserContextOptions) {
 
 async function main(): Promise<number> {
   const given = shotsArg(process.argv.slice(2));
-  const shots = given ?? (await mkdtemp(join(tmpdir(), "lara-browser-shots-")));
+  const shots = given ?? (await shotsDir("lara-browser-shots-"));
   await mkdir(shots, { recursive: true });
   const server = await startServer();
   console.log("lara-server " + server.base + " (pid " + server.pid + ")");

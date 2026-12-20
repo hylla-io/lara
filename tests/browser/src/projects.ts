@@ -8,8 +8,8 @@
  * project as a quiet tag. Every check reads the server's answer, not only the screen. No console error,
  * nothing scrolls sideways, every control reached by the keyboard with a name.
  */
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+
+import { shotsDir } from "./test-tmp.ts";
 import { join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
@@ -320,7 +320,7 @@ export async function projectSteps(suite: Suite, browser: Browser, base: string,
 /** Run alone: bun tests/browser/src/projects.ts [--shots <folder>] */
 if (import.meta.main) {
   const i = process.argv.indexOf("--shots");
-  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-projects-shots-"));
+  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await shotsDir("lara-projects-shots-");
   const server = await startServer();
   const browser = await webkit.launch({ headless: true });
   const suite = new Runner();

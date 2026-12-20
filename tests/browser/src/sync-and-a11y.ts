@@ -15,8 +15,9 @@
  *
  * No model, no voice, no network: the servers have no keys. Run alone: bun src/sync-and-a11y.ts [--shots <folder>].
  */
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { shotsDir } from "./test-tmp.ts";
+import { mkdir, writeFile } from "node:fs/promises";
+
 import { dirname, join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { builtCourse, courseGraph } from "../../../apps/lara-server/src/course-fixture.ts";
@@ -470,7 +471,7 @@ if (import.meta.main) {
   const { webkit } = await import("playwright");
   const { Suite } = await import("./harness.ts");
   const i = process.argv.indexOf("--shots");
-  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-browser-shots-"));
+  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await shotsDir("lara-browser-shots-");
   const o = process.argv.indexOf("--only");
   const only = o >= 0 ? process.argv[o + 1] : undefined;
   await mkdir(shots, { recursive: true });

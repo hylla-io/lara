@@ -1,8 +1,11 @@
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
 import { afterAll, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import { type CliDeps, runCli } from "./cli.ts";
+
+afterAll(removeTempDirs);
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -27,7 +30,7 @@ function deps(site: ReadonlyMap<string, Uint8Array>, inRepo = false): CliDeps & 
 const goodSite = new Map([["index.html", enc('<script src="assets/a.js"></script>')], ["assets/a.js", enc('fetch("/api/x")')]]);
 
 test("pack then verify, through the command words", async () => {
-  const d = await mkdtemp(join(tmpdir(), "lara-applet-cli-"));
+  const d = await tempDir("lara-applet-cli-");
   roots.push(d);
   const p = deps(goodSite);
   expect(await runCli(["pack", "--out", join(d, "b")], p)).toBe(0);
@@ -41,7 +44,7 @@ test("pack then verify, through the command words", async () => {
 });
 
 test("a site that reaches out fails the pack with the list", async () => {
-  const d = await mkdtemp(join(tmpdir(), "lara-applet-cli-"));
+  const d = await tempDir("lara-applet-cli-");
   roots.push(d);
   const p = deps(new Map([["index.html", enc('<script src="https://cdn.example.com/x.js"></script>')]]));
   expect(await runCli(["pack", "--out", join(d, "b")], p)).toBe(1);
@@ -49,7 +52,7 @@ test("a site that reaches out fails the pack with the list", async () => {
 });
 
 test("an out folder inside a work tree that git does not ignore is refused", async () => {
-  const d = await mkdtemp(join(tmpdir(), "lara-applet-cli-"));
+  const d = await tempDir("lara-applet-cli-");
   roots.push(d);
   const p = deps(goodSite, true);
   expect(await runCli(["pack", "--out", join(d, "b")], p)).toBe(1);

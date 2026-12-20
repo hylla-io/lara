@@ -1,14 +1,16 @@
-import { expect, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from "bun:test";
+
 import { join } from "node:path";
 import { readLedger } from "./budget.ts";
 import { createVoiceEngine, UnknownVoiceError } from "./engine.ts";
 import { MissingKeyError } from "./openai.ts";
 import { audioResponse, envWith, fakeFetch, fakeMacRunner, fixedClock } from "./testing/fakes.ts";
 
+afterAll(removeTempDirs);
+
 async function setup(env: Record<string, string>) {
-  const dir = await mkdtemp(join(tmpdir(), "rost-engine-"));
+  const dir = await tempDir("rost-engine-");
   const run = fakeMacRunner({ seconds: 1.25 });
   const fetch = fakeFetch(() => audioResponse());
   const engine = await createVoiceEngine({ macVoices: true, run, fetch, env: envWith(env), clock: fixedClock, dir, runId: "t" });
@@ -26,7 +28,7 @@ test("a Mac voice is made once, then served from the cache", async () => {
 });
 
 test("the Mac's own voices are off unless asked for: none listed, none spoken, say never run", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "rost-engine-"));
+  const dir = await tempDir("rost-engine-");
   const run = fakeMacRunner({ seconds: 1.25 });
   const engine = await createVoiceEngine({ run, fetch: fakeFetch(() => audioResponse()), env: envWith({ OPENROUTER_API_KEY: "k" }), clock: fixedClock, dir, runId: "t" });
   const groups = await engine.catalog();

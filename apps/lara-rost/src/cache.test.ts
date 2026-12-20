@@ -1,9 +1,12 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, readdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from "bun:test";
+import { readdir } from "node:fs/promises";
+
 import { join } from "node:path";
 import { CACHE_FILE, cacheKey, createClipCache } from "./cache.ts";
 import type { Speaker } from "./types.ts";
+
+afterAll(removeTempDirs);
 
 function counting(): Speaker & { calls: number } {
   const s = {
@@ -34,7 +37,7 @@ test("the key changes with every input that shapes the sound", () => {
 });
 
 test("two identical requests at the same time make one clip and pay once", async () => {
-  const dir = join(await mkdtemp(join(tmpdir(), "rost-cache-")), "cache");
+  const dir = join(await tempDir("rost-cache-"), "cache");
   const cache = createClipCache(dir);
   let release: () => void = () => {};
   const gate = new Promise<void>((r) => (release = r));
@@ -60,7 +63,7 @@ test("two identical requests at the same time make one clip and pay once", async
 });
 
 test("a failed make is not kept: the next request tries again", async () => {
-  const dir = join(await mkdtemp(join(tmpdir(), "rost-cache-")), "cache");
+  const dir = join(await tempDir("rost-cache-"), "cache");
   const cache = createClipCache(dir);
   let calls = 0;
   const flaky: Speaker = {
@@ -79,7 +82,7 @@ test("a failed make is not kept: the next request tries again", async () => {
 });
 
 test("the second request is read from disk, not made again", async () => {
-  const dir = join(await mkdtemp(join(tmpdir(), "rost-cache-")), "cache");
+  const dir = join(await tempDir("rost-cache-"), "cache");
   const cache = createClipCache(dir);
   const speaker = counting();
   const first = await cache.speak(speaker, base);

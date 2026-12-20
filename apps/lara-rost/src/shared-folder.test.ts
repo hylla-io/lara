@@ -1,12 +1,15 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, readdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from "bun:test";
+import { readdir } from "node:fs/promises";
+
 import { join } from "node:path";
 import { CapError, createSpendingCap, readLedger } from "./budget.ts";
 import type { FetchLike } from "./edges.ts";
 import { createVoiceEngine } from "./engine.ts";
 import { audioResponse, envWith, fakeMacRunner, fixedClock } from "./testing/fakes.ts";
 import type { PaidSpeaker } from "./types.ts";
+
+afterAll(removeTempDirs);
 
 /**
  * Two programs over one data folder, played by two engine instances in one test process: each has its own
@@ -37,7 +40,7 @@ function opener() {
 const VOICE = "openrouter:hexgrad/kokoro-82m:af_heart";
 
 async function twoEngines(capUsd?: number) {
-  const dir = await mkdtemp(join(tmpdir(), "rost-shared-"));
+  const dir = await tempDir("rost-shared-");
   const { gate, open } = opener();
   let waits = 0;
   // A program that has to wait for the other opens the other's reply, so the turn-taking is forced, not timed.
@@ -100,7 +103,7 @@ test("two programs at once cannot pass the cap together: the second reads the fi
 });
 
 test("caps made before either program spent still see each other's spending at the next call", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "rost-shared-"));
+  const dir = await tempDir("rost-shared-");
   const ledgerPath = join(dir, "ledger.jsonl");
   const paid = (): PaidSpeaker & { calls: number } => {
     const s = {
@@ -128,7 +131,7 @@ test("caps made before either program spent still see each other's spending at t
 });
 
 test("a failed call releases its line for every program", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "rost-shared-"));
+  const dir = await tempDir("rost-shared-");
   const ledgerPath = join(dir, "ledger.jsonl");
   const sleep = async () => {};
   const one = await createSpendingCap({ ledgerPath, runId: "one", capUsd: 1, clock: fixedClock, sleep, pid: 1 });

@@ -5,7 +5,11 @@ export type ModelErrorKind =
   | "bad-response"
   | "aborted"
   | "provider-error"
-  | "unsupported";
+  | "unsupported"
+  /** The model used its whole allowance of output tokens (often all on thinking) and wrote no answer. */
+  | "out-of-room"
+  /** The model's answer was cut at its allowance of output tokens, so it does not read. */
+  | "cut-short";
 
 export interface ModelErrorOptions {
   readonly kind: ModelErrorKind;
@@ -20,6 +24,22 @@ export interface ModelErrorOptions {
   readonly spent?: Spent;
   /** How long the endpoint asked the caller to wait before trying again (its Retry-After), in milliseconds. */
   readonly retryAfterMs?: number;
+  /** What the whole call used and cost, as the provider reported it, when it answered and billed but the answer failed. */
+  readonly usage?: CallUsage;
+  /** Why the model stopped ("length", "stop"), when the endpoint said. */
+  readonly finish?: string;
+}
+
+/**
+ * What a call that failed after the provider answered used, as it reported it: numbers only, never content.
+ * costUsd is the provider's own charge (OpenRouter's usage.cost); absent when it did not say.
+ */
+export interface CallUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  /** Of the output tokens, those spent thinking. */
+  readonly reasoningTokens?: number;
+  readonly costUsd?: number;
 }
 
 /** Tokens and reported cost of the parts of a call that succeeded; costUsd is absent when any part did not report one. */
@@ -46,6 +66,10 @@ export class ModelError extends Error {
   declare readonly detail?: string;
   /** The endpoint's Retry-After, in milliseconds, when it sent one. */
   declare readonly retryAfterMs?: number;
+  /** What the call used and cost when the provider answered and billed it; numbers only. */
+  declare readonly usage?: CallUsage;
+  /** Why the model stopped, when the endpoint said. */
+  declare readonly finish?: string;
 
   constructor(options: ModelErrorOptions) {
     // No cause is ever set: Bun.inspect prints a cause, and a caught error can quote content.
@@ -58,6 +82,8 @@ export class ModelError extends Error {
     }
     if (options.spent !== undefined) Object.defineProperty(this, "spent", { value: options.spent, enumerable: true });
     if (options.retryAfterMs !== undefined) Object.defineProperty(this, "retryAfterMs", { value: options.retryAfterMs, enumerable: true });
+    if (options.usage !== undefined) Object.defineProperty(this, "usage", { value: options.usage, enumerable: true });
+    if (options.finish !== undefined) Object.defineProperty(this, "finish", { value: options.finish, enumerable: true });
     if (options.detail !== undefined) {
       Object.defineProperty(this, "detail", { value: options.detail, enumerable: false, writable: false });
     }
@@ -116,8 +142,25 @@ export function withRequests(error: ModelError, requests: number, spent?: Spent)
     ...(error.status !== undefined ? { status: error.status } : {}),
     ...(error.detail !== undefined ? { detail: error.detail } : {}),
     ...(error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : {}),
+    ...(error.usage !== undefined ? { usage: error.usage } : {}),
+    ...(error.finish !== undefined ? { finish: error.finish } : {}),
   });
   return copy;
+}
+
+/** The same error with another usage (a chain's summed cost, say); every other field kept. */
+export function withUsage(error: ModelError, usage: CallUsage): ModelError {
+  return new ModelError({
+    kind: error.kind,
+    message: error.message,
+    usage,
+    ...(error.requests !== undefined ? { requests: error.requests } : {}),
+    ...(error.spent !== undefined ? { spent: error.spent } : {}),
+    ...(error.status !== undefined ? { status: error.status } : {}),
+    ...(error.detail !== undefined ? { detail: error.detail } : {}),
+    ...(error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : {}),
+    ...(error.finish !== undefined ? { finish: error.finish } : {}),
+  });
 }
 
 /** HTTP statuses that pass with time: a timeout, too many requests, the provider down or overloaded. */

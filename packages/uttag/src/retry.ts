@@ -1,4 +1,5 @@
-import { abortedError, isModelError, isTransient } from "./errors.ts";
+import { abortedError, isModelError, isTransient, withUsage } from "./errors.ts";
+import { withPaid } from "./room.ts";
 import type { Model, Request, Response } from "./types.ts";
 
 /**
@@ -74,7 +75,8 @@ export function withRetries(model: Model, options: RetryOptions): Model {
  */
 export function fallsBack(error: unknown): boolean {
   if (!isModelError(error)) return false;
-  if (error.kind === "unreachable") return true;
+  // Out of room after its own tries (withRoom): another model may answer in its allowance.
+  if (error.kind === "unreachable" || error.kind === "out-of-room" || error.kind === "cut-short") return true;
   return error.kind === "provider-error" && error.status !== 401 && error.status !== 403;
 }
 
@@ -92,11 +94,21 @@ export function withFallbacks(models: readonly Model[]): Model {
       return Math.max(...models.map((m) => m.maxRequests?.(request) ?? 1));
     },
     async complete(request) {
+      // What the models that failed before were billed (a model out of room still costs); unknown once one did not say.
+      let paid: number | undefined = 0;
       for (let i = 0; ; i++) {
         try {
-          return await models[i]!.complete(request);
+          const response = await models[i]!.complete(request);
+          return i === 0 ? response : withPaid(response, paid);
         } catch (error) {
-          if (i === models.length - 1 || request.signal?.aborted || !fallsBack(error)) throw error;
+          const billed = isModelError(error) ? error.usage : undefined;
+          if (billed !== undefined) paid = paid !== undefined && billed.costUsd !== undefined ? paid + billed.costUsd : undefined;
+          if (i === models.length - 1 || request.signal?.aborted || !fallsBack(error)) {
+            // The last failure carries the whole chain's cost when the ones before it were billed.
+            if (i === 0 || !isModelError(error) || billed === undefined) throw error;
+            const { costUsd: _one, ...rest } = billed;
+            throw withUsage(error, paid !== undefined ? { ...rest, costUsd: paid } : rest);
+          }
           request.onRetry?.(1);
         }
       }

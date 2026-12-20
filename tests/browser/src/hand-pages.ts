@@ -147,6 +147,10 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       await eventually("the letter", async () => (await h1()) === "Your " + letter);
       assert((await page.textContent("#place-eyebrow")) === "The shape Lära (handstil) fitted", "the eyebrow: " + (await page.textContent("#place-eyebrow")));
       assert((await page.locator(".glyph-fig .glyph-fit").count()) > 0 && (await page.locator(".glyph-fig .glyph-sample").count()) > 0, "the writings or the fitted shape are not drawn");
+      // One writing is covered by its own fit: the words never promise a grey line that cannot show.
+      const writings = Number(/(\d+) writings/.exec((await page.locator(".glyph-fig").getAttribute("aria-label")) ?? "")?.[1] ?? 1);
+      const key = (await page.textContent("#glyph-key")) ?? "";
+      assert(writings === 1 ? !key.includes("grey") && key.includes("one writing") : key.includes("grey"), "the figure's words with " + writings + " writing(s): " + key);
       await bigEnough(page, "a letter");
       await noSideways(page, "a letter");
       await shot("hand-letter");

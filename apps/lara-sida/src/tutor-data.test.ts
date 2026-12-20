@@ -33,6 +33,10 @@ test("hints before answers: after a hint on a problem, a bigger hint, then the a
   expect(followUps({ ...hint, blocks: [{ kind: "text", text: "x" }] }, { problem: "p" })).toEqual([]);
   expect(tutorWho(hint.blocks)).toBe("Tutor · a hint, not the answer");
   expect(tutorWho([{ kind: "answer", text: "6" }])).toBe("Tutor · the answer");
+  // The notebook's Agent sheet names its speaker "Agent", as its heading does.
+  expect(tutorWho([{ kind: "answer", text: "6" }], "Agent")).toBe("Agent · the answer");
+  expect(tutorWho(hint.blocks, "Agent")).toBe("Agent · a hint, not the answer");
+  expect(tutorWho([], "Agent")).toBe("Agent");
 });
 
 test("the kept conversation comes from the server, his question then the reply, in order; bad turns are skipped", () => {

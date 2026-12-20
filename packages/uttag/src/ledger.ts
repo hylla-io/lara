@@ -3,6 +3,15 @@ import { toBase64 } from "./base64.ts";
 import type { ModelErrorKind } from "./errors.ts";
 import type { Message } from "./types.ts";
 
+/** Why a call failed, as the ledger keeps it: the error's kind, the HTTP status, why the model stopped and its token counts. */
+export interface LedgerWhy {
+  readonly kind: string;
+  readonly status?: number;
+  readonly finish?: string;
+  readonly completionTokens?: number;
+  readonly reasoningTokens?: number;
+}
+
 /** One call, as the local ledger keeps it. Prompt content only when asked for. */
 export interface LedgerEntry {
   /** Milliseconds since the epoch, from the clock the caller passed in. */
@@ -18,6 +27,8 @@ export interface LedgerEntry {
   readonly costEstimateUsd?: number;
   /** Requests this call sent to the provider; 1 when absent. */
   readonly requests?: number;
+  /** A failed call only: why it failed, in numbers and names; never content, thinking text or a picture. */
+  readonly why?: LedgerWhy;
   /** "embed" for an embedding call; absent for a chat completion. */
   readonly operation?: "embed";
   /** "ok", or the kind of error the call ended with. */

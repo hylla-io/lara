@@ -5,11 +5,21 @@
  * "Upright" once it is turned. The Pencil writes anywhere on the surface; a palm or a stray finger
  * that lands while the Pencil is down, or just after it lifts, never presses a control and never
  * draws (canvas-palm.ts). Two fingers twist the surface; strokes are kept upright on it.
+ *
+ * Fingers follow the notebook's rules (touch-rules.ts): a finger draws only when "Draw with a
+ * finger" is on (the same device choice, ≡ → More on the notebook), on every device; a finger's
+ * stroke that is cancelled is dropped; and a press that begins on what is not the writing surface
+ * (the prompt's words over it, or a host control over the page) never draws. The choice is read
+ * when the walk opens, never changed under a stroke being written.
  */
 import type { TrainerState } from "handstil/trainer";
 import { attachPen, type PenAttachment } from "linje/pen";
 import type { Stroke } from "linje";
 import { PalmGuard } from "./canvas-palm.ts";
+import { FINGER_KEY, fingerDraws, parseFinger } from "./canvas-prefs.ts";
+import { deviceKeep } from "./device-keep.ts";
+import { watchHostOverlays } from "./host-overlays.ts";
+import { fingerStyle, insideAny, type KeepOutRect } from "./touch-rules.ts";
 import { announce, el } from "./dom.ts";
 import { inkD, inkPath, svgEl } from "./hand-ink.ts";
 import { progressWords } from "./hand-steps.ts";
@@ -34,16 +44,10 @@ export interface WalkView {
   readonly isOpen: boolean;
 }
 
-const PEN_SEEN_KEY = "lara-hand-pen-seen";
 const INK = "#1b1a18";
 
-const penSeenBefore = (): boolean => {
-  try {
-    return localStorage.getItem(PEN_SEEN_KEY) === "1";
-  } catch {
-    return false;
-  }
-};
+/** Whether a finger draws on this device, as last read (the notebook's switch). */
+const fingerOn = (): boolean => fingerDraws(parseFinger(deviceKeep.get(FINGER_KEY)));
 
 export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
   root.classList.add("walk");
@@ -86,7 +90,11 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
   let pen: PenAttachment | null = null;
   let untwist: (() => void) | null = null;
   const guard = new PalmGuard();
-  let touchOnly = !penSeenBefore();
+  /** The finger rule the attached pen was given. */
+  let fingersDraw = false;
+  /** The kind of the last pointer down on the walk: the stroke starting now is a finger's when "touch". */
+  let downType = "";
+  let overlays: ReturnType<typeof watchHostOverlays> | null = null;
 
   // ---- the turned sheet ------------------------------------------------------------------------
 
@@ -139,23 +147,19 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
     showControls();
   }
 
+  /**
+   * Attaches the pen with the finger rule as it is now. Only when no stroke is being written: a
+   * new attachment drops a stroke in progress (the first Pencil stroke of a first walk was lost so).
+   */
   function attach(): void {
     pen?.detach();
+    fingersDraw = fingerOn();
     pen = attachPen(stage, {
-      style: () => strokeStyle(profile(), INK),
-      palm: { touch: touchOnly ? "draw" : "ignore" },
+      // A finger's stroke the browser or a second finger cancels is dropped; the Pencil's is kept.
+      style: () => fingerStyle(strokeStyle(profile(), INK), downType === "touch"),
+      palm: { touch: fingersDraw ? "draw" : "ignore" },
       onStart: (s) => {
         live = s;
-        if (s.meta.device === "pencil" && touchOnly) {
-          // A Pencil is here: from now on fingers never draw.
-          touchOnly = false;
-          try {
-            localStorage.setItem(PEN_SEEN_KEY, "1");
-          } catch {
-            // Without room, it is asked again next time.
-          }
-          queueMicrotask(attach);
-        }
       },
       onPoint: (s) => {
         live = s;
@@ -242,7 +246,25 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
 
   // The last pointer that went down: a click that follows a palm's touch is the palm's.
   let lastDownWasPalm = false;
+  /** The prompt's words over the surface take no press, but a press on them is not writing. */
+  const wordsOver = (): KeepOutRect[] =>
+    [say, text, why].flatMap((p) => {
+      if (p.hidden || p.textContent === "") return [];
+      // The words' own box, not the full-width paragraph: a range hugs the text.
+      const range = document.createRange();
+      range.selectNodeContents(p);
+      return [...range.getClientRects()].map((r) => ({ x: r.left, y: r.top, w: r.width, h: r.height }));
+    });
+  const keptOut = (e: PointerEvent): boolean => insideAny(e.clientX, e.clientY, overlays?.rects() ?? []) || insideAny(e.clientX, e.clientY, wordsOver());
   const onDownAnywhere = (e: PointerEvent): void => {
+    downType = e.pointerType;
+    if (stage.contains(e.target as Node) && keptOut(e)) {
+      // Begun on what is not the writing surface: never a mark, whatever the pointer or the setting.
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.pointerType === "pen") guard.penSeen(e.timeStamp);
+      return;
+    }
     if (e.pointerType === "pen") {
       guard.penSeen(e.timeStamp);
       guard.penDown(e.pointerId);
@@ -351,7 +373,12 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       root.hidden = false;
       if (app) app.inert = true;
       document.documentElement.classList.add("walk-open");
+      overlays = watchHostOverlays(globalThis as unknown as Parameters<typeof watchHostOverlays>[0]);
       attach();
+      // Inside ro the choice is in the host's kv: read, then used if it differs and nothing is being written.
+      void deviceKeep.load(FINGER_KEY).then(() => {
+        if (open && live === null && fingerOn() !== fingersDraw) attach();
+      });
       untwist = attachTwist(stage, {
         guard,
         angle: () => turn.angle,
@@ -367,6 +394,8 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       open = false;
       pen?.detach();
       pen = null;
+      overlays?.stop();
+      overlays = null;
       untwist?.();
       untwist = null;
       removeEventListener("resize", onResize);

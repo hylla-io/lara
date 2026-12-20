@@ -86,9 +86,9 @@ export function parseFinger(v: string | null): FingerSetting | null {
   return v === "on" || v === "off" ? v : null;
 }
 
-/** Whether one finger draws: as chosen; with nothing chosen, only on a phone, which has no Pencil (touch-rules.ts). */
-export function fingerDraws(setting: FingerSetting | null, phone: boolean): boolean {
-  return setting === null ? phone : setting === "on";
+/** Whether one finger draws: only when chosen ("Draw with a finger", ≡ → More), on every device, a phone too. */
+export function fingerDraws(setting: FingerSetting | null): boolean {
+  return setting === "on";
 }
 
 /**

@@ -116,6 +116,68 @@ export function polygonToPath(points: readonly Point[], options: { precision?: n
   return parts.join("");
 }
 
+/**
+ * Where an outline changed from one frame to the next, as a box in its own units; null when it did
+ * not change at all. An outline grows and changes at its end: its front (the left side) and its back
+ * (the right side coming home, and the start cap) stay as they were. The box holds every vertex
+ * from two before the first changed one at the front to two after the last changed one at the back,
+ * in both outlines; a curve of polygonToPath lies within its vertex and the two beside it, so every
+ * curve that changed lies inside. `undefined` when the change reaches the closing point: draw it all.
+ */
+export function polygonChange(before: readonly Point[], after: readonly Point[]): { minX: number; minY: number; maxX: number; maxY: number } | null | undefined {
+  const nb = before.length;
+  const na = after.length;
+  const same = (p: Point, q: Point): boolean => p.x === q.x && p.y === q.y;
+  let front = 0;
+  while (front < nb && front < na && same(before[front]!, after[front]!)) front++;
+  if (front === nb && front === na) return null;
+  let back = 0;
+  while (back < nb - front && back < na - front && same(before[nb - 1 - back]!, after[na - 1 - back]!)) back++;
+  // The path starts between the last vertex and the first: a change within two of either end moves it.
+  if (front < 2 || back < 2 || nb < 3 || na < 3) return undefined;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [pts, n] of [[before, nb], [after, na]] as const) {
+    for (let i = front - 2; i <= n - 1 - back + 2; i++) {
+      const p = pts[i]!;
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+/**
+ * polygonToPath's path as numbers, for a page that builds a Path2D every frame without writing and
+ * parsing text: the start point, then each quadratic curve's control and end point, all rounded as
+ * polygonToPath rounds them, so the two paths are the same. `kind` "line" (fewer than three points)
+ * means straight lines through the points.
+ */
+export function outlineCommands(points: readonly Point[], options: { precision?: number } = {}): { readonly kind: "curve" | "line"; readonly xy: number[] } {
+  const f = 10 ** (options.precision ?? 2);
+  const r = (v: number): number => Math.round(v * f) / f + 0;
+  const n = points.length;
+  const xy: number[] = [];
+  if (n === 0) return { kind: "line", xy };
+  if (n < 3) {
+    for (const p of points) xy.push(r(p.x), r(p.y));
+    return { kind: "line", xy };
+  }
+  const last = points[n - 1]!;
+  const first = points[0]!;
+  xy.push(r((last.x + first.x) / 2), r((last.y + first.y) / 2));
+  for (let i = 0; i < n; i++) {
+    const p = points[i]!;
+    const q = points[(i + 1) % n]!;
+    xy.push(r(p.x), r(p.y), r((p.x + q.x) / 2), r((p.y + q.y) / 2));
+  }
+  return { kind: "curve", xy };
+}
+
 /** The filled outline of a variable-width line as one closed SVG path string. */
 export function outlinePath(input: OutlineInput & { precision?: number }): string {
   const precision = input.precision ?? 2;

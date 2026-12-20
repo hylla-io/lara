@@ -40,7 +40,7 @@ import {
   type Transport as TalTransport,
   withinCap,
 } from "tal";
-import { claudeCode, fetchTransport, type LedgerEntry, type Model, openAiCompatible } from "uttag";
+import { claudeCode, fetchTransport, type LedgerEntry, type Model, openAiCompatible, withReasoning } from "uttag";
 import { FIXER_MODELS, fixerModel, fixerRefusal, keyVariable, listenerRefusal, OWNER_SPEECH_DEFAULT, routedBody, SPEECH_LISTEN_PROVIDERS } from "lara-delat";
 import { privateTextFile, type TextFile } from "./files.ts";
 import type { LoggedSetting } from "./models-store.ts";
@@ -80,6 +80,8 @@ export interface SpeechRouteDeps {
   readonly harness: boolean;
   /** The model that fixes; tests give a fake. Left out: OpenRouter for a chat model, Claude Code for the harness. */
   readonly fixModel?: (choice: FixChoice) => Model;
+  /** "Let it think" for fixing with a chat model (Settings › Models); off when absent. */
+  readonly fixThink?: () => boolean;
   /**
    * The shared log: a kept change is also a settings.set with a speech part, so every device sees it (and uses it with
    * the Mac off); the log's newest speech part that passes is used over the file. Left out: the file only.
@@ -421,7 +423,9 @@ export function createSpeechRoute(deps: SpeechRouteDeps): (request: Request) => 
     return json(200, result);
   };
 
-  const fixModel = (choice: FixChoice): Model => {
+  // A chat fixer is told whether it may think (off unless chosen): a thinking model can spend its allowance thinking.
+  const fixModel = (choice: FixChoice): Model => (choice.kind === "chat" ? withReasoning(fixModelOf(choice), deps.fixThink?.() === true ? "on" : "off") : fixModelOf(choice));
+  const fixModelOf = (choice: FixChoice): Model => {
     if (deps.fixModel !== undefined) return deps.fixModel(choice);
     if (choice.kind === "harness") return claudeCode({ model: HARNESS_FIX_MODEL, systemPrompt: "", isolation: "safe-mode" });
     return openAiCompatible({

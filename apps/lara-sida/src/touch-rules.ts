@@ -1,12 +1,16 @@
 /**
  * Who may draw with a finger, as plain data, and the small rules round it:
- * - With no stored choice a finger draws only on a phone-sized touch screen (a phone has no
- *   Pencil); on an iPad, a tablet or a desktop touch screen it moves the page. A mouse and the
- *   Pencil always draw. "Draw with a finger" (≡ → More) overrides either way (canvas-prefs.ts).
+ * - A finger moves the page and never draws, on every device (a phone too), unless "Draw with a
+ *   finger" (≡ → More) is on (canvas-prefs.ts). A mouse and the Pencil always draw.
  * - A finger's stroke that is cancelled (a second finger lands, or the browser cancels it) is
  *   dropped; the Pencil's is kept as written.
- * - On a device where a finger does not draw, one finger tapped on the paper before any pen this
- *   session shows one calm line, once per device (finger-hint.ts).
+ * - Where a finger does not draw, one finger tapped on the paper before any pen this session
+ *   shows one calm line, once per device (finger-hint.ts): on a phone-sized screen how fingers
+ *   work, on a larger one that the Pencil writes.
+ * - A press that begins on something that is not the paper never draws (keep-out): a status word
+ *   or a hint drawn over the paper that takes no press, the frame of a guide box, or a control the
+ *   host app draws over the page (host-overlays.ts). Pen, finger or mouse alike; it may still move
+ *   the page.
  */
 import type { StrokeStyle } from "linje/pen";
 
@@ -23,7 +27,7 @@ export interface TouchEnv {
   readonly height: number;
 }
 
-/** A touch device with a short side under 600 CSS pixels. */
+/** A touch device with a short side under 600 CSS pixels: only the hint's words depend on it. */
 export function isPhoneSized(env: TouchEnv): boolean {
   const touch = env.coarse || env.touchPoints > 0;
   const short = Math.min(env.width, env.height);
@@ -53,7 +57,14 @@ export function fingerStyle(style: StrokeStyle, finger: boolean): StrokeStyle {
 
 /** Kept on this device once the line has been shown ("1"). */
 export const FINGER_HINT_KEY = "lara-finger-hint";
+/** The line on an iPad or a larger touch screen, where a Pencil is likely. */
 export const FINGER_HINT = "Write with Apple Pencil. To draw with a finger: ≡ → More.";
+/** The line on a phone-sized screen, where there is no Pencil. */
+export const FINGER_HINT_PHONE = "Fingers move the page. To draw with a finger: ≡ → More.";
+
+export function fingerHintWords(phone: boolean): string {
+  return phone ? FINGER_HINT_PHONE : FINGER_HINT;
+}
 /** How long the line stays, in milliseconds. */
 export const FINGER_HINT_MS = 4000;
 
@@ -92,4 +103,34 @@ export function createOneFingerTap(limits: { readonly maxDurationMs: number; rea
       return !done.void && input.time - done.start <= limits.maxDurationMs;
     },
   };
+}
+
+/** A screen rect in CSS pixels of the page's viewport (clientX, clientY). */
+export interface KeepOutRect {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/** Whether a screen point lies in any of the rects (edges included). */
+export function insideAny(x: number, y: number, rects: readonly KeepOutRect[]): boolean {
+  return rects.some((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+}
+
+/** How close, in screen pixels, a press must land to a guide box's frame to count as on it. */
+export const FRAME_BAND_PX = 6;
+
+/** Whether a point lies within `band` of the closed outline through `corners` (any units, the same for both). */
+export function nearOutline(p: { readonly x: number; readonly y: number }, corners: readonly { readonly x: number; readonly y: number }[], band: number): boolean {
+  for (let i = 0; i < corners.length; i++) {
+    const a = corners[i]!;
+    const b = corners[(i + 1) % corners.length]!;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+    if (Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy)) <= band) return true;
+  }
+  return false;
 }

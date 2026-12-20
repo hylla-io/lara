@@ -18,6 +18,7 @@ import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { thinkWords } from "../../../apps/lara-delat/src/index.ts";
 
 /** A picture once nothing moves: a row's chevron turns as it opens. */
 const still = (page: Page): Promise<unknown> => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
@@ -204,7 +205,8 @@ export async function modelsSteps(suite: Suite, browser: Browser, shots: string)
         await page.keyboard.press("Enter");
         await eventually("the typed model saved", async () => (await server.models()).find((j) => j.job === "tutor")?.model === "vendor/typed-model");
         const price = (await page.locator("#m-tutor-price").textContent()) ?? "";
-        assert(price === "Price not known", "a typed model's price: " + price);
+        // The tutor through OpenRouter thinks by default, so its price line says what thinking costs (lara-delat think.ts).
+        assert(price === "Price not known. " + thinkWords(), "a typed model's price: " + price);
         noErrors(watch, "models other " + size);
       });
     }

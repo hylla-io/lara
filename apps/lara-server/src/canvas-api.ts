@@ -145,7 +145,7 @@ export function createCanvasApi(deps: CanvasApiDeps): CanvasApi {
       const now = await canvas.setState(page, id, { state: "converting", want, image: { blob: key, width: png.width, height: png.height } });
       if (now === null) return problem(404, "not-found", "the page has no region " + id);
       started = true;
-      void deps.converter.run({ page, id, want, base64: body.png as string });
+      void deps.converter.run({ page, id, want, base64: body.png as string, ...(body.allCaps === true ? { allCaps: true } : {}) });
       return json(202, { region: now });
     } finally {
       if (!started) deps.converter.release(page, id);

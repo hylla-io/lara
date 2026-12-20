@@ -1,5 +1,5 @@
 import { isModelError, ModelError, refusedBeforeUse } from "./errors.ts";
-import { type Ledger, type LedgerEntry, type LedgerMessage, ledgerMessages } from "./ledger.ts";
+import { type Ledger, type LedgerEntry, type LedgerMessage, type LedgerWhy, ledgerMessages } from "./ledger.ts";
 import type { EmbedRequest, EmbedResponse, Embedder } from "./embed.ts";
 import type { Model, Request, Response, Usage } from "./types.ts";
 
@@ -194,17 +194,22 @@ function guard(options: SharedLimits & { readonly estimateCostUsd?: unknown }): 
       } catch (error) {
         // Turned away with an error status before anything ran: nothing was used, so it costs nothing (no estimate).
         const unused = refusedBeforeUse(error);
+        // Answered and billed, but the answer failed (out of room, cut short, not readable): booked at what the provider
+        // reported, never at the estimate, and with why in numbers.
+        const billed = isModelError(error) ? billedFields(error) : undefined;
         await record(
           entry(call, {
             model: name,
             inputTokens: 0,
             outputTokens: 0,
-            ...(unused ? { costUsd: 0 } : estimateFields),
+            ...(unused ? { costUsd: 0 } : billed?.costUsd !== undefined ? {} : estimateFields),
             ...(isModelError(error) && error.spent !== undefined
               ? { inputTokens: error.spent.inputTokens, ...(error.spent.costUsd !== undefined ? { costUsd: error.spent.costUsd } : {}) }
               : {}),
+            ...(billed !== undefined ? billed : {}),
             ...(isModelError(error) && error.requests !== undefined ? { requests: error.requests } : {}),
             outcome: isModelError(error) ? error.kind : "error",
+            ...(isModelError(error) ? { why: whyOf(error) } : {}),
           }),
         );
         throw error;
@@ -232,6 +237,29 @@ function guard(options: SharedLimits & { readonly estimateCostUsd?: unknown }): 
       gate.pendingCalls -= call.reserved;
       gate.pendingCost -= call.estimate ?? 0;
     }
+  };
+}
+
+/**
+ * What a failed call that the provider answered and billed used: its reported tokens and cost, with the parts that
+ * succeeded before it (spent) added. Undefined when the error carries no usage.
+ */
+function billedFields(error: ModelError): { inputTokens: number; outputTokens: number; costUsd?: number } | undefined {
+  const u = error.usage;
+  if (u === undefined) return undefined;
+  const before = error.spent;
+  const cost = u.costUsd !== undefined && (before === undefined || before.costUsd !== undefined) ? u.costUsd + (before?.costUsd ?? 0) : undefined;
+  return { inputTokens: u.inputTokens + (before?.inputTokens ?? 0), outputTokens: u.outputTokens, ...(cost !== undefined ? { costUsd: cost } : {}) };
+}
+
+/** Why a call failed, for the ledger: its kind, status, why the model stopped, and its token counts. Never content. */
+function whyOf(error: ModelError): LedgerWhy {
+  return {
+    kind: error.kind,
+    ...(error.status !== undefined ? { status: error.status } : {}),
+    ...(error.finish !== undefined ? { finish: error.finish } : {}),
+    ...(error.usage !== undefined ? { completionTokens: error.usage.outputTokens } : {}),
+    ...(error.usage?.reasoningTokens !== undefined ? { reasoningTokens: error.usage.reasoningTokens } : {}),
   };
 }
 

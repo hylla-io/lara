@@ -26,19 +26,17 @@ test("zoomed far out, the ruling thins so lines stay apart on screen, and a huge
   expect(far.dots.length).toBeLessThanOrEqual(12_000);
 });
 
-test("finger draws: as chosen; when not chosen, on a phone only", () => {
+test("finger draws: only when chosen, on every device (a phone too)", () => {
   expect(parseFinger("on")).toBe("on");
   expect(parseFinger("maybe")).toBeNull();
-  // [setting, phone, draws]
-  const cases: [ReturnType<typeof parseFinger>, boolean, boolean][] = [
-    [null, true, true],
-    [null, false, false],
-    ["on", false, true],
-    ["on", true, true],
-    ["off", true, false],
-    ["off", false, false],
+  // [setting, draws]
+  const cases: [ReturnType<typeof parseFinger>, boolean][] = [
+    [null, false],
+    ["on", true],
+    ["off", false],
+    [parseFinger("maybe"), false],
   ];
-  for (const [setting, phone, draws] of cases) expect(fingerDraws(setting, phone)).toBe(draws);
+  for (const [setting, draws] of cases) expect([setting, fingerDraws(setting)]).toEqual([setting, draws]);
 });
 
 test("with finger draws on, one finger draws even after a pen; off, it moves the canvas; a stroke in progress keeps the device's rule", () => {

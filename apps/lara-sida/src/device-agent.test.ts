@@ -79,7 +79,7 @@ test("a turn on the device: the connection's model, one repair round, Lära's pr
   expect(out).toMatchObject({ ok: true, say: ["Moved it."], costKind: "reported" });
   expect(out.cost?.usd).toBeCloseTo(0.0006, 10);
   expect(fake.sent).toHaveLength(2);
-  expect(fake.sent[0]!.provider).toEqual({ order: ["wafer", "sail-research", "together"], allow_fallbacks: false });
+  expect(fake.sent[0]!.provider).toEqual({ order: ["wafer", "sail-research", "together"], only: ["wafer", "sail-research", "together"], allow_fallbacks: false });
   expect((fake.kv.get(KV_USAGE) as { tokens: number }).tokens).toBe(1920);
   // Written to the device's log with its group and the cursor it has seen; it syncs to the Mac as any entry.
   const last = board.list.at(-1)!.entry;

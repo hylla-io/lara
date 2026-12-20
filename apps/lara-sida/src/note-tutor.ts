@@ -25,6 +25,9 @@ export interface NoteAt {
   readonly convert?: () => void;
 }
 
+/** The Explain side of the Agent sheet speaks as the Agent, the name over the sheet. */
+const WHO = "Agent";
+
 export interface NoteTutor {
   /** Opens the sheet at a place (a new place reads that place's kept turns); the focus goes into it. */
   open(at: NoteAt, opener: HTMLElement | null): void;
@@ -77,7 +80,7 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
       });
       if (asks.length > 0) body.append(el("div", { class: "btns", attrs: { role: "group", "aria-label": "Ask on" } }, asks));
     }
-    return el("li", { class: "msg tutor" }, [el("div", { class: "who", text: tutorWho(t.blocks) }), body]);
+    return el("li", { class: "msg tutor" }, [el("div", { class: "who", text: tutorWho(t.blocks, WHO) }), body]);
   };
 
   const draw = (why: string | null): void => {
@@ -127,7 +130,7 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
     const mineTurn: Turn = { who: "you", text: question };
     turns.push(mineTurn);
     draw(null);
-    const waiting = el("li", { class: "msg tutor" }, [el("div", { class: "who", text: "Tutor" }), el("div", { class: "body thinking" }, [el("span", { class: "spin", attrs: { "aria-hidden": "true" } }), "Thinking…"])]);
+    const waiting = el("li", { class: "msg tutor" }, [el("div", { class: "who", text: WHO }), el("div", { class: "body thinking" }, [el("span", { class: "spin", attrs: { "aria-hidden": "true" } }), "Thinking…"])]);
     thread.append(waiting);
     waiting.scrollIntoView({ block: "nearest" });
     const res = await postJson(API_TUTOR_ASK, made.body);
@@ -146,7 +149,7 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
     turns.push({ who: "tutor", blocks: reply.blocks as TutorBlockView[], hintLevel: reply.hintLevel, gaveAnswer: reply.gaveAnswer });
     draw(null);
     thread.lastElementChild?.scrollIntoView({ block: "nearest" });
-    announce(tutorWho(reply.blocks) + ": " + (thread.lastElementChild?.querySelector(".body")?.textContent ?? ""));
+    announce(tutorWho(reply.blocks, WHO) + ": " + (thread.lastElementChild?.querySelector(".body")?.textContent ?? ""));
   };
 
   const shut = (): void => {

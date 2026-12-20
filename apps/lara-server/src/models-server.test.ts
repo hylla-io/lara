@@ -101,7 +101,7 @@ describe("model choices on a running server", () => {
     const read = { page: "p1", strokeIds: ["s1"], image: { mediaType: "image/png", data: "iVBORw0KGgo=" }, box: { x: 0, y: 0, w: 10, h: 10 } };
     const res = await fetch(base + "/api/read", { method: "POST", headers: { "content-type": "application/json", origin: base, ...mine }, body: JSON.stringify(read) });
     expect(res.status).toBe(502);
-    expect(asked[0]).toEqual({ model: "vendor/device-model", provider: { only: ["together"], allow_fallbacks: false } });
+    expect(asked[0]).toEqual({ model: "vendor/device-model", provider: { order: ["together"], only: ["together"], allow_fallbacks: false } });
   });
 
   test("a device's choice naming a provider outside the list is not used", async () => {

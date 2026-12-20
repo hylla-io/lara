@@ -71,3 +71,13 @@ export function startOffer(o: { readonly done: number; readonly total: number; r
 
 /** The words for the walk's progress, for a screen reader: "3 of 34". */
 export const progressWords = (done: number, total: number): string => Math.min(done + 1, total) + " of " + total;
+
+/**
+ * The words under one letter's figure. With one writing the fitted shape is that writing, so the
+ * dark line covers the grey one: the words say so, and never promise a grey line that cannot show.
+ */
+export function figureKeyWords(writings: number): string {
+  if (writings <= 0) return "The dark line is the shape handstil fitted.";
+  if (writings === 1) return "The dark line is your one writing, as handstil fitted it. Write it again to see your writings side by side.";
+  return "Thin grey lines are your " + writings + " writings; the dark line is the shape handstil fitted.";
+}

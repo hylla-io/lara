@@ -21,10 +21,15 @@ export interface PenProfile {
   readonly pressure: PenPressure;
   /** 0 draws every wobble as it came; 1 smooths the most (and answers a little later). */
   readonly steady: number;
+  /**
+   * Draw a moment ahead of the pen, where the browser expects it next. Off by default, as training
+   * draws: a guess can wobble and is taken back at the next frame.
+   */
+  readonly predict: boolean;
 }
 
 export const PEN_WIDTH = { min: 1.5, max: 6, step: 0.5 } as const;
-export const DEFAULT_PEN: PenProfile = { tip: "pen", width: 3, pressure: "even", steady: 0.25 };
+export const DEFAULT_PEN: PenProfile = { tip: "pen", width: 3, pressure: "even", steady: 0.25, predict: false };
 
 export const TIP_WORDS: Readonly<Record<PenTip, string>> = { pen: "Pen", pencil: "Pencil", fineliner: "Fineliner" };
 export const PRESSURE_WORDS: Readonly<Record<PenPressure, string>> = { light: "Light touch", even: "Even", firm: "Firm press" };
@@ -47,16 +52,19 @@ export function parsePenProfile(value: unknown): PenProfile {
   const pressure = (PEN_PRESSURES as readonly unknown[]).includes(o.pressure) ? (o.pressure as PenPressure) : DEFAULT_PEN.pressure;
   const width = typeof o.width === "number" && Number.isFinite(o.width) ? clamp(Math.round(o.width / PEN_WIDTH.step) * PEN_WIDTH.step, PEN_WIDTH.min, PEN_WIDTH.max) : DEFAULT_PEN.width;
   const steady = typeof o.steady === "number" && Number.isFinite(o.steady) ? clamp(o.steady, 0, 1) : DEFAULT_PEN.steady;
-  return { tip, width, pressure, steady };
+  const predict = o.predict === true;
+  return { tip, width, pressure, steady, predict };
 }
 
-/** linje's tool for the tip: a fineliner is a pen whose width barely follows pressure. */
-export const toolOf = (tip: PenTip): Tool => (tip === "pencil" ? "pencil" : "pen");
-
-const FINELINER: WidthProfile = { ...defaultProfiles.pen, minScale: 0.85, maxScale: 1.1, speedThinning: 0, minRadius: 0.4 };
+/**
+ * linje's tool for the tip. A fineliner is linje's "marker": a line whose width barely follows
+ * pressure. Being one of linje's own tools, a stroke keeps its tip in its meta and draws the same
+ * on every device and in every picture, with no profile beside it.
+ */
+export const toolOf = (tip: PenTip): Tool => (tip === "pencil" ? "pencil" : tip === "fineliner" ? "marker" : "pen");
 
 export function widthProfile(tip: PenTip): WidthProfile {
-  return tip === "fineliner" ? FINELINER : defaultProfiles[toolOf(tip)];
+  return defaultProfiles[toolOf(tip)];
 }
 
 /** The pressure curve: a light touch counts for more, a firm press is needed to widen, or as linje sets it. */
@@ -100,5 +108,5 @@ export function steadySamples(samples: readonly Sample[], steady: number): Sampl
 
 /** The profile in one plain line. */
 export function penWords(p: PenProfile): string {
-  return TIP_WORDS[p.tip] + ", " + p.width + " px, " + PRESSURE_WORDS[p.pressure].toLowerCase() + ", " + (p.steady === 0 ? "drawn as written" : p.steady < 0.5 ? "a little steadied" : "steadied");
+  return TIP_WORDS[p.tip] + ", " + p.width + " px, " + PRESSURE_WORDS[p.pressure].toLowerCase() + ", " + (p.steady === 0 ? "drawn as written" : p.steady < 0.5 ? "a little steadied" : "steadied") + (p.predict ? ", drawn a little ahead" : "");
 }

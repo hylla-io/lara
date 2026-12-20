@@ -11,11 +11,12 @@ import { glyphPaths, type TrainerState } from "handstil/trainer";
 import { announce, el } from "./dom.ts";
 import { adjust, applyTweaks, type Edited, patch, SLIDERS, sliderMove, sliders, type Sliders } from "./hand-edit.ts";
 import { svgEl } from "./hand-ink.ts";
-import { glyphHash, keyLabel } from "./hand-steps.ts";
+import { figureKeyWords, glyphHash, keyLabel } from "./hand-steps.ts";
 import { API_HAND_TWEAK, parseTweakReply, tweakBody, tweakFailure } from "./hand-tweak-api.ts";
 import { charOfKey, ownKeys, type WalkRecord } from "./hand-walk.ts";
 import { send } from "./transport.ts";
 import { costWords } from "./tutor-data.ts";
+import { mountSpeechButton } from "./speech-button.ts";
 
 export interface HandHost {
   state(): TrainerState;
@@ -67,11 +68,11 @@ const strokeD = (s: Stroke, profile: WidthProfile): string => strokePath(s, { pr
 /** "Tell the agent": words to bounded tweaks, applied with a before and after and Undo. */
 function agentBox(host: HandHost, glyph: () => string | null): HTMLElement {
   const say = el("textarea", { attrs: { id: "agent-say", rows: "2", maxlength: "1000", placeholder: "the a is too round, more space between words" } });
-  // SPEECH MIC MOUNT POINT: when apps/lara-sida/src/speech-button.ts exists, mount it here, e.g. mountSpeechButton(mic, { into: say }).
-  const mic = el("span", { class: "agent-mic" });
   const ask = el("button", { class: "btn", text: "Ask", attrs: { type: "submit" } });
-  const form = el("form", { class: "field agent-form" }, [el("label", { class: "sr", text: "What should change in your hand?", attrs: { for: "agent-say" } }), say, mic, ask]);
-  const goes = el("p", { class: "goes small muted", text: "Your words and your hand's shapes go to the agent model you chose in Settings, through Lära on your Mac." });
+  const form = el("form", { class: "field agent-form" }, [el("label", { class: "sr", text: "What should change in your hand?", attrs: { for: "agent-say" } }), say, ask]);
+  // Say it instead of typing: the same microphone as every other box (speech-button.ts).
+  mountSpeechButton(say, { before: ask, after: form });
+  const goes = el("p", { class: "goes small muted", text: "Your words and your hand's shapes go to the model you chose for the agent on the page in Settings › Models, through Lära on your Mac. What it cost shows after." });
   const status = el("p", { class: "agent-status", attrs: { role: "status" } });
   const explain = el("p", { class: "agent-explain" });
   const list = el("ul", { class: "agent-tweaks small", attrs: { "aria-label": "What changed" } });
@@ -169,7 +170,7 @@ export function mountReview(root: HTMLElement, host: HandHost): ReviewView {
   const fig = svgEl("svg", { class: "glyph-fig", role: "img" });
   const rubMarks = svgEl("g", { class: "glyph-rub" });
   const drawnG = svgEl("g", { class: "glyph-drawn" });
-  const figKey = el("p", { class: "small muted", text: "Thin grey lines are your writings; the dark line is the shape handstil fitted." });
+  const figKey = el("p", { class: "small muted", attrs: { id: "glyph-key" } });
   const redrawBtn = el("button", { class: "btn", text: "Rub out and redraw", attrs: { type: "button", "aria-pressed": "false" } });
   const againBtn = el("button", { class: "btn", text: "Write it again", attrs: { type: "button" } });
   const undoBtn = el("button", { class: "btn quiet", text: "Undo", attrs: { type: "button" } });
@@ -262,6 +263,7 @@ export function mountReview(root: HTMLElement, host: HandHost): ReviewView {
     const width = Math.max(1, glyph?.advance ?? 0.8);
     fig.setAttribute("viewBox", "-0.15 " + (-m.ascent - 0.15).toFixed(3) + " " + (width + 0.3).toFixed(3) + " " + (m.ascent + m.descent + 0.3).toFixed(3));
     fig.setAttribute("aria-label", "Your " + (samples.length === 1 ? "writing" : samples.length + " writings") + " of " + keyLabel(k) + " under the shape handstil fitted");
+    figKey.textContent = figureKeyWords(samples.length);
     const kept = [...fig.children].filter((n) => n === rubMarks || n === drawnG);
     fig.replaceChildren(svgEl("line", { x1: "-0.15", x2: String(width + 0.15), y1: "0", y2: "0", class: "glyph-base" }), svgEl("line", { x1: "-0.15", x2: String(width + 0.15), y1: String(-m.xHeight), y2: String(-m.xHeight), class: "glyph-x" }));
     for (const s of samples) {

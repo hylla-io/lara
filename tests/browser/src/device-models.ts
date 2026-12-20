@@ -217,7 +217,7 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       assert(converted.by === "reader" && converted.model === "qwen/qwen3.8-27b", "by " + String(converted.by) + ", model " + String(converted.model));
       const sent = state.outside[0]!;
       assert(sent.path === "chat/completions" && !sent.stream, "the reading went to " + sent.path);
-      assert(JSON.stringify(sent.body.provider) === JSON.stringify({ order: ["wafer", "sail-research", "together"], allow_fallbacks: false }), "provider routing " + JSON.stringify(sent.body.provider));
+      assert(JSON.stringify(sent.body.provider) === JSON.stringify({ order: ["wafer", "sail-research", "together"], only: ["wafer", "sail-research", "together"], allow_fallbacks: false }), "provider routing " + JSON.stringify(sent.body.provider));
       assert(!Object.keys(sent.headers).some((h) => h.toLowerCase() === "authorization"), "the page sent an authorization header");
       const region = String(converted.region);
       // At rest the text shows on the canvas, in the section's plate.

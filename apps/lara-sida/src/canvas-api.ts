@@ -153,6 +153,8 @@ export interface Settings {
   readonly chrome: { readonly mode: "zen" | "standard"; readonly corner: ChromeCorner };
   /** Absent until chosen. */
   readonly paper?: PaperDefault;
+  /** How the person writes, for every device (writing-settings.ts reads it); absent until chosen. */
+  readonly writing?: Readonly<Record<string, unknown>>;
 }
 
 export const DEFAULT_SETTINGS: Settings = { ink: { keep: "keep", level: "default" }, chrome: { mode: "zen", corner: "tr" } };
@@ -459,6 +461,7 @@ export function parseSettings(v: unknown): Settings {
       corner: oneOf(chrome?.corner, ["tl", "tr", "bl", "br"] as const) ?? d.chrome.corner,
     },
     ...(paper !== undefined ? { paper } : {}),
+    ...(rec(o?.writing) !== undefined ? { writing: rec(o?.writing)! } : {}),
   };
 }
 
@@ -531,8 +534,8 @@ export interface RegionShape {
 
 export const regionBody = (page: string, region: RegionShape): string => JSON.stringify({ page, region });
 
-export const convertBody = (o: { readonly page: string; readonly want: Want; readonly png: string; readonly width: number; readonly height: number }): string =>
-  JSON.stringify({ page: o.page, want: o.want, png: o.png, width: o.width, height: o.height });
+export const convertBody = (o: { readonly page: string; readonly want: Want; readonly png: string; readonly width: number; readonly height: number; readonly allCaps?: boolean }): string =>
+  JSON.stringify({ page: o.page, want: o.want, png: o.png, width: o.width, height: o.height, ...(o.allCaps === true ? { allCaps: true } : {}) });
 
 export const resultBody = (page: string, result: RegionResult): string => JSON.stringify({ page, result });
 
@@ -547,12 +550,15 @@ export interface SettingsPatch {
   readonly chrome?: Partial<Settings["chrome"]>;
   /** null forgets the paper for new pages. */
   readonly paper?: PaperDefault | null;
+  /** How the person writes, whole; null forgets it. */
+  readonly writing?: Readonly<Record<string, unknown>> | null;
 }
 
 /** The settings with a patch applied, as the server folds them (lara-delat applySettingsPatch). Pure. */
 export function withSettingsPatch(s: Settings, patch: SettingsPatch): Settings {
   const paper = patch.paper === undefined ? s.paper : (patch.paper ?? undefined);
-  return { ink: { ...s.ink, ...patch.ink }, chrome: { ...s.chrome, ...patch.chrome }, ...(paper !== undefined ? { paper } : {}) };
+  const writing = patch.writing === undefined ? s.writing : (patch.writing ?? undefined);
+  return { ink: { ...s.ink, ...patch.ink }, chrome: { ...s.chrome, ...patch.chrome }, ...(paper !== undefined ? { paper } : {}), ...(writing !== undefined ? { writing } : {}) };
 }
 
 export const settingsBody = (patch: SettingsPatch): string => JSON.stringify({ patch });

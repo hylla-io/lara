@@ -7,7 +7,7 @@
 import { API_HIDE, API_SHOW, API_STROKES } from "lara-sida";
 import { type CanvasApi, canvasMethods, isCanvasPath, isConvertPath, MAX_CONVERT_BODY } from "./canvas-api.ts";
 import { API_EXPORT, type Exporter } from "./export.ts";
-import { API_HAND, API_HAND_ADVISE, type HandApi, isHandPath, MAX_HAND_BODY } from "./hand-api.ts";
+import { API_HAND, API_HAND_ADVISE, API_HAND_TWEAK, type HandApi, isHandPath, MAX_HAND_BODY } from "./hand-api.ts";
 import { isNotebookPath, type Notebook } from "./notebook.ts";
 import { API_SEARCH_MEANING, isSectionsPath, sectionMethods, type SectionsApi } from "./sections-api.ts";
 import { originAllowed } from "./rules.ts";
@@ -68,7 +68,7 @@ export function bodyLimit(path: string): number {
   if (isConvertPath(path)) return MAX_CONVERT_BODY;
   if (path === API_OPS) return MAX_OPS_BODY;
   if (path === API_PROJECTS_ENTRY) return MAX_PROJECT_BODY;
-  return path === API_HAND || path === API_HAND_ADVISE ? MAX_HAND_BODY : MAX_BODY;
+  return path === API_HAND || path === API_HAND_ADVISE || path === API_HAND_TWEAK ? MAX_HAND_BODY : MAX_BODY;
 }
 
 /** Writes after which the searchable text may have changed. */
@@ -78,7 +78,7 @@ const tooLarge = (limit: number): Response => refuse(413, "too-large", "the requ
 
 /** The methods a path takes. */
 function methodsOf(path: string): readonly string[] {
-  if (isModelsPath(path)) return modelsMethods();
+  if (isModelsPath(path)) return modelsMethods(path);
   if (path === API_EXPORT) return ["GET"];
   if (path === API_OPS) return ["POST"];
   if (isTutorPath(path)) return tutorMethods(path);
@@ -176,6 +176,7 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
     if (path === API_HIDE) return json(200, { hidden: await deps.store.hide(page, body) });
     if (path === API_SHOW) return json(200, { shown: await deps.store.show(page, body) });
     return (
+      (await deps.models?.post(path, body)) ??
       (await deps.course?.post(path, body)) ??
       (await deps.tutor?.post(path, body)) ??
       (await deps.agent?.post(path, body)) ??

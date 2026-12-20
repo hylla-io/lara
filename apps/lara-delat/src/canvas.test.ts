@@ -103,3 +103,13 @@ test("two devices changing one region at once are a conflict; an entry of these 
   expect(changeOf(a)?.kind).toBe("canvas.region.set");
   expect(conflicts([{ at: 1, entry: a }, { at: 2, entry: b }]).map((c) => c.target)).toEqual(["region:p1/r1"]);
 });
+
+test("the writing part: a small object for every device, replaced whole, forgotten by null", () => {
+  const p = readSettingsPatch({ writing: { pen: { tip: "fineliner", width: 3 }, allCaps: true } }, "patch");
+  const s = applySettingsPatch(DEFAULT_SETTINGS, p);
+  expect(s.writing).toEqual({ pen: { tip: "fineliner", width: 3 }, allCaps: true });
+  expect(applySettingsPatch(s, readSettingsPatch({ ink: { level: "full" } }, "patch")).writing).toEqual(s.writing);
+  expect(applySettingsPatch(s, readSettingsPatch({ writing: null }, "patch")).writing).toBeUndefined();
+  expect(() => readSettingsPatch({ writing: "caps" }, "patch")).toThrow(ContractError);
+  expect(() => readSettingsPatch({ writing: { x: "y".repeat(2000) } }, "patch")).toThrow(ContractError);
+});

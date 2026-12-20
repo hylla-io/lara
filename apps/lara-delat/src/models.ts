@@ -10,6 +10,7 @@
  * Pure; no dependency.
  */
 import { ContractError, exactKeys } from "./entry.ts";
+import { THINK_JOBS } from "./think.ts";
 
 /**
  * The jobs a person chooses a model for. The voice is chosen where an explainer is played; listening and fixing
@@ -35,6 +36,8 @@ export interface JobChoice {
   readonly fallbacks?: readonly string[];
   /** OpenRouter only: the providers, in the order they are asked. */
   readonly providers?: readonly string[];
+  /** A chat job only ("Let it think"): whether the model may think before it answers; absent: the job's default (think.ts). */
+  readonly think?: boolean;
 }
 
 export type ModelChoices = { readonly [J in ModelJob]?: JobChoice };
@@ -67,8 +70,10 @@ function list(v: unknown, where: string, max: number, test: (x: unknown) => x is
 
 /** One job's choice: { route?, model?, fallbacks?, providers? }, with at least one part. */
 export function readJobChoice(v: unknown, where: string, job: ModelJob): JobChoice {
-  const r = exactKeys(v, where, [], job === "read" ? ["route", "model", "fallbacks", "providers"] : ["route", "model", "providers"]);
-  const out: { route?: ModelRoute; model?: string; fallbacks?: string[]; providers?: string[] } = {};
+  const keys = job === "read" ? ["route", "model", "fallbacks", "providers"] : ["route", "model", "providers"];
+  // "Let it think" goes with the jobs a chat model does (think.ts).
+  const r = exactKeys(v, where, [], THINK_JOBS.includes(job) ? [...keys, "think"] : keys);
+  const out: { route?: ModelRoute; model?: string; fallbacks?: string[]; providers?: string[]; think?: boolean } = {};
   if (r.route !== undefined) {
     if (!isModelRoute(r.route)) throw new ContractError(where + ".route must be one of " + MODEL_ROUTES.join(", "));
     out.route = r.route;
@@ -79,6 +84,10 @@ export function readJobChoice(v: unknown, where: string, job: ModelJob): JobChoi
   }
   if (r.fallbacks !== undefined) out.fallbacks = list(r.fallbacks, where + ".fallbacks", MAX_FALLBACKS, isChoiceModelId, "a model id");
   if (r.providers !== undefined) out.providers = list(r.providers, where + ".providers", MAX_PROVIDERS, isProviderSlug, "a provider slug");
+  if (r.think !== undefined) {
+    if (typeof r.think !== "boolean") throw new ContractError(where + ".think must be true or false");
+    out.think = r.think;
+  }
   if (Object.keys(out).length === 0) throw new ContractError(where + " changes nothing");
   return out;
 }

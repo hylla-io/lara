@@ -131,11 +131,11 @@ export function unitHref(id: string): string {
   return m === null ? courseHref({ kind: "today" }) : courseHref({ kind: "track", id: m[1]!, unit: Number(m[2]) });
 }
 
-/** The words over a tutor's reply: a hint says it is not the answer. */
-export function tutorWho(blocks: readonly TutorBlockView[]): string {
-  if (blocks.some((b) => b.kind === "answer")) return "Tutor · the answer";
-  if (blocks.some((b) => b.kind === "hint")) return "Tutor · a hint, not the answer";
-  return "Tutor";
+/** The words over a tutor's reply: a hint says it is not the answer. `who` names the speaker: "Agent" in the notebook's Agent sheet. */
+export function tutorWho(blocks: readonly TutorBlockView[], who = "Tutor"): string {
+  if (blocks.some((b) => b.kind === "answer")) return who + " · the answer";
+  if (blocks.some((b) => b.kind === "hint")) return who + " · a hint, not the answer";
+  return who;
 }
 
 /** After a hint on a problem or on a note that holds one, the next asks that do real work. */

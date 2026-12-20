@@ -100,7 +100,9 @@ describe("with the Mac off, through this device's connection", () => {
     expect(o).toMatchObject({ text: "Cauchy–Schwarz", result: "fixed", cost: { usd: 0.00002, kind: "reported" } });
     const body = JSON.parse(calls[0]!.body as string);
     expect(body.model).toBe("deepseek/deepseek-v4.1-flash");
-    expect(body.provider).toEqual({ order: ["wafer", "sail-research", "together"], allow_fallbacks: false });
+    expect(body.provider).toEqual({ order: ["wafer", "sail-research", "together"], only: ["wafer", "sail-research", "together"], allow_fallbacks: false });
+    // Fixing asks with thinking off.
+    expect(body.reasoning).toEqual({ enabled: false });
     expect(calls[0]!.headers?.["x-title"]).toBe("Lara");
     expect(JSON.stringify(body.messages)).toContain("Cauchy–Schwarz");
     expect(k.m.get(KV_USAGE)).toEqual({ day: "2026-12-20", tokens: 430 });

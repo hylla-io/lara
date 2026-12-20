@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { defaultTapRule } from "./gestures.ts";
-import { createOneFingerTap, fingerStyle, isPhoneSized, showsFingerHint, touchEnvOf } from "./touch-rules.ts";
+import { createOneFingerTap, FINGER_HINT, FINGER_HINT_PHONE, fingerHintWords, fingerStyle, insideAny, isPhoneSized, nearOutline, showsFingerHint, touchEnvOf } from "./touch-rules.ts";
 
 test("a phone is a touch screen with a short side under 600 CSS px; an iPad, a desktop touch screen or a Mac is not", () => {
   const cases: [string, Parameters<typeof isPhoneSized>[0], boolean][] = [
@@ -52,4 +52,28 @@ test("one finger tapped, case by case", () => {
   expect(run([["down", 1, 0, 0], ["cancel", 1, 0, 50]]).at(-1)).toBe(false);
   // After a two-finger touch ends, one finger taps again.
   expect(run([["down", 1, 0, 0], ["down", 2, 50, 20], ["up", 1, 0, 100], ["up", 2, 50, 110], ["down", 3, 0, 300], ["up", 3, 0, 380]]).at(-1)).toBe(true);
+});
+
+test("the hint's words: fingers on a phone, the Pencil on a larger screen", () => {
+  expect(fingerHintWords(true)).toBe(FINGER_HINT_PHONE);
+  expect(FINGER_HINT_PHONE).toBe("Fingers move the page. To draw with a finger: ≡ → More.");
+  expect(fingerHintWords(false)).toBe(FINGER_HINT);
+  expect(FINGER_HINT).toBe("Write with Apple Pencil. To draw with a finger: ≡ → More.");
+});
+
+test("keep-out rects: a point inside any, edges included; none, nothing", () => {
+  const rects = [{ x: 10, y: 10, w: 44, h: 44 }, { x: 300, y: 0, w: 20, h: 20 }];
+  const cases: [number, number, boolean][] = [[10, 10, true], [54, 54, true], [30, 30, true], [55, 30, false], [310, 10, true], [9.9, 30, false], [200, 200, false]];
+  for (const [x, y, inside] of cases) expect([x, y, insideAny(x, y, rects)]).toEqual([x, y, inside]);
+  expect(insideAny(30, 30, [])).toBe(false);
+});
+
+test("near a box's frame: within the band of any side, inside the box well clear of it is not", () => {
+  const box = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }, { x: 0, y: 50 }];
+  const cases: [number, number, boolean][] = [[50, 0, true], [50, -5, true], [50, 6, true], [50, 7, false], [50, 25, false], [104, 25, true], [-6, -6, false], [-4, -4, true], [100, 50, true]];
+  for (const [x, y, near] of cases) expect([x, y, nearOutline({ x, y }, box, 6)]).toEqual([x, y, near]);
+  // A turned box: a diamond.
+  const diamond = [{ x: 50, y: 0 }, { x: 100, y: 50 }, { x: 50, y: 100 }, { x: 0, y: 50 }];
+  expect(nearOutline({ x: 75, y: 25 }, diamond, 2)).toBe(true);
+  expect(nearOutline({ x: 50, y: 50 }, diamond, 2)).toBe(false);
 });

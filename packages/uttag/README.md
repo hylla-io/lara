@@ -19,8 +19,11 @@ interface Model {
   (`inputTokens`, `outputTokens`, `costUsd?`), `model` (the one that wrote the final answer),
   `models?` (every model that took part, when the adapter can tell), `provider?`, `providers?`, `raw?`.
 - Every failure is a `ModelError` with a `kind`: `refused-by-limits`, `provider-not-allowed`,
-  `unreachable`, `bad-response`, `aborted`, `provider-error` (with `status` for HTTP), or
-  `unsupported`. Its message is short and fixed: it never carries prompt text, model output, a
+  `unreachable`, `bad-response`, `aborted`, `provider-error` (with `status` for HTTP),
+  `out-of-room` (the model spent its whole allowance, often thinking, and wrote nothing), `cut-short` (its answer
+  was cut at the allowance), or `unsupported`. A failure the provider billed carries `usage` (tokens, thinking
+  tokens, the reported cost) and `finish`; `withLimits` books it at that cost with a `why`, never at the estimate.
+  `withRoom` asks again after `out-of-room` or `cut-short`: thinking off, then twice the allowance. Its message is short and fixed: it never carries prompt text, model output, a
   reply body or stderr. That raw text, when there is any, is on `error.detail`, which is not
   enumerable, so `String(error)`, `JSON.stringify(error)` and `Bun.inspect(error)` never show it.
   Read it only on purpose. No `ModelError` has a `cause`: a caught error (from `fetch` or a
@@ -49,7 +52,11 @@ export const echo: Model = {
   Chat Completions with text and image parts. The key is a function, read at each call.
   Structured output uses `response_format` `json_schema`; when the endpoint refuses it, the
   call is sent again with the schema in the system prompt, and the answer is checked.
-  `allowedProviders` (OpenRouter) is sent as `provider: { only, allow_fallbacks: false }`.
+  `allowedProviders` and `providerOrder` (OpenRouter) are sent as `provider: { order, only, allow_fallbacks: false }`,
+  one list standing for both when only one is given, so OpenRouter tries them in order and never leaves the list.
+  `Request.reasoning` (`"off"` / `"on"`) is sent to OpenRouter as `reasoning: { enabled }`, to no other endpoint
+  unless `reasoningControl: "openrouter"`; an endpoint that refuses it is asked again without it, once, and never sent
+  it again. `Response.finishReason` and `Response.reasoningTokens` say why the model stopped and how much it thought.
 - `claudeCode({ model, systemPrompt, isolation, bin?, spawn?, files? })`: the Claude Code CLI,
   headless: no tools (`--tools ""`), no MCP servers (`--strict-mcp-config`), no skills or slash
   commands, no saved session. The conversation goes on stdin. The system prompt goes in a file

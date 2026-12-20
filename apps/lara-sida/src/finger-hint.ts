@@ -1,6 +1,7 @@
 /**
- * The one calm line on a device where a finger does not draw: one finger tapped on the paper,
- * before any pen this session, says once per device how to write and how to draw with a finger.
+ * The one calm line where a finger does not draw: one finger tapped on the paper, before any pen
+ * this session, says once per device how fingers work and how to draw with one (on a phone-sized
+ * screen "Fingers move the page", on a larger one the Apple Pencil line).
  * Not a control: it takes no press (pointer-events none), fades (only appears and goes with
  * reduced motion: canvas.css), and a screen reader hears it once (a polite live region).
  * It listens on the canvas itself, so the page's own handlers stay as they are; a press the page
@@ -8,16 +9,18 @@
  */
 import type { DeviceKeep } from "./device-keep.ts";
 import { defaultTapRule } from "./gestures.ts";
-import { createOneFingerTap, FINGER_HINT, FINGER_HINT_KEY, FINGER_HINT_MS, showsFingerHint } from "./touch-rules.ts";
+import { createOneFingerTap, FINGER_HINT_KEY, FINGER_HINT_MS, fingerHintWords, showsFingerHint } from "./touch-rules.ts";
 
 export interface FingerHintDeps {
   readonly canvas: HTMLElement;
   readonly host: HTMLElement;
   readonly fingerDraws: () => boolean;
+  /** A phone-sized touch screen: the line speaks of fingers, not the Pencil. */
+  readonly phone: boolean;
   readonly keep: Pick<DeviceKeep, "get" | "set">;
 }
 
-export function installFingerHint(deps: FingerHintDeps): { readonly el: HTMLElement } {
+export function installFingerHint(deps: FingerHintDeps): { readonly el: HTMLElement; readonly showing: () => boolean } {
   const el = document.createElement("p");
   el.id = "finger-hint";
   el.className = "finger-hint";
@@ -30,7 +33,7 @@ export function installFingerHint(deps: FingerHintDeps): { readonly el: HTMLElem
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const show = (): void => {
-    el.textContent = FINGER_HINT;
+    el.textContent = fingerHintWords(deps.phone);
     el.classList.add("show");
     void deps.keep.set(FINGER_HINT_KEY, "1");
     if (timer !== null) clearTimeout(timer);
@@ -59,5 +62,5 @@ export function installFingerHint(deps: FingerHintDeps): { readonly el: HTMLElem
   deps.canvas.addEventListener("pointermove", (e) => feed(e, "move"));
   deps.canvas.addEventListener("pointerup", (e) => feed(e, "up"));
   deps.canvas.addEventListener("pointercancel", (e) => feed(e, "cancel"));
-  return { el };
+  return { el, showing: () => timer !== null };
 }

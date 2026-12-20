@@ -3,3 +3,6 @@ dist/
 .DS_Store
 data/
 lara.local.json
+
+# board attachments and local agent state: never in the public repo
+.hylla/

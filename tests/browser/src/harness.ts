@@ -3,24 +3,29 @@
  * each page that turns every console error, page error, failed request and error status into a
  * failure.
  */
-import type { Page } from "playwright";
+import type { Page, Request } from "playwright";
 
 export interface Outcome {
   readonly name: string;
   readonly error?: string;
+  /** How long the step took, in milliseconds. */
+  readonly ms?: number;
 }
 
 export class Suite {
   readonly outcomes: Outcome[] = [];
 
   async step(name: string, run: () => Promise<void>): Promise<void> {
+    const t0 = performance.now();
     try {
       await run();
-      this.outcomes.push({ name });
+      await settleAll(name);
+      this.outcomes.push({ name, ms: Math.round(performance.now() - t0) });
       console.log("ok   " + name);
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
-      this.outcomes.push({ name, error });
+      await settleAll(name);
+      this.outcomes.push({ name, error, ms: Math.round(performance.now() - t0) });
       console.log("FAIL " + name + "\n     " + error.split("\n").join("\n     "));
     }
   }
@@ -34,8 +39,43 @@ export function assert(cond: unknown, message: string): asserts cond {
   if (!cond) throw new Error(message);
 }
 
+/** Every page a watch is on and that is still open: a step ends only once each of them is quiet. */
+const watched = new Set<Page>();
+
+/** How long a step's end waits for a page to say it is quiet; past it the next step goes on (and its watch sees the rest). */
+const SETTLE_MS = 5000;
+
+/**
+ * Waits until the page's own requests are answered, as far as the page says so: the shell's sync dot is not "saving"
+ * (#app[data-sync]) and the Library is not drawing or fetching previews (html[data-library-drawing]). A step that left a
+ * page mid-save would otherwise hand the next step a "request … cancelled" when that one navigates. A page that is
+ * closed or navigating answers nothing and is left as it is.
+ */
+export async function settle(page: Page, ms = SETTLE_MS): Promise<boolean> {
+  const until = Date.now() + ms;
+  for (;;) {
+    if (page.isClosed()) return true;
+    let quiet: boolean;
+    try {
+      quiet = await page.evaluate(() => document.getElementById("app")?.dataset.sync !== "saving" && !document.documentElement.hasAttribute("data-library-drawing"));
+    } catch {
+      return true;
+    }
+    if (quiet) return true;
+    if (Date.now() > until) return false;
+    await Bun.sleep(25);
+  }
+}
+
+async function settleAll(step: string): Promise<void> {
+  const loud = await Promise.all([...watched].map(async (p) => ((await settle(p)) ? null : p.url())));
+  for (const url of loud) if (url !== null) console.log("note " + step + ": " + url + " was still saving or drawing " + SETTLE_MS / 1000 + " s after the step");
+}
+
 /** Collects what went wrong on a page; take() empties it. */
 export function watchPage(page: Page): { take(): string[] } {
+  watched.add(page);
+  page.on("close", () => watched.delete(page));
   let found: string[] = [];
   page.on("console", (m) => {
     if (m.type() === "error") found.push("console error: " + m.text());
@@ -50,6 +90,33 @@ export function watchPage(page: Page): { take(): string[] } {
       const out = found;
       found = [];
       return out;
+    },
+  };
+}
+
+/**
+ * Counts the page's own requests that match, from now: how many it started, and how many are still in flight. A step
+ * waits on it for a state ("asked twice, and answered") before it leaves a page whose last request has no mark on screen.
+ */
+export function countRequests(page: Page, match: (r: Request) => boolean): { started(): number; inFlight(): number; stop(): void } {
+  let started = 0;
+  let ended = 0;
+  const on = (r: Request): void => {
+    if (match(r)) started += 1;
+  };
+  const off = (r: Request): void => {
+    if (match(r)) ended += 1;
+  };
+  page.on("request", on);
+  page.on("requestfinished", off);
+  page.on("requestfailed", off);
+  return {
+    started: () => started,
+    inFlight: () => started - ended,
+    stop() {
+      page.off("request", on);
+      page.off("requestfinished", off);
+      page.off("requestfailed", off);
     },
   };
 }

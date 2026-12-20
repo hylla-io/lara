@@ -21,6 +21,7 @@ import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
 import { chooseTool, draw } from "./notebook.ts";
 import { startServer } from "./server.ts";
 import { type PenPoint, penLine, penLoop } from "./strokes.ts";
+import { PALM_AFTER_MS } from "../../../apps/lara-sida/src/canvas-palm.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
 const DARK_PAPER = "#26282e";
@@ -86,6 +87,20 @@ function paperMarks(box: { x: number; y: number; w: number; h: number }): number
 }
 
 /** Runs in the page: a finger's quick tap at a point of the canvas. */
+/** Runs in every document: keeps the time of the Pencil's last lift, on the page's clock. */
+function recordPenLifts(): void {
+  for (const type of ["pointerup", "pointercancel"]) {
+    addEventListener(type, (e) => {
+      if ((e as PointerEvent).pointerType === "pen") (window as unknown as { penUpAt: number }).penUpAt = e.timeStamp;
+    }, true);
+  }
+}
+
+/** The palm guard's window after the Pencil's last lift has passed, read on the page's clock: a finger now is a finger. */
+async function pastPalmWindow(page: Page): Promise<void> {
+  await page.waitForFunction((ms) => performance.now() - ((window as unknown as { penUpAt?: number }).penUpAt ?? -Infinity) > ms, PALM_AFTER_MS);
+}
+
 function fingerTap(args: { x: number; y: number; id: number }): void {
   const t = document.querySelector("#ink")!;
   const o = t.getBoundingClientRect();
@@ -126,6 +141,7 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
         const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2, colorScheme: scheme });
         // Dark paper, as on the iPad in the photo; light is the app's own paper.
         if (scheme === "dark") await ctx.addInitScript((k) => localStorage.setItem(k, JSON.stringify({ colour: "dark", style: "plain" })), "lara-paper:" + pg);
+        await ctx.addInitScript(recordPenLifts);
         const page = await ctx.newPage();
         const watch = watchPage(page);
         const w = name === "ipad" ? 180 : 120;
@@ -215,6 +231,8 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
         await suite.step("objects (" + tag + "): a finger tap shows the frame and one 44-point handle; a tap elsewhere takes them away; the keyboard picks and moves it", async () => {
           await chooseTool(page, "pen");
           const r = (await regions(page, base, pg))[0]!;
+          // A finger landing within the palm window after the last step's Pencil lift is a palm, and picks nothing.
+          await pastPalmWindow(page);
           await page.evaluate(fingerTap, { x: r.rect.x + r.rect.w / 2, y: r.rect.y + r.rect.h / 2, id: pointer++ });
           await page.locator("#agent-pick").waitFor({ state: "visible" });
           await eventually("its handle shows", async () => (await page.locator(handle(id)).evaluate((h) => getComputedStyle(h).opacity)) === "1");

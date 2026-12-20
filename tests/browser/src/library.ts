@@ -531,7 +531,6 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
       if (scheme === "light") await checkKeyboard(p, "library phone notes");
       await p.click("#lib-back");
       await p.locator("#lib-side").waitFor();
-      await optionsOf(p, note).catch(() => undefined);
       noErrors(w, "phone " + scheme);
       await pctx.close();
     });

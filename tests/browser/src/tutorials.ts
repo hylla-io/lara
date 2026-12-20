@@ -94,8 +94,9 @@ const videoState = (page: Page) => page.evaluate(() => {
 });
 const currentChapter = (page: Page) => page.evaluate(() => [...document.querySelectorAll("#tut-chapters .row")].findIndex((b) => b.getAttribute("aria-current") === "true"));
 
-export async function tutorialSteps(suite: Suite, browser: Browser, shots: string, only: readonly string[] | null = null): Promise<void> {
-  for (const l of TUTORIALS) {
+/** parts: the tutorials played, the Help page, or both (the suite runs the two as separate units, in parallel). */
+export async function tutorialSteps(suite: Suite, browser: Browser, shots: string, only: readonly string[] | null = null, parts: "all" | "play" | "help" = "all"): Promise<void> {
+  for (const l of parts === "help" ? [] : TUTORIALS) {
     if (l.tutorial.rebuilding === true || (only !== null && !only.includes(l.tutorial.id))) continue;
     await suite.step("tutorial " + l.number + " (" + l.tutorial.title + "): every step runs on the real pages", async () => {
       let watch: { take(): string[] } | null = null;
@@ -104,7 +105,7 @@ export async function tutorialSteps(suite: Suite, browser: Browser, shots: strin
     });
   }
 
-  if (only !== null) return;
+  if (only !== null || parts === "play") return;
   const server = await startServer();
   const media = await tempDir("lara-help-media-");
   try {

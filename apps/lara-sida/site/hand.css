@@ -45,26 +45,18 @@ html.walk-open,html.walk-open body{overflow:hidden}
 .walk-side{position:absolute;top:calc(var(--sat) + 76px)}
 .walk[data-side=left] .walk-side{left:calc(var(--sal) + 12px)}
 .walk[data-side=right] .walk-side{right:calc(var(--sar) + 12px)}
-.walk-tools{position:relative;display:flex;flex-direction:column;gap:8px}
+.walk-tools{position:relative;display:flex;flex-direction:column;gap:var(--space-2)}
 .walk-tool{width:44px;height:44px;border-radius:50%;border:1px solid var(--line-2);background:var(--glass);color:var(--ink-2);display:grid;place-items:center;padding:0;touch-action:manipulation}
 .walk-tool[hidden]{display:none}
-.walk-tool .i,.walk-tip .i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.walk-tool .i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 /* the chosen tool: a heavy ring and the ink's own colour, not colour alone */
 .walk-tool[aria-pressed=true]{border:2.5px solid var(--ink);color:var(--ink);background:var(--paper)}
-.walk-size-box{position:absolute;top:52px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;border-radius:24px;background:var(--glass);border:1px solid var(--line-2)}
-.walk[data-side=left] .walk-size-box{left:52px}
-.walk[data-side=right] .walk-size-box{right:52px}
-.walk-size-box[hidden]{display:none}
-.walk-size-num{font-size:12px;color:var(--ink-2);font-variant-numeric:tabular-nums;min-width:44px;text-align:center}
-.walk-panel{position:absolute;top:0;width:min(300px,calc(100vw - 88px));padding:12px 14px;background:var(--paper);border:1px solid var(--line-2);border-radius:var(--r);box-shadow:0 8px 24px rgba(0,0,0,.14);display:grid;gap:6px}
+.walk-panel{position:absolute;top:0;width:min(340px,calc(100vw - 88px));padding:var(--space-3);background:var(--paper);border:1px solid var(--line-2);border-radius:var(--r);box-shadow:0 8px 24px rgba(0,0,0,.14);display:grid;gap:var(--space-2)}
 .walk[data-side=left] .walk-panel{left:56px}
 .walk[data-side=right] .walk-panel{right:56px}
 .walk-panel[hidden]{display:none}
 .walk-panel p{margin:0}
-.walk-tips{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
-.walk-tip{min-height:52px;display:grid;justify-items:center;gap:2px;padding:4px;border:1px solid var(--line-2);border-radius:var(--r-s);background:transparent;color:var(--ink-2);font-size:13px}
-.walk-tip[aria-pressed=true]{border:2.5px solid var(--ink);color:var(--ink);font-weight:600}
-.walk-panel .walk-range{grid-template-columns:1fr minmax(0,7rem);grid-template-areas:"l n" "r r";gap:0 8px}
+.walk-panel .walk-range{grid-template-columns:1fr minmax(0,7rem);grid-template-areas:"l n" "r r";gap:0 var(--space-2)}
 .walk-panel .walk-range label{grid-area:l;font-size:14px}
 .walk-panel .walk-range input{grid-area:r}
 .walk-panel .walk-range .num{grid-area:n;text-align:right}

@@ -4,8 +4,10 @@
  * new pages: kept in the Mac's settings (lara-delat Settings.writing), with "Only on this device" to
  * keep a device's own (under WRITING_HERE_KEY), and "Use everywhere" to share it again.
  *
- * The eraser's size (in points, eraser-size.ts) rides in the same setting, so a size dragged in
- * training or in the notebook is the one every device uses.
+ * The sizes of the eraser and the pen (in points, tool-sizes.ts) and the eraser's way (precise or
+ * whole strokes) ride in the same setting, so a size dragged in training or in the notebook is the
+ * one every device uses. An older setting's `eraser` (its size in points) is read when there is no
+ * toolSizes, so nothing kept is lost.
  *
  * Training ("My hand" › Pen and tip) and the notebook (≡ › More › Pen) read and write the same
  * setting, through the same view (hand-try-view.ts mountPen). Before a device has the setting, what
@@ -13,16 +15,23 @@
  */
 import { ALL_CAPS_KEY } from "./hand-caps.ts";
 import { DEFAULT_PEN, parsePenProfile, PEN_PROFILE_KEY, type PenProfile } from "./pen-profile.ts";
-import { ERASER_PT, parseEraserPt } from "./eraser-size.ts";
+import { ERASER_SIZE, parseEraserMode, parseEraserSize, ptOfPx, type EraserMode, type ToolSizes } from "./tool-sizes.ts";
 
 export interface Writing {
   readonly pen: PenProfile;
   readonly allCaps: boolean;
-  /** The eraser's size in points (eraser-size.ts); the start size until one is dragged. */
-  readonly eraser: number;
+  /** The eraser's and the pen's sizes in points (tool-sizes.ts); the pen's is its profile's width. */
+  readonly toolSizes: ToolSizes;
+  /** The eraser's way (tool-sizes.ts); precise unless chosen. */
+  readonly eraserMode: EraserMode;
 }
 
-export const DEFAULT_WRITING: Writing = { pen: DEFAULT_PEN, allCaps: false, eraser: ERASER_PT.start };
+export const DEFAULT_WRITING: Writing = withPen(DEFAULT_PEN, false);
+
+/** A writing setting with this pen and all caps, the eraser as it starts. */
+function withPen(pen: PenProfile, allCaps: boolean): Writing {
+  return { pen, allCaps, toolSizes: { eraser: ERASER_SIZE.start, pen: ptOfPx(pen.width) }, eraserMode: "precise" };
+}
 
 /** This device's own writing setting, when it keeps one ("Only on this device"). */
 export const WRITING_HERE_KEY = "lara.writing.thisDevice";
@@ -40,12 +49,13 @@ export function parseWriting(value: unknown): Writing {
   }
   if (typeof v !== "object" || v === null || Array.isArray(v)) return DEFAULT_WRITING;
   const o = v as Record<string, unknown>;
-  return { pen: parsePenProfile(o.pen), allCaps: o.allCaps === true, eraser: parseEraserPt(o.eraser) };
+  const pen = parsePenProfile(o.pen);
+  return { pen, allCaps: o.allCaps === true, toolSizes: { eraser: parseEraserSize(o.toolSizes, o.eraser), pen: ptOfPx(pen.width) }, eraserMode: parseEraserMode(o.eraserMode, o.eraser) };
 }
 
 /** The setting as the Mac keeps it: a small JSON object. */
-export function writingPart(w: Writing): { pen: PenProfile; allCaps: boolean; eraser: number } {
-  return { pen: { ...w.pen }, allCaps: w.allCaps, eraser: w.eraser };
+export function writingPart(w: Writing): { pen: PenProfile; allCaps: boolean; toolSizes: ToolSizes; eraserMode: EraserMode } {
+  return { pen: { ...w.pen }, allCaps: w.allCaps, toolSizes: { eraser: w.toolSizes.eraser, pen: ptOfPx(w.pen.width) }, eraserMode: w.eraserMode };
 }
 
 export interface LocalStore {
@@ -66,7 +76,7 @@ export function effectiveWriting(shared: unknown, local: LocalStore): { readonly
   const cached = local.get(WRITING_SHARED_KEY);
   if (cached !== null) return { writing: parseWriting(cached), here: false };
   const pen = local.get(PEN_PROFILE_KEY);
-  return { writing: { pen: pen === null ? DEFAULT_PEN : parsePenProfile(pen), allCaps: local.get(ALL_CAPS_KEY) === "true", eraser: ERASER_PT.start }, here: false };
+  return { writing: withPen(pen === null ? DEFAULT_PEN : parsePenProfile(pen), local.get(ALL_CAPS_KEY) === "true"), here: false };
 }
 
 export interface WritingSaid {

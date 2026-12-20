@@ -186,6 +186,8 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
     const original = (await storedStrokes(page, base, "more-smooth"))[0]!.id;
     await chooseTool(page, "select");
     await draw(page, [{ x: 100, y: 300, pressure: 0.4 }, { x: 100, y: 300, pressure: 0.4 }]);
+    // One stroke: Smooth and Back to my ink are under the bar's More.
+    await page.click("#select-more");
     await page.locator("#select-smooth").waitFor({ state: "visible" });
     await page.click("#select-smooth");
     await eventually("a smooth stroke with the writing kept is stored", async () => {

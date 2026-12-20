@@ -269,9 +269,14 @@ const walkView = mountWalk(must<HTMLElement>("#walk"), {
   },
   setPen: keepPen,
   // The eraser's size is the writing setting's, for every device (writing-settings.ts).
-  eraser: () => writingStore.now().eraser,
+  eraser: () => writingStore.now().toolSizes.eraser,
   setEraser(pt, done) {
-    if (done && pt !== writingStore.now().eraser) void writingStore.set({ ...writingStore.now(), eraser: pt });
+    const now = writingStore.now();
+    if (done && pt !== now.toolSizes.eraser) void writingStore.set({ ...now, toolSizes: { ...now.toolSizes, eraser: pt } });
+  },
+  eraserMode: () => writingStore.now().eraserMode,
+  setEraserMode(m) {
+    if (m !== writingStore.now().eraserMode) void writingStore.set({ ...writingStore.now(), eraserMode: m });
   },
 });
 const review = mountReview(must<HTMLElement>("#review"), host);

@@ -6,7 +6,7 @@ describe("the pen profile", () => {
   test("reads what it can and defaults the rest", () => {
     expect(parsePenProfile(null)).toEqual(DEFAULT_PEN);
     expect(parsePenProfile("not json")).toEqual(DEFAULT_PEN);
-    expect(parsePenProfile('{"tip":"pencil","width":4.2,"pressure":"firm","steady":2}')).toEqual({ tip: "pencil", width: 4, pressure: "firm", steady: 1, predict: false });
+    expect(parsePenProfile('{"tip":"pencil","width":4.23,"pressure":"firm","steady":2}')).toEqual({ tip: "pencil", width: 4.2, pressure: "firm", steady: 1, predict: false });
     expect(parsePenProfile({ tip: "brush", width: 99, pressure: "hard", steady: -1 })).toEqual({ tip: "pen", width: 6, pressure: "even", steady: 0, predict: false });
     expect(parsePenProfile({ predict: true }).predict).toBe(true);
   });
@@ -49,6 +49,7 @@ describe("the pen profile", () => {
   });
 
   test("in one line", () => {
-    expect(penWords(DEFAULT_PEN)).toBe("Pen, 3 px, even, a little steadied");
+    // The width in points on the glass (a point is 1/72 inch), never pixels.
+    expect(penWords(DEFAULT_PEN)).toBe("Pen, 1.6 pt, even, a little steadied");
   });
 });

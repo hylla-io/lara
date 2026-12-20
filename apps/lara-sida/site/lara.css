@@ -925,22 +925,34 @@ span.bmath{display:block}
 .m-steps{margin:8px 0 0;padding:0;list-style:none}
 .m-steps li{padding:8px 0;border-bottom:1px solid var(--line)}
 
-/* ---- the pen's tips and sizes (tip-icons.ts, size-slider.ts): "My hand" › Pen and tip, the walk, and the notebook's ≡ › More › Pen ---- */
-.tip-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5rem,1fr));gap:8px}
-.tip-card{position:relative;display:grid;grid-template-columns:28px 1fr;grid-template-areas:"i n" "s s";align-items:center;gap:2px 8px;min-height:44px;padding:8px 10px;border:1px solid var(--line-2);border-radius:var(--r-s);background:var(--paper);color:var(--ink);text-align:left;font:inherit}
-.tip-card .tip-icon{grid-area:i;width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.tip-card .tip-name{grid-area:n;font-weight:560}
-.tip-card .tip-line{grid-area:s;display:block;color:var(--ink)}
-.tip-card .tip-sample{display:block;width:100%;max-width:150px;height:30px}
-.tip-card .tip-tick{position:absolute;top:6px;right:8px;font-weight:700;visibility:hidden}
-.tip-card[aria-pressed=true]{border:2.5px solid var(--ink);padding:6.5px 8.5px}
-.tip-card[aria-pressed=true] .tip-tick{visibility:visible}
-.tip-card:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-.width-num{display:inline-flex;align-items:center;justify-content:flex-end;gap:8px}
-.width-dot{display:inline-block;border-radius:50%;background:var(--ink);flex:none}
-.size-slider{position:relative;width:44px;height:168px;display:grid;place-items:center;touch-action:none;cursor:ns-resize;border-radius:22px}
-.size-slider:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-.size-track{position:relative;width:4px;height:140px;border-radius:2px;background:var(--line-2)}
-.size-thumb{position:absolute;left:50%;transform:translate(-50%,50%);border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--paper)}
-.size-ring{position:fixed;z-index:90;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:50%;border:1.5px solid var(--ink);background:color-mix(in srgb,var(--ink) 8%,transparent);pointer-events:none}
-.size-ring[hidden]{display:none}
+/* ---- the Pen and Eraser panels, one for every place they open (tool-panels.ts, size-slider.ts): the notebook's pill,
+   ≡ › More › Pen, "My hand" › Pen and tip, and the walk's tools. The width or size is dragged beside the choices. ---- */
+.tool-panel{display:flex;gap:var(--space-3);align-items:stretch}
+.tool-panel .pop-col{display:flex;flex-direction:column;gap:var(--space-2);min-width:0;flex:1}
+.tool-panel .tips{display:flex;flex-direction:column;gap:var(--space-1)}
+.tool-panel .tip{display:flex;align-items:center;gap:var(--space-3);min-height:var(--row-h);padding:0 var(--space-3);border:1px solid transparent;border-radius:var(--r-s);background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.tool-panel .tip .tip-name{flex:1;min-width:4.5em;display:flex;flex-direction:column;line-height:1.25;font-weight:560}
+.tool-panel .tip .tip-name b{font-weight:560}
+.tool-panel .tip .tip-name .small{font-weight:400}
+.tool-panel .tip .tip-line{display:block;flex:0 1 96px;min-width:36px;height:28px;color:var(--pen)}
+.tool-panel .tip .tip-sample{display:block;width:100%;height:28px}
+/* Chosen: a frame, a shaded ground and a check, never the colour alone. */
+.tool-panel .tip>.i.sm{visibility:hidden;flex:none}
+.tool-panel .tip[aria-pressed=true]{border-color:var(--ink);background:var(--sunk)}
+.tool-panel .tip[aria-pressed=true]>.i.sm{visibility:visible}
+.tool-panel .tip:focus-visible,.size-slider:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.size-field{display:flex;flex-direction:column;align-items:center;gap:var(--space-1)}
+.size-label{font-size:13px;font-weight:560;color:var(--ink-2)}
+.size-value{min-width:3.5em;font-size:13px;text-align:center;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.size-slider{position:relative;flex:1;width:44px;min-height:160px;border-radius:22px;touch-action:none;cursor:ns-resize}
+.size-track{position:absolute;left:50%;top:14px;bottom:14px;width:6px;transform:translateX(-50%);border-radius:3px;background:var(--line-2);overflow:hidden}
+.size-fill{position:absolute;left:0;right:0;bottom:0;height:calc(var(--f,0) * 100%);background:var(--accent)}
+.size-thumb{position:absolute;left:50%;bottom:calc(14px + var(--f,0) * (100% - 28px));width:28px;height:28px;transform:translate(-50%,50%);border-radius:50%;background:var(--surface);border:2px solid var(--accent);box-shadow:var(--shadow)}
+/* The size for real, at the middle of the screen, while it is dragged. */
+.size-preview{position:fixed;left:50%;top:50%;z-index:90;transform:translate(-50%,-50%);border-radius:50%;pointer-events:none}
+.size-preview[hidden]{display:none}
+.size-preview[data-kind=eraser]{border:2px solid var(--ink);box-shadow:0 0 0 2px var(--bg);background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.size-preview[data-kind=pen]{background:var(--pen);box-shadow:0 0 0 2px var(--bg)}
+
+/* ============ the spacing scale: every gap is one of these (the notebook's panel follows it; tests/browser notebook-tools.ts) ============ */
+:root{--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--row-h:48px}

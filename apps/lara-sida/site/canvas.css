@@ -419,3 +419,65 @@ body.notebook .app { background: var(--page-paper, var(--paper)); }
 .page-gone .btn { min-height: 44px; }
 :root[data-page-gone] #ink { cursor: not-allowed; }
 #deleted-pages-list .btn, #erased-list .btn { min-height: 44px; }
+
+/* ---- the ≡ panel's rhythm (lara.css --space-*): rows 48 px with 12 px sides and 12 px from icon to word; 8 px between
+   the parts of a group, 16 px between groups; no gap between ruled rows; every part of a column starts at one left edge.
+   The browser step "rhythm" in tests/browser/src/notebook-tools.ts measures it, so it cannot drift. ---- */
+#shell-menu > * { margin-top: 0; margin-bottom: 0; }
+#shell-menu > * + * { margin-top: var(--space-2); }
+#shell-menu > .menu-sync { padding: 0 var(--space-3); margin-left: 0; margin-right: 0; }
+#shell-menu h2 { margin: var(--space-4) 0 var(--space-2); padding: 0 var(--space-3); }
+#shell-menu > h2 { margin-top: var(--space-4); }
+#shell-menu .page-head { gap: var(--space-2); }
+#shell-menu .menu-tools { gap: var(--space-2); }
+/* The first level: one list of rows, each an icon and a word, ruled apart, none boxed. */
+.nb-rows.first > li > .btn, .nb-rows.first > li > .btns > .btn { min-height: var(--row-h); padding: 0 var(--space-3); gap: var(--space-3); border-color: transparent; background: none; box-shadow: none; border-radius: var(--r-s); }
+.nb-rows.first > li > .btn:hover, .nb-rows.first > li > .btns > .btn:hover:not(:disabled) { background: var(--sunk); }
+.nb-rows.first > li > .btns.undo-row { gap: var(--space-2); }
+.nb-rows.first .btn svg.i, .nb-rows .more > summary svg.i { width: 20px; height: 20px; }
+.nb-rows .more > summary { min-height: var(--row-h); padding: 0 var(--space-3); gap: var(--space-3); }
+.nb-rows .more > summary .t { line-height: 1.25; }
+.nb-rows .more > summary .t span { font-size: 13.5px; }
+.nb-rows .more > .body { padding: 0 var(--space-3) var(--space-4); gap: var(--space-2); }
+.nb-rows .more > .body > * { margin-top: 0; margin-bottom: 0; }
+.nb-rows > li > .set { min-height: var(--row-h); padding: 2px var(--space-3); line-height: 1.25; }
+.menu .sets .set { padding: 0; gap: var(--space-2) var(--space-4); }
+/* A quiet button's word lines up with the words beside it: its own side room hangs out to the left. */
+.nb-rows .more > .body .btns > .btn.quiet:first-child { margin-left: calc(-1 * var(--space-3)); padding: 0 var(--space-3); }
+#paper .paper-said:has(> #paper-said:empty):has(> #paper-offer[hidden]) { display: none; }
+#paper .guides-row { flex-direction: column; align-items: flex-start; gap: var(--space-1); }
+#nb-more > .body > .nb-rows { margin-top: var(--space-2); }
+#nb-more .write-btns { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+#nb-more .write-btns .btn { padding: 0 var(--space-3); gap: var(--space-2); white-space: nowrap; }
+.menu .swatches { padding: 0; }
+/* The colours and widths on one line on an iPad: the notebook's panel is wide enough for seven 44 px targets. */
+@container app (min-width: 600px) { body.notebook .menu { width: min(380px, calc(100% - 20px)); } }
+/* Every swatch has a ring, so a dark one reads on a dark ground and a light one on a light ground. */
+.sw:not(.w) i, .pop-swatches i, .paper-colour i { box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 2.5px var(--ink-3); }
+/* ≡ › More › Pen: training's view, spaced as the panel. */
+#nb-pen > * { margin-top: 0; margin-bottom: 0; }
+#nb-pen > .pen-row:not(:first-child), #nb-pen > .hand-switch { margin-top: var(--space-2); }
+.nb-pen .hand-label { margin: 0 0 var(--space-1); }
+/* Projects, opened from the chip: rows as the panel's. */
+#shell-menu .proj-view { gap: var(--space-2); padding: 0 0 var(--space-2); }
+#shell-menu .proj-view > * { margin-top: 0; margin-bottom: 0; }
+#shell-menu .proj-row .proj-line .row { min-height: var(--row-h); padding-top: 0; padding-bottom: 0; line-height: 1.25; }
+/* The Agent's sheet (Do and Explain): the same 8 px between its parts. */
+.note-tutor, .note-tutor .nt-head { gap: var(--space-2); }
+
+/* ---- the tool pill, its two panels and the sizes dragged in them (pill-pops.ts, size-slider.ts) ---- */
+.toolpill .pill-grip { cursor: grab; color: var(--ink-3); touch-action: none; }
+.toolpill .pill-grip .i { width: 18px; height: 18px; }
+.toolpill .tool[aria-expanded="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.tool-pop { position: absolute; left: 0; top: 0; z-index: 35; width: max-content; max-width: calc(100% - 16px); padding: var(--space-3); border-radius: var(--r-l); background: var(--bg); border: 1px solid var(--line); box-shadow: var(--shadow-lift); }
+.tool-pop[hidden] { display: none; }
+/* The panels' content is the one Pen and Eraser panel (lara.css .tool-panel); here only the colours. */
+.tool-pop .pop-swatches { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: 0 var(--space-1); }
+.pop-swatches i[data-ink="ink"] { background: var(--pen); }
+.pop-swatches i[data-ink="blue"] { background: var(--pen-blue); }
+.pop-swatches i[data-ink="red"] { background: var(--pen-red); }
+.pop-swatches i[data-ink="green"] { background: var(--pen-green); }
+.tool-pop .writing-said { padding: 0 var(--space-1); max-width: 16rem; }
+.tool-pop .writing-said:not(:has(p:not(:empty))):has(.btn[hidden]) { display: none; }
+/* The selection's bar sits by the selection (placed from the page); an empty box's says so quietly. */
+.selbar[data-empty] .bar-words { color: var(--ink-3); }

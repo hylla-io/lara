@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Stroke } from "linje";
-import { penWordsPt, clampZoom, glideView, NATURAL_X_HEIGHT_MM, panBy, parseZoom, penPt, PX_PER_MM, sheetOf, sizeWords, stageToPage, strokeToPage, unitsToMm, viewShowing, visiblePage, WALK_X_HEIGHT, xHeightMm, ZOOM, zoomAt } from "./hand-surface.ts";
+import { clampZoom, glideView, NATURAL_X_HEIGHT_MM, panBy, parseZoom, penPt, PX_PER_MM, sheetOf, sizeWords, stageToPage, strokeToPage, unitsToMm, viewShowing, visiblePage, WALK_X_HEIGHT, xHeightMm, ZOOM, zoomAt } from "./hand-surface.ts";
 
 const stage = { width: 1180, height: 820 };
 const stroke = (pts: readonly [number, number][]): Stroke => ({ meta: { id: "s", tool: "pen", color: "#000", baseWidth: 3, seed: 1, device: "pencil" }, samples: pts.map(([x, y], i) => ({ x, y, t: i * 8, pressure: 0.5, tiltX: 20, tiltY: 0 })) });
@@ -83,7 +83,7 @@ test("a glide eases from one view to the other and ends exactly there", () => {
   expect(glideView(a, b, 0.5).x).toBeGreaterThan(50);
 });
 
-test("the pen's line says its width in points", () => {
-  expect(penWordsPt("Pen, 3 px, even, a little steadied", 3)).toBe("Pen, 1.6 pt, even, a little steadied");
-  expect(penWordsPt("Fineliner, 4.5 px, firm press", 4.5)).toBe("Fineliner, 2.5 pt, firm press");
+test("a pen width in CSS pixels is said in points on the glass", () => {
+  expect(penPt(3)).toBe(1.6);
+  expect(penPt(4.5)).toBe(2.5);
 });

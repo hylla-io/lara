@@ -47,7 +47,7 @@ function dragSize(args: { to: number; id: number }): { ring: boolean; size: stri
   const ev = (type: string, f: number, buttons: number): boolean => t.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: args.id, pointerType: "pen", isPrimary: true, buttons, pressure: buttons ? 0.5 : 0, clientX: x, clientY: y(f) }));
   ev("pointerdown", 0.5, 1);
   for (let i = 1; i <= 6; i++) ev("pointermove", 0.5 + ((args.to - 0.5) * i) / 6, 1);
-  const r = document.querySelector<HTMLElement>(".size-ring");
+  const r = document.querySelector<HTMLElement>(".size-preview");
   const ring = r !== null && !r.hidden && r.getBoundingClientRect().width > 0;
   const size = r?.style.width ?? "";
   ev("pointerup", args.to, 0);
@@ -183,12 +183,24 @@ export async function handTrainSteps(suite: SuiteType, browser: Browser, base: s
       const v = await viewOf(page);
       await page.click(".walk-eraser");
       assert((await page.getAttribute(".walk-eraser", "aria-pressed")) === "true", "the eraser is not chosen");
+      // Pressed again, the eraser opens its panel (the notebook's own): its size and its way.
+      await page.click(".walk-eraser");
       await page.locator(".walk-eraser-size").waitFor();
+      // Whole strokes here: a pass takes each stroke it touches (the precise way is the notebook's step "pill").
+      await page.click('#walk-eraser-panel [data-eraser-mode="stroke"]');
+      await eventually("whole strokes kept for every device", async () => {
+        const res = await page.request.get(base + "/api/settings");
+        return ((await res.json()) as { writing?: { eraserMode?: string } }).writing?.eraserMode === "stroke";
+      }, 10_000);
       const small = await page.evaluate(dragSize, { to: 0.02, id: ++pointer });
       assert(small.ring, "no ring of the real size while dragging");
       const smallPt = Number(await page.getAttribute(".walk-eraser-size", "aria-valuenow"));
       assert(smallPt <= 3, "the small size is " + smallPt + " pt");
       await shot("eraser");
+      // A press on the page with a panel open only puts the panel away; Escape does it from the keys.
+      await page.focus(".walk-eraser-size");
+      await page.keyboard.press("Escape");
+      await eventually("Escape put the eraser's panel away", async () => await page.locator("#walk-eraser-panel").isHidden());
       const pass = (y0: number, y1: number) => page.evaluate(playStroke, { selector: ".walk-stage", points: [{ x: (x0 + x1) / 2, y: y0, pressure: 0.5 }, { x: (x0 + x1) / 2 + 2, y: y1, pressure: 0.5 }], pointerType: "pen" as const, pointerId: ++pointer });
       assert((await viewOf(page)).join() === v.join(), "the view moved under the strokes");
       await pass(mid.y - 6, mid.y + 6);
@@ -197,18 +209,38 @@ export async function handTrainSteps(suite: SuiteType, browser: Browser, base: s
       assert(left.length === 2 && left.every((y) => Math.abs(y - mid.y) > 20), "the small eraser took the wrong stroke: " + left.join(", "));
       await page.click(".walk-undo");
       await eventually("undone", async () => (await inkCount(page)) === 3);
+      // Pressed again, the eraser's panel opens.
+      await page.click(".walk-eraser");
+      await page.locator(".walk-eraser-size").waitFor();
       const large = await page.evaluate(dragSize, { to: 1, id: ++pointer });
+      // The eraser pressed again puts its panel away too.
+      await page.click(".walk-eraser");
+      await eventually("the eraser put its panel away", async () => await page.locator("#walk-eraser-panel").isHidden());
       assert(large.ring && parseFloat(large.size) > parseFloat(small.size) * 10, "the ring did not grow: " + small.size + " → " + large.size);
       assert(Number(await page.getAttribute(".walk-eraser-size", "aria-valuenow")) === 72, "the large size is not 72 pt");
       await pass(mid.y - 3, mid.y + 3);
       await eventually("all three erased", async () => (await inkCount(page)) === 0);
       await eventually("the size kept for every device", async () => {
         const res = await page.request.get(base + "/api/settings");
-        const w = ((await res.json()) as { writing?: { eraser?: number } }).writing;
-        return w?.eraser === 72;
+        const w = ((await res.json()) as { writing?: { toolSizes?: { eraser?: number } } }).writing;
+        return w?.toolSizes?.eraser === 72;
       }, 10_000);
       await page.click(".walk-undo");
       await eventually("all back", async () => (await inkCount(page)) === 3);
+      // Precise, as the notebook's: the same pass cuts each stroke in two where it went; Undo makes them whole again.
+      await page.click(".walk-eraser");
+      await page.click('#walk-eraser-panel [data-eraser-mode="precise"]');
+      // Small, so the pass cuts each line and leaves both ends (a large one on a phone takes the short lines whole).
+      await page.focus(".walk-eraser-size");
+      await page.keyboard.press("Home");
+      await page.click(".walk-eraser");
+      await eventually("the panel away before the precise pass", async () => await page.locator("#walk-eraser-panel").isHidden());
+      await pass(mid.y - 40, mid.y + 40);
+      await eventually("three strokes cut in two", async () => (await inkCount(page)) === 6).catch(async (e: Error) => {
+        throw new Error(e.message + ": " + (await inkCount(page)) + " paths, eraser " + (await page.getAttribute(".walk-eraser-size", "aria-valuenow")) + " pt, " + (await page.getAttribute('#walk-eraser-panel [data-eraser-mode="precise"]', "aria-pressed")));
+      });
+      await page.click(".walk-undo");
+      await eventually("whole again", async () => (await inkCount(page)) === 3);
       await page.click(".walk-pen");
       await page.click(".walk-again");
       await eventually("cleared", async () => (await inkCount(page)) === 0);
@@ -248,9 +280,9 @@ export async function handTrainSteps(suite: SuiteType, browser: Browser, base: s
     await suite.step("train " + name + ": the pen opens its tip, width, steadiness and writing size; every control has a name and 44 px", async () => {
       // The pen is the tool already: pressed again, it opens.
       await page.click(".walk-pen");
-      await page.locator(".walk-panel").waitFor();
+      await page.locator("#walk-pen-panel").waitFor();
       assert((await page.getAttribute(".walk-pen", "aria-expanded")) === "true", "the pen did not open");
-      const tips = await page.locator(".walk-tip svg").evaluateAll((s) => s.map((x) => x.innerHTML));
+      const tips = await page.locator(".walk-panel .tip svg.tip-icon").evaluateAll((s) => s.map((x) => x.innerHTML));
       assert(new Set(tips).size === 3, "the walk's tips do not each have an icon of their own");
       await page.focus("#walk-zoom");
       await page.keyboard.press("ArrowRight");
@@ -313,22 +345,25 @@ export async function handTrainSteps(suite: SuiteType, browser: Browser, base: s
 
     await suite.step("train " + name + ": Pen and tip: each tip has its own icon, its name and a line written with it; the width in points with a dot of its size", async () => {
       await page.goto(base + "/hand.html#pen");
-      await page.locator(".tip-card").first().waitFor();
-      const cards = await page.locator(".tip-card").evaluateAll((cs) => cs.map((c) => ({ name: c.querySelector(".tip-name")?.textContent ?? "", icon: [...c.querySelectorAll(".tip-icon path, .tip-icon circle")].map((p) => p.getAttribute("d") ?? p.outerHTML).join("|"), line: c.querySelector(".tip-sample path")?.getAttribute("d") ?? "", shown: (c.querySelector(".tip-name") as HTMLElement).getBoundingClientRect().width > 0 })));
+      await page.locator("#pen .tip").first().waitFor();
+      const cards = await page.locator("#pen .tip").evaluateAll((cs) => cs.map((c) => ({ name: c.querySelector(".tip-name")?.textContent ?? "", icon: [...c.querySelectorAll(".tip-icon path, .tip-icon circle")].map((p) => p.getAttribute("d") ?? p.outerHTML).join("|"), line: c.querySelector(".tip-sample path")?.getAttribute("d") ?? "", shown: (c.querySelector(".tip-name") as HTMLElement).getBoundingClientRect().width > 0 })));
       assert(JSON.stringify(cards.map((c) => c.name)) === JSON.stringify(["Pen", "Pencil", "Fineliner"]), "the tips: " + cards.map((c) => c.name).join(", "));
       assert(new Set(cards.map((c) => c.icon)).size === 3 && cards.every((c) => c.icon !== ""), "two tips share an icon");
       assert(cards.every((c) => c.shown && c.line.length > 20), "a tip shows no name or no sample line");
       assert(new Set(cards.map((c) => c.line)).size === 3, "the samples do not differ by tip");
-      const fine = page.locator(".tip-card", { hasText: "Fineliner" });
+      const fine = page.locator('#pen .tip[data-tip="fineliner"]');
       await fine.click();
       await eventually("chosen", async () => (await fine.getAttribute("aria-pressed")) === "true");
-      assert(await fine.locator(".tip-tick").isVisible(), "the chosen tip has no tick");
+      assert(await fine.locator("> svg.sm").isVisible(), "the chosen tip has no tick");
+      // The width is the one size slider: in points, its line shown for real while it changes.
+      const w0 = Number(await page.getAttribute("#pen-width", "aria-valuenow"));
       await page.focus("#pen-width");
-      await page.keyboard.press("ArrowRight");
-      const w = await page.evaluate(() => ({ text: document.querySelector(".pen-width .width-num")?.textContent ?? "", dot: (document.querySelector(".pen-width .width-dot") as HTMLElement).getBoundingClientRect().width, value: Number((document.querySelector("#pen-width") as HTMLInputElement).value) }));
-      assert(/ pt$/.test(w.text) && Math.abs(w.dot - w.value) < 0.6, "the width: " + JSON.stringify(w));
+      await page.keyboard.press("ArrowUp");
+      await eventually("wider by a key", async () => Number(await page.getAttribute("#pen-width", "aria-valuenow")) > w0);
+      const w = await page.evaluate(() => ({ text: document.querySelector("#pen .size-value")?.textContent ?? "", said: document.querySelector("#pen-width")?.getAttribute("aria-valuetext") ?? "" }));
+      assert(/ pt$/.test(w.text) && / points?$/.test(w.said), "the width: " + JSON.stringify(w));
       await shot("tips");
-      await page.locator(".tip-card", { hasText: /^Pen/ }).first().click();
+      await page.locator('#pen .tip[data-tip="pen"]').click();
       noErrors(watch, "tips " + name);
     });
     await ctx.close();

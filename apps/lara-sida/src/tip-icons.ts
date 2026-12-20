@@ -5,29 +5,23 @@
  * Icons are decorative; the control they sit in carries the tip's name.
  */
 import type { Stroke } from "linje";
+import { canvasIcon, type IconName, iconShapes } from "./canvas-icons.ts";
 import { inkD, svgEl } from "./hand-ink.ts";
 import { type PenProfile, type PenTip, toolOf } from "./pen-profile.ts";
 
-type Shape = readonly [tag: "path" | "circle", attrs: Readonly<Record<string, string>>];
-
-const ICONS: Readonly<Record<PenTip, readonly Shape[]>> = {
-  // A nib: its two shoulders, the slit and the breather hole.
-  pen: [["path", { d: "M12 21.5 7 12.5 9.5 5h5l2.5 7.5z" }], ["path", { d: "M12 21.5V13" }], ["circle", { cx: "12", cy: "11", r: "1.3" }], ["path", { d: "M9.5 5V2.5h5V5" }]],
-  // A pencil, lying as it is held: its body, the band by its rubber, the cut wood and the dark lead at its point.
-  pencil: [["path", { d: "M15.5 3.5 20.5 8.5 9 20 4 15z" }], ["path", { d: "M13.5 5.5l5 5" }], ["path", { d: "M4 15 2.8 21.2 9 20" }], ["path", { d: "M2.8 21.2l.6-2.6 2 2z", fill: "currentColor" }]],
-  // A fineliner: the barrel, the cap's clip, and the thin metal tube of its tip.
-  fineliner: [["path", { d: "M8.5 2.5h7v12h-7z" }], ["path", { d: "M8.5 14.5 10 18h4l1.5-3.5" }], ["path", { d: "M12 18v3.5" }], ["path", { d: "M14 2.5v7.5" }]],
-};
-
+/** A tip's icon: the notebook's own (canvas-icons.ts), so the pill, the walk and training show one set. */
 export function tipIcon(tip: PenTip): SVGSVGElement {
-  const s = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", focusable: "false", class: "i tip-icon" });
+  const s = canvasIcon(TIP_ICONS[tip]);
+  s.classList.add("tip-icon");
   s.dataset.tip = tip;
-  for (const [tag, attrs] of ICONS[tip]) s.append(svgEl(tag, { ...attrs }));
   return s;
 }
 
+/** Each tip's icon in the notebook's set. */
+export const TIP_ICONS: Readonly<Record<PenTip, IconName>> = { pen: "pen", pencil: "pencil", fineliner: "fineliner" };
+
 /** For tests: an icon's shapes. */
-export const tipShapes = (tip: PenTip): readonly Shape[] => ICONS[tip];
+export const tipShapes = (tip: PenTip) => iconShapes(TIP_ICONS[tip]);
 
 /** The size of the sample's box. */
 export const SAMPLE_BOX = { w: 96, h: 28 } as const;

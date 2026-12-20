@@ -400,6 +400,14 @@ export function createCaptureCore(options: CaptureCoreOptions): CaptureCore {
   const hovering = new Set<number>();
   /** Touches that went down after a snap: each one is a finger constraining the shape. */
   const fingers = new Set<number>();
+  /**
+   * Fingers on the glass now, each with the time of its last reading. A finger starts ink only when it
+   * is the only one: once a second finger made the hand a gesture, no finger draws until all have lifted
+   * (a finger whose lift was lost counts until it is stale).
+   */
+  const touchesDown = new Map<number, number>();
+  /** Whether the touch going down now is the only finger on the glass. */
+  let touchAlone = true;
   let lastPenAt: number | undefined;
   const counts = { begun: 0, ended: 0, cancelledKept: 0, cancelledDiscarded: 0, snapped: 0, samplesIn: 0, coalescedSamples: 0, lastCancelReason: "", orphaned: 0, stale: 0, shapeChecks: 0 };
   const staleMs = options.staleMs !== undefined && Number.isFinite(options.staleMs) && options.staleMs > 0 ? options.staleMs : DEFAULT_STALE_MS;
@@ -610,6 +618,8 @@ export function createCaptureCore(options: CaptureCoreOptions): CaptureCore {
         for (const [id] of touching) events.push(...cancel(id, "gesture"));
         return events;
       }
+      // Another finger is still down (the gesture goes on): this one does not start ink either.
+      if (!touchAlone) return events;
     }
     const style = options.style();
     const meta: StrokeMeta = {
@@ -676,6 +686,13 @@ export function createCaptureCore(options: CaptureCoreOptions): CaptureCore {
     const device = deviceOf(r.pointerType);
     if (device === undefined) return [];
     if (device === "touch") {
+      if (r.kind === "down") {
+        for (const [id, at] of [...touchesDown]) if (id !== r.pointerId && r.timeStamp - at >= staleMs) touchesDown.delete(id);
+        touchAlone = [...touchesDown.keys()].every((id) => id === r.pointerId);
+        touchesDown.set(r.pointerId, r.timeStamp);
+      } else if (r.kind === "move") {
+        if (touchesDown.has(r.pointerId)) touchesDown.set(r.pointerId, r.timeStamp);
+      } else touchesDown.delete(r.pointerId);
       const constraint = constraintTouch(r);
       if (constraint) return constraint;
     }

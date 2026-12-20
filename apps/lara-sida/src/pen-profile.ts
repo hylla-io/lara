@@ -6,6 +6,7 @@
  * "lara-pen-profile". Plain data and pure functions.
  */
 import { type DevicePressure, defaultDevicePressure, defaultProfiles, type Sample, type StrokePathOptions, type Tool, type WidthProfile } from "linje";
+import { penPt } from "./hand-surface.ts";
 
 export const PEN_PROFILE_KEY = "lara-pen-profile";
 
@@ -28,7 +29,8 @@ export interface PenProfile {
   readonly predict: boolean;
 }
 
-export const PEN_WIDTH = { min: 1.5, max: 6, step: 0.5 } as const;
+/** In CSS pixels; any width in range, to a tenth (dragged freely, shown in points: hand-surface.ts penPt). */
+export const PEN_WIDTH = { min: 1.5, max: 6, step: 0.1 } as const;
 export const DEFAULT_PEN: PenProfile = { tip: "pen", width: 3, pressure: "even", steady: 0.25, predict: false };
 
 export const TIP_WORDS: Readonly<Record<PenTip, string>> = { pen: "Pen", pencil: "Pencil", fineliner: "Fineliner" };
@@ -108,5 +110,5 @@ export function steadySamples(samples: readonly Sample[], steady: number): Sampl
 
 /** The profile in one plain line. */
 export function penWords(p: PenProfile): string {
-  return TIP_WORDS[p.tip] + ", " + p.width + " px, " + PRESSURE_WORDS[p.pressure].toLowerCase() + ", " + (p.steady === 0 ? "drawn as written" : p.steady < 0.5 ? "a little steadied" : "steadied") + (p.predict ? ", drawn a little ahead" : "");
+  return TIP_WORDS[p.tip] + ", " + penPt(p.width) + " pt, " + PRESSURE_WORDS[p.pressure].toLowerCase() + ", " + (p.steady === 0 ? "drawn as written" : p.steady < 0.5 ? "a little steadied" : "steadied") + (p.predict ? ", drawn a little ahead" : "");
 }

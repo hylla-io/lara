@@ -172,6 +172,9 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           await draw(page, penLoop(box.x - 24, box.y - 24, box.w + 48, box.h + 48));
           await eventually("one section selected", async () => (await page.textContent("#select-count")) === "1 section selected");
           assert(!(await page.locator("#select-smooth").isVisible()), "a stroke tool shows for a section");
+          // The one selection bar, for a section: Move is by drag; Convert again…, Agent, Delete, ✕.
+          const offered = await page.locator("#select-bar button").evaluateAll((bs) => bs.filter((b) => (b as HTMLElement).offsetParent !== null).map((b) => b.getAttribute("aria-label") ?? b.textContent!.trim()));
+          assert(JSON.stringify(offered) === JSON.stringify(["Convert again…", "Agent", "Delete", "Done: clear the selection"]), "a section's bar offers " + offered.join(", "));
           const before = (await regions(page, base, pg))[0]!;
           const inkBefore = inkCorner((await strokes(page, base, pg)).filter((s) => before.strokeIds.includes(s.id)));
           const [dx, dy] = name === "ipad" ? [260, 120] : [40, 260];

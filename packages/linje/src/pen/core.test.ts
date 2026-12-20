@@ -56,6 +56,11 @@ describe("capture core", () => {
     { name: "the grace time is tunable", records: [rec("move", "pen", 1, 0), rec("down", "touch", 5, 500)], palm: { penGraceMs: 100 }, want: ["start:5"] },
     { name: "a pen landing cancels a palm stroke", records: [rec("down", "touch", 5, 0), rec("down", "pen", 1, 20)], want: ["start:5", "cancel:5:palm", "start:1"] },
     { name: "a second finger cancels the first and starts nothing", records: [rec("down", "touch", 5, 0), rec("down", "touch", 6, 5), rec("move", "touch", 6, 9, 3)], want: ["start:5", "cancel:5:gesture"] },
+    // After a second finger cancels a finger stroke, the hand is a gesture until every finger lifts: no finger starts ink.
+    { name: "a third finger after a gesture starts nothing", records: [rec("down", "touch", 5, 0), rec("down", "touch", 6, 5), rec("down", "touch", 7, 10), rec("move", "touch", 7, 14, 3)], want: ["start:5", "cancel:5:gesture"] },
+    { name: "a finger lifted and put down again while another stays starts nothing", records: [rec("down", "touch", 5, 0), rec("down", "touch", 6, 5), rec("up", "touch", 6, 9), rec("down", "touch", 6, 20)], want: ["start:5", "cancel:5:gesture"] },
+    { name: "once every finger lifts, a finger draws again", records: [rec("down", "touch", 5, 0), rec("down", "touch", 6, 5), rec("up", "touch", 5, 9), rec("cancel", "touch", 6, 10), rec("down", "touch", 7, 20)], want: ["start:5", "cancel:5:gesture", "start:7"] },
+    { name: "a finger whose lift was lost blocks drawing only until it is stale", records: [rec("down", "touch", 5, 0), rec("down", "touch", 6, 5), rec("down", "touch", 7, 4000)], want: ["start:5", "cancel:5:gesture", "start:7"] },
     { name: "touch can be switched off", records: [rec("down", "touch", 5, 0)], palm: { touch: "ignore" }, want: [] },
     { name: "only the main mouse button draws", records: [rec("down", "mouse", 2, 0, 0, { button: 2 }), rec("down", "mouse", 3, 1, 0, { button: 0 })], want: ["start:3"] },
     { name: "an unknown pointer type is ignored", records: [rec("down", "gaze", 9, 0)], want: [] },

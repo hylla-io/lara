@@ -4,7 +4,11 @@
  */
 import type { Stroke } from "linje";
 
-type Step = { readonly kind: "add"; readonly stroke: Stroke } | { readonly kind: "remove"; readonly removed: readonly { readonly stroke: Stroke; readonly at: number }[] };
+type Step =
+  | { readonly kind: "add"; readonly stroke: Stroke }
+  | { readonly kind: "remove"; readonly removed: readonly { readonly stroke: Stroke; readonly at: number }[] }
+  /** A pass of the precise eraser: the ink before and after (cut strokes become pieces). */
+  | { readonly kind: "swap"; readonly before: readonly Stroke[]; readonly after: readonly Stroke[] };
 
 export interface WalkInk {
   readonly strokes: readonly Stroke[];
@@ -29,10 +33,18 @@ export function removeStrokes(ink: WalkInk, ids: readonly string[]): WalkInk {
   return push(ink, ink.strokes.filter((s) => !gone.has(s.meta.id)), { kind: "remove", removed });
 }
 
+/** The ink replaced by what an eraser pass left, as one step; the same ink when nothing changed. */
+export function replaceStrokes(ink: WalkInk, after: readonly Stroke[]): WalkInk {
+  const same = after.length === ink.strokes.length && after.every((s, i) => s === ink.strokes[i]);
+  if (same) return ink;
+  return push(ink, [...after], { kind: "swap", before: ink.strokes, after: [...after] });
+}
+
 /** Everything cleared, as one step (Again). */
 export const clearInk = (ink: WalkInk): WalkInk => removeStrokes(ink, ink.strokes.map((s) => s.meta.id));
 
 function undoStep(strokes: readonly Stroke[], step: Step): Stroke[] {
+  if (step.kind === "swap") return [...step.before];
   if (step.kind === "add") return strokes.filter((s) => s.meta.id !== step.stroke.meta.id);
   const out = [...strokes];
   for (const r of [...step.removed].sort((a, b) => a.at - b.at)) out.splice(Math.min(r.at, out.length), 0, r.stroke);
@@ -40,6 +52,7 @@ function undoStep(strokes: readonly Stroke[], step: Step): Stroke[] {
 }
 
 function redoStep(strokes: readonly Stroke[], step: Step): Stroke[] {
+  if (step.kind === "swap") return [...step.after];
   if (step.kind === "add") return [...strokes, step.stroke];
   const gone = new Set(step.removed.map((r) => r.stroke.meta.id));
   return strokes.filter((s) => !gone.has(s.meta.id));

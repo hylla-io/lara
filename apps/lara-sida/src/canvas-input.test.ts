@@ -16,6 +16,8 @@ test("the Pencil always works the tool, fingers move the canvas once a pen is ab
     ["touch", { penSeen: false }, "draw"],
     ["touch", { penSeen: false, fingers: 1 }, "pan"],
     ["touch", { penSeen: false, drawing: true }, "pan"],
+    // After a second finger cancelled a finger stroke both pan; a third finger joins them, never draws.
+    ["touch", { penSeen: false, fingers: 2 }, "pan"],
     ["mouse", {}, "draw"],
     ["mouse", { panKey: true }, "pan"],
     ["kinect", {}, "ignore"],

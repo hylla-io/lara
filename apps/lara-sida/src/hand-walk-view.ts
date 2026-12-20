@@ -27,7 +27,8 @@ import { deviceKeep } from "./device-keep.ts";
 import { watchHostOverlays } from "./host-overlays.ts";
 import { fingerStyle, insideAny, type KeepOutRect } from "./touch-rules.ts";
 import { announce, el, reducedMotion } from "./dom.ts";
-import { eraseAlong, eraserRadius } from "./eraser-size.ts";
+import { erasePath } from "./erase.ts";
+import { type EraserMode, eraserRadius } from "./tool-sizes.ts";
 import { inkD, inkPath, svgEl } from "./hand-ink.ts";
 import { progressWords } from "./hand-steps.ts";
 import { createLiftShift, GLIDE_MS, shiftAfterLift } from "./hand-shift.ts";
@@ -39,7 +40,7 @@ import { nextPrompt, PART_WORDS, progressOf, type Prompt, skipPrompt, type WalkR
 import { sheetCss, sheetFor, turnKey, viewKeeping } from "./notebook-turn.ts";
 import { type PenProfile, strokeStyle } from "./pen-profile.ts";
 import { angleWords, handleAngle, keyTurn, normalAngle, snapUpright } from "./surface-rotate.ts";
-import { addStroke, clearInk, EMPTY_INK, redoInk, removeStrokes, undoInk, type WalkInk } from "./walk-ink.ts";
+import { addStroke, clearInk, EMPTY_INK, redoInk, replaceStrokes, undoInk, type WalkInk } from "./walk-ink.ts";
 
 export interface WalkHost {
   state(): TrainerState;
@@ -54,6 +55,9 @@ export interface WalkHost {
   /** The eraser's size in points (the writing setting), and a new one, kept when `done`. */
   eraser(): number;
   setEraser(pt: number, done: boolean): void;
+  /** The eraser's way (the writing setting): precise or whole strokes, as in the notebook. */
+  eraserMode(): EraserMode;
+  setEraserMode(m: EraserMode): void;
 }
 
 export interface WalkView {
@@ -121,10 +125,14 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
   let live: Stroke | null = null;
   let frame = 0;
   let tool: WalkTool = "pen";
-  /** The eraser's pass now: its path on the page and the strokes it took so far. */
-  let erasing: { path: Point[]; ids: Set<string> } | null = null;
+  /** The eraser's pass now: its path on the page, the ink as it leaves it, the strokes it changed, and each new piece's stroke. */
+  let erasing: { path: Point[]; now: Stroke[]; ids: Set<string>; origin: Map<string, string> } | null = null;
+  let pieceCount = 0;
+  const pieceId = (): string => "piece-" + Date.now().toString(36) + "-" + (++pieceCount).toString(36);
   let ring: SVGCircleElement | null = null;
   let eraserPt = 14;
+  /** The eraser's way: shown and used at once, kept for every device as the Mac answers. */
+  let eraserMode: EraserMode = "precise";
   let stageSize: Size = { width: 1000, height: 800 };
   let angle = 0;
   let sheet: Sheet = sheetFor(stageSize, 0);
@@ -142,7 +150,7 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
     tool: () => tool,
     setTool(t) {
       tool = t;
-      announce(t === "eraser" ? "Eraser. Drag its size beside it." : "Pen.");
+      announce(t === "eraser" ? "Eraser. Press it again for its size." : "Pen.");
       showControls();
     },
     pen: () => host.walk().pen,
@@ -151,6 +159,12 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       redrawInk();
     },
     eraserPt: () => eraserPt,
+    eraserMode: () => eraserMode,
+    setEraserMode(m) {
+      eraserMode = m;
+      host.setEraserMode(m);
+      announce(m === "precise" ? "The eraser rubs out only where it passes." : "The eraser takes each stroke it touches.");
+    },
     setEraserPt(pt, done) {
       eraserPt = pt;
       if (done) host.setEraser(pt, true);
@@ -282,11 +296,16 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
   }
 
   function redrawInk(): void {
+    paintStrokes(ink.strokes);
+    showControls();
+  }
+
+  /** Draws these strokes as the ink (an eraser's pass shows what it leaves as it goes). */
+  function paintStrokes(strokes: readonly Stroke[]): void {
     inkSvg.replaceChildren();
-    paths = new Map(ink.strokes.map((s) => [s.meta.id, inkSvg.appendChild(inkPath(s, profile()))]));
+    paths = new Map(strokes.map((s) => [s.meta.id, inkSvg.appendChild(inkPath(s, profile()))]));
     livePath = null;
     ring = null;
-    showControls();
   }
 
   function showControls(): void {
@@ -331,18 +350,24 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
     }, 600);
   }
 
-  /** The eraser at its newest readings: the strokes it touches leave the page at once, and come back if the pass is cancelled. */
+  /**
+   * The eraser at its newest readings (erase.ts, the notebook's own): precise cuts the strokes where
+   * it passes, whole strokes takes each one it touches. What it leaves shows at once; a cancelled
+   * pass gives everything back.
+   */
   function eraseTo(s: Stroke): void {
     if (!erasing) return;
     const pts = s.samples.slice(erasing.path.length).map((q) => stageToPage(q, view, sheet, stageSize));
     if (pts.length === 0) return;
-    const from = erasing.path.at(-1);
+    const from = erasing.path.at(-1) ?? null;
     erasing.path.push(...pts);
     const r = eraserRadius(eraserPt, view.scale);
-    const left = ink.strokes.filter((k) => !erasing!.ids.has(k.meta.id));
-    for (const id of eraseAlong(left, from ? [from, ...pts] : pts, r)) {
-      erasing.ids.add(id);
-      paths.get(id)?.setAttribute("visibility", "hidden");
+    const pass = erasePath(erasing.now, from, pts, r, eraserMode, pieceId);
+    if (pass.removed.length > 0) {
+      for (const id of pass.removed) erasing.ids.add(erasing.origin.get(id) ?? id);
+      for (const [piece, was] of pass.origin) erasing.origin.set(piece, erasing.origin.get(was) ?? was);
+      erasing.now = pass.strokes;
+      paintStrokes(erasing.now);
     }
     const at = pts.at(-1)!;
     ring ??= inkSvg.appendChild(svgEl("circle", { class: "walk-eraser-ring" }));
@@ -365,7 +390,7 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       onStart: (s) => {
         stopGlide();
         if (tool === "eraser") {
-          erasing = { path: [], ids: new Set() };
+          erasing = { path: [], now: [...ink.strokes], ids: new Set(), origin: new Map() };
           eraseTo(s);
           return;
         }
@@ -382,14 +407,21 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       onEnd: (s) => {
         if (erasing) {
           eraseTo(s);
-          const ids = [...erasing.ids];
+          const pass = erasing;
           erasing = null;
           ring?.remove();
           ring = null;
+          const ids = [...pass.ids].filter((id) => !pass.origin.has(id));
           if (ids.length > 0) {
-            setInk(removeStrokes(ink, ids));
-            announce(ids.length === 1 ? "Erased a stroke." : "Erased " + ids.length + " strokes.");
-          }
+            // A piece was written at the zoom its stroke was.
+            for (const [piece, was] of pass.origin) {
+              const at = scales.get(was);
+              if (at !== undefined) scales.set(piece, at);
+            }
+            setInk(replaceStrokes(ink, pass.now));
+            const whole = pass.origin.size === 0;
+            announce(whole ? (ids.length === 1 ? "Erased a stroke." : "Erased " + ids.length + " strokes.") : ids.length === 1 ? "Erased part of a stroke." : "Erased parts of " + ids.length + " strokes.");
+          } else paintStrokes(ink.strokes);
           return;
         }
         live = null;
@@ -406,10 +438,8 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       },
       onCancel: () => {
         if (erasing) {
-          for (const id of erasing.ids) paths.get(id)?.removeAttribute("visibility");
           erasing = null;
-          ring?.remove();
-          ring = null;
+          paintStrokes(ink.strokes);
           return;
         }
         live = null;
@@ -673,6 +703,7 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       document.documentElement.classList.add("walk-open");
       overlays = watchHostOverlays(globalThis as unknown as Parameters<typeof watchHostOverlays>[0]);
       eraserPt = host.eraser();
+      eraserMode = host.eraserMode();
       attach();
       // Inside ro the choice is in the host's kv: read, then used if it differs and nothing is being written.
       void deviceKeep.load(FINGER_KEY).then(() => {

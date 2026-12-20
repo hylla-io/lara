@@ -22,9 +22,6 @@ export const PX_PER_PT = PX_PER_IN / 72;
 /** A pen width (CSS pixels) in points on the glass, to one decimal. */
 export const penPt = (px: number): number => Math.round((px / PX_PER_PT) * 10) / 10;
 
-/** The pen in one plain line, its width in points on the glass (pen-profile.ts's penWords says pixels). */
-export const penWordsPt = (words: string, px: number): string => words.replace(/\d+(\.\d+)? px/, penPt(px) + " pt");
-
 /** A natural x-height (the height of a, e, x) of handwriting on paper. */
 export const NATURAL_X_HEIGHT_MM = 4.5;
 /** The walk's x-height in page units: 4.5 mm at zoom 1 on an iPad. */

@@ -2,10 +2,10 @@
  * "Try it": the hand writing a line, a paragraph and a line of maths, drawn fresh on request, with
  * the spacing beside it (letter gap, word gap, size, slant, drift, neatness), each a change to the
  * whole hand kept over what the walk fits, with Undo. And "Pen and tip": the pen the person trains
- * with (tip, width, how pressure answers, how steady the line is), with a pad to try it. Each tip
- * shows its own icon, its name and a short line written with it (tip-icons.ts), so which is which
- * is plain before writing; the chosen one is marked by a tick and a frame, not by colour alone.
- * The width is dragged to any size the pen allows, shown in points with a dot of its real size.
+ * with (tip, width, how pressure answers, how steady the line is), with a pad to try it. Its tip and
+ * width are the one Pen panel (tool-panels.ts), as the notebook's pill and the walk show them: each
+ * tip its own icon, its name and a line written with it; the chosen one framed and ticked, not
+ * marked by colour alone; the width dragged in points, its line shown for real while it moves.
  */
 import { readSetting, SETTINGS, type SettingId } from "handstil";
 import { attachPen } from "linje/pen";
@@ -16,9 +16,8 @@ import { inkPath, svgEl } from "./hand-ink.ts";
 import { mathInHand } from "./hand-math.ts";
 import type { HandHost } from "./hand-review-view.ts";
 import { writtenSvg } from "./hand-review-view.ts";
-import { type PenProfile, PEN_PRESSURES, PEN_TIPS, PEN_WIDTH, penWords, PRESSURE_WORDS, strokeStyle, TIP_WORDS } from "./pen-profile.ts";
-import { penPt, penWordsPt } from "./hand-surface.ts";
-import { tipIcon, tipSample } from "./tip-icons.ts";
+import { type PenProfile, PEN_PRESSURES, penWords, PRESSURE_WORDS, strokeStyle } from "./pen-profile.ts";
+import { penPanel } from "./tool-panels.ts";
 
 const LINE = "The quick brown fox jumps over the lazy dog.";
 const PARAGRAPH = "Write a few words, and your hand is learnt:\nhow you join them, how far apart\nyou set them, and how your line drifts.";
@@ -101,6 +100,9 @@ export function mountTry(root: HTMLElement, host: HandHost): { show(): void } {
   return { show: draw };
 }
 
+/** The pen in one plain line, its width in points. */
+const summaryWords = (p: PenProfile): string => penWords(p) + ". Training and the notebook write with this pen.";
+
 const inkLine = (s: Stroke, profile: WidthProfile | undefined): string => strokePath(s, profile ? { profile } : {}).d;
 
 export interface PenHost {
@@ -120,27 +122,19 @@ export function mountPen(root: HTMLElement, host: PenHost): { show(): void; hide
     });
     return { buttons, box: el("div", { class: "pen-row" }, [el("p", { class: "hand-label", text: label }), el("div", { class: "seg", attrs: { role: "group", "aria-label": label } }, buttons)]) };
   };
-  // Each tip a card: its icon, its name, and a line written with it; the name is the button's name.
-  const tipCards = PEN_TIPS.map((tip) => {
-    const sample = el("span", { class: "tip-line", attrs: { "aria-hidden": "true" } });
-    const b = el("button", { class: "tip-card", attrs: { type: "button", "aria-pressed": "false" } }, [
-      tipIcon(tip),
-      el("span", { class: "tip-name", text: TIP_WORDS[tip] }),
-      sample,
-      el("span", { class: "tip-tick", text: "✓", attrs: { "aria-hidden": "true" } }),
-    ]);
-    b.dataset.v = tip;
-    b.addEventListener("click", () => set({ ...host.pen(), tip }));
-    return { b, sample, tip };
+  // Tip and width: the one Pen panel. A width being dragged shows at once and is kept when let go.
+  let livePen: PenProfile | null = null;
+  const tipWidth = penPanel("pen-width", {
+    pen: () => livePen ?? host.pen(),
+    setPen(p, done) {
+      livePen = done ? null : p;
+      if (done) set(p);
+      else summary.textContent = summaryWords(p);
+    },
   });
-  const tips = { buttons: tipCards.map((c) => c.b), box: el("div", { class: "pen-row" }, [el("p", { class: "hand-label", text: "Tip" }), el("div", { class: "tip-cards", attrs: { role: "group", "aria-label": "Tip" } }, tipCards.map((c) => c.b))]) };
   const press = seg("Pressure", PEN_PRESSURES, PRESSURE_WORDS, (pressure) => set({ ...host.pen(), pressure }));
-  const width = el("input", { attrs: { type: "range", id: "pen-width", min: String(PEN_WIDTH.min), max: String(PEN_WIDTH.max), step: String(PEN_WIDTH.step) } });
-  const widthOut = el("span", { class: "num", attrs: { "aria-hidden": "true" } });
-  const widthDot = el("span", { class: "width-dot", attrs: { "aria-hidden": "true" } });
   const steady = el("input", { attrs: { type: "range", id: "pen-steady", min: "0", max: "1", step: "0.05" } });
   const steadyOut = el("span", { class: "num", attrs: { "aria-hidden": "true" } });
-  width.addEventListener("input", () => set({ ...host.pen(), width: Number(width.value) }));
   steady.addEventListener("input", () => set({ ...host.pen(), steady: Number(steady.value) }));
   // Drawing a moment ahead of the pen: the notebook can; off by default, as training draws.
   const ahead = el("button", { class: "switch", attrs: { type: "button", role: "switch", id: "pen-ahead", "aria-checked": "false", "aria-labelledby": "pen-ahead-t", "aria-describedby": "pen-ahead-n" } });
@@ -155,8 +149,7 @@ export function mountPen(root: HTMLElement, host: PenHost): { show(): void; hide
   const clear = el("button", { class: "btn quiet", text: "Clear", attrs: { type: "button" } });
   const summary = el("p", { class: "small muted", attrs: { role: "status" } });
   root.replaceChildren(
-    tips.box,
-    el("div", { class: "hand-slider pen-width" }, [el("label", { text: "Width", attrs: { for: "pen-width" } }), width, el("span", { class: "num width-num" }, [widthDot, widthOut])]),
+    tipWidth.element,
     press.box,
     el("div", { class: "hand-slider" }, [el("label", { text: "Steady the line", attrs: { for: "pen-steady" } }), steady, steadyOut]),
     el("p", { class: "small muted", text: "More steady smooths a shaky line; less draws every wobble at once, as written." }),
@@ -186,19 +179,14 @@ export function mountPen(root: HTMLElement, host: PenHost): { show(): void; hide
   }
   function sync(): void {
     const p = host.pen();
-    for (const b of tips.buttons) b.setAttribute("aria-pressed", String(b.dataset.v === p.tip));
+    tipWidth.paint();
     for (const b of press.buttons) b.setAttribute("aria-pressed", String(b.dataset.v === p.pressure));
-    if (document.activeElement !== width) width.value = String(p.width);
     if (document.activeElement !== steady) steady.value = String(p.steady);
-    widthOut.textContent = penPt(p.width) + " pt";
-    width.setAttribute("aria-valuetext", penPt(p.width) + " points");
-    widthDot.style.width = widthDot.style.height = p.width + "px";
-    for (const c of tipCards) c.sample.replaceChildren(tipSample(c.tip, p));
     const s = p.steady === 0 ? "as written" : Math.round(p.steady * 100) + "%";
     steadyOut.textContent = s;
     steady.setAttribute("aria-valuetext", s);
     ahead.setAttribute("aria-checked", String(p.predict));
-    summary.textContent = penWordsPt(penWords(p), p.width) + ". Training and the notebook write with this pen.";
+    summary.textContent = summaryWords(p);
   }
   clear.addEventListener("click", () => {
     strokes = [];

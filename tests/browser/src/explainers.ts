@@ -6,8 +6,9 @@
  * (the person's own first, the examples closed), and the tutor is asked from a problem with the place as a chip the
  * person can remove. Then it is deleted after a confirm. No console error, nothing scrolls sideways.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./test-tmp.ts";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+
 import { dirname, join } from "node:path";
 import type { Browser, Page } from "playwright";
 import type { Model, Request } from "../../../packages/uttag/src/index.ts";
@@ -45,7 +46,7 @@ function fakeTutor(): Model & { calls: () => number } {
 }
 
 async function explainerServer(): Promise<{ base: string; calls: () => number; stop(): Promise<void> }> {
-  const data = await mkdtemp(join(tmpdir(), "lara-explainers-browser-"));
+  const data = await tempDir("lara-explainers-browser-");
   for (const [name, text] of builtCourse().files) {
     const path = join(data, "course", name);
     await mkdir(dirname(path), { recursive: true });

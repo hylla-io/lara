@@ -3,9 +3,10 @@
  * folder, and stops it by its own process id. The reader's key is left out of its environment,
  * so the page always meets a reader that is not ready.
  */
+import { tempDir } from "./test-tmp.ts";
 import { rmSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
+
 import { join } from "node:path";
 
 export interface TestServer {
@@ -117,6 +118,6 @@ export async function launchServer(port: number, data: string, env: Record<strin
 }
 
 export async function startServer(): Promise<TestServer> {
-  const data = await mkdtemp(join(tmpdir(), "lara-browser-data-"));
+  const data = await tempDir("lara-browser-data-");
   return launchServer(freePort(), data, quietEnv(process.env));
 }

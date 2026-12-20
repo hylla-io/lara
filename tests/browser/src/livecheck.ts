@@ -11,8 +11,9 @@
  * - an answer and a new explainer say what they cost, once, and the Tutor page today's total; the unit chip goes to
  *   the unit; an empty hand shows no "start over" (7, 8).
  */
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./test-tmp.ts";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+
 import { dirname, join } from "node:path";
 import type { Browser, Page } from "playwright";
 import type { LedgerEntry, Model, Request } from "../../../packages/uttag/src/index.ts";
@@ -20,6 +21,7 @@ import { builtCourse } from "../../../apps/lara-server/src/course-fixture.ts";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
 import { FAKE_EXPLAINER } from "./explainers.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { pressDot } from "./notebook.ts";
 
 const REAL_EXPLAINERS = join(import.meta.dir, "..", "..", "..", "data", "explainers");
 const CONTRAPOSITIVE = "04b917df-86f7-4763-8458-2d7bd4a0e891";
@@ -29,7 +31,7 @@ const DERIVATIVE = "a6b56d16-81b4-4c23-a27a-d393e75dcccf";
 const KNOWN_IDEA = "0f000000-0000-4000-8000-000000000001";
 
 export async function liveServer(): Promise<{ base: string; stop(): Promise<void> }> {
-  const data = await mkdtemp(join(tmpdir(), "lara-livecheck-browser-"));
+  const data = await tempDir("lara-livecheck-browser-");
   for (const [name, text] of builtCourse().files) {
     const path = join(data, "course", name);
     await mkdir(dirname(path), { recursive: true });
@@ -223,7 +225,7 @@ export async function liveCheckSteps(suite: Suite, browser: Browser, shots: stri
         await page.goto(base + "/?page=" + pg);
         for (const [id, , words] of cases) {
           const rid = id + "-" + name;
-          await page.click('#overlay .handle[aria-controls="card-' + rid + '"]');
+          await pressDot(page, '#overlay .handle[aria-controls="card-' + rid + '"]');
           await page.locator("#card-" + rid).waitFor({ state: "visible" });
           const foot = ((await page.locator("#card-" + rid + " .result-foot .k").textContent()) ?? "").trim();
           assert(foot === words, rid + " says " + foot);

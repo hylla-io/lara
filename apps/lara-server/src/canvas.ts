@@ -24,6 +24,8 @@ import {
   foldCanvas,
   type FoldedCanvas,
   foldSettings,
+  inkOriginalOf,
+  inkPurgeDue,
   isChangeKind,
   isPageId,
   type Json,
@@ -31,6 +33,7 @@ import {
   MAX_PAYLOAD_BYTES,
   payloadBytes,
   type PortalShape,
+  originalDays,
   readChange,
   type RegionImage,
   type RegionResult,
@@ -99,7 +102,8 @@ export interface CanvasStore {
   hasBlob(key: string): Promise<boolean>;
 }
 
-const CANVAS_KINDS = new Set(["canvas.region.set", "canvas.region.remove", "canvas.region.state", "canvas.portal.set", "canvas.portal.remove", "canvas.view.set"]);
+/** stroke.purge is read too: a section whose original ink was removed says so. */
+const CANVAS_KINDS = new Set(["canvas.region.set", "canvas.region.remove", "canvas.region.state", "canvas.portal.set", "canvas.portal.remove", "canvas.view.set", "stroke.purge"]);
 
 export function createCanvasStore(options: { log: ChangeLog; now: () => number; newId: () => string }): CanvasStore {
   const { log } = options;
@@ -154,10 +158,26 @@ export function createCanvasStore(options: { log: ChangeLog; now: () => number; 
     return settingsCache;
   };
 
+  /**
+   * The original ink of each converted section past the kept time (settings ink.original, 30 days by default), removed
+   * for good by one stroke.purge entry each, which every device folds the same. Done by the Mac when the page is read;
+   * the clock is the store's own (options.now), so a test gives it.
+   */
+  const purgeDue = async (page: string, f: FoldedCanvas): Promise<FoldedCanvas> => {
+    const original = inkOriginalOf(await settings());
+    const days = originalDays(original);
+    if (days === null) return f;
+    const now = options.now();
+    const due = f.regions.filter((r) => inkPurgeDue(r, original, now));
+    if (due.length === 0) return f;
+    await log.appendLocal((turn) => due.map((r) => entry(turn, "stroke.purge", { page, ids: [...r.strokeIds], region: r.id, days })));
+    return fold(page);
+  };
+
   return {
     async get(page) {
       checkPage(page);
-      const f = await fold(page);
+      const f = await purgeDue(page, await fold(page));
       return { page, regions: f.regions, portals: f.portals, ...(f.view !== undefined ? { view: f.view } : {}) };
     },
     async region(page, id) {

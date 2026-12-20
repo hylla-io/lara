@@ -6,8 +6,9 @@
  *
  *   bun run browser [--shots <folder>]
  */
-import { mkdir, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { shotsDir } from "./test-tmp.ts";
+import { mkdir } from "node:fs/promises";
+
 import { join } from "node:path";
 import { type Browser, type BrowserContextOptions, webkit } from "playwright";
 import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
@@ -54,6 +55,7 @@ import { feelSteps } from "./notebook-feel.ts";
 import { roFixesSteps } from "./ro-fixes.ts";
 import { readerRoomSteps } from "./reader-room.ts";
 import { pagesSafetySteps } from "./pages-safety.ts";
+import { sectionObjectSteps } from "./section-objects.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -69,7 +71,7 @@ async function context(browser: Browser, options: BrowserContextOptions) {
 
 async function main(): Promise<number> {
   const given = shotsArg(process.argv.slice(2));
-  const shots = given ?? (await mkdtemp(join(tmpdir(), "lara-browser-shots-")));
+  const shots = given ?? (await shotsDir("lara-browser-shots-"));
   await mkdir(shots, { recursive: true });
   const server = await startServer();
   console.log("lara-server " + server.base + " (pid " + server.pid + ")");
@@ -248,6 +250,9 @@ async function main(): Promise<number> {
     // 22. Deleting pages safely, on its own server: the next page never one deleted, the last page deletable, a deleted
     // page's banner with Restore and no ink, the start page, Erased ink, and inside ro.
     await pagesSafetySteps(suite, browser, shots);
+    // 22. A converted section is one object, and only what is meant to show is drawn: no box or dot at rest, a lasso
+    // takes it whole and moves its hidden ink with it, the picture follows the paper, 300 sections pan.
+    await sectionObjectSteps(suite, browser, shots);
   } finally {
     await browser.close();
     await server.stop();

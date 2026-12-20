@@ -1,8 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { readdir, rm, stat } from "node:fs/promises";
+
 import { join } from "node:path";
 import { privateTextFile } from "./files.ts";
+
+afterAll(removeTempDirs);
 
 const made: string[] = [];
 afterEach(async () => {
@@ -10,7 +13,7 @@ afterEach(async () => {
 });
 
 async function folder(): Promise<string> {
-  const d = await mkdtemp(join(tmpdir(), "lara-files-"));
+  const d = await tempDir("lara-files-");
   made.push(d);
   return d;
 }

@@ -118,3 +118,58 @@ test("fold: entries of other pages, unknown kinds and entries that do not read a
   );
   expect({ ids: folded.regions.map((r) => r.id), state: folded.regions[0]?.state, skipped: folded.skipped }).toEqual({ ids: ["r1"], state: "ink", skipped: 1 });
 });
+
+// ---- the original ink of a converted section, removed after the kept time -----------------------------------
+
+const DAY = 86_400_000;
+async function clocked() {
+  const log = await openChangeLog({ dir: "/data", files: memoryLogFiles() });
+  const clock = { t: 1_000 };
+  const now = () => clock.t;
+  const newId = counterIds();
+  return { log, clock, canvas: createCanvasStore({ log, now, newId }), strokes: createStrokeStore({ log, now, newId }) };
+}
+
+test("the Mac removes a converted section's original ink for good once the kept time has passed, as one purge entry", async () => {
+  const s = await clocked();
+  await s.strokes.add("p1", stroke("s1"));
+  await s.canvas.setRegion("p1", shape("r1"));
+  await s.canvas.setState("p1", "r1", { state: "converted", result: { kind: "text", text: "F = ma" }, by: "reader" });
+  s.clock.t = 1_000 + 30 * DAY - 1;
+  expect((await s.canvas.get("p1")).regions[0]).not.toHaveProperty("inkRemoved");
+  expect((await s.strokes.list("p1")).strokes.map((x) => x.id)).toEqual(["s1"]);
+  s.clock.t = 1_000 + 30 * DAY;
+  const after = await s.canvas.get("p1");
+  expect(after.regions[0]?.inkRemoved).toEqual({ days: 30 });
+  expect(s.log.rows().filter((r) => r.kind === "stroke.purge").length).toBe(1);
+  expect((await s.strokes.list("p1")).strokes).toEqual([]);
+  // A device catching up hears the stroke is gone; a show of it changes nothing.
+  expect((await s.strokes.changes("p1", null)).hidden).toEqual(["s1"]);
+  await s.strokes.show("p1", JSON.stringify({ ids: ["s1"] }));
+  expect((await s.strokes.list("p1")).strokes).toEqual([]);
+  expect((await s.strokes.changes("p1", null)).hidden).toEqual(["s1"]);
+  // Read again: nothing more is written.
+  await s.canvas.get("p1");
+  expect(s.log.rows().filter((r) => r.kind === "stroke.purge").length).toBe(1);
+});
+
+test("kept ink is never removed: Keep this ink, forever, or the ink shown", async () => {
+  const s = await clocked();
+  await s.strokes.add("p1", stroke("s1"));
+  await s.canvas.setRegion("p1", { ...shape("r1"), keepInk: true });
+  await s.canvas.setState("p1", "r1", { state: "converted", result: { kind: "text", text: "x" }, by: "reader" });
+  await s.strokes.add("p1", stroke("s2"));
+  await s.canvas.setRegion("p1", { ...shape("r2"), strokeIds: ["s2"], show: "ink" });
+  await s.canvas.setState("p1", "r2", { state: "converted", result: { kind: "text", text: "y" }, by: "reader" });
+  s.clock.t = 1_000 + 400 * DAY;
+  await s.canvas.get("p1");
+  expect(s.log.rows().some((r) => r.kind === "stroke.purge")).toBe(false);
+  // Forever, for every page: a third section is kept too.
+  await s.canvas.patchSettings({ ink: { original: "forever" } });
+  await s.strokes.add("p1", stroke("s3"));
+  await s.canvas.setRegion("p1", { ...shape("r3"), strokeIds: ["s3"] });
+  await s.canvas.setState("p1", "r3", { state: "converted", result: { kind: "text", text: "z" }, by: "reader" });
+  s.clock.t += 4_000 * DAY;
+  await s.canvas.get("p1");
+  expect(s.log.rows().some((r) => r.kind === "stroke.purge")).toBe(false);
+});

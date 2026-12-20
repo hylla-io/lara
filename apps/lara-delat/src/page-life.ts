@@ -169,10 +169,14 @@ export function erasedGroups(rows: readonly (LifeRow & { readonly targets: reado
   const prefix = "stroke:" + page + "/";
   const added = new Set<string>();
   const last = new Map<string, LifeRow>();
+  // Ink removed for good (stroke.purge) is never offered back.
+  const purged = new Set<string>();
   for (const r of rows) {
     if (r.page !== page) continue;
     if (r.kind === "stroke.add") {
       for (const t of r.targets) if (t.startsWith(prefix)) added.add(t.slice(prefix.length));
+    } else if (r.kind === "stroke.purge") {
+      for (const t of r.targets) if (t.startsWith(prefix)) purged.add(t.slice(prefix.length));
     } else if (r.kind === "stroke.hide" || r.kind === "stroke.show") {
       for (const t of r.targets) {
         if (!t.startsWith(prefix)) continue;
@@ -184,7 +188,7 @@ export function erasedGroups(rows: readonly (LifeRow & { readonly targets: reado
   }
   const groups = new Map<string, { id: string; time: number; ids: string[] }>();
   for (const [id, r] of last) {
-    if (r.kind !== "stroke.hide" || !added.has(id) || r.time < since) continue;
+    if (r.kind !== "stroke.hide" || !added.has(id) || purged.has(id) || r.time < since) continue;
     let g = groups.get(r.id);
     if (g === undefined) groups.set(r.id, (g = { id: r.id, time: r.time, ids: [] }));
     g.ids.push(id);

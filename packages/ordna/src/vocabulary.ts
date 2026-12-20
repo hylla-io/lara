@@ -4,7 +4,8 @@
  *
  * Every place is in page units, the same coordinates as the ink. An item on the page is named by
  * a reference the scene digest gives: "section:<id>", "group:<id>" (loose ink), "text:<id>"
- * (a text box), "portal:<id>", "neat:<id>" (a neat layer).
+ * (a text box), "portal:<id>", "neat:<id>" (a neat layer), and "stroke:<id>" (one stroke, by its id: the page names
+ * the loose strokes of a person's own selection so, when they move with sections in one step).
  */
 import type { ArrSpec, Infer, NumSpec, ObjSpec, Spec, StrSpec } from "./spec.ts";
 
@@ -37,7 +38,7 @@ export const LIMITS = {
 const ID = "[A-Za-z0-9][A-Za-z0-9._-]{0,127}";
 const ref = (kinds: readonly string[], example: string, desc: string): StrSpec => ({ t: "str", min: 3, max: 140, pattern: "^(" + kinds.join("|") + "):" + ID + "$", example, desc });
 
-export const REF_KINDS = ["section", "group", "text", "portal", "neat"] as const;
+export const REF_KINDS = ["section", "group", "text", "portal", "neat", "stroke"] as const;
 export type RefKind = (typeof REF_KINDS)[number];
 
 const ANY_REF = ref(REF_KINDS, "section:r1", "a reference from the page description, such as section:r1 or group:g1a2b");

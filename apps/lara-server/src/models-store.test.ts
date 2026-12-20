@@ -1,10 +1,13 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm, stat, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, describe, expect, test } from "bun:test";
+import { rm, stat, readFile } from "node:fs/promises";
+
 import { join } from "node:path";
 import type { ModelsPatch } from "lara-delat";
 import { privateTextFile, type TextFile } from "./files.ts";
 import { createModelsStore, foldLoggedModels, type LoggedSetting } from "./models-store.ts";
+
+afterAll(removeTempDirs);
 
 function memoryFile(text: string | null = null): TextFile & { text: string | null } {
   const f = {
@@ -69,7 +72,7 @@ describe("the model choices store", () => {
   });
 
   test("on disk the file is written whole with mode 0600", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "lara-models-store-"));
+    const dir = await tempDir("lara-models-store-");
     try {
       const path = join(dir, "models.json");
       const store = createModelsStore({ file: privateTextFile(path), settingsEntries: async () => [], appendToLog: async () => undefined, now: () => 1 });

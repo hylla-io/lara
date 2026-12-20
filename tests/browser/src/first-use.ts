@@ -7,16 +7,17 @@
  *   "Try again" as the one action; the failed tries cost 0 in the ledger. Try again, now answered:
  *   the result stands in place of the ink, from its top-left, the ink hidden; the card has
  *   "Show my ink" (kept on the server for every device), and More names the model that read it.
- * - A picture shows everything inside the marked box, ink crossing its edge cut there, at 2 pixels
- *   a unit, on the page's paper.
+ * - A picture keeps everything inside the marked box, ink crossing its edge cut there, at 2 pixels
+ *   a unit, with no paper baked in; the page draws the section's own ink again on the paper it has now.
  * - Two-finger tap undoes, three-finger tap redoes, with the Pencil in use, without moving the
  *   view; a two-finger drag still moves the page; the palm with the Pencil down undoes nothing.
  * - Paper on the menu's first level: black paper, ink shown light on it, "Use for new pages".
  * - Pages: the page's name heads the menu with "All saved"; New page; the list most recent first;
  *   a page's options rename it and delete it, with Undo.
  */
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./test-tmp.ts";
+import { readFile, rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
@@ -44,7 +45,7 @@ function fakeOpenRouter() {
 }
 
 async function firstUseServer() {
-  const data = await mkdtemp(join(tmpdir(), "lara-first-use-browser-"));
+  const data = await tempDir("lara-first-use-browser-");
   const reader = fakeOpenRouter();
   const running = await startLara({
     port: 0, tailscale: false, allowHosts: [], dev: false, dataDir: data, log: () => undefined,
@@ -111,7 +112,7 @@ async function touches(args: { points: number[][]; move?: number[]; ids: number 
 }
 
 /** Runs in the page: the colours of a stored picture at the given pixels, each the darkest in a 7-pixel square round it. */
-async function pictureAt(args: { key: string; at: number[][] }): Promise<{ w: number; h: number; px: number[][] }> {
+async function pictureAt(args: { key: string; at: number[][] }): Promise<{ w: number; h: number; px: number[][]; raw: number[][] }> {
   const img = new Image();
   img.src = "/api/blob/" + args.key;
   await img.decode();
@@ -125,12 +126,14 @@ async function pictureAt(args: { key: string; at: number[][] }): Promise<{ w: nu
     for (let dy = -3; dy <= 3; dy++) {
       for (let dx = -3; dx <= 3; dx++) {
         const d = [...x.getImageData(Math.max(0, px0 + dx), Math.max(0, py0 + dy), 1, 1).data];
-        if (d[0]! + d[1]! + d[2]! < best[0]! + best[1]! + best[2]!) best = d;
+        // Only what is drawn counts: a clear pixel is no ink.
+        if (d[3]! >= 128 && d[0]! + d[1]! + d[2]! < best[0]! + best[1]! + best[2]!) best = d;
       }
     }
     return best;
   });
-  return { w: c.width, h: c.height, px };
+  const raw = args.at.map(([px0 = 0, py0 = 0]) => [...x.getImageData(px0, py0, 1, 1).data]);
+  return { w: c.width, h: c.height, px, raw };
 }
 
 export async function firstUseSteps(suite: Suite, browser: Browser, shots: string): Promise<void> {
@@ -208,7 +211,7 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         noErrors(watch, "busy " + name);
       });
 
-      await suite.step("first use (" + name + "): a picture shows everything inside the marked box, at 2 pixels a unit, on the page's paper", async () => {
+      await suite.step("first use (" + name + "): a picture keeps everything inside the marked box, at 2 pixels a unit, with no paper baked in; the page draws its ink on the paper", async () => {
         const pg = "picture-" + name;
         await fresh(page, base, pg);
         await openRow(page, "paper");
@@ -230,13 +233,14 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         const got = await page.evaluate(pictureAt, { key: r.image.blob, at: [[1, 1], foot, [Math.round((x0 + w / 2 - r.rect.x) * 2), Math.round((top + 105 - r.rect.y) * 2)]] });
         assert(Math.abs(got.w - Math.round(r.rect.w * 2)) <= 2 && Math.abs(got.h - Math.round(r.rect.h * 2)) <= 2, "the picture is not the marked box at 2x: " + JSON.stringify([got.w, got.h, r.rect]));
         const [corner, cut, across] = got.px;
-        assert(corner![0] === 246 && corner![1] === 239 && corner![2] === 220, "the picture's ground is not the cream paper: " + JSON.stringify(corner));
+        assert(got.raw[0]![3] === 0, "the picture has a ground baked in: " + JSON.stringify(got.raw[0]));
+        assert(corner![3] === 255 && corner![0] === 255, "the picture's corner holds ink: " + JSON.stringify(corner));
         const dark = (c: number[]): boolean => c[0]! + c[1]! + c[2]! < 300;
         assert(dark(cut!), "the stroke that crosses the box's edge is missing from the picture: " + JSON.stringify(cut));
         assert(dark(across!), "the stroke across the box is missing: " + JSON.stringify(across));
-        const img = page.locator('#overlay [data-plate="' + r.id + '"] img');
+        // While the ink is kept, the page draws the section's own ink again in its place, on this paper, with no ground.
+        const img = page.locator('#overlay [data-plate="' + r.id + '"] svg.picture-ink');
         await img.waitFor();
-        await eventually("the picture loads", async () => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0));
         const ib = (await img.boundingBox())!;
         assert(Math.abs(ib.x - r.rect.x) <= 1.5 && Math.abs(ib.y - r.rect.y) <= 1.5 && Math.abs(ib.width - r.rect.w) <= 1.5, "the picture does not lie on its box: " + JSON.stringify([ib, r.rect]));
         await page.screenshot({ path: join(shots, name + "-first-picture.png") });

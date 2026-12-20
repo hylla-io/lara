@@ -4,11 +4,14 @@
  * at once; it is kept in data/models.json (mode 0600, no key) and in the shared log; a provider
  * outside Lära's list is refused. No model is called.
  */
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, stat } from "node:fs/promises";
+
 import { join } from "node:path";
 import { type RunningServer, startServer } from "./index.ts";
+
+afterAll(removeTempDirs);
 
 const KEY = "test-key-not-real";
 let dir = "";
@@ -20,7 +23,7 @@ const asked: { model: unknown; provider: unknown }[] = [];
 const env: Record<string, string> = { OPENROUTER_API_KEY: KEY, LARA_TUTOR: "openrouter:vendor/tutor-1", LARA_TUTOR_PROVIDERS: "wafer" };
 
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), "lara-models-server-"));
+  dir = await tempDir("lara-models-server-");
   server = await startServer({
     port: 0,
     tailscale: false,

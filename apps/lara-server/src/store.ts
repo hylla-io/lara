@@ -59,7 +59,7 @@ export interface StrokeStore {
   changes(page: string, since: string | null): Promise<StrokeChanges>;
 }
 
-const STROKE_KINDS: ReadonlySet<string> = new Set(["stroke.add", "stroke.hide", "stroke.show"]);
+const STROKE_KINDS: ReadonlySet<string> = new Set(["stroke.add", "stroke.hide", "stroke.show", "stroke.purge"]);
 const isShortId = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= 128;
 const refused = (id: string, error: string, message: string): OpResult => ({ id, ok: false, error, message });
 /** One form for comparing two strokes, whatever version or key order they came in. */
@@ -92,10 +92,11 @@ function plan(op: unknown, at: number, page: string, inkStored: boolean): Planne
   return refused(isShortId(op.id) ? op.id : "", "bad-request", 'op must be "add", "hide" or "show"');
 }
 
-/** Each stroke's first add and deciding hide or show (the last writer), from the index alone. */
+/** Each stroke's first add and deciding hide or show (the last writer), from the index alone. A purge is the last word: no show after it counts. */
 function strokeRows(rows: readonly IndexRow[], page: string): { firstAdd: Map<string, IndexRow>; lastToggle: Map<string, IndexRow> } {
   const firstAdd = new Map<string, IndexRow>();
   const lastToggle = new Map<string, IndexRow>();
+  const purged = new Set<string>();
   const prefix = "stroke:" + page + "/";
   for (const row of rows) {
     if (row.page !== page || !STROKE_KINDS.has(row.kind)) continue;
@@ -105,7 +106,10 @@ function strokeRows(rows: readonly IndexRow[], page: string): { firstAdd: Map<st
       const id = t.slice(prefix.length);
       if (row.kind === "stroke.add") {
         if (!firstAdd.has(id)) firstAdd.set(id, row);
-      } else {
+      } else if (row.kind === "stroke.purge") {
+        purged.add(id);
+        lastToggle.set(id, row);
+      } else if (!purged.has(id)) {
         // The last writer decides, not the last to arrive (page-life.ts), so every device ends the same.
         const had = lastToggle.get(id);
         if (had === undefined || writerOrder(had, row) <= 0) lastToggle.set(id, row);
@@ -258,11 +262,11 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
       const cursor = cursorAt(rows.at(-1)?.at ?? 0);
       const { firstAdd, lastToggle } = strokeRows(rows, page);
       const hidden: string[] = [];
-      for (const [id, row] of lastToggle) if (row.kind === "stroke.hide" && row.at > pos) hidden.push(id);
+      for (const [id, row] of lastToggle) if ((row.kind === "stroke.hide" || row.kind === "stroke.purge") && row.at > pos) hidden.push(id);
       const send = new Set<string>();
       for (const [id, add] of firstAdd) {
         const t = lastToggle.get(id);
-        if (t?.kind === "stroke.hide") continue;
+        if (t?.kind === "stroke.hide" || t?.kind === "stroke.purge") continue;
         if (add.at > pos || (t !== undefined && t.at > pos)) send.add(id);
       }
       const prefix = "stroke:" + page + "/";

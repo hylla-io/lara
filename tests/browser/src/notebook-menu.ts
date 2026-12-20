@@ -218,8 +218,8 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       await noSideways(page, "sheet");
       await page.click('#region-menu [data-want="image"]');
       await page.click('#region-menu [data-act="convert"]');
-      // Converted, the picture shows just under the ink and the card stays closed until its dot is pressed.
-      const plate = page.locator("#overlay [data-plate]", { has: page.locator("img") }).first();
+      // Converted, the picture stands in place of the ink (the ink drawn again, no ground) and the card stays closed until its dot is pressed.
+      const plate = page.locator("#overlay [data-plate]", { has: page.locator("svg.picture-ink") }).first();
       await plate.waitFor({ timeout: 15_000 });
       assert((await page.locator("#overlay .result:not([hidden])").count()) === 0, "a card opened by itself");
       const rid = (await plate.getAttribute("data-plate")) ?? "";

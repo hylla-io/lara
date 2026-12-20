@@ -7,8 +7,9 @@
  * groups; the daily puzzle shows its statement. At 1180x820 and 390x844, console clean, nothing
  * sideways. Run alone: bun src/problem-sets.ts [--shots <folder>].
  */
-import { mkdir, mkdtemp, rename, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { shotsDir } from "./test-tmp.ts";
+import { mkdir, rename, writeFile } from "node:fs/promises";
+
 import { dirname, join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
 import { courseFiles, parseProblemSet, type ProblemSet, setProblem, setUnits } from "../../../apps/lara-bok/src/index.ts";
@@ -229,7 +230,7 @@ export async function problemSetSteps(suite: Suite, browser: Browser, shots: str
 
 if (import.meta.main) {
   const i = process.argv.indexOf("--shots");
-  const shots = i >= 0 ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-sets-shots-"));
+  const shots = i >= 0 ? process.argv[i + 1]! : await shotsDir("lara-sets-shots-");
   await mkdir(shots, { recursive: true });
   const browser = await webkit.launch({ headless: true });
   const suite = new Suite();

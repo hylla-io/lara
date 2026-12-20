@@ -1,14 +1,17 @@
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
 import { afterAll, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, symlink, writeFile } from "node:fs/promises";
+
 import { join } from "node:path";
 import { pack } from "./pack.ts";
 import { readTreeAll } from "./tree.ts";
 import { verify } from "./verify.ts";
 
+afterAll(removeTempDirs);
+
 const roots: string[] = [];
 async function temp(): Promise<string> {
-  const d = await mkdtemp(join(tmpdir(), "lara-applet-test-"));
+  const d = await tempDir("lara-applet-test-");
   roots.push(d);
   return d;
 }

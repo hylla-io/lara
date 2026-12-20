@@ -12,7 +12,7 @@
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
-import { closeMenu, draw, openCard, openMenu, openMore, PANEL } from "./notebook.ts";
+import { closeMenu, draw, openCard, openMenu, openMore, PANEL, pressDot } from "./notebook.ts";
 import { penLine } from "./strokes.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
@@ -78,7 +78,7 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         await page.request.put(base + "/api/canvas/region", { data: { page: pg, region: { id: "s-" + pg, rect: { x: 60, y: 120, w: 300, h: 120 }, strokeIds: ["ink-" + pg] } } });
         await page.goto(base + "/?page=" + pg);
         await page.locator("#overlay .handle").first().waitFor();
-        await page.locator("#overlay .handle").first().click();
+        await pressDot(page, "#overlay .handle");
         await page.locator("#region-menu").waitFor();
         await page.click('#region-menu [data-want="text"]');
         const goes = (await page.textContent("#region-menu-goes")) ?? "";

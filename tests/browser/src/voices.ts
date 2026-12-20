@@ -3,8 +3,9 @@
  * sizes. lara-rost's handler runs in this process on a free loopback port with fake speakers: the Mac's say is a fake
  * runner and the paid voice's fetch answers silent MP3 frames, so nothing is paid and no request leaves the Mac.
  */
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./test-tmp.ts";
+import { rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
@@ -29,7 +30,7 @@ export interface RostServer {
 
 /** lara-rost on 127.0.0.1 with a free port, a fresh data folder, an OpenRouter key that is only a name, and fakes. */
 export async function startRost(): Promise<RostServer> {
-  const dir = await mkdtemp(join(tmpdir(), "lara-rost-browser-"));
+  const dir = await tempDir("lara-rost-browser-");
   const mp3 = silentMp3();
   const fetch = fakeFetch(() => new Response(mp3, { status: 200, headers: { "content-type": "audio/mpeg" } }));
   const engine = await createVoiceEngine({

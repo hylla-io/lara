@@ -1,6 +1,7 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+
 import { join } from "node:path";
 import { readLedger } from "./budget.ts";
 import { buildCatalog } from "./catalog.ts";
@@ -9,6 +10,8 @@ import { buildReceipt, checkMake, cleanSentences, clipKeyFor, makeNarration, pla
 import { DEFAULT_PRICES } from "./prices.ts";
 import { parseSayVoices } from "./say.ts";
 import { fixedClock, SAY_LISTING } from "./testing/fakes.ts";
+
+afterAll(removeTempDirs);
 
 const SENTENCES = ["Here is the unit circle.", "A point travels around it."];
 const CHARS = SENTENCES.join("").length;
@@ -78,7 +81,7 @@ test("the receipt counts clips made and reused, and says when the charge is an e
 });
 
 test("makeNarration makes each sentence in order, joins them, and writes narration, receipt and a ledger line that adds no spending", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "rost-making-"));
+  const dir = await tempDir("rost-making-");
   const p = plan({ sentences: SENTENCES, groups: groups(), prices: DEFAULT_PRICES, cachedKeys: new Set() });
   const spoken: string[] = [];
   const seen: number[] = [];
@@ -129,7 +132,7 @@ test("a caption's mathematics is priced, keyed and made as the words a teacher s
   const cached = plan({ sentences: captions, groups: groups(["OPENROUTER_API_KEY"]), prices: DEFAULT_PRICES, cachedKeys: new Set([clipKeyFor(KOKORO, said[0] as string) as string]) });
   expect(row(cached, KOKORO).cachedSentences).toBe(1);
 
-  const dir = await mkdtemp(join(tmpdir(), "rost-making-"));
+  const dir = await tempDir("rost-making-");
   const sent: string[] = [];
   const made = await makeNarration(
     { id: "n-2", row: row(p, "mac:Samantha"), sentences: captions, speed: 1 },

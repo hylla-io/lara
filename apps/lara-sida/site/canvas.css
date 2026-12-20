@@ -21,7 +21,7 @@ body.notebook { position: fixed; inset: 0; overflow: hidden; overscroll-behavior
 #overlay { position: absolute; inset: 0; pointer-events: none; z-index: 10; overflow: hidden; }
 #overlay > * { pointer-events: auto; position: absolute; left: 0; top: 0; }
 .handle { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: transparent; display: grid; place-items: center; }
-.handle::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); border: 2px solid var(--ink-3); box-shadow: var(--shadow); }
+.handle::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); border: 2px solid var(--ink-3); box-shadow: var(--shadow); }
 .handle[data-state="converted"]::before { border-color: var(--accent); background: var(--accent); }
 .handle[data-state="failed"]::before { border-color: var(--bad); }
 .handle[data-state="converting"]::before { border-color: var(--accent); border-right-color: transparent; }
@@ -59,13 +59,18 @@ body.notebook { position: fixed; inset: 0; overflow: hidden; overscroll-behavior
 #overlay > .canvas-card[hidden] { display: none; }
 /* A card docked at a phone's foot is drawn over what it covers (a portal chip), but every section's dot stays above it. */
 #overlay > .canvas-card.docked { z-index: 2; }
-#overlay > .handle { z-index: 3; }
+#overlay > .handle { z-index: 8; }
+/* At rest a section is only its content: its handle is not seen and takes no press. The keyboard still reaches it,
+   and it shows when focused; a tap on the section, or the Select tool, brings it with the section's frame. */
+#overlay > .handle.rest:not(:focus-visible), #overlay > .handle.far:not(:focus-visible) { opacity: 0; pointer-events: none; }
 #overlay > .canvas-card { margin: 0; overflow: auto; max-height: 80%; transform-origin: 0 0; -webkit-user-select: text; user-select: text; }
 /* A result on the paper, with no chrome: in place of the ink, fitted into the section's box by the page
    (a scale on its inner part); or, showing both, quietly just under the ink at its own size. */
 /* A result in place of its ink lies on the paper, in the paper's colour, over the ink it stands for; it takes no pointer, so the pen and two-finger taps reach the paper through it. */
 #overlay > .result-plate { overflow: hidden; max-height: none; background: var(--page-paper, var(--paper)); border: 0; box-shadow: none; pointer-events: none; }
 #overlay > .result-plate.near { background: none; }
+/* A kept picture is the section's own ink drawn again with no ground: the paper, and any other ink in its box, show through. */
+#overlay > .result-plate.picture { background: none; }
 #overlay > .result-plate > .plate-inner { position: absolute; left: 0; top: 0; padding: 0; font-size: 16px; transform-origin: 0 0; color: var(--ink); }
 .result-plate .plate-inner svg.math, .result-plate .plate-inner svg.graph, .result-plate .plate-inner img, .result-plate .plate-inner .hand-picture svg { max-width: none; }
 /* A kept picture is the marked box itself, on its own paper: no frame of its own. */
@@ -294,7 +299,7 @@ body.notebook .app { background: var(--page-paper, var(--paper)); }
 .handle.neat-handle::before { border-style: dashed; border-color: var(--accent); }
 .handle.neat-handle[data-show="ink"]::before { border-style: solid; background: var(--accent); }
 #overlay > .agent-ghost { pointer-events: none; border: 2px dashed var(--accent); border-radius: 6px; background: color-mix(in srgb, var(--accent) 8%, transparent); z-index: 6; }
-#overlay > .agent-pick { border: 2px solid var(--accent); border-radius: 6px; background: transparent; padding: 0; margin: 0; z-index: 5; touch-action: none; cursor: move; }
+#overlay > .agent-pick { border: 1.5px solid color-mix(in srgb, var(--accent) 75%, transparent); border-radius: 6px; background: transparent; padding: 0; margin: 0; z-index: 5; touch-action: none; cursor: move; }
 #overlay > .agent-pick:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
 #overlay > .agent-corner { width: 44px; height: 44px; padding: 0; margin: 0; border: 0; background: transparent; z-index: 7; touch-action: none; cursor: nwse-resize; display: grid; place-items: center; }
 #overlay > .agent-corner::before { content: ""; width: 16px; height: 16px; border-radius: 4px; background: var(--surface); border: 2px solid var(--accent); box-shadow: var(--shadow); }

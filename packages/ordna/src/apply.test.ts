@@ -76,6 +76,23 @@ const ROWS: Row[] = [
     },
   },
   {
+    name: "move a converted section with a loose stroke in one turn: the section, its hidden ink and the stroke move by the same delta",
+    actions: () => [{ do: "move", items: ["section:r2", "stroke:a0"], dx: 30, dy: 40 }],
+    check: (after, entries) => {
+      const r2 = after.regions.find((r) => r.id === "r2")!;
+      expect(r2.rect).toEqual({ x: 420, y: 40, w: 60, h: 40 });
+      expect(r2.result).toEqual({ kind: "text", text: "F = ma", note: "kept" });
+      // Its ink moved with it under a new id, still the section's own.
+      expect(r2.strokeIds).toEqual([expect.stringMatching(/^t1-k/)]);
+      const c1 = after.strokes.find((s) => s.id === r2.strokeIds[0])!;
+      expect(boxOfXy(c1.xy)!.x).toBeCloseTo(boxOfXy(scene().strokes[4]!.xy)!.x + 30, 5);
+      expect(boxOfXy(c1.xy)!.y).toBeCloseTo(boxOfXy(scene().strokes[4]!.xy)!.y + 40, 5);
+      expect(payloads(entries, "stroke.hide")).toEqual([expect.objectContaining({ ids: expect.arrayContaining(["a0", "c1"]) })]);
+      // The other stroke of a0's word stays where it was.
+      expect(after.strokes.map((s) => s.id)).toContain("a1");
+    },
+  },
+  {
     name: "resize a section: a new frame, the lasso scaled, the ink as it was",
     actions: () => [{ do: "resize", section: "section:r1", rect: { x: 190, y: 0, w: 160, h: 80 } }],
     check: (after) => {
@@ -336,5 +353,13 @@ describe("moving a stroke", () => {
     expect(m.shape).toEqual({ kind: "line", from: { x: 5, y: 2 }, to: { x: 15, y: 2 } });
     expect(m.written).toEqual({ id: "c2-w", xy: [5, 3, 15, 3], t: [0, 8], p: [0.5, 0.5] });
     expect(m.t).toEqual((s as Record<string, unknown>).t);
+  });
+});
+
+describe("a stroke reference", () => {
+  test("to a stroke no longer on the page is skipped with a reason, and moves nothing", () => {
+    const res = apply(turn([{ do: "move", items: ["stroke:nope"], dx: 1, dy: 1 }]), scene());
+    expect(res.problems).toEqual([{ path: "actions[0].items[0]", reason: "stroke:nope is not on the page now; skipped" }]);
+    expect(payloads(res.entries, "stroke.add").length).toBe(0);
   });
 });

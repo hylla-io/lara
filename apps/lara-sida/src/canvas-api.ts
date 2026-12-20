@@ -100,6 +100,12 @@ export interface Region {
   readonly changed: number;
   /** The result was changed on two devices apart: every version kept (lara-delat board.ts). */
   readonly conflict?: { readonly versions: readonly ResultVersion[] };
+  /** "Keep this ink": its original ink is kept past the kept time. */
+  readonly keepInk?: boolean;
+  /** When it was first converted (epoch milliseconds). */
+  readonly converted?: number;
+  /** Its original ink was removed for good after this many days. */
+  readonly inkRemoved?: { readonly days: number };
 }
 
 /** One version of a result in a conflict. */
@@ -140,6 +146,9 @@ export interface CanvasState {
 
 export type InkKeep = "keep" | "drop-after-convert" | "never-store";
 export type InkLevel = "least" | "default" | "full";
+/** How long a converted section's original ink is kept (lara-delat INK_ORIGINAL); absent: 30 days. */
+export type InkOriginal = "30d" | "7d" | "1d" | "forever";
+export const INK_ORIGINALS: readonly InkOriginal[] = ["30d", "7d", "1d", "forever"];
 export type ChromeCorner = "tl" | "tr" | "bl" | "br";
 
 /** The paper new pages start on, for every device (lara-delat canvas.ts PaperDefault). */
@@ -149,7 +158,7 @@ export interface PaperDefault {
 }
 
 export interface Settings {
-  readonly ink: { readonly keep: InkKeep; readonly level: InkLevel };
+  readonly ink: { readonly keep: InkKeep; readonly level: InkLevel; readonly original?: InkOriginal };
   readonly chrome: { readonly mode: "zen" | "standard"; readonly corner: ChromeCorner };
   /** Absent until chosen. */
   readonly paper?: PaperDefault;
@@ -355,6 +364,9 @@ export function parseRegion(v: unknown): Region | undefined {
   const via = str(o.via, 64);
   const cost = typeof o.cost === "number" && Number.isFinite(o.cost) && o.cost >= 0 ? o.cost : undefined;
   const conflict = parseConflict(o.conflict);
+  const removed = rec(o.inkRemoved);
+  const removedDays = num(removed?.days);
+  const converted = num(o.converted);
   return {
     id,
     page,
@@ -374,6 +386,9 @@ export function parseRegion(v: unknown): Region | undefined {
     created: num(o.created) ?? 0,
     changed: num(o.changed) ?? 0,
     ...(conflict ? { conflict } : {}),
+    ...(o.keepInk === true ? { keepInk: true } : {}),
+    ...(converted !== undefined ? { converted } : {}),
+    ...(removedDays !== undefined ? { inkRemoved: { days: removedDays } } : {}),
   };
 }
 
@@ -455,6 +470,7 @@ export function parseSettings(v: unknown): Settings {
     ink: {
       keep: oneOf(ink?.keep, ["keep", "drop-after-convert", "never-store"] as const) ?? d.ink.keep,
       level: oneOf(ink?.level, ["least", "default", "full"] as const) ?? d.ink.level,
+      ...(oneOf(ink?.original, INK_ORIGINALS) !== undefined ? { original: oneOf(ink?.original, INK_ORIGINALS)! } : {}),
     },
     chrome: {
       mode: oneOf(chrome?.mode, ["zen", "standard"] as const) ?? d.chrome.mode,
@@ -530,6 +546,7 @@ export interface RegionShape {
   readonly title?: string;
   readonly strokeIds: readonly string[];
   readonly show?: RegionShow;
+  readonly keepInk?: boolean;
 }
 
 export const regionBody = (page: string, region: RegionShape): string => JSON.stringify({ page, region });

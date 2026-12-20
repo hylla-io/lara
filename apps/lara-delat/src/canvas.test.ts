@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { applySettingsPatch, DEFAULT_SETTINGS, readRegionResult, readSettingsPatch } from "./canvas.ts";
+import { applySettingsPatch, DEFAULT_SETTINGS, inkOriginalOf, inkPurgeDue, originalDays, readRegionResult, readRegionShape, readSettingsPatch } from "./canvas.ts";
 import { conflicts } from "./conflicts.ts";
 import { ContractError, type Entry, type Json, validateEntry } from "./entry.ts";
 import { type ChangeKind, changeOf, isChangeKind, readChange, targetsOf } from "./kinds.ts";
@@ -112,4 +112,52 @@ test("the writing part: a small object for every device, replaced whole, forgott
   expect(applySettingsPatch(s, readSettingsPatch({ writing: null }, "patch")).writing).toBeUndefined();
   expect(() => readSettingsPatch({ writing: "caps" }, "patch")).toThrow(ContractError);
   expect(() => readSettingsPatch({ writing: { x: "y".repeat(2000) } }, "patch")).toThrow(ContractError);
+});
+
+// ---- how long the original ink is kept ---------------------------------------------------------------------
+
+const DAY = 86_400_000;
+const converted = { state: "converted" as const, strokeIds: ["a"], converted: 1_000 };
+
+test("the original ink is kept 30 days unless chosen; 7 days, 1 day or forever can be chosen for every device", () => {
+  expect(inkOriginalOf(DEFAULT_SETTINGS)).toBe("30d");
+  const s = applySettingsPatch(DEFAULT_SETTINGS, readSettingsPatch({ ink: { original: "7d" } }, "patch"));
+  expect(inkOriginalOf(s)).toBe("7d");
+  expect(s.ink.keep).toBe("keep");
+  expect([originalDays("30d"), originalDays("7d"), originalDays("1d"), originalDays("forever")]).toEqual([30, 7, 1, null]);
+  expect(() => readSettingsPatch({ ink: { original: "2d" } }, "patch")).toThrow(ContractError);
+});
+
+test("a section's ink is due for removal at exactly the kept time after its first result, and not before", () => {
+  expect(inkPurgeDue(converted, "30d", 1_000 + 30 * DAY - 1)).toBe(false);
+  expect(inkPurgeDue(converted, "30d", 1_000 + 30 * DAY)).toBe(true);
+  expect(inkPurgeDue(converted, "1d", 1_000 + DAY)).toBe(true);
+  expect(inkPurgeDue(converted, "forever", 1_000 + 3_650 * DAY)).toBe(false);
+});
+
+test("never due: kept by the person, shown as ink or side by side, already removed, not converted, or no ink", () => {
+  const late = 1_000 + 100 * DAY;
+  expect(inkPurgeDue({ ...converted, keepInk: true }, "1d", late)).toBe(false);
+  expect(inkPurgeDue({ ...converted, show: "ink" }, "1d", late)).toBe(false);
+  expect(inkPurgeDue({ ...converted, show: "both" }, "1d", late)).toBe(false);
+  expect(inkPurgeDue({ ...converted, show: "hand" }, "1d", late)).toBe(true);
+  expect(inkPurgeDue({ ...converted, inkRemoved: { days: 1 } }, "1d", late)).toBe(false);
+  expect(inkPurgeDue({ ...converted, state: "failed" }, "1d", late)).toBe(false);
+  expect(inkPurgeDue({ ...converted, strokeIds: [] }, "1d", late)).toBe(false);
+  const { converted: _c, ...never } = converted;
+  expect(inkPurgeDue(never, "1d", late)).toBe(false);
+});
+
+test("a region shape may say keepInk, true or false, and nothing else", () => {
+  const shape = { id: "r1", rect: { x: 0, y: 0, w: 1, h: 1 }, strokeIds: [] };
+  expect(readRegionShape({ ...shape, keepInk: true }, "region").keepInk).toBe(true);
+  expect(() => readRegionShape({ ...shape, keepInk: "yes" }, "region")).toThrow(ContractError);
+});
+
+test("a purge entry reads: ids, the region and the days it was kept; its targets are its strokes", () => {
+  const c = readChange("stroke.purge", { v: 1, page: "p1", ids: ["a", "b"], region: "r1", days: 30 });
+  expect(c).toEqual({ kind: "stroke.purge", v: 1, page: "p1", ids: ["a", "b"], region: "r1", days: 30 });
+  expect(targetsOf(c)).toEqual(["stroke:p1/a", "stroke:p1/b"]);
+  expect(() => readChange("stroke.purge", { v: 1, page: "p1", ids: ["a"], days: -1 })).toThrow(ContractError);
+  expect(isChangeKind("stroke.purge")).toBe(true);
 });

@@ -6,8 +6,9 @@
  *
  * Run alone: bun src/hand.ts [--shots <folder>]
  */
-import { mkdir, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { shotsDir } from "./test-tmp.ts";
+import { mkdir } from "node:fs/promises";
+
 import { join } from "node:path";
 import { type Page, webkit } from "playwright";
 import { BUILTIN_HAND, write } from "../../../packages/handstil/src/index.ts";
@@ -61,7 +62,7 @@ export async function writeAndNext(page: Page): Promise<string> {
   return before;
 }
 
-type Stored = { progress?: { entries?: Record<string, { status?: string; samples?: { baseline: number; xHeight: number; strokes: { samples: { x: number; y: number }[] }[] }[] }>; walk?: { patches?: Record<string, unknown[]>; handEdits?: unknown[]; setup?: { allCaps?: boolean } } } | null };
+type Stored = { progress?: { entries?: Record<string, { status?: string; samples?: { baseline: number; xHeight: number; strokes: { samples: { x: number; y: number }[] }[] }[] }>; walk?: { patches?: Record<string, unknown[]>; handEdits?: unknown[]; setup?: { allCaps?: boolean }; turn?: number } } | null };
 export async function stored(page: Page, base: string): Promise<Stored> {
   return (await (await page.request.get(base + "/api/hand")).json()) as Stored;
 }
@@ -173,6 +174,8 @@ export async function handSteps(suite: SuiteType, page: Page, base: string, watc
     const turned = Number(await page.getAttribute(".walk-handle", "aria-valuenow"));
     assert(turned > 20 && turned < 60, "two fingers did not twist the page: " + turned);
     await page.click(".walk-upright");
+    // Upright is kept on the server before the next step: later steps on this server open the walk as it was left.
+    await eventually("upright kept", async () => (await stored(page, base)).progress?.walk?.turn === 0, 10_000);
     noErrors(watch, "turning the page");
   });
 
@@ -197,7 +200,7 @@ export async function handSteps(suite: SuiteType, page: Page, base: string, watc
 
 if (import.meta.main) {
   const i = process.argv.indexOf("--shots");
-  const shots = i >= 0 ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-hand-shots-"));
+  const shots = i >= 0 ? process.argv[i + 1]! : await shotsDir("lara-hand-shots-");
   await mkdir(shots, { recursive: true });
   const server = await startServer();
   const browser = await webkit.launch({ headless: true });

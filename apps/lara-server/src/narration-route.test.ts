@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+
 import { join } from "node:path";
 import { createVoiceEngine } from "lara-rost";
 import { audioResponse, envWith, fakeFetch, fakeMacRunner, fixedClock } from "../../lara-rost/src/testing/fakes.ts";
@@ -26,13 +27,15 @@ import {
   realAverageUsd,
 } from "./narration-route.ts";
 
+afterAll(removeTempDirs);
+
 const KEY = { OPENROUTER_API_KEY: "sk-or-not-a-real-key-0123" };
 const SENTENCES = ["Here is the unit circle.", "A point travels around it."];
 const EMMA = "openrouter:hexgrad/kokoro-82m:bf_emma";
 const ALBERT = "mac:Albert";
 
 async function setup(env: Record<string, string> = KEY, dir?: string) {
-  const folder = dir ?? (await mkdtemp(join(tmpdir(), "lara-narration-")));
+  const folder = dir ?? (await tempDir("lara-narration-"));
   const fetch = fakeFetch(() => audioResponse());
   const run = fakeMacRunner({ seconds: 1.5 });
   let made = 0;
@@ -241,7 +244,7 @@ describe("a made voice stays with its explainer", () => {
   };
 
   async function setupWith(store: ExplainerVoiceStore, env: Record<string, string> = KEY, dir?: string) {
-    const folder = dir ?? (await mkdtemp(join(tmpdir(), "lara-narration-")));
+    const folder = dir ?? (await tempDir("lara-narration-"));
     const fetch = fakeFetch(() => audioResponse());
     let n = 0;
     const route = createNarrationRoute({
@@ -334,7 +337,7 @@ describe("a made voice stays with its explainer", () => {
 
   test("migration: an explainer voiced before narrations were kept finds its older narration at the first play", async () => {
     // Made with no explainer named (as before), then the sentences were cut another way.
-    const folder = await mkdtemp(join(tmpdir(), "lara-narration-"));
+    const folder = await tempDir("lara-narration-");
     const plain = await setupWith(memoryStore().store, KEY, folder);
     const state = await plain.call(API_EXPLAINER_VOICE, { sentences: SENTENCES });
     const first = await plain.call("/api/narration/make", { voice: DEFAULT_VOICE, sentences: SENTENCES, confirm: { estimateUsd: state.body.estimateUsd } });
@@ -369,7 +372,7 @@ describe("a made voice stays with its explainer", () => {
   });
 
   test("an explainer that shares sentences with another, made after the other's voice, is not given that voice", async () => {
-    const folder = await mkdtemp(join(tmpdir(), "lara-narration-"));
+    const folder = await tempDir("lara-narration-");
     const plain = await setupWith(memoryStore().store, KEY, folder);
     const state = await plain.call(API_EXPLAINER_VOICE, { sentences: SENTENCES });
     const first = await plain.call("/api/narration/make", { voice: DEFAULT_VOICE, sentences: SENTENCES, confirm: { estimateUsd: state.body.estimateUsd } });

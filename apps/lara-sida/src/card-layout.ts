@@ -160,8 +160,20 @@ export function placeCards(options: { readonly cards: readonly CardAsk[]; readon
  * not shrunk to nothing to fit the box's height: then it keeps the width, from the box's top-left,
  * and grows down past the box (over the paper below it; nothing is pushed). Pure.
  */
-export function inPlaceScale(box: { readonly w: number; readonly h: number }, measure: (width: number) => { readonly w: number; readonly h: number }, most: number): number {
-  return Math.max(fitScale(box, measure, most), fitScale({ w: box.w, h: 1e9 }, measure, 1));
+export function inPlaceScale(box: { readonly w: number; readonly h: number }, measure: (width: number) => { readonly w: number; readonly h: number }, most: number, room = Infinity): number {
+  // It grows down only into the free paper under its box (room): a result never reaches into the section below.
+  return Math.max(fitScale(box, measure, most), fitScale({ w: box.w, h: Number.isFinite(room) ? box.h + Math.max(0, room) : 1e9 }, measure, 1));
+}
+
+/** The free paper under a section, in its units: down to the nearest other section that overlaps it across; Infinity when none. */
+export function roomBelow(box: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }, others: Iterable<{ readonly x: number; readonly y: number; readonly w: number; readonly h: number }>, gap = 4): number {
+  let room = Infinity;
+  const bottom = box.y + box.h;
+  for (const o of others) {
+    if (o.x >= box.x + box.w || o.x + o.w <= box.x || o.y < bottom) continue;
+    room = Math.min(room, o.y - bottom - gap);
+  }
+  return room;
 }
 
 export function fitScale(box: { readonly w: number; readonly h: number }, measure: (width: number) => { readonly w: number; readonly h: number }, most: number): number {

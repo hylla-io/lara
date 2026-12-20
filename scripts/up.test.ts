@@ -3,10 +3,13 @@
  * no keys, both roots answer 200, and a SIGTERM stops both and frees both ports. A port already
  * taken starts nothing.
  */
-import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from "bun:test";
+import { rm, writeFile } from "node:fs/promises";
+
 import { join } from "node:path";
+
+afterAll(removeTempDirs);
 
 const ROOT = join(import.meta.dir, "..");
 const KEYS = ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LARA_TUTOR", "LARA_TUTOR_PROVIDERS", "FUNDERA_URL"];
@@ -46,7 +49,7 @@ function up(settingsFile: string) {
 }
 
 test("bun run up starts both servers with no keys, and a stop frees both ports", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "lara-up-"));
+  const dir = await tempDir("lara-up-");
   const [serverPort, voicesPort] = [freePort(), freePort()];
   expect(serverPort).not.toBe(voicesPort);
   const settings = join(dir, "settings.json");
@@ -77,7 +80,7 @@ test("bun run up starts both servers with no keys, and a stop frees both ports",
 }, 120_000);
 
 test("a port already taken starts nothing", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "lara-up-"));
+  const dir = await tempDir("lara-up-");
   const taken = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
   const voicesPort = freePort();
   const settings = join(dir, "settings.json");
@@ -95,7 +98,7 @@ test("a port already taken starts nothing", async () => {
 });
 
 test("a settings file with a key in it starts nothing and names only the field", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "lara-up-"));
+  const dir = await tempDir("lara-up-");
   const settings = join(dir, "settings.json");
   await writeFile(settings, JSON.stringify({ server: { port: freePort() }, apiKey: "do-not-print-me" }));
   try {

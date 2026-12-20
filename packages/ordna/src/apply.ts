@@ -215,6 +215,12 @@ export function apply(turn: Turn, view: PageView, options: ApplyOptions = {}): A
         if (portal === undefined) return gone("is not on the page now");
         return { ref, kind: "portal", id: r.id, box: { x: portal.from.x, y: portal.from.y, w: 0, h: 0 }, strokes: [], portal };
       }
+      case "stroke": {
+        // One stroke of the person's own selection; a stroke a section holds moves with it only when the section moves.
+        const s = w.strokes.get(current(r.id));
+        if (s === undefined) return gone("is not on the page now");
+        return { ref, kind: "stroke", id: r.id, box: boxOfXy(s.xy) ?? { x: 0, y: 0, w: 0, h: 0 }, strokes: [current(r.id)] };
+      }
       case "neat": {
         const neat = w.neat.get(r.id);
         if (neat === undefined) return gone("is not on the page now");

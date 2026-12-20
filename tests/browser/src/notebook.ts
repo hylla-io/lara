@@ -86,13 +86,52 @@ export async function closeMenu(page: Page): Promise<void> {
   await page.locator(PANEL).waitFor({ state: "hidden" });
 }
 
-/** Picks a tool in the panel; picking one closes the panel. */
+/**
+ * Presses a section's dot. At rest a section is only its content and its dot takes no press: a finger's tap on the
+ * section (just inside its top-right corner, where the dot sits) brings its frame and its dot first, as on the iPad.
+ */
+export async function pressDot(page: Page, selector: string): Promise<void> {
+  const dot = page.locator(selector).first();
+  await dot.waitFor({ state: "attached" });
+  const notes: string[] = [];
+  for (let i = 0; i < 3 && (await dot.evaluate((h) => h.classList.contains("rest"))); i++) {
+    notes.push(
+      await dot.evaluate((h, id) => {
+        const r = h.getBoundingClientRect();
+        const ink = document.querySelector("#ink")!;
+        const x = r.left + r.width / 2 - 12;
+        const y = r.top + r.height / 2 + 12;
+        const said: string[] = [];
+        for (const [type, buttons] of [["pointerdown", 1], ["pointerup", 0]] as const) {
+          said.push(type + ":" + ink.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerId: id, pointerType: "touch", isPrimary: true, button: 0, buttons, pressure: buttons ? 0.5 : 0, width: 10, height: 10, clientX: x, clientY: y })));
+        }
+        const top = document.elementFromPoint(x, y) as HTMLElement | null;
+        return said.join(",") + " top " + (top?.tagName ?? "") + "#" + (top?.id ?? "") + " rest " + h.classList.contains("rest") + " active " + (document.activeElement?.id ?? "") + " pick " + !!document.querySelector("#agent-pick:not([hidden])");
+      }, 7000 + nextPointer++),
+    );
+  }
+  // Just after the Pencil wrote, a finger on the glass is taken for the palm: then the keyboard reaches the dot, as it always can.
+  if (await dot.evaluate((h) => h.classList.contains("rest"))) {
+    await page.focus("#ink");
+    for (let i = 0; i < 80 && !(await dot.evaluate((h) => h === document.activeElement)); i++) await page.keyboard.press("Tab");
+    if (!(await dot.evaluate((h) => h === document.activeElement))) throw new Error("neither a tap nor Tab brings the section's dot: " + notes.join(" | "));
+  }
+  await dot.click();
+}
+
 /** Opens a converted section's card by its dot: cards are closed at rest. */
 export async function openCard(page: Page, region: string): Promise<void> {
   const card = page.locator("#card-" + region);
   if (await card.isVisible()) return;
-  await page.locator('#overlay .handle[aria-controls="card-' + region + '"]').click();
-  await card.waitFor({ state: "visible" });
+  const dot = '#overlay .handle[aria-controls="card-' + region + '"]';
+  await pressDot(page, dot);
+  await eventually("the card opens by its dot", async () => card.isVisible(), 5000).catch(async (e: unknown) => {
+    const why = await page.evaluate((d) => {
+      const h = document.querySelector(d) as HTMLElement | null;
+      return JSON.stringify({ dot: h?.className, expanded: h?.getAttribute("aria-expanded"), active: document.activeElement?.id || document.activeElement?.className, pick: !!document.querySelector("#agent-pick:not([hidden])"), cards: [...document.querySelectorAll("#overlay .result")].map((c) => c.id + ":" + (c as HTMLElement).hidden) });
+    }, dot);
+    throw new Error(String(e) + " " + why);
+  });
 }
 
 export async function chooseTool(page: Page, tool: string): Promise<void> {
@@ -238,10 +277,8 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
       const c = await canvasOf(page, base, "p1");
       return c.regions.length === 1 && c.regions[0]!.state === "converted" && c.regions[0]!.result?.kind === "image";
     }, 15_000);
-    // At rest the picture shows just under the ink, with no card round it.
-    const img = page.locator("#overlay [data-plate] img");
-    await img.waitFor();
-    await eventually("the kept picture loads", async () => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0));
+    // At rest the picture stands in place of the ink, with no card round it: the ink drawn again on the paper, with no ground.
+    await page.locator("#overlay [data-plate] svg.picture-ink path").first().waitFor();
     noErrors(watch, "section as image");
   });
 

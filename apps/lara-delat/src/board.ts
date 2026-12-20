@@ -28,7 +28,7 @@
 import { applySettingsPatch, type CanvasRect, type CanvasView, DEFAULT_SETTINGS, KIND_SETTINGS_SET, type LassoPoint, type PortalFrom, type PortalShape, type PortalTo, type RegionImage, type RegionResult, type RegionShape, type RegionState, type Settings } from "./canvas.ts";
 import { entryTargets, type LoggedEntry } from "./conflicts.ts";
 import type { Entry, Json } from "./entry.ts";
-import { changeOf, isChangeKind, KIND_HAND_SAVE, KIND_PAGE_CREATE, KIND_PAGE_REMOVE, KIND_PAGE_RENAME, KIND_SECTION_ADD, KIND_SECTION_REMOVE, KIND_SECTION_SET, readChange } from "./kinds.ts";
+import { changeOf, isChangeKind, KIND_HAND_SAVE, KIND_PAGE_CREATE, KIND_PAGE_REMOVE, KIND_PAGE_RENAME, KIND_SECTION_ADD, KIND_SECTION_REMOVE, KIND_SECTION_SET, KIND_STROKE_PURGE, readChange } from "./kinds.ts";
 import { isPageMark, pageLives, writerOrder } from "./page-life.ts";
 import { compareSections, contentFields, type ExplainerContent, type InkContent, type SectionContent, type SectionKind, type SectionShow, type TextContent } from "./sections.ts";
 
@@ -62,6 +62,8 @@ export function foldStrokes<S extends BoardStroke>(entries: readonly LoggedEntry
   const order: string[] = [];
   const strokes = new Map<string, S>();
   const hidden = new Set<string>();
+  /** Removed for good: no later show or add brings one back, whatever its writer order. */
+  const purged = new Set<string>();
   // Each id's deciding hide or show so far: the last writer, whatever order the entries came in.
   const toggled = new Map<string, Entry>();
   const toggle = (entry: Entry, ids: readonly string[], hide: boolean): void => {
@@ -70,7 +72,7 @@ export function foldStrokes<S extends BoardStroke>(entries: readonly LoggedEntry
       if (had !== undefined && writerOrder(had, entry) > 0) continue;
       toggled.set(id, entry);
       if (hide) hidden.add(id);
-      else hidden.delete(id);
+      else if (!purged.has(id)) hidden.delete(id);
     }
   };
   let skipped = 0;
@@ -81,17 +83,24 @@ export function foldStrokes<S extends BoardStroke>(entries: readonly LoggedEntry
       if (change === null || !("page" in change) || change.page !== page) continue;
       if (change.kind === "stroke.add") {
         const stroke = readStroke(change.stroke as unknown as Json);
-        if (!strokes.has(stroke.id)) {
+        if (!strokes.has(stroke.id) && !purged.has(stroke.id)) {
           strokes.set(stroke.id, stroke);
           order.push(stroke.id);
         }
       } else if (change.kind === "stroke.hide") toggle(entry, change.ids, true);
       else if (change.kind === "stroke.show") toggle(entry, change.ids, false);
+      else if (change.kind === "stroke.purge")
+        for (const id of change.ids) {
+          purged.add(id);
+          hidden.add(id);
+          // The stroke's data leaves the fold: nothing of it is kept or sent on.
+          strokes.delete(id);
+        }
     } catch {
       skipped += 1;
     }
   }
-  return { strokes: order.filter((id) => !hidden.has(id)).map((id) => strokes.get(id)!), hidden: [...hidden], skipped };
+  return { strokes: order.filter((id) => !hidden.has(id) && strokes.has(id)).map((id) => strokes.get(id)!), hidden: [...hidden], skipped };
 }
 
 // ---- canvas --------------------------------------------------------------------------------------
@@ -123,6 +132,12 @@ export interface CanvasRegion {
   readonly changed: number;
   /** Two devices changed the result, neither having seen the other's: both versions are kept here, nothing lost. */
   readonly conflict?: ResultConflict;
+  /** "Keep this ink": the person keeps its original ink past the kept time. */
+  readonly keepInk?: boolean;
+  /** When it was first converted (epoch milliseconds): the kept time of its original ink counts from here; converting again restarts nothing. */
+  readonly converted?: number;
+  /** Its original ink was removed for good after this many days (a stroke.purge naming it). */
+  readonly inkRemoved?: { readonly days: number };
 }
 
 /** One version of a section's result in a conflict: the entry that wrote it, and what it wrote. */
@@ -184,6 +199,8 @@ interface LiveRegion {
   created: number;
   changed: number;
   removed: boolean;
+  converted?: number;
+  inkRemoved?: { days: number };
   /** Result versions not replaced yet, by entry id. */
   heads: Map<string, ResultVersion & { seq: number }>;
   /** Entry ids some write named as replaced: one arriving after its successor is not a head. */
@@ -213,6 +230,9 @@ function toRegion(page: string, r: LiveRegion): CanvasRegion {
     ...(r.error !== undefined ? { error: r.error } : {}),
     ...(r.progress !== undefined && r.state === "converting" ? { progress: r.progress } : {}),
     ...(s.show !== undefined ? { show: s.show } : {}),
+    ...(s.keepInk === true ? { keepInk: true } : {}),
+    ...(r.converted !== undefined ? { converted: r.converted } : {}),
+    ...(r.inkRemoved !== undefined ? { inkRemoved: r.inkRemoved } : {}),
     ...(r.by !== undefined && r.result !== undefined ? { by: r.by } : {}),
     ...(r.model !== undefined && (r.by === "reader" || r.by === "agent") && r.result !== undefined ? { model: r.model } : {}),
     ...(r.via !== undefined && r.by === "reader" && r.result !== undefined ? { via: r.via } : {}),
@@ -255,6 +275,19 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
   let view: CanvasView | undefined;
   let skipped = 0;
   for (const { entry } of entries) {
+    if (entry.kind === KIND_STROKE_PURGE) {
+      // The original ink of a section removed for good: the section says so, and offers it no more.
+      try {
+        const c = readChange(KIND_STROKE_PURGE, entry.payload);
+        if (c.kind === "stroke.purge" && c.page === page && c.region !== undefined) {
+          const r = regions.get(c.region);
+          if (r !== undefined && !r.removed) r.inkRemoved = { days: c.days ?? 0 };
+        }
+      } catch {
+        skipped += 1;
+      }
+      continue;
+    }
     if (!entry.kind.startsWith("canvas.") || !isChangeKind(entry.kind)) continue;
     let change;
     try {
@@ -271,7 +304,9 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
         if (old === undefined) regions.set(change.region.id, { shape: change.region, state: "ink", created: t, changed: t, removed: false, heads: new Map(), replaced: new Set() });
         else if (!old.removed) {
           // A set that names no show (an older writer, or a change of shape) leaves the last choice.
-          old.shape = change.region.show === undefined && old.shape.show !== undefined ? { ...change.region, show: old.shape.show } : change.region;
+          const show = change.region.show ?? old.shape.show;
+          const keepInk = change.region.keepInk ?? old.shape.keepInk;
+          old.shape = { ...change.region, ...(show !== undefined ? { show } : {}), ...(keepInk !== undefined ? { keepInk } : {}) };
           old.changed = t;
         }
         break;
@@ -286,6 +321,8 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
           if (!old.heads.has(entry.id)) break;
         } else if (change.state === "ink") old.heads.clear();
         old.state = change.state;
+        // The kept time of the original ink counts from the first result; converting again restarts nothing.
+        if (change.state === "converted" && change.result !== undefined && old.converted === undefined) old.converted = t;
         if (change.image !== undefined) old.image = change.image;
         if (change.state === "converted" && change.result !== undefined) old.result = change.result;
         if (change.state === "converted" && change.by !== undefined) old.by = change.by;
@@ -525,6 +562,7 @@ interface PageFold {
   hidden: Set<string>;
   /** Each stroke's deciding hide or show so far. */
   toggled: Map<string, PageRow>;
+  purged: Set<string>;
   heads: Map<string, TitleVersion & { seq: number }>;
   replaced: Set<string>;
   removed: boolean;
@@ -550,7 +588,7 @@ export function foldPageList(options: { rows: readonly PageRow[]; titled: readon
   const byPage = new Map<string, PageFold>();
   const fold = (page: string, time: number): PageFold => {
     let f = byPage.get(page);
-    if (!f) byPage.set(page, (f = { created: time, updated: time, title: null, added: new Set(), hidden: new Set(), toggled: new Map(), heads: new Map(), replaced: new Set(), removed: false }));
+    if (!f) byPage.set(page, (f = { created: time, updated: time, title: null, added: new Set(), hidden: new Set(), toggled: new Map(), purged: new Set(), heads: new Map(), replaced: new Set(), removed: false }));
     return f;
   };
   const titles = new Map<string, Entry>();
@@ -569,9 +607,10 @@ export function foldPageList(options: { rows: readonly PageRow[]; titled: readon
         if (had !== undefined && writerOrder(had, row) > 0) continue;
         f.toggled.set(t, row);
         if (row.kind === "stroke.hide") f.hidden.add(t);
-        else f.hidden.delete(t);
+        else if (!f.purged.has(t)) f.hidden.delete(t);
       }
-    } else if (row.kind === KIND_PAGE_REMOVE) f.removed = lives.get(row.page)?.removed === true;
+    } else if (row.kind === KIND_STROKE_PURGE) for (const t of ids) (f.purged.add(t), f.hidden.add(t));
+    else if (row.kind === KIND_PAGE_REMOVE) f.removed = lives.get(row.page)?.removed === true;
     else if (row.kind === KIND_PAGE_CREATE || row.kind === KIND_PAGE_RENAME) {
       const e = titles.get(row.id);
       if (e !== undefined) {

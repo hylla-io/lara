@@ -1,8 +1,11 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+
 import { join } from "node:path";
 import { marksFromDurations, marksFromParts, narrate, sentencesFromScene, type SpeakFn } from "./narrate.ts";
+
+afterAll(removeTempDirs);
 
 test("marks run back to back from measured durations", () => {
   expect(marksFromDurations([1.5, 2, 0.25])).toEqual([
@@ -14,7 +17,7 @@ test("marks run back to back from measured durations", () => {
 });
 
 test("one file per sentence, in order, with a manifest", async () => {
-  const out = join(await mkdtemp(join(tmpdir(), "rost-narrate-")), "out");
+  const out = join(await tempDir("rost-narrate-"), "out");
   const asked: string[] = [];
   const speak: SpeakFn = async (voice, text, options) => {
     asked.push(`${voice}|${text}|${options?.speed ?? 1}`);
@@ -63,7 +66,7 @@ test("word timings, when the provider sent them, mark each sentence from its fir
 });
 
 test("narrate uses the clips' word timings for the marks and keeps them in the manifest", async () => {
-  const out = join(await mkdtemp(join(tmpdir(), "rost-narrate-")), "out");
+  const out = join(await tempDir("rost-narrate-"), "out");
   const asked: (string | undefined)[] = [];
   const speak: SpeakFn = async (_voice, text, options) => {
     asked.push(options?.instructions);

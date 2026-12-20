@@ -1,6 +1,7 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from "bun:test";
+import { rm, writeFile } from "node:fs/promises";
+
 import { join } from "node:path";
 import { decodeIndex, emptyIndex, encodeIndex, updateIndex } from "karta";
 import { EMBED_INPUT_SHAPE, type Embedder, fakeEmbedder, type LedgerEntry, memoryLedger, ModelError, openAiEmbedder } from "uttag";
@@ -31,6 +32,8 @@ import {
 } from "./meaning.ts";
 import type { Region } from "./canvas.ts";
 import { regionDocs, type SearchDoc } from "./search.ts";
+
+afterAll(removeTempDirs);
 
 function memoryIndexFiles(start: { header: string; body: Uint8Array } | null = null): IndexFiles & { writes: number; held: { header: string; body: Uint8Array } | null } {
   const files = {
@@ -395,7 +398,7 @@ test("dimensions are sent on every index and query call", async () => {
 });
 
 test("index files: written whole, read back; a header beside another body is not used", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "lara-index-"));
+  const dir = await tempDir("lara-index-");
   try {
     const files = nodeIndexFiles(join(dir, "search"));
     expect(await files.read()).toBeNull();
@@ -574,7 +577,6 @@ test("the word searcher answers words for notes and concepts, says meaning is of
   expect(a).toEqual({ hits: [{ page: "p2", section: null, region: "r1", snippet: "Momentum is conserved", score: 2, by: "words" }], concepts: [], meaning: "off", fallback: null });
   expect((await w.search(ask("rate"))).concepts.map((c) => c.id)).toEqual(["c-derivative"]);
 });
-
 
 test("the embedder gets converted handwriting as text only, a kept picture as a picture, and nothing of unconverted ink", async () => {
   const ink = { blob: "ink-png", width: 120, height: 90 };

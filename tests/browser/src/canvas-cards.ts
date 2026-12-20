@@ -10,6 +10,7 @@
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { pressDot } from "./notebook.ts";
 import { type PenPoint, playStroke } from "./strokes.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
@@ -164,7 +165,7 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
     });
 
     await suite.step("cards (" + name + "): a dot opens its card beside its ink; a second dot closes the first; the card repeats no result", async () => {
-      await page.click(dot(0));
+      await pressDot(page, dot(0));
       await page.locator(card(0)).waitFor({ state: "visible" });
       assert((await page.getAttribute(dot(0), "aria-expanded")) === "true", "the dot does not say its card is open");
       // The closed More row's hint stays on one line: an inline run that wraps has more than one box.
@@ -172,7 +173,7 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
       assert(((await hint.textContent()) ?? "").startsWith("source"), "the More hint does not name the source first");
       const lines = await hint.evaluate((e) => e.getClientRects().length);
       assert(lines === 1, "the More hint wraps to " + lines + " lines");
-      await page.click(dot(1));
+      await pressDot(page, dot(1));
       await page.locator(card(1)).waitFor({ state: "visible" });
       assert(await page.locator(card(0)).isHidden(), "the first card stayed open");
       assert((await openCards()) === 1, "more than one card is open");
@@ -193,14 +194,14 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
       await page.keyboard.press("Enter");
       await page.locator(card(1)).waitFor({ state: "visible" });
       assert(await page.locator(card(1)).evaluate((c) => c.contains(document.activeElement)), "the focus did not go into the open card");
-      await page.click(dot(1));
+      await pressDot(page, dot(1));
       await page.locator(card(1)).waitFor({ state: "hidden" });
       const empty = { x: viewport.width - 20, y: 150 };
-      await page.click(dot(0));
+      await pressDot(page, dot(0));
       await page.locator(card(0)).waitFor({ state: "visible" });
       await page.evaluate(playStroke, { selector: "#ink", points: [{ ...empty, pressure: 0.4 }, { ...empty, pressure: 0.4 }], pointerType: "touch" as const, pointerId: pointer++ });
       await page.locator(card(0)).waitFor({ state: "hidden" });
-      await page.click(dot(0));
+      await pressDot(page, dot(0));
       await page.locator(card(0)).waitFor({ state: "visible" });
       await write(page, [[{ x: empty.x - 40, y: empty.y, pressure: 0.5 }, { x: empty.x - 20, y: empty.y + 4, pressure: 0.5 }, { x: empty.x, y: empty.y + 8, pressure: 0.5 }]]);
       await page.locator(card(0)).waitFor({ state: "hidden" });
@@ -209,7 +210,7 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
     });
 
     await suite.step("cards (" + name + "): a result in place of the ink stays in its section and covers no other ink or result", async () => {
-      await page.click(dot(0));
+      await pressDot(page, dot(0));
       await page.locator(card(0)).waitFor({ state: "visible" });
       await page.locator(plateOf(0) + ":not(.near) svg.math").waitFor();
       const p = await boxOf(page, plateOf(0));

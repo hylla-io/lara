@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from "bun:test";
+
 import { join } from "node:path";
 import { readLedger } from "./budget.ts";
 import { createVoiceEngine } from "./engine.ts";
@@ -8,13 +8,15 @@ import type { Joiner } from "./join.ts";
 import { accessCheck, createNarrationApi, type NarrationApiOptions } from "./narration-api.ts";
 import { audioResponse, envWith, fakeFetch, fakeMacRunner, fixedClock } from "./testing/fakes.ts";
 
+afterAll(removeTempDirs);
+
 const HOST = "127.0.0.1:4556";
 const SECRET = "sk-or-not-a-real-key-0123";
 const SCENES = [{ title: "Unit circle", sentences: ["Here is the unit circle.", "A point travels around it."] }];
 const KOKORO = "openrouter:hexgrad/kokoro-82m:af_heart";
 
 async function setup(env: Record<string, string> = { OPENROUTER_API_KEY: SECRET }, capUsd = 1, extra: Partial<NarrationApiOptions> = {}) {
-  const dir = await mkdtemp(join(tmpdir(), "rost-api-"));
+  const dir = await tempDir("rost-api-");
   const fetch = fakeFetch(() => audioResponse());
   const base = await createVoiceEngine({ macVoices: true, run: fakeMacRunner({ seconds: 1.5 }), fetch, env: envWith(env), clock: fixedClock, dir, runId: "t", capUsd });
   const joined: string[] = [];

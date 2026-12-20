@@ -130,6 +130,15 @@ export interface RegionResult {
   readonly steps?: readonly StepVerdict[];
 }
 
+/**
+ * How a converted region is shown, the same on every device: its result in place of its ink
+ * ("result", the default), its ink alone ("ink"), both ("both"), or text written back in the
+ * person's hand ("hand").
+ */
+export const REGION_SHOWS = ["result", "ink", "both", "hand"] as const;
+export type RegionShow = (typeof REGION_SHOWS)[number];
+export const isRegionShow = (v: unknown): v is RegionShow => typeof v === "string" && (REGION_SHOWS as readonly string[]).includes(v);
+
 /** A region's shape as the page sets it; its state is changed only by canvas.region.state. */
 export interface RegionShape {
   readonly id: string;
@@ -137,6 +146,8 @@ export interface RegionShape {
   readonly lasso?: readonly LassoPoint[];
   readonly title?: string;
   readonly strokeIds: readonly string[];
+  /** How it is shown once converted; a set without it leaves the last choice as it was. */
+  readonly show?: RegionShow;
 }
 
 export interface PortalFrom {
@@ -219,14 +230,16 @@ export function readStrokeIds(v: unknown, where: string): string[] {
 
 /** A region's shape: { id, rect, lasso?, title?, strokeIds }. */
 export function readRegionShape(v: unknown, where: string): RegionShape {
-  const r = exactKeys(v, where, ["id", "rect", "strokeIds"], ["lasso", "title"]);
+  const r = exactKeys(v, where, ["id", "rect", "strokeIds"], ["lasso", "title", "show"]);
   const title = optionalText(r.title, where + ".title", MAX_REGION_TITLE);
+  if (r.show !== undefined && !isRegionShow(r.show)) throw new ContractError(where + ".show must be one of " + REGION_SHOWS.join(", "));
   return {
     id: readCanvasId(r.id, where + ".id"),
     rect: readRect(r.rect, where + ".rect"),
     ...(r.lasso !== undefined ? { lasso: readLasso(r.lasso, where + ".lasso") } : {}),
     ...(title !== undefined ? { title } : {}),
     strokeIds: readStrokeIds(r.strokeIds, where + ".strokeIds"),
+    ...(r.show !== undefined ? { show: r.show as RegionShow } : {}),
   };
 }
 
@@ -433,7 +446,12 @@ export function isConvertWant(v: unknown): v is ConvertWant {
 }
 
 /** The state entry's rule: what each state carries. Throws ContractError when it does not hold. */
-export function checkStateFields(state: RegionState, fields: { image?: unknown; result?: unknown; error?: unknown }, where: string): void {
+/** The longest progress line a converting state may carry ("The reading service is busy. Trying again…"). */
+export const MAX_REGION_PROGRESS = 200;
+
+export function checkStateFields(state: RegionState, fields: { image?: unknown; result?: unknown; error?: unknown; progress?: unknown }, where: string): void {
+  if (fields.progress !== undefined && state !== "converting") throw new ContractError(where + ": only converting carries a progress line");
+  if (fields.progress !== undefined && (typeof fields.progress !== "string" || fields.progress === "" || fields.progress.length > MAX_REGION_PROGRESS)) throw new ContractError(where + ": progress must be text of 1 to " + MAX_REGION_PROGRESS + " characters");
   if (state === "converting" && fields.image === undefined) throw new ContractError(where + ": converting carries the image being converted");
   if (state === "converted" && fields.result === undefined) throw new ContractError(where + ": converted carries the result");
   if (state === "failed" && fields.error === undefined) throw new ContractError(where + ": failed carries the error");

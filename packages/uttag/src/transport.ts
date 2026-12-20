@@ -23,6 +23,8 @@ export interface ChatAnswer {
   readonly status: number;
   /** The whole body as text (for a stream: every piece joined). */
   readonly body: string;
+  /** The answer's Retry-After header, as it came, when it had one. */
+  readonly retryAfter?: string;
 }
 
 export type Transport = (call: ChatCall) => Promise<ChatAnswer>;

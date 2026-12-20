@@ -50,3 +50,32 @@ test("a region says who made its result: the reader or the person; a check keeps
   const ink = [...fixed, e("canvas.region.state", { v: 1, page: "p1", region: "r1", state: "ink" })];
   expect(foldCanvas(ink, "p1").regions[0]?.by).toBeUndefined();
 });
+
+test("a region's show is kept for every device: a set without show leaves the last choice", () => {
+  const shape = { id: "r1", rect: { x: 0, y: 0, w: 1, h: 1 }, strokeIds: [] };
+  const made = [e("canvas.region.set", { v: 1, page: "p1", region: shape })];
+  expect(foldCanvas(made, "p1").regions[0]).not.toHaveProperty("show");
+  const shown = [...made, e("canvas.region.set", { v: 1, page: "p1", region: { ...shape, show: "ink" } })];
+  expect(foldCanvas(shown, "p1").regions[0]?.show).toBe("ink");
+  const moved = [...shown, e("canvas.region.set", { v: 1, page: "p1", region: { ...shape, rect: { x: 5, y: 5, w: 1, h: 1 } } })];
+  expect(foldCanvas(moved, "p1").regions[0]).toMatchObject({ show: "ink", rect: { x: 5 } });
+  const back = [...moved, e("canvas.region.set", { v: 1, page: "p1", region: { ...shape, show: "result" } })];
+  expect(foldCanvas(back, "p1").regions[0]?.show).toBe("result");
+  // A show that is not one of the four does not read: the entry is skipped.
+  expect(foldCanvas([...made, e("canvas.region.set", { v: 1, page: "p1", region: { ...shape, show: "poster" } })], "p1").skipped).toBe(1);
+});
+
+test("a converting region carries its progress line until the next state; only converting may carry one", () => {
+  const shape = { id: "r1", rect: { x: 0, y: 0, w: 1, h: 1 }, strokeIds: [] };
+  const image = { blob: HASH("a"), width: 1, height: 1 };
+  const busy = [e("canvas.region.set", { v: 1, page: "p1", region: shape }), e("canvas.region.state", { v: 1, page: "p1", region: "r1", state: "converting", image }), e("canvas.region.state", { v: 1, page: "p1", region: "r1", state: "converting", image, progress: "The reading service is busy. Trying again…" })];
+  expect(foldCanvas(busy, "p1").regions[0]).toMatchObject({ state: "converting", progress: "The reading service is busy. Trying again…" });
+  const failed = [...busy, e("canvas.region.state", { v: 1, page: "p1", region: "r1", state: "failed", error: "x" })];
+  expect(foldCanvas(failed, "p1").regions[0]).not.toHaveProperty("progress");
+  expect(foldCanvas([...busy, e("canvas.region.state", { v: 1, page: "p1", region: "r1", state: "failed", error: "x", progress: "y" })], "p1").skipped).toBe(1);
+});
+
+test("a removed page leaves the list for good; the other pages stay", () => {
+  const list = [e("page.create", { v: 1, page: "p1", title: "One" }, 1), e("page.create", { v: 1, page: "p2", title: "Two" }, 2), e("page.remove", { v: 1, page: "p2" }, 3), e("stroke.add", { v: 1, page: "p2", stroke: stroke("z") }, 4)];
+  expect(foldPagesOf(list).map((p) => p.id)).toEqual(["p1"]);
+});

@@ -80,9 +80,21 @@ export function showName(mode: ShowMode, kind: ResultKind | undefined): string {
 }
 export const SHOW_KEY = "lara-canvas-show";
 
-/** What shows when the person has not chosen: both, or the result alone when the ink is gone (dropped after converting). */
-export function defaultShow(inkPresent: boolean): ShowMode {
-  return inkPresent ? "both" : "result";
+/**
+ * What shows when the person has not chosen: the result in place of the ink, fitted to the
+ * section, the ink hidden but kept ("Show my ink" brings it back). The same with no ink left.
+ */
+export function defaultShow(_inkPresent?: boolean): ShowMode {
+  return "result";
+}
+
+/**
+ * How a region is shown: its own kept choice (the same on every device), else this device's older
+ * choice, else the default. A choice a region cannot take (ink, with no ink) is the result.
+ */
+export function shownAs(region: Pick<Region, "show" | "strokeIds" | "result">, local: ShowMode | undefined): ShowMode {
+  const m = region.show ?? local ?? defaultShow();
+  return showChoices(region).includes(m) ? m : "result";
 }
 
 export function parseShowModes(text: string | null): Record<string, ShowMode> {
@@ -176,12 +188,28 @@ export function stateWords(region: Region): string {
     case "ink":
       return "Not converted";
     case "converting":
-      return "Converting";
+      return region.progress ? region.progress.replace(/\.$/u, "") : "Converting";
     case "converted":
       return region.result ? "Converted to " + KIND_NAMES[region.result.kind] : "Converted";
-    case "failed":
-      return "Could not convert" + (region.error ? ": " + region.error.slice(0, 200) : "");
+    case "failed": {
+      // A whole sentence (the reader's words: busy, no key, the cap) is said as it is.
+      const e = region.error?.slice(0, 300) ?? "";
+      return e === "" ? "Could not convert" : /^[A-Z]/u.test(e) ? e.replace(/\.$/u, "") : "Could not convert: " + e;
+    }
   }
+}
+
+/**
+ * The one quiet line under a section that is not settled, with no card to open: a busy service
+ * being tried again, or a failed conversion with "Try again" as its one action (none when trying
+ * again cannot help today: the cap, or no key). Null for a section at rest.
+ */
+export function regionStatus(region: Pick<Region, "state" | "error" | "progress">): { readonly text: string; readonly retry: boolean } | null {
+  if (region.state === "converting") return region.progress ? { text: region.progress, retry: false } : null;
+  if (region.state !== "failed") return null;
+  const text = stateWords(region as Region) + ".";
+  const cannot = /daily cap|no working key/u.test(region.error ?? "");
+  return { text, retry: !cannot };
 }
 
 // ---- doubts ---------------------------------------------------------------------------------

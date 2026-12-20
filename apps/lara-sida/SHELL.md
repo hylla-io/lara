@@ -62,6 +62,7 @@ scrim and the panel into `#app` and adds `app` and the place's colour class to i
 | `shell.sync("saved" \| "saving" \| "offline", words?)` | Shows the dot and says the state in words, in the panel and in the button's name. Default words: "All saved", "Saving", "Offline: kept on this device". |
 | `shell.sync(null)` | No dot: for a page with nothing to save. |
 | `shell.views({ items: [{ id, label }], current, pick })` | Rule 4: the views of the page's one content, as a segmented choice under "View". `pick(id)` redraws the content; the shell marks the choice. Fewer than two items, or `null`, shows nothing. |
+| `shell.top(nodes)` | The page's own head, at the top of the panel above the saved line and search (the notebook: the page's name, which renames it). `[]` takes it away. |
 | `shell.tools(nodes, heading = "Tools")` | The page's own controls, under its heading. `[]` takes the section away. Each control must do real work. |
 | `shell.trail(steps)` | Draws the trail again, for a page that moves between levels without loading (the course). |
 | `shell.open()`, `shell.close()`, `shell.isOpen` | Rarely needed. |

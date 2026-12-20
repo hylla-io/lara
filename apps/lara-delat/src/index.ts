@@ -74,6 +74,7 @@ export {
   KIND_READING_CORRECT,
   KIND_PAGE_CREATE,
   KIND_PAGE_RENAME,
+  KIND_PAGE_REMOVE,
   KIND_STROKE_ADD,
   KIND_STROKE_HIDE,
   KIND_STROKE_SHOW,
@@ -270,6 +271,6 @@ export {
 } from "./course.ts";
 export {
   AgentReplyError, askChecked, AUTO_KINDS, type Checked, checkReply, CONVERT_MAX_OUTPUT_TOKENS, CONVERT_SYSTEM, CONVERT_TAG, convertSchema, convertTask, DEVICE_LEAN_NOTE,
-  deviceResult, LEAN_NOTE_START, LINES_FORM, type ModelReading, READ_WORDS, type ReaderMessage, type ReaderModel, type ReaderPart, type ReaderReply, type Reading, readRegion, readTypedClaim, MAX_TYPED_CLAIM, TYPED_CLAIM_SYSTEM,
+  deviceResult, LEAN_NOTE_START, LINES_FORM, type ModelReading, READ_WORDS, BUSY_PROGRESS, busyWords, readFailureWords, type ReaderMessage, type ReaderModel, type ReaderPart, type ReaderReply, type Reading, readRegion, readTypedClaim, MAX_TYPED_CLAIM, TYPED_CLAIM_SYSTEM,
   type Want,
 } from "./reading.ts";

@@ -145,12 +145,19 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         await openMenu(page);
         assert(!(await page.locator("#nb-more").evaluate((d: HTMLDetailsElement) => d.open)), "More is open at first");
         const shown = await page.locator(PANEL + " .menu-tools > .nb-rows > li").evaluateAll((ls) =>
-          ls.flatMap((li) => [...li.querySelectorAll<HTMLElement>(":scope > details > summary b, :scope > .btns > button, :scope > details > summary > .t > b")].map((e) => e.textContent?.trim() ?? "")),
+          ls.flatMap((li) => [...li.querySelectorAll<HTMLElement>(":scope > button, :scope > .btns > button, :scope > details > summary > .t > b")].map((e) => e.textContent?.trim() ?? "")),
         );
-        assert(JSON.stringify(shown) === JSON.stringify(["Pages", "Mark to convert", "Undo", "Ask about this page", "More"]), "the daily items: " + JSON.stringify(shown));
+        assert(JSON.stringify(shown) === JSON.stringify(["New page", "Pages", "Mark to convert", "Undo", "Redo", "Paper", "Ask about this page", "More"]), "the daily items: " + JSON.stringify(shown));
+        // Every first-level item is an icon and a word, at least 44 points tall.
+        const rows = await page.locator(PANEL + " .menu-tools > .nb-rows > li").evaluateAll((ls) =>
+          ls.flatMap((li) => [...li.querySelectorAll<HTMLElement>(":scope > button, :scope > .btns > button, :scope > details > summary")].map((e) => ({ icon: e.querySelector("svg") !== null, h: e.getBoundingClientRect().height, t: e.textContent?.trim() ?? "" }))),
+        );
+        for (const r of rows) assert(r.icon && r.h >= 44, "a first-level item without an icon or under 44 points: " + JSON.stringify(r));
+        // The page's name heads the menu, and the saved line is there.
+        assert(((await page.textContent("#page-rename")) ?? "").trim() !== "", "the menu has no page name");
         assert(await page.locator(PANEL + ' input[type="search"]').isVisible(), "search is not in the menu");
         assert(await page.locator(PANEL + ' a[href="/settings.html"]').isVisible(), "Settings is not in the menu");
-        for (const hidden of ['[data-tool="pen"]', '[data-ink="red"]', "#redo", "#tools-switch", "#clear-page", '[data-paper="grid"]']) assert(!(await page.locator(PANEL + " " + hidden).isVisible()), hidden + " shows outside More");
+        for (const hidden of ['[data-tool="pen"]', '[data-ink="red"]', "#tools-switch", "#clear-page", '[data-paper="grid"]']) assert(!(await page.locator(PANEL + " " + hidden).isVisible()), hidden + " shows outside More");
         await page.screenshot({ path: join(shots, name + "-agent-menu.png") });
         await page.click("#nb-more > summary");
         await page.locator(PANEL + ' [data-tool="pen"]').waitFor({ state: "visible" });

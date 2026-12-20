@@ -20,7 +20,8 @@ export interface UpSettings {
   readonly server: { readonly port: number };
   /** macVoices: also offer the Mac's own "say" voices; off, so voices come through a provider's API. */
   readonly voices: { readonly port: number; readonly usdPerDay: number; readonly macVoices: boolean };
-  readonly reader: { readonly kind: ReaderKind; readonly model: string | null; readonly providers: readonly string[]; readonly usdPerDay: number };
+  /** fallbackModels: tried in order, with the same providers, when the provider finally refuses model; none by default. */
+  readonly reader: { readonly kind: ReaderKind; readonly model: string | null; readonly fallbackModels: readonly string[]; readonly providers: readonly string[]; readonly usdPerDay: number };
   /** LARA_TUTOR for the notebook server: "claude-code:opus" or "openrouter:<model id>"; null leaves the shell's own. */
   readonly tutor: string | null;
   /** LARA_TUTOR_PROVIDERS, needed by an "openrouter:" tutor. */
@@ -71,7 +72,7 @@ export const DEFAULT_SETTINGS: UpSettings = {
   dataDir: "data",
   server: { port: 8790 },
   voices: { port: 8791, usdPerDay: 1, macVoices: false },
-  reader: { kind: "openrouter", model: null, providers: [], usdPerDay: 1 },
+  reader: { kind: "openrouter", model: null, fallbackModels: [], providers: [], usdPerDay: 1 },
   tutor: null,
   tutorProviders: [],
   math: true,
@@ -181,7 +182,7 @@ export function parseSettings(text: string, file = SETTINGS_FILE): UpSettings {
     macVoices: v.macVoices === undefined ? d.voices.macVoices : boolAt(v.macVoices, "voices.macVoices"),
   };
   if (voices.port === server.port) throw new SettingsError("server.port and voices.port must differ");
-  const r = top.reader === undefined ? {} : objectAt(top.reader, "reader", ["kind", "model", "providers", "usdPerDay"]);
+  const r = top.reader === undefined ? {} : objectAt(top.reader, "reader", ["kind", "model", "fallbackModels", "providers", "usdPerDay"]);
   if (r.kind !== undefined && r.kind !== "openrouter" && r.kind !== "claude-code") throw new SettingsError('reader.kind must be "openrouter" or "claude-code"');
   const kind: ReaderKind = (r.kind as ReaderKind | undefined) ?? d.reader.kind;
   let model: string | null = d.reader.model;
@@ -191,7 +192,9 @@ export function parseSettings(text: string, file = SETTINGS_FILE): UpSettings {
   }
   const providers = r.providers === undefined ? [] : stringsAt(r.providers, "reader.providers", SLUG);
   if (kind === "claude-code" && providers.length > 0) throw new SettingsError("reader.providers route OpenRouter; leave them out with reader.kind claude-code");
-  const reader = { kind, model, providers, usdPerDay: r.usdPerDay === undefined ? d.reader.usdPerDay : dollarsAt(r.usdPerDay, "reader.usdPerDay", 1000) };
+  const fallbackModels = r.fallbackModels === undefined ? [] : stringsAt(r.fallbackModels, "reader.fallbackModels", MODEL);
+  if (kind === "claude-code" && fallbackModels.length > 0) throw new SettingsError("reader.fallbackModels go with an OpenRouter reader; leave them out with reader.kind claude-code");
+  const reader = { kind, model, fallbackModels, providers, usdPerDay: r.usdPerDay === undefined ? d.reader.usdPerDay : dollarsAt(r.usdPerDay, "reader.usdPerDay", 1000) };
   let tutor: string | null = d.tutor;
   if (top.tutor !== undefined && top.tutor !== null) {
     const t = top.tutor;
@@ -240,6 +243,7 @@ export function buildCommands(settings: UpSettings, where: { readonly bun: strin
       ...access,
       "--reader", r.kind,
       ...(r.model !== null ? ["--read-model", r.model] : []),
+      ...r.fallbackModels.flatMap((m) => ["--read-fallback-model", m]),
       ...r.providers.flatMap((p) => ["--provider", p]),
       "--max-usd-per-day", String(r.usdPerDay),
       "--data", data,

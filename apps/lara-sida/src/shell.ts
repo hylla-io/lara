@@ -311,6 +311,8 @@ export interface Shell {
   sync(state: SyncState | null, words?: string): void;
   /** Puts the page's own tools in the panel under a heading; no nodes takes the section away. */
   tools(nodes: readonly Node[], heading?: string): void;
+  /** Puts the page's own heading at the very top of the panel, above the saved line and the search (the notebook: the page's name). */
+  top(nodes: readonly Node[]): void;
   /** Lists the views of the page's content in the panel's "View" slot; null takes it away. */
   views(spec: ViewsSpec | null): void;
   /** Draws the trail again, for a page that moves between levels without loading (a bar page only). */
@@ -348,6 +350,8 @@ export function mountShell(options: ShellOptions): Shell {
   const panel = make("nav", { class: "menu", id: "shell-menu", "aria-label": "Menu", tabindex: "-1" });
   panel.hidden = true;
 
+  const topSlot = make("div", { class: "menu-top" });
+  topSlot.hidden = true;
   const syncLine = make("p", { class: "menu-sync small" });
   syncLine.hidden = true;
 
@@ -391,7 +395,7 @@ export function mountShell(options: ShellOptions): Shell {
       return make("li", { class: p.tone }, [a]);
     }),
   );
-  panel.append(syncLine, form, hitNote, conceptList, explainerList, hitList, viewBox, toolsBox, make("h2", { id: "shell-go-h" }, ["Go to"]), places);
+  panel.append(topSlot, syncLine, form, hitNote, conceptList, explainerList, hitList, viewBox, toolsBox, make("h2", { id: "shell-go-h" }, ["Go to"]), places);
 
   // the live words for corner moves
   const said = make("p", { class: "sr", role: "status" });
@@ -601,6 +605,10 @@ export function mountShell(options: ShellOptions): Shell {
         syncLine.hidden = false;
       }
       label();
+    },
+    top(nodes) {
+      topSlot.replaceChildren(...nodes);
+      topSlot.hidden = nodes.length === 0;
     },
     tools(nodes, heading = "Tools") {
       toolsHead.textContent = heading;

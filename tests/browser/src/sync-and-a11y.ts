@@ -112,10 +112,11 @@ export async function syncConflictSteps(suite: Suite, browser: Browser, base: st
         await dot.first().waitFor();
         assert((await page.locator("#overlay .handle[data-conflict]").count()) === 0, "a chosen conflict still shows");
         await dot.first().click();
-        const card = page.locator(".canvas-card:not([hidden])");
-        await card.locator('[data-act="show-hand"]').click();
-        await eventually("shown in the hand", async () => (await card.locator('[data-act="show-hand"]').getAttribute("aria-pressed")) === "true");
+        const card = page.locator("section.canvas-card:not([hidden])");
         await card.locator("details.more > summary").click();
+        await card.locator('[data-act="show-hand"]').click();
+        await eventually("shown in the hand", async () => (await card.getAttribute("data-show")) === "hand");
+        if (!(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open))) await card.locator("details.more > summary").click();
         const why = card.locator(".shown-why");
         await why.waitFor({ state: "visible" });
         assert(((await why.locator("p").textContent()) ?? "") === "Shown in your hand. The text is the same.", "the line: " + (await why.textContent()));
@@ -124,7 +125,7 @@ export async function syncConflictSteps(suite: Suite, browser: Browser, base: st
         await page.screenshot({ path: join(shots, name + "-dark-why-shown-hand.png") });
         await toScheme(page, "light");
         await why.locator('[data-act="show-plain"]').click();
-        await eventually("shown as plain text", async () => (await page.locator('.canvas-card:not([hidden]) [data-act="show-result"]').getAttribute("aria-pressed")) === "true");
+        await eventually("shown as plain text", async () => (await card.getAttribute("data-show")) === "result");
         assert((await page.locator(".canvas-card:not([hidden]) .shown-why").count()) === 0, "the line stays once shown plainly");
         noErrors(watch, "why shown");
       } finally {
@@ -235,7 +236,8 @@ export async function proofLeanSteps(suite: Suite, browser: Browser, shots: stri
 /** Switches the colour scheme and waits until the page has settled in it: buttons fade their background, so a reading taken mid-fade measures neither scheme. */
 async function toScheme(page: Page, scheme: "light" | "dark"): Promise<void> {
   await page.emulateMedia({ colorScheme: scheme });
-  await page.waitForFunction(() => document.getAnimations().length === 0);
+  // Only fades end: an endless one (the saving dot's pulse while a change waits for the Mac) is not waited for.
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.effect?.getTiming().iterations === Infinity));
 }
 
 /** What the pass measured, a line a screen, printed at the end of a run. */

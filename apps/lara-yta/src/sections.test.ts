@@ -103,3 +103,21 @@ describe("rasterise", () => {
     await expect(rasterise(s, (id) => strokes.get(id), { scale: 0, background: null }, f.make)).rejects.toThrow(RasterError);
   });
 });
+
+describe("rasterise an area: the whole marked box, not the strokes' box", () => {
+  test("a picture of an area is the area's size at the scale, its ground filled, ink crossing the edge cut there", async () => {
+    const strokes = new Map([["in", inside], ["half", half]]);
+    const s = newSection("s", rect, ["in", "half"]);
+    const f = fakeSurface();
+    const area = { minX: -50, minY: -40, maxX: 450, maxY: 260 };
+    const r = await rasterise(s, (id) => strokes.get(id), { scale: 2, background: "#f7f1e3", padding: 0, area }, f.make);
+    expect([r.width, r.height]).toEqual([1000, 600]);
+    expect(f.calls[1]).toBe("rect 0 0 1000 600 #f7f1e3");
+    expect(f.calls.filter((c) => c.startsWith("path")).length).toBe(2);
+  });
+  test("an area with no ink in it is still a picture of the paper", async () => {
+    const f = fakeSurface();
+    const r = await rasterise(newSection("e", rect), () => undefined, { scale: 2, background: "#fff", padding: 0, area: { minX: 0, minY: 0, maxX: 10, maxY: 5 } }, f.make);
+    expect([r.width, r.height]).toEqual([20, 10]);
+  });
+});

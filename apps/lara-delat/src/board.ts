@@ -7,7 +7,8 @@
  * - foldStrokes: a page's visible strokes; a repeated add keeps the first, a hide or show of an
  *   id applies whatever came before.
  * - foldCanvas: regions, portals and the last view (canvas.*), as the server has always folded them:
- *   canvas.region.set makes a region (state "ink") or changes its shape, its state left as it was;
+ *   canvas.region.set makes a region (state "ink") or changes its shape, its state left as it was
+ *   (a set that names no show keeps the last show: how the result is shown is the same on every device);
  *   canvas.region.state changes a live region's state (converting keeps the last result until the
  *   new one comes; converted replaces the result; failed sets the error; any other state clears it);
  *   canvas.region.remove ends a region for good, its id never used again. Portals the same, with no
@@ -15,7 +16,8 @@
  * - foldSettings: settings.set patches over the defaults.
  * - foldSections: section.add / set / remove, with the implicit ink section of a page that has
  *   strokes and has never had a section entry.
- * - foldPages: page.create / page.rename and the stroke counts, from rows (see pageRowsOf).
+ * - foldPages: page.create / page.rename and the stroke counts, from rows (see pageRowsOf); a
+ *   page.remove takes the page out of the list for good.
  * - foldHand: the last hand.save.
  *
  * Strokes are linje's JSON; lara-delat does not read them. A fold that needs a stroke read takes
@@ -25,7 +27,7 @@
 import { applySettingsPatch, type CanvasRect, type CanvasView, DEFAULT_SETTINGS, KIND_SETTINGS_SET, type LassoPoint, type PortalFrom, type PortalShape, type PortalTo, type RegionImage, type RegionResult, type RegionShape, type RegionState, type Settings } from "./canvas.ts";
 import { entryTargets, type LoggedEntry } from "./conflicts.ts";
 import type { Entry, Json } from "./entry.ts";
-import { changeOf, isChangeKind, KIND_HAND_SAVE, KIND_PAGE_CREATE, KIND_PAGE_RENAME, KIND_SECTION_ADD, KIND_SECTION_REMOVE, KIND_SECTION_SET, readChange } from "./kinds.ts";
+import { changeOf, isChangeKind, KIND_HAND_SAVE, KIND_PAGE_CREATE, KIND_PAGE_REMOVE, KIND_PAGE_RENAME, KIND_SECTION_ADD, KIND_SECTION_REMOVE, KIND_SECTION_SET, readChange } from "./kinds.ts";
 import { compareSections, contentFields, type ExplainerContent, type InkContent, type SectionContent, type SectionKind, type SectionShow, type TextContent } from "./sections.ts";
 
 /** A stroke read for the board: linje's JSON, with its id. */
@@ -92,6 +94,10 @@ export interface CanvasRegion {
   readonly image?: RegionImage;
   readonly result?: RegionResult;
   readonly error?: string;
+  /** While converting: one plain line of how it goes ("The reading service is busy. Trying again…"). */
+  readonly progress?: string;
+  /** How it is shown once converted, the same on every device; absent means the default (the result in place of the ink). */
+  readonly show?: RegionShape["show"];
   /** Who made the converted result: the reader, or the person (a typed or corrected result). */
   readonly by?: "reader" | "person";
   /** The model that read it, when the reading named it (a reading made on a device does). */
@@ -154,6 +160,7 @@ interface LiveRegion {
   image?: RegionImage;
   result?: RegionResult;
   error?: string;
+  progress?: string;
   by?: "reader" | "person";
   model?: string;
   created: number;
@@ -186,6 +193,8 @@ function toRegion(page: string, r: LiveRegion): CanvasRegion {
     ...(r.image !== undefined ? { image: r.image } : {}),
     ...(r.result !== undefined ? { result: r.result } : {}),
     ...(r.error !== undefined ? { error: r.error } : {}),
+    ...(r.progress !== undefined && r.state === "converting" ? { progress: r.progress } : {}),
+    ...(s.show !== undefined ? { show: s.show } : {}),
     ...(r.by !== undefined && r.result !== undefined ? { by: r.by } : {}),
     ...(r.model !== undefined && r.by === "reader" && r.result !== undefined ? { model: r.model } : {}),
     created: r.created,
@@ -241,7 +250,8 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
         const old = regions.get(change.region.id);
         if (old === undefined) regions.set(change.region.id, { shape: change.region, state: "ink", created: t, changed: t, removed: false, heads: new Map(), replaced: new Set() });
         else if (!old.removed) {
-          old.shape = change.region;
+          // A set that names no show (an older writer, or a change of shape) leaves the last choice.
+          old.shape = change.region.show === undefined && old.shape.show !== undefined ? { ...change.region, show: old.shape.show } : change.region;
           old.changed = t;
         }
         break;
@@ -271,6 +281,8 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
         }
         if (change.state === "failed" && change.error !== undefined) old.error = change.error;
         else delete old.error;
+        if (change.state === "converting" && change.progress !== undefined) old.progress = change.progress;
+        else delete old.progress;
         old.changed = t;
         break;
       }
@@ -484,6 +496,7 @@ interface PageFold {
   hidden: Set<string>;
   heads: Map<string, TitleVersion & { seq: number }>;
   replaced: Set<string>;
+  removed: boolean;
 }
 
 /** Folds rows and the page entries (create and rename) into summaries, newest page first. Pure. */
@@ -491,7 +504,7 @@ export function foldPages(options: { rows: readonly PageRow[]; titled: readonly 
   const byPage = new Map<string, PageFold>();
   const fold = (page: string, time: number): PageFold => {
     let f = byPage.get(page);
-    if (!f) byPage.set(page, (f = { created: time, updated: time, title: null, added: new Set(), hidden: new Set(), heads: new Map(), replaced: new Set() }));
+    if (!f) byPage.set(page, (f = { created: time, updated: time, title: null, added: new Set(), hidden: new Set(), heads: new Map(), replaced: new Set(), removed: false }));
     return f;
   };
   const titles = new Map<string, Entry>();
@@ -506,6 +519,7 @@ export function foldPages(options: { rows: readonly PageRow[]; titled: readonly 
     if (row.kind === "stroke.add") for (const t of ids) f.added.add(t);
     else if (row.kind === "stroke.hide") for (const t of ids) f.hidden.add(t);
     else if (row.kind === "stroke.show") for (const t of ids) f.hidden.delete(t);
+    else if (row.kind === KIND_PAGE_REMOVE) f.removed = true;
     else if (row.kind === KIND_PAGE_CREATE || row.kind === KIND_PAGE_RENAME) {
       const e = titles.get(row.id);
       if (e !== undefined) {
@@ -518,6 +532,7 @@ export function foldPages(options: { rows: readonly PageRow[]; titled: readonly 
   }
   const out: PageSummary[] = [];
   for (const [id, f] of byPage) {
+    if (f.removed) continue;
     let strokes = 0;
     for (const t of f.added) if (!f.hidden.has(t)) strokes += 1;
     const conflict = f.heads.size > 1 ? { conflict: { versions: [...f.heads.values()].sort(byTime).map(({ seq: _seq, ...v }) => v) } } : {};

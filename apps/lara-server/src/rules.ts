@@ -11,7 +11,7 @@ export const DEFAULT_MAX_BYTES = 4 * 1024 ** 3;
 export const USAGE = [
   "usage: bun apps/lara-server/src/index.ts [--port 8790] [--tailscale [--tls-cert <file> --tls-key <file>]] [--allow-host <name>]...",
   "         [--dev] [--data <folder>] [--max-pages <n>] [--max-bytes <n>[k|m|g]]",
-  "         [--read-model <openrouter model id>] [--provider <slug>]... [--max-usd-per-day 1] [--estimate-usd-per-call 0.05]",
+  "         [--read-model <openrouter model id>] [--read-fallback-model <id>]... [--provider <slug>]... [--max-usd-per-day 1] [--estimate-usd-per-call 0.05]",
   "         [--reader openrouter | claude-code]   (claude-code: the claude program, safe-mode, no tools, no key; --read-model haiku by default)",
   "         [--allow-remote-math]   (FUNDERA_URL may then be a remote https address)",
   "         [--mac-voices]   (also offer the Mac's own say voices; off: voices come through a provider's API)",
@@ -49,6 +49,8 @@ export interface ServerArgs {
   readonly reader: "openrouter" | "claude-code";
   /** The model the reader asks; without it an OpenRouter reader is not ready, and claude-code asks haiku. */
   readonly readModel: string | null;
+  /** Models tried in order when the provider finally refuses the reader's model (--read-fallback-model); none by default. */
+  readonly readFallbackModels: readonly string[];
   /** OpenRouter provider slugs the reader may be routed to; empty means any. */
   readonly providers: readonly string[];
   readonly maxUsdPerDay: number;
@@ -138,6 +140,7 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   let maxPages = DEFAULT_MAX_PAGES;
   let maxBytes = DEFAULT_MAX_BYTES;
   let readModel: string | null = null;
+  const readFallbackModels: string[] = [];
   let reader: "openrouter" | "claude-code" = "openrouter";
   let maxUsdPerDay = DEFAULT_MAX_USD_PER_DAY;
   let estimateUsdPerCall = DEFAULT_ESTIMATE_USD_PER_CALL;
@@ -207,6 +210,12 @@ export function parseArgs(args: readonly string[]): ServerArgs {
         const v = value(++i, "--read-model");
         if (!MODEL_ID.test(v)) throw new Error("--read-model " + v + ": not a model id such as vendor/model\n" + USAGE);
         readModel = v;
+        break;
+      }
+      case "--read-fallback-model": {
+        const v = value(++i, "--read-fallback-model");
+        if (!MODEL_ID.test(v)) throw new Error("--read-fallback-model " + v + ": not a model id such as vendor/model\n" + USAGE);
+        if (!readFallbackModels.includes(v)) readFallbackModels.push(v);
         break;
       }
       case "--reader": {
@@ -283,9 +292,10 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   if ((tlsCert === null) !== (tlsKey === null)) throw new Error("--tls-cert and --tls-key go together\n" + USAGE);
   if (tlsCert !== null && !tailscale) throw new Error("--tls-cert and --tls-key serve the Tailscale address; give --tailscale too\n" + USAGE);
   if (behindHttps && allowHosts.length === 0) throw new Error("--behind-https needs the proxy's name: give --allow-host <mac>.<tailnet>.ts.net\n" + USAGE);
+  if (reader === "claude-code" && readFallbackModels.length > 0) throw new Error("--read-fallback-model goes with an OpenRouter reader, not --reader claude-code\n" + USAGE);
   if (reader === "claude-code" && providers.length > 0) throw new Error("--provider routes OpenRouter; it does not go with --reader claude-code\n" + USAGE);
   if (embedProviders.length > 0 && embed?.provider !== "openrouter") throw new Error("--embed-provider routes OpenRouter; give --embed openrouter:<model> with it\n" + USAGE);
-  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes, reader, readModel, providers, maxUsdPerDay, estimateUsdPerCall, allowRemoteMath, noExport, macVoices, behindHttps, embed, embedProviders, embedDimensions, embedMaxUsdPerDay, embedUsdPerMillionTokens, convertTimeoutMs, appletIcon };
+  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes, reader, readModel, readFallbackModels, providers, maxUsdPerDay, estimateUsdPerCall, allowRemoteMath, noExport, macVoices, behindHttps, embed, embedProviders, embedDimensions, embedMaxUsdPerDay, embedUsdPerMillionTokens, convertTimeoutMs, appletIcon };
 }
 
 /**

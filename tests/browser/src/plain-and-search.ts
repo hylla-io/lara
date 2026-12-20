@@ -163,11 +163,17 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         const card = page.locator('#overlay .result[data-region="' + id + '"]');
         await page.locator('#overlay [data-plate="' + id + '"]').waitFor();
         await openCard(page, id);
-        for (const m of ["ink", "result", "hand", "both"]) {
-          await card.locator('[data-act="show-' + m + '"]').click();
-          await eventually("show " + m, async () => (await card.getAttribute("data-show")) === m);
-          if (m === "hand") await page.screenshot({ path: join(shots, name + "-" + scheme + "-card-hand.png") });
-        }
+        // "Show my ink" and back; In my hand and side by side are in More.
+        await card.locator('[data-act="show-ink"]').click();
+        await eventually("show ink", async () => (await card.getAttribute("data-show")) === "ink");
+        await card.locator('[data-act="show-ink"]').click();
+        await eventually("the result again", async () => (await card.getAttribute("data-show")) === "result");
+        await card.locator("details.more > summary").click();
+        await card.locator('[data-act="show-hand"]').click();
+        await eventually("show hand", async () => (await card.getAttribute("data-show")) === "hand");
+        await page.screenshot({ path: join(shots, name + "-" + scheme + "-card-hand.png") });
+        await card.locator('[data-act="show-hand"]').click();
+        await eventually("the result again, from hand", async () => (await card.getAttribute("data-show")) === "result");
         await card.locator(".result-foot .primary").click();
         await card.locator(".fix textarea").waitFor();
         await card.locator(".fix").getByRole("button", { name: "Cancel" }).click();
@@ -177,19 +183,22 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         const more = (await card.locator("details.more .body").textContent()) ?? "";
         assert(more.includes("Convert again") && more.includes("Remove the section") && !more.includes("Read by"), "More holds: " + more);
         await card.locator("details.more > summary").click();
-        // The In my hand view, with no hand stored, leads to My hand.
+        // The In my hand view, with no hand stored, leads to My hand. More stays as it was left: open.
+        if (!(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open))) await card.locator("details.more > summary").click();
         await card.locator('[data-act="show-hand"]').click();
         await card.locator(".hand-box a, .hand-box .hand-picture").first().waitFor();
         assert((await card.locator('.hand-box a[href="/hand.html"]').count()) === 1, "In my hand does not lead to My hand");
         await page.unroute("**/api/hand");
+        if (!(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open))) await card.locator("details.more > summary").click();
         await card.locator('[data-act="show-both"]').click();
-        const segFits = await card.locator(".result-head .seg").evaluate((s) => s.scrollWidth <= s.clientWidth + 1);
-        assert(segFits, "the card's view choice is cut off");
+        await eventually("side by side", async () => (await card.getAttribute("data-show")) === "both");
+        const headFits = await card.locator(".result-head").evaluate((s) => s.scrollWidth <= s.clientWidth + 1);
+        assert(headFits, "the card's head is cut off");
         await page.screenshot({ path: join(shots, name + "-" + scheme + "-card.png") });
         await noSideways(page, "card");
         // The two closed rows of the panel.
         await openMore(page);
-        for (const row of ["page-more", "settings"]) {
+        for (const row of ["page-more", "settings", "paper"]) {
           if (!(await page.locator("#" + row).evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#" + row + " > summary");
         }
         const rows = (await page.textContent("#page-more")) + " " + (await page.textContent("#settings"));

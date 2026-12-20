@@ -154,6 +154,16 @@ export function placeCards(options: { readonly cards: readonly CardAsk[]; readon
  * `most` at which the content, laid out at `width / scale` wide, fits the box. `measure` lays
  * it out at a width and gives its size; the search halves the gap a dozen times.
  */
+/**
+ * The scale of a result shown in place of its ink: as large as fills the section's box, up to
+ * most; but never smaller than its own size fitted to the box's width only, so a long result is
+ * not shrunk to nothing to fit the box's height: then it keeps the width, from the box's top-left,
+ * and grows down past the box (over the paper below it; nothing is pushed). Pure.
+ */
+export function inPlaceScale(box: { readonly w: number; readonly h: number }, measure: (width: number) => { readonly w: number; readonly h: number }, most: number): number {
+  return Math.max(fitScale(box, measure, most), fitScale({ w: box.w, h: 1e9 }, measure, 1));
+}
+
 export function fitScale(box: { readonly w: number; readonly h: number }, measure: (width: number) => { readonly w: number; readonly h: number }, most: number): number {
   const fits = (k: number): boolean => {
     const m = measure(box.w / k);

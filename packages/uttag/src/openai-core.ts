@@ -1,5 +1,5 @@
 import { toBase64 } from "./base64.ts";
-import { isModelError, ModelError, withRequests } from "./errors.ts";
+import { isModelError, ModelError, parseRetryAfter, withRequests } from "./errors.ts";
 import { jsonInstruction, parseAndCheck } from "./json.ts";
 import { asRecord, numberOr } from "./record.ts";
 import { createSseReader } from "./sse.ts";
@@ -54,7 +54,7 @@ export function openAiChat(options: OpenAiChatOptions): Model {
   const mode = options.structuredOutput ?? "auto";
   const stream = options.stream === true;
 
-  async function send(request: Request, native: boolean): Promise<{ status: number; body: string }> {
+  async function send(request: Request, native: boolean): Promise<{ status: number; body: string; retryAfter?: string }> {
     // Each piece of the answer's text as it arrives, for a page that shows progress; the reply is still read whole.
     const delta = stream && request.onDelta !== undefined ? deltaReader(request.onDelta) : undefined;
     return options.transport({
@@ -83,11 +83,13 @@ export function openAiChat(options: OpenAiChatOptions): Model {
           reply = await send(request, false);
         }
         if (reply.status < 200 || reply.status > 299) {
+          const retryAfterMs = parseRetryAfter(reply.retryAfter);
           throw new ModelError({
             kind: "provider-error",
             status: reply.status,
             message: `the endpoint answered ${reply.status}`,
             detail: reply.body,
+            ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
           });
         }
         const response = readReply(stream ? streamedBody(reply.body) : reply.body, request, options.model);

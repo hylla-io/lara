@@ -20,7 +20,7 @@ test("the example file reads, and holds no secret", () => {
   const s = parseSettings(text);
   expect(s.host).toBe("your-mac.your-tailnet.ts.net");
   expect(s.behindHttps).toBe(true);
-  expect(s.reader).toEqual({ kind: "openrouter", model: "qwen/qwen3.8-27b", providers: ["wafer", "sail-research", "together"], usdPerDay: 1 });
+  expect(s.reader).toEqual({ kind: "openrouter", model: "qwen/qwen3.8-27b", fallbackModels: [], providers: ["wafer", "sail-research", "together"], usdPerDay: 1 });
   expect(s.tutor).toBe("claude-code:opus");
   expect(secretFields(JSON.parse(text))).toEqual([]);
 });
@@ -90,7 +90,7 @@ test("the command lines with defaults: loopback only, no model, math on; an abso
   const c = buildCommands(DEFAULT_SETTINGS, where);
   expect(c.server).toEqual(["/bin/bun", "/repo/apps/lara-server/src/index.ts", "up", "--port", "8790", "--reader", "openrouter", "--max-usd-per-day", "1", "--data", "/repo/data"]);
   expect(c.voices).toEqual(["/bin/bun", "/repo/apps/lara-rost/src/serve.ts", "--port", "8791", "--cap", "1", "--data", "/repo/data/rost"]);
-  const other = buildCommands({ ...DEFAULT_SETTINGS, dataDir: "/tmp/x", math: false, reader: { kind: "claude-code", model: null, providers: [], usdPerDay: 0.25 } }, where);
+  const other = buildCommands({ ...DEFAULT_SETTINGS, dataDir: "/tmp/x", math: false, reader: { kind: "claude-code", model: null, fallbackModels: [], providers: [], usdPerDay: 0.25 } }, where);
   expect(other.server).toEqual(["/bin/bun", "/repo/apps/lara-server/src/index.ts", "up", "--port", "8790", "--reader", "claude-code", "--max-usd-per-day", "0.25", "--data", "/tmp/x", "--no-math"]);
   expect(other.voices.slice(-2)).toEqual(["--data", "/tmp/x/rost"]);
   // The Mac's own voices are off unless the file asks for them; then both servers offer them.
@@ -174,4 +174,14 @@ test("applet.icon: off by default and in the example, so the server sends the ap
   expect(buildCommands(on, where).voices).not.toContain("--applet-icon");
   expect(refused('{"applet":{"icon":"yes"}}')).toContain("applet.icon");
   expect(refused('{"applet":{"logo":true}}')).toContain("logo");
+});
+
+test("reader.fallbackModels: none by default; each becomes a --read-fallback-model, in order; refused with claude-code", () => {
+  expect(DEFAULT_SETTINGS.reader.fallbackModels).toEqual([]);
+  const s = parseSettings('{"reader":{"model":"vendor/a","fallbackModels":["vendor/b","vendor/c"],"providers":["together"]}}');
+  const flags = buildCommands(s, where).server;
+  const at = flags.indexOf("--read-fallback-model");
+  expect(flags.slice(at, at + 4)).toEqual(["--read-fallback-model", "vendor/b", "--read-fallback-model", "vendor/c"]);
+  expect(refused('{"reader":{"kind":"claude-code","fallbackModels":["vendor/b"]}}')).toContain("fallbackModels");
+  expect(refused('{"reader":{"fallbackModels":["not a model"]}}')).toContain("reader.fallbackModels");
 });

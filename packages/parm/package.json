@@ -1,0 +1,11 @@
+{
+  "name": "parm",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Projects for Lära's notebook: what goes together (all the mathematics, the personal notes), folded from an append-only log of entries.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

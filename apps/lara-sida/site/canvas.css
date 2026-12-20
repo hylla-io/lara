@@ -7,7 +7,8 @@
 
 /* A long press must reach the pen as a hold: no text selection, no callout, no page bounce. */
 body.notebook { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-.notebook .canvas { overflow: hidden; }
+/* The page's paper: its own colour (--page-paper, set by the page) or the app's paper. */
+.notebook .canvas { overflow: hidden; background: var(--page-paper, var(--paper)); }
 #ink { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 #ink:focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--focus); border-radius: 0; }
 /* The drawn layers under the input surface: the committed paper, the live stroke, the marks. They
@@ -62,9 +63,13 @@ body.notebook { position: fixed; inset: 0; overflow: hidden; overscroll-behavior
 #overlay > .canvas-card { margin: 0; overflow: auto; max-height: 80%; transform-origin: 0 0; -webkit-user-select: text; user-select: text; }
 /* A result on the paper, with no chrome: in place of the ink, fitted into the section's box by the page
    (a scale on its inner part); or, showing both, quietly just under the ink at its own size. */
-#overlay > .result-plate { overflow: hidden; max-height: none; background: none; border: 0; box-shadow: none; }
-.result-plate .plate-inner { position: absolute; left: 0; top: 0; padding: 0; font-size: 16px; transform-origin: 0 0; color: var(--ink); }
+/* A result in place of its ink lies on the paper, in the paper's colour, over the ink it stands for; it takes no pointer, so the pen and two-finger taps reach the paper through it. */
+#overlay > .result-plate { overflow: hidden; max-height: none; background: var(--page-paper, var(--paper)); border: 0; box-shadow: none; pointer-events: none; }
+#overlay > .result-plate.near { background: none; }
+#overlay > .result-plate > .plate-inner { position: absolute; left: 0; top: 0; padding: 0; font-size: 16px; transform-origin: 0 0; color: var(--ink); }
 .result-plate .plate-inner svg.math, .result-plate .plate-inner svg.graph, .result-plate .plate-inner img, .result-plate .plate-inner .hand-picture svg { max-width: none; }
+/* A kept picture is the marked box itself, on its own paper: no frame of its own. */
+.result-plate .plate-inner img { background: none; border-radius: 0; }
 .result-plate .hand-picture svg { display: block; color: var(--pen); }
 .result-plate.near .plate-inner, .result-plate.near svg.math { color: var(--ink-2); }
 .canvas-card[data-show="ink"] .result-head { border-bottom: 0; }
@@ -231,3 +236,50 @@ button.doubt::after { content: ""; position: absolute; left: 50%; top: 50%; widt
 .ask-row > a, .ask-row > p { margin: 2px 2px 4px; }
 /* "Explainers: 1": a whole target on touch. */
 .ask-row > a, .ask-row li > a { display: inline-flex; align-items: center; min-height: 44px; }
+
+/* ---- the paper's colour (paper.ts): the page's own, or the app's --bg when it follows light and dark ---- */
+body.notebook .app { background: var(--page-paper, var(--paper)); }
+/* A result on the page's own paper is written in the ink shown on it (--paper-ink, set with the paper: paper.ts). */
+.result-plate .plate-inner, .result-plate .hand-picture svg { color: var(--paper-ink, var(--ink)); }
+.result-plate.near .plate-inner, .result-plate.near svg.math { color: var(--paper-ink, var(--ink-2)); }
+
+/* ---- a section not settled: the shimmer on its edge while it converts, and the one quiet line under it ---- */
+#overlay > .region-shimmer { pointer-events: none; border-radius: 6px; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); z-index: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  #overlay > .region-shimmer { animation: shimmer 1.8s ease-in-out infinite; }
+  @keyframes shimmer { 50% { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent); } }
+}
+#overlay > .region-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; max-width: min(30rem, calc(100% - 16px)); padding: 8px 8px 8px 14px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); color: var(--ink-2); z-index: 4; }
+#overlay > .region-status span { flex: 1 1 14rem; min-width: 0; }
+#overlay > .region-status .btn { min-height: 44px; }
+
+/* ---- "Undo" or "Redo" after a two- or three-finger tap: 600 ms, a fade unless motion is reduced ---- */
+.tap-toast { position: absolute; z-index: 30; left: 50%; top: 50%; margin: 0; transform: translate(-50%, -50%); padding: 10px 18px; border-radius: 999px; background: var(--ink); color: var(--bg); font-weight: 600; font-size: 16px; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .tap-toast.show { animation: tap-fade 600ms ease-out both; }
+  @keyframes tap-fade { 0% { opacity: 0; } 15% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; } }
+}
+
+/* ---- the ≡ menu's first level: the page's name on top, then one row each, icon and word, 44 points or more ---- */
+.menu-top { margin: 2px 0 0; }
+.page-head { display: flex; flex-direction: column; gap: 6px; }
+.page-name { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 48px; padding: 0 6px; border: 0; background: none; color: var(--ink); text-align: left; font: inherit; cursor: pointer; border-radius: var(--r-s); }
+.page-name .page-name-t { font-size: 20px; font-weight: 640; overflow-wrap: anywhere; }
+.page-name:hover .page-name-t { text-decoration: underline; text-underline-offset: 3px; }
+.page-name[hidden] { display: none; }
+.nb-rows.first > li > .btn, .nb-rows.first > li > .btns > .btn { width: 100%; justify-content: flex-start; gap: 10px; min-height: 48px; padding: 0 10px; }
+.nb-rows.first > li > .btns.undo-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0; }
+.nb-rows.first .btn svg.i, .nb-rows .more > summary svg.i { flex: none; }
+.nb-rows .more > summary { gap: 10px; }
+.paper-colours { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.paper-colour { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14.5px; cursor: pointer; }
+.paper-colour i { width: 20px; height: 20px; flex: none; border-radius: 50%; border: 1px solid var(--line-2); }
+.paper-colour[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); font-weight: 600; }
+/* Each swatch's colour is paper.ts's, set on it by the page (--swatch). */
+.paper-colour i { background: var(--swatch, linear-gradient(135deg, var(--surface) 50%, var(--ink) 50%)); }
+#paper .seg button { flex: 1; justify-content: center; }
+#paper-for-new[aria-disabled="true"] { opacity: 0.7; }
+.page-row .page-line { display: flex; align-items: center; gap: 4px; }
+.page-row .page-line .row { flex: 1; min-width: 0; }
+.page-row .page-acts { padding: 0 0 8px 12px; flex-wrap: wrap; }
+.page-row .page-acts[hidden] { display: none; }

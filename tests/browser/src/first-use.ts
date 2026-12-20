@@ -1,0 +1,372 @@
+/**
+ * What the developer met the first time he wrote with the Pencil on a real iPad, at iPad
+ * (1180x820) and phone (390x844) sizes, on a lara-server of its own in this process whose reader
+ * is a fake OpenRouter behind a fake fetch (no network, no model; a test key that is not a key):
+ * - The reading service busy (429 with Retry-After): the section says "The reading service is
+ *   busy. Trying again…" while it is tried again, then the busy words naming the provider with
+ *   "Try again" as the one action; the failed tries cost 0 in the ledger. Try again, now answered:
+ *   the result stands in place of the ink, from its top-left, the ink hidden; the card has
+ *   "Show my ink" (kept on the server for every device), and More names the model that read it.
+ * - A picture shows everything inside the marked box, ink crossing its edge cut there, at 2 pixels
+ *   a unit, on the page's paper.
+ * - Two-finger tap undoes, three-finger tap redoes, with the Pencil in use, without moving the
+ *   view; a two-finger drag still moves the page; the palm with the Pencil down undoes nothing.
+ * - Paper on the menu's first level: black paper, ink shown light on it, "Use for new pages".
+ * - Pages: the page's name heads the menu with "All saved"; New page; the list most recent first;
+ *   a page's options rename it and delete it, with Undo.
+ */
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Browser, Page } from "playwright";
+import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
+import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { chooseTool, closeMenu, draw, openCard, openMenu, openRow, PANEL } from "./notebook.ts";
+import { penLine } from "./strokes.ts";
+
+const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
+const BUSY = "The reading service is busy. Trying again…";
+const BUSY_FINAL = "The reading service is busy right now (provider: Wafer is rate-limited). Your ink is safe. Try again.";
+const READ_MODEL = "vendor/reader-model";
+
+/** The fake OpenRouter: busy (429, Retry-After 1, naming the provider Wafer) or answering with LaTeX. */
+function fakeOpenRouter() {
+  let mode: "busy" | "ok" = "busy";
+  let calls = 0;
+  const empty = { kind: "latex", text: "", latex: "x^2+1=5", lean: "", nodes: [], edges: [], note: "", doubts: [] };
+  const fetch = (async (url: unknown) => {
+    if (!String(url).endsWith("/chat/completions")) throw new Error("no network in the browser test");
+    calls += 1;
+    if (mode === "busy") return new Response(JSON.stringify({ error: { message: READ_MODEL + " is temporarily rate-limited upstream", code: 429, metadata: { provider_name: "Wafer" } } }), { status: 429, headers: { "retry-after": "1", "content-type": "application/json" } });
+    return new Response(JSON.stringify({ model: READ_MODEL, choices: [{ message: { role: "assistant", content: JSON.stringify(empty) } }], usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 } }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof globalThis.fetch;
+  return { fetch, set: (m: "busy" | "ok") => void (mode = m), calls: () => calls };
+}
+
+async function firstUseServer() {
+  const data = await mkdtemp(join(tmpdir(), "lara-first-use-browser-"));
+  const reader = fakeOpenRouter();
+  const running = await startLara({
+    port: 0, tailscale: false, allowHosts: [], dev: false, dataDir: data, log: () => undefined,
+    // A test key that is not a key: the reader is "ready" and every call goes to the fake fetch.
+    env: (n) => (n === "OPENROUTER_API_KEY" ? "test-key-not-a-key" : undefined),
+    readModel: READ_MODEL,
+    providers: ["wafer"],
+    fetch: reader.fetch,
+  });
+  return {
+    base: "http://127.0.0.1:" + running.port,
+    data,
+    reader,
+    async stop() {
+      running.stop();
+      await rm(data, { recursive: true, force: true });
+    },
+  };
+}
+
+const count = async (page: Page): Promise<number> => Number(/Canvas, (\d+) stroke/.exec((await page.getAttribute("#ink", "aria-label")) ?? "")?.[1] ?? -1);
+
+async function fresh(page: Page, base: string, pg: string): Promise<void> {
+  await page.goto(base + "/?page=" + pg);
+  await page.waitForLoadState("networkidle");
+  await page.locator("#ink").waitFor();
+}
+
+interface Region {
+  readonly id: string;
+  readonly state: string;
+  readonly rect: { x: number; y: number; w: number; h: number };
+  readonly show?: string;
+  readonly image?: { blob: string; width: number; height: number };
+}
+async function regions(page: Page, base: string, pg: string): Promise<Region[]> {
+  return ((await (await page.request.get(base + "/api/canvas?page=" + pg)).json()) as { regions: Region[] }).regions;
+}
+
+/** Marks a section by dragging the section tool from corner to corner; the convert sheet opens. */
+async function mark(page: Page, from: [number, number], to: [number, number]): Promise<void> {
+  await chooseTool(page, "section");
+  await draw(page, penLine(from, to, 16));
+  await page.locator("#region-menu").waitFor();
+}
+
+/** Runs in the page: touches that land together and lift together (a tap), or move together first (a drag). */
+async function touches(args: { points: number[][]; move?: number[]; ids: number }): Promise<void> {
+  const target = document.querySelector("#ink")!;
+  const o = target.getBoundingClientRect();
+  const fire = (type: string, id: number, x: number, y: number, buttons: number): void => {
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerId: id, pointerType: "touch", isPrimary: id === args.ids, button: type === "pointermove" ? -1 : 0, buttons, pressure: buttons ? 0.5 : 0, width: 12, height: 12, clientX: o.left + x, clientY: o.top + y }));
+  };
+  args.points.forEach(([x = 0, y = 0], i) => fire("pointerdown", args.ids + i, x, y, 1));
+  if (args.move) {
+    for (let k = 1; k <= 8; k++) args.points.forEach(([x = 0, y = 0], i) => fire("pointermove", args.ids + i, x + ((args.move![0] ?? 0) * k) / 8, y + ((args.move![1] ?? 0) * k) / 8, 1));
+  }
+  args.points.forEach(([x = 0, y = 0], i) => fire("pointerup", args.ids + i, x + (args.move?.[0] ?? 0), y + (args.move?.[1] ?? 0), 0));
+}
+
+/** Runs in the page: the colours of a stored picture at the given pixels, each the darkest in a 7-pixel square round it. */
+async function pictureAt(args: { key: string; at: number[][] }): Promise<{ w: number; h: number; px: number[][] }> {
+  const img = new Image();
+  img.src = "/api/blob/" + args.key;
+  await img.decode();
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const x = c.getContext("2d")!;
+  x.drawImage(img, 0, 0);
+  const px = args.at.map(([px0 = 0, py0 = 0]) => {
+    let best = [255, 255, 255, 255];
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        const d = [...x.getImageData(Math.max(0, px0 + dx), Math.max(0, py0 + dy), 1, 1).data];
+        if (d[0]! + d[1]! + d[2]! < best[0]! + best[1]! + best[2]!) best = d;
+      }
+    }
+    return best;
+  });
+  return { w: c.width, h: c.height, px };
+}
+
+export async function firstUseSteps(suite: Suite, browser: Browser, shots: string): Promise<void> {
+  const server = await firstUseServer();
+  const base = server.base;
+  let pointer = 9000;
+  try {
+    for (const [name, viewport] of SIZES) {
+      const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2 });
+      const page = await ctx.newPage();
+      const watch = watchPage(page);
+      const narrow = name === "phone";
+      const x0 = narrow ? 30 : 120;
+      const w = narrow ? 300 : 420;
+
+      await suite.step("first use (" + name + "): the reading service busy is said plainly and tried again; failed tries cost nothing; Try again converts in place", async () => {
+        const pg = "busy-" + name;
+        server.reader.set("busy");
+        await fresh(page, base, pg);
+        for (let i = 0; i < 3; i++) await draw(page, penLine([x0 + 20, 200 + i * 40], [x0 + w - 40, 206 + i * 40]));
+        await eventually("three strokes", async () => (await count(page)) === 3);
+        await mark(page, [x0, 170], [x0 + w, 330]);
+        await page.click('#region-menu [data-want="latex"]');
+        await page.click('#region-menu [data-act="convert"]');
+        const status = page.locator("#overlay .region-status");
+        await eventually("the busy line while it is tried again", async () => ((await status.textContent().catch(() => "")) ?? "").includes(BUSY), 15_000);
+        assert(await page.locator("#overlay .region-shimmer").isVisible(), "no shimmer on the converting section's edge");
+        await page.screenshot({ path: join(shots, name + "-first-busy-trying.png") });
+        await eventually("the busy words, naming the provider, with Try again", async () => ((await status.textContent().catch(() => "")) ?? "").includes(BUSY_FINAL) && (await status.locator('[data-act="try-again"]').isVisible()), 25_000);
+        assert((await status.locator("button").count()) === 1, "more than one action under the section");
+        assert((await count(page)) === 3, "the ink is not safe");
+        await page.screenshot({ path: join(shots, name + "-first-busy-failed.png") });
+        // Four tries, each turned away before it ran: booked at 0, with no estimate, so the daily cap is untouched.
+        const ledger = (await readFile(join(server.data, "ledger.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { outcome: string; costUsd?: number; costEstimateUsd?: number });
+        const refused = ledger.filter((e) => e.outcome === "provider-error");
+        assert(refused.length >= 4 && refused.every((e) => e.costUsd === 0 && e.costEstimateUsd === undefined), "the busy tries were booked: " + JSON.stringify(ledger));
+        server.reader.set("ok");
+        await status.locator('[data-act="try-again"]').click();
+        await eventually("converted on the second press", async () => (await regions(page, base, pg))[0]?.state === "converted", 15_000);
+        const [r] = await regions(page, base, pg);
+        assert(r !== undefined, "no section");
+        const plate = page.locator('#overlay [data-plate="' + r.id + '"]');
+        await plate.locator("svg.math").waitFor();
+        const p = (await plate.boundingBox())!;
+        assert(Math.abs(p.x - r.rect.x) <= 1.5 && Math.abs(p.y - r.rect.y) <= 1.5 && Math.abs(p.width - r.rect.w) <= 1.5, "the result is not in place of the ink: " + JSON.stringify([p, r.rect]));
+        assert(!(await plate.evaluate((e) => e.classList.contains("near"))), "the result is beside the ink, not in its place");
+        const m = (await plate.locator("svg.math").boundingBox())!;
+        assert(Math.abs(m.x - r.rect.x) <= 2 && Math.abs(m.y - r.rect.y) <= 2, "the result does not start at the ink's top-left: " + JSON.stringify([m, r.rect]));
+        assert((await plate.evaluate((e) => getComputedStyle(e).pointerEvents)) === "none", "the result takes the pen's pointer");
+        assert((await page.locator("#overlay .result:not([hidden])").count()) === 0, "a card opened by itself");
+        await page.screenshot({ path: join(shots, name + "-first-in-place.png") });
+        // One small handle opens the card: Show my ink, kept on the server for every device; More names the model.
+        await openCard(page, r.id);
+        const card = page.locator("#card-" + r.id);
+        await card.locator("details.more > summary").click();
+        assert(((await card.locator("details.more").textContent()) ?? "").includes("Read by " + READ_MODEL + "."), "More does not name the model");
+        await page.screenshot({ path: join(shots, name + "-first-card.png") });
+        await card.locator('[data-act="show-ink"]').click();
+        await plate.waitFor({ state: "detached" });
+        await eventually("the show is kept on the server", async () => (await regions(page, base, pg))[0]?.show === "ink");
+        await page.reload();
+        await page.locator('#overlay .handle[aria-controls="card-' + r.id + '"]').waitFor();
+        assert((await page.locator('#overlay [data-plate="' + r.id + '"]').count()) === 0, "after a reload the result covers the ink again");
+        await openCard(page, r.id);
+        await page.locator("#card-" + r.id + ' [data-act="show-ink"]').click();
+        await page.locator('#overlay [data-plate="' + r.id + '"]').waitFor();
+        await eventually("back to the result on the server", async () => (await regions(page, base, pg))[0]?.show === "result");
+        noErrors(watch, "busy " + name);
+      });
+
+      await suite.step("first use (" + name + "): a picture shows everything inside the marked box, at 2 pixels a unit, on the page's paper", async () => {
+        const pg = "picture-" + name;
+        await fresh(page, base, pg);
+        await openRow(page, "paper");
+        await page.click('[data-paper-colour="cream"]');
+        await closeMenu(page);
+        const top = 300;
+        // Inside; across both edges (it joins the section); mostly outside, its foot inside (it does not join, and is shown cut at the edge).
+        await draw(page, penLine([x0 + 40, top + 40], [x0 + w - 60, top + 50]));
+        await draw(page, penLine([x0 - 20, top + 100], [x0 + w + 20, top + 110]));
+        await draw(page, penLine([x0 + w - 30, top - 80], [x0 + w - 30, top + 30]));
+        await eventually("three strokes", async () => (await count(page)) === 3);
+        await mark(page, [x0, top], [x0 + w, top + 160]);
+        await page.click('#region-menu [data-want="image"]');
+        await page.click('#region-menu [data-act="convert"]');
+        await eventually("kept as a picture", async () => (await regions(page, base, pg))[0]?.state === "converted", 15_000);
+        const r = (await regions(page, base, pg))[0]!;
+        assert(r.image !== undefined, "no picture kept");
+        const foot = [Math.round((x0 + w - 30 - r.rect.x) * 2), Math.round((top + 20 - r.rect.y) * 2)];
+        const got = await page.evaluate(pictureAt, { key: r.image.blob, at: [[1, 1], foot, [Math.round((x0 + w / 2 - r.rect.x) * 2), Math.round((top + 105 - r.rect.y) * 2)]] });
+        assert(Math.abs(got.w - Math.round(r.rect.w * 2)) <= 2 && Math.abs(got.h - Math.round(r.rect.h * 2)) <= 2, "the picture is not the marked box at 2x: " + JSON.stringify([got.w, got.h, r.rect]));
+        const [corner, cut, across] = got.px;
+        assert(corner![0] === 246 && corner![1] === 239 && corner![2] === 220, "the picture's ground is not the cream paper: " + JSON.stringify(corner));
+        const dark = (c: number[]): boolean => c[0]! + c[1]! + c[2]! < 300;
+        assert(dark(cut!), "the stroke that crosses the box's edge is missing from the picture: " + JSON.stringify(cut));
+        assert(dark(across!), "the stroke across the box is missing: " + JSON.stringify(across));
+        const img = page.locator('#overlay [data-plate="' + r.id + '"] img');
+        await img.waitFor();
+        await eventually("the picture loads", async () => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0));
+        const ib = (await img.boundingBox())!;
+        assert(Math.abs(ib.x - r.rect.x) <= 1.5 && Math.abs(ib.y - r.rect.y) <= 1.5 && Math.abs(ib.width - r.rect.w) <= 1.5, "the picture does not lie on its box: " + JSON.stringify([ib, r.rect]));
+        await page.screenshot({ path: join(shots, name + "-first-picture.png") });
+        noErrors(watch, "picture " + name);
+      });
+
+      await suite.step("first use (" + name + "): two-finger tap undoes and three-finger tap redoes with the Pencil in use, the view still; a drag still pans; a palm with the Pencil down undoes nothing", async () => {
+        const pg = "taps-" + name;
+        await fresh(page, base, pg);
+        assert((await page.locator("#ink").evaluate((e) => getComputedStyle(e).touchAction)) === "none", "the canvas lets the browser take touches");
+        for (let i = 0; i < 3; i++) await draw(page, penLine([x0 + 10, 200 + i * 50], [x0 + 200, 206 + i * 50]));
+        await eventually("three strokes", async () => (await count(page)) === 3);
+        const lifted = await page.evaluate(() => performance.now());
+        // A hand landing within half a second of the Pencil is a palm; this tap is a deliberate one, after that.
+        await eventually("the palm window has passed", async () => page.evaluate((t) => performance.now() - t > 700, lifted), 3000);
+        const view = await page.getAttribute("#ink", "data-view");
+        const two = [[x0 + 60, 520], [x0 + 140, 530]];
+        await page.evaluate(touches, { points: two, ids: (pointer += 10) });
+        await eventually("two-finger tap undoes", async () => (await count(page)) === 2);
+        assert((await page.textContent("#tap-toast")) === "Undo" && (await page.locator("#tap-toast").isVisible()), "no Undo toast");
+        await page.screenshot({ path: join(shots, name + "-first-tap-undo.png") });
+        await page.evaluate(touches, { points: two, ids: (pointer += 10) });
+        await eventually("again: undoes again", async () => (await count(page)) === 1);
+        await page.evaluate(touches, { points: [[x0 + 60, 520], [x0 + 120, 530], [x0 + 180, 525]], ids: (pointer += 10) });
+        await eventually("three-finger tap redoes", async () => (await count(page)) === 2);
+        assert((await page.textContent("#tap-toast")) === "Redo", "no Redo toast");
+        assert((await page.getAttribute("#ink", "data-view")) === view, "a tap moved the view");
+        await page.evaluate(touches, { points: two, move: [90, 60], ids: (pointer += 10) });
+        await eventually("a two-finger drag moves the page", async () => (await page.getAttribute("#ink", "data-view")) !== view);
+        assert((await count(page)) === 2, "a two-finger drag undid or redid");
+        // The Pencil down, a palm with two fingers on the glass: nothing is undone.
+        const before = await count(page);
+        await page.evaluate(() => {
+          const t = document.querySelector("#ink")!;
+          const o = t.getBoundingClientRect();
+          const ev = (type: string, id: number, kind: string, x: number, y: number, b: number) =>
+            t.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: id, pointerType: kind, isPrimary: true, button: 0, buttons: b, pressure: b ? 0.5 : 0, width: 12, height: 12, clientX: o.left + x, clientY: o.top + y }));
+          ev("pointerdown", 7001, "pen", 200, 600, 1);
+          ev("pointerdown", 7002, "touch", 260, 640, 1);
+          ev("pointerdown", 7003, "touch", 300, 650, 1);
+          ev("pointerup", 7002, "touch", 260, 640, 0);
+          ev("pointerup", 7003, "touch", 300, 650, 0);
+          ev("pointerup", 7001, "pen", 200, 600, 0);
+        });
+        await eventually("the Pencil's dot is kept", async () => (await count(page)) >= before);
+        assert((await count(page)) >= before, "a palm with the Pencil down undid");
+        noErrors(watch, "taps " + name);
+      });
+
+      await suite.step("first use (" + name + "): Paper is on the menu's first level: black paper, ink shown light on it, and Use for new pages", async () => {
+        const pg = "paper-" + name;
+        await fresh(page, base, pg);
+        await draw(page, penLine([x0 + 20, 220], [x0 + 260, 240]));
+        await eventually("a stroke", async () => (await count(page)) === 1);
+        await openMenu(page);
+        assert(await page.locator("#paper > summary").isVisible(), "Paper is not on the first level");
+        await page.click("#paper > summary");
+        await page.click('[data-paper-colour="black"]');
+        await page.click('[data-paper="grid"]');
+        assert((await page.getAttribute('[data-paper-colour="black"]', "aria-pressed")) === "true", "black is not marked");
+        await page.click("#paper-for-new");
+        assert(((await page.textContent("#paper-for-new")) ?? "") === "New pages use this paper", "Use for new pages did not take");
+        await page.screenshot({ path: join(shots, name + "-first-paper-menu.png") });
+        await closeMenu(page);
+        assert((await page.locator("#main").evaluate((e) => getComputedStyle(e).backgroundColor)) === "rgb(0, 0, 0)", "the paper is not black");
+        // The stored colour is unchanged; the colour shown is light on black.
+        const ink = await page.evaluate(([x = 0, y = 0]) => {
+          const c = document.querySelector<HTMLCanvasElement>("#ink-paper")!;
+          const k = devicePixelRatio || 1;
+          let best = 0;
+          for (let dx = -4; dx <= 4; dx++) for (let dy = -4; dy <= 4; dy++) {
+            const d = c.getContext("2d")!.getImageData(Math.round(x * k) + dx, Math.round(y * k) + dy, 1, 1).data;
+            if (d[3]! > 200) best = Math.max(best, d[0]! + d[1]! + d[2]!);
+          }
+          return best;
+        }, [x0 + 140, 230]);
+        assert(ink > 360, "the ink is not shown light on black paper: " + ink);
+        const stored = ((await (await page.request.get(base + "/api/strokes?page=" + pg)).json()) as { strokes: { color?: string }[] }).strokes;
+        assert(stored[0]?.color === "currentColor", "the stored colour changed: " + stored[0]?.color);
+        await page.screenshot({ path: join(shots, name + "-first-paper-black.png") });
+        // A new page starts on the paper chosen for new pages.
+        await openMenu(page);
+        await Promise.all([page.waitForURL((u) => !u.search.includes(pg)), page.click("#page-new")]);
+        await page.waitForLoadState("networkidle");
+        await page.locator("#ink").waitFor();
+        assert((await page.locator("#main").evaluate((e) => getComputedStyle(e).backgroundColor)) === "rgb(0, 0, 0)", "the new page is not on black paper");
+        await openRow(page, "paper");
+        await page.click('[data-paper-colour="auto"]');
+        await page.click("#paper-for-new");
+        await closeMenu(page);
+        noErrors(watch, "paper " + name);
+      });
+
+      await suite.step("first use (" + name + "): the menu is headed by the page's name with All saved; New page; pages most recent first; rename and delete with Undo", async () => {
+        await fresh(page, base, "pages-" + name);
+        await draw(page, penLine([x0 + 20, 220], [x0 + 200, 230]));
+        await eventually("a stroke", async () => (await count(page)) === 1);
+        await openMenu(page);
+        assert(((await page.textContent("#page-rename")) ?? "").includes("pages-" + name), "the menu is not headed by the page's name: " + (await page.textContent("#page-rename")));
+        await eventually("All saved shows in the menu", async () => ((await page.textContent(PANEL + " .menu-sync")) ?? "").includes("All saved"));
+        await page.screenshot({ path: join(shots, name + "-first-menu.png") });
+        await page.click("#page-rename");
+        await page.fill("#rename-input", "Limits " + name);
+        await page.press("#rename-input", "Enter");
+        await eventually("renamed", async () => ((await page.textContent("#page-rename")) ?? "").includes("Limits " + name));
+        await eventually("the name is kept on the server", async () => ((await (await page.request.get(base + "/api/pages")).json()) as { pages: { title: string }[] }).pages.some((p) => p.title === "Limits " + name));
+        // A new page, made after: the newest.
+        await Promise.all([page.waitForURL((u) => !u.search.includes("pages-" + name)), page.click("#page-new")]);
+        await page.waitForLoadState("networkidle");
+        await page.locator("#ink").waitFor();
+        const made = new URL(page.url()).searchParams.get("page")!;
+        await draw(page, penLine([x0 + 20, 220], [x0 + 200, 230]));
+        await eventually("the new page holds a stroke", async () => (await count(page)) === 1);
+        await openRow(page, "pages");
+        await eventually("the list, most recent first", async () => ((await page.locator("#page-list .page-row b").first().textContent()) ?? "") !== "" && (await page.locator('#page-list .row[aria-current="page"]').count()) === 1);
+        const names = await page.locator("#page-list .page-row b").allTextContents();
+        assert(names.indexOf("Limits " + name) > 0 && (await page.locator("#page-list .page-row").first().locator('[aria-current="page"]').count()) === 1, "not most recent first: " + names.join(" | "));
+        // Options: rename and delete, with Undo.
+        const row = page.locator("#page-list .page-row", { hasText: "Limits " + name });
+        await row.locator('[data-act="page-options"]').click();
+        await row.locator('[data-act="page-delete"]').click();
+        await eventually("the page leaves the list", async () => (await page.locator("#page-list .page-row", { hasText: "Limits " + name }).count()) === 0);
+        assert(!(await page.locator(PANEL).isVisible()), "the menu stays over the Undo note");
+        await page.locator('#applet-note [data-act="undo-delete"]').waitFor();
+        assert(await page.locator('#applet-note [data-act="undo-delete"]').evaluate((b) => b === document.activeElement), "Undo does not have the focus");
+        await page.screenshot({ path: join(shots, name + "-first-delete-undo.png") });
+        await page.click('#applet-note [data-act="undo-delete"]');
+        await page.locator("#applet-note").waitFor({ state: "hidden" });
+        await openRow(page, "pages");
+        await page.locator("#page-list .page-row", { hasText: "Limits " + name }).waitFor();
+        // Deleted again, and the page left: the delete is written, and the server lists it no more.
+        await openRow(page, "pages");
+        await page.locator("#page-list .page-row", { hasText: "Limits " + name }).locator('[data-act="page-options"]').click();
+        await page.locator("#page-list .page-row", { hasText: "Limits " + name }).locator('[data-act="page-delete"]').click();
+        await fresh(page, base, made);
+        await eventually("the server lists it no more", async () => !((await (await page.request.get(base + "/api/pages")).json()) as { pages: { title: string }[] }).pages.some((p) => p.title === "Limits " + name));
+        await closeMenu(page).catch(() => undefined);
+        noErrors(watch, "pages " + name);
+      });
+      await ctx.close();
+    }
+  } finally {
+    await server.stop();
+  }
+}

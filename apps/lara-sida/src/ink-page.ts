@@ -17,7 +17,8 @@ import {
   type Inertia, type Jump, type Op, jumpAt, leave, type MakeSurface, NO_GESTURE, type PanSample, panBy, planJump, rasterise, type Rect, startInertia, stepInertia,
   strokeBox, toCanvas, toScreen, union, type View, visibleRect, zoomAbout,
 } from "lara-yta";
-import { API_CONFIG, API_PAGES, pageLabel, type PageInfo, parsePageList, parsePageReply, renameBody, renamePath } from "./api.ts";
+import { API_CONFIG, API_PAGES, pageLabel, type PageInfo, parsePageList, parsePageReply, removePagePath, renameBody, renamePath } from "./api.ts";
+import { isDark, PAPER_COLOURS, PAPER_NEW_KEY, paperBg, type PaperChoice, paperKey, paperOf, parsePaperChoice, ruleOn, shownInk } from "./paper.ts";
 import {
   API_CANVAS_PORTAL, API_CANVAS_REGION, API_SETTINGS, blobPath, type CanvasSupport, canvasPath, convertBody, convertFailure, convertPath, errorCode,
   parseCanvas, parsePortalReply, parseRegionReply, parseSettings, type Portal, portalBody, portalDeletePath, type Region, regionBody, regionDeletePath, type RegionResult,
@@ -41,12 +42,12 @@ import {
 import { layerTransform, pieceEmpty, transformCss, transformFarOff } from "./canvas-layers.ts";
 import { type CanvasColours, canvasColours, INK_CHOICES, inkChoice, inkColour, WIDTH_CHOICES, widthChoice } from "./canvas-look.ts";
 import { canvasIcon, type IconName } from "./canvas-icons.ts";
-import { type Box, type CardAsk, cardWidth, dotBox, fitScale, NARROW, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, wantedBox } from "./card-layout.ts";
+import { type Box, type CardAsk, cardWidth, dotBox, fitScale, inPlaceScale, NARROW, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, wantedBox } from "./card-layout.ts";
 import { Measures } from "./canvas-measures.ts";
 import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
   bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, KIND_NAMES, leanPieces, leanReason, leanTruthBy, leanWords, makePortal, portalWords as portalWordsFor, moreHint, parseAt, parsePendingPortal, parseShowModes,
-  PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, type ReaderSaid, regionName, resultPlace, afterDot, dotOpens, outlineLook, sectionOf, SHOW_KEY, showChoices, showName, type ShowMode,
+  PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, type ReaderSaid, regionName, regionStatus, resultPlace, afterDot, shownAs, dotOpens, outlineLook, sectionOf, SHOW_KEY, showChoices, showName, type ShowMode,
   stateChanges, stateWords, stillConverting, strokesInShape, portalEndAt, CONFLICT_DOT_WORDS, CONFLICT_LINE, KEEP_THIS, versionName, versionText, shownWhy,
 } from "./canvas-regions.ts";
 import type { SenderClock, SenderEvents } from "./canvas-sender.ts";
@@ -241,8 +242,21 @@ let colours: CanvasColours = canvasColours(() => "");
 /** Reads the stylesheet's colours again; called at start and when light or dark changes. */
 function readColours(): void {
   const cs = getComputedStyle(document.documentElement);
-  colours = canvasColours((t) => cs.getPropertyValue(t));
+  const read = canvasColours((t) => cs.getPropertyValue(t));
+  // The paper's colour: the page's own, or the app's paper (--paper, else --bg) when it follows light and dark.
+  paperShown = paperBg(paperChoice.colour) ?? (cs.getPropertyValue("--paper").trim() || cs.getPropertyValue("--bg").trim() || "#ffffff");
+  colours = paperBg(paperChoice.colour) === null ? read : { ...read, rule: ruleOn(paperShown, read.rule) };
+  inkShown.clear();
   redraw();
+}
+
+/** The colour shown on this paper: the stored colour, mapped for contrast on a paper it does not stand out on (paper.ts, shownInk). */
+let paperShown = "#ffffff";
+const inkShown = new Map<string, string>();
+function shown(stroke: string): string {
+  let c = inkShown.get(stroke);
+  if (c === undefined) inkShown.set(stroke, (c = shownInk(inkColour(stroke, colours), paperShown)));
+  return c;
 }
 
 // ---- state ------------------------------------------------------------------------------------
@@ -265,7 +279,9 @@ let selected: ReadonlySet<string> = new Set();
 let trail = EMPTY_TRAIL;
 let pending: PendingPortal | null = parsePendingPortal(sessionGet(PENDING_PORTAL_KEY));
 /** The rarer choices, kept on this device: the paper, whether a finger draws, each text's hand sliders and first reading. */
-let paperKind = parsePaper(localGet(PAPER_KEY));
+/** This page's paper (paper.ts): its colour and ruling, kept per page on this device, with a choice for new pages. */
+let paperChoice: PaperChoice = paperOf(parsePaperChoice(localGet(paperKey(page))), parsePaperChoice(localGet(PAPER_NEW_KEY)), parsePaper(localGet(PAPER_KEY)));
+let paperKind = paperChoice.style;
 let fingerSetting = parseFinger(localGet(FINGER_KEY));
 /** Whether one finger moves the page while the pen is in use; off unless chosen. */
 let oneFingerPans = parseOneFingerPan(localGet(ONE_FINGER_PAN_KEY));
@@ -296,7 +312,7 @@ function safeJson(text: string | null): unknown {
 const regionOrder = (): Region[] => [...regions.values()].sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : 1));
 const regionNumber = (id: string): number => regionOrder().findIndex((r) => r.id === id) + 1;
 const nameOf = (r: Region): string => regionName(r, regionNumber(r.id));
-const showOf = (r: Region): ShowMode => showModes[r.id] ?? defaultShow(r.strokeIds.some((id) => board.strokes.has(id)));
+const showOf = (r: Region): ShowMode => shownAs(r, showModes[r.id]);
 const rectOfRegion = (r: { readonly rect: Region["rect"] }): Rect => ({ minX: r.rect.x, minY: r.rect.y, maxX: r.rect.x + r.rect.w, maxY: r.rect.y + r.rect.h });
 
 /** Ids of strokes whose region shows its result in their place. */
@@ -471,7 +487,7 @@ function paintInk(r: Rect, hidden: ReadonlySet<string>): void {
     if (dragOffset !== null && selected.has(s.meta.id)) continue;
     const p = pathOf(s);
     paperCtx.globalAlpha = p.opacity;
-    paperCtx.fillStyle = inkColour(s.meta.color, colours);
+    paperCtx.fillStyle = shown(s.meta.color);
     paperCtx.fill(p.path);
   }
   paperCtx.globalAlpha = 1;
@@ -569,7 +585,7 @@ function stamp(s: Stroke): void {
   toView(paperCtx, paperView);
   const p = pathOf(s);
   paperCtx.globalAlpha = p.opacity;
-  paperCtx.fillStyle = inkColour(s.meta.color, colours);
+  paperCtx.fillStyle = shown(s.meta.color);
   paperCtx.fill(p.path);
   paperCtx.globalAlpha = 1;
 }
@@ -591,7 +607,7 @@ function piecePath(piece: LivePiece): Path2D {
   return p;
 }
 
-const liveColour = (l: Live): string => inkColour(l.stroke.meta.color, colours);
+const liveColour = (l: Live): string => shown(l.stroke.meta.color);
 
 /** The live layer: only the pieces that came since the last frame, unless it must be drawn again whole. */
 function drawLive(): void {
@@ -660,7 +676,7 @@ function drawMarks(): void {
       if (!s) continue;
       const p = pathOf(s);
       c.globalAlpha = p.opacity;
-      c.fillStyle = inkColour(s.meta.color, colours);
+      c.fillStyle = shown(s.meta.color);
       c.fill(p.path);
     }
     c.restore();
@@ -890,6 +906,11 @@ function follow(p: Portal): void {
 // ---- over the canvas: handles, menus, results, portal chips --------------------------------------
 
 const handles = new Map<string, HTMLButtonElement>();
+/** The quiet line under a section that is not settled (busy, failed), with "Try again"; and the shimmer on a converting section's edge. */
+const statuses = new Map<string, HTMLElement>();
+const shimmers = new Map<string, HTMLElement>();
+/** The kind each section was last asked to become, so "Try again" asks for the same. */
+const lastWants = new Map<string, Want>();
 const cards = new Map<string, { el: HTMLElement; sig: string }>();
 const chips = new Map<string, HTMLButtonElement>();
 /** Results shown in place of their ink, by section. */
@@ -914,6 +935,8 @@ function renderOverlay(): void {
   for (const [id, h] of handles) if (!regions.has(id)) (h.remove(), handles.delete(id));
   for (const [id, c] of cards) if (!regions.has(id)) (cardSizes.unobserve(c.el), c.el.remove(), cards.delete(id));
   for (const [id, p] of plates) if (!regions.has(id) || !cards.has(id)) dropPlate(id, p);
+  for (const [id, s] of statuses) if (!regions.has(id)) (s.remove(), statuses.delete(id));
+  for (const [id, s] of shimmers) if (regions.get(id)?.state !== "converting") (s.remove(), shimmers.delete(id));
   for (const r of regionOrder()) {
     let h = handles.get(r.id);
     if (!h) {
@@ -935,6 +958,12 @@ function renderOverlay(): void {
       h = hb;
     }
     h.dataset.state = r.state;
+    paintStatus(r);
+    if (r.state === "converting" && !shimmers.has(r.id)) {
+      const sh = el("div", { class: "region-shimmer", attrs: { "aria-hidden": "true" } });
+      overlay.prepend(sh);
+      shimmers.set(r.id, sh);
+    }
     // One quiet dot more when the result was changed on two devices apart; opening it shows both.
     h.toggleAttribute("data-conflict", r.conflict !== undefined);
     h.setAttribute("aria-label", nameOf(r) + ", " + (r.conflict !== undefined ? CONFLICT_DOT_WORDS : stateWords(r)) + ": options");
@@ -988,6 +1017,31 @@ function renderOverlay(): void {
   redraw();
 }
 
+/** The line under an unsettled section: the busy words while it is tried again; the failure with "Try again" as its one action. */
+function paintStatus(r: Region): void {
+  const st = regionStatus(r);
+  let s = statuses.get(r.id);
+  if (st === null) {
+    if (s) (s.remove(), statuses.delete(r.id));
+    return;
+  }
+  if (!s) {
+    s = el("div", { class: "region-status", attrs: { role: "status", "data-region": r.id } });
+    overlay.append(s);
+    statuses.set(r.id, s);
+  }
+  const sig = st.text + "|" + String(st.retry);
+  if (s.dataset.sig === sig) return;
+  s.dataset.sig = sig;
+  const parts: HTMLElement[] = [el("span", { class: "small", text: st.text })];
+  if (st.retry) {
+    const again = el("button", { class: "btn primary", text: "Try again", attrs: { type: "button", "data-act": "try-again", "aria-label": "Try again: convert " + nameOf(r) } });
+    again.addEventListener("click", () => void convert(r.id, lastWants.get(r.id) ?? sheetWant.get(r.id) ?? r.result?.kind ?? "latex"));
+    parts.push(again);
+  }
+  s.replaceChildren(...parts);
+}
+
 /** The names of this notebook's pages, as the pages row last read them, so a portal names the page it goes to. */
 const pageTitles = new Map<string, string>();
 
@@ -1014,6 +1068,20 @@ function placeOverlay(): void {
     h.style.transform = "translate(" + (at.x - 22).toFixed(1) + "px," + (at.y - 22).toFixed(1) + "px)";
   }
   placeCardsOnScreen(width, height, s);
+  for (const r of regions.values()) {
+    const sec = screenBox(r);
+    const sh = shimmers.get(r.id);
+    if (sh) {
+      sh.style.width = sec.w.toFixed(1) + "px";
+      sh.style.height = sec.h.toFixed(1) + "px";
+      sh.style.transform = "translate(" + sec.x.toFixed(1) + "px," + sec.y.toFixed(1) + "px)";
+    }
+    const st = statuses.get(r.id);
+    if (st) {
+      const w = st.offsetWidth || 280;
+      st.style.transform = "translate(" + clampN(sec.x, 8, Math.max(8, width - w - 8)).toFixed(1) + "px," + clampN(sec.y + sec.h + 8, 8, Math.max(8, height - (st.offsetHeight || 56) - 8)).toFixed(1) + "px)";
+    }
+  }
   for (const p of portals.values()) {
     const c = chips.get(p.id);
     if (!c) continue;
@@ -1177,18 +1245,19 @@ function placePlate(r: Region, p: Plate, sec: Box, s: number): number {
       return { w: p.inner.scrollWidth, h: p.inner.scrollHeight };
     };
     // In place of ink it fills the box; at its own size it is only kept as narrow as the section.
-    const scale = p.kind === "fill" ? fitScale({ w: r.rect.w, h: r.rect.h }, measure, PLATE_MOST) : fitScale({ w: r.rect.w, h: 1e9 }, measure, 1);
+    // In place of ink it fills the box, or keeps the box's width and grows down when it is long (inPlaceScale).
+    const scale = p.kind === "fill" ? inPlaceScale({ w: r.rect.w, h: r.rect.h }, measure, PLATE_MOST) : fitScale({ w: r.rect.w, h: 1e9 }, measure, 1);
     const h = measure(r.rect.w / Math.max(scale, 1e-3)).h;
     p.fit = { key, scale, h };
   }
   const k = p.fit.scale * s;
   const shown = p.fit.h * k;
-  const h = p.kind === "fill" ? sec.h : p.kind === "block" ? Math.max(sec.h, shown) : shown;
+  const h = p.kind === "near" ? shown : Math.max(sec.h, shown);
   p.el.style.width = sec.w.toFixed(1) + "px";
   p.el.style.height = h.toFixed(1) + "px";
   if (p.kind !== "near") p.el.style.transform = "translate(" + sec.x.toFixed(1) + "px," + sec.y.toFixed(1) + "px)";
-  const dy = p.kind === "fill" ? Math.max(0, (sec.h - shown) / 2) : 0;
-  p.inner.style.transform = "translate(0," + dy.toFixed(1) + "px) scale(" + k.toFixed(4) + ")";
+  // From the ink's top-left, as the hand wrote it.
+  p.inner.style.transform = "scale(" + k.toFixed(4) + ")";
   return h;
 }
 
@@ -1261,6 +1330,10 @@ function closeRegionMenu(focusHandle: boolean): void {
   if (focusHandle) h?.focus();
 }
 
+
+/** A picture kept of a section: 2 pixels per canvas unit (a Retina screen at 100%), up to this side. */
+const PICTURE_SCALE = 2;
+const PICTURE_MAX_SIDE = 4096;
 
 /** The kind picked in each section's convert sheet, until it is converted; LaTeX first, as the design has it. */
 const sheetWant = new Map<string, Want>();
@@ -1349,6 +1422,24 @@ function cardPlace(r: Region, mode: ShowMode): "over" | "beside" | null {
   return resultPlace(r, mode) ?? (r.state === "converted" && r.result ? "beside" : null);
 }
 
+/**
+ * How a converted section is shown, kept on the region for every device (canvas.region.set with
+ * show): through the outbox like any change to it, and on this device at once.
+ */
+function setShow(id: string, m: ShowMode, focusAct: string): void {
+  const r = regions.get(id);
+  if (!r) return;
+  const name = nameOf(r);
+  showModes = { ...showModes, [id]: m };
+  localSet(SHOW_KEY, JSON.stringify(showModes));
+  const next = { ...r, show: m };
+  regions.set(id, next);
+  void putRegion(next);
+  renderOverlay();
+  cards.get(id)?.el.querySelector<HTMLButtonElement>('[data-act="' + focusAct + '"]')?.focus();
+  announce(name + ": " + (m === "ink" ? "your ink." : m === "result" ? "the result in place of your ink." : m === "hand" ? "written in your hand." : "your ink and the result side by side."));
+}
+
 /** Cards whose closed "More" row the person opened, so a redraw keeps it open. */
 const moreOpen = new Set<string>();
 
@@ -1366,20 +1457,12 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
   const kind = isTextBlock(r) ? "typed text" : res.kind === "image" ? "a picture" : KIND_NAMES[res.kind];
   const head = el("div", { class: "result-head" }, [el("span", { class: "k", text: name + " · " + kind })]);
   const choices = r.conflict !== undefined ? [] : showChoices(r);
-  if (choices.length > 1) {
-    const seg = el("div", { class: "seg", attrs: { role: "group", "aria-label": "Show" } });
-    for (const m of choices) {
-      const b = el("button", { text: showName(m, res.kind), attrs: { type: "button", "aria-pressed": String(mode === m), "data-act": "show-" + m } });
-      b.addEventListener("click", () => {
-        showModes = { ...showModes, [r.id]: m };
-        localSet(SHOW_KEY, JSON.stringify(showModes));
-        renderOverlay();
-        cards.get(r.id)?.el.querySelector<HTMLButtonElement>('[data-act="show-' + m + '"]')?.focus();
-        announce(name + ": " + (m === "ink" ? "your ink." : m === "result" ? "the result in place of your ink." : m === "hand" ? "written in your hand." : "your ink and the result side by side."));
-      });
-      seg.append(b);
-    }
-    head.append(seg);
+  // One toggle: the result stands in place of the ink; "Show my ink" brings the ink back, and again takes it away.
+  if (choices.includes("ink")) {
+    const inkOn = mode === "ink";
+    const b = el("button", { class: "btn quiet toggle", text: "Show my ink", attrs: { type: "button", "aria-pressed": String(inkOn), "data-act": "show-ink" } });
+    b.addEventListener("click", () => setShow(r.id, inkOn ? "result" : "ink", "show-ink"));
+    head.append(b);
   }
   card.append(head);
   // Changed on two devices apart: both versions side by side, one choice; nothing else until it is made.
@@ -1486,8 +1569,21 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
   if (source !== undefined && !(res.kind === "latex" && !steps && mathSvg({ latex: source, em: 18 }) === null)) extra.push(el("pre", { class: "source", text: source, attrs: { "aria-label": res.kind === "lean" ? "Lean source" : "LaTeX source" } }));
   if (res.kind === "lean" && res.lean?.errors && res.lean.errors.length > 0) extra.push(el("ul", { class: "small errors" }, res.lean.errors.slice(0, 20).map((e) => el("li", { text: e }))));
   if (checks && canEdit) extra.push(el("div", { class: "btns" }, [edit()]));
+  // The other ways to show it, quiet, in More: side by side with the ink, and for text, in the person's hand.
+  const others = choices.filter((m) => m === "both" || m === "hand");
+  if (others.length > 0) {
+    const row = el("div", { class: "btns show-others", attrs: { role: "group", "aria-label": "Show" } });
+    for (const m of others) {
+      const on = mode === m;
+      const b = el("button", { class: "btn quiet", text: m === "both" ? "Side by side with my ink" : "In my hand", attrs: { type: "button", "aria-pressed": String(on), "data-act": "show-" + m } });
+      b.addEventListener("click", () => setShow(r.id, on ? "result" : m, "show-" + m));
+      row.append(b);
+    }
+    extra.push(row);
+  }
   const who: string[] = [];
-  if (r.strokeIds.length > 0 && res.kind !== "image" && reader?.ready) who.push("Read by " + reader.name + ".");
+  // The model that read it, as the reader named it (a fallback model when the first was busy), else the reader set up now.
+  if (r.strokeIds.length > 0 && res.kind !== "image" && (r.model !== undefined || reader?.ready)) who.push("Read by " + (r.model ?? (reader?.ready ? reader.name : "")) + ".");
   if (steps) who.push("Steps checked by the math service on your Mac. It says only whether each line follows.");
   if (res.kind === "image") who.push("Kept on your Mac as a picture; no model read it.");
   const settled = res.kind === "lean" && res.lean ? leanTruthBy(res.lean) : null;
@@ -1499,13 +1595,7 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
   const why = shownWhy(mode, res.kind);
   if (why !== null) {
     const back = el("button", { class: "btn quiet", text: why.back, attrs: { type: "button", "data-act": "show-plain" } });
-    back.addEventListener("click", () => {
-      showModes = { ...showModes, [r.id]: why.to };
-      localSet(SHOW_KEY, JSON.stringify(showModes));
-      renderOverlay();
-      cards.get(r.id)?.el.querySelector<HTMLButtonElement>('[data-act="show-' + why.to + '"]')?.focus();
-      announce(name + ": shown as plain text.");
-    });
+    back.addEventListener("click", () => setShow(r.id, why.to, "show-plain"));
     // Said only once the person's hand is found: with none stored, the box above says so and the typed text shows.
     const line = el("div", { class: "shown-why", attrs: { hidden: "" } }, [el("p", { class: "small", text: why.line }), back]);
     void myHand().then((h) => line.toggleAttribute("hidden", h === null));
@@ -1544,7 +1634,10 @@ function conflictBox(r: Region, versions: readonly ResultVersion[]): HTMLElement
 /** The closed "More" row of a card; a redraw keeps it open if the person opened it. */
 function moreRow(r: Region, body: HTMLElement[], what: string[]): HTMLDetailsElement {
   const more = el("details", { class: "more" }, [el("summary", {}, ["More ", el("span", { class: "muted small", text: what.join(", ") })]), el("div", { class: "body" }, body)]);
-  more.open = moreOpen.has(r.id);
+  // The live card's row first: its "toggle" event comes a moment after the press, and a redraw can come between.
+  const live = document.querySelector<HTMLDetailsElement>("#card-" + CSS.escape(r.id) + " details.more");
+  more.open = live !== null ? live.open : moreOpen.has(r.id);
+  if (more.open) moreOpen.add(r.id);
   more.addEventListener("toggle", () => (more.open ? moreOpen.add(r.id) : moreOpen.delete(r.id)));
   return more;
 }
@@ -1878,6 +1971,9 @@ function canKeepSections(): boolean {
 }
 
 /** The server's copy of a region, but the person's newest stroke list stays if more ink joined meanwhile. */
+/** PUTs of each region still on their way, so only the newest answer is taken. */
+const inFlight = new Map<string, number>();
+
 function takeRegionReply(got: Region): void {
   if (!regions.has(got.id)) return;
   const now = regions.get(got.id);
@@ -1890,7 +1986,7 @@ function takeRegionReply(got: Region): void {
  * is out of reach, behind the ink before it, and only the newest of one region goes.
  */
 async function putRegion(r: Region): Promise<boolean> {
-  const body = regionBody(page, { id: r.id, rect: r.rect, ...(r.lasso ? { lasso: r.lasso } : {}), ...(r.title !== undefined ? { title: r.title } : {}), strokeIds: r.strokeIds });
+  const body = regionBody(page, { id: r.id, rect: r.rect, ...(r.lasso ? { lasso: r.lasso } : {}), ...(r.title !== undefined ? { title: r.title } : {}), strokeIds: r.strokeIds, ...(r.show !== undefined ? { show: r.show } : {}) });
   const d = device;
   if (d) {
     unsaved.add(r.id);
@@ -1898,7 +1994,13 @@ async function putRegion(r: Region): Promise<boolean> {
     return true;
   }
   unsaved.add(r.id);
+  inFlight.set(r.id, (inFlight.get(r.id) ?? 0) + 1);
   const answer = await sendJson("PUT", API_CANVAS_REGION, body);
+  const left = (inFlight.get(r.id) ?? 1) - 1;
+  if (left > 0) inFlight.set(r.id, left);
+  else inFlight.delete(r.id);
+  // A newer PUT of this region is still on its way: this older answer must not undo it (a quick Show my ink, twice).
+  if (left > 0) return ok(answer);
   unsaved.delete(r.id);
   const got = ok(answer) ? parseRegionReply(answer.body) : undefined;
   if (got) {
@@ -2005,13 +2107,20 @@ const makeSurface: MakeSurface = (width, height) => {
   };
 };
 
-/** The section drawn as the picture a reader gets: dark ink on white, small enough to send; null when it cannot be. */
-async function rasterOf(r: Region, strokes: readonly Stroke[]): Promise<Awaited<ReturnType<typeof rasterise>> | null> {
+/**
+ * The section drawn as a picture, small enough to send; null when it cannot be. For a reader: its
+ * own strokes, dark ink on white, whatever the scheme, so the reader always gets the same picture.
+ * Kept as a picture: everything inside the marked box, ink crossing its edge cut there, at twice
+ * the screen's scale or more, on the page's paper in the colours shown (pictureOptions).
+ */
+async function rasterOf(r: Region, strokes: readonly Stroke[], want: Want): Promise<Awaited<ReturnType<typeof rasterise>> | null> {
   const get = (sid: string): Stroke | undefined => board.strokes.get(sid);
   try {
     for (const maxPixels of RASTER_TRIES) {
-      // Dark ink on white, whatever the scheme: the reader always gets the same picture.
-      const tried = await rasterise(sectionOf(r), get, { scale: rasterScale(strokes), background: "#ffffff", ink: () => "#000000", maxPixels }, makeSurface);
+      const tried =
+        want === "image"
+          ? await rasterise({ ...sectionOf(r), strokeIds: pictureStrokes(r) }, get, { ...pictureOptions(strokes, rectOfRegion(r)), maxPixels }, makeSurface)
+          : await rasterise(sectionOf(r), get, { scale: rasterScale(strokes), background: "#ffffff", ink: () => "#000000", maxPixels }, makeSurface);
       if (pngFits(tried.png.length)) return tried;
     }
   } catch {
@@ -2020,15 +2129,30 @@ async function rasterOf(r: Region, strokes: readonly Stroke[]): Promise<Awaited<
   return null;
 }
 
+/** Every stroke with any part inside the marked box, in drawing order: a picture shows all of the box, not only the strokes that joined the section. */
+function pictureStrokes(r: Region): string[] {
+  const box = rectOfRegion(r);
+  const ids = new Set<string>();
+  for (const s of board.strokes.inRect(box)) ids.add(s.meta.id);
+  for (const id of r.strokeIds) if (board.strokes.has(id)) ids.add(id);
+  return [...ids];
+}
+
+/** A picture's look: the paper's colour and the ink as shown on it, the whole box, at 2 pixels a unit or the strokes' own finer scale. */
+function pictureOptions(strokes: readonly Stroke[], box: Rect): Omit<Parameters<typeof rasterise>[2], "maxPixels"> {
+  return { scale: Math.max(PICTURE_SCALE, rasterScale(strokes)), background: paperShown, ink: (c) => shown(c), area: box, padding: 0, maxSide: PICTURE_MAX_SIDE };
+}
+
 async function convert(id: string, want: Want): Promise<void> {
   const r = regions.get(id);
   if (!r || r.state === "converting") return;
+  lastWants.set(id, want);
   const get = (sid: string): Stroke | undefined => board.strokes.get(sid);
   const strokes = r.strokeIds.map(get).filter((s): s is Stroke => s !== undefined);
   // Inside Zephium with the Mac known to be away: read on this device when a connection is chosen, else one calm line and the ask is kept.
   if (inApplet() && macReachable() === false) return convertAway(id, want, r, strokes);
   if (strokes.length === 0) return say("This section holds no ink to convert.");
-  const raster = await rasterOf(r, strokes);
+  const raster = await rasterOf(r, strokes, want);
   if (!raster) return say("This section could not be drawn as a picture small enough to send. Make it smaller.");
   const name = nameOf(r);
   regions.set(id, { ...r, state: "converting" });
@@ -2065,7 +2189,7 @@ async function convertAway(id: string, want: Want, r: Region, strokes: readonly 
     return;
   }
   if (strokes.length === 0 && want !== "image") return say("This section holds no ink to convert.");
-  const raster = await rasterOf(r, strokes);
+  const raster = await rasterOf(r, strokes, want);
   if (!raster) return say("This section could not be drawn as a picture small enough to send. Make it smaller.");
   const name = nameOf(r);
   regions.set(id, { ...r, state: "converting" });
@@ -2727,11 +2851,53 @@ function startFinger(id: number, at: { x: number; y: number }, time: number): vo
   panTrail = [{ t: time, ...at }];
 }
 
-/** Two- and three-finger taps undo and redo only where no pen has been seen this session. */
+/** Where the view was when the first finger of a possible tap landed: a tap puts it back, so it never pans or zooms. */
+let tapView: View | null = null;
+/** A tap just undid or redid: the lift that ended it starts no glide. */
+let tapFired = false;
+
+/**
+ * Two-finger tap undoes, three-finger tap redoes, as in Procreate, with the Pencil in use too
+ * (gestures.ts; a palm is never fed here). The Pencil's contacts are fed as well (penTap), so a
+ * tap during or just after writing is void.
+ */
 function touchTap(e: PointerEvent, kind: "down" | "move" | "up" | "cancel"): void {
-  if (!palm.tapsUndo) return;
+  if (kind === "down" && touchIds.size <= 1) {
+    tapView = view;
+    tapFired = false;
+  }
   const result = taps.handle({ kind, pointerId: e.pointerId, pointerType: e.pointerType, x: e.clientX, y: e.clientY, time: e.timeStamp });
-  if (result) (result.action === "undo" ? undo : redo)();
+  if (!result) return;
+  // The two fingers may have nudged the view: it goes back to where it was, and no glide follows.
+  stopMotion();
+  if (tapView !== null) setView(tapView);
+  tapFired = true;
+  (result.action === "undo" ? undo : redo)();
+  tapToast(result.action === "undo" ? "Undo" : "Redo");
+}
+
+/** The Pencil touching the glass, for the tap recogniser; its hover is not fed. */
+function penTap(e: PointerEvent, kind: "down" | "move" | "up" | "cancel"): void {
+  taps.handle({ kind, pointerId: e.pointerId, pointerType: "pen", x: e.clientX, y: e.clientY, time: e.timeStamp });
+}
+
+const tapNote = el("p", { class: "tap-toast", attrs: { id: "tap-toast", "aria-hidden": "true" } });
+tapNote.hidden = true;
+must<HTMLElement>("#app").append(tapNote);
+let tapNoteTimer: ReturnType<typeof setTimeout> | null = null;
+/** "Undo" or "Redo" for 600 ms in the middle of the screen; a screen reader hears it from announce. */
+function tapToast(words: string): void {
+  tapNote.textContent = words;
+  tapNote.hidden = false;
+  tapNote.classList.remove("show");
+  // Restart the fade (none with reduced motion: canvas.css).
+  void tapNote.offsetWidth;
+  tapNote.classList.add("show");
+  if (tapNoteTimer !== null) clearTimeout(tapNoteTimer);
+  tapNoteTimer = setTimeout(() => {
+    tapNote.hidden = true;
+    tapNote.classList.remove("show");
+  }, 600);
 }
 
 canvasEl.addEventListener("pointerdown", (e) => {
@@ -2743,6 +2909,7 @@ canvasEl.addEventListener("pointerdown", (e) => {
   const at = local(e);
   if (e.pointerType === "pen") {
     markPen(e.timeStamp);
+    penTap(e, "down");
     // The hand resting to write: every finger on the glass is a palm from now until it lifts.
     for (const id of palm.penDown(e.pointerId)) if (routes.has(id) && routes.get(id) !== "core") routes.set(id, "palm");
     if ([...routes.values()].includes("finger")) routes = routesOnPenDown(routes);
@@ -2824,6 +2991,7 @@ canvasEl.addEventListener("pointermove", (e) => {
   }
   if (route === "core" || (route === undefined && e.pointerType === "pen")) {
     if (e.pointerType === "pen") markPen(e.timeStamp);
+    if (e.pointerType === "pen" && e.buttons !== 0) penTap(e, "move");
     if (route === "core" && paintStamps.length < 1000) paintStamps.push(e.timeStamp);
     onPen(core.handleAll(recordOf(e, "move")));
     return;
@@ -2852,7 +3020,10 @@ function endPointer(e: PointerEvent, cancelled: boolean): void {
     if (route !== "palm") touchTap(e, cancelled ? "cancel" : "up");
     palm.touchUp(e.pointerId);
   }
-  if (e.pointerType === "pen") palm.penUp(e.pointerId, e.timeStamp);
+  if (e.pointerType === "pen") {
+    palm.penUp(e.pointerId, e.timeStamp);
+    penTap(e, cancelled ? "cancel" : "up");
+  }
   if (route === "core") {
     onPen(core.handleAll(recordOf(e, cancelled ? "cancel" : "up")));
     return;
@@ -2864,7 +3035,8 @@ function endPointer(e: PointerEvent, cancelled: boolean): void {
   if (route === "finger") {
     fingers.delete(e.pointerId);
     gesture = fingerUp(gesture, view, e.pointerId);
-    if (fingers.size === 0 && !cancelled) {
+    if (fingers.size === 0 && tapFired) tapFired = false;
+    else if (fingers.size === 0 && !cancelled) {
       inertia = startInertia(panTrail, reducedMotion());
       if (inertia) motion = requestAnimationFrame(animate);
     }
@@ -3118,7 +3290,7 @@ for (const w of WIDTH_CHOICES) {
   });
   swatches.append(b);
 }
-const editRow = el("div", { class: "btns write-btns" }, [undoRedo("redo", false), toolButton("text", false), toolButton("portal", false)]);
+const editRow = el("div", { class: "btns write-btns" }, [toolButton("text", false), toolButton("portal", false)]);
 
 function pickInk(id: string): void {
   inkPick = inkChoice(id);
@@ -3129,11 +3301,15 @@ function pickInk(id: string): void {
   announce(inkPick.label + " ink.");
 }
 
-// "This notebook": the pages, the tools-on-the-page switch, and two closed rows.
-const pageList = el("ul", { class: "rows page-list", attrs: { id: "page-list", "aria-label": "Pages" } });
+// The ≡ menu's first level, under the page's name and the "All saved" line (the shell's top slot):
+// the search (the shell's), then New page, Pages, Mark to convert, Undo and Redo, Paper, Ask about
+// this page, and one closed More. Each is an icon and a word, 44 points high.
+const pageList = el("ul", { class: "rows page-list", attrs: { id: "page-list", "aria-label": "Pages, most recent first" } });
 const pagesNote = el("span", { class: "muted small" });
 const newPage = el("button", { class: "btn", attrs: { type: "button", id: "page-new" } }, [canvasIcon("plus", true), "New page"]);
-const renameButton = el("button", { class: "btn quiet", text: "Rename this page", attrs: { type: "button", id: "page-rename" } });
+// The page's name heads the menu; pressing it renames the page.
+const pageName = el("span", { class: "page-name-t" });
+const renameButton = el("button", { class: "page-name", attrs: { type: "button", id: "page-rename", "aria-describedby": "page-name-hint" } }, [pageName, el("span", { class: "small muted", text: "Rename", attrs: { id: "page-name-hint" } })]);
 const renameInput = el("input", { attrs: { id: "rename-input", type: "text", maxlength: "200", autocomplete: "off", "aria-label": "Page name" } });
 const renameForm = el("form", { class: "field rename", attrs: { id: "rename-form" } }, [
   renameInput,
@@ -3141,9 +3317,10 @@ const renameForm = el("form", { class: "field rename", attrs: { id: "rename-form
   el("button", { class: "btn quiet", text: "Cancel", attrs: { type: "button", id: "rename-cancel" } }),
 ]);
 renameForm.hidden = true;
+const pageHead = el("div", { class: "page-head" }, [renameButton, renameForm]);
 const pagesMore = el("details", { class: "more", attrs: { id: "pages" } }, [
   el("summary", {}, [canvasIcon("pages"), el("span", { class: "t" }, [el("b", { text: "Pages" }), pagesNote])]),
-  el("div", { class: "body" }, [pageList, el("div", { class: "btns" }, [newPage, renameButton]), renameForm]),
+  el("div", { class: "body" }, [pageList]),
 ]);
 
 const toolsSwitch = setRow("Tools on the page", "Off is zen: only this button", (t, n) => switchButton("tools-switch", t, n));
@@ -3173,28 +3350,47 @@ const pageMore = el("details", { class: "more", attrs: { id: "page-more" } }, [
   el("div", { class: "body" }, [canvasNote, el("div", { class: "btns" }, [convertViewButton, clearButton]), clearAsk, portalSection]),
 ]);
 
-const paperSeg = (titleId: string): HTMLElement =>
-  el(
-    "div",
-    { class: "seg", attrs: { role: "group", "aria-labelledby": titleId } },
-    (["plain", "dots", "lines", "grid"] as const).map((p) => {
-      const b = el("button", { text: p.charAt(0).toUpperCase() + p.slice(1), attrs: { type: "button", "data-paper": p, "aria-pressed": "false" } });
-      b.addEventListener("click", () => {
-        paperKind = parsePaper(p);
-        localSet(PAPER_KEY, paperKind === "plain" ? null : paperKind);
-        paintMoreSettings();
-        redraw();
-      });
-      return b;
-    }),
-  );
+// Paper, on the first level: this page's colour and ruling, and "Use for new pages".
+const paperNote = el("span", { class: "muted small", attrs: { id: "paper-note" } });
+const paperColours = el(
+  "div",
+  { class: "paper-colours", attrs: { role: "group", "aria-label": "Paper colour" } },
+  PAPER_COLOURS.map((c) => {
+    const swatch = el("i", { attrs: { "aria-hidden": "true" } });
+    if (c.bg !== null) swatch.style.setProperty("--swatch", c.bg);
+    const b = el("button", { class: "paper-colour", attrs: { type: "button", "data-paper-colour": c.id, "aria-pressed": "false" } }, [swatch, c.id === "auto" ? "Auto" : c.label.split(",")[0]!]);
+    if (c.id === "auto") b.setAttribute("aria-label", "Auto: " + c.label.toLowerCase());
+    else if (c.id === "black") b.setAttribute("aria-label", c.label);
+    b.addEventListener("click", () => setPaper({ ...paperChoice, colour: c.id }, c.id === "auto" ? "Paper follows light and dark." : c.label.split(",")[0]! + " paper."));
+    return b;
+  }),
+);
+const paperStyles = el(
+  "div",
+  { class: "seg", attrs: { role: "group", "aria-label": "Ruling" } },
+  (["plain", "lines", "grid", "dots"] as const).map((p) => {
+    const b = el("button", { text: p.charAt(0).toUpperCase() + p.slice(1), attrs: { type: "button", "data-paper": p, "aria-pressed": "false" } });
+    b.addEventListener("click", () => setPaper({ ...paperChoice, style: p }, p.charAt(0).toUpperCase() + p.slice(1) + "."));
+    return b;
+  }),
+);
+const paperForNew = el("button", { class: "btn quiet", text: "Use for new pages", attrs: { type: "button", id: "paper-for-new" } });
+paperForNew.addEventListener("click", () => {
+  localSet(PAPER_NEW_KEY, JSON.stringify(paperChoice));
+  paintPaper();
+  announce("New pages start on this paper.");
+});
+const paperMore = el("details", { class: "more", attrs: { id: "paper" } }, [
+  el("summary", {}, [canvasIcon("paper"), el("span", { class: "t" }, [el("b", { text: "Paper" }), paperNote])]),
+  el("div", { class: "body" }, [paperColours, paperStyles, el("div", { class: "btns" }, [paperForNew])]),
+]);
+
 const measuresList = el("dl", { class: "dl", attrs: { id: "measures-list" } });
 const measuresBox = el("section", { attrs: { id: "measures", "aria-label": "Measures" } }, [measuresList]);
 measuresBox.hidden = true;
 const settingsMore = el("details", { class: "more", attrs: { id: "settings" } }, [
-  el("summary", {}, ["Pen and paper ", el("span", { class: "muted small", text: "paper, fingers, what is kept" })]),
+  el("summary", {}, ["Pen and fingers ", el("span", { class: "muted small", text: "fingers, what is kept" })]),
   el("div", { class: "body sets" }, [
-    setRow("Paper", null, (t) => paperSeg(t)).row,
     setRow("Finger draws", "Off: fingers move the page", (t, n) => switchButton("finger-draws", t, n)).row,
     setRow("One finger moves the page while writing", "Off: a resting hand cannot push it; two fingers still move it", (t, n) => switchButton("one-finger-pan", t, n)).row,
     setRow("The pen counts as in use for", null, () => selectOf("pen-in-use", [["4", "4 seconds"], ["8", "8 seconds"], ["15", "15 seconds"], ["30", "30 seconds"]]), true).row,
@@ -3206,16 +3402,13 @@ const settingsMore = el("details", { class: "more", attrs: { id: "settings" } },
   ]),
 ]);
 
-// What is used daily is open: the pages, marking a section to convert, undo, and asking the tutor about the page (search
-// and Settings are the shell's). The rest is behind one closed More: the other tools, colours, the pill, this page, pen and paper.
-const askPage = el("button", { class: "btn", text: "Ask about this page", attrs: { type: "button", id: "ask-page" } });
+const askPage = el("button", { class: "btn", attrs: { type: "button", id: "ask-page" } }, [canvasIcon("ask", true), "Ask about this page"]);
 askPage.addEventListener("click", () => {
   shell.close();
   openNoteTutor(null);
 });
-const dailyRow = el("div", { class: "btns daily-btns" }, [toolButton("section", false), undoRedo("undo", false), askPage]);
 const notebookMore = el("details", { class: "more", attrs: { id: "nb-more" } }, [
-  el("summary", {}, [el("span", { class: "t" }, [el("b", { text: "More" }), el("span", { class: "muted small", text: "pens, colours, this page, pen and paper" })])]),
+  el("summary", {}, [canvasIcon("more"), el("span", { class: "t" }, [el("b", { text: "More" }), el("span", { class: "muted small", text: "pens, colours, this page, pen and fingers" })])]),
   el("div", { class: "body" }, [
     el("h3", { class: "sect-h", text: "Write with" }),
     toolGrid,
@@ -3224,7 +3417,62 @@ const notebookMore = el("details", { class: "more", attrs: { id: "nb-more" } }, 
     el("ul", { class: "rows nb-rows" }, [el("li", {}, [toolsSwitch.row]), el("li", {}, [pageMore]), el("li", {}, [settingsMore])]),
   ]),
 ]);
-shell.tools([el("ul", { class: "rows nb-rows" }, [el("li", {}, [pagesMore]), el("li", {}, [dailyRow]), el("li", {}, [notebookMore])])], "This notebook");
+shell.top([pageHead]);
+shell.tools(
+  [
+    el("ul", { class: "rows nb-rows first" }, [
+      el("li", {}, [newPage]),
+      el("li", {}, [pagesMore]),
+      el("li", {}, [toolButton("section", false)]),
+      el("li", {}, [el("div", { class: "btns undo-row" }, [undoRedo("undo", false), undoRedo("redo", false)])]),
+      el("li", {}, [paperMore]),
+      el("li", {}, [askPage]),
+      el("li", {}, [notebookMore]),
+    ]),
+  ],
+  "This notebook",
+);
+
+/** This page's paper, kept on this device: drawn at once, the menu marked, the summary line said. */
+function setPaper(next: PaperChoice, words: string): void {
+  paperChoice = next;
+  paperKind = next.style;
+  localSet(paperKey(page), JSON.stringify(next));
+  applyPaper();
+  announce(words);
+}
+
+/** The paper's colour under everything (canvas.css reads --page-paper), the ink and ruling read again for it, and the menu marked. */
+function applyPaper(): void {
+  const bg = paperBg(paperChoice.colour);
+  const root = document.documentElement;
+  if (bg === null) {
+    root.style.removeProperty("--page-paper");
+    delete root.dataset.paperTone;
+  } else {
+    root.style.setProperty("--page-paper", bg);
+    root.dataset.paperTone = isDark(bg) ? "dark" : "light";
+  }
+  readColours();
+  // A typed result on this paper is in the page's ink as shown on it.
+  if (bg === null) root.style.removeProperty("--paper-ink");
+  else root.style.setProperty("--paper-ink", shown("currentColor"));
+  paperDirty = true;
+  overlayDirty = true;
+  requestFrame();
+  paintPaper();
+}
+
+function paintPaper(): void {
+  for (const b of paperColours.querySelectorAll<HTMLElement>("[data-paper-colour]")) b.setAttribute("aria-pressed", String(b.dataset.paperColour === paperChoice.colour));
+  for (const b of document.querySelectorAll<HTMLElement>("[data-paper]")) b.setAttribute("aria-pressed", String(b.dataset.paper === paperChoice.style));
+  const colour = PAPER_COLOURS.find((c) => c.id === paperChoice.colour)!;
+  paperNote.textContent = (colour.id === "auto" ? "Auto" : colour.label.split(",")[0]!) + ", " + paperChoice.style;
+  const forNew = parsePaperChoice(localGet(PAPER_NEW_KEY));
+  const same = forNew !== null && forNew.colour === paperChoice.colour && forNew.style === paperChoice.style;
+  paperForNew.textContent = same ? "New pages use this paper" : "Use for new pages";
+  paperForNew.setAttribute("aria-disabled", String(same));
+}
 
 // The pill on the page: the tools used while writing, the ink colour, undo and redo.
 const pill = must<HTMLElement>("#toolpill");
@@ -3451,15 +3699,18 @@ measuresButton.addEventListener("click", () => {
 let pages: PageInfo[] = [{ id: page, title: "", created: 0, updated: 0, strokes: 0 }];
 const current = (): PageInfo => pages.find((p) => p.id === page) ?? { id: page, title: "", created: 0, updated: 0, strokes: 0 };
 
+/** A page put away with "Delete", not yet written: Undo brings it back until the time is up. */
+let deleting: { readonly id: string; readonly timer: ReturnType<typeof setTimeout> } | null = null;
+/** How long "Undo" stands after a page is deleted. */
+const DELETE_UNDO_MS = 8000;
+
+/** The pages, most recent first: a name each, sparse; its options (⋯, or a long press on the name) rename or delete it. */
 function paintPages(): void {
-  pageList.replaceChildren(
-    ...pages.map((p) => {
-      const a = el("a", { class: "row", attrs: { href: "?page=" + encodeURIComponent(p.id) } }, [el("span", { class: "t" }, [el("b", { text: pageLabel(p) })])]);
-      if (p.id === page) a.setAttribute("aria-current", "page");
-      return el("li", {}, [a]);
-    }),
-  );
-  pagesNote.textContent = pageLabel(current()) + " · " + pages.length + (pages.length === 1 ? " page" : " pages");
+  const shown = pages.filter((p) => p.id !== deleting?.id).sort((a, b) => b.updated - a.updated || b.created - a.created);
+  pageList.replaceChildren(...shown.map((p) => pageRow(p, shown.length)));
+  pagesNote.textContent = shown.length + (shown.length === 1 ? " page" : " pages");
+  pageName.textContent = pageLabel(current());
+  renameButton.setAttribute("aria-label", "This page: " + pageLabel(current()) + ". Rename");
   document.title = "Lära: " + pageLabel(current());
   // A portal to another page is named by that page's name, once the names are known.
   pageTitles.clear();
@@ -3470,6 +3721,131 @@ function paintPages(): void {
   }
   renderPortalList();
 }
+
+/** One page in the list: its name opens it; its options rename it or delete it (with Undo). The last page cannot be deleted. */
+function pageRow(p: PageInfo, count: number): HTMLElement {
+  const label = pageLabel(p);
+  const a = el("a", { class: "row", attrs: { href: "?page=" + encodeURIComponent(p.id) } }, [el("span", { class: "t" }, [el("b", { text: label })])]);
+  if (p.id === page) a.setAttribute("aria-current", "page");
+  const actsId = "page-acts-" + p.id;
+  const opts = el("button", { class: "btn icon quiet", attrs: { type: "button", "aria-label": "Options for " + label, "aria-expanded": "false", "aria-controls": actsId, "data-act": "page-options" } }, [canvasIcon("more", true)]);
+  const rename = el("button", { class: "btn quiet", text: "Rename", attrs: { type: "button", "data-act": "page-rename-row" } });
+  const remove = el("button", { class: "btn quiet danger", text: "Delete", attrs: { type: "button", "data-act": "page-delete" } });
+  const acts = el("div", { class: "btns page-acts", attrs: { id: actsId } }, count > 1 ? [rename, remove] : [rename]);
+  acts.hidden = true;
+  const li = el("li", { class: "page-row" }, [el("div", { class: "page-line" }, [a, opts]), acts]);
+  const toggle = (open: boolean): void => {
+    acts.hidden = !open;
+    opts.setAttribute("aria-expanded", String(open));
+  };
+  opts.addEventListener("click", () => toggle(opts.getAttribute("aria-expanded") !== "true"));
+  // A long press on the name opens its options instead of the page (as a swipe would on a phone list).
+  let press: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | null = null;
+  let pressed = false;
+  a.addEventListener("pointerdown", (e) => {
+    pressed = false;
+    press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
+      pressed = true;
+      toggle(true);
+      rename.focus();
+    }, 500) };
+  });
+  const endPress = (): void => {
+    if (press) clearTimeout(press.timer);
+    press = null;
+  };
+  a.addEventListener("pointermove", (e) => {
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) endPress();
+  });
+  a.addEventListener("pointerup", endPress);
+  a.addEventListener("pointercancel", endPress);
+  a.addEventListener("contextmenu", (e) => e.preventDefault());
+  a.addEventListener("click", (e) => {
+    if (!pressed) return;
+    e.preventDefault();
+    pressed = false;
+  });
+  rename.addEventListener("click", () => {
+    const input = el("input", { attrs: { type: "text", maxlength: "200", autocomplete: "off", "aria-label": "New name for " + label } });
+    input.value = p.title;
+    const form = el("form", { class: "field rename" }, [input, el("button", { class: "btn primary", text: "Save", attrs: { type: "submit" } }), el("button", { class: "btn quiet", text: "Cancel", attrs: { type: "button" } })]);
+    form.querySelector<HTMLButtonElement>('button[type="button"]')!.addEventListener("click", () => paintPages());
+    form.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      paintPages();
+    });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      void renamePage(p.id, input.value);
+    });
+    acts.replaceChildren(form);
+    input.focus();
+    input.select();
+  });
+  remove.addEventListener("click", () => deletePage(p));
+  return li;
+}
+
+async function renamePage(id: string, title: string): Promise<boolean> {
+  const answer = await postJson(renamePath(id), renameBody(title));
+  const renamed = ok(answer) ? parsePageReply(answer.body) : undefined;
+  if (!renamed) {
+    say(answer.status === 404 ? "Lära on your Mac cannot rename pages yet." : "The page was not renamed. Try again.");
+    return false;
+  }
+  pages = pages.map((p) => (p.id === renamed.id ? renamed : p));
+  paintPages();
+  announce("Renamed to " + pageLabel(renamed) + ".");
+  return true;
+}
+
+/** Deletes a page after a short while, with "Undo" until then; the page being shown is left for the most recent other one. */
+function deletePage(p: PageInfo): void {
+  if (deleting) commitDelete();
+  const timer = setTimeout(commitDelete, DELETE_UNDO_MS);
+  deleting = { id: p.id, timer };
+  paintPages();
+  const undoDelete = el("button", { class: "btn primary", text: "Undo", attrs: { type: "button", "data-act": "undo-delete" } });
+  undoDelete.addEventListener("click", () => {
+    if (deleting?.id !== p.id) return;
+    clearTimeout(deleting.timer);
+    deleting = null;
+    hideAppletNote();
+    paintPages();
+    announce(pageLabel(p) + " is back.");
+  });
+  // The note is on the page, so the menu makes way for it; Undo takes the focus, as the one thing to do next.
+  if (shell.isOpen) shell.close();
+  showAppletNote("Deleted " + pageLabel(p) + ".", [undoDelete]);
+  undoDelete.focus();
+}
+
+/** Writes the delete that waited (its time is up, another delete came, or the page is being left). */
+function commitDelete(goingAway = false): void {
+  const d = deleting;
+  if (!d) return;
+  clearTimeout(d.timer);
+  deleting = null;
+  hideAppletNote();
+  pages = pages.filter((x) => x.id !== d.id);
+  if (goingAway) {
+    // The page is going: the delete leaves with keepalive, so the browser still sends it; its answer is never read.
+    void fetchForSync(removePagePath(d.id), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", keepalive: true }).catch(() => undefined);
+    return;
+  }
+  const leaving = d.id === page;
+  void postJson(removePagePath(d.id), "{}").then((answer) => {
+    if (!ok(answer)) say(answer.status === 404 ? "Lära on your Mac cannot delete pages yet." : "The page was not deleted. Try again.");
+    else if (leaving) {
+      const next = [...pages].sort((a, b) => b.updated - a.updated)[0];
+      if (next) location.assign("?page=" + encodeURIComponent(next.id));
+    }
+  });
+  paintPages();
+}
+addEventListener("pagehide", () => commitDelete(true));
 
 async function loadPages(): Promise<void> {
   const answer = await getJson(API_PAGES);
@@ -3511,13 +3887,7 @@ renameForm.addEventListener("keydown", (e) => {
 });
 renameForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const answer = await postJson(renamePath(page), renameBody(renameInput.value));
-  const renamed = ok(answer) ? parsePageReply(answer.body) : undefined;
-  if (renamed) {
-    pages = pages.map((p) => (p.id === renamed.id ? renamed : p));
-    paintPages();
-    announce("Renamed to " + pageLabel(renamed) + ".");
-  } else say(answer.status === 404 ? "Lära on your Mac cannot rename pages yet." : "The page was not renamed. Try again.");
+  await renamePage(page, renameInput.value);
   endRename();
 });
 
@@ -3946,7 +4316,7 @@ canvasEl.dataset.view = "0.00,0.00,1.0000";
 must<HTMLButtonElement>("#select-done").append(canvasIcon("close", true));
 measureCanvas();
 applyMeasures();
-readColours();
+applyPaper();
 // Light or dark, by the system or by Settings: the canvas reads the stylesheet's colours again.
 dark.addEventListener("change", () => requestAnimationFrame(readColours));
 new MutationObserver(readColours).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });

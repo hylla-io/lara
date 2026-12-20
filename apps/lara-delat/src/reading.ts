@@ -39,6 +39,8 @@ export interface ReaderModel {
     readonly temperature?: number;
     readonly signal?: AbortSignal;
     readonly tag?: string;
+    /** Told when the call is sent again after a passing failure, or goes to a fallback model (uttag's withRetries). */
+    readonly onRetry?: (next: number) => void;
   }): Promise<ReaderReply>;
 }
 
@@ -70,9 +72,15 @@ export async function askChecked<T>(options: {
   check: (reply: unknown) => Checked<T>;
   /** Stops the call, for a caller's time limit. */
   signal?: AbortSignal;
+  /** Told when a call is sent again (the service was busy) or goes to a fallback model. */
+  onRetry?: (next: number) => void;
 }): Promise<T> {
   const ask = (messages: readonly ReaderMessage[]): Promise<ReaderReply> =>
-    options.model.complete({ system: options.system, messages, json: { schema: options.schema, name: options.name }, temperature: 0, maxOutputTokens: options.maxOutputTokens, tag: options.tag, ...(options.signal ? { signal: options.signal } : {}) });
+    options.model.complete({
+      system: options.system, messages, json: { schema: options.schema, name: options.name }, temperature: 0, maxOutputTokens: options.maxOutputTokens, tag: options.tag,
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.onRetry ? { onRetry: options.onRetry } : {}),
+    });
   const read = (reply: ReaderReply): Checked<T> => options.check(reply.json !== undefined ? reply.json : parseOrNull(reply.text));
   const reply = await ask([options.first]);
   const first = read(reply);
@@ -233,11 +241,58 @@ export const LEAN_NOTE_START = "Lean did not check this";
 /** The note of a Lean reading made away from the Mac: the Mac checks it when it is back (its own check replaces this note). */
 export const DEVICE_LEAN_NOTE = "Lean did not check this yet: when the Mac is back, Lean reads it there and tries to decide whether it is true.";
 
+/**
+ * What a failed reading says, by its cause; each is a whole sentence the page shows as it is, and
+ * none quotes the model or the provider's own text. "busy" takes the provider's state in brackets
+ * (busyWords). Nothing was read in any of these, so none says the reader could not read the ink.
+ */
 export const READ_WORDS = {
-  cap: "converting this would pass the spending cap for today",
-  shape: "the reader's answer did not have the asked shape; convert again",
-  failed: "the reader could not read this; convert again",
+  cap: "Today's reading budget is spent (the daily cap). Your ink is safe. Try again tomorrow, or raise the cap on your Mac.",
+  key: "The reading service has no working key on your Mac (OPENROUTER_API_KEY). Your ink is safe.",
+  shape: "The reader answered, but its answer could not be understood. Your ink is safe. Try again.",
+  failed: "The reading did not finish. Your ink is safe. Try again.",
 } as const;
+
+/** The progress line while a busy service is tried again. */
+export const BUSY_PROGRESS = "The reading service is busy. Trying again…";
+
+/** The final words when the service stayed busy: the provider's state in brackets, never its own text. */
+export function busyWords(state: string): string {
+  return "The reading service is busy right now (" + state + "). Your ink is safe. Try again.";
+}
+
+/**
+ * Why a reading failed, as the person reads it: the cap, a missing or refused key, a busy or down
+ * service (named by its provider when the error names one), an answer that could not be
+ * understood, or else plainly that it did not finish. Reads uttag's ModelError by its shape
+ * (kind, status, detail), so this file needs no uttag. Pure.
+ */
+export function readFailureWords(e: unknown): string {
+  if (e instanceof AgentReplyError) return READ_WORDS.shape;
+  if (!(e instanceof Error)) return READ_WORDS.failed;
+  const { kind, status } = e as { kind?: unknown; status?: unknown };
+  if (kind === "refused-by-limits") return READ_WORDS.cap;
+  if (kind === "bad-response") return READ_WORDS.shape;
+  if (/is not set|no longer set/u.test(e.message) && kind === undefined) return READ_WORDS.key;
+  if (kind === "provider-error" && (status === 401 || status === 403)) return READ_WORDS.key;
+  const who = "provider: " + (providerOf(e) ?? "the provider");
+  if (kind === "provider-error" && status === 429) return busyWords(who + " is rate-limited");
+  if (kind === "provider-error" && typeof status === "number" && status >= 500) return busyWords(who + " is not answering");
+  if (kind === "provider-error" && (status === 408 || status === 425)) return busyWords(who + " timed out");
+  if (kind === "unreachable") return busyWords("it could not be reached");
+  return READ_WORDS.failed;
+}
+
+/** The provider an OpenRouter error names (error.metadata.provider_name) when it is a plain short name; as uttag's providerName. */
+function providerOf(e: Error): string | undefined {
+  const detail = (e as { detail?: unknown }).detail;
+  if (typeof detail !== "string") return undefined;
+  const body = parseOrNull(detail);
+  const inner = isRecord(body) && isRecord(body.error) ? body.error : undefined;
+  const meta = inner !== undefined && isRecord(inner.metadata) ? inner.metadata : undefined;
+  const name = meta?.provider_name;
+  return typeof name === "string" && /^[\p{L}\p{N} .\-]{1,60}$/u.test(name.trim()) ? name.trim() : undefined;
+}
 
 export type Reading = { readonly ok: true; readonly reading: ModelReading; readonly model: string } | { readonly ok: false; readonly error: string };
 
@@ -246,7 +301,7 @@ export type Reading = { readonly ok: true; readonly reading: ModelReading; reado
  * Never throws; a failure is a plain message for the person that never quotes model output. The
  * model named is the one that wrote the last reply, as the provider names it.
  */
-export async function readRegion(input: { model: ReaderModel; want: Exclude<Want, "image">; base64: string; signal?: AbortSignal }): Promise<Reading> {
+export async function readRegion(input: { model: ReaderModel; want: Exclude<Want, "image">; base64: string; signal?: AbortSignal; onRetry?: (next: number) => void }): Promise<Reading> {
   const { want } = input;
   const first: ReaderMessage = {
     role: "user",
@@ -274,13 +329,12 @@ export async function readRegion(input: { model: ReaderModel; want: Exclude<Want
       maxOutputTokens: CONVERT_MAX_OUTPUT_TOKENS,
       check: (reply) => checkReply(want, reply),
       ...(input.signal ? { signal: input.signal } : {}),
+      ...(input.onRetry ? { onRetry: input.onRetry } : {}),
     });
     return { ok: true, reading, model };
   } catch (e) {
-    // uttag's ModelError of kind "refused-by-limits", read by its shape so this file needs no uttag.
-    if (e instanceof Error && (e as { kind?: unknown }).kind === "refused-by-limits") return { ok: false, error: READ_WORDS.cap };
-    if (e instanceof AgentReplyError) return { ok: false, error: READ_WORDS.shape };
-    return { ok: false, error: READ_WORDS.failed };
+    // uttag's ModelError, read by its shape so this file needs no uttag.
+    return { ok: false, error: readFailureWords(e) };
   }
 }
 
@@ -342,8 +396,6 @@ export async function readTypedClaim(input: { model: ReaderModel; text: string; 
     });
     return { ok: true, reading, model };
   } catch (e) {
-    if (e instanceof Error && (e as { kind?: unknown }).kind === "refused-by-limits") return { ok: false, error: READ_WORDS.cap };
-    if (e instanceof AgentReplyError) return { ok: false, error: READ_WORDS.shape };
-    return { ok: false, error: READ_WORDS.failed };
+    return { ok: false, error: readFailureWords(e) };
   }
 }

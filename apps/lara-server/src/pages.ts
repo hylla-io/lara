@@ -4,7 +4,7 @@
  * strokes name (synced before any create) is listed too, titled by its id. The list is built
  * from the log's index; only the create and rename entries are read from the file.
  */
-import { cursorAt, type Entry, foldPages as foldPagesShared, isPageId, KIND_PAGE_CREATE, KIND_PAGE_RENAME, type Json, type PageSummary, titleHeads } from "lara-delat";
+import { cursorAt, type Entry, foldPages as foldPagesShared, isPageId, KIND_PAGE_CREATE, KIND_PAGE_REMOVE, KIND_PAGE_RENAME, type Json, type PageSummary, titleHeads } from "lara-delat";
 import type { ChangeLog, IndexRow } from "./changelog.ts";
 import { MAC_PAGE_DEVICE } from "./store.ts";
 
@@ -25,6 +25,8 @@ export interface PageStore {
   create(options: { title?: string }): Promise<PageSummary>;
   /** Null when no page has the id. */
   rename(options: { id: string; title: string }): Promise<PageSummary | null>;
+  /** Takes a page out of the list for good (page.remove); false when no listed page has the id. Its entries stay in the log. */
+  remove(id: string): Promise<boolean>;
   /** Makes page p1 when the log names no p1 yet. */
   ensureFirst(): Promise<void>;
 }
@@ -80,6 +82,11 @@ export function createPageStore(options: { log: ChangeLog; now: () => number; ne
       const heads = titleHeads((await log.select(isTitled)).map((x) => x.entry), id);
       await write(KIND_PAGE_RENAME, id, t, undefined, heads);
       return one(id);
+    },
+    async remove(id) {
+      if (!isPageId(id) || !(await list()).some((p) => p.id === id)) return false;
+      await log.appendLocal((turn) => [{ id: options.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: options.now(), kind: KIND_PAGE_REMOVE, payload: { v: 1, page: id, meta: { seen: cursorAt(turn.head) } } as Json }]);
+      return true;
     },
     async ensureFirst() {
       if (log.rows().some((r) => r.page === FIRST_PAGE)) return;

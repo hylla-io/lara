@@ -246,6 +246,8 @@ export function createNotebook(deps: NotebookDeps): Notebook {
         const page = await deps.pages.rename({ id: rename[1]!, title: body.title as string });
         return page === null ? problem(404, "not-found", "no page has this id") : json(200, { page });
       }
+      const remove = /^\/api\/pages\/([^/]+)\/remove$/.exec(path);
+      if (remove) return (await deps.pages.remove(remove[1]!)) ? json(200, { ok: true }) : problem(404, "not-found", "no page has this id");
       if (path === API_READ) return await readPage(body);
       const fix = /^\/api\/readings\/([^/]+)\/correct$/.exec(path);
       if (fix) return await correct(fix[1]!, body);

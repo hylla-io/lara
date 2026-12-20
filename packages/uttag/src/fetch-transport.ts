@@ -56,7 +56,9 @@ export function fetchTransport(options: FetchTransportOptions): Transport {
     }
     try {
       const res = await doFetch(url, init);
-      if (call.onText === undefined || res.body === null) return { status: res.status, body: await res.text() };
+      const after = res.headers.get("retry-after");
+      const retry = after !== null && after !== "" ? { retryAfter: after } : {};
+      if (call.onText === undefined || res.body === null) return { status: res.status, body: await res.text(), ...retry };
       // Pieces as they come, for progress; the whole body is still returned.
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -70,7 +72,7 @@ export function fetchTransport(options: FetchTransportOptions): Transport {
         }
         if (done) break;
       }
-      return { status: res.status, body };
+      return { status: res.status, body, ...retry };
     } catch (cause) {
       if (call.signal?.aborted) throw abortedError();
       if (timedOut) {

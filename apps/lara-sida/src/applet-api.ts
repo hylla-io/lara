@@ -77,6 +77,7 @@ const REGION_ID = /^\/api\/canvas\/region\/([^/]+)$/;
 const REGION_ACTION = /^\/api\/canvas\/region\/([^/]+)\/(convert|result|check-steps|check-lean)$/;
 const PORTAL_ID = /^\/api\/canvas\/portal\/([^/]+)$/;
 const RENAME = /^\/api\/pages\/([^/]+)\/rename$/;
+const PAGE_REMOVE = /^\/api\/pages\/([^/]+)\/remove$/;
 const HAND_FORMAT = "handstil.hand";
 const TRAINER_FORMAT = "handstil.trainer";
 const MAX_HAND_BYTES = 4 * 1024 * 1024;
@@ -110,7 +111,7 @@ export function isLocalRoute(method: string, path: string): boolean {
   if (p === "/api/canvas/region" || p === "/api/canvas/portal" || p === "/api/canvas/view") return m === "PUT";
   if (REGION_ID.test(p) || PORTAL_ID.test(p)) return m === "DELETE";
   if (REGION_ACTION.exec(p)?.[2] === "result") return m === "POST";
-  if (RENAME.test(p)) return m === "POST";
+  if (RENAME.test(p) || PAGE_REMOVE.test(p)) return m === "POST";
   if (p.startsWith("/api/sections/")) return m === "POST" || m === "DELETE";
   if (p.startsWith("/api/blob/")) return m === "GET";
   return false;
@@ -369,6 +370,13 @@ export function createLocalApi(deps: LocalApiDeps): LocalApi {
           const id = newId().toLowerCase();
           await append("page.create", { page: id, title: t || "Untitled" });
           return json(200, { page: foldPagesOf(await entries()).find((x) => x.id === id) });
+        }
+        const removed = PAGE_REMOVE.exec(path);
+        if (removed) {
+          const id = removed[1]!;
+          if (!isPageId(id) || !foldPagesOf(await entries()).some((x) => x.id === id)) return problem(404, "not-found", "no page has this id");
+          await append("page.remove", { page: id });
+          return json(200, { ok: true });
         }
         const rename = RENAME.exec(path);
         if (rename) {

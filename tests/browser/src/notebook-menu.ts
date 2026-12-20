@@ -77,7 +77,7 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       await page.click("#page-rename");
       await page.fill("#rename-input", "Menu " + name);
       await page.press("#rename-input", "Enter");
-      await eventually("renamed in the title and the row", async () => (await page.title()) === "Lära: Menu " + name && ((await page.textContent("#pages > summary")) ?? "").includes("Menu " + name));
+      await eventually("renamed in the title and the menu's head", async () => (await page.title()) === "Lära: Menu " + name && ((await page.textContent("#page-rename")) ?? "").includes("Menu " + name));
       await page.click("#page-rename");
       await page.click("#rename-cancel");
       assert(!(await page.locator("#rename-form").isVisible()), "Cancel left the rename form open");
@@ -119,12 +119,14 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       await eventually("undo brings the page back", async () => (await count(page)) === 4);
       await page.click("#convert-view");
       await eventually("convert all says why it cannot, with no reader", async () => ((await page.textContent("#message")) ?? "").includes("Reading handwriting is not set up on your Mac yet"));
-      // Pen and paper: each paper, each switch, each select.
-      await openRow(page, "settings");
+      // Paper, on the first level: each ruling.
+      await openRow(page, "paper");
       for (const k of ["grid", "dots", "lines", "plain"]) {
         await page.click('[data-paper="' + k + '"]');
         assert(await pressed(page, '[data-paper="' + k + '"]'), "paper " + k + " is not marked");
       }
+      // Pen and fingers: each switch, each select.
+      await openRow(page, "settings");
       for (const id of ["finger-draws", "one-finger-pan", "snap-shapes", "measures-switch"]) {
         const was = await page.getAttribute("#" + id, "aria-checked");
         await page.click("#" + id);
@@ -223,11 +225,16 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       const rid = (await plate.getAttribute("data-plate")) ?? "";
       await openCard(page, rid);
       const card = page.locator("#card-" + rid);
-      for (const m of ["ink", "result", "both"]) {
-        await card.locator('[data-act="show-' + m + '"]').click();
-        await eventually("show " + m, async () => (await card.locator('[data-act="show-' + m + '"]').getAttribute("aria-pressed")) === "true");
-      }
+      // "Show my ink" brings the ink back and takes it away again; side by side is in More.
+      await card.locator('[data-act="show-ink"]').click();
+      await eventually("show my ink", async () => (await card.locator('[data-act="show-ink"]').getAttribute("aria-pressed")) === "true");
+      await card.locator('[data-act="show-ink"]').click();
+      await eventually("the result again", async () => (await card.locator('[data-act="show-ink"]').getAttribute("aria-pressed")) === "false");
       await card.locator("details.more > summary").click();
+      await card.locator('[data-act="show-both"]').click();
+      await eventually("side by side", async () => (await card.locator('[data-act="show-both"]').getAttribute("aria-pressed")) === "true");
+      await card.locator('[data-act="show-both"]').click();
+      if (!(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open))) await card.locator("details.more > summary").click();
       assert(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open), "More did not open");
       await page.screenshot({ path: join(shots, name + "-notebook-picture.png") });
       // What the dot opened before converting is kept in More: the convert sheet again, and its close.

@@ -32,6 +32,8 @@ export interface Request {
    * shows progress. The response is still the whole answer, read and checked as before.
    */
   readonly onDelta?: (text: string) => void;
+  /** Told when withRetries sends the call again (next is the try that comes: 2 for the first retry), or withFallbacks moves to the next model. */
+  readonly onRetry?: (next: number) => void;
 }
 
 export interface Usage {

@@ -38,6 +38,8 @@ export const KIND_STROKE_HIDE = "stroke.hide";
 export const KIND_STROKE_SHOW = "stroke.show";
 export const KIND_PAGE_CREATE = "page.create";
 export const KIND_PAGE_RENAME = "page.rename";
+/** A page put away for good: it leaves the list of pages; its entries stay in the log. */
+export const KIND_PAGE_REMOVE = "page.remove";
 export const KIND_NOTE_TEXT = "note.text";
 export const KIND_READING_ADD = "reading.add";
 export const KIND_READING_CORRECT = "reading.correct";
@@ -54,6 +56,7 @@ export const CHANGE_KINDS = [
   KIND_STROKE_SHOW,
   KIND_PAGE_CREATE,
   KIND_PAGE_RENAME,
+  KIND_PAGE_REMOVE,
   KIND_NOTE_TEXT,
   KIND_READING_ADD,
   KIND_READING_CORRECT,
@@ -121,6 +124,7 @@ export type Change =
       readonly base?: readonly string[];
       readonly meta?: ChangeMeta;
     }
+  | { readonly kind: "page.remove"; readonly v: 1; readonly page: string; readonly meta?: ChangeMeta }
   | {
       readonly kind: "note.text";
       readonly v: 1;
@@ -201,6 +205,8 @@ export type Change =
       readonly image?: RegionImage;
       readonly result?: RegionResult;
       readonly error?: string;
+      /** With converting: one plain line of how it goes, such as "The reading service is busy. Trying again…". */
+      readonly progress?: string;
       /** Who set a converted result: the reader, or the person correcting it by hand. */
       readonly by?: "reader" | "person";
       /** With by "reader": the model that read it, as the provider named it (a reading made on a device names it). */
@@ -291,6 +297,11 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       if (typeof p.title !== "string" || p.title.length > MAX_TITLE) throw new ContractError(kind + ": title must be text of at most " + MAX_TITLE + " characters");
       return withMeta({ kind, v: 1, page: page(p), title: p.title, ...(p.base !== undefined ? { base: readBase(p.base, kind) } : {}) }, meta(p.meta));
     }
+    case "page.remove": {
+      const p = exactKeys(payload, kind, ["v", "page"], ["meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      return withMeta({ kind, v: 1, page: page(p) }, meta(p.meta));
+    }
     case "note.text": {
       const p = exactKeys(payload, kind, ["v", "page", "region", "text", "source"], ["meta"]);
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
@@ -380,7 +391,7 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       return withMeta({ kind, v: 1, page: page(p), region: readCanvasId(p.region, kind + ": region") }, meta(p.meta));
     }
     case "canvas.region.state": {
-      const p = exactKeys(payload, kind, ["v", "page", "region", "state"], ["want", "image", "result", "error", "by", "model", "base", "meta"]);
+      const p = exactKeys(payload, kind, ["v", "page", "region", "state"], ["want", "image", "result", "error", "progress", "by", "model", "base", "meta"]);
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       if (!isRegionState(p.state)) throw new ContractError(kind + ": state must be ink, converting, converted or failed");
       checkStateFields(p.state, p, kind);
@@ -398,6 +409,7 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
         ...(p.image !== undefined ? { image: readRegionImage(p.image, kind + ": image") } : {}),
         ...(p.result !== undefined ? { result: readRegionResult(p.result, kind + ": result") } : {}),
         ...(p.error !== undefined ? { error: p.error as string } : {}),
+        ...(p.progress !== undefined ? { progress: p.progress as string } : {}),
         ...(p.by !== undefined ? { by: p.by as "reader" | "person" } : {}),
         ...(p.model !== undefined ? { model: p.model as string } : {}),
         ...(p.base !== undefined ? { base: p.state === "converted" ? readBase(p.base, kind) : refuseBase(kind) } : {}),
@@ -456,6 +468,7 @@ export function targetsOf(change: Change): string[] {
       return change.ids.map((id) => "stroke:" + change.page + "/" + id);
     case "page.create":
     case "page.rename":
+    case "page.remove":
       return ["page:" + change.page];
     case "note.text":
       return ["note:" + change.page + "/" + change.region.id];

@@ -1,3 +1,4 @@
+import { busyWords, READ_WORDS } from "lara-delat";
 import { expect, test } from "bun:test";
 import type { Model as BlickaModel } from "blicka";
 import { fakeModel, type FakeStep, ModelError } from "uttag";
@@ -65,18 +66,18 @@ test("image keeps the picture with no model call; with no reader the rest fail p
 test("the picture and the task go to the reader in one message, under the convert tag", async () => {
   const fm = model([reply({ kind: "latex", latex: "\\frac{a}{b}" })]);
   const out = await convertPicture({ model: fm, math: fakeMath().door, want: "latex", base64: "iVBORw0K" });
-  expect(out).toEqual({ ok: true, result: { kind: "latex", latex: "\\frac{a}{b}" } });
+  expect(out).toEqual({ ok: true, result: { kind: "latex", latex: "\\frac{a}{b}" }, model: "fake" });
   expect(fm.requests[0]!.messages[0]!.parts.map((p) => p.type)).toEqual(["image", "text"]);
   expect(fm.requests[0]!.tag).toBe("lara-canvas-convert");
 });
 
 test("the daily cap, a broken reply and a failing reader each fail with a message that quotes no model output", async () => {
   const capped = await convertPicture({ model: model([new ModelError({ kind: "refused-by-limits", message: "cap" })]), math: fakeMath().door, want: "text", base64: "AA==" });
-  expect(capped).toEqual({ ok: false, error: "converting this would pass the spending cap for today" });
+  expect(capped).toEqual({ ok: false, error: READ_WORDS.cap });
   const broken = await convertPicture({ model: model([{ text: "SECRET-ish model words" }, { text: "still not JSON" }]), math: fakeMath().door, want: "text", base64: "AA==" });
-  expect(broken).toEqual({ ok: false, error: "the reader's answer did not have the asked shape; convert again" });
+  expect(broken).toEqual({ ok: false, error: READ_WORDS.shape });
   const down = await convertPicture({ model: model([new ModelError({ kind: "unreachable", message: "down" })]), math: fakeMath().door, want: "auto", base64: "AA==" });
-  expect(down).toEqual({ ok: false, error: "the reader could not read this; convert again" });
+  expect(down).toEqual({ ok: false, error: busyWords("it could not be reached") });
 });
 
 test("lean: a statement that elaborates is checked yes; one that does not is no, with Lean's errors", async () => {
@@ -261,6 +262,7 @@ test("a lean conversion keeps the model's LaTeX and adds Lean's verdict and note
   expect(out).toEqual({
     ok: true,
     result: { kind: "lean", latex: "x^2 \\ge 0", lean: { statement: "theorem sq (x : ℝ) : x ^ 2 ≥ 0", checked: "not-run" }, note: "Lean did not check this: the math service is not ready." },
+    model: "fake",
   });
 });
 

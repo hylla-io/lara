@@ -22,9 +22,13 @@ const ICONS: Readonly<Record<string, readonly Shape[]>> = {
   "left": [["path",{"d":"M15 5l-7 7 7 7"}]],
   "section": [["rect",{"x":"4","y":"5","width":"16","height":"14","rx":"2","stroke-dasharray":"3 3"}]],
   "plus": [["path",{"d":"M12 5v14M5 12h14"}]],
+  "paper": [["rect",{"x":"5","y":"3","width":"14","height":"18","rx":"1.5"}],["path",{"d":"M8 8h8M8 12h8M8 16h5"}]],
+  "ask": [["path",{"d":"M5 5.5A1.5 1.5 0 0 1 6.5 4h11A1.5 1.5 0 0 1 19 5.5v9a1.5 1.5 0 0 1-1.5 1.5H11l-4 3.5V16H6.5A1.5 1.5 0 0 1 5 14.5z"}],["path",{"d":"M10.2 8.4a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.3"}],["path",{"d":"M12 13.4v.1"}]],
+  "more": [["circle",{"cx":"6","cy":"12","r":"1.3"}],["circle",{"cx":"12","cy":"12","r":"1.3"}],["circle",{"cx":"18","cy":"12","r":"1.3"}]],
+  "search": [["circle",{"cx":"11","cy":"11","r":"6.5"}],["path",{"d":"M20 20l-4.2-4.2"}]],
 };
 
-export type IconName = "pen" | "pencil" | "eraser" | "lasso" | "undo" | "redo" | "text" | "portal" | "pages" | "close" | "check" | "x" | "q" | "right" | "left" | "section" | "plus";
+export type IconName = "pen" | "pencil" | "eraser" | "lasso" | "undo" | "redo" | "text" | "portal" | "pages" | "close" | "check" | "x" | "q" | "right" | "left" | "section" | "plus" | "paper" | "ask" | "more" | "search";
 
 export const ICON_NAMES = Object.keys(ICONS) as readonly IconName[];
 

@@ -1,4 +1,4 @@
-import { isModelError, ModelError } from "./errors.ts";
+import { isModelError, ModelError, refusedBeforeUse } from "./errors.ts";
 import { type Ledger, type LedgerEntry, type LedgerMessage, ledgerMessages } from "./ledger.ts";
 import type { EmbedRequest, EmbedResponse, Embedder } from "./embed.ts";
 import type { Model, Request, Response, Usage } from "./types.ts";
@@ -192,12 +192,14 @@ function guard(options: SharedLimits & { readonly estimateCostUsd?: unknown }): 
       try {
         response = await call.send();
       } catch (error) {
+        // Turned away with an error status before anything ran: nothing was used, so it costs nothing (no estimate).
+        const unused = refusedBeforeUse(error);
         await record(
           entry(call, {
             model: name,
             inputTokens: 0,
             outputTokens: 0,
-            ...estimateFields,
+            ...(unused ? { costUsd: 0 } : estimateFields),
             ...(isModelError(error) && error.spent !== undefined
               ? { inputTokens: error.spent.inputTokens, ...(error.spent.costUsd !== undefined ? { costUsd: error.spent.costUsd } : {}) }
               : {}),

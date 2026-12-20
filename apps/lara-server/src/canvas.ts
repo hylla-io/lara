@@ -66,7 +66,11 @@ export interface StateChange {
   readonly image?: RegionImage;
   readonly result?: RegionResult;
   readonly error?: string;
+  /** With converting: one plain line of how it goes. */
+  readonly progress?: string;
   readonly by?: "reader" | "person";
+  /** With by "reader": the model that read it. */
+  readonly model?: string;
 }
 
 export interface CanvasStore {

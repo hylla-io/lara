@@ -136,10 +136,18 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
   });
 
   await suite.step("canvas: a text section shows as my ink, typed or in my hand; with no hand stored, a link to the My hand page", async () => {
-    // The show choices are the switch in the card's head.
-    const names = await page.locator('#overlay .result [role="group"][aria-label="Show"] button').allTextContents();
-    assert(names.join("|") === "My ink|Typed|In my hand|Both", "show choices: " + names.join("|"));
-    await page.click('#overlay .result [data-act="show-hand"]');
+    // The card's head holds one toggle, "Show my ink"; In my hand and side by side are in its More.
+    const head = await page.locator("#overlay .result:not([hidden]) .result-head button").allTextContents();
+    assert(head.join("|") === "Show my ink", "the card's head: " + head.join("|"));
+    const others = await page.locator('#overlay .result:not([hidden]) [role="group"][aria-label="Show"] button').allTextContents();
+    assert(others.join("|") === "In my hand|Side by side with my ink", "More's show choices: " + others.join("|"));
+    const more = page.locator("#overlay .result:not([hidden]) details.more");
+    if (!(await more.evaluate((d: HTMLDetailsElement) => d.open))) await more.locator("> summary").click();
+    // The choice is kept on the server for every device: its PUT lands before the page is left.
+    await Promise.all([
+      page.waitForResponse((res) => res.url().endsWith("/api/canvas/region") && res.request().method() === "PUT"),
+      page.click('#overlay .result:not([hidden]) [data-act="show-hand"]'),
+    ]);
     await page.locator('#overlay .result.in-hand a[href="/hand.html"]').waitFor();
     await page.unroute("**/api/hand");
     noErrors(watch, "in my hand");
@@ -199,7 +207,7 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
     await fresh(page, base, "more-paper");
     for (let i = 0; i < 2; i++) await draw(page, penLine([500, 200 + i * 60], [700, 210 + i * 60]));
     await eventually("two strokes", async () => (await drawnCount(page)) === 2);
-    await openSettings(page);
+    await openRow(page, "paper");
     await page.click('[data-paper="grid"]');
     await closeMenu(page);
     // Grid lines fall every 32 canvas units: x = 320 is one, wherever the view is.
@@ -211,7 +219,7 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
     await page.focus("#ink");
     await page.keyboard.press("ArrowRight");
     await eventually("the line moved with the canvas", async () => (await viewOf(page)).x > 5 && (await lineAt()) > 0);
-    await openSettings(page);
+    await openRow(page, "paper");
     await page.click('[data-paper="plain"]');
     await closeMenu(page);
     await eventually("plain paper has no line", async () => (await lineAt()) === 0);

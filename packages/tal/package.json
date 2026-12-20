@@ -1,0 +1,11 @@
+{
+  "name": "tal",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Speech to text for Lära: the listener and fixer catalog with prices, page terms as spelling hints, transcription requests, a fixing step that cannot drift, and the mic button's state machine.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

@@ -64,3 +64,14 @@ test("pages survive a restart", async () => {
     ["p1", "Page 1"],
   ]);
 });
+
+test("remove: the page leaves the list for good; an unknown id is false", async () => {
+  const s = await setup();
+  await s.pages.ensureFirst();
+  s.tick(10);
+  const made = await s.pages.create({ title: "Scratch" });
+  expect(await s.pages.remove(made.id)).toBe(true);
+  expect((await s.pages.list()).map((p) => p.id)).toEqual(["p1"]);
+  expect(await s.pages.remove(made.id)).toBe(false);
+  expect(await s.pages.remove("nope")).toBe(false);
+});

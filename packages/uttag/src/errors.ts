@@ -18,6 +18,8 @@ export interface ModelErrorOptions {
   readonly requests?: number;
   /** What the parts that succeeded before the failure used, so a ledger can record real spend. */
   readonly spent?: Spent;
+  /** How long the endpoint asked the caller to wait before trying again (its Retry-After), in milliseconds. */
+  readonly retryAfterMs?: number;
 }
 
 /** Tokens and reported cost of the parts of a call that succeeded; costUsd is absent when any part did not report one. */
@@ -42,6 +44,8 @@ export class ModelError extends Error {
   declare readonly spent?: Spent;
   /** Raw provider text. Not enumerable, so it is never printed by default. */
   declare readonly detail?: string;
+  /** The endpoint's Retry-After, in milliseconds, when it sent one. */
+  declare readonly retryAfterMs?: number;
 
   constructor(options: ModelErrorOptions) {
     // No cause is ever set: Bun.inspect prints a cause, and a caught error can quote content.
@@ -53,6 +57,7 @@ export class ModelError extends Error {
       Object.defineProperty(this, "requests", { value: options.requests, enumerable: true });
     }
     if (options.spent !== undefined) Object.defineProperty(this, "spent", { value: options.spent, enumerable: true });
+    if (options.retryAfterMs !== undefined) Object.defineProperty(this, "retryAfterMs", { value: options.retryAfterMs, enumerable: true });
     if (options.detail !== undefined) {
       Object.defineProperty(this, "detail", { value: options.detail, enumerable: false, writable: false });
     }
@@ -110,6 +115,60 @@ export function withRequests(error: ModelError, requests: number, spent?: Spent)
     ...(addSpent ? { spent } : error.spent !== undefined ? { spent: error.spent } : {}),
     ...(error.status !== undefined ? { status: error.status } : {}),
     ...(error.detail !== undefined ? { detail: error.detail } : {}),
+    ...(error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : {}),
   });
   return copy;
+}
+
+/** HTTP statuses that pass with time: a timeout, too many requests, the provider down or overloaded. */
+export const TRANSIENT_STATUS: ReadonlySet<number> = new Set([408, 425, 429, 500, 502, 503, 504, 529]);
+
+/** A failure that may pass if the same call is sent again a little later: a busy or down provider, or no answer at all. */
+export function isTransient(error: unknown): boolean {
+  if (!isModelError(error)) return false;
+  if (error.kind === "unreachable") return true;
+  return error.kind === "provider-error" && error.status !== undefined && TRANSIENT_STATUS.has(error.status);
+}
+
+/**
+ * The endpoint turned the request away with an error status before any part of it ran: nothing
+ * was used, so nothing is billed. A failure after an answer began (an error inside a stream, a
+ * reply that does not read, a cut connection) may have used tokens, and is not this.
+ */
+export function refusedBeforeUse(error: unknown): boolean {
+  return isModelError(error, "provider-error") && error.status !== undefined && error.status >= 400 && error.spent === undefined;
+}
+
+/** The longest wait a Retry-After is believed for: a larger one is read as this. */
+export const MAX_RETRY_AFTER_MS = 60_000;
+
+/** A Retry-After header (seconds, or an HTTP date) in milliseconds from now; undefined when it does not read. */
+export function parseRetryAfter(value: string | null | undefined, now: number = Date.now()): number | undefined {
+  if (value === null || value === undefined) return undefined;
+  const v = value.trim();
+  if (v === "") return undefined;
+  if (/^\d+(\.\d+)?$/u.test(v)) return Math.min(MAX_RETRY_AFTER_MS, Math.round(Number(v) * 1000));
+  const at = Date.parse(v);
+  if (Number.isNaN(at)) return undefined;
+  return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, at - now));
+}
+
+/**
+ * The provider an OpenRouter error names (error.metadata.provider_name), read on purpose from the
+ * detail: a short display name such as "Wafer", at most 60 characters of letters, digits, spaces,
+ * dots and hyphens; undefined otherwise. It names a company, never content.
+ */
+export function providerName(error: unknown): string | undefined {
+  if (!isModelError(error) || error.detail === undefined) return undefined;
+  let body: unknown;
+  try {
+    body = JSON.parse(error.detail);
+  } catch {
+    return undefined;
+  }
+  const root = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : undefined;
+  const inner = typeof root?.error === "object" && root.error !== null ? (root.error as Record<string, unknown>) : undefined;
+  const meta = typeof inner?.metadata === "object" && inner.metadata !== null ? (inner.metadata as Record<string, unknown>) : undefined;
+  const name = meta?.provider_name;
+  return typeof name === "string" && /^[\p{L}\p{N} .\-]{1,60}$/u.test(name.trim()) ? name.trim() : undefined;
 }

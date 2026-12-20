@@ -13,7 +13,7 @@
  * converting as failed.
  */
 import type { Model } from "blicka";
-import { isRecord, LEAN_NOTE_START, LEAN_TRUTH, type LeanResult, type LeanTruth, type RegionResult, readRegion, readTypedClaim, type Want } from "lara-delat";
+import { BUSY_PROGRESS, isRecord, LEAN_NOTE_START, LEAN_TRUTH, type LeanResult, type LeanTruth, type RegionResult, readRegion, readTypedClaim, type Want } from "lara-delat";
 import { CanvasInputError, type CanvasStore, type Region } from "./canvas.ts";
 import type { MathDoor } from "./math.ts";
 
@@ -133,20 +133,22 @@ export function leanTruth(v: unknown): LeanTruth | null {
   return tactic === undefined ? { verdict } : { verdict, tactic };
 }
 
-export type Outcome = { readonly ok: true; readonly result: RegionResult } | { readonly ok: false; readonly error: string };
+/** model: the model that read it, as the provider named it (a fallback model when the first was refused). */
+export type Outcome = { readonly ok: true; readonly result: RegionResult; readonly model?: string } | { readonly ok: false; readonly error: string };
 
 /** Reads one picture as the wanted kind. Never throws; a failure is a plain message for the person. */
-export async function convertPicture(input: { model: Model | null; math: MathDoor; want: Want; base64: string; signal?: AbortSignal }): Promise<Outcome> {
+export async function convertPicture(input: { model: Model | null; math: MathDoor; want: Want; base64: string; signal?: AbortSignal; onRetry?: (next: number) => void }): Promise<Outcome> {
   const { want } = input;
   if (want === "image") return { ok: true, result: { kind: "image" } };
   if (input.model === null) return { ok: false, error: "no reader is set up on the server" };
-  const read = await readRegion({ model: input.model, want, base64: input.base64, ...(input.signal ? { signal: input.signal } : {}) });
+  const read = await readRegion({ model: input.model, want, base64: input.base64, ...(input.signal ? { signal: input.signal } : {}), ...(input.onRetry ? { onRetry: input.onRetry } : {}) });
   if (!read.ok) return { ok: false, error: read.error };
   const reading = read.reading;
-  if (reading.result.kind !== "lean") return { ok: true, result: reading.result };
+  const by = read.model !== "" ? { model: read.model } : {};
+  if (reading.result.kind !== "lean") return { ok: true, result: reading.result, ...by };
   const step = await leanStep(input.math, reading.statement, reading.result.latex ?? "");
   const note = [reading.result.note, step.note].filter((n): n is string => n !== undefined).join(" ").slice(0, 2000);
-  return { ok: true, result: { ...reading.result, lean: step.lean, ...(note !== "" ? { note } : {}) } };
+  return { ok: true, result: { ...reading.result, lean: step.lean, ...(note !== "" ? { note } : {}) }, ...by };
 }
 
 /** What a typed claim came to: the LaTeX read, Lean's verdict (the same LeanResult a section keeps), and a note. */
@@ -247,7 +249,7 @@ export function createConverter(deps: ConverterDeps): Converter {
   };
 
   /** One model conversion under the time limit: the call is aborted and the outcome is a plain failure. */
-  const timed = async (job: { want: Want; base64: string }): Promise<Outcome> => {
+  const timed = async (job: { page: string; id: string; want: Want; base64: string }): Promise<Outcome> => {
     await slot();
     const controller = new AbortController();
     let handle: unknown;
@@ -258,10 +260,23 @@ export function createConverter(deps: ConverterDeps): Converter {
       }, timeoutMs);
     });
     try {
-      return await Promise.race([convertPicture({ model: deps.model, math: deps.math, want: job.want, base64: job.base64, signal: controller.signal }), late]);
+      // A busy service is tried again (reader.ts): the region says so while it waits, and stays converting.
+      const onRetry = (): void => void busyLine(job.page, job.id);
+      return await Promise.race([convertPicture({ model: deps.model, math: deps.math, want: job.want, base64: job.base64, signal: controller.signal, onRetry }), late]);
     } finally {
       timers.clear(handle);
       freeSlot();
+    }
+  };
+
+  /** "The reading service is busy. Trying again…" on a region still converting; a failure to write it changes nothing. */
+  const busyLine = async (page: string, id: string): Promise<void> => {
+    try {
+      const now = await deps.canvas.region(page, id);
+      if (now === null || now.state !== "converting" || now.image === undefined || now.progress === BUSY_PROGRESS) return;
+      await deps.canvas.setState(page, id, { state: "converting", image: now.image, progress: BUSY_PROGRESS });
+    } catch {
+      deps.log("lara-server: the busy line could not be written");
     }
   };
 
@@ -272,7 +287,8 @@ export function createConverter(deps: ConverterDeps): Converter {
     if (outcome.ok) {
       const settings = await deps.canvas.settings();
       try {
-        await deps.canvas.setState(page, id, { state: "converted", result: outcome.result, by: "reader" }, { hideStrokes: settings.ink.keep === "drop-after-convert" });
+        const model = outcome.model !== undefined && outcome.result.kind !== "image" ? { model: outcome.model.slice(0, 200) } : {};
+        await deps.canvas.setState(page, id, { state: "converted", result: outcome.result, by: "reader", ...model }, { hideStrokes: settings.ink.keep === "drop-after-convert" });
       } catch (e) {
         if (!(e instanceof CanvasInputError)) throw e;
         await deps.canvas.setState(page, id, { state: "failed", error: "the reader's answer is too large to keep; mark a smaller region" });

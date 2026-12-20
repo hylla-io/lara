@@ -1,8 +1,10 @@
 /**
- * Multi-finger taps as data: two fingers = undo, three = redo by default. Fed plain pointer
- * records, so it is tested without a browser. A tap is void when a finger moves too far, the
- * tap lasts too long, the browser cancels a pointer, or the Pencil was used within the grace
- * time (a resting palm must not undo).
+ * Multi-finger taps as data, as in Procreate: two fingers = undo, three = redo. Fed plain pointer
+ * records, so it is tested without a browser. A tap is void when a finger moves too far, the tap
+ * lasts too long, its fingers do not all land within a short spread, a finger lands after one has
+ * lifted, the browser cancels a pointer, or the Pencil touched the glass during it or just before
+ * (a resting palm must not undo). The page feeds the Pencil's contacts only, never its hover, so
+ * a Pencil held above the glass does not void a tap. Repeated taps repeat.
  */
 
 export type TapAction = "undo" | "redo";
@@ -10,6 +12,8 @@ export type TapAction = "undo" | "redo";
 export interface TapRule {
   readonly maxDurationMs: number;
   readonly maxMovePx: number;
+  /** Every finger of a tap lands within this of the first. */
+  readonly maxSpreadMs: number;
   /** A tap that starts this soon after any pen reading is ignored. */
   readonly penGraceMs: number;
   /** Finger count to action; counts not listed do nothing. */
@@ -19,7 +23,8 @@ export interface TapRule {
 export const defaultTapRule: TapRule = {
   maxDurationMs: 350,
   maxMovePx: 14,
-  penGraceMs: 1500,
+  maxSpreadMs: 150,
+  penGraceMs: 300,
   actions: { 2: "undo", 3: "redo" },
 };
 
@@ -48,6 +53,8 @@ interface Session {
   readonly fingers: Map<number, { readonly x: number; readonly y: number }>;
   most: number;
   void: boolean;
+  /** A finger has lifted: one landing now starts no part of this tap. */
+  lifting: boolean;
 }
 
 export function createTapRecogniser(rule: Partial<TapRule> = {}): TapRecogniser {
@@ -64,8 +71,8 @@ export function createTapRecogniser(rule: Partial<TapRule> = {}): TapRecogniser 
     if (input.kind === "down") {
       if (!session) {
         const nearPen = lastPenAt !== null && input.time - lastPenAt <= r.penGraceMs;
-        session = { start: input.time, fingers: new Map(), most: 0, void: nearPen };
-      }
+        session = { start: input.time, fingers: new Map(), most: 0, void: nearPen, lifting: false };
+      } else if (session.lifting || input.time - session.start > r.maxSpreadMs) session.void = true;
       session.fingers.set(input.pointerId, { x: input.x, y: input.y });
       session.most = Math.max(session.most, session.fingers.size);
       return null;
@@ -78,6 +85,7 @@ export function createTapRecogniser(rule: Partial<TapRule> = {}): TapRecogniser 
     }
     if (input.kind === "move") return null;
     session.fingers.delete(input.pointerId);
+    session.lifting = true;
     if (session.fingers.size > 0) return null;
     const done = session;
     session = null;

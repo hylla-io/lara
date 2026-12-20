@@ -4,7 +4,7 @@ import { rasterise, type Surface2D } from "lara-yta";
 import type { Region, RegionResult } from "./canvas-api.ts";
 import {
   afterDot, bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, dotOpens, goesLine, outlineLook, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanPieces, leanTruthBy, leanWords, makePortal, portalWords, moreHint, parseAt, parsePendingPortal, parseShowModes, placeQuery,
-  pngFits, pollDelay, rasterScale, regionName, resultPlace, sectionOf, showChoices, showName, stateChanges, stateWords, strokesInShape, portalEndAt,
+  pngFits, pollDelay, rasterScale, regionName, regionStatus, resultPlace, sectionOf, shownAs, showChoices, showName, stateChanges, stateWords, strokesInShape, portalEndAt,
   stillConverting,
 } from "./canvas-regions.ts";
 
@@ -51,7 +51,8 @@ test("a converted region shows its result in place, beside, or not at all, as th
   expect(inkHidden(done, "result")).toBe(true);
   expect(inkHidden(done, "both")).toBe(false);
   expect(resultPlace(region({ state: "converting" }), "result")).toBeNull();
-  expect(defaultShow(true)).toBe("both");
+  // The result stands in place of the ink by default, with ink or without.
+  expect(defaultShow(true)).toBe("result");
   expect(defaultShow(false)).toBe("result");
   expect(parseShowModes('{"r1":"result","r2":"x"}')).toEqual({ r1: "result" });
   expect(parseShowModes("nope")).toEqual({});
@@ -224,4 +225,27 @@ test("a section's outline is faint at rest, plain while it is in use, the accent
   expect(rest.accent || hot.accent).toBe(false);
   expect(outlineLook("ink", false)).toEqual(rest);
   expect(outlineLook("converting", false)).toEqual({ alpha: 0.9, accent: true });
+});
+
+test("how a region is shown: its kept choice, else this device's, else the result in place; a choice it cannot take is the result", () => {
+  const withInk = { strokeIds: ["a"], result: { kind: "latex" as const, latex: "x" } };
+  expect(shownAs(withInk, undefined)).toBe("result");
+  expect(shownAs(withInk, "both")).toBe("both");
+  expect(shownAs({ ...withInk, show: "ink" }, "both")).toBe("ink");
+  expect(shownAs({ ...withInk, show: "hand" }, undefined)).toBe("result");
+  expect(shownAs({ strokeIds: [], result: { kind: "latex" as const, latex: "x" }, show: "ink" }, undefined)).toBe("result");
+});
+
+test("the quiet line under an unsettled section: busy, failed with Try again, none for the cap or no key", () => {
+  const busy = "The reading service is busy. Trying again…";
+  expect(regionStatus({ state: "converting", progress: busy })).toEqual({ text: busy, retry: false });
+  expect(regionStatus({ state: "converting" })).toBeNull();
+  expect(regionStatus({ state: "converted" })).toBeNull();
+  const failed = "The reading service is busy right now (provider: Wafer is rate-limited). Your ink is safe. Try again.";
+  expect(regionStatus({ state: "failed", error: failed })).toEqual({ text: failed, retry: true });
+  expect(regionStatus({ state: "failed", error: "Today's reading budget is spent (the daily cap). Your ink is safe. Try again tomorrow, or raise the cap on your Mac." })?.retry).toBe(false);
+  expect(regionStatus({ state: "failed", error: "The reading service has no working key on your Mac (OPENROUTER_API_KEY). Your ink is safe." })?.retry).toBe(false);
+  expect(regionStatus({ state: "failed", error: "no picture" })).toEqual({ text: "Could not convert: no picture.", retry: true });
+  expect(stateWords(region({ state: "converting", progress: busy }))).toBe("The reading service is busy. Trying again…");
+  expect(stateWords(region({ state: "failed", error: failed }))).toBe(failed.slice(0, -1));
 });

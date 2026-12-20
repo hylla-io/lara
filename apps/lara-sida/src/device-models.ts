@@ -7,7 +7,7 @@
  * soft daily token cap counted in the host's kv. The key stays in Zephium; this page never sees it,
  * and nothing here logs a request's text.
  */
-import { connectionTransport, type ConnectionHost, type Model, openAiChat, type StreamEvents, withDayTokens } from "uttag/core";
+import { connectionTransport, type ConnectionHost, type Model, openAiChat, type StreamEvents, timerSleep, withDayTokens, withRetries } from "uttag/core";
 import { APP_TITLE, chosenConnection, type DeviceSettings, DEVICE_KEYS, KV_USAGE, localDay, READ_PROVIDERS, readDeviceSettings, readUsage } from "./device-settings.ts";
 
 /** The part of appletHost.connections the page uses. */
@@ -63,13 +63,16 @@ export interface DeviceModelOptions {
   readonly connection: string;
   readonly settings: DeviceSettings;
   readonly now?: () => number;
+  /** The wait between tries of a busy service; the page's timers when absent. */
+  readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 /**
  * The model for one purpose. Reading: the reader's model, whole answers, the Mac's providers in
  * their order and no other (OpenRouter's provider.order with allow_fallbacks false). The tutor and
  * explainers: the tutor's model, streamed, so a page shows progress and a long answer is not cut.
- * Both behind the soft daily cap.
+ * Both behind the soft daily cap. Reading also tries a busy service again, as the Mac does (at
+ * most 4 tries in about 12 seconds, honouring the provider's Retry-After the host passes on).
  */
 export function deviceModel(purpose: "read" | "tutor", o: DeviceModelOptions): Model {
   const connections = connectionsOf(o.host);
@@ -80,12 +83,13 @@ export function deviceModel(purpose: "read" | "tutor", o: DeviceModelOptions): M
       ? openAiChat({ transport, model: o.settings.readModel, providerOrder: READ_PROVIDERS, headers: { "x-title": APP_TITLE } })
       : openAiChat({ transport, model: o.settings.tutorModel, stream: true, headers: { "x-title": APP_TITLE } });
   const now = o.now ?? (() => Date.now());
-  return withDayTokens(inner, {
+  const capped = withDayTokens(inner, {
     read: async () => readUsage(await o.host.kv.get(KV_USAGE).catch(() => null)),
     write: (count) => o.host.kv.set(KV_USAGE, count as never),
     cap: () => o.settings.capTokens,
     today: () => localDay(now()),
   });
+  return purpose === "read" ? withRetries(capped, { sleep: o.sleep ?? timerSleep, now }) : capped;
 }
 
 /** Today's count in kv. */

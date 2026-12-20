@@ -61,6 +61,8 @@ export function renameBody(title: string): string {
 }
 
 export const renamePath = (id: string): string => API_PAGES + "/" + encodeURIComponent(id) + "/rename";
+/** Takes a page out of the list for good (POST, body "{}"); its entries stay in the log. */
+export const removePagePath = (id: string): string => API_PAGES + "/" + encodeURIComponent(id) + "/remove";
 
 // ---- config -----------------------------------------------------------------------------------
 

@@ -41,6 +41,7 @@ import { deviceModelSteps } from "./device-models.ts";
 import { problemSetSteps } from "./problem-sets.ts";
 import { funTopicSteps } from "./fun-topics.ts";
 import { noteAgentSteps } from "./note-agent.ts";
+import { firstUseSteps } from "./first-use.ts";
 import { zephiumPairSteps } from "./zephium-pair.ts";
 import { a11yLog, a11ySteps, proofLeanSteps, syncConflictSteps } from "./sync-and-a11y.ts";
 import { brandSteps } from "./brand.ts";
@@ -204,6 +205,7 @@ async function main(): Promise<number> {
     await funTopicSteps(suite, browser, shots);
     // 12. The notebook's agent on its own server with a fake tutor and embedder: the thinned menu, the tutor beside a page or section, explainers of a note.
     await noteAgentSteps(suite, browser, shots);
+    await firstUseSteps(suite, browser, shots);
     // 13. Settings › Zephium on its own server with an https name: pairing from the page, the code, Paired devices, and inside Zephium.
     await zephiumPairSteps(suite, browser, shots);
     // 14. Two devices: a conflict kept and chosen; why a section looks as it does; a device's explainers sent once the Mac is back.

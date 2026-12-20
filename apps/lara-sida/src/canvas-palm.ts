@@ -1,9 +1,9 @@
 /**
  * Palms, as plain data. A hand writing with the Pencil rests on the glass: any finger that is
  * down when the Pencil lands, lands while it is down, or lands within a short time after it lifts
- * is a palm. A palm is ignored until it lifts: it never pans, never draws and never undoes. And
- * once a pen has been seen on this page, a two-finger tap does not undo at all: undo stays on the
- * menu, the keyboard and the Pencil's double tap.
+ * is a palm. A palm is ignored until it lifts: it never pans, never draws and never undoes. A
+ * two-finger tap undoes and a three-finger tap redoes with the Pencil in use too, as in Procreate:
+ * only fingers that are not palms count (gestures.ts).
  */
 
 /** How long after the Pencil lifts a landing finger is still the writing hand. */
@@ -51,7 +51,6 @@ export class PalmGuard {
   readonly #palms = new Set<number>();
   #penUpAt = -Infinity;
   #penSeenAt = -Infinity;
-  #penThisSession = false;
 
   constructor(afterMs = PALM_AFTER_MS) {
     this.#after = afterMs;
@@ -60,7 +59,6 @@ export class PalmGuard {
   /** The Pencil touched down: every finger on the glass becomes a palm. Gives their ids. */
   penDown(id: number): number[] {
     this.#pens.add(id);
-    this.#penThisSession = true;
     const turned = [...this.#touches].filter((t) => !this.#palms.has(t));
     for (const t of turned) this.#palms.add(t);
     return turned;
@@ -72,7 +70,6 @@ export class PalmGuard {
 
   /** A pen reading of any kind (hover too) shows a pen is in use; `time` on the events' clock. */
   penSeen(time?: number): void {
-    this.#penThisSession = true;
     if (time !== undefined && time > this.#penSeenAt) this.#penSeenAt = time;
   }
 
@@ -102,8 +99,4 @@ export class PalmGuard {
     return this.#pens.size > 0;
   }
 
-  /** Two- and three-finger taps undo and redo only on a page where no pen has been seen. */
-  get tapsUndo(): boolean {
-    return !this.#penThisSession;
-  }
 }

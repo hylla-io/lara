@@ -349,6 +349,8 @@ export interface StartOptions {
   readonly readerKind?: ReaderKind;
   /** The reader's model id (--read-model); without it an OpenRouter reader is not ready. */
   readonly readModel?: string | null;
+  /** Models tried in order when the provider finally refuses readModel (--read-fallback-model). */
+  readonly readFallbackModels?: readonly string[];
   readonly providers?: readonly string[];
   readonly maxUsdPerDay?: number;
   readonly estimateUsdPerCall?: number;
@@ -554,6 +556,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       kind: options.readerKind ?? "openrouter",
       env,
       readModel: options.readModel ?? null,
+      ...(options.readFallbackModels !== undefined ? { fallbackModels: options.readFallbackModels } : {}),
       providers: options.providers ?? [],
       maxUsdPerDay,
       estimateUsdPerCall: options.estimateUsdPerCall ?? DEFAULT_ESTIMATE_USD_PER_CALL,
@@ -562,7 +565,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       onLedgerError: () => log("lara-server: the ledger could not be written"),
       fetch: netFetch,
     });
-  log("lara-server: reader " + (reader.ready ? "ready, " + (reader.kind ?? "openrouter") + ", model " + reader.modelName : "not ready: " + reader.why));
+  log("lara-server: reader " + (reader.ready ? "ready, " + (reader.kind ?? "openrouter") + ", model " + reader.modelName + ((reader.fallbackModels ?? []).length > 0 ? ", then " + reader.fallbackModels!.join(", ") : "") : "not ready: " + reader.why));
   const readings = createReadingStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
   const sections = createSectionStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
   const canvas = createCanvasStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
@@ -897,6 +900,7 @@ export function serverOptions(args: ServerArgs, dataDir: string, env?: (name: st
     maxBytes: args.maxBytes,
     readerKind: args.reader,
     readModel: args.readModel,
+    readFallbackModels: args.readFallbackModels,
     providers: args.providers,
     maxUsdPerDay: args.maxUsdPerDay,
     estimateUsdPerCall: args.estimateUsdPerCall,

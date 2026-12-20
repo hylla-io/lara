@@ -151,7 +151,8 @@ describe("run", () => {
       seed: 1, ledger, onLedgerError: () => {}, intents: memoryIntents(), results, now: clock(),
     };
     await run(options);
-    expect(results.all[0]).toMatchObject({ outcome: "failed", error: "ModelError:provider-error", costUsd: 0.01, costKnown: false });
+    // A 500 turned the request away before it ran: it cost nothing, and that is known (uttag's limits).
+    expect(results.all[0]).toMatchObject({ outcome: "failed", error: "ModelError:provider-error", costUsd: 0, costKnown: true });
     expect(JSON.stringify(results.all)).not.toContain("SECRET");
     await run(options);
     expect(model.requests).toHaveLength(1);

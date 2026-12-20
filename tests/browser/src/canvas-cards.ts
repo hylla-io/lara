@@ -1,6 +1,6 @@
 /**
  * Converted sections' results and cards, at iPad and phone sizes: at rest only the results show,
- * each just under its own ink, with every card closed; a section's dot opens its one card, which
+ * each in place of its own ink (from its top-left, fitted to its box), with every card closed; a section's dot opens its one card, which
  * covers no ink or result and repeats no result; Escape, the dot, a tap on the paper and the pen
  * close it, the focus going back to the dot; a result shown in place of the ink stays inside its
  * own section and covers no other ink or result; and a stroke
@@ -135,7 +135,7 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
     const dot = (i: number): string => '#overlay .handle[aria-controls="card-c' + i + "-" + name + '"]';
     const openCards = (): Promise<number> => page.locator("#overlay .result:not([hidden])").count();
 
-    await suite.step("cards (" + name + "): at rest no card shows; each result sits just under its own ink and covers no other section", async () => {
+    await suite.step("cards (" + name + "): at rest no card shows; each result stands in place of its own ink and covers no other section", async () => {
       const ids = await storedIds(page, base, pg, rows.length * GLYPHS.flat().length);
       const per = GLYPHS.flat().length;
       for (const [i, s] of sections.entries()) {
@@ -150,9 +150,11 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
       const plates = [await boxOf(page, plateOf(0)), await boxOf(page, plateOf(1))];
       for (const [i, p] of plates.entries()) {
         const s = sections[i]!;
-        assert(p.y >= s.y + s.height - 1 && p.x >= s.x - 1 && p.x + p.width <= s.x + s.width + 1, "result " + (i + 1) + " is not just under its ink: " + JSON.stringify([p, s]));
-        for (const t of sections) assert(!overlap(p, t), "result " + (i + 1) + " covers a section's ink");
+        assert(Math.abs(p.x - s.x) <= 1 && Math.abs(p.y - s.y) <= 1 && Math.abs(p.width - s.width) <= 1 && p.height >= s.height - 1, "result " + (i + 1) + " does not stand in place of its ink: " + JSON.stringify([p, s]));
+        for (const [j, t] of sections.entries()) if (j !== i) assert(!overlap(p, t), "result " + (i + 1) + " covers another section");
       }
+      // The ink under a result is hidden, not gone: the paper shows no ink where the results stand.
+      assert(!(await inkMask(page)).includes("1"), "ink shows under a result in its place");
       assert(!overlap(plates[0]!, plates[1]!), "the two results overlap");
       // Both shows the result once: on the paper, not again in a card.
       const times = await page.locator("#overlay").evaluate((o) => (o.textContent ?? "").split("x squared plus one is five").length - 1);
@@ -209,7 +211,6 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
     await suite.step("cards (" + name + "): a result in place of the ink stays in its section and covers no other ink or result", async () => {
       await page.click(dot(0));
       await page.locator(card(0)).waitFor({ state: "visible" });
-      await page.click(card(0) + ' [data-act="show-result"]');
       await page.locator(plateOf(0) + ":not(.near) svg.math").waitFor();
       const p = await boxOf(page, plateOf(0));
       const s = sections[0]!;
@@ -222,8 +223,19 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
       await page.screenshot({ path: join(shots, name + "-cards-result.png") });
       const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       assert(over === 0, "the page scrolls sideways by " + over + " px");
+      // Show my ink: the ink is back and the result leaves the paper; again, and it stands in place once more.
+      await page.click(card(0) + ' [data-act="show-ink"]');
+      await page.locator(plateOf(0)).waitFor({ state: "detached" });
+      await eventually("the ink shows again", async () => (await inkMask(page)).includes("1"));
+      await page.click(card(0) + ' [data-act="show-ink"]');
+      await page.locator(plateOf(0) + ":not(.near)").waitFor();
+      // Side by side, from More.
+      const more = page.locator(card(0) + " details.more");
+      if (!(await more.evaluate((d: HTMLDetailsElement) => d.open))) await more.locator("> summary").click();
       await page.click(card(0) + ' [data-act="show-both"]');
       await page.locator(plateOf(0) + ".near").waitFor();
+      await page.click(card(0) + ' [data-act="show-both"]');
+      await page.locator(plateOf(0) + ":not(.near)").waitFor();
       noErrors(watch, "result in place " + name);
     });
     await ctx.close();

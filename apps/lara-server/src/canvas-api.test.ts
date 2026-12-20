@@ -168,7 +168,7 @@ test("a failed conversion says so in plain words; the person can set the result 
   await s.call("POST", "/api/canvas/region/r1/convert", convertBody("auto"));
   await s.settle();
   const failed = ((await s.call("GET", "/api/canvas?page=p1")).json!.regions as Array<Record<string, unknown>>)[0]!;
-  expect(failed).toMatchObject({ state: "failed", error: "the reader's answer did not have the asked shape; convert again" });
+  expect(failed).toMatchObject({ state: "failed", error: "The reader answered, but its answer could not be understood. Your ink is safe. Try again." });
   const before = s.changed();
   const fixed = await s.call("POST", "/api/canvas/region/r1/result", { page: "p1", result: { kind: "latex", latex: "E = mc^2" } });
   expect(fixed.json!.region).toMatchObject({ state: "converted", result: { kind: "latex", latex: "E = mc^2" } });

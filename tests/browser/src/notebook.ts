@@ -109,10 +109,10 @@ export async function openMore(page: Page): Promise<void> {
   if (!(await page.locator("#nb-more").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#nb-more > summary");
 }
 
-/** Opens one of the panel's closed rows (pages, page-more, settings); page-more and settings are inside More. */
+/** Opens one of the panel's closed rows (pages and paper on the first level; page-more and settings inside More). */
 export async function openRow(page: Page, id: string): Promise<void> {
   await openMenu(page);
-  if (id !== "pages") await openMore(page);
+  if (id !== "pages" && id !== "paper") await openMore(page);
   if (!(await page.locator("#" + id).evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#" + id + " > summary");
 }
 
@@ -301,9 +301,13 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
 
   await suite.step("the eraser takes the stroke it crosses, and undo gives it back", async () => {
     const pageId = currentPage(page);
-    const before = await storedCount(page, base, pageId);
+    // A stroke of its own: the strokes above are under their kept picture, hidden, and the eraser leaves hidden ink alone.
+    const was = await storedCount(page, base, pageId);
+    await draw(page, await onScreen(page, penLine([520, 260], [720, 270])));
+    await eventually("the stroke to erase is stored", async () => (await storedCount(page, base, pageId)) === was + 1);
+    const before = was + 1;
     await chooseTool(page, "eraser");
-    await draw(page, await onScreen(page, penLine([160, 240], [160, 300])));
+    await draw(page, await onScreen(page, penLine([620, 230], [620, 300])));
     await eventually("one stroke fewer", async () => (await storedCount(page, base, pageId)) === before - 1);
     await page.focus("#ink");
     await page.keyboard.press("Control+z");

@@ -6,7 +6,7 @@
  * the result, by "reader" and the model named, or "failed" with plain words. Lean's check is the
  * Mac's: a Lean reading stays "not-run" until the Mac is back, which checks it then (ink-page.ts).
  */
-import { deviceResult, type ReaderModel, readRegion, type RegionResult, type Want } from "lara-delat";
+import { BUSY_PROGRESS, deviceResult, type ReaderModel, readRegion, type RegionResult, type Want } from "lara-delat";
 import type { Json } from "lara-delat";
 import { hostCapSentence } from "./device-settings.ts";
 
@@ -60,7 +60,14 @@ export async function convertOnDevice(deps: DeviceConvertDeps, job: DeviceConver
         }
       },
     };
-    const read = await readRegion({ model, want: job.want, base64: base64(job.png), ...(deps.signal ? { signal: deps.signal } : {}) });
+    // A busy service is tried again (device-models.ts): the section says so while it waits, once.
+    let told = false;
+    const onRetry = (): void => {
+      if (told) return;
+      told = true;
+      void deps.append("canvas.region.state", { ...base, state: "converting", want: job.want, image, progress: BUSY_PROGRESS }).catch(() => undefined);
+    };
+    const read = await readRegion({ model, want: job.want, base64: base64(job.png), onRetry, ...(deps.signal ? { signal: deps.signal } : {}) });
     outcome = read.ok ? { ok: true, result: deviceResult(read.reading), model: read.model !== "" ? read.model.slice(0, 200) : null } : { ok: false, error: overCap ?? read.error };
   }
   if (!outcome.ok) {

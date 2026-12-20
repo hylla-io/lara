@@ -186,6 +186,12 @@ export interface RasteriseOptions {
   readonly maxPixels?: number;
   /** Maps a stroke colour to the colour drawn, so dark-mode ink can be drawn dark on white. */
   readonly ink?: (color: string) => string;
+  /**
+   * The part of the page the picture shows, in canvas units: the whole of it, ink that crosses its
+   * edge cut at the edge, whatever the strokes' own box is (a section kept as a picture shows
+   * everything inside its marked box). Absent: the box around the strokes.
+   */
+  readonly area?: Rect;
 }
 
 export interface Raster {
@@ -208,7 +214,9 @@ export async function rasterise(
   make: MakeSurface,
 ): Promise<Raster> {
   const strokes = section.strokeIds.map(strokeOf).filter((s): s is Stroke => s !== undefined);
-  if (strokes.length === 0) throw new RasterError("the section holds no strokes");
+  const area = options.area;
+  const hasArea = area !== undefined && area.maxX > area.minX && area.maxY > area.minY;
+  if (strokes.length === 0 && !hasArea) throw new RasterError("the section holds no strokes");
   if (!(options.scale > 0) || !Number.isFinite(options.scale)) throw new RasterError("scale must be above 0");
   const pad = options.padding ?? 8;
   const maxSide = options.maxSide ?? 2048;
@@ -219,7 +227,7 @@ export async function rasterise(
     if (p.bounds) box = box ? { minX: Math.min(box.minX, p.bounds.minX), minY: Math.min(box.minY, p.bounds.minY), maxX: Math.max(box.maxX, p.bounds.maxX), maxY: Math.max(box.maxY, p.bounds.maxY) } : p.bounds;
     return { d: p.d, opacity: p.opacity, color: s.meta.color };
   });
-  const b: Rect = grow(box ?? { minX: 0, minY: 0, maxX: 0, maxY: 0 }, pad);
+  const b: Rect = grow(hasArea ? area : (box ?? { minX: 0, minY: 0, maxX: 0, maxY: 0 }), pad);
   const w = b.maxX - b.minX;
   const h = b.maxY - b.minY;
   let scale = options.scale;

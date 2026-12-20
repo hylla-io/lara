@@ -16,14 +16,14 @@ test("fingers down when the Pencil lands, while it is down, or just after it lif
   expect(g.isPalm(2)).toBe(true);
 });
 
-test("taps undo only on a page where no pen has been seen", () => {
+test("after the Pencil, a finger landing past the palm window is a finger again (two-finger taps undo with the pen in use)", () => {
   const g = new PalmGuard();
-  expect(g.tapsUndo).toBe(true);
-  g.penSeen();
-  expect(g.tapsUndo).toBe(false);
-  const h = new PalmGuard();
-  h.penDown(1);
-  expect(h.tapsUndo).toBe(false);
+  g.penSeen(0);
+  g.penDown(9);
+  g.penUp(9, 100);
+  expect(g.touchDown(1, 100 + PALM_AFTER_MS + 1)).toBe(false);
+  expect(g.isPalm(1)).toBe(false);
+  expect("tapsUndo" in g).toBe(false);
 });
 
 test("a hand that lands long after the pen lifted does not move the page while the pen is in use", () => {

@@ -1,0 +1,11 @@
+{
+  "name": "ordna",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Lets an agent act on a notebook page: the page as the agent sees it, a closed vocabulary of actions, apply and undo as log entries, the model contract and a tidy-by-rule fallback.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

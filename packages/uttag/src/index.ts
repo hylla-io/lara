@@ -1,5 +1,8 @@
 export type { Message, Model, Part, Request, Response, Usage } from "./types.ts";
-export { isModelError, ModelError, type ModelErrorKind, type ModelErrorOptions, providerMessage } from "./errors.ts";
+export {
+  isModelError, isTransient, MAX_RETRY_AFTER_MS, ModelError, type ModelErrorKind, type ModelErrorOptions, parseRetryAfter, providerMessage, providerName, refusedBeforeUse, TRANSIENT_STATUS,
+} from "./errors.ts";
+export { DEFAULT_MAX_RETRY_MS, DEFAULT_MAX_TRIES, DEFAULT_RETRY_DELAYS_MS, fallsBack, type RetryOptions, retryWait, timerSleep, withFallbacks, withRetries } from "./retry.ts";
 export { checkJson, type JsonSchema, type JsonType } from "./schema.ts";
 export { buildBody, openAiChat, type OpenAiChatOptions, openAiCompatible, type OpenAiCompatibleOptions, streamedBody } from "./openai.ts";
 export { fetchTransport, type FetchTransportOptions } from "./fetch-transport.ts";

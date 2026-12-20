@@ -21,6 +21,9 @@ export const RESULT_KINDS = ["text", "latex", "lean", "graph", "image"] as const
 export type ResultKind = (typeof RESULT_KINDS)[number];
 export type Want = ResultKind | "auto";
 export const REGION_STATES = ["ink", "converting", "converted", "failed"] as const;
+/** How a converted region is shown, as lara-delat keeps it on the region for every device. */
+export const REGION_SHOWS = ["result", "ink", "both", "hand"] as const;
+export type RegionShow = (typeof REGION_SHOWS)[number];
 export type RegionState = (typeof REGION_STATES)[number];
 
 export interface CanvasRect {
@@ -84,6 +87,12 @@ export interface Region {
   readonly image?: RegionImage;
   readonly result?: RegionResult;
   readonly error?: string;
+  /** While converting: one plain line of how it goes ("The reading service is busy. Trying again…"). */
+  readonly progress?: string;
+  /** How it is shown once converted, kept for every device (lara-delat REGION_SHOWS); absent: the result in place of the ink. */
+  readonly show?: RegionShow;
+  /** The model that read it, when the reader named one. */
+  readonly model?: string;
   readonly created: number;
   readonly changed: number;
   /** The result was changed on two devices apart: every version kept (lara-delat board.ts). */
@@ -327,6 +336,9 @@ export function parseRegion(v: unknown): Region | undefined {
   const image = blob !== undefined && iw !== undefined && ih !== undefined ? { blob, width: iw, height: ih } : undefined;
   const result = o.result === undefined ? undefined : parseResult(o.result);
   const error = str(o.error, 2000);
+  const progress = str(o.progress, 200);
+  const show = oneOf(o.show, REGION_SHOWS);
+  const model = str(o.model, 200);
   const conflict = parseConflict(o.conflict);
   return {
     id,
@@ -339,6 +351,9 @@ export function parseRegion(v: unknown): Region | undefined {
     ...(image ? { image } : {}),
     ...(result ? { result } : {}),
     ...(error !== undefined ? { error } : {}),
+    ...(progress !== undefined && progress !== "" && state === "converting" ? { progress } : {}),
+    ...(show !== undefined ? { show } : {}),
+    ...(model !== undefined && model !== "" ? { model } : {}),
     created: num(o.created) ?? 0,
     changed: num(o.changed) ?? 0,
     ...(conflict ? { conflict } : {}),
@@ -491,6 +506,7 @@ export interface RegionShape {
   readonly lasso?: readonly (readonly [number, number])[];
   readonly title?: string;
   readonly strokeIds: readonly string[];
+  readonly show?: RegionShow;
 }
 
 export const regionBody = (page: string, region: RegionShape): string => JSON.stringify({ page, region });

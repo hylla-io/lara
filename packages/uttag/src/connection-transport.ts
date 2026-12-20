@@ -30,7 +30,7 @@ export interface ConnectionHost {
     readonly headers?: Readonly<Record<string, string>>;
     readonly body?: string;
     readonly stream?: boolean;
-  }): Promise<{ readonly status: number; readonly body?: string; readonly bodyBase64?: string; readonly streamId?: number }>;
+  }): Promise<{ readonly status: number; readonly body?: string; readonly bodyBase64?: string; readonly streamId?: number; readonly headers?: Readonly<Record<string, string>> }>;
   cancel(streamId: number): Promise<unknown>;
 }
 
@@ -60,6 +60,14 @@ export function hostError(error: unknown, signal: AbortSignal | undefined): Mode
   return new ModelError({ kind: CAP_WORDS.test(words) ? "refused-by-limits" : "unreachable", message: words.slice(0, 300) });
 }
 
+/** The Retry-After a host passed on (it passes retry-after among an answer's headers), as the answer carries it. */
+function retryOf(answer: { readonly headers?: Readonly<Record<string, string>> }): { retryAfter?: string } {
+  const h = answer.headers;
+  if (h === undefined || h === null || typeof h !== "object") return {};
+  for (const [k, v] of Object.entries(h)) if (k.toLowerCase() === "retry-after" && typeof v === "string" && v !== "") return { retryAfter: v };
+  return {};
+}
+
 function textOfBase64(b64: string): string {
   const s = atob(b64);
   const bytes = new Uint8Array(s.length);
@@ -82,7 +90,7 @@ export function connectionTransport(options: ConnectionTransportOptions): Transp
         throw hostError(e, call.signal);
       }
       if (call.signal?.aborted) throw abortedError();
-      return { status: answer.status, body: typeof answer.bodyBase64 === "string" && answer.bodyBase64 !== "" ? textOfBase64(answer.bodyBase64) : (answer.body ?? "") };
+      return { status: answer.status, body: typeof answer.bodyBase64 === "string" && answer.bodyBase64 !== "" ? textOfBase64(answer.bodyBase64) : (answer.body ?? ""), ...retryOf(answer) };
     }
 
     // Events come only after the call settles; the listener is added first and keeps what comes
@@ -107,7 +115,7 @@ export function connectionTransport(options: ConnectionTransportOptions): Transp
     if (typeof head.streamId !== "number") {
       // A host that answered whole after all.
       events.removeEventListener(STREAM_EVENT, listener);
-      return { status: head.status, body: head.body ?? "" };
+      return { status: head.status, body: head.body ?? "", ...retryOf(head) };
     }
     const streamId = head.streamId;
     id = streamId;
@@ -134,7 +142,7 @@ export function connectionTransport(options: ConnectionTransportOptions): Transp
           if (typeof d.error === "string") {
             const words = d.error;
             finish(() => reject(cancelled || words === STREAM_CANCELLED ? abortedError() : new ModelError({ kind: "unreachable", message: words.slice(0, 300) })));
-          } else finish(() => resolve({ status: head.status, body }));
+          } else finish(() => resolve({ status: head.status, body, ...retryOf(head) }));
           return;
         }
         if (typeof d.text === "string" && d.text !== "") {

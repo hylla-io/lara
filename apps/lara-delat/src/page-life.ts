@@ -165,7 +165,7 @@ export interface ErasedGroup {
  * The hides of a page that still stand, newest first: each stroke under the hide that decides it (the last writer), and
  * only strokes some add put on the page. Rows give the order; targets name the strokes ("stroke:<page>/<id>").
  */
-export function erasedGroups(rows: readonly (LifeRow & { readonly targets: readonly string[] })[], page: string, since = 0): ErasedGroup[] {
+export function erasedGroups(rows: readonly (LifeRow & { readonly targets: readonly string[]; readonly stub?: boolean })[], page: string, since = 0): ErasedGroup[] {
   const prefix = "stroke:" + page + "/";
   const added = new Set<string>();
   const last = new Map<string, LifeRow>();
@@ -174,7 +174,8 @@ export function erasedGroups(rows: readonly (LifeRow & { readonly targets: reado
   for (const r of rows) {
     if (r.page !== page) continue;
     if (r.kind === "stroke.add") {
-      for (const t of r.targets) if (t.startsWith(prefix)) added.add(t.slice(prefix.length));
+      // A stub (the purge in the add's place, kinds.ts isPurgedStubAdd) is never offered back either.
+      for (const t of r.targets) if (t.startsWith(prefix)) (r.stub === true ? purged : added).add(t.slice(prefix.length));
     } else if (r.kind === "stroke.purge") {
       for (const t of r.targets) if (t.startsWith(prefix)) purged.add(t.slice(prefix.length));
     } else if (r.kind === "stroke.hide" || r.kind === "stroke.show") {

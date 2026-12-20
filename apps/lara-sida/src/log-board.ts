@@ -9,9 +9,9 @@
  * Entries this page appended are known by id, so reading them again later adds nothing.
  */
 import { strokeFromJson } from "linje";
-import { isPageMark, isPageRemoved, isPageWriteKind, PageRemovedError, pageRowsOf } from "lara-delat";
+import { isPageMark, isPageRemoved, isPageWriteKind, PageRemovedError, pageRowsOf, stubPurged } from "lara-delat";
 import { checkLibraryPayload, isLibraryKind } from "lara-delat";
-import { checkProjectPayload, ContractError, type Entry, foldCanvas, isChangeKind, isProjectKind, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, pageOfEntry, payloadBytes, readChange, titleHeads } from "lara-delat";
+import { checkProjectPayload, ContractError, type Entry, foldCanvas, isChangeKind, isProjectKind, isPurgedStub, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, pageOfEntry, payloadBytes, readChange, titleHeads } from "lara-delat";
 
 /** Where the kept cursor lives in the host's kv. */
 export const BOARD_CURSOR_KEY = "lara.board.cursor";
@@ -88,7 +88,8 @@ export function checkPayload(kind: string, payload: Json): void {
   if (!isChangeKind(kind)) throw new PayloadError("not a kind Lära writes: " + kind);
   try {
     const change = readChange(kind, payload);
-    if (change.kind === "stroke.add") strokeFromJson(change.stroke);
+    // A purged stub is the purge of its stroke, taken as the server's checkEntry takes it (lara-delat isPurgedStubAdd).
+    if (change.kind === "stroke.add" && !isPurgedStub(change.stroke)) strokeFromJson(change.stroke);
   } catch (e) {
     throw new PayloadError(e instanceof ContractError ? e.message : (e as Error).message);
   }
@@ -171,6 +172,11 @@ export class LogBoard {
         const moved = page.last > this.#cursor;
         if (moved) this.#cursor = page.last;
         if (!page.more || !moved) break;
+      }
+      // Ink removed for good keeps no bytes here either: its adds become stubs, as on the server (lara-delat stubPurged).
+      if (added > 0) {
+        const stubbed = stubPurged(this.#entries);
+        if (stubbed !== this.#entries) this.#entries = stubbed.slice();
       }
       // The cache first, then the cursor: a cursor never names a cache that was not written.
       try {

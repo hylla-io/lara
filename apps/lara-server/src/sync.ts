@@ -19,6 +19,7 @@ import {
   HEADER_SIG,
   HEADER_TS,
   isChangeKind,
+  isPurgedStub,
   checkProjectPayload,
   isProjectKind,
   checkLibraryPayload,
@@ -77,7 +78,8 @@ export function checkEntry(entry: Entry): void {
   if (isLibraryKind(entry.kind)) return checkLibraryPayload(entry.kind, entry.payload);
   if (!isChangeKind(entry.kind)) return;
   const change = readChange(entry.kind, entry.payload);
-  if (change.kind === "stroke.add") {
+  // A purged stub is the purge of its stroke in the add's place (lara-delat isPurgedStubAdd): taken as a purge is.
+  if (change.kind === "stroke.add" && !isPurgedStub(change.stroke)) {
     try {
       strokeFromJson(change.stroke);
     } catch (e) {

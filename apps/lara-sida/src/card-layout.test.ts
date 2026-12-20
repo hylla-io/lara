@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, cardWidth, dotBox, fitScale, inPlaceScale, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, roomBelow, wantedBox } from "./card-layout.ts";
+import { type Box, cardWidth, dotBox, fitScale, inPlaceScale, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, roomBelow, wantedBox, wideCardSpot } from "./card-layout.ts";
 
 describe("phoneCardSpot", () => {
   const screen = { w: 390, h: 844 };
@@ -166,5 +166,27 @@ describe("a result in place of its ink never reaches into the section below", ()
     const me = { x: 0, y: 0, w: 100, h: 40 };
     expect(roomBelow(me, [{ x: 50, y: 100, w: 80, h: 20 }, { x: 0, y: 70, w: 20, h: 10 }, { x: 200, y: 45, w: 10, h: 10 }])).toBe(26);
     expect(roomBelow(me, [{ x: 0, y: -50, w: 100, h: 20 }])).toBe(Infinity);
+  });
+});
+
+describe("wideCardSpot", () => {
+  const screen = { w: 1180, h: 820 };
+  const size = { w: 360, h: 150 };
+  test("beside its section, pushed down past what it covers, when that stays on the screen", () => {
+    const other = box(260, 250, 220, 90);
+    const blocked = (b: Box): Box[] => [other].filter((o) => overlaps(b, o));
+    expect(wideCardSpot({ section: box(0, 200, 220, 90), size, screen, blocked })).toEqual({ box: box(248, 352, 360, 150), docked: false });
+  });
+  test("a page thick with sections (a column of 300) never pushes the card off the screen: it stays in sight", () => {
+    // Rows of sections every 140 points, in the column beside the section and far past the screen's foot.
+    const rows = Array.from({ length: 20 }, (_, i) => [box(0, 100 + i * 140, 220, 90), box(260, 100 + i * 140, 220, 90), box(520, 100 + i * 140, 220, 90)]).flat();
+    const blocked = (b: Box): Box[] => rows.filter((o) => overlaps(b, o));
+    const section = rows[3 * 4]!;
+    // As before: placeCards alone runs past the last row, far below the screen.
+    const pushed = placeCards({ cards: [{ id: "c", want: wantedBox(section, size, screen.w) }], blocked }).get("c")!;
+    expect(pushed.y).toBeGreaterThan(screen.h * 2);
+    const spot = wideCardSpot({ section, size, screen, blocked, dots: rows.map(dotBox) });
+    expect(spot.box.y).toBeGreaterThanOrEqual(8);
+    expect(spot.box.y + spot.box.h).toBeLessThanOrEqual(screen.h - 8);
   });
 });

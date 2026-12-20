@@ -29,6 +29,7 @@ import {
   type Entry,
   entryTargets,
   isPurgedStub,
+  isPurgedStubAdd,
   isRecord,
   type LoggedEntry,
   type PullReply,
@@ -149,12 +150,12 @@ export interface IndexRow {
   readonly targets: readonly string[];
   /** The line's length in the file, in bytes, without its newline. */
   readonly bytes: number;
+  /** A stroke.add whose stroke is a purged stub: the purge of that stroke (lara-delat isPurgedStubAdd). */
+  readonly stub: boolean;
 }
 
 interface Row extends IndexRow {
   readonly offset: number;
-  /** A stroke.add whose stroke is already a purged stub. */
-  readonly stub: boolean;
   /** For a stroke.add not yet a stub: the length its line would have as one; else 0. */
   readonly stubBytes: number;
 }
@@ -279,7 +280,7 @@ export async function openChangeLog(options: { dir: string; files?: LogFiles; ca
 
   const index = (entry: Entry, at: number, offset: number, bytes: number, raw: unknown): Row => {
     const stubbed = stubbedText(at, raw);
-    const stub = entry.kind === "stroke.add" && isRecord(entry.payload) && isPurgedStub(entry.payload.stroke);
+    const stub = isPurgedStubAdd(entry.kind, entry.payload);
     const stubBytes = stubbed === null ? 0 : encoder.encode(stubbed).length;
     const row: Row = { at, id: entry.id, device: entry.device, seq: entry.seq, time: entry.time, kind: entry.kind, page: pageOf(entry), targets: entryTargets(entry), bytes, offset, stub, stubBytes };
     rows.push(row);

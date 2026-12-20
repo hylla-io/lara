@@ -47,7 +47,7 @@ import {
 import { layerTransform, transformCss, transformFarOff } from "./canvas-layers.ts";
 import { type CanvasColours, canvasColours, INK_CHOICES, inkChoice, inkColour, widthChoice } from "./canvas-look.ts";
 import { canvasIcon, type IconName } from "./canvas-icons.ts";
-import { type Box, type CardAsk, cardWidth, DOT_IN, dotBox, fitScale, inPlaceScale, NARROW, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, roomBelow, wantedBox } from "./card-layout.ts";
+import { type Box, type CardAsk, cardWidth, DOT_IN, dotBox, fitScale, inPlaceScale, NARROW, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, roomBelow, wideCardSpot } from "./card-layout.ts";
 import { Measures } from "./canvas-measures.ts";
 import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
@@ -1335,7 +1335,8 @@ function syncCard(r: Region): void {
   const old = plates.get(r.id);
   if (old) dropPlate(r.id, old);
   if (plate) addPlate(r.id, plate, plateKind(r, mode));
-  if (act) card.querySelector<HTMLElement>('[data-act="' + act + '"]')?.focus();
+  // Not scrolled to: the card is placed after this, and a scroll of the overlay pans the page (the overlay's scroll handler).
+  if (act) card.querySelector<HTMLElement>('[data-act="' + act + '"]')?.focus({ preventScroll: true });
 }
 
 /** A picture's look follows the paper: its card is made again when the paper changes. */
@@ -1586,9 +1587,11 @@ function placeCardsOnScreen(width: number, height: number, s: number): void {
     if (spot.docked) card.style.maxHeight = spot.box.h.toFixed(0) + "px";
     at = spot.box;
   } else {
-    card.classList.remove("docked");
-    const want = wantedBox(sec, { w: card.offsetWidth, h: card.offsetHeight }, width);
-    at = placeCards({ cards: [{ id: r.id, want }], blocked: cardBlocked }).get(r.id);
+    // Beside its section, pushed down past what it would cover, but never off the screen (card-layout.ts wideCardSpot).
+    const spot = wideCardSpot({ section: sec, size: { w: card.offsetWidth, h: card.offsetHeight }, screen: { w: width, h: height }, blocked: cardBlocked, dots: need().dots });
+    card.classList.toggle("docked", spot.docked);
+    if (spot.docked) card.style.maxHeight = spot.box.h.toFixed(0) + "px";
+    at = spot.box;
   }
   if (at) card.style.transform = "translate(" + at.x.toFixed(1) + "px," + at.y.toFixed(1) + "px)";
 }
@@ -1855,7 +1858,8 @@ function setShow(id: string, m: ShowMode, focusAct: string): void {
   regions.set(id, next);
   void putRegion(next);
   renderOverlay();
-  cards.get(id)?.el.querySelector<HTMLButtonElement>('[data-act="' + focusAct + '"]')?.focus();
+  // The pressed control keeps the focus; the view stays where it is (the card is on the screen, card-layout.ts wideCardSpot).
+  cards.get(id)?.el.querySelector<HTMLButtonElement>('[data-act="' + focusAct + '"]')?.focus({ preventScroll: true });
   announce(name + ": " + (m === "ink" ? "your ink." : m === "result" ? "the result in place of your ink." : m === "hand" ? "written in your hand." : "your ink and the result side by side."));
 }
 
@@ -2102,7 +2106,7 @@ function sectionActions(r: Region): HTMLElement {
         regions.set(r.id, next);
         void putRegion(next);
         renderOverlay();
-        cards.get(r.id)?.el.querySelector<HTMLButtonElement>('[data-act="keep-ink"]')?.focus();
+        cards.get(r.id)?.el.querySelector<HTMLButtonElement>('[data-act="keep-ink"]')?.focus({ preventScroll: true });
         announce(name + ": " + inkKeptLine(settings.ink.original ?? "30d", !kept));
       });
       parts.push(el("p", { class: "small muted", text: inkKeptLine(settings.ink.original ?? "30d", kept), attrs: { id: "ink-kept-" + r.id } }));
@@ -2919,11 +2923,20 @@ function schedulePoll(): void {
   }, pollDelay(pollAttempt));
 }
 
+/** refreshCanvas's asks, counted, and the newest one whose answer was used. */
+let canvasAsked = 0;
+let canvasUsed = 0;
+
 /** Reads the canvas again: new results, an agent's portals. Each finished conversion is said once, together. */
 async function refreshCanvas(): Promise<void> {
+  const asked = ++canvasAsked;
   const answer = await getJson(canvasPath(page));
+  // Answers can come back out of order (a busy Mac): one asked before an answer already used is older than the page
+  // holds now, and would bring back what was since taken away (a duplicate just undone, then picked up by a lasso).
+  if (asked < canvasUsed) return;
   const c = ok(answer) ? parseCanvas(answer.body, page) : undefined;
   if (!c) return;
+  canvasUsed = asked;
   const before = new Map(regions);
   const changed = stateChanges(before, c.regions);
   // A new reading by the reader is the new "as written".
@@ -2931,6 +2944,8 @@ async function refreshCanvas(): Promise<void> {
   if (changed.length > 0) localSet(AS_READ_KEY, Object.keys(asRead).length > 0 ? JSON.stringify(asRead) : null);
   for (const id of [...regions.keys()]) if (!unsaved.has(id)) regions.delete(id);
   for (const r of c.regions) if (!unsaved.has(r.id)) regions.set(r.id, r);
+  // A selected section that is gone (deleted, or a copy undone) leaves the selection too.
+  if ([...selSections].some((id) => !regions.has(id))) setSelection([...selected], [...selSections]);
   portals.clear();
   for (const p of c.portals) portals.set(p.id, p);
   renderOverlay();
@@ -5608,6 +5623,8 @@ function paintSelectBar(): void {
   selectBar.hidden = n + m === 0 && !empty;
   selectBar.toggleAttribute("data-empty", empty);
   selectCount.textContent = empty ? "Empty box" : selectionWords(m, n);
+  // On a phone the count shows as a small badge; the words above stay for a screen reader.
+  must<HTMLElement>("#select-badge").textContent = empty ? "" : String(n + m);
   selectConvert.hidden = !(ink || (sections && m === 1));
   selectConvert.textContent = sections ? "Convert again…" : "Convert…";
   for (const id of ["#select-type", "#select-guides"]) must<HTMLElement>(id).hidden = !(ink || empty);
@@ -5839,6 +5856,8 @@ agentUi = createAgentPage({
 agentUi.element.querySelector(".nt-head")?.after(agentMode.element);
 canvasEl.dataset.view = "0.00,0.00,1.0000";
 must<HTMLButtonElement>("#select-done").append(canvasIcon("close", true));
+// On a phone these show as their icons, each named by its word (canvas.css); wider, as their words.
+for (const [id, name] of [["#select-type", "type"], ["#select-guides", "guides"], ["#select-duplicate", "pages"], ["#select-agent", "agent"], ["#select-delete", "trash"]] as const) must<HTMLButtonElement>(id).prepend(canvasIcon(name, true));
 measureCanvas();
 applyMeasures();
 applyPaper();

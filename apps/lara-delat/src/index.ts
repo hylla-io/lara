@@ -230,6 +230,7 @@ export {
   foldSections,
   foldSettings,
   foldStrokes,
+  stubPurged,
   type HandSave,
   IMPLICIT_ORDER,
   IMPLICIT_SECTION,
@@ -251,7 +252,7 @@ export { displayLatex, firstRelation, latexRows, ROW_ENVIRONMENTS } from "./late
 export { foldPageList, foldPageListOf, isTitledKind, type RemovedPage } from "./board.ts";
 export { KIND_PAGE_RESTORE, MAX_UPTO } from "./kinds.ts";
 // The stub a purged stroke's add keeps once the server has reclaimed its bytes (kinds.ts).
-export { isPurgedStub, purgedStub } from "./kinds.ts";
+export { isPurgedStub, isPurgedStubAdd, purgedStub } from "./kinds.ts";
 export {
   ERASED_DAYS,
   type ErasedGroup,

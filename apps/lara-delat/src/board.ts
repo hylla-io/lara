@@ -28,7 +28,7 @@
 import { applySettingsPatch, type CanvasRect, type CanvasView, DEFAULT_SETTINGS, KIND_SETTINGS_SET, type LassoPoint, type PortalFrom, type PortalShape, type PortalTo, type RegionImage, type RegionResult, type RegionShape, type RegionState, type Settings } from "./canvas.ts";
 import { entryTargets, type LoggedEntry } from "./conflicts.ts";
 import type { Entry, Json } from "./entry.ts";
-import { changeOf, isChangeKind, isPurgedStub, KIND_HAND_SAVE, KIND_PAGE_CREATE, KIND_PAGE_REMOVE, KIND_PAGE_RENAME, KIND_SECTION_ADD, KIND_SECTION_REMOVE, KIND_SECTION_SET, KIND_STROKE_PURGE, readChange } from "./kinds.ts";
+import { changeOf, isChangeKind, isPurgedStub, isPurgedStubAdd, KIND_HAND_SAVE, purgedStub, KIND_PAGE_CREATE, KIND_PAGE_REMOVE, KIND_PAGE_RENAME, KIND_SECTION_ADD, KIND_SECTION_REMOVE, KIND_SECTION_SET, KIND_STROKE_PURGE, readChange } from "./kinds.ts";
 import { isPageMark, pageLives, writerOrder } from "./page-life.ts";
 import { compareSections, contentFields, type ExplainerContent, type InkContent, type SectionContent, type SectionKind, type SectionShow, type TextContent } from "./sections.ts";
 
@@ -82,9 +82,12 @@ export function foldStrokes<S extends BoardStroke>(entries: readonly LoggedEntry
       // Settings and the hand belong to no page.
       if (change === null || !("page" in change) || change.page !== page) continue;
       if (change.kind === "stroke.add") {
-        // A purged stroke whose bytes the server reclaimed: the purge is final, so no later add of it counts.
+        // A purged stroke whose bytes the server reclaimed: the purge of it, in the add's place (kinds.ts isPurgedStubAdd).
         if (isPurgedStub(change.stroke)) {
-          purged.add(change.stroke.id);
+          const id = change.stroke.id;
+          purged.add(id);
+          hidden.add(id);
+          strokes.delete(id);
           continue;
         }
         const stroke = readStroke(change.stroke as unknown as Json);
@@ -106,6 +109,34 @@ export function foldStrokes<S extends BoardStroke>(entries: readonly LoggedEntry
     }
   }
   return { strokes: order.filter((id) => !hidden.has(id) && strokes.has(id)).map((id) => strokes.get(id)!), hidden: [...hidden], skipped };
+}
+
+/**
+ * The entries with each stroke.add of a purged stroke (one a stroke.purge of its page names) as its stub, as the
+ * server's compaction leaves its log (lara-server changelog.ts compactPurged): a device that held the whole stroke
+ * drops its bytes once the purge arrives. Every fold gives the same either way. The same array when nothing changes.
+ */
+export function stubPurged(entries: readonly LoggedEntry[]): readonly LoggedEntry[] {
+  const purged = new Set<string>();
+  for (const { entry } of entries) {
+    if (entry.kind !== KIND_STROKE_PURGE) continue;
+    const p = entry.payload as { page?: unknown; ids?: unknown } | null;
+    if (p === null || typeof p !== "object" || typeof p.page !== "string" || !Array.isArray(p.ids)) continue;
+    for (const id of p.ids) if (typeof id === "string") purged.add(p.page + "/" + id);
+  }
+  if (purged.size === 0) return entries;
+  let out: LoggedEntry[] | null = null;
+  for (let i = 0; i < entries.length; i++) {
+    const { at, entry } = entries[i]!;
+    if (entry.kind !== "stroke.add") continue;
+    const p = entry.payload as { page?: unknown; stroke?: { id?: unknown } } | null;
+    if (p === null || typeof p !== "object" || typeof p.page !== "string" || typeof p.stroke !== "object" || p.stroke === null) continue;
+    const id = p.stroke.id;
+    if (typeof id !== "string" || isPurgedStub(p.stroke) || !purged.has(p.page + "/" + id)) continue;
+    out ??= entries.slice();
+    out[i] = { at, entry: { ...entry, payload: { ...(entry.payload as Record<string, Json>), stroke: purgedStub(id) as unknown as Json } } };
+  }
+  return out ?? entries;
 }
 
 // ---- canvas --------------------------------------------------------------------------------------
@@ -544,6 +575,8 @@ export interface PageRow {
   /** The writer, for the last-writer order (page-life.ts); the server's index rows carry them. */
   readonly device?: string;
   readonly seq?: number;
+  /** A stroke.add whose stroke is a purged stub: the purge of that stroke (kinds.ts isPurgedStubAdd). */
+  readonly stub?: boolean;
 }
 
 /** The page an entry's payload names, or null. */
@@ -556,7 +589,7 @@ export function pageOfEntry(entry: Entry): string | null {
 
 /** The rows of entries, as the server's index holds them. */
 export function pageRowsOf(entries: readonly LoggedEntry[]): PageRow[] {
-  return entries.map(({ entry }) => ({ id: entry.id, time: entry.time, kind: entry.kind, page: pageOfEntry(entry), targets: entryTargets(entry), device: entry.device, seq: entry.seq }));
+  return entries.map(({ entry }) => ({ id: entry.id, time: entry.time, kind: entry.kind, page: pageOfEntry(entry), targets: entryTargets(entry), device: entry.device, seq: entry.seq, ...(isPurgedStubAdd(entry.kind, entry.payload) ? { stub: true } : {}) }));
 }
 
 interface PageFold {
@@ -605,8 +638,11 @@ export function foldPageList(options: { rows: readonly PageRow[]; titled: readon
     f.updated = Math.max(f.updated, row.time);
     const prefix = "stroke:" + row.page + "/";
     const ids = row.targets.filter((t) => t.startsWith(prefix));
-    if (row.kind === "stroke.add") for (const t of ids) f.added.add(t);
-    else if (row.kind === "stroke.hide" || row.kind === "stroke.show") {
+    if (row.kind === "stroke.add") {
+      for (const t of ids) f.added.add(t);
+      // A stub is the stroke's purge (kinds.ts isPurgedStubAdd).
+      if (row.stub === true) for (const t of ids) (f.purged.add(t), f.hidden.add(t));
+    } else if (row.kind === "stroke.hide" || row.kind === "stroke.show") {
       for (const t of ids) {
         const had = f.toggled.get(t);
         if (had !== undefined && writerOrder(had, row) > 0) continue;

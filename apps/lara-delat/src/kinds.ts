@@ -125,6 +125,16 @@ export function isPurgedStub(stroke: unknown): boolean {
   return Object.keys(stroke).length === 3;
 }
 
+/**
+ * True for a stroke.add whose stroke is a purged stub. The one rule for a stub, wherever it is met (a push, a pull, a
+ * fold, an index row): it is the purge of its stroke, carried in the add's place. Every fold treats it exactly as a
+ * stroke.purge of that id (gone for good, no later add or show brings it back); a push may carry one, since a device
+ * may push stroke.purge itself, and a refused stub would refuse its whole batch.
+ */
+export function isPurgedStubAdd(kind: string, payload: unknown): boolean {
+  return kind === KIND_STROKE_ADD && isRecord(payload) && isPurgedStub(payload.stroke);
+}
+
 export interface Region {
   readonly id: string;
   readonly x: number;

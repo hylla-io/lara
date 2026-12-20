@@ -30,6 +30,7 @@ import {
   userMessage,
 } from "ordna";
 import { foldCanvas } from "./board.ts";
+import { isPurgedStubAdd } from "./kinds.ts";
 import type { LoggedEntry } from "./conflicts.ts";
 import { isRecord, type Json, MAX_PAYLOAD_BYTES, payloadBytes } from "./entry.ts";
 import { type ChangeLine, changesForModel, describeActions, foldChanges, foldNeat, foldTurns, MODEL_RULE, MODEL_YOU, namesOf, type TurnRecordView } from "./agent.ts";
@@ -93,7 +94,10 @@ export function viewFromEntries(entries: readonly LoggedEntry[], page: string, v
   for (const { entry } of entries) {
     const p = entry.payload;
     if (!isRecord(p) || p.page !== page) continue;
-    if (entry.kind === "stroke.add" && isRecord(p.stroke)) {
+    if (isPurgedStubAdd(entry.kind, p)) {
+      // A stub is the stroke's purge (kinds.ts isPurgedStubAdd): no later add of it shows.
+      purged.add((p.stroke as { id: string }).id);
+    } else if (entry.kind === "stroke.add" && isRecord(p.stroke)) {
       const s = p.stroke as unknown as StrokeIn;
       if (typeof s.id === "string" && Array.isArray(s.xy) && !all.has(s.id)) {
         all.set(s.id, s);

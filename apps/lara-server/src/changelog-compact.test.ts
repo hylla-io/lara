@@ -307,7 +307,32 @@ test("the page adding a purged stroke again is answered the same before and afte
   await log.compactPurged();
   const after = await store.applyOps("p1", ops, { inkStored: true });
   expect(after).toEqual(before);
-  expect(after).toEqual([{ id: "s1", ok: true, already: true }]);
+  expect(after).toEqual([{ id: "s1", ok: false, error: "conflict", message: "the stroke s1 was removed for good; it is not stored again" }]);
   // s3's show is the later writer (by device order at the same time), so it stays shown.
   expect((await store.list("p1")).strokes.map((s) => s.id)).toEqual(["s3", "s4"]);
+});
+
+test("re-adding a purged id, the same or other content, before or after compaction (memoryLogFiles too): refused, never stored, never 'already'", async () => {
+  // memoryLogFiles itself can be compacted, as the node files can.
+  const files = memoryLogFiles();
+  const log = await openChangeLog({ dir: "/data", files });
+  const store = createStrokeStore({ log, now: () => 1000, newId });
+  await log.append(history());
+  const refusal = (id: string) => ({ id, ok: false, error: "conflict", message: "the stroke " + id + " was removed for good; it is not stored again" });
+  const same = [{ op: "add", stroke: outline("s1") }];
+  const other = [{ op: "add", stroke: outline("s1", 7) }];
+  const asked = async () => [await store.applyOps("p1", same, { inkStored: true }), await store.applyOps("p1", other, { inkStored: true })];
+  const head = log.head();
+  const before = await asked();
+  expect(before).toEqual([[refusal("s1")], [refusal("s1")]]);
+  expect((await log.compactPurged()).stubbed).toBe(2);
+  expect(await asked()).toEqual(before);
+  // Nothing was written, and the stroke stays gone.
+  expect(log.head()).toBe(head);
+  expect((await store.list("p1")).strokes.map((s) => s.id)).not.toContain("s1");
+  // An id purged before any add of it arrived (sync order) is refused too: its bytes are never stored.
+  await log.append([ids("ipad", 9, "stroke.purge", "p1", ["early"])]);
+  const h2 = log.head();
+  expect(await store.applyOps("p1", [{ op: "add", stroke: outline("early") }], { inkStored: true })).toEqual([refusal("early")]);
+  expect(log.head()).toBe(h2);
 });

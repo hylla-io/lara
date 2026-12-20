@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { viewFromEntries } from "./agent-engine.ts";
 import { strokeJson } from "./agent-fixture.ts";
-import { foldStrokes, outlineStroke } from "./board.ts";
+import { foldPages, foldStrokes, outlineStroke, pageRowsOf, stubPurged } from "./board.ts";
+import { erasedGroups } from "./page-life.ts";
 import type { LoggedEntry } from "./conflicts.ts";
 import { validateEntry, type Json } from "./entry.ts";
-import { isPurgedStub, purgedStub, readChange } from "./kinds.ts";
+import { isPurgedStub, isPurgedStubAdd, purgedStub, readChange } from "./kinds.ts";
 
 // The stub a purged stroke's add keeps once the server has reclaimed its bytes (kinds.ts purgedStub).
 
@@ -56,4 +57,37 @@ test("the agent's view of a page holds no stub and no purged stroke", () => {
   const view = viewFromEntries(arrived([full("a"), stub("b"), full("c"), purge(["c"])]), "p");
   expect(view.strokes.map((s) => s.id)).toEqual(["a"]);
   expect(view.hiddenStrokes).toEqual([]);
+});
+
+test("a stub alone is the purge of its stroke in every fold: the strokes, the page's count, the erased list, the agent's view", () => {
+  const hide = e("phone", 3, "stroke.hide", { v: 1, page: "p", ids: ["g"] }, 50);
+  const withStub = arrived([full("k", "phone", 1), stub("g", "ipad", 1), full("g", "phone", 2), hide]);
+  const withPurge = arrived([full("k", "phone", 1), full("g", "ipad", 1), purge(["g"]), full("g", "phone", 2), hide]);
+  for (const list of [withStub, withPurge]) {
+    const f = foldStrokes(list, "p", outlineStroke);
+    expect(f.strokes.map((s) => s.id)).toEqual(["k"]);
+    expect(f.hidden).toContain("g");
+    expect(foldPages({ rows: pageRowsOf(list), titled: [] })[0]!.strokes).toBe(1);
+    expect(erasedGroups(pageRowsOf(list), "p")).toEqual([]);
+    expect(viewFromEntries(list, "p").strokes.map((s) => s.id)).toEqual(["k"]);
+  }
+  expect(pageRowsOf(withStub).map((r) => r.stub === true)).toEqual([false, true, false, false]);
+  expect(isPurgedStubAdd("stroke.add", { v: 1, page: "p", stroke: purgedStub("g") })).toBe(true);
+  expect(isPurgedStubAdd("stroke.hide", { v: 1, page: "p", stroke: purgedStub("g") })).toBe(false);
+});
+
+test("stubPurged turns a purged stroke's add into its stub, as the server's compaction does, and leaves the rest", () => {
+  const list = arrived([full("a"), full("b", "phone", 1), purge(["a"]), full("a", "phone", 2)]);
+  const out = stubPurged(list);
+  expect(out).not.toBe(list);
+  expect(out.map((x) => x.entry.kind === "stroke.add" && isPurgedStub((x.entry.payload as { stroke: unknown }).stroke))).toEqual([true, false, false, true]);
+  expect(out.map((x) => [x.at, x.entry.id, x.entry.seq])).toEqual(list.map((x) => [x.at, x.entry.id, x.entry.seq]));
+  expect(foldStrokes(out, "p", outlineStroke)).toEqual(foldStrokes(list, "p", outlineStroke));
+  // Nothing purged, or already stubs: the same array back.
+  const none = arrived([full("a"), full("b", "phone", 1)]);
+  expect(stubPurged(none)).toBe(none);
+  expect(stubPurged(out)).toBe(out);
+  // Another page's purge of the same id leaves this page's stroke whole.
+  const other = arrived([full("a"), e("mac-page", 1, "stroke.purge", { v: 1, page: "q", ids: ["a"], region: "r", days: 0 })]);
+  expect(stubPurged(other)).toBe(other);
 });

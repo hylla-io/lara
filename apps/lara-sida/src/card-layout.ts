@@ -84,6 +84,19 @@ export function phoneCardSpot(o: { readonly section: Box; readonly size: { reado
   return { box: dockClear({ x, y: screen.h - EDGE - h, w, h }, o.dots ?? [], screen.h), docked: true };
 }
 
+/**
+ * A card on a wide screen: beside its section (wantedBox), moved down past what it would cover (placeCards), as long as
+ * it stays on the screen. On a page thick with sections the push down can run far below the screen's foot (a column of
+ * 300); a card there is out of sight, and pressing or focusing it scrolled the overlay and so panned the page away. Then
+ * it goes as a phone's does instead (phoneCardSpot: under, above, else docked on the screen): never out of sight.
+ */
+export function wideCardSpot(o: { readonly section: Box; readonly size: { readonly w: number; readonly h: number }; readonly screen: { readonly w: number; readonly h: number }; readonly blocked: (box: Box) => readonly Box[]; readonly dots?: readonly Box[] }): CardSpot {
+  const want = wantedBox(o.section, o.size, o.screen.w);
+  const box = placeCards({ cards: [{ id: "card", want }], blocked: (b) => o.blocked(b) }).get("card") ?? want;
+  if (box.y >= EDGE && box.y + box.h <= o.screen.h - EDGE) return { box, docked: false };
+  return phoneCardSpot(o);
+}
+
 /** The least height a docked card is cut to: its head and a line or two of its body. */
 const DOCK_MIN = 120;
 

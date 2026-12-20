@@ -106,8 +106,13 @@ function plan(op: unknown, at: number, page: string, inkStored: boolean): Planne
   return refused(isShortId(op.id) ? op.id : "", "bad-request", 'op must be "add", "hide" or "show"');
 }
 
+/** A row that removes a stroke for good: a stroke.purge, or a stub in an add's place (lara-delat isPurgedStubAdd). */
+const isPurgeRow = (row: IndexRow | undefined): boolean => row !== undefined && (row.kind === "stroke.purge" || (row.kind === "stroke.add" && row.stub));
+/** A row after which a stroke is not shown: a hide, or a purge. */
+const isOutRow = (row: IndexRow | undefined): boolean => row?.kind === "stroke.hide" || isPurgeRow(row);
+
 /** Each stroke's first add and deciding hide or show (the last writer), from the index alone. A purge is the last word: no show after it counts. */
-function strokeRows(rows: readonly IndexRow[], page: string): { firstAdd: Map<string, IndexRow>; lastToggle: Map<string, IndexRow> } {
+function strokeRows(rows: readonly IndexRow[], page: string): { firstAdd: Map<string, IndexRow>; lastToggle: Map<string, IndexRow>; purged: Set<string> } {
   const firstAdd = new Map<string, IndexRow>();
   const lastToggle = new Map<string, IndexRow>();
   const purged = new Set<string>();
@@ -118,9 +123,10 @@ function strokeRows(rows: readonly IndexRow[], page: string): { firstAdd: Map<st
     for (const t of row.targets) {
       if (!t.startsWith(prefix)) continue;
       const id = t.slice(prefix.length);
-      if (row.kind === "stroke.add") {
+      if (row.kind === "stroke.add" && !row.stub) {
         if (!firstAdd.has(id)) firstAdd.set(id, row);
-      } else if (row.kind === "stroke.purge") {
+      } else if (isPurgeRow(row)) {
+        if (row.kind === "stroke.add" && !firstAdd.has(id)) firstAdd.set(id, row);
         purged.add(id);
         lastToggle.set(id, row);
       } else if (!purged.has(id)) {
@@ -130,7 +136,7 @@ function strokeRows(rows: readonly IndexRow[], page: string): { firstAdd: Map<st
       }
     }
   }
-  return { firstAdd, lastToggle };
+  return { firstAdd, lastToggle, purged };
 }
 
 /** linje's reading of a stroke outline, the form every stored stroke is compared in. */
@@ -206,6 +212,7 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
         const seen = cursorAt(turn.head);
         const inBatch = new Map<string, string>();
         let added: ReadonlySet<string> | null = null;
+        let purged: ReadonlySet<string> | null = null;
         let toggle: { kind: string; ids: string[] } | null = null;
         const flush = (): void => {
           if (toggle !== null) out.push(entry(MAC_PAGE_DEVICE, turn.nextSeq(MAC_PAGE_DEVICE), toggle.kind, { v: 1, page, ids: toggle.ids, meta: { seen } }));
@@ -223,6 +230,13 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
             continue;
           }
           const id = p.stroke.id;
+          // Removed for good: never stored again, and never answered "already", whatever its content. A compacted
+          // log no longer holds the content to compare, so the answer is the same before and after compaction.
+          // Only an id some entry already names can be purged, so the scan runs for a re-add alone, as below.
+          if (turn.has("stroke:" + page + "/" + id) && (purged ??= strokeRows(log.rows(), page).purged).has(id)) {
+            results[p.at] = refused(id, "conflict", "the stroke " + id + " was removed for good; it is not stored again");
+            continue;
+          }
           const twin = inBatch.get(id);
           if (twin !== undefined) {
             results[p.at] = twin === p.text ? { id, ok: true, already: true } : refused(id, "conflict", "this batch adds the stroke " + id + " twice with different content; the first stays");
@@ -277,11 +291,11 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
       const cursor = cursorAt(rows.at(-1)?.at ?? 0);
       const { firstAdd, lastToggle } = strokeRows(rows, page);
       const hidden: string[] = [];
-      for (const [id, row] of lastToggle) if ((row.kind === "stroke.hide" || row.kind === "stroke.purge") && row.at > pos) hidden.push(id);
+      for (const [id, row] of lastToggle) if (isOutRow(row) && row.at > pos) hidden.push(id);
       const send = new Set<string>();
       for (const [id, add] of firstAdd) {
         const t = lastToggle.get(id);
-        if (t?.kind === "stroke.hide" || t?.kind === "stroke.purge") continue;
+        if (isOutRow(t)) continue;
         if (add.at > pos || (t !== undefined && t.at > pos)) send.add(id);
       }
       // Kept ink a converted section holds out of sight: counted, never sent with the page.
@@ -293,7 +307,7 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
           if (region === undefined) continue;
           send.delete(id);
           const t = lastToggle.get(id);
-          if (t?.kind === "stroke.hide" || t?.kind === "stroke.purge") continue;
+          if (isOutRow(t)) continue;
           const c = tally.get(region) ?? { count: 0, bytes: 0 };
           c.count += 1;
           c.bytes += add.bytes;
@@ -308,7 +322,7 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
       for (const { at, entry: e } of entries) {
         try {
           const change = changeOf(e);
-          // A purged stroke's stub (its purge not here yet) is neither a stroke nor unreadable.
+          // A purged stroke's stub is its purge (never sent; isOutRow above), neither a stroke nor unreadable.
           if (change?.kind !== "stroke.add" || isPurgedStub(change.stroke)) continue;
           const s = strokeToJson(strokeFromJson(change.stroke));
           if (!byId.has(s.id)) byId.set(s.id, { at, stroke: s });
@@ -326,7 +340,7 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
       const want = new Set<string>();
       for (const id of ids) {
         const t = lastToggle.get(id);
-        if (firstAdd.has(id) && t?.kind !== "stroke.hide" && t?.kind !== "stroke.purge") want.add("stroke:" + page + "/" + id);
+        if (firstAdd.has(id) && !isOutRow(t)) want.add("stroke:" + page + "/" + id);
       }
       const byId = new Map<string, { at: number; stroke: StrokeJson }>();
       for (const { at, entry: e } of await log.select((row) => row.kind === "stroke.add" && row.page === page && row.targets.some((t) => want.has(t)))) {

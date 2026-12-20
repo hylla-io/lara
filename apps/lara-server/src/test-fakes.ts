@@ -41,6 +41,19 @@ export function memoryLogFiles(): LogFiles & { data: Map<string, Uint8Array>; ap
       const prefix = dir.endsWith("/") ? dir : dir + "/";
       return [...data.keys()].filter((k) => k.startsWith(prefix) && !k.slice(prefix.length).includes("/")).map((k) => k.slice(prefix.length));
     },
+    // The rewrite a compaction needs (changelog.ts compactPurged), as the node files do it.
+    async writeAll(path: string, bytes: Uint8Array) {
+      data.set(path, bytes.slice());
+    },
+    async rename(from: string, to: string) {
+      const d = data.get(from);
+      if (d === undefined) throw new Error("no such file: " + from);
+      data.set(to, d);
+      data.delete(from);
+    },
+    async remove(path: string) {
+      data.delete(path);
+    },
   };
   return fake;
 }

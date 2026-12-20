@@ -203,6 +203,18 @@ button.doubt::after { content: ""; position: absolute; left: 50%; top: 50%; widt
 .float-bar { position: absolute; z-index: 15; left: 50%; transform: translateX(-50%); bottom: calc(14px + var(--sab)); max-width: calc(100% - 24px); }
 .selbar.float-bar { margin: 0; flex-wrap: wrap; justify-content: center; }
 .bar-words { padding: 0 8px 0 12px; font-size: 14.5px; color: var(--ink-2); }
+/* The selection bar keeps to one row on a phone: the count is a small badge (the words stay for a screen reader), and
+   every action but the primary one is its icon, named by its word (kept for a screen reader). Wider, words only. */
+#select-bar .named-icon > .i, #select-bar .sel-badge { display: none; }
+@media (max-width: 599px) {
+  #select-bar.selbar.float-bar { flex-wrap: nowrap; gap: 2px; }
+  #select-bar:not([data-empty]) > .bar-words { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #select-bar > .sel-badge:not(:empty) { display: inline-grid; place-items: center; min-width: 28px; height: 28px; margin: 0 4px; padding: 0 6px; box-sizing: border-box; border-radius: 14px; background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--ink); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #select-bar > .btn { padding: 0 12px; flex: none; }
+  #select-bar > .named-icon { width: 44px; padding: 0; }
+  #select-bar > .named-icon > .i { display: block; }
+  #select-bar > .named-icon > .w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 #back-chip { color: var(--accent); font-weight: 600; box-shadow: var(--shadow); }
 .toast { width: max-content; max-width: min(34rem, calc(100% - 24px)); margin: 0; padding: 12px 16px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-lift); font-size: 15px; bottom: calc(78px + var(--sab)); }
 /* The notebook's note with its button (showAppletNote): words, then at least 12px, then the button at 44px; long words wrap in the space left. */

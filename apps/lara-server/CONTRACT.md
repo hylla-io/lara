@@ -116,7 +116,9 @@ version but 1 or 2 too), or an id that is not 1 to 128 characters; `too-large` f
 change-log entry would pass 256 KB (the log reads back none larger; the page splits it);
 `ink-not-stored` for an add while the settings say `ink.keep: "never-store"` (hides and shows
 still pass); `conflict` for an add whose id the page already holds with other content, or that
-the same batch adds twice with other content (the first stays). The `id` of a result is the op's
+the same batch adds twice with other content (the first stays); and for any add, whatever its
+content, of an id removed for good (a `stroke.purge` or a purged stub names it): it is never stored
+again and never answered `already`, the same before and after compaction. The `id` of a result is the op's
 stroke id, or `""` when the op has none that reads.
 
 **Idempotent.** "The same content" is the stroke as linje writes it again, so the same stroke in
@@ -754,6 +756,17 @@ With `--no-export` both answer 403 `export-off`.
 `/sync/push` (POST), `/sync/pull` (GET), `/sync/blobs/missing` (POST), `/sync/blob/<sha256>`
 (PUT, GET). 401 for any unsigned or replayed request, 413 over 32 MiB (a blob over its own cap),
 400 for a bad body, 404, 405, 503 when the server cannot record the request, 507 when full.
+
+**A purged stroke's stub.** Once the log gives back a purged stroke's bytes (compaction), its
+`stroke.add` keeps its line, id, device and seq, its stroke `{"v":1,"id":<id>,"purged":true}`.
+The one rule, wherever a stub is met: it is the purge of that stroke, carried in the add's place
+(lara-delat `isPurgedStubAdd`). `/sync/pull` sends it as the log holds it, to a device that had not
+seen the add; every fold (the Mac's index, a device's board, the agent's view, the page list's
+counts, the erased list) treats it exactly as a `stroke.purge` of that id: gone for good, no later
+add or show brings it back. `/sync/push` takes one (and so does the applet's own check): a device
+that compacted its own copy may send it again, and a refused stub would refuse its whole batch. A
+device whose board held the whole stroke turns it into the stub when the purge arrives (lara-delat
+`stubPurged`), so it keeps no bytes of it either.
 
 ## Starting with the math service: `up`
 

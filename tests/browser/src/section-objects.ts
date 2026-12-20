@@ -37,6 +37,7 @@ interface Region {
   readonly rect: Rect;
   readonly strokeIds: readonly string[];
   readonly result?: { kind: string };
+  readonly show?: string;
 }
 interface StrokeJson {
   readonly id: string;
@@ -55,6 +56,17 @@ function inkCorner(list: readonly StrokeJson[]): { x: number; y: number } {
   let y = Infinity;
   for (const s of list) for (let i = 0; i + 1 < s.xy.length; i += 2) (x = Math.min(x, s.xy[i]!)), (y = Math.min(y, s.xy[i + 1]!));
   return { x, y };
+}
+
+/** The canvas's view as the page keeps it (x, y, scale). */
+async function viewOf(page: Page): Promise<string> {
+  return (await page.getAttribute("#ink", "data-view")) ?? "";
+}
+/** Asserts an element is wholly on the screen. */
+async function onScreen(page: Page, selector: string, what: string): Promise<void> {
+  const b = await page.locator(selector).boundingBox();
+  const vp = page.viewportSize()!;
+  assert(b !== null && b.x >= 0 && b.y >= 0 && b.x + b.width <= vp.width && b.y + b.height <= vp.height, what + " is not on the screen: " + JSON.stringify(b) + " in " + JSON.stringify(vp));
 }
 
 /** A cat's face, as three strokes in a w-wide box at x0, y0: the head with ears, two eyes, the mouth. */
@@ -283,6 +295,17 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
             }
           };
           await sel();
+          // One row, at every size: on a phone the count is a badge and the other actions are named icons.
+          const bar = (await page.locator("#select-bar").boundingBox())!;
+          assert(bar.height < 64 && bar.x >= 0 && bar.x + bar.width <= viewport.width, "the select bar is not one row on the screen: " + JSON.stringify(bar));
+          const mids = await page.locator("#select-bar > :is(button, .sel-badge):visible").evaluateAll((list) => list.map((b) => { const r = b.getBoundingClientRect(); return Math.round(r.top + r.height / 2); }));
+          assert(new Set(mids).size === 1, "the select bar's items are on more than one row: " + JSON.stringify(mids));
+          for (const nm of ["Duplicate", "Agent", "Delete", "Done: clear the selection"]) assert(await page.getByRole("button", { name: nm, exact: true }).isVisible(), "no visible button named " + nm);
+          for (const b of await page.locator("#select-bar > button:visible").all()) {
+            const bb = (await b.boundingBox())!;
+            assert(bb.width >= 44 && bb.height >= 44, "a select bar button is under 44 points: " + JSON.stringify(bb));
+          }
+          await page.screenshot({ path: join(shots, tag + "-objects-select-bar.png") });
           await page.click("#select-duplicate");
           await eventually("the copy on the server", async () => (await regions(page, base, pg)).length === 2, 15_000);
           const both = await regions(page, base, pg);
@@ -323,60 +346,149 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
         const pg = "held-300";
         const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, deviceScaleFactor: 2 });
         const page = await ctx.newPage();
-        const watch = watchPage(page);
-        const n = 300;
-        const per = 6;
-        // A real stroke (linje's fixture, a written letter), copied into each section's box: the ink a section hides is real-sized.
-        const real = JSON.parse(await readFile(join(import.meta.dir, "../../../packages/linje/src/fixtures/stroke-v1.json"), "utf8")) as StrokeJson & Record<string, unknown>;
-        const rx = Math.min(...real.xy.filter((_, k) => k % 2 === 0));
-        const ry = Math.min(...real.xy.filter((_, k) => k % 2 === 1));
-        const at = (id: string, x: number, y: number): Record<string, unknown> => ({ ...real, id, xy: real.xy.map((v, k) => Math.round((k % 2 === 0 ? v - rx + x : v - ry + y) * 100) / 100) });
-        const ops: unknown[] = [];
-        // Forty loose strokes in view: the ink the page shows at once.
-        for (let k = 0; k < 40; k++) ops.push({ op: "add", stroke: at("loose-" + k, 40 + (k % 10) * 40, 60 + Math.floor(k / 10) * 40) });
-        for (let i = 0; i < n; i++) for (let k = 0; k < per; k++) ops.push({ op: "add", stroke: at("h" + i + "-" + k, (i % 20) * 260 + 10 + k * 30, 400 + Math.floor(i / 20) * 140 + 20) });
-        for (let i = 0; i < ops.length; i += 200) assert((await page.request.post(base + "/api/ops", { data: { page: pg, ops: ops.slice(i, i + 200) } })).ok(), "POST /api/ops failed");
-        for (let i = 0; i < n; i++) {
-          const rid = "h" + i;
-          const strokeIds = Array.from({ length: per }, (_, k) => "h" + i + "-" + k);
-          await page.request.put(base + "/api/canvas/region", { data: { page: pg, region: { id: rid, rect: { x: (i % 20) * 260, y: 400 + Math.floor(i / 20) * 140, w: 220, h: 90 }, strokeIds } } });
-          await page.request.post(base + "/api/canvas/region/" + rid + "/result", { data: { page: pg, result: { kind: "latex", latex: "y_{" + i + "} = " + i } } });
+        try {
+          const watch = watchPage(page);
+          const n = 300;
+          const per = 6;
+          // A real stroke (linje's fixture, a written letter), copied into each section's box: the ink a section hides is real-sized.
+          const real = JSON.parse(await readFile(join(import.meta.dir, "../../../packages/linje/src/fixtures/stroke-v1.json"), "utf8")) as StrokeJson & Record<string, unknown>;
+          const rx = Math.min(...real.xy.filter((_, k) => k % 2 === 0));
+          const ry = Math.min(...real.xy.filter((_, k) => k % 2 === 1));
+          const at = (id: string, x: number, y: number): Record<string, unknown> => ({ ...real, id, xy: real.xy.map((v, k) => Math.round((k % 2 === 0 ? v - rx + x : v - ry + y) * 100) / 100) });
+          const ops: unknown[] = [];
+          // Forty loose strokes in view: the ink the page shows at once.
+          for (let k = 0; k < 40; k++) ops.push({ op: "add", stroke: at("loose-" + k, 40 + (k % 10) * 40, 60 + Math.floor(k / 10) * 40) });
+          for (let i = 0; i < n; i++) for (let k = 0; k < per; k++) ops.push({ op: "add", stroke: at("h" + i + "-" + k, (i % 20) * 260 + 10 + k * 30, 400 + Math.floor(i / 20) * 140 + 20) });
+          for (let i = 0; i < ops.length; i += 200) assert((await page.request.post(base + "/api/ops", { data: { page: pg, ops: ops.slice(i, i + 200) } })).ok(), "POST /api/ops failed");
+          for (let i = 0; i < n; i++) {
+            const rid = "h" + i;
+            const strokeIds = Array.from({ length: per }, (_, k) => "h" + i + "-" + k);
+            await page.request.put(base + "/api/canvas/region", { data: { page: pg, region: { id: rid, rect: { x: (i % 20) * 260, y: 400 + Math.floor(i / 20) * 140, w: 220, h: 90 }, strokeIds } } });
+            await page.request.post(base + "/api/canvas/region/" + rid + "/result", { data: { page: pg, result: { kind: "latex", latex: "y_{" + i + "} = " + i } } });
+          }
+          let bytes = 0;
+          let strokeBytes = 0;
+          page.on("response", (r) => {
+            if (!r.url().includes("/api/")) return;
+            void r.body().then((b) => {
+              bytes += b.length;
+              if (r.url().includes("/api/strokes")) strokeBytes += b.length;
+            }, () => undefined);
+          });
+          await page.goto(base + "/?page=" + pg + "&at=0,0,1");
+          await eventually("the first ink on the paper", async () => page.evaluate(() => performance.getEntriesByName("lara-first-ink").length > 0), 20_000);
+          await page.waitForLoadState("networkidle");
+          const firstInk = await page.evaluate(() => performance.getEntriesByName("lara-first-ink")[0]!.startTime);
+          const label = (await page.getAttribute("#ink", "aria-label")) ?? "";
+          const line = "page open, 300 converted sections of " + per + " strokes and 40 loose: " + (bytes / 1024).toFixed(0) + " KB from /api/ (" + (strokeBytes / 1024).toFixed(0) + " KB of strokes), first ink at " + firstInk.toFixed(0) + " ms; " + label;
+          console.log("measured " + line);
+          assert(label === "Canvas, 40 strokes, 300 sections", "the page loaded more than the ink that shows: " + label);
+          assert(strokeBytes < 400 * 1024, "the page's strokes took " + strokeBytes + " bytes: the hidden ink came with it");
+          await page.screenshot({ path: join(shots, "objects-held-300-open.png") });
+          // Show my ink: that section's ink is fetched then, and only it; hidden again, it leaves the page.
+          const asked: string[] = [];
+          page.on("request", (q) => void (q.url().includes("/api/strokes/section") && asked.push(q.url())));
+          const plate = (await page.locator('#overlay [data-plate="h0"]').boundingBox())!;
+          await page.evaluate(fingerTap, { x: plate.x + plate.width / 2, y: plate.y + plate.height / 2, id: pointer++ });
+          await eventually("its handle shows", async () => (await page.locator('#overlay .handle[aria-controls="card-h0"]').evaluate((h) => getComputedStyle(h).opacity)) === "1");
+          await page.locator('#overlay .handle[aria-controls="card-h0"]').click();
+          await page.locator("#card-h0").waitFor({ state: "visible" });
+          // The card is on the screen: pressing it never scrolls the overlay, which would pan the page away (the bug: the
+          // card was pushed down past every section below, far off the screen, and the press panned to sections 200+).
+          await onScreen(page, "#card-h0", "the open card");
+          const view0 = await viewOf(page);
+          await page.click('#card-h0 [data-act="show-ink"]');
+          await eventually("its 6 strokes fetched and drawn", async () => ((await page.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 46 strokes"), 15_000);
+          assert((await viewOf(page)) === view0, "Show my ink moved the view: " + view0 + " to " + (await viewOf(page)));
+          assert(asked.length === 1 && asked[0]!.includes("region=h0"), "the ink was asked for " + asked.length + " times: " + asked.join(" "));
+          await page.screenshot({ path: join(shots, "objects-held-300-show-ink.png") });
+          await page.click('#card-h0 [data-act="show-ink"]');
+          await eventually("hidden again, it leaves the page", async () => ((await page.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 40 strokes"), 15_000);
+          assert((await viewOf(page)) === view0, "hiding the ink again moved the view");
+          await page.keyboard.press("Escape");
+          await page.locator("#card-h0").waitFor({ state: "hidden" });
+          // The toggle's last PUT is on the server before the page is left (else leaving cancels it).
+          await eventually("the result shown again, on the server", async () => (await regions(page, base, pg)).find((x) => x.id === "h0")?.show === "result", 15_000);
+
+          // In the thick of the page (a section with sections all round it): no card button and no select action moves the view.
+          await page.goto(base + "/?page=" + pg + "&at=1410,1145,1");
+          await page.locator('#overlay [data-plate="h105"]').waitFor();
+          await page.waitForLoadState("networkidle");
+          const v = await viewOf(page);
+          const [vx, vy] = v.split(",").map(Number) as [number, number];
+          const sec = { x: 1300 - vx, y: 1100 - vy, w: 220, h: 90 };
+          const pickH105 = async (): Promise<void> => {
+            await page.evaluate(fingerTap, { x: sec.x + sec.w / 2, y: sec.y + sec.h / 2, id: pointer++ });
+            await eventually("its handle shows", async () => (await page.locator('#overlay .handle[aria-controls="card-h105"]').evaluate((h) => getComputedStyle(h).opacity)) === "1");
+            await page.locator('#overlay .handle[aria-controls="card-h105"]').click();
+            await page.locator("#card-h105").waitFor({ state: "visible" });
+            await onScreen(page, "#card-h105", "the open card in the thick of the page");
+          };
+          const still = async (what: string): Promise<void> => assert((await viewOf(page)) === v, what + " moved the view: " + v + " to " + (await viewOf(page)));
+          await pickH105();
+          await page.screenshot({ path: join(shots, "objects-held-300-card-mid.png") });
+          await page.click('#card-h105 [data-act="show-ink"]');
+          await eventually("its 6 strokes drawn", async () => ((await page.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 46 strokes"), 15_000);
+          await still("Show my ink");
+          await page.screenshot({ path: join(shots, "objects-held-300-show-ink-mid.png") });
+          await page.click('#card-h105 [data-act="show-ink"]');
+          await eventually("hidden again", async () => ((await page.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 40 strokes"), 15_000);
+          await still("Hiding my ink");
+          // Convert again: from the card's closed More row, the convert sheet opens beside the section.
+          await page.click("#card-h105 details.more > summary");
+          await page.click('#card-h105 [data-act="convert-again"]');
+          await page.locator("#region-menu").waitFor({ state: "visible" });
+          await onScreen(page, "#region-menu", "the convert sheet");
+          await still("Convert again");
+          await page.keyboard.press("Escape");
+          await page.locator("#region-menu").waitFor({ state: "detached" });
+          await still("Closing the convert sheet");
+          // Duplicate, then Delete and its Undo, from the select bar.
+          await chooseTool(page, "select");
+          const lasso = async (why: string): Promise<void> => {
+            await draw(page, penLoop(sec.x - 14, sec.y - 14, sec.w + 28, sec.h + 28));
+            try {
+              await eventually("one section selected (" + why + ")", async () => (await page.textContent("#select-count")) === "1 section selected");
+            } catch (e) {
+              await page.screenshot({ path: join(shots, "objects-held-300-select-failed.png") });
+              const box = { x: sec.x - 14, y: sec.y - 14, w: sec.w + 28, h: sec.h + 28 };
+              const shown = await page.locator("#overlay [data-plate]").evaluateAll((list, b) => list.flatMap((p) => { const r = p.getBoundingClientRect(); return r.right > b.x && r.left < b.x + b.w && r.bottom > b.y && r.top < b.y + b.h ? [(p as HTMLElement).dataset.plate + "@" + [r.left, r.top, r.width, r.height].map(Math.round).join(",")] : []; }), box);
+              const near = (await regions(page, base, pg)).filter((x) => x.rect.x + x.rect.w > 1286 && x.rect.x < 1534 && x.rect.y + x.rect.h > 1086 && x.rect.y < 1204).map((x) => x.id + "@" + [x.rect.x, x.rect.y, x.rect.w, x.rect.h].join(","));
+              console.log("select failed: plates in the lasso " + JSON.stringify(shown) + "; server regions there " + JSON.stringify(near) + "; view " + (await viewOf(page)) + " (was " + v + ")");
+              throw new Error((e as Error).message + "; the bar says " + JSON.stringify(await page.textContent("#select-count")) + ", hidden " + (await page.locator("#select-bar").isHidden()) + "; tool " + (await page.getAttribute("#ink", "aria-label")));
+            }
+          };
+          await lasso("to duplicate");
+          await still("Selecting");
+          await page.click("#select-duplicate");
+          await eventually("the copy on the server", async () => (await regions(page, base, pg)).length === n + 1, 15_000);
+        const copyId = (await regions(page, base, pg)).find((x) => !/^h\d+$/.test(x.id))!.id;
+          await eventually("the copy selected", async () => (await page.textContent("#select-count")) === "1 section selected");
+          await still("Duplicate");
+          await page.click("#select-done");
+          await page.focus("#ink");
+          await page.keyboard.press("Control+z");
+          await eventually("one undo takes the copy away", async () => (await regions(page, base, pg)).length === n, 15_000);
+          await still("Undo of the duplicate");
+          await lasso("to delete");
+          await page.click("#select-delete");
+          await eventually("the section deleted on the server", async () => !(await regions(page, base, pg)).some((x) => x.id === "h105"), 15_000);
+          await still("Delete");
+          await page.focus("#ink");
+          await page.keyboard.press("Control+z");
+          // The undo makes the section again in its place (under a new id, as the agent engine's undo of a remove does).
+          await eventually("one undo brings it back", async () => {
+            const back = await regions(page, base, pg);
+            return back.length === n && back.some((x) => x.state === "converted" && Math.abs(x.rect.x - 1300) < 0.5 && Math.abs(x.rect.y - 1100) < 0.5);
+          }, 15_000);
+          await eventually("its result on the paper again", async () => (await page.locator("#overlay [data-plate]").evaluateAll((list) => list.some((p) => (p.textContent ?? "").includes("105")))));
+          await still("Undo of the delete");
+          await page.screenshot({ path: join(shots, "objects-held-300-after-undo.png") });
+          noErrors(watch, "held 300");
+        } finally {
+          // A step that fails leaves no page open to write into the steps after it.
+          await ctx.close();
         }
-        let bytes = 0;
-        let strokeBytes = 0;
-        page.on("response", (r) => {
-          if (!r.url().includes("/api/")) return;
-          void r.body().then((b) => {
-            bytes += b.length;
-            if (r.url().includes("/api/strokes")) strokeBytes += b.length;
-          }, () => undefined);
-        });
-        await page.goto(base + "/?page=" + pg + "&at=0,0,1");
-        await eventually("the first ink on the paper", async () => page.evaluate(() => performance.getEntriesByName("lara-first-ink").length > 0), 20_000);
-        await page.waitForLoadState("networkidle");
-        const firstInk = await page.evaluate(() => performance.getEntriesByName("lara-first-ink")[0]!.startTime);
-        const label = (await page.getAttribute("#ink", "aria-label")) ?? "";
-        const line = "page open, 300 converted sections of " + per + " strokes and 40 loose: " + (bytes / 1024).toFixed(0) + " KB from /api/ (" + (strokeBytes / 1024).toFixed(0) + " KB of strokes), first ink at " + firstInk.toFixed(0) + " ms; " + label;
-        console.log("measured " + line);
-        assert(label === "Canvas, 40 strokes, 300 sections", "the page loaded more than the ink that shows: " + label);
-        assert(strokeBytes < 400 * 1024, "the page's strokes took " + strokeBytes + " bytes: the hidden ink came with it");
-        await page.screenshot({ path: join(shots, "objects-held-300-open.png") });
-        // Show my ink: that section's ink is fetched then, and only it; hidden again, it leaves the page.
-        const asked: string[] = [];
-        page.on("request", (q) => void (q.url().includes("/api/strokes/section") && asked.push(q.url())));
-        const plate = (await page.locator('#overlay [data-plate="h0"]').boundingBox())!;
-        await page.evaluate(fingerTap, { x: plate.x + plate.width / 2, y: plate.y + plate.height / 2, id: pointer++ });
-        await eventually("its handle shows", async () => (await page.locator('#overlay .handle[aria-controls="card-h0"]').evaluate((h) => getComputedStyle(h).opacity)) === "1");
-        await page.locator('#overlay .handle[aria-controls="card-h0"]').click();
-        await page.locator("#card-h0").waitFor({ state: "visible" });
-        await page.click('#card-h0 [data-act="show-ink"]');
-        await eventually("its 6 strokes fetched and drawn", async () => ((await page.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 46 strokes"), 15_000);
-        assert(asked.length === 1 && asked[0]!.includes("region=h0"), "the ink was asked for " + asked.length + " times: " + asked.join(" "));
-        await page.screenshot({ path: join(shots, "objects-held-300-show-ink.png") });
-        await page.click('#card-h0 [data-act="show-ink"]');
-        await eventually("hidden again, it leaves the page", async () => ((await page.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 40 strokes"), 15_000);
-        noErrors(watch, "held 300");
-        await ctx.close();
       });
     }
 

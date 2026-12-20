@@ -31,7 +31,7 @@ import { fakeModel } from "../../../packages/uttag/src/index.ts";
 import { BUILTIN_HAND, withScript, write } from "../../../packages/handstil/src/index.ts";
 import { strokeToJson } from "../../../packages/linje/src/index.ts";
 import { checkKeyboard } from "./keyboard.ts";
-import { openMenu, openMore, chooseTool, closeMenu, PANEL, pressDot } from "./notebook.ts";
+import { openMenu, chooseTool, chooseTip, closeMenu, openPenRow, PANEL, pressDot } from "./notebook.ts";
 import { strokeJson } from "../../../apps/lara-delat/src/agent-fixture.ts";
 import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
 
@@ -290,14 +290,14 @@ function composed(mode: "keep" | "compare"): { inked: number; differ: number; wh
 export async function liftSteps(suite: Suite, browser: Browser, shots: string): Promise<void> {
   const s = await feelServer();
   try {
-    await suite.step("pen feel: the stroke at the lift is the last frame's ink, pixel for pixel (pen and pencil)", async () => {
+    await suite.step("pen feel: the stroke at the lift is the last frame's ink, pixel for pixel (the pen, with its pen tip and its pencil tip)", async () => {
       const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, deviceScaleFactor: 2, hasTouch: true });
       const page = await ctx.newPage();
       const watch = watchPage(page);
       await page.goto(s.base + "/?page=lift");
       await page.locator("#ink").waitFor();
       for (const tool of ["pen", "pencil"]) {
-        if (tool === "pencil") await chooseTool(page, "pencil");
+        if (tool === "pencil") await chooseTip(page, "pencil");
         const before = await strokeCount(page);
         const pts = Array.from({ length: 40 }, (_, i) => ({ x: 200 + i * 9, y: 300 + Math.sin(i / 4) * 40 + (tool === "pencil" ? 200 : 0), p: 0.2 + 0.5 * Math.abs(Math.sin(i / 6)) }));
         const id = nextId++;
@@ -340,8 +340,7 @@ export async function penSteps(suite: Suite, browser: Browser, shots: string): P
           const pg = "pen-" + name + "-" + scheme;
           await page.goto(s.base + "/?page=" + pg);
           await page.locator("#ink").waitFor();
-          await openMore(page);
-          await page.click("#pen-more > summary");
+          await openPenRow(page);
           await page.locator("#nb-pen .pen-pad").waitFor();
           const sharedBefore = ((await (await page.request.get(s.base + "/api/settings")).json()) as { writing?: unknown }).writing;
           await page.locator("#nb-pen").getByRole("button", { name: "Fineliner", exact: true }).click();
@@ -361,8 +360,7 @@ export async function penSteps(suite: Suite, browser: Browser, shots: string): P
           const st = (await stored(page, s.base, pg)).at(-1)!;
           assert(st.tool === "marker" && Math.abs(st.baseWidth - 3) < 1e-6, "the stroke is not the fineliner's: " + st.tool + " " + st.baseWidth);
           // Only on this device: the Mac goes back to what it had before; this device keeps the fineliner.
-          await openMore(page);
-          if (!(await page.locator("#pen-more").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#pen-more > summary");
+          await openPenRow(page);
           await page.locator(PANEL).getByRole("button", { name: "Only on this device" }).click();
           await eventually("kept here only", async () => ((await page.textContent("#nb-pen .writing-said p")) ?? "").startsWith("Kept on this device only."));
           const after = (await (await page.request.get(s.base + "/api/settings")).json()) as { writing?: unknown };
@@ -370,6 +368,18 @@ export async function penSteps(suite: Suite, browser: Browser, shots: string): P
           assert((await page.evaluate(() => localStorage.getItem("lara.writing.thisDevice"))) !== null, "this device keeps no pen of its own");
           await page.locator(PANEL).getByRole("button", { name: "Use everywhere" }).click();
           await eventually("shared again", async () => ((await page.textContent("#nb-pen .writing-said p")) ?? "").startsWith("Saved for all your devices."));
+          // Steady the line (by keys) and Draw a little ahead: each kept for every device, then put back.
+          const penNow = async (): Promise<{ steady?: number; predict?: boolean }> => ((await (await page.request.get(s.base + "/api/settings")).json()) as { writing?: { pen?: { steady?: number; predict?: boolean } } }).writing?.pen ?? {};
+          const steadyBefore = (await penNow()).steady;
+          await page.focus("#nb-pen #pen-steady");
+          await page.keyboard.press("ArrowRight");
+          await eventually("Steady the line kept", async () => (await penNow()).steady !== steadyBefore);
+          await page.keyboard.press("ArrowLeft");
+          await eventually("Steady the line put back", async () => (await penNow()).steady === steadyBefore);
+          await page.click("#nb-pen #pen-ahead");
+          await eventually("Draw a little ahead kept", async () => (await penNow()).predict === true && (await page.getAttribute("#nb-pen #pen-ahead", "aria-checked")) === "true");
+          await page.click("#nb-pen #pen-ahead");
+          await eventually("Draw a little ahead off again", async () => (await penNow()).predict !== true);
           // Back to the plain pen for the next size.
           await page.locator("#nb-pen").getByRole("button", { name: "Pen", exact: true }).click();
           await eventually("Pen pressed", async () => (await page.locator("#nb-pen").getByRole("button", { name: "Pen", exact: true }).getAttribute("aria-pressed")) === "true");

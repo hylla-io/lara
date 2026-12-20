@@ -145,15 +145,18 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         assert(!(await page.locator("#note-tutor").isVisible()), "the tutor shows on the canvas at rest");
         await openMenu(page);
         assert(!(await page.locator("#nb-more").evaluate((d: HTMLDetailsElement) => d.open)), "More is open at first");
-        const shown = await page.locator(PANEL + " .menu-tools > .nb-rows > li").evaluateAll((ls) =>
+        const pillOn = await page.locator("#toolpill").isVisible();
+        const shown = await page.locator(PANEL + " .menu-tools > .nb-rows > li:not([hidden])").evaluateAll((ls) =>
           ls.flatMap((li) => [...li.querySelectorAll<HTMLElement>(":scope > button, :scope > .btns > button, :scope > details > summary > .t > b")].map((e) => e.textContent?.trim() ?? "")),
         );
-        assert(JSON.stringify(shown) === JSON.stringify(["New page", "Mark to convert", "Undo", "Redo", "Paper", "Agent", "More"]), "the daily items: " + JSON.stringify(shown));
+        // With the tools on the page, the menu does not say Mark to convert, Undo or Redo again (the pill holds them).
+        const daily = pillOn ? ["New page", "Paper", "Agent", "More"] : ["New page", "Mark to convert", "Undo", "Redo", "Paper", "Agent", "More"];
+        assert(JSON.stringify(shown) === JSON.stringify(daily), "the daily items (tools on the page: " + pillOn + "): " + JSON.stringify(shown));
         // Pages and projects are the Library's: the menu leads there first, and lists neither.
         assert((await page.locator(PANEL + " > *:not([hidden])").first().getAttribute("id")) === "shell-library", "‹ Library is not the menu's first row");
         assert((await page.locator(PANEL + " #page-list, " + PANEL + " #projects, " + PANEL + " #pages").count()) === 0, "the menu still lists pages or projects");
         // Every first-level item is an icon and a word, at least 44 points tall.
-        const rows = await page.locator(PANEL + " .menu-tools > .nb-rows > li").evaluateAll((ls) =>
+        const rows = await page.locator(PANEL + " .menu-tools > .nb-rows > li:not([hidden])").evaluateAll((ls) =>
           ls.flatMap((li) => [...li.querySelectorAll<HTMLElement>(":scope > button, :scope > .btns > button, :scope > details > summary")].map((e) => ({ icon: e.querySelector("svg") !== null, h: e.getBoundingClientRect().height, t: e.textContent?.trim() ?? "" }))),
         );
         for (const r of rows) assert(r.icon && r.h >= 44, "a first-level item without an icon or under 44 points: " + JSON.stringify(r));
@@ -164,7 +167,8 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         for (const hidden of ['[data-tool="pen"]', '[data-ink="red"]', "#tools-switch", "#clear-page", '[data-paper="grid"]']) assert(!(await page.locator(PANEL + " " + hidden).isVisible()), hidden + " shows outside More");
         await page.screenshot({ path: join(shots, name + "-agent-menu.png") });
         await page.click("#nb-more > summary");
-        await page.locator(PANEL + ' [data-tool="pen"]').waitFor({ state: "visible" });
+        await page.locator(PANEL + (pillOn ? ' [data-tool="text"]' : ' [data-tool="pen"]')).waitFor({ state: "visible" });
+        if (pillOn) assert(!(await page.locator(PANEL + ' [data-tool="pen"]').isVisible()), "with the tools on the page, More repeats the Pen");
         await page.screenshot({ path: join(shots, name + "-agent-menu-more.png") });
         await page.click("#nb-more > summary");
         await noSideways(page, "menu");

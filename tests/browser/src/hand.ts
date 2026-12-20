@@ -71,7 +71,7 @@ export async function writeAndNext(page: Page): Promise<string> {
   return before;
 }
 
-type Stored = { progress?: { entries?: Record<string, { status?: string; samples?: { baseline: number; xHeight: number; scale?: number; strokes: { samples: { x: number; y: number }[] }[] }[] }>; walk?: { patches?: Record<string, unknown[]>; handEdits?: unknown[]; setup?: { allCaps?: boolean }; turn?: number; zoom?: number } } | null };
+type Stored = { progress?: { entries?: Record<string, { status?: string; samples?: { baseline: number; xHeight: number; scale?: number; strokes: { samples: { x: number; y: number }[] }[] }[] }>; walk?: { patches?: Record<string, unknown[]>; handEdits?: unknown[]; setup?: { allCaps?: boolean; handed?: string }; turn?: number; zoom?: number; done?: string[] } } | null };
 export async function stored(page: Page, base: string): Promise<Stored> {
   return (await (await page.request.get(base + "/api/hand")).json()) as Stored;
 }
@@ -98,14 +98,15 @@ export async function onTheLine(page: Page, base: string, word: string): Promise
 }
 
 export async function handSteps(suite: SuiteType, page: Page, base: string, watch: { take(): string[] }): Promise<void> {
-  await suite.step("hand: /hand.html opens on its calm start: one primary action and two plain choices", async () => {
+  await suite.step("hand: /hand.html opens on its calm start: one primary action and the rows; which hand and all caps live in the hand's settings", async () => {
     await page.goto(base + "/hand.html");
     await eventually("the gist", async () => !((await page.textContent("#start-gist")) ?? "").startsWith("Loading"));
     await page.waitForLoadState("networkidle");
     assert((await page.locator(".btn.primary:visible").count()) === 1, "the start has more or less than one primary action");
     assert((await page.textContent("#start-train")) === "Start training", "the action: " + (await page.textContent("#start-train")));
-    assert(await page.locator("#start [data-all-caps]").isVisible(), "no all-caps switch at the start");
-    assert((await page.locator('#start [data-handed="right"]').getAttribute("aria-pressed")) === "true", "right-handed is not the default");
+    assert((await page.locator("#start [data-all-caps], #start [data-handed]").count()) === 0, "which hand or all caps is on the start too");
+    assert((await page.locator("[data-all-caps]").count()) === 1 && (await page.locator("[data-handed]").count()) === 2, "which hand or all caps is not there once");
+    assert((await page.locator('#place [data-handed="right"]').getAttribute("aria-pressed")) === "true", "right-handed is not the default");
     noErrors(watch, "opening /hand.html");
   });
 

@@ -21,6 +21,7 @@ import type { ModelsStore } from "./models-store.ts";
 import { keptSettings } from "./speech-route.ts";
 import { API_MODELS_READ_CHECK, type ReadCheckAnswer } from "./reader-check-route.ts";
 import { thinkWords } from "lara-delat";
+import { type DirectRoute, directIds, directModelOf, isDirectRoute, thinkable } from "./direct-models.ts";
 
 export { API_MODELS_READ_CHECK } from "./reader-check-route.ts";
 
@@ -31,6 +32,9 @@ export interface ThinkView {
 }
 
 export const API_MODELS = "/api/models";
+/** "Let it think" on, for a model straight to Anthropic or OpenAI: what both companies' docs say, nothing measured here. */
+export const DIRECT_THINK_WORDS = "Thinking is on: slower, and its thinking is paid as output tokens.";
+
 export const isModelsPath = (path: string): boolean => path === API_MODELS || path === API_MODELS_READ_CHECK;
 export const modelsMethods = (path: string = API_MODELS): readonly string[] => (path === API_MODELS_READ_CHECK ? ["POST"] : ["GET", "PUT"]);
 
@@ -48,6 +52,8 @@ export interface OptionView {
   readonly price: PriceView;
   /** For listening and fixing: what this choice sends where. */
   readonly sends?: string;
+  /** Straight to a company: true when "Let it think" can turn this model's thinking off and on (direct-models.ts). */
+  readonly think?: boolean;
 }
 
 export interface RouteView {
@@ -91,7 +97,7 @@ export interface JobView {
   readonly editable: boolean;
   /** Chosen in another section of Settings: the row links there ("Change in Speech"). */
   readonly changeIn?: "speech";
-  /** "Let it think", for a chat model reached through OpenRouter; absent where it does not apply (Claude Code). */
+  /** "Let it think", for a chat model through OpenRouter or straight to a company whose docs give a switch; absent elsewhere (Claude Code, a model that always thinks). */
   readonly think?: ThinkView;
 }
 
@@ -104,6 +110,8 @@ export interface ModelsView {
 export interface Reach {
   readonly openrouter: boolean;
   readonly openai: boolean;
+  /** ANTHROPIC_API_KEY is set: Anthropic's own API, straight from the Mac. Left out: not reachable. */
+  readonly anthropic?: boolean;
   readonly claudeCode: boolean;
 }
 
@@ -122,10 +130,11 @@ const ROUTE_WORDS: Readonly<Record<string, string>> = {
   openrouter: "On your Mac, through OpenRouter",
   "claude-code": "On your Mac, through Claude Code",
   openai: "On your Mac, straight to OpenAI",
+  anthropic: "On your Mac, straight to Anthropic",
   "same-as-tutor": "The tutor's choice",
 };
 
-const ROUTE_NAMES: Readonly<Record<string, string>> = { openrouter: "OpenRouter", "claude-code": "Claude Code", openai: "OpenAI", "same-as-tutor": "the tutor's choice" };
+const ROUTE_NAMES: Readonly<Record<string, string>> = { openrouter: "OpenRouter", "claude-code": "Claude Code", openai: "OpenAI", anthropic: "Anthropic", "same-as-tutor": "the tutor's choice" };
 
 const listWords = (items: readonly string[]): string => (items.length <= 1 ? (items[0] ?? "") : items.slice(0, -1).join(", ") + " or " + items[items.length - 1]);
 const companiesOf = (slugs: readonly string[]): string => listWords([...new Set(slugs.map((s) => PROVIDER_COMPANIES[s] ?? s))]);
@@ -134,10 +143,17 @@ const unique = (xs: readonly (string | null | undefined)[]): string[] => [...new
 function to(route: string, providers: readonly string[], purpose: "chat" | "embed"): string {
   if (route === "claude-code") return "Anthropic, through Claude Code on your Mac";
   if (route === "openai") return "OpenAI";
+  if (route === "anthropic") return "Anthropic";
   return companiesOf(providers.length > 0 ? providers : ALLOWED_PROVIDERS[purpose]) + ", through OpenRouter";
 }
 
-const chatOptions = (route: string, models: readonly string[]): OptionView[] => models.map((model) => ({ model, price: chatPrice(route, model) }));
+/** A direct model's name ("Claude Opus 5.5"), for a choice whose id does not read as words. */
+const directName = (route: string, model: string | null): { name: string } | Record<string, never> => {
+  const d = model === null ? undefined : directModelOf(route, model);
+  return d === undefined ? {} : { name: d.name };
+};
+const chatOptions = (route: string, models: readonly string[]): OptionView[] =>
+  models.map((model) => ({ model, ...directName(route, model), price: chatPrice(route, model), ...(isDirectRoute(route) && thinkable(route, model) ? { think: true } : {}) }));
 
 export interface ViewInput {
   readonly start: StartModels;
@@ -156,8 +172,13 @@ export interface ViewInput {
 export function modelsView(input: ViewInput): ModelsView {
   const eff = effectiveModels(input.start, input.saved);
   const { start, reach, saved } = input;
-  const chatRoutes = (offer: (route: "openrouter" | "claude-code") => RouteView): RouteView[] =>
-    [...(reach.openrouter ? [offer("openrouter")] : []), ...(reach.claudeCode ? [offer("claude-code")] : [])];
+  // Each route only when this Mac can reach it: a key's name set, never its value.
+  const chatRoutes = (offer: (route: "openrouter" | "claude-code" | DirectRoute) => RouteView): RouteView[] => [
+    ...(reach.openrouter ? [offer("openrouter")] : []),
+    ...(reach.claudeCode ? [offer("claude-code")] : []),
+    ...(reach.anthropic === true ? [offer("anthropic")] : []),
+    ...(reach.openai ? [offer("openai")] : []),
+  ];
   const spendOf = (job: ViewJob): JobSpend | null => input.spend[job] ?? null;
 
   // Reading.
@@ -166,10 +187,11 @@ export function modelsView(input: ViewInput): ModelsView {
   const read: JobView = {
     job: "read",
     title: TITLES.read,
-    routes: chatRoutes((route) => ({ route, words: ROUTE_WORDS[route]!, options: chatOptions(route, route === "openrouter" ? readOr : readCc), other: route === "openrouter" })),
+    routes: chatRoutes((route) => ({ route, words: ROUTE_WORDS[route]!, options: chatOptions(route, route === "openrouter" ? readOr : route === "claude-code" ? readCc : directIds(route)), other: route === "openrouter" })),
     route: eff.read.route,
     where: ROUTE_WORDS[eff.read.route]!,
     model: eff.read.model,
+    ...directName(eff.read.route, eff.read.model),
     price: eff.read.model === null ? PRICE_NOT_KNOWN : chatPrice(eff.read.route, eff.read.model),
     sends: "Your writing goes as a picture to " + to(eff.read.route, eff.read.providers, "chat") + ".",
     allowedProviders: ALLOWED_PROVIDERS.chat,
@@ -188,11 +210,12 @@ export function modelsView(input: ViewInput): ModelsView {
     title: TITLES[job],
     routes: [
       ...(job === "explainer" || job === "agent" ? [{ route: "same-as-tutor", words: ROUTE_WORDS["same-as-tutor"]!, options: [], other: false }] : []),
-      ...chatRoutes((route) => ({ route, words: ROUTE_WORDS[route]!, options: chatOptions(route, route === "openrouter" ? tutorOr : [CLAUDE_TUTOR_MODEL]), other: route === "openrouter" })),
+      ...chatRoutes((route) => ({ route, words: ROUTE_WORDS[route]!, options: chatOptions(route, route === "openrouter" ? tutorOr : route === "claude-code" ? [CLAUDE_TUTOR_MODEL] : directIds(route)), other: route === "openrouter" })),
     ],
     route: c?.route ?? null,
     where: c === null ? "Off: no model is chosen" : ROUTE_WORDS[c.route]!,
     model: c?.model ?? null,
+    ...(c === null ? {} : directName(c.route, c.model)),
     price: c === null ? PRICE_NOT_KNOWN : chatPrice(c.route, c.model),
     sends: c === null ? "Nothing is sent." : sendsWhat + " go to " + to(c.route, c.providers, "chat") + ".",
     allowedProviders: ALLOWED_PROVIDERS.chat,
@@ -305,14 +328,17 @@ export function modelsView(input: ViewInput): ModelsView {
   const agent: JobView = agentSame
     ? { ...agentBase, route: "same-as-tutor", where: ROUTE_WORDS["same-as-tutor"]!, sends: eff.tutor === null ? "Nothing is sent: Tidy, Line these up and Make this a section work by rule." : "With the tutor's model: " + agentBase.sends.charAt(0).toLowerCase() + agentBase.sends.slice(1) }
     : agentBase;
-  // "Let it think": only a chat model through OpenRouter is told; a job on the tutor's choice follows the tutor's row.
-  const thinkView = (on: boolean): ThinkView => ({ on, words: on ? thinkWords() : null });
+  // "Let it think": a chat model through OpenRouter, or a direct one with a switch, is told; a job on the tutor's choice follows the tutor's row.
+  // The measured words are of one model through OpenRouter (lara-delat think.ts); straight to a company, they say only what its docs say:
+  // thinking is paid as output tokens (https://platform.claude.com/docs/en/build-with-claude/thinking,
+  // https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create).
+  const thinkView = (on: boolean, route: string = "openrouter"): ThinkView => ({ on, words: on ? (isDirectRoute(route) ? DIRECT_THINK_WORDS : thinkWords()) : null });
   const ownChat = (c: Effective["explainer"]): ChatChoiceLike | null => (c === "same-as-tutor" ? null : c);
   const thinkOf: Partial<Record<ViewJob, ThinkView>> = {
-    ...(eff.read.route === "openrouter" ? { read: thinkView(eff.read.think === true) } : {}),
-    ...(eff.tutor?.route === "openrouter" ? { tutor: thinkView(eff.tutor.think !== false) } : {}),
-    ...(ownChat(eff.explainer)?.route === "openrouter" ? { explainer: thinkView(ownChat(eff.explainer)!.think !== false) } : {}),
-    ...(ownChat(eff.agent)?.route === "openrouter" ? { agent: thinkView(ownChat(eff.agent)!.think !== false) } : {}),
+    ...(thinkable(eff.read.route, eff.read.model) ? { read: thinkView(eff.read.think === true, eff.read.route) } : {}),
+    ...(eff.tutor !== null && thinkable(eff.tutor.route, eff.tutor.model) ? { tutor: thinkView(eff.tutor.think !== false, eff.tutor.route) } : {}),
+    ...(ownChat(eff.explainer) !== null && thinkable(ownChat(eff.explainer)!.route, ownChat(eff.explainer)!.model) ? { explainer: thinkView(ownChat(eff.explainer)!.think !== false, ownChat(eff.explainer)!.route) } : {}),
+    ...(ownChat(eff.agent) !== null && thinkable(ownChat(eff.agent)!.route, ownChat(eff.agent)!.model) ? { agent: thinkView(ownChat(eff.agent)!.think !== false, ownChat(eff.agent)!.route) } : {}),
     ...(fixId === "chat" ? { fix: thinkView(eff.fixThink === true) } : {}),
   };
   const withThink = (j: JobView): JobView => (thinkOf[j.job] !== undefined ? { ...j, think: thinkOf[j.job]! } : j);
@@ -340,11 +366,12 @@ export function patchRefusal(patch: ModelsPatch, reach: Reach): { error: "provid
   for (const [job, c] of Object.entries(patch) as [ModelJob, JobChoice | null][]) {
     if (c === null) continue;
     const routes: readonly string[] =
-      job === "read" || job === "tutor" ? ["openrouter", "claude-code"] : job === "explainer" || job === "agent" ? ["same-as-tutor", "openrouter", "claude-code"] : job === "meaning" ? ["openrouter", "openai"] : [];
+      job === "read" || job === "tutor" ? ["openrouter", "claude-code", "anthropic", "openai"] : job === "explainer" || job === "agent" ? ["same-as-tutor", "openrouter", "claude-code", "anthropic", "openai"] : job === "meaning" ? ["openrouter", "openai"] : [];
     if (c.route !== undefined) {
       if (!routes.includes(c.route)) return bad(TITLES[job] + " cannot use " + (ROUTE_NAMES[c.route] ?? c.route) + ".");
       if (c.route === "openrouter" && !reach.openrouter) return bad("OpenRouter has no key on this Mac, so it cannot be chosen.");
       if (c.route === "openai" && !reach.openai) return bad("OpenAI has no key on this Mac, so it cannot be chosen.");
+      if (c.route === "anthropic" && reach.anthropic !== true) return bad("Anthropic has no key on this Mac, so it cannot be chosen.");
       if (c.route === "claude-code" && !reach.claudeCode) return bad("Claude Code is not set up on this Mac, so it cannot be chosen.");
     }
     // Listening and fixing are kept by Settings › Speech (speech-route.ts): one setting, one place to change it.
@@ -365,8 +392,11 @@ export function patchRefusal(patch: ModelsPatch, reach: Reach): { error: "provid
       if (c.route === "claude-code") {
         const allowed: readonly string[] = job === "read" ? STRIPPED_MODELS : [CLAUDE_TUTOR_MODEL];
         if (!allowed.includes(c.model)) return bad("Through Claude Code, " + TITLES[job].toLowerCase() + " uses " + allowed.join(", ") + ".");
+      } else if (isDirectRoute(c.route) && job !== "meaning") {
+        // Straight to a company, a chat job takes only a listed model: its price and thinking switch are known.
+        if (directModelOf(c.route, c.model) === undefined) return bad("Straight to " + ROUTE_NAMES[c.route] + ", " + TITLES[job].toLowerCase() + " uses " + directIds(c.route).join(", ") + ".");
       } else if (!(c.route === "openai" ? OPENAI_ID : OPENROUTER_ID).test(c.model)) return bad("A model id is like " + (job === "meaning" ? EXAMPLE_EMBED_MODEL : EXAMPLE_READ_MODEL) + ".");
-    } else if (c.route === "openrouter" || c.route === "openai") return bad("Name the model with the route.");
+    } else if (c.route === "openrouter" || c.route === "openai" || c.route === "anthropic") return bad("Name the model with the route.");
     for (const f of c.fallbacks ?? []) if (!OPENROUTER_ID.test(f)) return bad("A model id is like " + EXAMPLE_READ_MODEL + ".");
   }
   return null;

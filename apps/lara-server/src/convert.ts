@@ -300,13 +300,12 @@ export function createConverter(deps: ConverterDeps): Converter {
       }
     }
     if (outcome.ok) {
-      const settings = await deps.canvas.settings();
       try {
         const model =
           outcome.result.kind !== "image"
             ? { ...(outcome.model !== undefined ? { model: outcome.model.slice(0, 200) } : {}), ...(outcome.via !== undefined ? { via: outcome.via } : {}), ...(outcome.cost !== undefined ? { cost: outcome.cost } : {}) }
             : {};
-        await deps.canvas.setState(page, id, { state: "converted", result: outcome.result, by: "reader", ...model }, { hideStrokes: settings.ink.keep === "drop-after-convert" });
+        await deps.canvas.setState(page, id, { state: "converted", result: outcome.result, by: "reader", ...model });
       } catch (e) {
         if (!(e instanceof CanvasInputError)) throw e;
         await deps.canvas.setState(page, id, { state: "failed", error: "the reader's answer is too large to keep; mark a smaller region" });

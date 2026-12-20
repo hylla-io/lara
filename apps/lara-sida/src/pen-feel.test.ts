@@ -70,9 +70,9 @@ describe("the pen's readings as they come", () => {
 });
 
 describe("the style", () => {
-  test("the Pen takes the profile's tip and width; the Pencil stays a pencil", () => {
-    expect(penStyle("pen", { tip: "fineliner", width: 3 }, 1, 1)).toEqual({ tool: "marker", baseWidth: 3 });
-    expect(penStyle("pen", { tip: "pen", width: 3 }, 0.5, 2)).toEqual({ tool: "pen", baseWidth: 0.75 });
-    expect(penStyle("pencil", { tip: "fineliner", width: 4 }, 1, 1)).toEqual({ tool: "pencil", baseWidth: 4 });
+  test("the Pen takes the profile's tip and width; a pencil is a tip", () => {
+    expect(penStyle({ tip: "fineliner", width: 3 }, 1, 1)).toEqual({ tool: "marker", baseWidth: 3 });
+    expect(penStyle({ tip: "pen", width: 3 }, 0.5, 2)).toEqual({ tool: "pen", baseWidth: 0.75 });
+    expect(penStyle({ tip: "pencil", width: 4 }, 1, 1)).toEqual({ tool: "pencil", baseWidth: 4 });
   });
 });

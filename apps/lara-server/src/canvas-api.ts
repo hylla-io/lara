@@ -6,7 +6,7 @@
  * output.
  */
 import type { Block } from "blicka";
-import { ContractError, isConvertWant, isPageId, isRecord, isSha256Hex, isUuid, readCanvasId, readPortalShape, readRegionResult, readRegionShape, readSettingsPatch, readView, type RegionResult, sha256Hex, stepLines } from "lara-delat";
+import { ContractError, inkKeepRead, isConvertWant, isPageId, isRecord, isSha256Hex, isUuid, readCanvasId, readPortalShape, readRegionResult, readRegionShape, readSettingsPatch, readView, type RegionResult, sha256Hex, stepLines } from "lara-delat";
 import { checkStepsBody, mathLines } from "lara-sida";
 import type { BlobStore } from "./blobs.ts";
 import { CanvasInputError, CanvasRemovedError, type CanvasStore } from "./canvas.ts";
@@ -54,7 +54,7 @@ export interface CanvasApi {
   put(path: string, raw: string): Promise<Response | null>;
   post(path: string, raw: string): Promise<Response | null>;
   delete(path: string, query: URLSearchParams): Promise<Response | null>;
-  /** false when the settings say ink is never stored ("never-store"). */
+  /** Whether ink is stored: always now ("never-store" is retired and read as keep, lara-delat inkKeepRead). */
   inkStored(): Promise<boolean>;
 }
 
@@ -175,8 +175,8 @@ export function createCanvasApi(deps: CanvasApiDeps): CanvasApi {
     }
     // A device inside Zephium wrote this change to its log under this id too (applet-api.ts): one entry is kept.
     const entryId = isUuid(got.body.entry) ? got.body.entry : undefined;
-    const settings = await canvas.settings();
-    const now = await canvas.setState(got.page, id, { state: "converted", result, by: "person" }, { hideStrokes: settings.ink.keep === "drop-after-convert", ...(entryId !== undefined ? { entryId } : {}) });
+    // The ink stays: dropping it once converted is Settings › Storage's time choice, swept by the Mac (canvas.ts).
+    const now = await canvas.setState(got.page, id, { state: "converted", result, by: "person" }, entryId !== undefined ? { entryId } : {});
     if (now === null) return problem(404, "not-found", "the page has no region " + id);
     const changed = before !== undefined && (before.text !== result.text || before.latex !== result.latex) && (result.text !== undefined || result.latex !== undefined);
     if (reason !== null && changed && deps.correct !== undefined) {
@@ -239,7 +239,8 @@ export function createCanvasApi(deps: CanvasApiDeps): CanvasApi {
 
   return {
     async inkStored() {
-      return (await canvas.settings()).ink.keep !== "never-store";
+      // Retired "never-store" reads as keep (lara-delat inkKeepRead): ink is always stored, and nothing is read to say so.
+      return inkKeepRead(undefined) === "keep";
     },
     async get(path, query) {
       if (path === API_SETTINGS) return json(200, await canvas.settings());

@@ -17,7 +17,12 @@
 export const ALLOWED_OPENROUTER_PROVIDERS: readonly string[] = ["wafer", "sail-research", "together", "google-vertex", "google-ai-studio"];
 /** The providers a speech fixer's chat model may run on, in this order and no other. */
 export const SPEECH_CHAT_PROVIDERS: readonly string[] = ["wafer", "sail-research", "together"];
-/** The providers a listener on OpenRouter may run on: Together only (the owner's choice for Whisper and Parakeet). */
+/**
+ * The providers a listener on OpenRouter may run on: Together only (the owner's choice for Whisper and Parakeet). The
+ * chat order (wafer, sail-research, together) would apply where those serve the model, but this repository records
+ * only Together serving Whisper large v3 and Parakeet TDT (packages/tal catalog.ts and README); Wafer and Sail Research
+ * are not recorded as serving either, and that is unverified.
+ */
 export const SPEECH_LISTEN_PROVIDERS: readonly string[] = ["together"];
 /** Hosts a listener or a fixer may be sent to directly. */
 export const SPEECH_HOSTS: readonly string[] = ["openrouter.ai", "api.openai.com"];

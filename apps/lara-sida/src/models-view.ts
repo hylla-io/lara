@@ -36,8 +36,11 @@ function keepLocal(all: Record<string, Choice>): Promise<boolean> {
   return deviceKeep.set(LOCAL_KEY, Object.keys(all).length === 0 ? null : JSON.stringify(all));
 }
 
-/** Mounts the section into its list; hidden until the Mac answers. */
-export function mountModels(section: HTMLElement, list: HTMLElement, failed: HTMLElement): { load(): Promise<void> } {
+/**
+ * Mounts the section into its list; hidden until the Mac answers. extra gives a job's row what Settings keeps beside the
+ * model (search by meaning's switch; the model this device uses with the Mac off), so each thing is said in one row.
+ */
+export function mountModels(section: HTMLElement, list: HTMLElement, failed: HTMLElement, extra: (job: string) => readonly HTMLElement[] = () => []): { load(): Promise<void> } {
   let jobs: JobView[] = [];
   /** The last words said under each job, and what it offers next. */
   const said = new Map<string, { words: string; offer: "only-here" | null; before: Choice | null }>();
@@ -258,6 +261,7 @@ export function mountModels(section: HTMLElement, list: HTMLElement, failed: HTM
       body.push(el("p", { class: "m-link" }, [link]));
     }
     if (j.applies === "next-start" && j.editable) body.push(el("p", { class: "small muted", text: "A change is used from the next start of Lära on your Mac." }));
+    body.push(...extra(raw.job));
     const last = said.get(raw.job);
     const status = el("p", { class: "small", attrs: { id: id + "-said", role: "status" }, text: last?.words ?? "" });
     const quiet: HTMLElement[] = [];

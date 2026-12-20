@@ -74,6 +74,8 @@ export function parseOneFingerPan(v: string | null): boolean {
 
 /** How long, in seconds, the pen counts as in use after it was last seen; one of the offered choices, 8 unless chosen. */
 export const PEN_IN_USE_KEY = "lara-pen-in-use-s";
+/** "Show measures" (Settings › Advanced): "on" shows the pen's and the saving's numbers in the notebook's menu. */
+export const MEASURES_KEY = "lara-measures";
 export const PEN_IN_USE_CHOICES = [4, 8, 15, 30] as const;
 
 export function parsePenInUse(v: string | null): number {

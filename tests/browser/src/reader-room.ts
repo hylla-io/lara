@@ -185,7 +185,7 @@ export async function readerRoomSteps(suite: Suite, browser: Browser, shots: str
           await eventually("the rows", async () => (await page.locator("#models-list > li").count()) === 8);
           // At rest nothing new shows: no switch, no Test, until a row is opened.
           assert((await page.locator("#m-read-think").isVisible()) === false && (await page.locator("#m-read-test").isVisible()) === false, "a switch or Test shows at rest");
-          await row(page, "Reading your handwriting").locator("summary").focus();
+          await row(page, "Reading your handwriting").locator(":scope > details > summary").focus();
           await page.keyboard.press("Enter");
           await row(page, "Reading your handwriting").locator("details[open]").waitFor();
           const sw = page.locator("#m-read-think");
@@ -201,9 +201,9 @@ export async function readerRoomSteps(suite: Suite, browser: Browser, shots: str
           await still(page);
           await page.screenshot({ path: join(shots, "models-" + name + "-" + theme + "-think-on.png") });
           // The tutor through OpenRouter thinks by default; Claude Code rows show no switch.
-          await row(page, "The tutor").locator("summary").click();
+          await row(page, "The tutor").locator(":scope > details > summary").click();
           assert((await page.locator("#m-tutor-think").getAttribute("aria-checked")) === "true", "the tutor's switch is not on");
-          await row(page, "The tutor").locator("summary").click();
+          await row(page, "The tutor").locator(":scope > details > summary").click();
           // Test, by keyboard: each call listed, the outcome said.
           await page.locator("#m-read-test").focus();
           await page.keyboard.press("Enter");

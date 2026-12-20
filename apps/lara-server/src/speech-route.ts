@@ -391,7 +391,10 @@ export function createSpeechRoute(deps: SpeechRouteDeps): (request: Request) => 
       return k;
     };
     const plain = fetchTransport({ baseUrl: ep.base, apiKey, fetch: deps.fetch });
-    // OpenRouter is kept on Together, with no fallbacks, whatever the body held.
+    // OpenRouter is kept on Together, with no fallbacks, whatever the body held. The chat order (Wafer, then Sail
+    // Research, then Together) is not used here: this repository records only Together as serving Whisper large v3
+    // and Parakeet (packages/tal's catalog and README); whether Wafer or Sail Research serve them is not recorded and
+    // not checked (lara-delat speech.ts, SPEECH_LISTEN_PROVIDERS).
     const routed: TalTransport = async (call) => plain({ ...call, body: ep.host === "openrouter.ai" ? routedBody(call.body, SPEECH_LISTEN_PROVIDERS) : call.body });
     const result = await transcribe(
       {

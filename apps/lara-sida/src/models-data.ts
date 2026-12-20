@@ -8,6 +8,8 @@ import { thinkWords } from "lara-delat";
 import { dollars, modelWords, providerWords } from "./settings-data.ts";
 
 export const API_MODELS = "/api/models";
+/** "Let it think" on, straight to Anthropic or OpenAI: the words the Mac sends for it (lara-server models-api.ts). */
+const DIRECT_THINK_WORDS = "Thinking is on: slower, and its thinking is paid as output tokens.";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -25,6 +27,8 @@ export interface Option {
   readonly name: string | null;
   readonly price: Price;
   readonly sends: string | null;
+  /** Straight to Anthropic or OpenAI: "Let it think" can turn this model's thinking off and on. */
+  readonly think: boolean;
 }
 export interface RouteView {
   readonly route: string;
@@ -61,7 +65,7 @@ export interface JobView {
   readonly editable: boolean;
   /** Chosen in another section of Settings: the row has a quiet link there instead of a second editor. */
   readonly changeIn: "speech" | null;
-  /** "Let it think" for a chat model through OpenRouter, with what thinking costs when on; null where it does not apply. */
+  /** "Let it think" for a chat model through OpenRouter or straight to a company where it has a switch, with what thinking costs when on; null where it does not apply. */
   readonly think: { readonly on: boolean; readonly words: string | null } | null;
 }
 
@@ -92,7 +96,7 @@ function readJob(v: unknown): JobView | null {
     ? v.routes.filter(isObj).map((r) => ({
         route: str(r.route, 30) ?? "",
         words: str(r.words, 80) ?? "",
-        options: Array.isArray(r.options) ? r.options.filter(isObj).map((o) => ({ model: str(o.model, 200) ?? "", name: str(o.name, 80), price: readPrice(o.price), sends: str(o.sends, 400) })).filter((o) => o.model !== "") : [],
+        options: Array.isArray(r.options) ? r.options.filter(isObj).map((o) => ({ model: str(o.model, 200) ?? "", name: str(o.name, 80), price: readPrice(o.price), sends: str(o.sends, 400), think: o.think === true })).filter((o) => o.model !== "") : [],
         other: r.other === true,
         sends: str(r.sends, 400),
       }))
@@ -187,7 +191,7 @@ export function choiceOf(j: JobView): Choice | null {
     ...(j.model !== null ? { model: j.model } : {}),
     ...(j.route === "openrouter" && j.fallbacks !== null && j.job === "read" ? { fallbacks: j.fallbacks } : {}),
     ...(j.route === "openrouter" && j.providers !== null ? { providers: j.providers } : {}),
-    ...(j.route === "openrouter" && j.think !== null ? { think: j.think.on } : {}),
+    ...(j.route !== "claude-code" && j.think !== null ? { think: j.think.on } : {}),
   };
 }
 
@@ -343,7 +347,7 @@ export function withLocal(j: JobView, local: Choice | undefined): JobView {
     sends: opt?.sends ?? (route === j.route && model === j.model ? j.sends : (r?.sends ?? "")),
     providers: local.providers ?? (route === "openrouter" ? j.providers : null),
     fallbacks: local.fallbacks ?? (route === "openrouter" ? j.fallbacks : null),
-    // Thinking follows this device's choice; only a model through OpenRouter is told.
-    think: route !== "openrouter" ? null : local.think !== undefined ? { on: local.think, words: local.think ? thinkWords() : null } : j.think,
+    // Thinking follows this device's choice; only a model through OpenRouter, or a direct one with a switch, is told.
+    think: !(route === "openrouter" || opt?.think === true) ? null : local.think !== undefined ? { on: local.think, words: local.think ? (route === "openrouter" ? thinkWords() : DIRECT_THINK_WORDS) : null } : route === j.route || route === "openrouter" ? j.think : null,
   };
 }

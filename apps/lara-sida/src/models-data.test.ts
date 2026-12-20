@@ -137,3 +137,35 @@ describe("choices kept on this device only", () => {
     expect(withLocal(read(), undefined)).toEqual(read());
   });
 });
+
+describe("straight to Anthropic or OpenAI", () => {
+  const anthropic = {
+    route: "anthropic",
+    words: "On your Mac, straight to Anthropic",
+    options: [
+      { model: "claude-opus-5-5", name: "Claude Opus 5.5", price: { kind: "list", words: "$4 in, $20 out per million tokens", checked: "2026-12-20" } },
+      { model: "claude-haiku-5-5", name: "Claude Haiku 5.5", price: { kind: "list", words: "$0.1 in, $0.5 out per million tokens", checked: "2026-12-20" }, think: true },
+    ],
+    other: false,
+    sends: "Your writing goes as a picture to Anthropic.",
+  };
+  const onHaiku = (): JobView =>
+    parseModels({ jobs: [{ ...READ, routes: [...READ.routes, anthropic], route: "anthropic", where: anthropic.words, model: "claude-haiku-5-5", name: "Claude Haiku 5.5", price: anthropic.options[1]!.price, sends: anthropic.sends, providers: undefined, fallbacks: undefined, think: { on: false, words: null } }] })[0]!;
+
+  test("the row reads with its name, list price and sends-line; a change keeps Let it think and sends no provider list", () => {
+    const j = onHaiku();
+    expect(summaryWords(j)).toBe("Claude Haiku 5.5 · On your Mac, straight to Anthropic");
+    expect(priceWords(j.price)).toBe("$0.1 in, $0.5 out per million tokens · checked 2026-12-20");
+    expect(j.routes[2]!.options.map((o) => [o.model, o.think])).toEqual([["claude-opus-5-5", false], ["claude-haiku-5-5", true]]);
+    expect(choiceOf(j)).toEqual({ route: "anthropic", model: "claude-haiku-5-5", think: false });
+    expect(routeChoice(onHaiku(), "anthropic")).toEqual({ route: "anthropic", model: "claude-opus-5-5" });
+  });
+
+  test("this device's choice of a direct model shows Let it think only where that model has a switch", () => {
+    const shared = read();
+    const withRoute = { ...shared, routes: [...shared.routes, parseModels({ jobs: [{ ...READ, routes: [anthropic] }] })[0]!.routes[0]!] };
+    expect(withLocal(withRoute, { route: "anthropic", model: "claude-opus-5-5" }).think).toBeNull();
+    expect(withLocal(withRoute, { route: "anthropic", model: "claude-haiku-5-5", think: true }).think).toEqual({ on: true, words: "Thinking is on: slower, and its thinking is paid as output tokens." });
+    expect(withLocal(withRoute, { route: "anthropic", model: "claude-haiku-5-5" })).toMatchObject({ name: "Claude Haiku 5.5", where: "On your Mac, straight to Anthropic", sends: "Your writing goes as a picture to Anthropic.", providers: null });
+  });
+});

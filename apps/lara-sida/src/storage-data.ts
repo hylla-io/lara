@@ -49,7 +49,7 @@ export function parseStorage(v: unknown): StorageFacts | null {
   };
 }
 
-const ORIGINAL_DAYS: Record<InkOriginal, number> = { "1d": 1, "7d": 7, "30d": 30, "90d": 90, "1y": 365, forever: Number.POSITIVE_INFINITY };
+const ORIGINAL_DAYS: Record<InkOriginal, number> = { "0d": 0, "1d": 1, "7d": 7, "30d": 30, "90d": 90, "1y": 365, forever: Number.POSITIVE_INFINITY };
 const capOf = (c: InkCap): number => (c === "none" ? Number.POSITIVE_INFINITY : c);
 
 /** Whether a choice keeps less original ink than the one before it: a shorter time, or a smaller cap. Then it is asked first. */

@@ -306,7 +306,23 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       await page.locator("#away-conns input").first().waitFor();
       await page.check("#away-conn-work");
       await eventually("the choice is kept in kv", async () => state.kv.get("lara.device.connection") === JSON.stringify("work"));
+      // The models used with the Mac off are in the reading and tutor rows of Models (or here, when Models cannot show).
+      const openAway = async (d: string): Promise<void> => {
+        await page.locator(d).waitFor({ state: "attached" });
+        const row = page.locator("#models-list li:has(" + d + ") > details");
+        if ((await row.count()) > 0 && !(await row.evaluate((x: HTMLDetailsElement) => x.open))) await row.locator("> summary").click();
+        if (!(await page.locator(d).evaluate((x: HTMLDetailsElement) => x.open))) await page.click(d + " > summary");
+      };
+      await openAway("#away-read-d");
       assert((await page.inputValue("#away-read")) === "qwen/qwen3.8-27b", "the reading model is " + (await page.inputValue("#away-read")));
+      await page.fill("#away-read", "google/gemini-3-flash");
+      await page.press("#away-read", "Tab");
+      await eventually("the reading model is kept in kv", async () => state.kv.get("lara.device.readModel") === JSON.stringify("google/gemini-3-flash"));
+      assert(((await page.textContent("#away-read-d > summary")) ?? "").includes("google/gemini-3-flash"), "the row's summary does not say the model used with the Mac off");
+      await openAway("#away-tutor-d");
+      await page.fill("#away-tutor", "not a model");
+      await page.press("#away-tutor", "Tab");
+      await page.locator("#away-tutor-said", { hasText: "The one before is kept." }).waitFor();
       await page.fill("#away-cap", "150,000");
       await page.press("#away-cap", "Tab");
       await eventually("the cap is kept", async () => state.kv.get("lara.device.capTokens") === "150000");

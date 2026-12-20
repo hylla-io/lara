@@ -94,9 +94,9 @@ export function createPenFeel(profile: Pick<PenProfile, "pressure" | "steady">, 
   };
 }
 
-/** The stroke style for the notebook's Pen and Pencil tools from the profile: the Pen takes the profile's tip, the Pencil stays a pencil. */
-export function penStyle(tool: "pen" | "pencil", profile: Pick<PenProfile, "tip" | "width">, widthFactor: number, scale: number): { readonly tool: Tool; readonly baseWidth: number } {
+/** The stroke style for the notebook's Pen from the profile: its tip (a pencil is a tip) and its width. */
+export function penStyle(profile: Pick<PenProfile, "tip" | "width">, widthFactor: number, scale: number): { readonly tool: Tool; readonly baseWidth: number } {
   const k = Number.isFinite(scale) && scale > 0 ? scale : 1;
   const f = Number.isFinite(widthFactor) && widthFactor > 0 ? widthFactor : 1;
-  return { tool: tool === "pen" ? toolOf(profile.tip) : "pencil", baseWidth: Math.min(1000, Math.max(0.01, (profile.width * f) / k)) };
+  return { tool: toolOf(profile.tip), baseWidth: Math.min(1000, Math.max(0.01, (profile.width * f) / k)) };
 }

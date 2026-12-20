@@ -143,8 +143,9 @@ test("asking whether ink is stored, as every stroke write does, reads nothing on
     expect(await s.api.inkStored()).toBe(true);
   }
   expect(s.reads() - reads).toBe(0);
+  // "never-store" is retired: kept by an old device, it reads as keep, so no ink is refused (or dropped) because of it.
   await s.api.put("/api/settings", JSON.stringify({ patch: { ink: { keep: "never-store" } } }));
-  expect(await s.api.inkStored()).toBe(false);
+  expect(await s.api.inkStored()).toBe(true);
 });
 
 test("reading a region reads none of the page's strokes", async () => {

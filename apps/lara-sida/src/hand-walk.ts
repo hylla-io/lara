@@ -31,7 +31,7 @@ import type { Stroke } from "linje";
 import { DEFAULT_PEN, type PenProfile, parsePenProfile } from "./pen-profile.ts";
 import { parseZoom, ZOOM } from "./hand-surface.ts";
 
-export type WalkPart = "words" | "small" | "lines" | "digits" | "math" | "again";
+export type WalkPart = "words" | "small" | "lines" | "digits" | "math" | "again" | "paragraph" | "own";
 export type Role = "text" | "math";
 export type Handed = "right" | "left";
 
@@ -109,6 +109,8 @@ export const PART_WORDS: Readonly<Record<WalkPart, string>> = {
   digits: "Write these numbers",
   math: "Write this as you write maths",
   again: "Once more, just this",
+  paragraph: "Write this paragraph",
+  own: "Your own text",
 };
 
 export function newWalk(setup: WalkSetup): WalkRecord {

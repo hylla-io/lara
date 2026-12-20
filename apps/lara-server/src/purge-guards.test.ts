@@ -170,3 +170,20 @@ test("a compaction whose rename fails leaves the log, and no copy of it, as it w
   expect([...s.files.data.keys()].filter((k) => k.includes(BACKUP_PREFIX) || k.endsWith(".compact"))).toEqual([]);
   expect((await s.log.compactPurged()).stubbed).toBe(2);
 });
+
+test('"Do not keep it" (0d) waits a day from when the Mac first saw it, like every choice that keeps less; then converted ink goes at the next sweep', async () => {
+  const s = await setup({ guard: { afterStartMs: 0 } });
+  await s.section("p1", "a");
+  await s.canvas.patchSettings({ ink: { original: "0d" } });
+  // Asked first on Settings, by the Mac's preview: one section would go.
+  expect(await s.canvas.purgePreview({ original: "0d" })).toEqual({ sections: 1, bytes: 10 * MB });
+  expect(await s.canvas.sweepInk()).toBe(0);
+  s.clock.t += SETTING_HOLD_MS - 1;
+  expect(await s.canvas.sweepInk()).toBe(0);
+  s.clock.t += 1;
+  expect(await s.canvas.sweepInk()).toBe(1);
+  // From then on, a section converted now loses its original ink at the next sweep.
+  await s.section("p1", "b");
+  expect(await s.canvas.sweepInk()).toBe(1);
+  expect(await purged(s.log)).toEqual(["a", "b"]);
+});

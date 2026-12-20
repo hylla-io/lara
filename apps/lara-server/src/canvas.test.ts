@@ -90,7 +90,7 @@ test("settings: defaults, then each patch over the last; an entry that does not 
   expect(foldSettings([bad, good])).toEqual({ ink: { keep: "keep", level: "default" }, chrome: { mode: "standard", corner: "tr" } });
 });
 
-test("hideStrokes hides the region's strokes in the same write; converting() and hasBlob() see every page", async () => {
+test("converting keeps the region's strokes (one write); converting() and hasBlob() see every page", async () => {
   const s = await setup();
   await s.strokes.add("p1", stroke("s1"));
   await s.canvas.setRegion("p1", shape("r1"));
@@ -100,9 +100,9 @@ test("hideStrokes hides the region's strokes in the same write; converting() and
   expect(await s.canvas.hasBlob(H)).toBe(true);
   expect(await s.canvas.hasBlob("c".repeat(64))).toBe(false);
   const head = s.log.head();
-  await s.canvas.setState("p1", "r1", { state: "converted", result: { kind: "text", text: "a" } }, { hideStrokes: true });
-  expect(s.log.head()).toBe(head + 2);
-  expect((await s.strokes.list("p1")).strokes).toEqual([]);
+  await s.canvas.setState("p1", "r1", { state: "converted", result: { kind: "text", text: "a" } });
+  expect(s.log.head()).toBe(head + 1);
+  expect((await s.strokes.list("p1")).strokes.length).toBe(1);
 });
 
 test("fold: entries of other pages, unknown kinds and entries that do not read are passed over", () => {

@@ -9,7 +9,11 @@
  *   headless in safe-mode isolation with no tools, MCP servers or slash commands, on the
  *   program's own login, so no key is read here. --read-model names the model, "haiku" by default.
  *
- * Either is wrapped in uttag's limits with a JSON-lines ledger and a daily spending cap, which
+ * - "anthropic" or "openai": one of the models listed in direct-models.ts, straight to that company's own API with
+ *   its key (ANTHROPIC_API_KEY, OPENAI_API_KEY) read at each call, the picture in that API's documented shape. Its
+ *   cost is its tokens at the list price, since neither reply names one; "Let it think" only where the model has a switch.
+ *
+ * Each is wrapped in uttag's limits with a JSON-lines ledger and a daily spending cap, which
  * counts each call at the cost the provider or program reports, else at the estimate; a call the
  * provider turned away with an error status before it ran (a 429, say) costs 0. Around the limits,
  * a call that failed for a passing reason (busy, down, not reached) is sent again, honouring the
@@ -22,11 +26,12 @@
  */
 import type { Model as BlickaModel } from "blicka";
 import { type CallStep, claudeCode, type Ledger, type LedgerEntry, type Model, observed, openAiCompatible, type Spawn, timerSleep, withFallbacks, withLimits, withRetries, withRoom } from "uttag";
+import { DIRECT_KEYS, directModel, directModelOf, isDirectRoute, thinkable } from "./direct-models.ts";
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const KEY_VARIABLE = "OPENROUTER_API_KEY";
 
-export const READER_KINDS = ["openrouter", "claude-code"] as const;
+export const READER_KINDS = ["openrouter", "claude-code", "anthropic", "openai"] as const;
 export type ReaderKind = (typeof READER_KINDS)[number];
 export const isReaderKind = (v: string): v is ReaderKind => (READER_KINDS as readonly string[]).includes(v);
 /** The model claude-code reads with when --read-model is not given. */
@@ -114,6 +119,17 @@ export function makeReader(setup: ReaderSetup): Reader {
     const client = claudeCode({ model, systemPrompt: "", isolation: "safe-mode", ...(setup.spawn ? { spawn: setup.spawn } : {}) });
     const watchedClient = setup.onCall !== undefined ? observed(client, setup.onCall, setup.now) : client;
     return { ready: true, kind: "claude-code", model: limited(watchedClient, setup) as BlickaModel, modelName: model, providers: [] };
+  }
+  if (isDirectRoute(setup.kind)) {
+    const kind = setup.kind;
+    if ((setup.env(DIRECT_KEYS[kind]) ?? "").trim() === "") return { ready: false, kind, why: DIRECT_KEYS[kind] + " is not set in the server's environment" };
+    if (setup.readModel === null || directModelOf(kind, setup.readModel) === undefined) return { ready: false, kind, why: "no listed model is named for " + kind };
+    const client = directModel(kind, setup.readModel, { env: setup.env, ...(setup.fetch ? { fetch: setup.fetch } : {}) });
+    const watched = setup.onCall !== undefined ? observed(client, setup.onCall, setup.now) : client;
+    const capped = limited(watched, setup);
+    // A model with a thinking switch is told it (off unless chosen); one that always thinks is not, and withRoom only adds room.
+    const model = thinkable(kind, setup.readModel) ? withRoom(capped, { reasoning: setup.think === true ? "on" : "off" }) : withRoom(capped);
+    return { ready: true, kind, model: model as BlickaModel, modelName: setup.readModel, providers: [] };
   }
   if ((setup.env(KEY_VARIABLE) ?? "") === "") return { ready: false, kind: "openrouter", why: KEY_VARIABLE + " is not set in the server's environment" };
   if (setup.readModel === null) return { ready: false, kind: "openrouter", why: "no model is named: start the server with --read-model <OpenRouter model id>" };

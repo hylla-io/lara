@@ -79,24 +79,35 @@ export function mountStorage(): { load(): Promise<void> } {
         said.textContent = "Nothing changed.";
         return;
       }
-      await save({ original: pick[0] }, pick[0] === "forever" ? "Original ink is kept, within Keep at most." : "Original ink is kept for " + pick[1] + " after converting.");
+      await save({ original: pick[0] }, pick[0] === "forever" ? "Original ink is kept, within Keep at most." : pick[0] === "0d" ? "Original ink is removed once converted, from a day from now." : "Original ink is kept for " + pick[1] + " after converting.");
       await load();
     })();
   });
   // The words follow the thumb; the choice is kept when it is let go.
   cap.addEventListener("input", () => showCap(INK_CAPS[Number(cap.value)] ?? DEFAULT_INK_CAP));
+  // Changes are kept one after another, so two quick presses (50, then 100, then 200) cannot land out of order and
+  // leave an older stop kept; while one waits, a load does not move the slider back under the person's hand.
+  let capChain: Promise<void> = Promise.resolve();
+  let capWaiting = 0;
   cap.addEventListener("change", () => {
     const next = INK_CAPS[Number(cap.value)] ?? DEFAULT_INK_CAP;
-    if (next === capNow) return;
-    void (async () => {
-      const yes = await confirmed({ cap: next }, cap);
-      const done = yes && (await save({ cap: next }, next === "none" ? "No limit: original ink goes only by time." : "Keeping at most " + capWords(next) + " of original ink."));
-      if (!yes) said.textContent = "Nothing changed.";
-      if (done) capNow = next;
-      else cap.value = String(INK_CAPS.indexOf(capNow));
-      showCap(capNow);
-      void load();
-    })();
+    capWaiting += 1;
+    capChain = capChain.then(async () => {
+      try {
+        if (next === capNow) return;
+        const yes = await confirmed({ cap: next }, cap);
+        const done = yes && (await save({ cap: next }, next === "none" ? "No limit: original ink goes only by time." : "Keeping at most " + capWords(next) + " of original ink."));
+        if (!yes) said.textContent = "Nothing changed.";
+        if (done) capNow = next;
+        if (capWaiting === 1) {
+          if (!done) cap.value = String(INK_CAPS.indexOf(capNow));
+          showCap(capNow);
+        }
+      } finally {
+        capWaiting -= 1;
+      }
+      if (capWaiting === 0) await load();
+    });
   });
 
   async function load(): Promise<void> {
@@ -106,8 +117,10 @@ export function mountStorage(): { load(): Promise<void> } {
       originalNow = s.ink.original ?? "30d";
       original.value = originalNow;
       capNow = s.ink.cap ?? DEFAULT_INK_CAP;
-      cap.value = String(INK_CAPS.indexOf(capNow));
-      showCap(capNow);
+      if (capWaiting === 0) {
+        cap.value = String(INK_CAPS.indexOf(capNow));
+        showCap(capNow);
+      }
     }
     const f = ok(storageAnswer) ? parseStorage(storageAnswer.body) : null;
     kept.hidden = f === null;

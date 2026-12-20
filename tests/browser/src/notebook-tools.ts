@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
 import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
-import { closeMenu, openMenu } from "./notebook.ts";
+import { closeMenu, openMenu, openPenRow } from "./notebook.ts";
 import { feelServer } from "./notebook-feel.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
@@ -212,7 +212,12 @@ export async function rhythmSteps(suite: Suite, browser: Browser, shots: string)
           await page.locator("#nb-more > .body").scrollIntoViewIfNeeded();
           bad.push(...(await rhythm(page, "more")));
           await shot("more");
-          await openDetails(page, "pen-more");
+          // With the tools on the page, More › Pen is reached from the pill's Pen panel (All pen settings).
+          if (await page.locator("#pen-more").isVisible()) await openDetails(page, "pen-more");
+          else {
+            await closeMenu(page);
+            await openPenRow(page);
+          }
           await page.locator("#nb-pen").scrollIntoViewIfNeeded();
           bad.push(...(await rhythm(page, "pen")));
           await shot("pen");

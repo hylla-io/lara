@@ -26,7 +26,7 @@ describe("model choices", () => {
     [{}, "models changes nothing; name a job: read, tutor, explainer, meaning, listen, fix, agent"],
     [{ voice: { model: "x" } }, "models has an unknown key voice"],
     [{ read: {} }, "models.read changes nothing"],
-    [{ read: { route: "deepinfra" } }, "models.read.route must be one of openrouter, claude-code, openai, same-as-tutor"],
+    [{ read: { route: "deepinfra" } }, "models.read.route must be one of openrouter, claude-code, openai, anthropic, same-as-tutor"],
     [{ read: { model: "" } }, "models.read.model must be a model id of 1 to 200 characters"],
     [{ read: { model: "a b" } }, "models.read.model must be a model id of 1 to 200 characters"],
     [{ read: { model: "x".repeat(201) } }, "models.read.model must be a model id of 1 to 200 characters"],

@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
 import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
-import { chooseTool, draw } from "./notebook.ts";
+import { chooseTool, draw, openMenu } from "./notebook.ts";
 import { startServer } from "./server.ts";
 import { type PenPoint, penLine, penLoop } from "./strokes.ts";
 import { PALM_AFTER_MS } from "../../../apps/lara-sida/src/canvas-palm.ts";
@@ -202,7 +202,7 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           assert(!(await page.locator("#select-smooth").isVisible()), "a stroke tool shows for a section");
           // The one selection bar, for a section: Move is by drag; Convert again…, Agent, Delete, ✕.
           const offered = await page.locator("#select-bar button").evaluateAll((bs) => bs.filter((b) => (b as HTMLElement).offsetParent !== null).map((b) => b.getAttribute("aria-label") ?? b.textContent!.trim()));
-          assert(JSON.stringify(offered) === JSON.stringify(["Convert again…", "Duplicate", "Agent", "Delete", "Done: clear the selection"]), "a section's bar offers " + offered.join(", "));
+          assert(JSON.stringify(offered) === JSON.stringify(["Convert again…", "Type here", "Guides", "Duplicate", "Agent", "Delete", "Done: clear the selection"]), "a section's bar offers " + offered.join(", "));
           const before = (await regions(page, base, pg))[0]!;
           const inkBefore = inkCorner((await strokes(page, base, pg)).filter((s) => before.strokeIds.includes(s.id)));
           const [dx, dy] = name === "ipad" ? [260, 120] : [40, 260];
@@ -238,6 +238,55 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           assert((await strokes(page, base, pg)).length === 3, "the undo left another number of strokes");
           await eventually("no ink on the paper after the undo", async () => (await page.evaluate(paperMarks, { x: 0, y: 0, w: viewport.width, h: viewport.height })) === 0);
           noErrors(watch, "move " + tag);
+        });
+
+        await suite.step("objects (" + tag + "): a selected section's Guides opens guides over its box, and Type here types just under it; Paper's Guides can be cancelled", async () => {
+          const r = (await regions(page, base, pg))[0]!;
+          const lasso = async (): Promise<void> => {
+            await chooseTool(page, "select");
+            await draw(page, penLoop(box.x - 24, box.y - 24, box.w + 48, box.h + 48));
+            await eventually("one section selected", async () => (await page.textContent("#select-count")) === "1 section selected");
+          };
+          // Guides: a box of lines over the section, with its bar; Done leaves the page as it was.
+          await lasso();
+          await page.click("#select-guides");
+          await page.locator(".guide-bar").waitFor({ state: "visible" });
+          assert(!(await page.locator("#select-bar").isVisible()), "the selection bar stayed under the guides");
+          await page.screenshot({ path: join(shots, tag + "-objects-section-guides.png") });
+          await page.click("#guides-done");
+          await page.locator(".guide-bar").waitFor({ state: "hidden" });
+          // Type here: a text box just under the section; saved, it is a typed block below it; one Undo takes it away.
+          await lasso();
+          await page.click("#select-type");
+          await page.locator("#new-text").waitFor({ state: "visible" });
+          const tb = (await page.locator(".new-text").boundingBox())!;
+          const plate = (await page.locator('#overlay [data-plate="' + id + '"]').boundingBox())!;
+          assert(tb.y >= plate.y + plate.height - 2, "Type here opened over the section, not under it: " + JSON.stringify([tb, plate]));
+          await page.locator("#new-text").fill("Under the picture");
+          await page.locator(".new-text").getByRole("button", { name: "Save" }).click();
+          await page.locator("#overlay [data-plate]", { hasText: "Under the picture" }).waitFor();
+          await eventually("a typed block under the section on the server", async () => {
+            const all = await regions(page, base, pg);
+            const t = all.find((x) => x.id !== id);
+            return all.length === 2 && t !== undefined && t.rect.y >= r.rect.y + r.rect.h;
+          }, 15_000);
+          // The typed block is taken away again (by the Mac's API: what is tested here is where it was put), so the steps
+          // after start from the one section.
+          const typed = (await regions(page, base, pg)).find((x) => x.id !== id)!;
+          const gone = await page.request.delete(base + "/api/canvas/region/" + typed.id + "?page=" + pg);
+          assert(gone.ok(), "the typed block was not removed: " + gone.status());
+          await page.reload();
+          await page.locator("#ink").waitFor();
+          await eventually("one section again", async () => (await regions(page, base, pg)).length === 1, 15_000);
+          // ≡ › Paper › Guides asks for a box; Cancel ends it with nothing drawn.
+          await chooseTool(page, "pen");
+          await openMenu(page);
+          if (!(await page.locator("#paper").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#paper > summary");
+          await page.click("#guides-ask");
+          await page.locator(".guides-hint").waitFor({ state: "visible" });
+          await page.click("#guides-cancel");
+          await page.locator(".guides-capture").waitFor({ state: "hidden" });
+          noErrors(watch, "section bar " + tag);
         });
 
         await suite.step("objects (" + tag + "): a finger tap shows the frame and one 44-point handle; a tap elsewhere takes them away; the keyboard picks and moves it", async () => {
@@ -565,6 +614,17 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
               await page.locator("#ink-confirm").waitFor({ state: "visible" });
               await page.click("#ink-confirm-yes");
               await eventually("7 days kept once asked", async () => (await settingsNow()).original === "7d");
+              // "Do not keep it": the one place to drop ink once converted; asked first like every choice that keeps less.
+              await page.selectOption("#ink-original", "0d");
+              await page.locator("#ink-confirm").waitFor({ state: "visible" });
+              await page.click("#ink-confirm-no");
+              await page.locator("#storage-said", { hasText: "Nothing changed." }).waitFor();
+              assert((await settingsNow()).original === "7d", "Keep it changed the choice");
+              await page.selectOption("#ink-original", "0d");
+              await page.locator("#ink-confirm").waitFor({ state: "visible" });
+              await page.click("#ink-confirm-yes");
+              await eventually("Do not keep it kept once asked", async () => (await settingsNow()).original === "0d");
+              await page.locator("#storage-said", { hasText: "Original ink is removed once converted, from a day from now." }).waitFor();
               await page.unroute(preview);
               await page.selectOption("#ink-original", "30d");
               await eventually("30 days once more", async () => (await settingsNow()).original === "30d");

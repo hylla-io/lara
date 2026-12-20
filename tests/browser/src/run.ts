@@ -32,6 +32,7 @@ import { tempDir } from "./test-tmp.ts";
 import { pajHandSteps, notebookCoreSteps } from "./core-steps.ts";
 import { handPagesSteps } from "./hand-pages.ts";
 import { handTrainSteps } from "./hand-train.ts";
+import { handMoreSteps } from "./hand-more.ts";
 import { canvasCardSteps } from "./canvas-cards.ts";
 import { canvasLiveSteps } from "./canvas-live.ts";
 import { notebookMenuSteps } from "./notebook-menu.ts";
@@ -101,6 +102,8 @@ export const UNITS: readonly Unit[] = [
   unit("hand-pages", async (c) => handPagesSteps(c.suite, c.browser, await c.base(), c.shots)),
   // Training behaves like the notebook's page: pan, zoom, undo, the eraser, wrapped lines, the tips.
   unit("hand-train", async (c) => handTrainSteps(c.suite, c.browser, await c.base(), c.shots)),
+  // My hand past the walk: keep writing, your own text, Write them, the photo, the pen's sliders, and pads that turn.
+  unit("hand-more", async (c) => handMoreSteps(c.suite, c.browser, await c.base(), c.shots)),
   // The voice of Explainers on its own lara-server with fake speakers, iPad and phone.
   unit("explainer-voice", (c) => explainerVoiceSteps(c.suite, c.browser, c.shots)),
   // The voice of the explainers the tutor makes.

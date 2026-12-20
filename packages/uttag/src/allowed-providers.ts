@@ -2,7 +2,8 @@
  * The providers Lära may send to, fixed in code: US or European companies only. Through OpenRouter,
  * chat calls (reading, the tutor, explainers) go only to Wafer, Sail Research and Together, and
  * embeddings only to Google (Vertex or AI Studio). Directly, Lära also talks to Anthropic (through the
- * Claude Code program) and to OpenAI when its key is set; those need no provider list.
+ * Claude Code program, or its own API when ANTHROPIC_API_KEY is set) and to OpenAI when its key is set;
+ * those need no provider list, and no other company is reached directly.
  *
  * The OpenRouter clients check every list they are given against this one, and a call naming any
  * other provider is refused before anything is sent, with a plain reason. A call that names no list

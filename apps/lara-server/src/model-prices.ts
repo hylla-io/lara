@@ -7,6 +7,7 @@
  */
 import { type FixerId, fixerOf, LISTENERS, type PriceModel } from "tal";
 import { DEFAULT_PRICES, parseVoiceId, PRICES_REPORTED, priceFor } from "lara-rost";
+import { DIRECT_CHECKED, directModelOf, isDirectRoute } from "./direct-models.ts";
 
 /** The day packages/tal's catalog says its listener prices were read from the providers' pages. */
 export const LISTEN_PRICES_CHECKED = "2026-12-20";
@@ -51,9 +52,17 @@ function fromTal(p: PriceModel, checked: string): PriceView {
   }
 }
 
-/** A chat or embedding model's price by where it runs: Claude Code is the subscription; nothing else has a figure in this repository. */
-export function chatPrice(route: string, _model: string): PriceView {
-  return route === "claude-code" ? SUBSCRIPTION : PRICE_NOT_KNOWN;
+/**
+ * A chat or embedding model's price by where it runs: Claude Code is the subscription; a model straight to Anthropic
+ * or OpenAI has its list price from direct-models.ts (read from the providers' pages on DIRECT_CHECKED); nothing
+ * else has a figure in this repository, and is "Price not known".
+ */
+export function chatPrice(route: string, model: string): PriceView {
+  if (route === "claude-code") return SUBSCRIPTION;
+  const direct = isDirectRoute(route) ? directModelOf(route, model) : undefined;
+  if (direct === undefined) return PRICE_NOT_KNOWN;
+  const p = direct.price;
+  return { kind: "list", words: priceDollars(p.inputPerMTokUsd) + " in, " + priceDollars(p.outputPerMTokUsd) + " out per million tokens", checked: DIRECT_CHECKED };
 }
 
 /** A listener's price from packages/tal's catalog. */

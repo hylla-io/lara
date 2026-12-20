@@ -15,9 +15,14 @@ export interface FetchTransportOptions {
    * and Bun's default idle limit holds.
    */
   readonly callTimeoutMs?: number;
+  /**
+   * How the key is sent: "bearer" (the default) as "authorization: Bearer <key>", the OpenAI-compatible way;
+   * "x-api-key" as Anthropic's Messages API takes it (https://platform.claude.com/docs/en/api/versioning).
+   */
+  readonly auth?: "bearer" | "x-api-key";
 }
 
-/** A transport over fetch, with the key as a bearer token: the server's way out. */
+/** A transport over fetch, with the key as a bearer token (or Anthropic's x-api-key): the server's way out. */
 export function fetchTransport(options: FetchTransportOptions): Transport {
   const doFetch = options.fetch ?? fetch;
   const base = options.baseUrl.replace(/\/+$/, "");
@@ -31,7 +36,7 @@ export function fetchTransport(options: FetchTransportOptions): Transport {
     const { accept: _accept, ...headers } = call.headers;
     const init: BunFetchRequestInit = {
       method: "POST",
-      headers: { ...headers, authorization: `Bearer ${key}` },
+      headers: { ...headers, ...(options.auth === "x-api-key" ? { "x-api-key": key } : { authorization: `Bearer ${key}` }) },
       body: call.body,
     };
     let timedOut = false;

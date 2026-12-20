@@ -1,6 +1,7 @@
 import { tutorial } from "./format.ts";
 import type { Page } from "./pw.ts";
 import { handwritten, line } from "./handwriting.ts";
+import { pickTool } from "./seed.ts";
 
 const PAGE = "first-page";
 
@@ -39,17 +40,19 @@ export default tutorial({
       },
     },
     {
-      say: "To turn writing into text, open the menu. Then tap Mark to convert.",
-      do: async (page, kit) => {
-        await kit.menu();
-        await kit.tap('#shell-menu [data-tool="section"]');
-        await page.locator("#shell-menu").waitFor({ state: "hidden" });
+      say: "To turn writing into text, pick Select.",
+      do: async (_page, kit) => {
+        await pickTool(kit, "select");
       },
     },
     {
-      say: "Now draw a box round your writing, from one corner to the other.",
-      do: async (page, kit) => {
-        await kit.write([line([110, 160], [520, 300], 24)]);
+      say: "Now draw a loop round your writing. Then tap Convert.",
+      do: async (_page, kit) => {
+        // A loop round the writing, corner to corner, as one stroke.
+        const loop = [...line([100, 150], [530, 150], 12), ...line([530, 150], [530, 310], 6).slice(1), ...line([530, 310], [100, 310], 12).slice(1), ...line([100, 310], [100, 150], 6).slice(1)];
+        await kit.write([loop]);
+        await kit.see("#select-section");
+        await kit.tap("#select-section");
         await kit.see("#region-menu");
       },
     },

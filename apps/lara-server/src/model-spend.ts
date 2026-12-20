@@ -7,6 +7,7 @@
  */
 import type { LedgerEntry } from "uttag";
 import { isExplainerCall } from "./spend.ts";
+import { DIRECT_PROVIDERS } from "./direct-models.ts";
 
 export interface SpendView {
   /** The sum of reported costs; null when no call reported one. */
@@ -61,11 +62,20 @@ export function jobSpend(spent: readonly Spent[], now: number): JobSpend {
 
 /** uttag ledger lines as calls that ran, kept by keep. */
 export function ledgerSpent(entries: readonly LedgerEntry[], keep: (e: LedgerEntry) => boolean = () => true): Spent[] {
-  return entries.filter((e) => !NOT_RUN.has(e.outcome) && keep(e)).map((e) => ({ at: e.at, usd: e.costUsd, ...(isClaudeCodeModel(e.model) ? { subscription: true } : {}) }));
+  return entries.filter((e) => !NOT_RUN.has(e.outcome) && keep(e)).map((e) => ({ at: e.at, usd: e.costUsd, ...(isClaudeCodeModel(e.model) && !isDirectCall(e) ? { subscription: true } : {}) }));
 }
 
 /** Claude Code names its models without a maker ("opus", "claude-haiku-…"); OpenRouter's ids are "vendor/name". */
 export const isClaudeCodeModel = (model: string): boolean => !model.includes("/");
+
+/**
+ * A call straight to Anthropic's or OpenAI's API (direct-models.ts books it under its own provider): its ids have no
+ * maker either ("claude-opus-5-5", "gpt-6-luna"), but it is paid per call at the list price, not on a subscription.
+ * Known gap: a failed call is booked with no provider, and Claude Code may name the same ids, so a failed direct call
+ * is counted with the subscription's calls.
+ */
+const DIRECT_BOOKED: readonly string[] = Object.values(DIRECT_PROVIDERS);
+export const isDirectCall = (e: Pick<LedgerEntry, "provider">): boolean => e.provider !== undefined && DIRECT_BOOKED.includes(e.provider);
 
 /** lara-rost's voice ledger lines ({ at: ISO time, usd }) as calls; a line whose time does not read is left out. */
 export function voiceSpent(entries: readonly { readonly at: string; readonly usd: number }[]): Spent[] {

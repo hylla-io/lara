@@ -68,11 +68,12 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
     const shot = (what: string, full = true) => page.screenshot({ path: join(shots, name + "-" + what + ".png"), animations: "disabled", fullPage: full });
     const h1 = async (): Promise<string> => (await page.textContent("#place-h")) ?? "";
 
-    await suite.step("hand " + name + ": the start: one action, which hand, all caps, and three rows", async () => {
+    await suite.step("hand " + name + ": the start: one action and three rows; which hand and all caps are not repeated there", async () => {
       await page.goto(base + "/hand.html");
       await eventually("the gist", async () => !((await page.textContent("#start-gist")) ?? "").startsWith("Loading"));
       await page.waitForLoadState("networkidle");
       assert((await page.locator(".btn.primary:visible").count()) === 1, "the start has more or less than one primary action");
+      assert((await page.locator("#start [data-all-caps], #start [data-handed]").count()) === 0, "which hand or all caps is on the start as well as in the hand's settings");
       await noSideways(page, "hand start");
       await bigEnough(page, "hand start");
       await shot("hand-start");
@@ -87,11 +88,25 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       noErrors(watch, "hand start " + name);
     });
 
-    await suite.step("hand " + name + ": all caps asks for capitals, then small capitals, and is kept as hand.allCaps", async () => {
-      const sw = page.locator("#start [data-all-caps]");
+    await suite.step("hand " + name + ": Settings for your hand: which hand is kept; all caps asks for capitals, then small capitals, and is kept as hand.allCaps", async () => {
+      // Which hand and all caps are set once, in Settings for your hand.
+      await page.goto(base + "/hand.html#hand");
+      const settings = page.locator("details.more", { hasText: "Settings for your hand" });
+      await settings.locator("summary").click();
+      await eventually("the hand's settings open", async () => (await settings.getAttribute("open")) !== null);
+      const left = page.locator('#place [data-handed="left"]');
+      const right = page.locator('#place [data-handed="right"]');
+      await left.click();
+      await eventually("left hand kept", async () => (await left.getAttribute("aria-pressed")) === "true" && (await stored(page, base)).progress?.walk?.setup?.handed === "left", 10_000);
+      await right.click();
+      await eventually("right hand kept", async () => (await right.getAttribute("aria-pressed")) === "true" && (await stored(page, base)).progress?.walk?.setup?.handed === "right", 10_000);
+      const sw = page.locator("#place [data-all-caps]");
       if ((await sw.getAttribute("aria-checked")) !== "true") await sw.click();
       await eventually("all caps on", async () => (await sw.getAttribute("aria-checked")) === "true");
       assert((await page.evaluate(() => localStorage.getItem("hand.allCaps"))) === "true", "hand.allCaps is not kept");
+      // Up to the start by the trail, and train from there.
+      await page.locator(".bar .crumbs a", { hasText: "My hand" }).click();
+      await page.locator("#start:not([hidden])").waitFor();
       await page.click("#start-train");
       await page.locator("#walk:not([hidden])").waitFor();
       // A letter chosen earlier to write again comes first; Next on nothing passes it.
@@ -102,7 +117,7 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       await page.click(".walk-close");
       await page.locator("#walk").waitFor({ state: "hidden" });
       await eventually("the record says all caps", async () => (await stored(page, base)).progress?.walk?.setup?.allCaps === true, 10_000);
-      await page.locator("details.more", { hasText: "Settings for your hand" }).locator("summary").click();
+      if ((await settings.getAttribute("open")) === null) await settings.locator("summary").click();
       const sw2 = page.locator("#place [data-all-caps]");
       await sw2.click();
       await eventually("all caps off", async () => (await sw2.getAttribute("aria-checked")) === "false");
@@ -136,7 +151,7 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
     });
 
     let letter = "";
-    await suite.step("hand " + name + ": a letter: the shape handstil fitted over the writings; lean, undo, rub out and redraw", async () => {
+    await suite.step("hand " + name + ": a letter: the shape Lära (handstil) fitted over the writings; lean, undo, rub out and redraw", async () => {
       await page.goto(base + "/hand.html#hand");
       await page.locator(".glyph-chip").first().waitFor();
       await noSideways(page, "your hand");
@@ -229,7 +244,7 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       noErrors(watch, "try it " + name);
     });
 
-    await suite.step("hand " + name + ": Pen and tip: the tip, width, pressure and steadiness, tried on a pad, kept on this device", async () => {
+    await suite.step("hand " + name + ": Pen and tip: the tip, width, pressure and steadiness, tried on a pad, kept for every device", async () => {
       await page.goto(base + "/hand.html#pen");
       await page.locator(".pen-pad").waitFor();
       await page.getByRole("button", { name: "Pencil", exact: true }).click();
@@ -237,8 +252,15 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       await page.getByRole("button", { name: "Firm press" }).click();
       await page.evaluate(drag, { selector: ".pen-pad", pointerType: "pen" as const, id: 71, from: [0.2, 0.6], to: [0.7, 0.5] });
       await eventually("the pad draws", async () => (await page.locator(".pen-pad path").count()) === 1);
-      const kept = JSON.parse((await page.evaluate(() => localStorage.getItem("lara-pen-profile"))) ?? "{}") as { tip?: string; pressure?: string };
-      assert(kept.tip === "pencil" && kept.pressure === "firm", "the pen is not kept: " + JSON.stringify(kept));
+      // The pen is the one writing setting for every device (writing-settings.ts), as the Mac keeps it.
+      let kept: { tip?: string; pressure?: string } = {};
+      await eventually("the pen kept in the shared writing setting", async () => {
+        const res = await page.request.get(base + "/api/settings");
+        kept = ((await res.json()) as { writing?: { pen?: { tip?: string; pressure?: string } } }).writing?.pen ?? {};
+        return kept.tip === "pencil" && kept.pressure === "firm";
+      }, 10_000).catch((e: Error) => {
+        throw new Error(e.message + ": " + JSON.stringify(kept));
+      });
       await noSideways(page, "pen");
       await bigEnough(page, "pen");
       await shot("hand-pen");

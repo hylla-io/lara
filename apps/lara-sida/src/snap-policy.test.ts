@@ -2,15 +2,13 @@ import { expect, test } from "bun:test";
 import { createCaptureCore, type PointerRecord } from "linje/pen";
 import { canvasSnap, LINE_PITCH, NOTEBOOK_SNAP, parseSnapSetting, SNAP_MIN_SIZE, snapFor, snapSettingText, snapWords } from "./snap-policy.ts";
 
-test("hold-to-clean-up is on for the notebook's pen and pencil only, and never in the trainer", () => {
+test("hold-to-clean-up is on for the notebook's pen only (a pencil is its tip), and never in the trainer", () => {
   const cases: Array<[Parameters<typeof snapFor>[0], boolean]> = [
     [{ place: "notebook", tool: "pen", on: true }, true],
-    [{ place: "notebook", tool: "pencil", on: true }, true],
     [{ place: "notebook", tool: "select", on: true }, false],
     [{ place: "notebook", tool: "eraser", on: true }, false],
     [{ place: "notebook", tool: "pen", on: false }, false],
     [{ place: "trainer", tool: "pen", on: true }, false],
-    [{ place: "trainer", tool: "pencil", on: true }, false],
   ];
   for (const [input, want] of cases) expect({ input, got: snapFor(input) }).toEqual({ input, got: want });
 });

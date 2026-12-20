@@ -18,6 +18,7 @@ import type { HandHost } from "./hand-review-view.ts";
 import { writtenSvg } from "./hand-review-view.ts";
 import { type PenProfile, PEN_PRESSURES, penWords, PRESSURE_WORDS, strokeStyle } from "./pen-profile.ts";
 import { penPanel } from "./tool-panels.ts";
+import { mountPadTurn, type PadTurn, sheetOffset, strokeOnSheet } from "./pad-turn.ts";
 
 const LINE = "The quick brown fox jumps over the lazy dog.";
 const PARAGRAPH = "Write a few words, and your hand is learnt:\nhow you join them, how far apart\nyou set them, and how your line drifts.";
@@ -110,6 +111,11 @@ export interface PenHost {
   setPen(p: PenProfile): void;
   /** Shown under the pen's summary: what a change did and its one offer (writing-offer.ts). */
   readonly below?: HTMLElement;
+  /**
+   * The pad turns as the walk's page does (pad-turn.ts), from this angle, and a turn is kept here.
+   * Left out, the pad stays upright.
+   */
+  readonly turn?: { get(): number; set(angle: number): void };
 }
 
 export function mountPen(root: HTMLElement, host: PenHost): { show(): void; hide(): void } {
@@ -145,8 +151,16 @@ export function mountPen(root: HTMLElement, host: PenHost): { show(): void; hide
   ]);
   const pad = el("div", { class: "pen-pad", attrs: { role: "group", "aria-label": "Try the pen here" } });
   const padSvg = svgEl("svg", { "aria-hidden": "true" });
-  pad.append(padSvg);
+  // A pad that turns holds a sheet that turns inside it; the strokes are kept upright on the sheet.
+  const padSheet = host.turn ? el("div", { class: "pad-sheet" }, [padSvg]) : null;
+  pad.append(padSheet ?? padSvg);
   const clear = el("button", { class: "btn quiet", text: "Clear", attrs: { type: "button" } });
+  let turn: PadTurn | null = null;
+  if (host.turn && padSheet) {
+    const keep = host.turn;
+    pad.classList.add("pad-stage");
+    turn = mountPadTurn({ stage: pad, sheet: padSheet, keys: root, name: "Turn the pad", keep: (a) => keep.set(a), placed: () => redraw() });
+  }
   const summary = el("p", { class: "small muted", attrs: { role: "status" } });
   root.replaceChildren(
     tipWidth.element,
@@ -155,23 +169,28 @@ export function mountPen(root: HTMLElement, host: PenHost): { show(): void; hide
     el("p", { class: "small muted", text: "More steady smooths a shaky line; less draws every wobble at once, as written." }),
     aheadRow,
     pad,
-    el("div", { class: "btns" }, [clear]),
+    el("div", { class: "btns" }, [...(turn ? [turn.element] : []), clear]),
     summary,
     ...(host.below ? [host.below] : []),
   );
   let strokes: Stroke[] = [];
   let live: SVGPathElement | null = null;
-  const redraw = (): void => {
+  /** A stroke as the pad keeps it: upright on its sheet when the pad turns. */
+  const kept = (s: Stroke): Stroke => (turn ? strokeOnSheet(s, turn.sheet(), turn.size()) : s);
+  function redraw(): void {
     const r = pad.getBoundingClientRect();
-    const w = Math.max(1, r.width);
-    const h = Math.max(1, r.height);
+    const sheet = turn?.sheet();
+    // On a turned pad the lines span its sheet, at the same height on the pad as upright.
+    const w = Math.max(1, sheet?.width ?? r.width);
+    const h = Math.max(1, sheet?.height ?? r.height);
+    const off = sheet && turn ? sheetOffset(sheet, turn.size()).y : 0;
     padSvg.setAttribute("viewBox", "0 0 " + w + " " + h);
-    const base = Math.round(h * 0.68);
+    const base = Math.round(off + Math.max(1, r.height) * 0.68);
     const ln = (y: number, cls: string) => svgEl("line", { x1: "0", x2: String(w), y1: String(y), y2: String(y), class: cls });
-    padSvg.replaceChildren(ln(base - Math.round(h / 4), "walk-x"), ln(base, "walk-base"), ...strokes.map((s) => inkPath(s, host.pen())));
+    padSvg.replaceChildren(ln(base - Math.round(Math.max(1, r.height) / 4), "walk-x"), ln(base, "walk-base"), ...strokes.map((s) => inkPath(s, host.pen())));
     live = null;
     clear.hidden = strokes.length === 0;
-  };
+  }
   function set(p: PenProfile): void {
     host.setPen(p);
     sync();
@@ -197,18 +216,23 @@ export function mountPen(root: HTMLElement, host: PenHost): { show(): void; hide
   return {
     show() {
       sync();
+      if (turn && host.turn) {
+        turn.measure();
+        turn.set(host.turn.get());
+      }
       redraw();
       attachment ??= attachPen(pad, {
         style: () => strokeStyle(host.pen(), "#1b1a18"),
         onPoint: (s) => {
           live ??= padSvg.appendChild(svgEl("path", { class: "hand-ink" }));
-          live.replaceWith((live = inkPath(s, host.pen())));
+          live.replaceWith((live = inkPath(kept(s), host.pen())));
         },
         onEnd: (s) => {
           live?.remove();
           live = null;
-          strokes.push(s);
-          padSvg.append(inkPath(s, host.pen()));
+          const k = kept(s);
+          strokes.push(k);
+          padSvg.append(inkPath(k, host.pen()));
           clear.hidden = false;
         },
         onCancel: () => {

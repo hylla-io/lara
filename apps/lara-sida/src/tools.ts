@@ -4,8 +4,9 @@
 import type { Tool } from "linje";
 import type { PalmRule } from "linje/pen";
 
-export type InkTool = "pen" | "pencil" | "eraser" | "select";
-export const INK_TOOLS: readonly InkTool[] = ["pen", "pencil", "eraser", "select"];
+/** The tools. A pencil is the pen's tip (pen-profile.ts), never a tool of its own: one control for one thing. */
+export type InkTool = "pen" | "eraser" | "select";
+export const INK_TOOLS: readonly InkTool[] = ["pen", "eraser", "select"];
 
 export interface ToolChoice {
   readonly current: InkTool;
@@ -20,8 +21,6 @@ export function styleFor(tool: InkTool): { tool: Tool; color: string; baseWidth:
   switch (tool) {
     case "pen":
       return { tool: "pen", color: INK_COLOR, baseWidth: 2.6 };
-    case "pencil":
-      return { tool: "pencil", color: INK_COLOR, baseWidth: 3 };
     case "eraser":
       return { tool: "eraser", color: INK_COLOR, baseWidth: 16 };
     case "select":

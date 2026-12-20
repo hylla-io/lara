@@ -184,7 +184,7 @@ test("blobs: only keys the canvas stored, and only as a PNG", async () => {
   for (const path of ["/api/blob/" + other, "/api/blob/../log", "/api/blob/%E0%A4%A", "/api/blob/"]) expect({ path, status: (await s.call("GET", path)).status }).toEqual({ path, status: 404 });
 });
 
-test("settings: GET the defaults, PUT a patch; drop-after-convert hides the region's strokes; never-store refuses ink", async () => {
+test("settings: GET the defaults, PUT a patch; the retired drop-after-convert and never-store keep the ink (the longer keeping)", async () => {
   const s = await setup({ script: [reply({ kind: "text", text: "a" })] });
   expect((await s.call("GET", "/api/settings")).json).toEqual({ ink: { keep: "keep", level: "default" }, chrome: { mode: "zen", corner: "tr" } });
   expect((await s.call("POST", "/api/strokes?page=p1", stroke("s1"))).status).toBe(200);
@@ -192,10 +192,10 @@ test("settings: GET the defaults, PUT a patch; drop-after-convert hides the regi
   await s.call("PUT", "/api/canvas/region", { page: "p1", region: region("r1", ["s1"]) });
   await s.call("POST", "/api/canvas/region/r1/convert", convertBody("text"));
   await s.settle();
-  expect((await s.call("GET", "/api/strokes?page=p1")).json!.strokes).toEqual([]);
+  expect(((await s.call("GET", "/api/strokes?page=p1")).json!.strokes as { id: string }[]).map((x) => x.id)).toEqual(["s1"]);
   await s.call("PUT", "/api/settings", { patch: { ink: { keep: "never-store" } } });
-  const refused = await s.call("POST", "/api/strokes?page=p1", stroke("s2"));
-  expect([refused.status, refused.json!.error]).toEqual([409, "ink-not-stored"]);
+  const kept = await s.call("POST", "/api/strokes?page=p1", stroke("s2"));
+  expect(kept.status).toBe(200);
 });
 
 test("the export carries the page's regions, portals, view and the settings", async () => {

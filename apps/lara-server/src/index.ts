@@ -85,7 +85,8 @@ import { createExplainersRoute, explainerSearchDocs, explainerVoiceStore, nodeEx
 import { createProjectsRoute, knownItems, tutorTalks } from "./projects.ts";
 import { createLibraryRoute } from "./library.ts";
 import { tutorChoice, tutorModel } from "lara-larare";
-import { type CallStep, ENV_KEYS, type Model } from "uttag";
+import { type CallStep, ENV_KEYS, type Ledger, type Model, withLimits } from "uttag";
+import { DIRECT_KEYS, directModel, directWho, isDirectRoute } from "./direct-models.ts";
 import { TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
 import { handleSync, hasSignature, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps, verifyApiRequest } from "./sync.ts";
 import { createNarrationRoute, isNarrationPath } from "./narration-route.ts";
@@ -771,14 +772,32 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   let tutorWho: string | null = options.tutorModel?.id ?? null;
   // The tutor's model is the saved choice over LARA_TUTOR (live-models.ts); with neither, it is off.
   let tutorCostKind: CostMeter["kind"] = "reported";
+  /**
+   * A chat choice's model with its ledger and daily call cap. Straight to Anthropic or OpenAI: a listed model
+   * (direct-models.ts), its key read at each call, its cost at the list price; refused at once when the key is not set.
+   * Else lara-larare's tutorModel, through OpenRouter or Claude Code, from LARA_TUTOR-style variables.
+   */
+  const chatModel = (c: ChatChoice, ledger: Ledger, maxCalls: number, what: string): Model => {
+    const onLedgerError = () => log("lara-server: the " + what + " ledger could not be written");
+    if (isDirectRoute(c.route)) {
+      if ((env(DIRECT_KEYS[c.route]) ?? "").trim() === "") throw new Error(DIRECT_KEYS[c.route] + " is not set");
+      return thinking(c, withLimits(directModel(c.route, c.model, { env, fetch: netFetch }), { ledger, now, maxCalls, allowedModels: [c.model], onLedgerError }));
+    }
+    const vars: Record<string, string | undefined> = { ...tutorVars(c) };
+    for (const k of ENV_KEYS) vars[k] = env(k);
+    return thinking(c, tutorModel(vars, { ledger, now, maxCalls, onLedgerError }));
+  };
+  /** A chat choice in words, for a page's "Sends … to" line. */
+  const chatWords = (c: ChatChoice): string | null =>
+    isDirectRoute(c.route) ? directWho(c.route, c.model) : tutorWhoWords(c.route === "claude-code" ? { kind: "claude-code", model: c.model } : { kind: "openrouter", model: c.model, providers: c.providers });
   if (options.tutorModel === undefined && models.tutor !== null) {
     try {
       const vars: Record<string, string | undefined> = { ...tutorVars(models.tutor) };
       for (const k of ENV_KEYS) vars[k] = env(k);
       const choice = tutorChoice(vars);
-      tutorWho = tutorWhoWords(choice);
+      tutorWho = isDirectRoute(models.tutor.route) ? chatWords(models.tutor) : tutorWhoWords(choice);
       // Claude Code runs on his subscription (safe-mode isolation) and reports a list price; OpenRouter reports its charge.
-      tutorCostKind = "kind" in choice && choice.kind === "claude-code" ? "list-price-subscription" : "reported";
+      tutorCostKind = models.tutor.route === "claude-code" ? "list-price-subscription" : "reported";
       tutorCost = {
         get kind() {
           return tutorCostKind;
@@ -786,15 +805,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         entries: () => tutorLedger.entries(),
         now,
       };
-      tutorAt = thinking(
-        models.tutor,
-        tutorModel(vars, {
-          ledger: tutorLedger,
-          now,
-          maxCalls: TUTOR_MAX_CALLS_PER_DAY,
-          onLedgerError: () => log("lara-server: the tutor ledger could not be written"),
-        }),
-      );
+      tutorAt = chatModel(models.tutor, tutorLedger, TUTOR_MAX_CALLS_PER_DAY, "tutor");
     } catch (e) {
       // The learner is told it cannot start; the why, which names settings, is for the log.
       tutorOff = TUTOR_BROKEN;
@@ -804,11 +815,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   log("lara-server: tutor " + (tutorAt !== null ? "on" : "off"));
   // A new choice of the tutor's or the explainers' model is used from the next call; on or off is set at the start.
   const tutorOnAtStart = options.tutorModel === undefined && tutorAt !== null;
-  const makeTutor = (c: ChatChoice): Model => {
-    const vars: Record<string, string | undefined> = { ...tutorVars(c) };
-    for (const k of ENV_KEYS) vars[k] = env(k);
-    return thinking(c, tutorModel(vars, { ledger: tutorLedger, now, maxCalls: TUTOR_MAX_CALLS_PER_DAY, onLedgerError: () => log("lara-server: the tutor ledger could not be written") }));
-  };
+  const makeTutor = (c: ChatChoice): Model => chatModel(c, tutorLedger, TUTOR_MAX_CALLS_PER_DAY, "tutor");
   const tutorFor = recent((c: ChatChoice): Model | null => {
     try {
       return makeTutor(c);
@@ -853,7 +860,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     // Read at each request, so a new choice is named at once.
     get who() {
       const d = deviceModels()?.tutor;
-      return tutorOnAtStart && d ? tutorWhoWords(d.route === "claude-code" ? { kind: "claude-code", model: d.model } : { kind: "openrouter", model: d.model, providers: d.providers }) : tutorWho;
+      return tutorOnAtStart && d ? chatWords(d) : tutorWho;
     },
     log,
     ...(tutorCost !== undefined ? { cost: tutorCost } : {}),
@@ -876,13 +883,9 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   // the tutor's; its own ledger and daily cap. A new choice is used from the next turn; a device that keeps its own is
   // answered by its own (models-api.ts, "around").
   const agentLedger = todayLedger({ ledger: jsonlLedger({ path: join(options.dataDir, "ledger-agent.jsonl") }), now });
-  const makeAgent = (c: ChatChoice): Model => {
-    const vars: Record<string, string | undefined> = { ...tutorVars(c) };
-    for (const k of ENV_KEYS) vars[k] = env(k);
-    return thinking(c, tutorModel(vars, { ledger: agentLedger, now, maxCalls: AGENT_MAX_CALLS_PER_DAY, onLedgerError: () => log("lara-server: the agent ledger could not be written") }));
-  };
+  const makeAgent = (c: ChatChoice): Model => chatModel(c, agentLedger, AGENT_MAX_CALLS_PER_DAY, "agent");
   const agentChoiceOf = (m: Effective): ChatChoice | null => (m.agent === "same-as-tutor" ? m.tutor : m.agent);
-  const chatWho = (c: ChatChoice): string | null => tutorWhoWords(c.route === "claude-code" ? { kind: "claude-code", model: c.model } : { kind: "openrouter", model: c.model, providers: c.providers });
+  const chatWho = chatWords;
   const AGENT_COULD_NOT_START = "The agent's model on your Mac could not start. Tidy, Line these up and Make this a section still work, by rule.";
   /** The shared agent: its model, its words and what a cost number is; set again when the choice changes. */
   let agentNow: { model: Model | null; who: string | null; kind: "reported" | "list-price-subscription"; off?: string } = { model: null, who: null, kind: "reported" };
@@ -961,7 +964,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       const t = makeTutor(next.tutor);
       liveTutor.set(t);
       liveExplainer.set(next.explainer === "same-as-tutor" ? t : makeTutor(next.explainer));
-      tutorWho = tutorWhoWords(next.tutor.route === "claude-code" ? { kind: "claude-code", model: next.tutor.model } : { kind: "openrouter", model: next.tutor.model, providers: next.tutor.providers });
+      tutorWho = chatWords(next.tutor);
       tutorCostKind = next.tutor.route === "claude-code" ? "list-price-subscription" : "reported";
     },
     log,

@@ -66,6 +66,9 @@ test("a choice that keeps less is asked first, with what it removes; one that ke
   expect(keepsLess({ original: "30d", cap: "none" }, { cap: 10000 })).toBe(true);
   expect(keepsLess({ original: "30d", cap: 200 }, { cap: 50 })).toBe(true);
   expect(keepsLess({ original: "30d", cap: 50 }, { cap: 200 })).toBe(false);
+  // "Do not keep it" keeps the least of all: always asked first; any time choice after it keeps more.
+  expect(keepsLess({ original: "1d", cap: 200 }, { original: "0d" })).toBe(true);
+  expect(keepsLess({ original: "0d", cap: 200 }, { original: "1d" })).toBe(false);
   expect(keepsLessWords({ sections: 12, bytes: 30_000_000 })).toBe("This removes the kept original ink of 12 sections (30 MB) for good. It goes from every device a day from now; until then, changing this back keeps it.");
   expect(keepsLessWords({ sections: 1, bytes: 400_000 })).toStartWith("This removes the kept original ink of 1 section (400 KB) for good.");
   expect(keepsLessWords(null)).toStartWith("This may remove kept original ink for good, and Lära on your Mac cannot say how much just now.");

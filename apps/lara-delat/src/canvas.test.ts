@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { applySettingsPatch, capBytes, DEFAULT_SETTINGS, inkCapOf, inkKept, inkOriginalOf, inkPurgeDue, originalDays, readRegionResult, readRegionShape, readSettingsPatch } from "./canvas.ts";
+import { applySettingsPatch, capBytes, DEFAULT_SETTINGS, INK_KEEP, inkCapOf, inkKeepRead, inkKept, inkOriginalOf, inkPurgeDue, originalDays, readRegionResult, readRegionShape, readSettingsPatch } from "./canvas.ts";
 import { conflicts } from "./conflicts.ts";
 import { ContractError, type Entry, type Json, validateEntry } from "./entry.ts";
 import { type ChangeKind, changeOf, isChangeKind, readChange, targetsOf } from "./kinds.ts";
@@ -187,4 +187,15 @@ test("kept ink: converted, its result in place of the ink, with ink, none remove
   expect(inkKept({ ...r, state: "ink" as const })).toBe(false);
   // Pinned ink is kept too (it counts), it just never goes.
   expect(inkKept({ ...r, keepInk: true })).toBe(true);
+});
+
+test('"Do not keep it" (0d) makes converted ink due at once; the retired "Ink after converting" always reads as keep', () => {
+  const DAY = 86_400_000;
+  expect(originalDays("0d")).toBe(0);
+  const converted = { state: "converted" as const, strokeIds: ["a"], result: { kind: "text", text: "x" }, converted: 5 * DAY };
+  expect(inkPurgeDue(converted, "0d", 5 * DAY)).toBe(true);
+  expect(inkPurgeDue({ ...converted, keepInk: true }, "0d", 6 * DAY)).toBe(false);
+  // Every kept value, and none, keeps the ink: the migration never drops anyone's ink.
+  for (const k of [...INK_KEEP, undefined]) expect({ k, read: inkKeepRead(k) }).toEqual({ k, read: "keep" });
+  expect(readSettingsPatch({ ink: { original: "0d" } }, "patch")).toEqual({ ink: { original: "0d" } });
 });

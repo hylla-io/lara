@@ -72,12 +72,18 @@ export function startOffer(o: { readonly done: number; readonly total: number; r
 /** The words for the walk's progress, for a screen reader: "3 of 34". */
 export const progressWords = (done: number, total: number): string => Math.min(done + 1, total) + " of " + total;
 
+/** Who fitted a shape from the person's writing, named one way wherever a fitted shape is credited. */
+export const FITTED_BY = "Lära (handstil)";
+
+/** "The shape Lära (handstil) fitted": the eyebrow over one letter. */
+export const FITTED_SHAPE = "The shape " + FITTED_BY + " fitted";
+
 /**
  * The words under one letter's figure. With one writing the fitted shape is that writing, so the
  * dark line covers the grey one: the words say so, and never promise a grey line that cannot show.
  */
 export function figureKeyWords(writings: number): string {
-  if (writings <= 0) return "The dark line is the shape handstil fitted.";
-  if (writings === 1) return "The dark line is your one writing, as handstil fitted it. Write it again to see your writings side by side.";
-  return "Thin grey lines are your " + writings + " writings; the dark line is the shape handstil fitted.";
+  if (writings <= 0) return "The dark line is the shape " + FITTED_BY + " fitted.";
+  if (writings === 1) return "The dark line is your one writing, as " + FITTED_BY + " fitted it. Write it again to see your writings side by side.";
+  return "Thin grey lines are your " + writings + " writings; the dark line is the shape " + FITTED_BY + " fitted.";
 }

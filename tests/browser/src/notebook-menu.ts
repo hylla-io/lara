@@ -43,29 +43,45 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
     const watch = watchPage(page);
     const pg = "menu-" + name;
 
-    await suite.step("notebook menu (" + name + "): every tool and colour does its work, and undo and redo; no width swatches beside the pen's size slider", async () => {
+    await suite.step("notebook menu (" + name + "): every tool and colour does its work, and undo and redo; with the tools on the page the menu does not say them again; the pencil is a tip, not a tool", async () => {
       await fresh(page, base, pg);
       for (let i = 0; i < 3; i++) await draw(page, penLine([60, 160 + i * 60], [300, 170 + i * 60]));
       await eventually("three strokes", async () => (await count(page)) === 3);
-      for (const t of ["pencil", "eraser", "select", "section", "text", "portal", "pen"]) {
+      const pillOn = await page.locator("#toolpill").isVisible();
+      const repeated = [' [data-tool="pen"]', ' [data-tool="eraser"]', ' [data-tool="select"]', ' [data-tool="section"]', " #undo", " #redo", " #pen-more"];
+      if (pillOn) {
+        // The pill holds the Pen, the Eraser, Select, Undo and Redo; Select then Convert… marks a section: the menu repeats none.
+        await openMore(page);
+        for (const s of repeated) assert(!(await page.locator(PANEL + s).isVisible()), PANEL + s + " repeats the pill in the menu");
+        await page.click("#tools-switch");
+        await closeMenu(page);
+      }
+      assert((await page.locator('[data-tool="pencil"]').count()) === 0, "a Pencil tool is still offered: the pencil is the pen's tip");
+      for (const t of ["eraser", "select", "section", "text", "portal", "pen"]) {
         await chooseTool(page, t);
         assert(await pressed(page, PANEL + ' [data-tool="' + t + '"]'), t + " is not marked as the tool");
       }
-      await openMore(page);
-      await page.click(PANEL + ' [data-ink="red"]');
-      // The line's width is the pen's size slider (the pill); the menu repeats no width.
+      // With the tools off the page, the colour is in More › Pen, beside the pen's whole view; no width swatches.
+      await openRow(page, "pen-more");
+      await page.click(PANEL + ' #pen-more [data-ink="red"]');
       assert((await page.locator(PANEL + " [data-width]").count()) === 0, "the menu still has width swatches");
-      assert(await pressed(page, PANEL + ' [data-ink="red"]'), "red is not marked");
+      assert(await pressed(page, PANEL + ' #pen-more [data-ink="red"]'), "red is not marked");
       await closeMenu(page);
       await draw(page, penLine([60, 420], [300, 430]));
       await eventually("a red stroke is stored", async () => (await stored(page, base, pg)).at(-1)?.color === "var(--pen-red)");
-      await openMore(page);
-      await page.click(PANEL + ' [data-ink="ink"]');
+      await openRow(page, "pen-more");
+      await page.click(PANEL + ' #pen-more [data-ink="ink"]');
       await page.click("#undo");
       await eventually("undo", async () => (await count(page)) === 3);
       await page.click("#redo");
       await eventually("redo", async () => (await count(page)) === 4);
       await closeMenu(page);
+      if (pillOn) {
+        await openMore(page);
+        await page.click("#tools-switch");
+        await closeMenu(page);
+        await page.locator("#toolpill").waitFor({ state: "visible" });
+      }
       noErrors(watch, "tools " + name);
     });
 
@@ -97,8 +113,15 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       await page.click('#pen-pop [data-pop-ink="red"]');
       assert(await pressed(page, '#pen-pop [data-pop-ink="red"]'), "the pen's panel did not pick red");
       await page.click('#pen-pop [data-pop-ink="ink"]');
-      await page.keyboard.press("Escape");
+      // "All pen settings": the menu opens at More › Pen (pressure, steadiness, a pad); closed, the row folds away again.
+      await page.click('#pen-pop [data-act="pen-all"]');
+      await page.locator("#pen-more .pen-pad").waitFor({ state: "visible" });
+      assert(await page.locator("#pen-more").evaluate((d: HTMLDetailsElement) => d.open), "All pen settings did not open More › Pen");
       await page.locator("#pen-pop").waitFor({ state: "hidden" });
+      await closeMenu(page);
+      await openMore(page);
+      assert(!(await page.locator("#pen-more").isVisible()), "with the tools on the page, More › Pen stays in the list");
+      await closeMenu(page);
       await page.click('#toolpill [aria-label="Undo"]');
       await eventually("pill undo", async () => (await count(page)) === 3);
       await page.click('#toolpill [aria-label="Redo"]');
@@ -127,28 +150,21 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
         await page.click('[data-paper="' + k + '"]');
         assert(await pressed(page, '[data-paper="' + k + '"]'), "paper " + k + " is not marked");
       }
-      // Pen and fingers: each switch, each select.
+      // Pen and fingers: each switch, each select. The expert two are in Settings › Advanced; what is kept is Storage's.
       await openRow(page, "settings");
-      for (const id of ["finger-draws", "one-finger-pan", "snap-shapes", "measures-switch"]) {
+      for (const gone of ["#measures-switch", "#pen-in-use", "#ink-keep"]) assert((await page.locator(gone).count()) === 0, gone + " is still in the notebook's menu");
+      for (const id of ["finger-draws", "one-finger-pan", "snap-shapes"]) {
         const was = await page.getAttribute("#" + id, "aria-checked");
         await page.click("#" + id);
         assert((await page.getAttribute("#" + id, "aria-checked")) !== was, id + " did not switch");
         await page.click("#" + id);
       }
-      await page.click("#measures-switch");
-      await page.locator("#measures dd").first().waitFor();
-      await page.click("#measures-switch");
-      await page.selectOption("#pen-in-use", "15");
-      assert((await page.evaluate(() => localStorage.getItem("lara-pen-in-use-s"))) === "15", "the pen's time was not kept");
       await page.selectOption("#ink-level", "full");
-      await page.selectOption("#ink-keep", "drop-after-convert");
-      await eventually("the ink settings are kept by the server", async () => {
-        const s = (await (await page.request.get(base + "/api/settings")).json()) as { ink?: { level?: string; keep?: string } };
-        return s.ink?.level === "full" && s.ink.keep === "drop-after-convert";
+      await eventually("the ink setting is kept by the server", async () => {
+        const s = (await (await page.request.get(base + "/api/settings")).json()) as { ink?: { level?: string } };
+        return s.ink?.level === "full";
       });
       await page.selectOption("#ink-level", "default");
-      await page.selectOption("#ink-keep", "keep");
-      await page.selectOption("#pen-in-use", "8");
       await page.screenshot({ path: join(shots, name + "-notebook-settings.png") });
       await noSideways(page, "settings");
       await closeMenu(page);
@@ -311,6 +327,30 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       await eventually("and back to the top right", async () => (await corner()) === "tr");
       await chooseTool(page, "pen");
       noErrors(watch, "search and corner " + name);
+    });
+
+    await suite.step("notebook menu (" + name + "): a stroke the Mac refuses is said; Copy stroke data gives it; Dismiss puts the notice away", async () => {
+      const rp = "refused-" + name;
+      await fresh(page, base, rp);
+      // The Mac's answer to the next write, turned into a refusal (the stroke itself is real, and so is the call).
+      const ops = "**/api/ops*";
+      await page.route(ops, async (route) => {
+        const real = await route.fetch();
+        const body = (await real.json()) as { results?: { id: string }[] };
+        await route.fulfill({ response: real, json: { results: (body.results ?? []).map((r) => ({ id: r.id, ok: false, error: "too-large", message: "the stroke is too large to keep" })) } });
+      });
+      await chooseTool(page, "pen");
+      await draw(page, penLine([80, 320], [260, 330]));
+      await page.locator("#refused-actions").waitFor({ state: "visible" });
+      assert(((await page.textContent("#refused-text")) ?? "").startsWith("1 stroke was not saved"), "the notice reads " + (await page.textContent("#refused-text")));
+      await page.unroute(ops);
+      await page.click("#refused-copy");
+      await eventually("Copy stroke data copied it, or showed it to copy", async () => ((await page.textContent("#refused-copy-status")) ?? "") !== "");
+      if (await page.locator("#refused-data").isVisible()) assert((await page.inputValue("#refused-data")).includes("too large"), "the stroke data box does not hold the refused stroke");
+      await page.screenshot({ path: join(shots, name + "-notebook-refused.png") });
+      await page.click("#refused-dismiss");
+      await page.locator("#refused-actions").waitFor({ state: "hidden" });
+      noErrors(watch, "refused " + name);
     });
     await ctx.close();
   }

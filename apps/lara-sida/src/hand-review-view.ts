@@ -1,5 +1,5 @@
 /**
- * "Your hand": every shape handstil fitted from the person's writing, and one letter opened to
+ * "Your hand": every shape Lära (handstil) fitted from the person's writing, and one letter opened to
  * tweak it. The letter's page shows the person's writings under the fitted shape ("The shape Lära
  * (handstil) fitted"), and the tools: rub out part of it and draw that part again, write it again,
  * three plain sliders (lean, roundness, size), Undo, and "Tell the agent" (words become bounded
@@ -11,12 +11,13 @@ import { glyphPaths, type TrainerState } from "handstil/trainer";
 import { announce, el } from "./dom.ts";
 import { adjust, applyTweaks, type Edited, patch, SLIDERS, sliderMove, sliders, type Sliders } from "./hand-edit.ts";
 import { svgEl } from "./hand-ink.ts";
-import { figureKeyWords, glyphHash, keyLabel } from "./hand-steps.ts";
+import { FITTED_BY, figureKeyWords, glyphHash, keyLabel } from "./hand-steps.ts";
 import { API_HAND_TWEAK, parseTweakReply, tweakBody, tweakFailure } from "./hand-tweak-api.ts";
 import { charOfKey, ownKeys, type WalkRecord } from "./hand-walk.ts";
 import { send } from "./transport.ts";
 import { costWords } from "./tutor-data.ts";
 import { mountSpeechButton } from "./speech-button.ts";
+import { mountPadTurn, sameSizeSheet, viewBoxPoint } from "./pad-turn.ts";
 
 export interface HandHost {
   state(): TrainerState;
@@ -29,6 +30,8 @@ export interface HandHost {
   canUndo(): boolean;
   /** Clears these letters and opens the walk to write each alone. */
   retrain(keys: readonly string[]): void;
+  /** A turn of the letter's pad while it is redrawn: the walk's turn, kept with the hand. */
+  keepTurn?(angle: number): void;
 }
 
 const LETTER_ORDER = (k: string): number => {
@@ -213,8 +216,29 @@ export function mountReview(root: HTMLElement, host: HandHost): ReviewView {
     size: slider("size", "Size", (v) => Math.round(v * 100) + "%"),
   };
   const sliderBox = el("div", { class: "hand-sliders" }, [sl.slant.row, sl.round.row, sl.size.row]);
-  const letter = el("div", { class: "hand-letter" }, [el("figure", { class: "glyph-box" }, [fig]), figKey, redrawBar, tools, sliderBox]);
+  // The figure turns while it is drawn on, as the walk's page does; the marks are kept upright in its units.
+  const glyphStage = el("div", { class: "glyph-stage" }, [fig]);
+  const letter = el("div", { class: "hand-letter" }, [el("figure", { class: "glyph-box" }, [glyphStage]), figKey, redrawBar, tools, sliderBox]);
   fig.append(rubMarks, drawnG);
+  /** What rubbing out and drawing held when the pointer now down began: a second finger turns the pad and takes it back. */
+  let before = { rubbed: 0, drawn: 0 };
+  const turn = mountPadTurn({
+    stage: glyphStage,
+    sheet: fig,
+    keys: letter,
+    name: "Turn the letter",
+    sheetOf: sameSizeSheet,
+    active: () => redrawing,
+    keep: (a) => host.keepTurn?.(a),
+    twisting() {
+      if (down === null) return;
+      down = null;
+      rubbed.length = Math.min(rubbed.length, before.rubbed);
+      drawn.length = Math.min(drawn.length, before.drawn);
+      drawLetter();
+    },
+  });
+  redrawBar.insertBefore(turn.element, redrawBar.lastElementChild);
 
   const agent = agentBox(host, () => key);
   root.replaceChildren(overview, letter, agent);
@@ -262,7 +286,7 @@ export function mountReview(root: HTMLElement, host: HandHost): ReviewView {
     const samples = state.entries[k]?.samples ?? [];
     const width = Math.max(1, glyph?.advance ?? 0.8);
     fig.setAttribute("viewBox", "-0.15 " + (-m.ascent - 0.15).toFixed(3) + " " + (width + 0.3).toFixed(3) + " " + (m.ascent + m.descent + 0.3).toFixed(3));
-    fig.setAttribute("aria-label", "Your " + (samples.length === 1 ? "writing" : samples.length + " writings") + " of " + keyLabel(k) + " under the shape handstil fitted");
+    fig.setAttribute("aria-label", "Your " + (samples.length === 1 ? "writing" : samples.length + " writings") + " of " + keyLabel(k) + " under the shape " + FITTED_BY + " fitted");
     figKey.textContent = figureKeyWords(samples.length);
     const kept = [...fig.children].filter((n) => n === rubMarks || n === drawnG);
     fig.replaceChildren(svgEl("line", { x1: "-0.15", x2: String(width + 0.15), y1: "0", y2: "0", class: "glyph-base" }), svgEl("line", { x1: "-0.15", x2: String(width + 0.15), y1: String(-m.xHeight), y2: String(-m.xHeight), class: "glyph-x" }));
@@ -312,6 +336,15 @@ export function mountReview(root: HTMLElement, host: HandHost): ReviewView {
     tools.hidden = on;
     sliderBox.hidden = on;
     fig.classList.toggle("editing", on);
+    glyphStage.classList.toggle("editing", on);
+    if (on) {
+      turn.measure();
+      turn.set(host.walk().turn);
+    } else {
+      // Seen, the shape stands upright and fills its box again.
+      turn.set(0);
+      fig.removeAttribute("style");
+    }
     setMode("rub");
     drawLetter();
   }
@@ -353,18 +386,20 @@ export function mountReview(root: HTMLElement, host: HandHost): ReviewView {
     if (undoBtn.hidden) againBtn.focus();
   });
 
+  /** A pointer on the figure in its own units (em), read upright on the turned pad. */
   const toEm = (e: PointerEvent): { x: number; y: number } | null => {
-    const ctm = fig.getScreenCTM();
-    if (!ctm) return null;
-    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+    const vb = fig.viewBox.baseVal;
+    if (!vb || vb.width === 0) return null;
+    const p = viewBoxPoint(turn.toSheet(e.clientX, e.clientY), turn.size(), vb);
     return { x: Math.round(p.x * 1e4) / 1e4, y: Math.round(p.y * 1e4) / 1e4 };
   };
   let down: number | null = null;
-  fig.addEventListener("pointerdown", (e) => {
-    if (!redrawing || down !== null) return;
+  glyphStage.addEventListener("pointerdown", (e) => {
+    if (!redrawing || down !== null || turn.busy()) return;
     down = e.pointerId;
+    before = { rubbed: rubbed.length, drawn: drawn.length };
     try {
-      fig.setPointerCapture(e.pointerId);
+      glyphStage.setPointerCapture(e.pointerId);
     } catch {
       // A pointer the browser no longer tracks: the moves still come to the figure.
     }
@@ -375,7 +410,7 @@ export function mountReview(root: HTMLElement, host: HandHost): ReviewView {
     else drawn.push([p]);
     drawLetter();
   });
-  fig.addEventListener("pointermove", (e) => {
+  glyphStage.addEventListener("pointermove", (e) => {
     if (down !== e.pointerId) return;
     const p = toEm(e);
     if (!p) return;
@@ -394,8 +429,8 @@ export function mountReview(root: HTMLElement, host: HandHost): ReviewView {
     if (mode === "draw" && (drawn[drawn.length - 1]?.length ?? 0) < 2) drawn.pop();
     drawLetter();
   };
-  fig.addEventListener("pointerup", up);
-  fig.addEventListener("pointercancel", up);
+  glyphStage.addEventListener("pointerup", up);
+  glyphStage.addEventListener("pointercancel", up);
 
   return {
     root,

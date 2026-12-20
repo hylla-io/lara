@@ -9,6 +9,10 @@ export { type CallStep, observed, withReasoning } from "./observe.ts";
 export { EMPTY_ANSWER, outOfRoomMessage, routingLists } from "./openai-core.ts";
 export { buildBody, openAiChat, type OpenAiChatOptions, openAiCompatible, type OpenAiCompatibleOptions, streamedBody } from "./openai.ts";
 export { fetchTransport, type FetchTransportOptions } from "./fetch-transport.ts";
+export {
+  ANTHROPIC_BASE_URL, ANTHROPIC_DEFAULT_MAX_TOKENS, ANTHROPIC_IMAGE_TYPES, ANTHROPIC_VERSION, anthropicApi, type AnthropicApiOptions, anthropicBody, anthropicMessages, type AnthropicMessagesOptions,
+  readAnthropicReply,
+} from "./anthropic.ts";
 export type { ChatAnswer, ChatCall, Transport } from "./transport.ts";
 export { createSseReader, type SseReader } from "./sse.ts";
 export {

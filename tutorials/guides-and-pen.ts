@@ -103,12 +103,20 @@ export default tutorial({
       },
     },
     {
-      say: "Your pen is in the menu, under More, then Pen. Choose its tip, its width, how much pressure counts, and how steady the line is.",
+      say: "Tap the Pen on the tools, then tap it again, then All pen settings. Choose its tip, its width, how much pressure counts, and how steady the line is.",
       hold: 400,
       do: async (page, kit) => {
-        await kit.menu();
-        if (!(await page.locator("#nb-more").evaluate((d) => (d as HTMLDetailsElement).open))) await kit.tap("#nb-more > summary");
-        await kit.tap("#pen-more > summary");
+        // With the tools on the page, the Pen's panel leads there; with them off, the menu's More, then Pen.
+        if (await page.locator("#toolpill").isVisible()) {
+          const pen = '#toolpill [data-tool="pen"]';
+          if ((await page.locator(pen).getAttribute("aria-pressed")) !== "true") await kit.tap(pen);
+          await kit.tap(pen);
+          await kit.tap('#pen-pop [data-act="pen-all"]');
+        } else {
+          await kit.menu();
+          if (!(await page.locator("#nb-more").evaluate((d) => (d as HTMLDetailsElement).open))) await kit.tap("#nb-more > summary");
+          await kit.tap("#pen-more > summary");
+        }
         await page.locator("#nb-pen .pen-pad").waitFor();
         const fine = page.locator("#nb-pen").getByRole("button", { name: "Fineliner", exact: true });
         await kit.tap(fine);

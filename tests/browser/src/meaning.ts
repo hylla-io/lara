@@ -207,12 +207,15 @@ export async function meaningSteps(suite: Suite, browser: Browser, shots: string
         const putRaw = await page.request.put(base + "/api/canvas/region", { data: { page: "pics", region: { id: "raw", title: "unconverted scribble", rect: { x: 400, y: 300, w: 200, h: 100 }, strokeIds: [] } } });
         assert(putRaw.ok(), "PUT raw region answered " + putRaw.status());
         await page.reload();
+        // Its switch is in its Models row: opened, as a person opens it.
+        await page.locator("#m-meaning-d").waitFor();
+        if (!(await page.locator("#m-meaning-d").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#m-meaning-d > summary");
         await page.locator("#meaning-sect:not([hidden])").waitFor();
         const sect = (await page.textContent("#meaning-sect")) ?? "";
-        assert(
-          sect.includes("Your concept texts, your converted text and the sections you keep as pictures go to Google through OpenRouter. Your handwriting itself is never sent for search."),
-          "the row says: " + sect,
-        );
+        assert(sect.includes("Your handwriting itself is never sent for search."), "the row says: " + sect);
+        // Where it goes is said once in the row, by the row's own line, not again by the switch's note.
+        const rowText = (await page.textContent("#m-meaning-d")) ?? "";
+        assert(rowText.split("go to Google").length - 1 <= 1 && !sect.includes("Google"), "where it goes is said twice: " + rowText);
         assert(!/gemini|1536/i.test(sect) && !FOR_DEVELOPERS.test(sect), "the row shows words for setting up: " + sect);
         const sw = page.locator("#meaning-switch");
         assert((await sw.getAttribute("aria-checked")) === "false", "search by meaning is on at the start");
@@ -317,6 +320,9 @@ export async function meaningSteps(suite: Suite, browser: Browser, shots: string
         await closeMenu(page);
         server.fake.offline = false;
         await page.goto(base + "/settings.html");
+        // Its switch is in its Models row: opened, as a person opens it.
+        await page.locator("#m-meaning-d").waitFor();
+        if (!(await page.locator("#m-meaning-d").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#m-meaning-d > summary");
         await page.locator("#meaning-sect:not([hidden])").waitFor();
         await page.click("#meaning-switch");
         await eventually("the switch is off", async () => (await page.getAttribute("#meaning-switch", "aria-checked")) === "false");

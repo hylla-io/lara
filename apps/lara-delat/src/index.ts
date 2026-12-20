@@ -134,6 +134,7 @@ export {
   type Doubt,
   type GraphResult,
   INK_KEEP,
+  inkKeepRead,
   INK_ORIGINAL,
   type InkOriginal,
   DEFAULT_INK_ORIGINAL,

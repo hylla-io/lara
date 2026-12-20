@@ -8,12 +8,16 @@
 import { type ModelChoices, thinks } from "lara-delat";
 import { ModelError, type Model, type Request, withReasoning } from "uttag";
 import type { Reader } from "./reader.ts";
+import { directIds, isDirectRoute, thinkable } from "./direct-models.ts";
+
+/** Where a chat job's model is reached: OpenRouter, Claude Code, or straight to Anthropic or OpenAI (direct-models.ts). */
+export type ChatRoute = "openrouter" | "claude-code" | "anthropic" | "openai";
 
 /** How the Mac was started: the flags and the environment, before any saved choice. */
 export interface StartModels {
-  readonly read: { readonly route: "openrouter" | "claude-code"; readonly model: string | null; readonly fallbacks: readonly string[]; readonly providers: readonly string[] };
+  readonly read: { readonly route: ChatRoute; readonly model: string | null; readonly fallbacks: readonly string[]; readonly providers: readonly string[] };
   /** null when LARA_TUTOR is not set (the tutor is off until a choice names one). */
-  readonly tutor: { readonly route: "openrouter" | "claude-code"; readonly model: string; readonly providers: readonly string[] } | null;
+  readonly tutor: ChatChoice | null;
   /** null when no embedder was named. */
   readonly meaning: { readonly route: "openrouter" | "openai"; readonly model: string; readonly providers: readonly string[] } | null;
   /** The agent on the page from LARA_AGENT; null (or left out) when it is not set: the agent then uses the tutor's choice. */
@@ -21,17 +25,17 @@ export interface StartModels {
 }
 
 export interface ChatChoice {
-  readonly route: "openrouter" | "claude-code";
+  readonly route: ChatRoute;
   readonly model: string;
   readonly providers: readonly string[];
-  /** "Let it think" (lara-delat think.ts); absent: on. Only an OpenRouter model is told. */
+  /** "Let it think" (lara-delat think.ts); absent: on. Only an OpenRouter model, or a direct one with a switch, is told. */
   readonly think?: boolean;
 }
 
 /** Every job's model as it is used now. */
 export interface Effective {
   /** think: "Let it think" for reading and its fallbacks; off unless chosen. */
-  readonly read: { readonly route: "openrouter" | "claude-code"; readonly model: string | null; readonly fallbacks: readonly string[]; readonly providers: readonly string[]; readonly think?: boolean };
+  readonly read: { readonly route: ChatRoute; readonly model: string | null; readonly fallbacks: readonly string[]; readonly providers: readonly string[]; readonly think?: boolean };
   readonly tutor: ChatChoice | null;
   /** "same-as-tutor", or its own model. */
   readonly explainer: "same-as-tutor" | ChatChoice;
@@ -51,12 +55,19 @@ export const CLAUDE_TUTOR_MODEL = "opus";
 export const DEFAULT_LISTENER = "apple-dictation";
 export const DEFAULT_FIXER = "none";
 
-const chatRoute = (v: unknown): v is "openrouter" | "claude-code" => v === "openrouter" || v === "claude-code";
+const chatRoute = (v: unknown): v is ChatRoute => v === "openrouter" || v === "claude-code" || isDirectRoute(v);
 
 function chat(saved: ModelChoices["tutor"], start: ChatChoice | null): ChatChoice | null {
   if (saved === undefined) return start;
   const route = chatRoute(saved.route) ? saved.route : (start?.route ?? "claude-code");
   if (route === "claude-code") return { route, model: CLAUDE_TUTOR_MODEL, providers: [] };
+  if (isDirectRoute(route)) {
+    // Straight to Anthropic or OpenAI: one of the listed models (models-api.ts refuses any other); no provider list.
+    const model = saved.model ?? (start?.route === route ? start.model : (directIds(route)[0] ?? null));
+    if (model === null) return start;
+    const think = saved.think ?? (start?.route === route ? start.think : undefined);
+    return { route, model, providers: [], ...(think !== undefined ? { think } : {}) };
+  }
   const model = saved.model ?? (start?.route === "openrouter" ? start.model : null);
   if (model === null) return start;
   const think = saved.think ?? start?.think;
@@ -70,7 +81,7 @@ export function effectiveModels(start: StartModels, saved: ModelChoices): Effect
   const sameRoute = readRoute === start.read.route;
   const read = {
     route: readRoute,
-    model: r?.model ?? (sameRoute ? start.read.model : readRoute === "claude-code" ? CLAUDE_READ_DEFAULT : null),
+    model: r?.model ?? (sameRoute ? start.read.model : readRoute === "claude-code" ? CLAUDE_READ_DEFAULT : isDirectRoute(readRoute) ? (directIds(readRoute)[0] ?? null) : null),
     fallbacks: readRoute === "openrouter" ? (r?.fallbacks ?? (sameRoute ? start.read.fallbacks : [])) : [],
     providers: readRoute === "openrouter" ? (r?.providers ?? (sameRoute ? start.read.providers : [])) : [],
     think: thinks("read", r),
@@ -92,9 +103,12 @@ export function effectiveModels(start: StartModels, saved: ModelChoices): Effect
   return { read, tutor, explainer, meaning, listen: saved.listen?.model ?? DEFAULT_LISTENER, fix: saved.fix?.model ?? DEFAULT_FIXER, agent, fixThink: thinks("fix", saved.fix) };
 }
 
-/** "Let it think" for a chat choice: a model through OpenRouter is told (on unless chosen off); Claude Code is not. */
+/**
+ * "Let it think" for a chat choice: a model through OpenRouter, or one straight to Anthropic or OpenAI whose docs give a
+ * switch (direct-models.ts), is told (on unless chosen off); Claude Code, and a model that always thinks, are not.
+ */
 export function thinking(c: ChatChoice | null, model: Model): Model {
-  return c?.route === "openrouter" ? withReasoning(model, c.think === false ? "off" : "on") : model;
+  return c !== null && thinkable(c.route, c.model) ? withReasoning(model, c.think === false ? "off" : "on") : model;
 }
 
 /** LARA_TUTOR and LARA_TUTOR_PROVIDERS for lara-larare's tutorModel, from a chat choice. */

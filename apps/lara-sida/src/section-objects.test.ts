@@ -87,6 +87,9 @@ test("the words for the original ink", () => {
   expect(inkKeptLine("1y", false)).toBe("Your original ink is removed 1 year after converting.");
   expect(inkKeptLine("90d", false)).toBe("Your original ink is removed 90 days after converting.");
   expect(inkRemovedLine(365)).toBe("The original ink was removed after 1 year.");
+  // "Do not keep it": one choice in Settings › Storage, said plainly where it shows.
+  expect(inkKeptLine("0d", false)).toBe("Your original ink is removed once converted.");
+  expect(inkRemovedLine(0)).toBe("The original ink was removed once converted, as Settings › Storage says.");
   expect(inkRemovedLine(3, "size")).toBe("The original ink was removed to keep your notes within Keep at most (Settings › Storage).");
 });
 

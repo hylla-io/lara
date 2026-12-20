@@ -28,7 +28,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Write with the Pencil, mark it, and turn it into typed math.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "64748e5c4089ae82b960562fcd51f81208ea72afbaf8ebd52a9b4328e87f92b3",
+    "hash": "24e0dba42680cdd5a4bca874955507e4e2a92672a5f9842fcfd31238e7e6609d",
     "steps": [
       {
         "title": "This is your notebook",
@@ -39,12 +39,12 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Write with your Pencil, as on paper. Here we write x squared plus one equals five."
       },
       {
-        "title": "To turn writing into text, open the menu",
-        "say": "To turn writing into text, open the menu. Then tap Mark to convert."
+        "title": "To turn writing into text, pick Select",
+        "say": "To turn writing into text, pick Select."
       },
       {
-        "title": "Now draw a box round your writing, from one corner to the…",
-        "say": "Now draw a box round your writing, from one corner to the other."
+        "title": "Now draw a loop round your writing",
+        "say": "Now draw a loop round your writing. Then tap Convert."
       },
       {
         "title": "Lära asks what it should become",
@@ -165,7 +165,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Lines, a grid or dots for one part of the page, lines kept straight, and the pen's tip and width.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "2bb527365bc97448e148d939beb634acc964c0c6cc5c4de08b7d1c4f32994b64",
+    "hash": "08ee0fea4dab6af2b45ef77fec0b4a794507bc2d8f6a64b5d265b11c961c11f8",
     "steps": [
       {
         "title": "Want neat lines in one part of the page",
@@ -188,8 +188,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Tap Done. The guides go, and only your writing stays."
       },
       {
-        "title": "Your pen is in the menu, under More, then Pen",
-        "say": "Your pen is in the menu, under More, then Pen. Choose its tip, its width, how much pressure counts, and how steady the line is."
+        "title": "Tap the Pen on the tools, then tap it again, then All pen…",
+        "say": "Tap the Pen on the tools, then tap it again, then All pen settings. Choose its tip, its width, how much pressure counts, and how steady the line is."
       },
       {
         "title": "A choice is saved for all your devices",
@@ -508,15 +508,15 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Teach Lära your handwriting, so typed math can be shown in your own hand.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "91a87630d26f9965fdbf73395a5aa36d66a16ba387796378eed29dc44d95b22e",
+    "hash": "5a5fb0287aed08127b2f08bf0e2b73aee780355b6d59f51ac963be3d76c0826f",
     "steps": [
       {
         "title": "Lära can learn your handwriting, and write in it",
         "say": "Lära can learn your handwriting, and write in it. Open the menu, and tap My hand."
       },
       {
-        "title": "First, two choices",
-        "say": "First, two choices. Say which hand you write with: the buttons keep out of its way. If you write in capitals, turn on I write in all caps."
+        "title": "Lära starts with the right hand and ordinary letters",
+        "say": "Lära starts with the right hand and ordinary letters. Change them any time under Your hand, in Settings for your hand."
       },
       {
         "title": "Tap Start training",

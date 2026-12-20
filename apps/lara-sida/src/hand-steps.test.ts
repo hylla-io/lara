@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { figureKeyWords, glyphHash, handTitle, handTrail, keyLabel, progressWords, routeOf, startOffer } from "./hand-steps.ts";
+import { FITTED_BY, FITTED_SHAPE, figureKeyWords, glyphHash, handTitle, handTrail, keyLabel, progressWords, routeOf, startOffer } from "./hand-steps.ts";
 
 test("the hash names the place, and #hand/<key> a letter", () => {
   const cases: [string, string, string | null][] = [
@@ -37,5 +37,14 @@ test("the figure's words never promise a grey line that cannot show: one writing
   expect(figureKeyWords(1)).not.toContain("grey");
   expect(figureKeyWords(1)).toContain("one writing");
   expect(figureKeyWords(0)).not.toContain("grey");
-  expect(figureKeyWords(3)).toBe("Thin grey lines are your 3 writings; the dark line is the shape handstil fitted.");
+  expect(figureKeyWords(3)).toBe("Thin grey lines are your 3 writings; the dark line is the shape Lära (handstil) fitted.");
+});
+
+test("the fitted shape is credited one way everywhere: Lära (handstil)", () => {
+  expect(FITTED_BY).toBe("Lära (handstil)");
+  expect(FITTED_SHAPE).toBe("The shape Lära (handstil) fitted");
+  for (const n of [0, 1, 3]) {
+    expect(figureKeyWords(n)).toContain(FITTED_BY);
+    expect(figureKeyWords(n).replace(FITTED_BY, "")).not.toContain("handstil");
+  }
 });

@@ -134,11 +134,65 @@ export async function openCard(page: Page, region: string): Promise<void> {
   });
 }
 
+/**
+ * Picks a tool as a person would. With the tools on the page, the pill holds the Pen, the Eraser and Select (pressed
+ * only when not in hand: a press on the tool in hand opens its panel); the menu does not repeat them. Marking a section
+ * by its box is the menu's alone, with the tools off the page (the pill's way is Select, then Convert…): so for it the
+ * tools are taken off the page first.
+ */
 export async function chooseTool(page: Page, tool: string): Promise<void> {
+  if (await page.locator("#toolpill").isVisible()) {
+    if (tool === "pen" || tool === "eraser" || tool === "select") {
+      const b = page.locator('#toolpill [data-tool="' + tool + '"]');
+      if ((await b.getAttribute("aria-pressed")) !== "true") await b.click();
+      return;
+    }
+    if (tool === "section") {
+      await openMore(page);
+      await page.click("#tools-switch");
+      await page.locator("#toolpill").waitFor({ state: "hidden" });
+    }
+  }
   await openMenu(page);
   // Marking a section is in the daily row; the other tools are behind the panel's closed More.
   if (!(await page.locator(PANEL + ' [data-tool="' + tool + '"]').isVisible())) await openMore(page);
   await page.click(PANEL + ' [data-tool="' + tool + '"]');
+  await closeMenu(page);
+}
+
+/**
+ * Opens ≡ › More › Pen, the pen's whole view: from the menu with the tools off the page; with them on the page, the
+ * pill's Pen panel reaches it ("All pen settings"), as the menu does not list it again.
+ */
+export async function openPenRow(page: Page): Promise<void> {
+  if (await page.locator("#toolpill").isVisible()) {
+    if (await page.locator("#pen-more").isVisible()) return;
+    const b = page.locator('#toolpill [data-tool="pen"]');
+    if ((await b.getAttribute("aria-pressed")) !== "true") await b.click();
+    await b.click();
+    await page.click('#pen-pop [data-act="pen-all"]');
+    await page.locator("#pen-more .pen-pad").waitFor({ state: "visible" });
+    return;
+  }
+  await openMore(page);
+  if (!(await page.locator("#pen-more").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#pen-more > summary");
+}
+
+/**
+ * The pen's tip, from its panel: the pill's Pen panel with the tools on the page, else ≡ › More › Pen. The pencil is a
+ * tip of the pen, never a tool of its own.
+ */
+export async function chooseTip(page: Page, tip: "pen" | "pencil" | "fineliner"): Promise<void> {
+  await chooseTool(page, "pen");
+  if (await page.locator("#toolpill").isVisible()) {
+    await page.click('#toolpill [data-tool="pen"]');
+    await page.click('#pen-pop [data-tip="' + tip + '"]');
+    await page.keyboard.press("Escape");
+    await page.locator("#pen-pop").waitFor({ state: "hidden" });
+    return;
+  }
+  await openPenRow(page);
+  await page.click('#nb-pen [data-tip="' + tip + '"]');
   await closeMenu(page);
 }
 

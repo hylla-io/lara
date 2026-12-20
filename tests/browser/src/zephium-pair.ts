@@ -109,6 +109,12 @@ export async function zephiumPairSteps(suite: Suite, browser: Browser, shots: st
         await page.locator("#zephium-name").waitFor({ state: "visible" });
         assert((await page.locator("#zephium-name").inputValue()) === kind, "the name is not " + kind);
         await page.screenshot({ path: join(shots, "zephium-" + size + "-name.png") });
+        // Cancel goes back to the one button, with the focus on it; pressed again, the name is asked again.
+        await page.locator("#zephium-cancel").click();
+        await page.locator("#zephium-name-form").waitFor({ state: "hidden" });
+        assert(await page.locator("#zephium-add").evaluate((b) => b === document.activeElement), "Cancel did not give the focus back to the button");
+        await page.locator("#zephium-add").click();
+        await page.locator("#zephium-name").waitFor({ state: "visible" });
         await page.locator("#zephium-make").click();
         await page.locator("#zephium-made").waitFor({ state: "visible" });
         const href = (await page.locator("#zephium-open").getAttribute("href")) ?? "";

@@ -25,8 +25,6 @@ export interface DeviceConvertJob {
   readonly png: Uint8Array;
   readonly width: number;
   readonly height: number;
-  /** The section's strokes to hide once it is converted, when the person keeps no ink after converting. */
-  readonly hideStrokes?: readonly string[];
   /** A text reading in ordinary case for a person who writes in all caps (handstil foldCapsFromInk over the section's ink). */
   readonly foldText?: (text: string) => string;
 }
@@ -101,7 +99,6 @@ export async function convertOnDevice(deps: DeviceConvertDeps, job: DeviceConver
     await deps.append("canvas.region.state", { ...base, state: "failed", error: TOO_LARGE });
     return { ok: false, error: TOO_LARGE };
   }
-  if (job.hideStrokes !== undefined && job.hideStrokes.length > 0) await deps.append("stroke.hide", { v: 1, page: job.page, ids: [...job.hideStrokes] });
   return outcome;
 }
 

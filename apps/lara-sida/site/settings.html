@@ -43,14 +43,6 @@
       <h2 class="sect-h" id="work-h">What does the work</h2>
       <ul class="rows" id="work"></ul>
     </section>
-    <section class="sect" id="meaning-sect" aria-labelledby="meaning-h" hidden>
-      <h2 class="sect-h" id="meaning-h">Search</h2>
-      <div class="set">
-        <span class="t"><b id="meaning-title">Search by meaning</b><span id="meaning-note"></span><span class="num" id="meaning-spend" hidden></span></span>
-        <button class="switch" type="button" role="switch" id="meaning-switch" aria-checked="false" aria-labelledby="meaning-title" aria-describedby="meaning-note" hidden></button>
-      </div>
-      <p class="small muted" id="meaning-said" role="status"></p>
-    </section>
     <details class="more sect" id="setup" hidden>
       <summary>For setting up <span class="muted small">exact names</span></summary>
       <div class="body"><dl class="dl" id="setup-list"></dl></div>
@@ -61,6 +53,36 @@
     <h2 class="sect-h" id="speech-h">Speech</h2>
   </section>
 
+  <!-- Kept beside a job's model: moved into its row in Models (settings-page.ts), so each thing is said once. -->
+  <div hidden id="row-parts">
+    <div class="m-meaning" id="meaning-sect" hidden>
+      <div class="m-line"><button class="mk-switch" type="button" role="switch" id="meaning-switch" aria-checked="false" aria-describedby="meaning-note" hidden><span class="switch" aria-hidden="true"></span><span id="meaning-title">Use search by meaning</span></button></div>
+      <p class="small muted" id="meaning-note"></p>
+      <p class="small muted" id="meaning-said" role="status"></p>
+    </div>
+    <details class="more m-away" id="away-read-d" hidden>
+      <summary>On this device when the Mac is off <span class="muted small" id="away-read-now"></span></summary>
+      <div class="body">
+        <div class="set">
+          <label class="t" for="away-read"><b>Model that reads handwriting</b><span>An OpenRouter model id. Asked of the same providers as on the Mac, in order.</span></label>
+        </div>
+        <div class="field"><input id="away-read" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="away-read-said"></div>
+        <p class="small muted" id="away-read-said" role="status"></p>
+        <div id="away-check"></div>
+      </div>
+    </details>
+    <details class="more m-away" id="away-tutor-d" hidden>
+      <summary>On this device when the Mac is off <span class="muted small" id="away-tutor-now"></span></summary>
+      <div class="body">
+        <div class="set">
+          <label class="t" for="away-tutor"><b>Model for the tutor and explainers</b><span>An OpenRouter model id.</span></label>
+        </div>
+        <div class="field"><input id="away-tutor" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="away-tutor-said"></div>
+        <p class="small muted" id="away-tutor-said" role="status"></p>
+      </div>
+    </details>
+  </div>
+
   <section class="sect" id="models-sect" aria-labelledby="models-h" hidden>
     <h2 class="sect-h" id="models-h">Models</h2>
     <p class="small muted">You choose the model for each job. Prices are list prices; spend is what the calls cost.</p>
@@ -70,22 +92,15 @@
 
   <section class="sect" id="away-sect" aria-labelledby="away-h" hidden>
     <h2 class="sect-h" id="away-h">When the Mac is off</h2>
-    <p class="small muted">With the Mac off, Lära can read handwriting, answer as the tutor and make explainers on this device, through a connection you added in ro. Its key stays in ro. Checking maths with SymPy and Lean waits for the Mac.</p>
+    <p class="small muted">With the Mac off, Lära can read handwriting, answer as the tutor and make explainers on this device, through a connection you added in ro. Its key stays in ro. Checking maths with SymPy and Lean waits for the Mac. The models it uses are in each row of Models.</p>
     <div class="note" id="away-none" role="status" hidden><p id="away-none-words"></p></div>
     <div id="away-set" hidden>
       <fieldset class="choices">
         <legend class="sect-h">Connection</legend>
         <ul class="options" id="away-conns"></ul>
       </fieldset>
-      <div class="set">
-        <label class="t" for="away-read"><b>Model that reads handwriting</b><span>An OpenRouter model id. Asked of the same providers as on the Mac, in order.</span></label>
-      </div>
-      <div class="field"><input id="away-read" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="away-said"></div>
-      <div id="away-check"></div>
-      <div class="set">
-        <label class="t" for="away-tutor"><b>Model for the tutor and explainers</b><span>An OpenRouter model id.</span></label>
-      </div>
-      <div class="field"><input id="away-tutor" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="away-said"></div>
+      <!-- The models used with the Mac off, when Models cannot show its rows (the Mac not answering). -->
+      <div id="away-models"></div>
       <div class="set">
         <label class="t" for="away-cap"><b>Lära's own limit: tokens a day</b><span>Lära counts each answer's tokens and stops at this number. 0 sends nothing. ro keeps its own count and cap too.</span></label>
       </div>
@@ -162,6 +177,20 @@
       </div>
     </div>
   </section>
+  <details class="more sect" id="advanced">
+    <summary>Advanced <span class="muted small">measures, pen timing</span></summary>
+    <div class="body">
+      <div class="set">
+        <span class="t"><b id="measures-title">Show measures</b><span id="measures-note">In the notebook's menu: how the pen and the saving are doing. Sent nowhere.</span></span>
+        <button class="switch" type="button" role="switch" id="measures-switch" aria-checked="false" aria-labelledby="measures-title" aria-describedby="measures-note"></button>
+      </div>
+      <div class="set">
+        <label class="t" for="pen-in-use"><b>The pen counts as in use for</b><span>After the pen lifts, a finger waits this long before it moves the page.</span></label>
+        <span class="select-wrap"><select class="select" id="pen-in-use"><option value="4">4 seconds</option><option value="8">8 seconds</option><option value="15">15 seconds</option><option value="30">30 seconds</option></select></span>
+      </div>
+      <p class="small muted" id="advanced-said" role="status"></p>
+    </div>
+  </details>
 </main>
 </div>
 </div>

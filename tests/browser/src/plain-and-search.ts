@@ -52,9 +52,21 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
       await suite.step("plain words (" + tag + "): Settings says what it means; the exact names wait in For setting up", async () => {
         await page.goto(base + "/settings.html");
         await page.locator("#facts:not([hidden])").waitFor();
+        // Reading is said once, in its Models row; What does the work keeps only the rest.
         const work = (await page.textContent("#work")) ?? "";
-        assert(work.includes("Reading your handwriting") && work.includes("Not set up on your Mac yet"), "the reader row says: " + work);
+        assert(!work.includes("Reading your handwriting"), "the reader is said twice, in What does the work too: " + work);
         assert(!FOR_DEVELOPERS.test(work), "Settings shows words for developers: " + work);
+        await page.locator("#m-read").waitFor();
+        assert((await page.getByText("Reading your handwriting", { exact: true }).count()) === 1, "Reading your handwriting is said more than once");
+        // Advanced, closed at rest: Show measures and the pen's time, each pressed and kept on this device.
+        const adv = page.locator("#advanced");
+        assert(!(await adv.evaluate((d: HTMLDetailsElement) => d.open)), "Advanced is open at the start");
+        await page.click("#advanced > summary");
+        await page.click("#measures-switch");
+        await eventually("measures on", async () => (await page.getAttribute("#measures-switch", "aria-checked")) === "true" && (await page.evaluate(() => localStorage.getItem("lara-measures"))) === "on");
+        await page.selectOption("#pen-in-use", "15");
+        await eventually("the pen's time kept", async () => (await page.evaluate(() => localStorage.getItem("lara-pen-in-use-s"))) === "15");
+        await page.screenshot({ path: join(shots, name + "-" + scheme + "-settings-advanced.png") });
         const setup = page.locator("#setup");
         assert(await setup.isVisible(), "no For setting up row");
         assert(!(await setup.evaluate((d: HTMLDetailsElement) => d.open)), "For setting up is open at the start");
@@ -207,7 +219,9 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
           await page.click('[data-paper="' + k + '"]');
           assert((await page.getAttribute('[data-paper="' + k + '"]', "aria-pressed")) === "true", "paper " + k + " is not marked");
         }
-        for (const sw of ["finger-draws", "one-finger-pan", "snap-shapes", "measures-switch"]) {
+        // Show measures, switched on in Settings › Advanced: the measures show under Pen and fingers.
+        await page.locator("#measures dd").first().waitFor();
+        for (const sw of ["finger-draws", "one-finger-pan", "snap-shapes"]) {
           const was = await page.getAttribute("#" + sw, "aria-checked");
           await page.click("#" + sw);
           assert((await page.getAttribute("#" + sw, "aria-checked")) !== was, sw + " did not switch");

@@ -88,14 +88,17 @@ test("search by meaning on Settings: what is sent and to whom in plain words, th
     spend: "$0.0012 of $0.50 today.",
     switchable: true,
     on: false,
+    inRow: "Finds notes and concepts by what they mean, not only by their words. Your handwriting itself is never sent for search.",
   });
+  // In its Models row, which says where it goes, the note does not say it again.
+  expect(m.inRow).not.toMatch(/Google|OpenRouter/);
   expect(m.note).not.toMatch(/gemini|1536|OPENROUTER_API_KEY/i);
   const unknown = meaningFacts(parseOpenness({ embeddings: { ...READY_EMBEDDINGS, on: true, limits: { ...READY_EMBEDDINGS.limits, price: "not-known" } } }).embeddings!);
   expect([unknown.spend, unknown.on]).toEqual(["Price not known, so nothing more is sent today.", true]);
   const refused = meaningFacts(parseOpenness({ embeddings: { ...READY_EMBEDDINGS, indexed: { notes: 1, concepts: 0, pictures: "left-out" } } }).embeddings!);
   expect(refused.note).toContain("Pictures are not accepted, so the sections you keep as pictures are found by their captions.");
   const off = meaningFacts(parseOpenness({ embeddings: { ready: false, on: true, why: "OPENROUTER_API_KEY is not set in the server's environment" } }).embeddings!);
-  expect(off).toEqual({ title: "Search by meaning", note: NOT_SET_UP + " Search by words still works.", spend: null, switchable: false, on: false });
+  expect(off).toEqual({ title: "Search by meaning", note: NOT_SET_UP + " Search by words still works.", spend: null, switchable: false, on: false, inRow: NOT_SET_UP + " Search by words still works." });
   expect(parseOpenness({}).embeddings).toBeNull();
   expect(companies(["google-vertex", "google-ai-studio", "together"])).toEqual(["Google", "Together"]);
 });

@@ -54,7 +54,7 @@ export function withMeaningChoice(started: EmbedSettings | null, chosen: Effecti
 /** Which routes this Mac can reach: a key's name set in the environment, never its value. */
 export function reachOf(env: (name: string) => string | undefined): Reach {
   const set = (name: string): boolean => (env(name) ?? "") !== "";
-  return { openrouter: set("OPENROUTER_API_KEY"), openai: set("OPENAI_API_KEY"), claudeCode: true };
+  return { openrouter: set("OPENROUTER_API_KEY"), openai: set("OPENAI_API_KEY"), anthropic: set("ANTHROPIC_API_KEY"), claudeCode: true };
 }
 
 /** Today's and this month's spend of each job, read from the ledgers in the data folder. */

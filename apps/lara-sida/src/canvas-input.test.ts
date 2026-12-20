@@ -35,9 +35,9 @@ test("pointer readings become canvas units, coalesced and predicted readings too
   expect(c.pressure).toBe(0.4);
 });
 
-test("a stroke's width is screen pixels at the zoom it is drawn at; only the pen and pencil may snap", () => {
+test("a stroke's width is screen pixels at the zoom it is drawn at; only the pen may snap", () => {
   expect(canvasStyle("pen", 2, true)).toEqual({ tool: "pen", color: "currentColor", baseWidth: 1.3, snap: true });
-  expect(canvasStyle("pencil", 0.5, true).baseWidth).toBe(6);
+  expect(canvasStyle("pen", 0.5, true).baseWidth).toBe(5.2);
   expect(canvasStyle("pen", 1, false).snap).toBe(false);
   expect(canvasStyle("eraser", 1, true).snap).toBe(false);
   for (const t of ["select", "section", "portal"] as const) expect(canvasStyle(t, 1, true).snap).toBe(false);
@@ -47,10 +47,9 @@ test("a stroke's width is screen pixels at the zoom it is drawn at; only the pen
   expect(canvasStyle("pen", 1e-9, true).baseWidth).toBeLessThanOrEqual(1000);
 });
 
-test("the picked ink colour and width go to the pen and pencil; the eraser and the marks keep their own", () => {
+test("the picked ink colour and width go to the pen; the eraser and the marks keep their own", () => {
   const pick = { color: "var(--pen-red)", widthFactor: 2 };
   expect(canvasStyle("pen", 2, true, pick)).toEqual({ tool: "pen", color: "var(--pen-red)", baseWidth: 2.6, snap: true });
-  expect(canvasStyle("pencil", 1, true, pick).color).toBe("var(--pen-red)");
   expect(canvasStyle("eraser", 1, true, pick)).toEqual(canvasStyle("eraser", 1, true));
   for (const t of ["select", "section", "portal", "text"] as const) expect(canvasStyle(t, 1, true, pick)).toEqual(canvasStyle(t, 1, true));
   // A width factor that is not a positive number is taken as 1.

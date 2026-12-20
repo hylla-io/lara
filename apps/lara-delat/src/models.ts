@@ -22,9 +22,10 @@ export type ModelJob = (typeof MODEL_JOBS)[number];
 /**
  * Where a job's model is reached. "openrouter": OpenRouter from the Mac, with the provider order;
  * "claude-code": the Claude Code program on the Mac, on its own login; "openai": OpenAI directly
- * from the Mac; "same-as-tutor": explainers (or the agent on the page) made with the tutor's own choice.
+ * from the Mac; "anthropic": Anthropic's own API directly from the Mac (its key, not Claude Code's login);
+ * "same-as-tutor": explainers (or the agent on the page) made with the tutor's own choice.
  */
-export const MODEL_ROUTES = ["openrouter", "claude-code", "openai", "same-as-tutor"] as const;
+export const MODEL_ROUTES = ["openrouter", "claude-code", "openai", "anthropic", "same-as-tutor"] as const;
 export type ModelRoute = (typeof MODEL_ROUTES)[number];
 
 /** One job's choice. Each part left out keeps what Lära on the Mac was started with. */

@@ -49,7 +49,9 @@ export interface OpenAiCompatibleOptions {
    */
   readonly callTimeoutMs?: number;
   /** How a request's reasoning setting is sent (see OpenAiChatOptions.reasoningControl); by the endpoint when absent. */
-  readonly reasoningControl?: "openrouter" | "none";
+  readonly reasoningControl?: "openrouter" | "openai-effort" | "none";
+  /** Where maxOutputTokens goes (see OpenAiChatOptions.maxTokensField); "max_tokens" when absent. */
+  readonly maxTokensField?: "max_tokens" | "max_completion_tokens";
 }
 
 /**
@@ -74,6 +76,7 @@ export function openAiCompatible(options: OpenAiCompatibleOptions): Model {
     ...(options.stream !== undefined ? { stream: options.stream } : {}),
     ...(options.streamUsage !== undefined ? { streamUsage: options.streamUsage } : {}),
     ...(options.reasoningControl !== undefined ? { reasoningControl: options.reasoningControl } : {}),
+    ...(options.maxTokensField !== undefined ? { maxTokensField: options.maxTokensField } : {}),
     // OpenRouter's providers are checked against Lära's allowed list at each call (allowed-providers.ts).
     ...(isOpenRouterUrl(options.baseUrl) ? { openRouter: true } : {}),
   });

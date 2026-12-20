@@ -1,7 +1,7 @@
 /**
  * When hold-to-clean-up may act on the notebook. linje keeps it off unless asked, because a slow
  * letter or a pause would otherwise be redrawn as a shape. The notebook asks for it only for the
- * pen and the pencil, never for the eraser or a lasso drawn with the select tool, and the person
+ * pen (whatever its tip), never for the eraser or a lasso drawn with the select tool, and the person
  * can switch it off. The handwriting trainer never asks: its samples must stay as written.
  */
 import type { InkTool } from "./tools.ts";
@@ -44,7 +44,7 @@ export const snapSettingText = (on: boolean): string => (on ? "on" : "off");
 
 /** Whether a stroke started now may snap. */
 export function snapFor(options: { readonly place: PenPlace; readonly tool: InkTool; readonly on: boolean }): boolean {
-  return options.place === "notebook" && options.on && (options.tool === "pen" || options.tool === "pencil");
+  return options.place === "notebook" && options.on && options.tool === "pen";
 }
 
 /** What a snap says, once: the shape and how to undo it. */

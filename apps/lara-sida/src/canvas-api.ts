@@ -147,8 +147,8 @@ export interface CanvasState {
 export type InkKeep = "keep" | "drop-after-convert" | "never-store";
 export type InkLevel = "least" | "default" | "full";
 /** How long a converted section's original ink is kept (lara-delat INK_ORIGINAL); absent: 30 days. */
-export type InkOriginal = "1d" | "7d" | "30d" | "90d" | "1y" | "forever";
-export const INK_ORIGINALS: readonly InkOriginal[] = ["1d", "7d", "30d", "90d", "1y", "forever"];
+export type InkOriginal = "0d" | "1d" | "7d" | "30d" | "90d" | "1y" | "forever";
+export const INK_ORIGINALS: readonly InkOriginal[] = ["0d", "1d", "7d", "30d", "90d", "1y", "forever"];
 /** "Keep at most" (lara-delat INK_CAP_STOPS): megabytes, or "none" for no limit; absent: 200 MB. */
 export type InkCap = 50 | 100 | 200 | 500 | 1000 | 2000 | 5000 | 10000 | "none";
 export const INK_CAPS: readonly InkCap[] = [50, 100, 200, 500, 1000, 2000, 5000, 10000, "none"];

@@ -39,6 +39,16 @@ html.walk-open,html.walk-open body{overflow:hidden}
 .walk-handle .i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .walk-upright{background:var(--glass)}
 .walk button:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+/* the end of the walk: two quiet ways on, and the person's own text */
+.walk-end{pointer-events:auto;margin-top:12px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+.walk-end .btn{background:var(--glass)}
+.walk-end[hidden],.walk-own[hidden]{display:none}
+.walk-own{pointer-events:auto;margin:12px auto 0;width:min(520px,100%);box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:12px;text-align:start;background:var(--paper);border:1px solid var(--line-2);border-radius:var(--r);box-shadow:0 8px 24px rgba(0,0,0,.14)}
+.walk-own label{font-size:14px}
+.walk-own textarea{width:100%;min-width:0;-webkit-user-select:text;user-select:text}
+.walk-own-status:empty{display:none}
+.walk-own .btns{margin:0}
+@media (max-width:600px){.walk-own .field{flex-wrap:wrap;justify-content:flex-end}.walk-own .field textarea{flex:1 1 100%}}
 @media (prefers-reduced-motion:reduce){.walk-progress span{transition:none}}
 
 /* ---- the walk's tools: one small cluster on the side away from the writing hand ---- */
@@ -91,6 +101,16 @@ html.walk-open,html.walk-open body{overflow:hidden}
 .glyph-box{margin:0;background:var(--paper);border:1px solid var(--line);border-radius:var(--r);padding:8px}
 .glyph-fig{display:block;width:100%;height:min(44vh,340px)}
 .glyph-fig.editing{touch-action:none;cursor:crosshair}
+/* a writing pad that turns (pad-turn.ts): the pad stays where it is, its sheet turns inside it */
+.glyph-stage,.pad-stage{position:relative;overflow:hidden}
+.glyph-stage{height:min(44vh,340px)}
+.glyph-stage .glyph-fig{position:absolute;inset:0;width:100%;height:100%;transform-origin:50% 50%}
+.glyph-stage.editing{touch-action:none}
+.pad-sheet{position:absolute;inset:0;transform-origin:50% 50%}
+.pad-turn{display:flex;align-items:center;gap:8px}
+.pad-handle{width:44px;height:44px;padding:0;border-radius:50%;border:1px solid var(--line-2);background:var(--glass);color:var(--ink-2);display:grid;place-items:center;touch-action:none}
+.pad-handle .i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pad-handle:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .glyph-sample{fill:none;stroke:var(--ink-3);stroke-opacity:.6;stroke-width:.012;stroke-linecap:round;stroke-linejoin:round}
 .glyph-fit{fill:none;stroke:var(--ink);stroke-width:.034;stroke-linecap:round;stroke-linejoin:round}
 .glyph-base{stroke:var(--ink-3);stroke-width:.006}

@@ -102,7 +102,8 @@ describe("a change is checked strictly", () => {
   test.each([
     [{ read: { route: "openrouter", model: "vendor/x", providers: ["deepinfra"] } }, "provider-not-allowed", "Model calls go only to wafer, sail-research and together. deepinfra is not allowed."],
     [{ meaning: { route: "openrouter", model: "google/gemini-embedding-2", providers: ["together"] } }, "provider-not-allowed", "Search by meaning goes only to google-vertex and google-ai-studio. together is not allowed."],
-    [{ read: { route: "openai" } }, "bad-request", "Reading your handwriting cannot use OpenAI."],
+    [{ read: { route: "openai" } }, "bad-request", "OpenAI has no key on this Mac, so it cannot be chosen."],
+    [{ meaning: { route: "anthropic", model: "claude-haiku-5-5" } }, "bad-request", "Search by meaning cannot use Anthropic."],
     [{ meaning: { route: "openai", model: "text-embedding-3-small" } }, "bad-request", "OpenAI has no key on this Mac, so it cannot be chosen."],
     [{ read: { route: "claude-code", model: "gpt-5" } }, "bad-request", "Through Claude Code, reading your handwriting uses sonnet, opus, haiku."],
     [{ tutor: { route: "claude-code", model: "haiku" } }, "bad-request", "Through Claude Code, the tutor uses opus."],

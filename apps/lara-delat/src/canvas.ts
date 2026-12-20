@@ -33,14 +33,23 @@ export const LEAN_CHECKED = ["yes", "no", "not-run"] as const;
 export type LeanChecked = (typeof LEAN_CHECKED)[number];
 export const PORTAL_BY = ["person", "agent"] as const;
 export type PortalBy = (typeof PORTAL_BY)[number];
+/**
+ * Retired: "Ink after converting" was a second setting for what "Keep my original ink for" says (INK_ORIGINAL). Old logs
+ * and old devices still carry it, so it is still read and accepted, but nothing acts on it: every value keeps the ink
+ * (inkKeepRead), the longer keeping, so no one's ink is dropped by the change. Dropping ink once converted is the time
+ * choice "0d" ("Do not keep it"), with the same ask-first and the same day's wait as every choice that keeps less.
+ */
 export const INK_KEEP = ["keep", "drop-after-convert", "never-store"] as const;
 export type InkKeep = (typeof INK_KEEP)[number];
+/** What a kept "Ink after converting" means now: always "keep" (see INK_KEEP). */
+export const inkKeepRead = (_kept: InkKeep | undefined): "keep" => "keep";
 export const INK_LEVELS = ["least", "default", "full"] as const;
 /**
  * How long the original ink of a converted section is kept once its result stands in its place: then it is removed for
- * good (a stroke.purge entry), unless the person keeps it ("Keep this ink" on the section). Absent: 30 days.
+ * good (a stroke.purge entry), unless the person keeps it ("Keep this ink" on the section). Absent: 30 days. "0d" is
+ * "Do not keep it": removed once converted, at the Mac's next sweep (a choice that keeps less still waits a day first).
  */
-export const INK_ORIGINAL = ["1d", "7d", "30d", "90d", "1y", "forever"] as const;
+export const INK_ORIGINAL = ["0d", "1d", "7d", "30d", "90d", "1y", "forever"] as const;
 export type InkOriginal = (typeof INK_ORIGINAL)[number];
 export const DEFAULT_INK_ORIGINAL: InkOriginal = "30d";
 /** The days an original-ink choice keeps the ink, or null for forever ("1y" is 365 days). */

@@ -97,10 +97,10 @@ export interface CanvasStore {
   /** false when the page has no such region. */
   removeRegion(page: string, id: string): Promise<boolean>;
   /**
-   * Changes a live region's state; null when there is none. hideStrokes also hides the region's
-   * strokes in the same write (the "drop-after-convert" setting).
+   * Changes a live region's state; null when there is none. A converted region keeps its ink: removing it is the kept-ink
+   * sweep's (sweepInk), by Settings › Storage.
    */
-  setState(page: string, id: string, change: StateChange, options?: { hideStrokes?: boolean; entryId?: string }): Promise<Region | null>;
+  setState(page: string, id: string, change: StateChange, options?: { entryId?: string }): Promise<Region | null>;
   setPortal(page: string, shape: PortalShape): Promise<Portal>;
   removePortal(page: string, id: string): Promise<boolean>;
   setView(page: string, view: CanvasView): Promise<void>;
@@ -341,11 +341,9 @@ export function createCanvasStore(options: {
       checked("canvas.region.state", payload);
       const before = folded.regions.find((r) => r.id === id);
       if (before === undefined) return null;
-      const hide = opts.hideStrokes === true && before.strokeIds.length > 0;
       // An entry id given by a device: the same change may also arrive by its sync, and the log keeps one.
       await log.appendLocal((turn) => [
         ...(opts.entryId !== undefined && turn.hasId(opts.entryId) ? [] : [entry(turn, "canvas.region.state", payload, opts.entryId)]),
-        ...(hide ? [entry(turn, "stroke.hide", { page, ids: [...before.strokeIds] })] : []),
       ]);
       return (await fold(page)).regions.find((r) => r.id === id) ?? null;
     },

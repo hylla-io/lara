@@ -161,7 +161,9 @@ export function nearView(box: Box, view: { readonly width: number; readonly heig
 
 // ---- how long the original ink is kept -----------------------------------------------------------
 
+/** Settings › Storage's one choice of how long original ink stays; "Do not keep it" removes it once converted. */
 export const ORIGINAL_CHOICES: readonly (readonly [InkOriginal, string])[] = [
+  ["0d", "Do not keep it"],
   ["1d", "1 day"],
   ["7d", "7 days"],
   ["30d", "30 days"],
@@ -172,11 +174,12 @@ export const ORIGINAL_CHOICES: readonly (readonly [InkOriginal, string])[] = [
 
 const daysWords = (days: number): string => (days === 365 ? "1 year" : plural(days, "day", "days"));
 /** The kept time of a choice in words: "30 days", "1 year". */
-const originalWords = (o: Exclude<InkOriginal, "forever">): string => ORIGINAL_CHOICES.find(([id]) => id === o)![1];
+const originalWords = (o: Exclude<InkOriginal, "forever" | "0d">): string => ORIGINAL_CHOICES.find(([id]) => id === o)![1];
 
 /** What a section's card says once its original ink was removed: after the kept time, or to keep within the size. */
 export function inkRemovedLine(days: number, why?: "size"): string {
   if (why === "size") return "The original ink was removed to keep your notes within Keep at most (Settings › Storage).";
+  if (days === 0) return "The original ink was removed once converted, as Settings › Storage says.";
   return "The original ink was removed after " + daysWords(days) + ".";
 }
 
@@ -184,6 +187,7 @@ export function inkRemovedLine(days: number, why?: "size"): string {
 export function inkKeptLine(original: InkOriginal, kept: boolean): string {
   if (kept) return "Your original ink is kept.";
   if (original === "forever") return "Your original ink is kept, within Keep at most.";
+  if (original === "0d") return "Your original ink is removed once converted.";
   return "Your original ink is removed " + originalWords(original) + " after converting.";
 }
 

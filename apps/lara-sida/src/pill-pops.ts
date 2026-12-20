@@ -87,10 +87,12 @@ export interface PenPopDeps {
   linePx(pt: number): number;
   /** What a change did, and its one offer (writing-offer.ts). */
   readonly said: HTMLElement;
+  /** "All pen settings": the pen's whole view (pressure, steadiness, drawing ahead, a pad to try it), ≡ › More › Pen. */
+  readonly more?: () => void;
 }
 
-/** The pen's panel: Width and Tip (tool-panels.ts), and Colour. */
-export function penPopBody(d: PenPopDeps): Panel {
+/** The pen's panel: Width and Tip (tool-panels.ts), and Colour; the pill's, and the same in ≡ › More › Pen with the pill off (id tells them apart). */
+export function penPopBody(d: PenPopDeps, id = "pen-size"): Panel {
   const swatches = d.inks.map((c) => {
     const b = el("button", { class: "sw", attrs: { type: "button", "data-pop-ink": c.id, "aria-pressed": "false", "aria-label": c.label } }, [el("i", { attrs: { "data-ink": c.id } })]);
     b.addEventListener("click", () => {
@@ -99,7 +101,8 @@ export function penPopBody(d: PenPopDeps): Panel {
     });
     return b;
   });
-  const panel = penPanel("pen-size", d, [el("div", { class: "pop-swatches", attrs: { role: "group", "aria-label": "Colour" } }, swatches), d.said]);
+  const all = d.more === undefined ? [] : [Object.assign(el("button", { class: "btn quiet", text: "All pen settings", attrs: { type: "button", "data-act": "pen-all" } }), { onclick: d.more })];
+  const panel = penPanel(id, d, [el("div", { class: "pop-swatches", attrs: { role: "group", "aria-label": "Colour" } }, swatches), d.said, ...all]);
   const paint = (): void => {
     for (const b of swatches) b.setAttribute("aria-pressed", String(b.dataset.popInk === d.ink()));
     panel.paint();

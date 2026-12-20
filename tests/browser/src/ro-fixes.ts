@@ -174,7 +174,7 @@ export async function roFixesSteps(suite: Suite, browser: Browser, base: string,
       await page.goto(models.base + "/settings.html");
       await eventually("eight model rows", async () => (await page.locator("#models-list > li").count()) === 8, 10000);
       const read = page.locator("#m-read-d");
-      await read.locator("summary").click();
+      await read.locator(":scope > summary").click();
       await page.locator("#m-read-model").waitFor({ state: "visible" });
       const before = (await models.models()).find((j) => j.job === "read")!.model;
       // Any OpenAI-compatible id, typed under Other…

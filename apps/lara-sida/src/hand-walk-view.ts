@@ -17,6 +17,11 @@
  * the bottom. A palm or a stray finger that lands while the Pencil is down, or just after it lifts,
  * never presses a control. Keys: arrows move the page, + and − change the writing size, [ and ]
  * turn it, Ctrl or ⌘ Z undoes and with Shift redoes, E and P choose the eraser and the pen.
+ *
+ * Training has an end, and a way on: at "That is the whole walk", "See my hand" is the one primary
+ * action, and two quiet ones go on writing: "Keep writing" (line after line from a longer pool,
+ * hand-more.ts) and "Write my own text" (typed or said; each sentence or line is a prompt). Each line
+ * written then teaches the hand as the walk's own do; ✕ stops at any time and shows the hand.
  */
 import type { TrainerState } from "handstil/trainer";
 import { attachPen, type PenAttachment } from "linje/pen";
@@ -38,6 +43,8 @@ import { mountWalkTools, type WalkTool } from "./hand-walk-tools.ts";
 import { controlsSide, lineWidthFor, type RuledLine, strokesByLine, walkLines } from "./hand-walk-layout.ts";
 import { nextPrompt, PART_WORDS, progressOf, type Prompt, skipPrompt, type WalkRecord, writeLines } from "./hand-walk.ts";
 import { sheetCss, sheetFor, turnKey, viewKeeping } from "./notebook-turn.ts";
+import { fitsLines, isExtra, nextMore, ownPrompts, writeExtra } from "./hand-more.ts";
+import { mountSpeechButton } from "./speech-button.ts";
 import { type PenProfile, strokeStyle } from "./pen-profile.ts";
 import { angleWords, handleAngle, keyTurn, normalAngle, snapUpright } from "./surface-rotate.ts";
 import { addStroke, clearInk, EMPTY_INK, redoInk, replaceStrokes, undoInk, type WalkInk } from "./walk-ink.ts";
@@ -101,7 +108,26 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
   const say = el("p", { class: "walk-say", attrs: { id: "walk-say" } });
   const text = el("p", { class: "walk-text", attrs: { id: "walk-text", tabindex: "-1" } });
   const why = el("p", { class: "walk-why" });
-  const top = el("header", { class: "walk-top" }, [say, text, why]);
+  // At the end of the walk, two quiet ways on: more lines from a longer pool, or the person's own text.
+  const keepBtn = el("button", { class: "btn quiet walk-keep", text: "Keep writing", attrs: { type: "button" } });
+  const ownBtn = el("button", { class: "btn quiet walk-own-open", text: "Write my own text", attrs: { type: "button", "aria-expanded": "false", "aria-controls": "walk-own" } });
+  const endBox = el("div", { class: "walk-end" }, [keepBtn, ownBtn]);
+  endBox.hidden = true;
+  const ownSay = el("textarea", { attrs: { id: "walk-own-say", rows: "3", maxlength: "2000", placeholder: "A few sentences you like to write" } });
+  const ownUse = el("button", { class: "btn", text: "Write it", attrs: { type: "submit" } });
+  const ownField = el("div", { class: "field" }, [ownSay, ownUse]);
+  const ownStatus = el("p", { class: "small walk-own-status", attrs: { role: "status" } });
+  const ownCancel = el("button", { class: "btn quiet", text: "Cancel", attrs: { type: "button" } });
+  const ownForm = el("form", { class: "walk-own", attrs: { id: "walk-own", "aria-labelledby": "walk-own-l" } }, [
+    el("label", { text: "Type or say your own text. Each sentence or line is one prompt.", attrs: { id: "walk-own-l", for: "walk-own-say" } }),
+    ownField,
+    ownStatus,
+    el("div", { class: "btns" }, [ownCancel]),
+  ]);
+  ownForm.hidden = true;
+  // Say it instead of typing: the same microphone as every other box (speech-button.ts).
+  mountSpeechButton(ownSay, { before: ownUse, after: ownField });
+  const top = el("header", { class: "walk-top" }, [say, text, why, endBox, ownForm]);
   const keys = el("p", { class: "sr", attrs: { id: "walk-keys" }, text: "Arrow keys move the page; plus and minus change the writing size; [ and ] turn it. Control or Command Z undoes, with Shift redoes. E is the eraser, P the pen." });
   const close = el("button", { class: "walk-close", text: "✕", attrs: { type: "button", "aria-label": "Stop here and see my hand" } });
   const next = el("button", { class: "btn primary walk-next", text: "Next", attrs: { type: "button" } });
@@ -116,6 +142,10 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
 
   let open = false;
   let prompt: Prompt | null = null;
+  /** After the walk: lines from the longer pool, or the person's own text, a prompt at a time; null on the walk itself. */
+  let extra: { readonly kind: "more" } | { readonly kind: "own"; readonly queue: readonly Prompt[]; readonly total: number } | null = null;
+  /** The pool's prompts asked on this page so far: none comes again until all have (hand-more.ts). */
+  let moreUsed: readonly string[] = [];
   let lines: RuledLine[] = [];
   let ink: WalkInk = EMPTY_INK;
   /** The zoom each stroke of this prompt was written at. */
@@ -451,13 +481,28 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
 
   // ---- the prompt ------------------------------------------------------------------------------
 
+  /** The prompt now: the walk's own first (and letters asked again), then the lines after it. */
+  function pick(): Prompt | null {
+    const planned = nextPrompt(host.plan(), host.walk());
+    if (planned !== null) return planned;
+    if (extra?.kind === "own" && extra.queue.length > 0) return extra.queue[0]!;
+    if (extra?.kind === "more") {
+      const width = lineWidthFor(stageSize.width, clampZoom(host.walk().zoom), WALK_X_HEIGHT, MARGIN_CONTROLS + MARGIN_OTHER);
+      const d = nextMore(moreUsed, undefined, (p) => fitsLines(p, width, WALK_X_HEIGHT, host.state().hand.metrics));
+      moreUsed = d.used;
+      return d.prompt;
+    }
+    extra = null;
+    return null;
+  }
+
   function show(): void {
-    prompt = nextPrompt(host.plan(), host.walk());
+    measure();
+    prompt = pick();
     ink = EMPTY_INK;
     scales = new Map();
     tool = "pen";
     shift.cancel();
-    measure();
     angle = normalAngle(host.walk().turn);
     const zoom = clampZoom(host.walk().zoom);
     root.dataset.side = controlsSide(host.walk().setup.handed);
@@ -472,6 +517,14 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       text.classList.remove("small-caps", "math", "lines");
       why.textContent = "";
       next.textContent = "See my hand";
+    } else if (isExtra(prompt)) {
+      say.textContent = PART_WORDS[prompt.part] + (extra?.kind === "own" ? " · " + progressWords(extra.total - extra.queue.length, extra.total) : "");
+      text.textContent = lines.map((l) => l.text).join("\n");
+      text.classList.remove("small-caps");
+      text.classList.toggle("math", prompt.role === "math");
+      text.classList.toggle("lines", lines.length > 1);
+      why.textContent = "";
+      next.textContent = "Next";
     } else {
       say.textContent = PART_WORDS[prompt.part] + " · " + progressWords(p.done, p.total);
       // The prompt broken as its lines are, so each line's words are plain to see.
@@ -483,6 +536,8 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       next.textContent = "Next";
     }
     why.hidden = why.textContent === "";
+    endBox.hidden = prompt !== null || !ownForm.hidden;
+    if (prompt !== null) showOwn(false);
     sheet = sheetFor(stageSize, angle);
     const startX = root.dataset.side === "left" ? MARGIN_CONTROLS : MARGIN_OTHER;
     view = viewShowing({ x: lines[0]!.x0, y: lines[0]!.baseline }, { x: startX, y: Math.round(stageSize.height * FIRST_LINE_AT) }, zoom, sheet, stageSize);
@@ -498,19 +553,77 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
     }
     const state = host.state();
     const walk = host.walk();
-    if (ink.strokes.length === 0) {
+    if (isExtra(prompt)) {
+      // A line after the walk teaches the hand as the walk's do; an empty page passes it.
+      if (ink.strokes.length === 0) announce("Skipped.");
+      else {
+        const r = writeExtra(state, walk, prompt, writtenLines(), scales);
+        host.commit(r.state, r.walk);
+        if (r.unsure.length > 0) announce(r.unsure.map((u) => u.words).join(" ") + " I will ask for those alone.");
+      }
+      if (extra?.kind === "own" && extra.queue[0]?.id === prompt.id) {
+        const queue = extra.queue.slice(1);
+        extra = queue.length > 0 ? { ...extra, queue } : null;
+        if (extra === null) announce("That was all of your text.");
+      }
+    } else if (ink.strokes.length === 0) {
       host.commit(state, skipPrompt(walk, prompt));
       announce("Skipped.");
     } else {
-      const byLine = strokesByLine(ink.strokes, lines);
-      const written = lines.map((l, i) => ({ text: l.text, strokes: byLine[i] ?? [], guides: { baseline: l.baseline, xHeight: l.xHeight } }));
-      const r = writeLines(state, walk, prompt, written, scales);
+      const r = writeLines(state, walk, prompt, writtenLines(), scales);
       host.commit(r.state, r.walk);
       if (r.unsure.length > 0) announce(r.unsure.map((u) => u.words).join(" ") + " I will ask for those alone.");
     }
     show();
     text.focus({ preventScroll: true });
   }
+
+  /** The ink of this prompt, line by line, as the hand takes it in. */
+  function writtenLines(): { text: string; strokes: Stroke[]; guides: { baseline: number; xHeight: number } }[] {
+    const byLine = strokesByLine(ink.strokes, lines);
+    return lines.map((l, i) => ({ text: l.text, strokes: byLine[i] ?? [], guides: { baseline: l.baseline, xHeight: l.xHeight } }));
+  }
+
+  // ---- after the walk: keep writing, or write my own text ---------------------------------------
+
+  function showOwn(on: boolean): void {
+    ownForm.hidden = !on;
+    ownBtn.setAttribute("aria-expanded", String(on));
+    if (prompt === null) endBox.hidden = on;
+    if (!on) ownStatus.textContent = "";
+  }
+  ownSay.addEventListener("input", () => {
+    ownStatus.textContent = "";
+  });
+  keepBtn.addEventListener("click", () => {
+    extra = { kind: "more" };
+    show();
+    announce("More lines. Write as many as you like; ✕ stops.");
+    text.focus({ preventScroll: true });
+  });
+  ownBtn.addEventListener("click", () => {
+    showOwn(true);
+    ownSay.focus();
+  });
+  ownCancel.addEventListener("click", () => {
+    showOwn(false);
+    ownBtn.focus();
+  });
+  ownForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const queue = ownPrompts(ownSay.value);
+    if (queue.length === 0) {
+      ownStatus.textContent = "Type or say a few words first.";
+      ownSay.focus();
+      return;
+    }
+    extra = { kind: "own", queue, total: queue.length };
+    ownSay.value = "";
+    showOwn(false);
+    show();
+    announce(queue.length === 1 ? "Your text is one prompt." : "Your text is " + queue.length + " prompts.");
+    text.focus({ preventScroll: true });
+  });
 
   // ---- a palm never presses a control ----------------------------------------------------------
 
@@ -526,7 +639,7 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       return [...range.getClientRects()].map((r) => ({ x: r.left, y: r.top, w: r.width, h: r.height }));
     });
   const keptOut = (e: PointerEvent): boolean => insideAny(e.clientX, e.clientY, overlays?.rects() ?? []) || insideAny(e.clientX, e.clientY, wordsOver());
-  const onControls = (t: EventTarget | null): boolean => t instanceof Node && (controls.contains(t) || turnBox.contains(t) || side.contains(t));
+  const onControls = (t: EventTarget | null): boolean => t instanceof Node && (controls.contains(t) || turnBox.contains(t) || side.contains(t) || endBox.contains(t) || ownForm.contains(t));
   const onDownAnywhere = (e: PointerEvent): void => {
     downType = e.pointerType;
     if (stage.contains(e.target as Node) && keptOut(e)) {
@@ -601,6 +714,12 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
     if (e.key === "Escape") {
       if (tools.closePanel()) {
         e.preventDefault();
+        return;
+      }
+      if (!ownForm.hidden) {
+        e.preventDefault();
+        showOwn(false);
+        ownBtn.focus();
         return;
       }
       if (t !== handle) {
@@ -748,6 +867,8 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       untouch = null;
       shift.cancel();
       tools.closePanel();
+      extra = null;
+      showOwn(false);
       removeEventListener("resize", onResize);
       root.hidden = true;
       if (app) app.inert = false;

@@ -1,8 +1,8 @@
 /**
- * Browser entry of "My hand". One calm start (one action: train; two plain choices: which hand,
- * and all caps) leads to the guided walk (full screen, hand-walk-view.ts), the hand built so far
- * (hand-review-view.ts, where each shape can be tweaked by hand or in words), "Try it" and the pen
- * (hand-try-view.ts). The trainer's pure state (handstil) holds the samples and fitted shapes; the
+ * Browser entry of "My hand". One calm start (one action, train, and the rows below it) leads to
+ * the guided walk (full screen, hand-walk-view.ts), the hand built so far (hand-review-view.ts,
+ * where each shape can be tweaked by hand or in words, and "Settings for your hand" holds which hand
+ * and all caps), "Try it" and the pen (hand-try-view.ts). The trainer's pure state (handstil) holds the samples and fitted shapes; the
  * walk's record rides inside its progress. Everything is saved by itself, to the server with a copy
  * on this device; the save state is the shell's sync dot.
  */
@@ -14,7 +14,7 @@ import { writeAllCaps } from "./hand-caps.ts";
 import { type Edited, type Snapshot, undo as undoEdit } from "./hand-edit.ts";
 import { mountReview } from "./hand-review-view.ts";
 import { createHandSaver, LOCAL_KEY, type SaveState, saveStateText } from "./hand-save.ts";
-import { handTitle, handTrail, type HandRoute, keyLabel, PLACE_LABEL, routeOf, startOffer } from "./hand-steps.ts";
+import { FITTED_BY, FITTED_SHAPE, handTitle, handTrail, type HandRoute, keyLabel, PLACE_LABEL, routeOf, startOffer } from "./hand-steps.ts";
 import { mountPen, mountTry } from "./hand-try-view.ts";
 import { mountWalk } from "./hand-walk-view.ts";
 import { addSamples, ownKeys, progressOf, progressText, publishedHand, readWalk, retrainLetters, startOver, walkPlan, walkTrainer, type WalkRecord } from "./hand-walk.ts";
@@ -169,6 +169,7 @@ const host = {
     commit(back.state, back.walk);
   },
   canUndo: () => undos.length > 0,
+  keepTurn,
   retrain(keys: readonly string[]): void {
     if (keys.length === 0) return;
     const r = retrainLetters(state, walk, keys);
@@ -248,6 +249,11 @@ restartYes.addEventListener("click", () => {
 
 // ---- the places ---------------------------------------------------------------------------------
 
+/** A writing pad turned (the pen's pad, a letter being redrawn): the walk's turn, kept with the hand. */
+function keepTurn(angle: number): void {
+  if (angle !== walk.turn) commit(state, { ...walk, turn: angle });
+}
+
 /** A new pen, from Pen and tip or from the walk: kept on this device and for every device. */
 function keepPen(pen: PenProfile): void {
   try {
@@ -285,12 +291,14 @@ const penView = mountPen(must<HTMLElement>("#pen"), {
   pen: () => walk.pen,
   setPen: keepPen,
   below: penSaid.element,
+  // The pad turns as the walk's page does, and shares its turn.
+  turn: { get: () => walk.turn, set: keepTurn },
 });
 // What the all-caps switch did, under it.
 capsSwitches[0]?.closest(".hand-switch")?.after(capsSaid.element);
 
 const LEDE: Readonly<Record<string, string>> = {
-  hand: "Each shape handstil fitted from your writing. Open one to tweak it, or tell the agent what looks wrong.",
+  hand: "Each shape " + FITTED_BY + " fitted from your writing. Open one to tweak it, or tell the agent what looks wrong.",
   try: "Your hand writing a line, a paragraph and maths. Change the spacing beside it.",
   pen: "How the pen writes, in training and in the notebook, on all your devices.",
 };
@@ -312,7 +320,7 @@ function show(moved: boolean): void {
   drawRestart();
   if (route.place === "start") drawStart();
   else {
-    placeEyebrow.textContent = route.place === "hand" && route.key !== null ? "The shape Lära (handstil) fitted" : "";
+    placeEyebrow.textContent = route.place === "hand" && route.key !== null ? FITTED_SHAPE : "";
     placeEyebrow.hidden = placeEyebrow.textContent === "";
     placeHeading.textContent = route.place === "hand" && route.key !== null ? letterHeading(route.key) : PLACE_LABEL[route.place];
     placeLede.textContent = route.place === "hand" && route.key !== null ? "" : (LEDE[route.place] ?? "");

@@ -5,7 +5,7 @@
  */
 import { API_CONFIG } from "./api.ts";
 import { getJson, must, ok, sendJson } from "./dom.ts";
-import { mathRow, meaningFacts, parseOpenness, readerRow, type Row, setupLines, spendFacts } from "./settings-data.ts";
+import { mathRow, meaningFacts, parseOpenness, type Row, setupLines, spendFacts } from "./settings-data.ts";
 
 /** The switch for search by meaning (CONTRACT.md, "Search"). */
 const API_SEARCH_MEANING = "/api/search/meaning";
@@ -22,6 +22,7 @@ import { mountSpeechSettings } from "./speech-settings.ts";
 import { mountModels } from "./models-view.ts";
 import { mountDeviceCheck } from "./device-check.ts";
 import { mountStorage } from "./storage-view.ts";
+import { MEASURES_KEY, parsePenInUse, PEN_IN_USE_KEY } from "./canvas-prefs.ts";
 
 const shell = mountShell({ place: "settings" });
 
@@ -86,21 +87,17 @@ async function load(): Promise<void> {
     spend.hidden = false;
   } else spend.hidden = true;
 
+  // Reading is said once, in its Models row (where it runs, the model, its price and spend); here only the rest.
   const rows: HTMLLIElement[] = [];
-  if (o.reader) rows.push(row(readerRow(o.reader)));
   if (o.math) rows.push(row(mathRow(o.math)));
   must<HTMLElement>("#work").replaceChildren(...rows);
   must<HTMLElement>("#work-sect").hidden = rows.length === 0;
 
-  // Search by meaning: one switch, what it sends and to whom, and today's spend.
+  // Search by meaning: its switch and what it sends, in its Models row (its spend is the row's, said once).
   const meaningSect = must<HTMLElement>("#meaning-sect");
   if (o.embeddings) {
     const m = meaningFacts(o.embeddings);
-    must<HTMLElement>("#meaning-title").textContent = m.title;
-    must<HTMLElement>("#meaning-note").textContent = m.note;
-    const spend = must<HTMLElement>("#meaning-spend");
-    spend.textContent = m.spend ?? "";
-    spend.hidden = m.spend === null;
+    must<HTMLElement>("#meaning-note").textContent = m.inRow;
     const sw = must<HTMLButtonElement>("#meaning-switch");
     sw.hidden = !m.switchable;
     sw.setAttribute("aria-checked", String(m.on));
@@ -139,6 +136,8 @@ const awayNone = must<HTMLElement>("#away-none");
 const awayNoneWords = must<HTMLElement>("#away-none-words");
 const awaySet = must<HTMLElement>("#away-set");
 const awayConns = must<HTMLUListElement>("#away-conns");
+const awayReadBox = must<HTMLDetailsElement>("#away-read-d");
+const awayTutorBox = must<HTMLDetailsElement>("#away-tutor-d");
 const awayRead = must<HTMLInputElement>("#away-read");
 const awayTutor = must<HTMLInputElement>("#away-tutor");
 const awayCap = must<HTMLInputElement>("#away-cap");
@@ -157,10 +156,15 @@ async function loadAway(): Promise<void> {
     awayNoneWords.textContent = NO_CONNECTION_LINE;
     awayNone.hidden = false;
     awaySet.hidden = true;
+    awayReadBox.hidden = true;
+    awayTutorBox.hidden = true;
     return;
   }
   awayNone.hidden = true;
   awaySet.hidden = false;
+  // The models used with the Mac off are in the reading and tutor rows of Models, beside the Mac's.
+  awayReadBox.hidden = false;
+  awayTutorBox.hidden = false;
   const chosen = state.kind === "ready" ? state.connection : null;
   awayConns.replaceChildren(
     ...state.list.map((c) => {
@@ -174,6 +178,9 @@ async function loadAway(): Promise<void> {
   if (chosen === null) awaySaid.textContent = "Choose a connection to use when the Mac is off.";
   awayRead.value = state.settings.readModel;
   awayTutor.value = state.settings.tutorModel;
+  awayKept.read = state.settings.readModel;
+  awayKept.tutor = state.settings.tutorModel;
+  paintAwayNow();
   awayCap.value = String(state.settings.capTokens);
   await drawUsage(host, state.settings.capTokens, chosen);
 }
@@ -186,15 +193,25 @@ async function drawUsage(host: DeviceHost, cap: number, connection: string | nul
   awaySpend.textContent = hostCapWords(counted);
 }
 
-async function saveAway(key: string, value: string | number, said: string): Promise<void> {
+/** The models kept for use with the Mac off (not what is being typed): each row's disclosure says its own when closed. */
+const awayKept = { read: "", tutor: "" };
+function paintAwayNow(): void {
+  must<HTMLElement>("#away-read-now").textContent = awayKept.read === "" ? "" : "· " + awayKept.read;
+  must<HTMLElement>("#away-tutor-now").textContent = awayKept.tutor === "" ? "" : "· " + awayKept.tutor;
+}
+
+async function saveAway(key: string, value: string | number, said: string, where: HTMLElement = awaySaid): Promise<void> {
   const applet = appletParts();
   if (applet === null) return;
   try {
     await applet.host.kv.set(key, value);
-    awaySaid.textContent = said;
+    where.textContent = said;
+    if (key === KV_READ_MODEL) awayKept.read = String(value);
+    if (key === KV_TUTOR_MODEL) awayKept.tutor = String(value);
   } catch {
-    awaySaid.textContent = "That was not kept. Try again.";
+    where.textContent = "That was not kept. Try again.";
   }
+  paintAwayNow();
   const host = applet.host as unknown as DeviceHost;
   const s = await keptSettings(host);
   await drawUsage(host, s.capTokens, (await deviceState(host)).kind === "ready" ? s.connection : null);
@@ -202,13 +219,15 @@ async function saveAway(key: string, value: string | number, said: string): Prom
 
 awayRead.addEventListener("change", () => {
   const v = awayRead.value.trim();
-  if (!isModelId(v)) return void (awaySaid.textContent = "A model id is like " + DEFAULT_READ_MODEL + ". The one before is kept.");
-  void saveAway(KV_READ_MODEL, v, "Handwriting is read by " + v + " when the Mac is off.");
+  const said = must<HTMLElement>("#away-read-said");
+  if (!isModelId(v)) return void (said.textContent = "A model id is like " + DEFAULT_READ_MODEL + ". The one before is kept.");
+  void saveAway(KV_READ_MODEL, v, "Handwriting is read by " + v + " when the Mac is off.", said);
 });
 awayTutor.addEventListener("change", () => {
   const v = awayTutor.value.trim();
-  if (!isModelId(v)) return void (awaySaid.textContent = "A model id is like " + DEFAULT_TUTOR_MODEL + ". The one before is kept.");
-  void saveAway(KV_TUTOR_MODEL, v, "The tutor uses " + v + " when the Mac is off.");
+  const said = must<HTMLElement>("#away-tutor-said");
+  if (!isModelId(v)) return void (said.textContent = "A model id is like " + DEFAULT_TUTOR_MODEL + ". The one before is kept.");
+  void saveAway(KV_TUTOR_MODEL, v, "The tutor uses " + v + " when the Mac is off.", said);
 });
 awayCap.addEventListener("change", () => {
   const n = readCapInput(awayCap.value);
@@ -232,6 +251,61 @@ void mountStorage().load();
 
 mountZephiumPair();
 
+// ---- Advanced: the expert choices of this device, out of the way (the notebook reads them) ------------
+
+{
+  const local = (k: string): string | null => {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  };
+  const keep = (k: string, v: string | null): boolean => {
+    try {
+      if (v === null) localStorage.removeItem(k);
+      else localStorage.setItem(k, v);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const measures = must<HTMLButtonElement>("#measures-switch");
+  const penInUse = must<HTMLSelectElement>("#pen-in-use");
+  const advSaid = must<HTMLElement>("#advanced-said");
+  const paintAdvanced = (): void => {
+    measures.setAttribute("aria-checked", String(local(MEASURES_KEY) === "on"));
+    penInUse.value = String(parsePenInUse(local(PEN_IN_USE_KEY)));
+  };
+  measures.addEventListener("click", () => {
+    const on = local(MEASURES_KEY) !== "on";
+    const kept = keep(MEASURES_KEY, on ? "on" : null);
+    paintAdvanced();
+    advSaid.textContent = !kept ? "This device could not keep it." : on ? "The measures show in the notebook's menu, under Pen and fingers." : "The measures are hidden.";
+  });
+  penInUse.addEventListener("change", () => {
+    const s = parsePenInUse(penInUse.value);
+    const kept = keep(PEN_IN_USE_KEY, s === 8 ? null : String(s));
+    advSaid.textContent = kept ? "The pen counts as in use for " + s + " seconds." : "This device could not keep it.";
+  });
+  paintAdvanced();
+  addEventListener("storage", paintAdvanced);
+}
+
 // ---- Models: the person's choice for each job (models-view.ts) --------------------------------------
 
-void mountModels(must<HTMLElement>("#models-sect"), must<HTMLElement>("#models-list"), must<HTMLElement>("#models-failed")).load();
+// Each row holds what belongs to its job: search by meaning's switch; the model this device uses with the Mac off.
+// (The models used with the Mac off only inside ro, where there is a device to use them.)
+const onDevice = appletParts() !== null && inApplet();
+const ROW_PARTS: Readonly<Record<string, readonly string[]>> = onDevice ? { meaning: ["#meaning-sect"], read: ["#away-read-d"], tutor: ["#away-tutor-d"] } : { meaning: ["#meaning-sect"] };
+void mountModels(must<HTMLElement>("#models-sect"), must<HTMLElement>("#models-list"), must<HTMLElement>("#models-failed"), (job) => (ROW_PARTS[job] ?? []).map((s) => must<HTMLElement>(s)))
+  .load()
+  .then(() => {
+    // The Mac not answering, Models has no rows: the models used with the Mac off stay in reach, in When the Mac is off.
+    if (!onDevice) return;
+    const holder = must<HTMLElement>("#row-parts");
+    for (const s of ["#away-read-d", "#away-tutor-d"]) {
+      const part = must<HTMLElement>(s);
+      if (part.parentElement === holder) must<HTMLElement>("#away-models").append(part);
+    }
+  });

@@ -58,8 +58,16 @@ export interface OpenAiChatOptions {
    * How a request's reasoning setting ("off", "on") is sent. "openrouter": OpenRouter's unified field,
    * reasoning: { enabled: false } or { enabled: true }. "none": never sent. Absent: "openrouter" for an
    * OpenRouter endpoint (openRouter true), else "none", since a plain OpenAI-compatible endpoint may refuse it.
+   * "openai-effort": OpenAI's own Chat Completions field, reasoning_effort "none" for off and "medium" (the documented
+   * default) for on; only for a model whose page lists "none" (https://developers.openai.com/api/docs/guides/reasoning).
    */
-  readonly reasoningControl?: "openrouter" | "none";
+  readonly reasoningControl?: "openrouter" | "openai-effort" | "none";
+  /**
+   * The field the request's maxOutputTokens goes in: "max_tokens" (the default) or "max_completion_tokens", which
+   * OpenAI's own endpoint takes (max_tokens is deprecated there and not taken by its reasoning models:
+   * https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create).
+   */
+  readonly maxTokensField?: "max_tokens" | "max_completion_tokens";
 }
 
 /**
@@ -80,7 +88,7 @@ export function openAiChat(options: OpenAiChatOptions): Model {
   const control = options.reasoningControl ?? (options.openRouter === true ? "openrouter" : "none");
   // Set once this endpoint refuses the reasoning field: it is never sent again by this client.
   let reasoningRefused = false;
-  const sendsReasoning = (request: Request): boolean => control === "openrouter" && request.reasoning !== undefined && !reasoningRefused;
+  const sendsReasoning = (request: Request): boolean => (control === "openrouter" || control === "openai-effort") && request.reasoning !== undefined && !reasoningRefused;
 
   async function send(request: Request, native: boolean, routed: OpenAiChatOptions, reasoning: boolean): Promise<{ status: number; body: string; retryAfter?: string }> {
     // Each piece of the answer's text as it arrives, for a page that shows progress; the reply is still read whole.
@@ -158,7 +166,7 @@ function deltaReader(onDelta: (text: string) => void): (piece: string) => void {
 }
 
 export function buildBody(
-  options: Pick<OpenAiChatOptions, "model" | "allowedProviders" | "providerOrder" | "sendTemperature" | "stream" | "streamUsage">,
+  options: Pick<OpenAiChatOptions, "model" | "allowedProviders" | "providerOrder" | "sendTemperature" | "stream" | "streamUsage" | "reasoningControl" | "maxTokensField">,
   request: Request,
   native: boolean,
   /** Send the request's reasoning setting as OpenRouter's reasoning field. */
@@ -170,7 +178,7 @@ export function buildBody(
   const messages: unknown[] = system === "" ? [] : [{ role: "system", content: system }];
   messages.push(...request.messages.map(toWire));
   const body: Record<string, unknown> = { model: options.model, messages };
-  if (request.maxOutputTokens !== undefined) body.max_tokens = request.maxOutputTokens;
+  if (request.maxOutputTokens !== undefined) body[options.maxTokensField ?? "max_tokens"] = request.maxOutputTokens;
   if (request.temperature !== undefined && options.sendTemperature !== false) body.temperature = request.temperature;
   if (native && request.json !== undefined) {
     body.response_format = {
@@ -185,7 +193,10 @@ export function buildBody(
       allow_fallbacks: false,
     };
   }
-  if (reasoning && request.reasoning !== undefined) body.reasoning = { enabled: request.reasoning === "on" };
+  if (reasoning && request.reasoning !== undefined) {
+    if (options.reasoningControl === "openai-effort") body.reasoning_effort = request.reasoning === "on" ? "medium" : "none";
+    else body.reasoning = { enabled: request.reasoning === "on" };
+  }
   if (options.stream === true) {
     body.stream = true;
     if (options.streamUsage !== false) body.stream_options = { include_usage: true };

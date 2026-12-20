@@ -68,12 +68,12 @@ export default tutorial({
       },
     },
     {
-      say: "First, two choices. Say which hand you write with: the buttons keep out of its way. If you write in capitals, turn on I write in all caps.",
+      say: "Lära starts with the right hand and ordinary letters. Change them any time under Your hand, in Settings for your hand.",
       hold: 400,
       do: async (page, kit) => {
-        await kit.see(page.locator("#start .hand-choice .seg"));
-        kit.check((await page.getAttribute('#start [data-handed="right"]', "aria-pressed")) === "true", "right hand is not the default");
-        await kit.see(page.locator("#start .hand-switch"));
+        // Which hand and all caps are said once, under Your hand › Settings for your hand (not on the start).
+        await kit.see("#start-train");
+        kit.check((await page.getAttribute('[data-handed="right"]', "aria-pressed")) === "true", "right hand is not the default");
       },
     },
     {

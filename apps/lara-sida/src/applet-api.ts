@@ -172,10 +172,8 @@ export function createLocalApi(deps: LocalApiDeps): LocalApi {
       const { steps: _dropped, ...rest } = result;
       result = rest;
     }
-    const settings = foldSettings(await entries());
     const kept = await append("canvas.region.state", { page: got.page, region: id, state: "converted", result: result as unknown as Json, by: "person" });
     if (got.body.reason !== undefined) deps.forward?.("POST", path, JSON.stringify({ ...got.body, entry: kept.entry.id }));
-    if (settings.ink.keep === "drop-after-convert" && region.strokeIds.length > 0) await append("stroke.hide", { page: got.page, ids: [...region.strokeIds] });
     const now = (await canvas(got.page)).regions.find((r) => r.id === id);
     return now === undefined ? problem(404, "not-found", "the page has no region " + id) : json(200, { region: now });
   };

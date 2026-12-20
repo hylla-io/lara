@@ -8,7 +8,7 @@ import { fitRect, panBy, type Rect, toCanvas, type View, zoomAbout } from "lara-
 import { snapFor } from "./snap-policy.ts";
 import { styleFor } from "./tools.ts";
 
-export const CANVAS_TOOLS = ["pen", "pencil", "eraser", "select", "section", "portal", "text"] as const;
+export const CANVAS_TOOLS = ["pen", "eraser", "select", "section", "portal", "text"] as const;
 export type CanvasTool = (typeof CANVAS_TOOLS)[number];
 
 export function isCanvasTool(v: unknown): v is CanvasTool {
@@ -71,7 +71,7 @@ export function canvasRecord(view: View, r: PointerRecord): PointerRecord {
   };
 }
 
-/** The ink colour and width the person picked in the menu, for the pen and the pencil. */
+/** The ink colour and width the person picked, for the pen (whatever its tip). */
 export interface InkPick {
   /** What the stroke stores: "currentColor" or a lara.css token (canvas-look.ts INK_CHOICES). */
   readonly color: string;
@@ -90,7 +90,7 @@ const MARK_WIDTH = 1.2;
 export function canvasStyle(tool: CanvasTool, scale: number, snapOn: boolean, ink?: InkPick): StrokeStyle {
   const k = Number.isFinite(scale) && scale > 0 ? scale : 1;
   const width = (w: number): number => Math.min(1000, Math.max(0.01, w / k));
-  if (tool === "pen" || tool === "pencil") {
+  if (tool === "pen") {
     const s = styleFor(tool);
     const factor = ink && Number.isFinite(ink.widthFactor) && ink.widthFactor > 0 ? ink.widthFactor : 1;
     return { ...s, ...(ink ? { color: ink.color } : {}), baseWidth: width(s.baseWidth * factor), snap: snapFor({ place: "notebook", tool, on: snapOn }) };

@@ -33,7 +33,6 @@ import { appletParts, isUnreachable, syncRound, SYNC_FIRST_MS, type AppletStatus
 import { addLeanWaiting, convertOnDevice, LEAN_WAITING_KEY, readLeanWaiting } from "./device-convert.ts";
 import { type DeviceHost, deviceModel, deviceState } from "./device-models.ts";
 import { CHOOSE_CONNECTION_LINE, NO_CONNECTION_LINE } from "./device-settings.ts";
-import { foldSettings } from "lara-delat";
 import { DeviceInk, syncMark } from "./canvas-device.ts";
 import { appletSyncWords, LogInk, type PageInk } from "./log-ink.ts";
 import { inApplet, macReachable, mediaSrc, NEEDS_MAC, onMacChange, send, type SendInit } from "./transport.ts";
@@ -90,7 +89,7 @@ import { micIcon, mountSpeechButton, type SpeechButton } from "./speech-button.t
 import { EXPLAINERS_PAGE, explainersCount, keptHash, makeHref } from "./explainer-data.ts";
 import { AS_READ_KEY, DEFAULT_HAND_CHOICE, forgetAsRead, HAND_CHOICE_KEY, parseAsRead, parseHandChoices, rememberAsRead } from "./canvas-hand.ts";
 import {
-  clearQuestion, FINGER_KEY, fingerDraws, INK_KEY, ONE_FINGER_PAN_KEY, PAPER_KEY, paperMarks, paperStep, parseFinger, parseOneFingerPan, parsePaper, parsePenInUse, PEN_IN_USE_KEY, SETTINGS_KEY, touchPenSeen, WIDTH_KEY,
+  clearQuestion, FINGER_KEY, fingerDraws, INK_KEY, ONE_FINGER_PAN_KEY, PAPER_KEY, paperMarks, paperStep, parseFinger, parseOneFingerPan, parsePaper, parsePenInUse, PEN_IN_USE_KEY, MEASURES_KEY, SETTINGS_KEY, touchPenSeen, WIDTH_KEY,
 } from "./canvas-prefs.ts";
 import { canCheckSteps, type CanvasSteps, canvasStepsFailure, checkStepsBody, checkStepsPath, keptSteps, readCheckReply, stepsSummary } from "./canvas-steps.ts";
 import { backToInk, replaceOp, smoothed } from "./canvas-stroke-tools.ts";
@@ -134,7 +133,6 @@ let deletedHere = false;
 const queueKey = "lara-unsent:" + page;
 const PEN_SEEN_KEY = "lara-pen-seen";
 const BACK_KEY = "lara-portal-back";
-const MEASURES_KEY = "lara-measures";
 
 /**
  * The app shell (shell.ts): the one floating ≡ button with its sync dot, and the one panel it
@@ -343,7 +341,7 @@ const board = new Board({ historyLimit: 200 });
 let agentUi: AgentPage | null = null;
 let view: View = HOME;
 let tool: CanvasTool = "pen";
-let previousTool: CanvasTool = "pencil";
+let previousTool: CanvasTool = "eraser";
 let settings: Settings = parseSettings(safeJson(localGet(SETTINGS_KEY)));
 let settingsOnServer = false;
 let support: CanvasSupport = "unreachable";
@@ -2763,7 +2761,6 @@ async function convertAway(id: string, want: Want, r: Region, strokes: readonly 
   announce("Converting " + name + " on this device.");
   const host = applet.host as unknown as DeviceHost;
   const model = deviceModel("read", { host, events: globalThis, connection: state.connection, settings: state.settings });
-  const keep = foldSettings(applet.board.entries()).ink.keep;
   // All caps: the reading in ordinary case, by the sizes of the ink's letters (handstil), here on the device.
   const capsHand = writingNow.allCaps ? await myHand().catch(() => null) : null;
   const foldText = writingNow.allCaps ? (text: string): string => foldCapsFromInk(text, strokes, capsHand ? { hand: capsHand } : {}) : undefined;
@@ -2771,7 +2768,7 @@ async function convertAway(id: string, want: Want, r: Region, strokes: readonly 
   try {
     outcome = await convertOnDevice(
       { model, append: (kind, payload) => applet.board.append(kind, payload), putBlob: (bytes) => applet.host.blobs.put(bytes) },
-      { page, region: id, want, png: raster.png, width: raster.width, height: raster.height, ...(keep === "drop-after-convert" ? { hideStrokes: r.strokeIds } : {}), ...(foldText ? { foldText } : {}) },
+      { page, region: id, want, png: raster.png, width: raster.width, height: raster.height, ...(foldText ? { foldText } : {}) },
     );
   } catch {
     regions.set(id, r);
@@ -2780,7 +2777,6 @@ async function convertAway(id: string, want: Want, r: Region, strokes: readonly 
   }
   forgetWaiting(id);
   if (outcome.ok && outcome.result.kind === "lean") localSet(LEAN_WAITING_KEY, JSON.stringify(addLeanWaiting(readLeanWaiting(localGet(LEAN_WAITING_KEY)), { page, region: id })));
-  if (keep === "drop-after-convert") await pullInk();
   await refreshCanvas();
 }
 
@@ -3250,7 +3246,6 @@ function insideSelection(p: { x: number; y: number }): boolean {
 function kindFor(t: CanvasTool, first: { x: number; y: number }): LiveKind {
   switch (t) {
     case "pen":
-    case "pencil":
       return "ink";
     case "eraser":
       return "erase";
@@ -3478,8 +3473,8 @@ const recentInk = createRecentStrokes();
 const core = createCaptureCore({
   style: () => {
     const base = canvasStyle(tool, view.scale, snapOn, { color: inkPick.stroke, widthFactor: widthPick.factor });
-    // The Pen and the Pencil write as the pen profile says (tip, width), the same one training uses.
-    const own = tool === "pen" || tool === "pencil" ? { ...base, ...penStyle(tool, penNow, widthPick.factor, view.scale) } : base;
+    // The Pen writes as the pen profile says (tip, width), the same one training uses.
+    const own = tool === "pen" ? { ...base, ...penStyle(penNow, widthPick.factor, view.scale) } : base;
     return fingerStyle(own, fingerStroke);
   },
   context: recentInk,
@@ -4131,8 +4126,8 @@ addEventListener("blur", () => (spaceHeld = false));
 
 // ---- tools ---------------------------------------------------------------------------------------------
 
-const TOOL_NAMES: Readonly<Record<CanvasTool, string>> = { pen: "Pen", pencil: "Pencil", eraser: "Eraser", select: "Select", section: "Section", portal: "Portal", text: "Text" };
-const TOOL_ICONS: Readonly<Record<CanvasTool, IconName>> = { pen: "pen", pencil: "pencil", eraser: "eraser", select: "lasso", section: "section", portal: "portal", text: "text" };
+const TOOL_NAMES: Readonly<Record<CanvasTool, string>> = { pen: "Pen", eraser: "Eraser", select: "Select", section: "Section", portal: "Portal", text: "Text" };
+const TOOL_ICONS: Readonly<Record<CanvasTool, IconName>> = { pen: "pen", eraser: "eraser", select: "lasso", section: "section", portal: "portal", text: "text" };
 
 function setTool(next: CanvasTool, words = true): void {
   const was = tool;
@@ -4224,15 +4219,9 @@ function undoRedo(kind: "undo" | "redo", inPill: boolean): HTMLButtonElement {
   return b;
 }
 
-// Behind More, "Write with": the tools, the colour and width, then redo, text and portal.
-const toolGrid = el("div", { class: "tools", attrs: { role: "group", "aria-label": "Tool" } }, (["pen", "pencil", "eraser", "select"] as const).map((t) => toolButton(t, false)));
-// The colours only: the line's width is the pen's size slider (pill-pops.ts), one control for one thing.
-const swatches = el("div", { class: "swatches", attrs: { role: "group", "aria-label": "Ink colour" } });
-for (const c of INK_CHOICES) {
-  const b = el("button", { class: "sw", attrs: { type: "button", "data-ink": c.id, "aria-pressed": "false", "aria-label": c.label } }, [el("i")]);
-  b.addEventListener("click", () => pickInk(c.id));
-  swatches.append(b);
-}
+// Behind More, "Write with": the Pen, the Eraser and Select only while the tools are not on the page (the pill holds
+// them then: one control for one thing); then Text, Portal and Dictate here, which the pill does not hold.
+const toolGrid = el("div", { class: "tools", attrs: { role: "group", "aria-label": "Tool" } }, (["pen", "eraser", "select"] as const).map((t) => toolButton(t, false)));
 // "Dictate here": a text box at the middle of the view, listening at once.
 const dictateHere = el("button", { class: "btn", attrs: { type: "button", id: "dictate-here" } }, [micIcon(), "Dictate here"]);
 dictateHere.addEventListener("click", () => {
@@ -4245,7 +4234,7 @@ function pickInk(id: string): void {
   inkPick = inkChoice(id);
   localSet(INK_KEY, inkPick.id === "ink" ? null : inkPick.id);
   // A colour is for writing: the eraser or a marking tool gives way to the pen.
-  if (tool !== "pen" && tool !== "pencil") setTool("pen", false);
+  if (tool !== "pen") setTool("pen", false);
   paintPicks();
   announce(inkPick.label + " ink.");
 }
@@ -4369,18 +4358,16 @@ const paperMore = el("details", { class: "more", attrs: { id: "paper" } }, [
 ]);
 
 const measuresList = el("dl", { class: "dl", attrs: { id: "measures-list" } });
-const measuresBox = el("section", { attrs: { id: "measures", "aria-label": "Measures" } }, [measuresList]);
+// Shown while Settings › Advanced › Show measures is on.
+const measuresBox = el("section", { attrs: { id: "measures", "aria-label": "Measures" } }, [el("h3", { class: "sect-h", text: "Measures" }), measuresList]);
 measuresBox.hidden = true;
 const settingsMore = el("details", { class: "more", attrs: { id: "settings" } }, [
-  el("summary", {}, [el("span", { class: "t" }, [el("b", { text: "Pen and fingers" }), el("span", { class: "muted small", text: "fingers, what is kept" })])]),
+  el("summary", {}, [el("span", { class: "t" }, [el("b", { text: "Pen and fingers" }), el("span", { class: "muted small", text: "fingers, clean-up, how much ink" })])]),
   el("div", { class: "body sets" }, [
     setRow("Finger draws", "Off: fingers move the page", (t, n) => switchButton("finger-draws", t, n)).row,
     setRow("One finger moves the page while writing", "Off: a resting hand cannot push it; two fingers still move it", (t, n) => switchButton("one-finger-pan", t, n)).row,
-    setRow("The pen counts as in use for", null, () => selectOf("pen-in-use", [["4", "4 seconds"], ["8", "8 seconds"], ["15", "15 seconds"], ["30", "30 seconds"]]), true).row,
     setRow("Hold to clean up", "Hold the pen still at the end of a line or shape; writing is never changed", (t, n) => switchButton("snap-shapes", t, n)).row,
     setRow("How much ink is kept", null, () => selectOf("ink-level", [["least", "Less"], ["default", "Default"], ["full", "Everything the pen gives"]]), true).row,
-    setRow("Ink after converting", null, () => selectOf("ink-keep", [["keep", "Keep it"], ["drop-after-convert", "Drop it once converted"], ["never-store", "Never store it"]]), true).row,
-    setRow("Show measures", "How the pen and the saving are doing; sent nowhere", (t, n) => switchButton("measures-switch", t, n)).row,
     measuresBox,
   ]),
 ]);
@@ -4392,11 +4379,10 @@ agentButton.addEventListener("click", () => {
   showAgent(defaultAgentMode(agentUi?.hasSelection() ?? false), false);
 });
 const notebookMore = el("details", { class: "more", attrs: { id: "nb-more" } }, [
-  el("summary", {}, [canvasIcon("more"), el("span", { class: "t" }, [el("b", { text: "More" }), el("span", { class: "muted small", text: "pens, colours, this page, pen and fingers" })])]),
+  el("summary", {}, [canvasIcon("more"), el("span", { class: "t" }, [el("b", { text: "More" }), el("span", { class: "muted small", attrs: { id: "nb-more-note" } })])]),
   el("div", { class: "body" }, [
     el("h3", { class: "sect-h", text: "Write with" }),
     toolGrid,
-    swatches,
     editRow,
     el("ul", { class: "rows nb-rows" }, [el("li", {}, [toolsSwitch.row]), el("li", {}, [pageMore]), el("li", {}, [settingsMore])]),
   ]),
@@ -4406,8 +4392,8 @@ shell.tools(
   [
     el("ul", { class: "rows nb-rows first" }, [
       el("li", {}, [newPage]),
-      el("li", {}, [toolButton("section", false)]),
-      el("li", {}, [el("div", { class: "btns undo-row" }, [undoRedo("undo", false), undoRedo("redo", false)])]),
+      el("li", { attrs: { "data-pill-off": "" } }, [toolButton("section", false)]),
+      el("li", { attrs: { "data-pill-off": "" } }, [el("div", { class: "btns undo-row" }, [undoRedo("undo", false), undoRedo("redo", false)])]),
       el("li", {}, [paperMore]),
       el("li", {}, [agentButton]),
       el("li", {}, [notebookMore]),
@@ -4479,6 +4465,12 @@ const PILL_CHOSEN_KEY = "lara-toolpill-chosen";
 let pageTools = settings.chrome.mode === "standard" || pillByDefault();
 function applyMode(): void {
   pill.hidden = !pageTools;
+  // With the tools on the page, the menu does not say them again: Mark to convert (the pill's Select, then
+  // Convert…, does it), Undo and Redo, the Pen, Eraser and Select, and the Pen row (the pill's Pen panel reaches it).
+  for (const n of document.querySelectorAll<HTMLElement>("[data-pill-off]")) n.hidden = pageTools;
+  toolGrid.hidden = pageTools;
+  must<HTMLElement>("#nb-more-note").textContent = pageTools ? "text, portals, this page, fingers" : "tools, pen, text, this page, fingers";
+  paintPenRow();
   if (!pill.hidden) requestAnimationFrame(() => placePill(keptPillAt(), false));
   must<HTMLElement>("#app").classList.toggle("pill-on", pageTools);
   toolsSwitch.row.querySelector("button")?.setAttribute("aria-checked", String(pageTools));
@@ -4524,13 +4516,11 @@ globalThis.visualViewport?.addEventListener("scroll", measureCanvas);
 // ---- settings ----------------------------------------------------------------------------------------
 
 const levelSelect = must<HTMLSelectElement>("#ink-level");
-const keepSelect = must<HTMLSelectElement>("#ink-keep");
 const snapButton = must<HTMLButtonElement>("#snap-shapes");
 
 function paintSettings(): void {
   paintMoreSettings();
   levelSelect.value = settings.ink.level;
-  keepSelect.value = settings.ink.keep;
   snapButton.setAttribute("aria-checked", String(snapOn));
 }
 
@@ -4547,11 +4537,6 @@ levelSelect.addEventListener("change", () => {
   const v = levelSelect.value;
   if (v === "least" || v === "default" || v === "full") void saveSettings({ ink: { level: v } });
 });
-keepSelect.addEventListener("change", () => {
-  const v = keepSelect.value;
-  if (v === "keep" || v === "drop-after-convert" || v === "never-store") void saveSettings({ ink: { keep: v } });
-  if (v === "never-store") announce("New ink stays on this screen only, until you leave the page.");
-});
 snapButton.addEventListener("click", () => {
   snapOn = !snapOn;
   localSet(SNAP_KEY, snapSettingText(snapOn));
@@ -4560,12 +4545,10 @@ snapButton.addEventListener("click", () => {
 
 const fingerButton = must<HTMLButtonElement>("#finger-draws");
 const oneFingerButton = must<HTMLButtonElement>("#one-finger-pan");
-const penInUseSelect = must<HTMLSelectElement>("#pen-in-use");
 
 function paintMoreSettings(): void {
   fingerButton.setAttribute("aria-checked", String(fingerDraws(fingerSetting)));
   oneFingerButton.setAttribute("aria-checked", String(oneFingerPans));
-  penInUseSelect.value = String(penInUseS);
   for (const b of document.querySelectorAll<HTMLElement>("[data-paper]")) b.setAttribute("aria-pressed", String(b.dataset.paper === paperKind));
 }
 
@@ -4581,9 +4564,13 @@ oneFingerButton.addEventListener("click", () => {
   paintMoreSettings();
   announce(oneFingerPans ? "One finger moves the page, even while writing." : "While writing, two fingers move the page.");
 });
-penInUseSelect.addEventListener("change", () => {
-  penInUseS = parsePenInUse(penInUseSelect.value);
-  localSet(PEN_IN_USE_KEY, penInUseS === 8 ? null : String(penInUseS));
+// The expert choices are in Settings › Advanced: read again when they change there (another tab, or back from it).
+addEventListener("storage", (e) => {
+  if ((e as StorageEvent).key === PEN_IN_USE_KEY) penInUseS = parsePenInUse(localGet(PEN_IN_USE_KEY));
+  if ((e as StorageEvent).key === MEASURES_KEY) {
+    measuresOn = localGet(MEASURES_KEY) === "on";
+    applyMeasures();
+  }
 });
 clearButton.addEventListener("click", () => {
   const n = board.strokes.size;
@@ -4610,7 +4597,6 @@ must<HTMLButtonElement>("#clear-yes").addEventListener("click", () => {
 
 // ---- measures: numbers for the person on the page, sent nowhere ---------------------------------
 
-const measuresButton = must<HTMLButtonElement>("#measures-switch");
 let measuresOn = localGet(MEASURES_KEY) === "on";
 let measuresTimer: ReturnType<typeof setInterval> | null = null;
 let measuresFrame = 0;
@@ -4649,7 +4635,6 @@ function paintMeasures(): void {
 }
 
 function applyMeasures(): void {
-  measuresButton.setAttribute("aria-checked", String(measuresOn));
   measuresBox.hidden = !measuresOn;
   if (measuresOn) {
     paintMeasures();
@@ -4666,11 +4651,6 @@ function applyMeasures(): void {
   }
 }
 
-measuresButton.addEventListener("click", () => {
-  measuresOn = !measuresOn;
-  localSet(MEASURES_KEY, measuresOn ? "on" : null);
-  applyMeasures();
-});
 
 // ---- pages ----------------------------------------------------------------------------------------------
 
@@ -4909,7 +4889,7 @@ board.listen((op) => {
   labelDirty = true;
   requestFrame();
   if (loading) return;
-  if (inkMemoryOnly || settings.ink.keep === "never-store") return;
+  if (inkMemoryOnly) return;
   // Handed to the device's store now, in this task: before any timer, idle callback or reload.
   keeper.hand(op);
 });
@@ -5261,7 +5241,43 @@ function writingChanged(): void {
 const penSaid = writingOffer(writingStore, () => writingChanged());
 const penBody = el("div", { class: "body nb-pen", attrs: { id: "nb-pen" } });
 const penWordsEl = el("span", { class: "muted small" });
-const penMore = el("details", { class: "more", attrs: { id: "pen-more" } }, [el("summary", {}, [el("span", { class: "t" }, [el("b", { text: "Pen" }), penWordsEl])]), penBody]);
+// Its colour too: with the tools off the page this row is the one place for the pen (the pill's Pen panel holds it otherwise).
+const penColours = el(
+  "div",
+  { class: "swatches", attrs: { role: "group", "aria-label": "Ink colour" } },
+  INK_CHOICES.map((c) => {
+    const b = el("button", { class: "sw", attrs: { type: "button", "data-ink": c.id, "aria-pressed": "false", "aria-label": c.label } }, [el("i")]);
+    b.addEventListener("click", () => pickInk(c.id));
+    return b;
+  }),
+);
+const penMore = el("details", { class: "more", attrs: { id: "pen-more" } }, [el("summary", {}, [canvasIcon("pen"), el("span", { class: "t" }, [el("b", { text: "Pen" }), penWordsEl])]), el("div", { class: "body" }, [penColours]), penBody]);
+const penRow = el("li", {}, [penMore]);
+/** The Pen row shows in More with the tools off the page, or once the pill's "All pen settings" opened it. */
+function paintPenRow(): void {
+  penRow.hidden = pageTools && !penMore.open;
+}
+/** "All pen settings" in the pill's Pen panel: the menu opens at More › Pen. */
+function openPenRow(): void {
+  penPop.close(false);
+  if (!shell.isOpen) shell.open();
+  notebookMore.open = true;
+  penMore.open = true;
+  paintPenRow();
+  penMore.querySelector<HTMLElement>("summary")?.focus();
+  penMore.scrollIntoView({ block: "nearest" });
+}
+// The menu closed: a Pen row opened from the pill folds away again.
+{
+  const panel = document.getElementById("shell-menu");
+  if (panel)
+    new MutationObserver(() => {
+      if (panel.hidden && pageTools && penMore.open) {
+        penMore.open = false;
+        paintPenRow();
+      }
+    }).observe(panel, { attributes: true, attributeFilter: ["hidden"] });
+}
 const penView = mountPen(penBody, {
   pen: () => penNow,
   setPen(p) {
@@ -5277,8 +5293,13 @@ const penView = mountPen(penBody, {
   below: penSaid.element,
 });
 penWordsEl.textContent = penWords(penNow);
-penMore.addEventListener("toggle", () => (penMore.open ? penView.show() : penView.hide()));
-notebookMore.querySelector("ul.nb-rows")?.append(el("li", {}, [penMore]));
+penMore.addEventListener("toggle", () => {
+  if (penMore.open) penView.show();
+  else penView.hide();
+  paintPenRow();
+});
+notebookMore.querySelector("ul.nb-rows")?.append(penRow);
+paintPenRow();
 
 /** Strokes moved onto a guide, settling there: drawn moving on the marks layer for a moment, not yet on the paper. */
 let settling: { readonly ids: ReadonlySet<string>; readonly from: readonly Stroke[]; readonly move: Rigid; readonly start: number } | null = null;
@@ -5409,6 +5430,7 @@ const penPopBodyEl = penPopBody({
   // The pen's line on the glass: its width times the width chosen in the menu.
   linePx: (pt) => pxOfPt(pt) * widthPick.factor,
   said: penOffer.element,
+  more: () => openPenRow(),
 });
 const eraserPopBodyEl = eraserPopBody({
   size: () => eraserLive ?? writingNow.toolSizes.eraser,
@@ -5610,7 +5632,7 @@ selectMore.addEventListener("click", () => {
 /**
  * The selection's one bar: which buttons show for what is selected. Move is by drag (or the arrow keys) for all.
  * - ink: Convert…, Type here, Guides, Agent, Delete, ✕; one stroke adds More (Smooth, Back to my ink);
- * - converted sections: Convert again… (one section), Agent, Delete, ✕;
+ * - converted sections: Convert again… (one section), Type here (under it), Guides (over it), Agent, Delete, ✕;
  * - ink and sections together: Agent, Delete, ✕ (a mix is not converted at once);
  * - a box over nothing: Type here, Guides, ✕.
  */
@@ -5627,7 +5649,7 @@ function paintSelectBar(): void {
   must<HTMLElement>("#select-badge").textContent = empty ? "" : String(n + m);
   selectConvert.hidden = !(ink || (sections && m === 1));
   selectConvert.textContent = sections ? "Convert again…" : "Convert…";
-  for (const id of ["#select-type", "#select-guides"]) must<HTMLElement>(id).hidden = !(ink || empty);
+  for (const id of ["#select-type", "#select-guides"]) must<HTMLElement>(id).hidden = !(ink || empty || (sections && m === 1));
   for (const id of ["#select-agent", "#select-delete"]) must<HTMLElement>(id).hidden = n + m === 0;
   // A section, or a mix with one: copied where its ink is, as one step.
   must<HTMLElement>("#select-duplicate").hidden = m === 0 || agentUi === null;
@@ -5673,11 +5695,15 @@ function placeSelectBar(): void {
   Object.assign(bar.style, { left: Math.round(at.x + main.left - parent.left) + "px", top: Math.round(at.y + main.top - parent.top) + "px", bottom: "auto", transform: "none" });
 }
 
+/** How far under a section its "Type here" text starts, in page units. */
+const TYPE_UNDER_GAP = 16;
 must<HTMLButtonElement>("#select-type").addEventListener("click", () => {
   const box = selectionBox();
   if (!box) return;
+  // Over ink or nothing, the text starts at the box; for a section, just under it, so the section stays as it is.
+  const under = selSections.size > 0 && selected.size === 0;
   setSelection([]);
-  openTextAt({ x: box.x, y: box.y });
+  openTextAt(under ? { x: box.x, y: box.y + box.h + TYPE_UNDER_GAP } : { x: box.x, y: box.y });
 });
 must<HTMLButtonElement>("#select-guides").addEventListener("click", () => {
   const box = selectionBox();
@@ -5801,7 +5827,12 @@ async function start(): Promise<void> {
   if (support === "canvas") void loadExplainerGraph();
 }
 addEventListener("pageshow", (e) => {
-  if ((e as PageTransitionEvent).persisted && support === "canvas") void loadExplainerGraph();
+  if (!(e as PageTransitionEvent).persisted) return;
+  // Back from Settings: its Advanced choices may have changed.
+  penInUseS = parsePenInUse(localGet(PEN_IN_USE_KEY));
+  measuresOn = localGet(MEASURES_KEY) === "on";
+  applyMeasures();
+  if (support === "canvas") void loadExplainerGraph();
 });
 
 agentUi = createAgentPage({

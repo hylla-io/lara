@@ -381,6 +381,32 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
     await page.mouse.up();
     await eventually("dragged into Math", async () => (await projectsOf(page, base)).items["page:" + c] === math);
     assert(new URL(page.url()).searchParams.get("page") === null, "the drag opened the note");
+    // Move to… › Make and move: a new project is made and the note goes into it.
+    const d = await made(page, base, "Make me a home");
+    await openLibrary(page, base + "/?project=notes");
+    await optionsOf(page, d);
+    await page.click('#lib-menu [data-act="move"]');
+    await page.fill("#lib-move-new", "Fresh project");
+    await page.locator("#lib-menu").getByRole("button", { name: "Make and move" }).click();
+    await eventually("made and moved", async () => {
+      const to = (await projectsOf(page, base)).items["page:" + d];
+      return to !== undefined && to !== "notes" && to !== math;
+    });
+    await tile(page, d).waitFor({ state: "detached" });
+    // The chosen notes' Delete: both written as deleted at once.
+    const g1 = await made(page, base, "Gone one");
+    const g2 = await made(page, base, "Gone two");
+    await openLibrary(page, base + "/?project=notes");
+    await page.click("#lib-select");
+    await tile(page, g1).locator(".lib-open").click();
+    await tile(page, g2).locator(".lib-open").click();
+    await page.click("#lib-chosen-delete");
+    await tile(page, g1).waitFor({ state: "detached" });
+    await tile(page, g2).waitFor({ state: "detached" });
+    await eventually("both deleted on the server", async () => {
+      const removed = await removedOf(page, base);
+      return removed.some((p) => p.id === g1) && removed.some((p) => p.id === g2);
+    });
     noErrors(watch, "select and drag");
   });
 
@@ -425,6 +451,8 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
     await page.waitForLoadState("networkidle");
     await openLibrary(page, base + "/?project=notes");
     await eventually("the notebook's preview kept", async () => (await libraryOf(page, base)).thumbs[b] !== undefined, 10_000);
+    // The Library may be drawing another note's preview: leaving now would cancel its calls.
+    await page.locator("html[data-library-drawing]").waitFor({ state: "detached" });
     await openLibrary(page, base + "/?project=notes");
     await tile(page, b).locator(".lib-thumb.shown img").waitFor();
     const byNotebook = previewCounts(await thumbPixels(page, b));

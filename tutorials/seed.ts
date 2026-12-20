@@ -57,8 +57,16 @@ export async function moreOpen(kit: Kit): Promise<void> {
   if (!(await kit.page.locator("#nb-more").evaluate((d) => (d as HTMLDetailsElement).open))) await kit.tap("#nb-more > summary");
 }
 
-/** Picks a tool from the menu, from More when it is not on the first level; the menu closes. */
+/**
+ * Picks a tool: from the tools on the page when they show (the Pen, the Eraser and Select are only there then), else
+ * from the menu, from More when it is not on the first level; the menu closes.
+ */
 export async function pickTool(kit: Kit, tool: string): Promise<void> {
+  const onPage = '#toolpill [data-tool="' + tool + '"]';
+  if (await kit.page.locator(onPage).isVisible()) {
+    if ((await kit.page.locator(onPage).getAttribute("aria-pressed")) !== "true") await kit.tap(onPage);
+    return;
+  }
   await kit.menu();
   const sel = '#shell-menu [data-tool="' + tool + '"]';
   if (!(await kit.page.locator(sel).isVisible())) await moreOpen(kit);

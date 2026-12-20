@@ -182,11 +182,16 @@ export interface MeaningFacts {
   /** The switch shows only when the Mac is set up for it. */
   readonly switchable: boolean;
   readonly on: boolean;
+  /** The note inside its Models row, which already says what goes where: what it does, without saying it twice. */
+  readonly inRow: string;
 }
 
 export function meaningFacts(e: EmbeddingFacts): MeaningFacts {
   const title = "Search by meaning";
-  if (!e.ready) return { title, note: NOT_SET_UP + " Search by words still works.", spend: null, switchable: false, on: false };
+  if (!e.ready) {
+    const note = NOT_SET_UP + " Search by words still works.";
+    return { title, note, spend: null, switchable: false, on: false, inRow: note };
+  }
   const who = companies(e.providers);
   const to = who.length > 0 ? listWords(who) : "the provider it picks";
   const through = e.via === "openai" ? "OpenAI" : "OpenRouter";
@@ -201,7 +206,8 @@ export function meaningFacts(e: EmbeddingFacts): MeaningFacts {
   if (e.limits !== null) {
     spend = e.limits.price === "not-known" ? "Price not known, so nothing more is sent today." : dollars(e.limits.spentUsdToday) + " of " + dollars(e.limits.maxUsdPerDay) + " today.";
   }
-  return { title, note, spend, switchable: true, on: e.on };
+  const inRow = "Finds notes and concepts by what they mean, not only by their words. Your handwriting itself is never sent for search." + pictures;
+  return { title, note, spend, switchable: true, on: e.on, inRow };
 }
 
 /** One line under "For setting up": the exact words the server sent, for the person who sets the Mac up. */

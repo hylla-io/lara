@@ -84,6 +84,7 @@ import { handleSync, hasSignature, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps, ve
 import { createNarrationRoute, isNarrationPath } from "./narration-route.ts";
 import { createPairRoute, isPairPath, type PairCall, replayLastSeen } from "./pair-route.ts";
 import { bunFetch, bunRunner, createVoiceEngine, type VoiceEngine } from "lara-rost";
+import { createSpeechRoute, type FixChoice, isSpeechPath } from "./speech-route.ts";
 
 export {
   cacheControl,
@@ -402,6 +403,12 @@ export interface StartOptions {
   readonly voiceEngine?: VoiceEngine;
   /** The applet manifest names its icon (--applet-icon); off by default, so the manifest keeps its five keys. */
   readonly appletIcon?: boolean;
+  /** Speech to text's cap a day (--speech-daily-seconds, --speech-daily-usd); left out: no cap. */
+  readonly speechCap?: { readonly seconds?: number; readonly usd?: number };
+  /** Claude Code can fix speech on this Mac; left out: whether the claude program is on PATH. */
+  readonly speechHarness?: boolean;
+  /** The model that fixes a transcript; given in tests. Left out: OpenRouter, or Claude Code for the harness. */
+  readonly speechFixModel?: (choice: FixChoice) => Model;
 }
 
 export interface RunningServer {
@@ -421,6 +428,8 @@ interface Context {
   readonly narration: (request: Request) => Promise<Response>;
   /** Pairing from the Settings page (pair-route.ts). */
   readonly pairing: (request: Request, call: PairCall) => Promise<Response>;
+  /** Speech to text (speech-route.ts). */
+  readonly speech: (request: Request) => Promise<Response>;
 }
 
 async function serveStatic(ctx: Context, request: Request, path: string, head: boolean): Promise<Response> {
@@ -499,6 +508,19 @@ async function route(ctx: Context, incoming: Request, door: Door): Promise<Respo
       response = await ctx.narration(request);
     } catch (e) {
       ctx.options.log("lara-server: " + (e as Error).name + " on " + path + ": " + (e as Error).message);
+      response = json(500, { error: "server", message: "server error" });
+    }
+    return withSecurityHeaders(response);
+  }
+  if (isSpeechPath(path)) {
+    if (request.method !== "GET" && request.method !== "HEAD" && !originAllowed({ origin: request.headers.get("origin"), host, secure })) {
+      return withSecurityHeaders(json(403, { error: "origin", message: "this Origin may not write" }));
+    }
+    let response: Response;
+    try {
+      response = await ctx.speech(request);
+    } catch (e) {
+      ctx.options.log("lara-server: " + (e as Error).name + " on " + path);
       response = json(500, { error: "server", message: "server error" });
     }
     return withSecurityHeaders(response);
@@ -862,6 +884,16 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     bundles: () => bundles,
     applet: () => applet,
     port: () => port,
+    speech: createSpeechRoute({
+      dataDir: options.dataDir,
+      env,
+      fetch: netFetch,
+      now,
+      log,
+      cap: options.speechCap ?? {},
+      harness: options.speechHarness ?? Bun.which("claude") !== null,
+      ...(options.speechFixModel !== undefined ? { fixModel: options.speechFixModel } : {}),
+    }),
   };
 
   let tailscaleAddress: string | null = null;
@@ -954,6 +986,7 @@ export function serverOptions(args: ServerArgs, dataDir: string, env?: (name: st
         : { spec: args.embed, providers: args.embedProviders, dimensions: args.embedDimensions, maxUsdPerDay: args.embedMaxUsdPerDay, usdPerMillionTokens: args.embedUsdPerMillionTokens },
     convertTimeoutMs: args.convertTimeoutMs,
     appletIcon: args.appletIcon,
+    speechCap: { ...(args.speechDailySeconds !== null ? { seconds: args.speechDailySeconds } : {}), ...(args.speechDailyUsd !== null ? { usd: args.speechDailyUsd } : {}) },
     ...(env ? { env } : {}),
     ...(args.tlsCert !== null && args.tlsKey !== null ? { tls: { cert: args.tlsCert, key: args.tlsKey } } : {}),
   };

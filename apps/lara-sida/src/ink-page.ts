@@ -72,6 +72,7 @@ import { parseOpenness, readerName } from "./settings-data.ts";
 import { CORNER_KEY, mountShell } from "./shell.ts";
 import { createNoteTutor } from "./note-tutor.ts";
 import { noteExplainers, pageNote, sectionNote } from "./note-ask.ts";
+import { micIcon, mountSpeechButton, type SpeechButton } from "./speech-button.ts";
 import { EXPLAINERS_PAGE, explainersCount, keptHash, makeHref } from "./explainer-data.ts";
 import { AS_READ_KEY, DEFAULT_HAND_CHOICE, forgetAsRead, HAND_CHOICE_KEY, parseAsRead, parseHandChoices, rememberAsRead } from "./canvas-hand.ts";
 import {
@@ -1727,6 +1728,8 @@ function openEditor(r: Region, card: HTMLElement, value: string, doubt: number |
   }
   const typed = isTextBlock(r);
   if (typed && input instanceof HTMLTextAreaElement) form.append(el("div", { class: "row" }, [highlightButton(input)]), el("p", { class: "note", text: "Math goes between dollar signs, as $x^2$." }));
+  // A typed block takes speech too: the words land at the caret.
+  let mic: SpeechButton | null = null;
   // Asked once, beside the editor: it never stops the save, and no answer sends no reason.
   const why = typed || r.strokeIds.length === 0 || !(r.result?.kind === "text" || r.result?.kind === "latex") ? null : reasonAsk(id);
   if (why) {
@@ -1735,9 +1738,12 @@ function openEditor(r: Region, card: HTMLElement, value: string, doubt: number |
   }
   const save = el("button", { text: "Save", attrs: { type: "submit" } });
   const cancel = el("button", { text: "Cancel", attrs: { type: "button" } });
-  form.append(el("div", { class: "row" }, [save, cancel]));
+  const saveRow = el("div", { class: "row" }, [save, cancel]);
+  form.append(saveRow);
+  if (typed && input instanceof HTMLTextAreaElement) mic = mountSpeechButton(input, { before: save, after: saveRow, context: pageText });
   const done = (): void => {
     editing = null;
+    mic?.dispose();
     form.remove();
     cards.delete(r.id);
     card.remove();
@@ -1874,27 +1880,37 @@ function highlightButton(input: HTMLTextAreaElement): HTMLButtonElement {
 }
 
 /** The editor of a new text block, where the text tool tapped; nothing is made until it is saved with words in it. */
-let newText: { readonly at: { x: number; y: number }; readonly el: HTMLElement } | null = null;
+let newText: { readonly at: { x: number; y: number }; readonly el: HTMLElement; readonly mic: SpeechButton } | null = null;
+
+/** The converted text of this page, for spelling what is said (never a picture of the ink). */
+function pageText(): string {
+  const n = pageNote([...regions.values()]);
+  return n.kind === "text" ? n.text : "";
+}
 
 function closeNewText(focusCanvas: boolean): void {
+  newText?.mic.dispose();
   newText?.el.remove();
   newText = null;
   if (focusCanvas) canvasEl.focus();
 }
 
-function openTextAt(at: { x: number; y: number }): void {
-  if (!canKeepSections()) return say("Text blocks need a newer Lära on your Mac.");
+function openTextAt(at: { x: number; y: number }): SpeechButton | undefined {
+  if (!canKeepSections()) return void say("Text blocks need a newer Lära on your Mac.");
   closeNewText(false);
   closeRegionMenu(false);
   const input = el("textarea", { attrs: { id: "new-text", rows: "3", maxlength: "20000", autocomplete: "off" } });
   const save = el("button", { text: "Save", attrs: { type: "submit" } });
   const cancel = el("button", { text: "Cancel", attrs: { type: "button" } });
+  const highlight = highlightButton(input);
+  const row = el("div", { class: "row" }, [highlight, save, cancel]);
   const form = el("form", { class: "fix new-text", attrs: { "aria-label": "New text" } }, [
     el("label", { text: "Text", attrs: { for: "new-text" } }),
     input,
-    el("div", { class: "row" }, [highlightButton(input), save, cancel]),
+    row,
     el("p", { class: "note", text: "Math goes between dollar signs, as $x^2$." }),
   ]);
+  const mic = mountSpeechButton(input, { before: highlight, after: row, context: pageText });
   cancel.addEventListener("click", () => closeNewText(true));
   form.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
@@ -1917,9 +1933,10 @@ function openTextAt(at: { x: number; y: number }): void {
     })();
   });
   overlay.append(form);
-  newText = { at, el: form };
+  newText = { at, el: form, mic };
   placeOverlay();
   input.focus();
+  return mic;
 }
 
 /** A Lean statement that breaks only between its pieces (name, binders, claim), never inside one. */
@@ -3317,7 +3334,13 @@ for (const w of WIDTH_CHOICES) {
   });
   swatches.append(b);
 }
-const editRow = el("div", { class: "btns write-btns" }, [toolButton("text", false), toolButton("portal", false)]);
+// "Dictate here": a text box at the middle of the view, listening at once.
+const dictateHere = el("button", { class: "btn", attrs: { type: "button", id: "dictate-here" } }, [micIcon(), "Dictate here"]);
+dictateHere.addEventListener("click", () => {
+  shell.close();
+  openTextAt(viewCentre(view, size()))?.start();
+});
+const editRow = el("div", { class: "btns write-btns" }, [toolButton("text", false), toolButton("portal", false), dictateHere]);
 
 function pickInk(id: string): void {
   inkPick = inkChoice(id);

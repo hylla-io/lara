@@ -1092,3 +1092,39 @@ logic in `lara-delat` (`agent-engine.ts`, folds in `agent.ts`) over `ordna`. The
 
 Errors: 400 bad body; 404 no such neat layer; 422 an entry that does not read (`not-kept`); 429 the day's cap;
 503 the model failed; 507 the log is full. An undo that cannot be done whole says so in `problems` (200). Ink is never deleted: a neat layer covers it.
+
+
+## Speech
+
+Speech to text for the page's text fields (`speech-route.ts`, the catalog and the turn in `packages/tal`, the
+provider rule in lara-delat's `speech.ts`). Host and, for a write, Origin are checked as for `/api/`. Keys
+(`OPENROUTER_API_KEY`, `OPENAI_API_KEY`) are read from the environment at each call and never kept or returned.
+Refusals of the request itself are `{ error, message }`; a provider's failure is a 200 answer that says so.
+
+- `GET /api/speech` → 200 `{ settings, listeners, listener, fixerModels, macKeys, harness, chatModels, today, cap }`:
+  the kept settings (`<data>/speech.json`, else the owner's default: Whisper large v3 through OpenRouter on Together,
+  fixed by DeepSeek V4.1 Flash), tal's listener catalog with prices, the chosen listener, the fixer models,
+  `macKeys` the names of the keys set on this Mac (never a value), `harness` whether Claude Code is on this Mac,
+  `today` `{ turns, seconds, usd, unknownCostTurns }` from the ledger for the local day, and the day's cap.
+- `PUT /api/speech/settings` (JSON, at most 64 KiB) → 200 `{ settings }`; 400 with plain reasons for a bad value or
+  a provider the rule refuses.
+- `POST /api/speech/transcribe`: `multipart/form-data` (`file` the recording, `seconds`, `terms` a JSON list) or
+  JSON `{ audio (base64), mediaType, seconds, terms? }` (Zephium's applet bridge carries only strings); at most 26 MB,
+  else 413 `too-large`; other types 415. `terms` are at most 50 strings of at most 50 characters, sent only when
+  "Use the page for spelling" is on (as the listener's prompt, at most 480 characters). → 200
+  `{ ok: true, text, seconds, cost: { usd, kind } }` or `{ ok: false, error: { kind, words } }`: `no-key`,
+  `refused` (Apple dictation, or a provider outside the rule), `busy` (over the day's cap, before anything is
+  sent; or the provider's 429, with its `Retry-After` wait in the words), and tal's other kinds (`key-refused`,
+  `no-credit`, `too-long`, `unsupported-format`, `provider-down`, `unreachable`, …), each in plain words.
+- `POST /api/speech/fix` `{ raw, terms? }` (`raw` at most 20,000 characters) → 200
+  `{ text, changes, result: "fixed" | "kept" | "failed", cost, model? }`. The fixer is the chosen one: a chat model
+  through OpenRouter, or Claude Code on this Mac (model haiku, safe mode). A fix that adds or drops ideas is refused by
+  tal's drift guard and the raw words are kept.
+- The provider rule: speech goes only to OpenRouter (audio pinned to Together, chat to Wafer, then Sail Research, then
+  Together, `allow_fallbacks: false`), to OpenAI, or to Claude Code on this Mac; anything else is refused here before a
+  request is made.
+- The day's cap: `speech.dailySeconds` and `speech.dailyUsd` in `up`'s settings (flags
+  `--speech-daily-seconds`, `--speech-daily-usd`); none by default.
+- The ledgers: `<data>/ledger-speech.jsonl` one line a call (when, route, listener or fixer, seconds, usd; never the
+  words or the recording), and `<data>/ledger-speech-calls.jsonl` in uttag's shape (tags `speech-listen`,
+  `speech-fix`).

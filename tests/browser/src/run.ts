@@ -46,6 +46,7 @@ import { firstUseSteps } from "./first-use.ts";
 import { zephiumPairSteps } from "./zephium-pair.ts";
 import { a11yLog, a11ySteps, proofLeanSteps, syncConflictSteps } from "./sync-and-a11y.ts";
 import { brandSteps } from "./brand.ts";
+import { speechSteps } from "./speech.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -220,6 +221,8 @@ async function main(): Promise<number> {
     for (const line of a11yLog) console.log("measured " + line);
     // 17. Lära's icon: favicon, touch icon and web app manifest on every page, and the voice pages' mark.
     await brandSteps(suite, browser, server.base);
+    // 18. Speech to text on its own server with a fake microphone and a fake OpenRouter: the tutor's box, a text box, cancel, no microphone, Settings › Speech.
+    await speechSteps(suite, browser, shots);
   } finally {
     await browser.close();
     await server.stop();

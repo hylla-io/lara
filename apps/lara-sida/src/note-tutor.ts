@@ -12,6 +12,7 @@ import { announce, el, getJson, postJson } from "./dom.ts";
 import { inlineMathNodes } from "./math-inline.ts";
 import { type NoteRead, noteAskBody, noteStatePath, noteWhyNot, placeWords, readWho, sendsLine } from "./note-ask.ts";
 import { needsMacWords } from "./transport.ts";
+import { mountSpeechButton } from "./speech-button.ts";
 import { pieceNode, type ReplyNames } from "./tutor-blocks.ts";
 import { API_TUTOR_ASK, askFailure, asTutorReply, asTutorState, followUps, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
 
@@ -53,6 +54,8 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
   root.append(sheet);
 
   let at: NoteAt | null = null;
+  // Talk to the tutor: the words land in the box; the place's converted text helps spell its names.
+  mountSpeechButton(box, { before: ask, after: form, context: () => (at !== null && at.read.kind === "text" ? at.read.text : "") });
   let opener: HTMLElement | null = null;
   let turns: Turn[] = [];
   let on = false;

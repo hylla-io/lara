@@ -284,3 +284,8 @@ export {
 export {
   act, type ActOptions, agentStateView, CHANGES_SHOWN, outcomeView, TURNS_SHOWN, type AgentLog, type AgentModel, askModel, type AskResult, historyOf, messageText, newTurnId, QUICK, type Quick, quickActions, readView as readAgentView, redoTurn, runTurn, type Selection, selectionRefs, setNeatShow, type TurnInput, type TurnOutcome, undoTurn, type UndoOutcome, viewFromEntries,
 } from "./agent-engine.ts";
+
+export {
+  ALLOWED_OPENROUTER_PROVIDERS, FIXER_MODELS, type FixerModel, fixerModel, fixerRefusal, keyVariable, listenerRefusal, NOT_ALLOWED_WORDS, OWNER_SPEECH_DEFAULT, routedBody, SPEECH_CHAT_PROVIDERS,
+  SPEECH_HOSTS, SPEECH_LISTEN_PROVIDERS,
+} from "./speech.ts";

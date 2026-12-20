@@ -42,6 +42,8 @@ export interface SendInit {
   readonly timeoutMs?: number;
   /** Only through the host: ask for the answer as bytes (bodyBase64) even when it is text. */
   readonly binary?: boolean;
+  /** Only in a browser: a multipart body (a recording); the host carries text only, so a page inside Zephium sends JSON instead. */
+  readonly form?: FormData;
 }
 
 /** The part of appletHost this file uses (the whole contract: apps/lara-applet/src/host.ts). */
@@ -132,6 +134,7 @@ export function createTransport(deps: TransportDeps): Transport {
   };
 
   const viaHost = async (host: HostRequester, path: string, init: SendInit): Promise<Response> => {
+    if (init.form !== undefined) return jsonAnswer(400, "applet-refused", "a form cannot go through the host");
     askSync(host);
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(init.headers ?? {})) if (PASSED.includes(k.toLowerCase())) headers[k.toLowerCase()] = v;
@@ -169,7 +172,8 @@ export function createTransport(deps: TransportDeps): Transport {
         return local((init.method ?? "GET").toUpperCase(), path, init.body).then((answer) => answer ?? viaHost(host, path, init));
       }
       // A browser: fetch exactly as the page asked, nothing added.
-      const { timeoutMs: _t, binary: _b, ...rest } = init;
+      const { timeoutMs: _t, binary: _b, form, ...rest } = init;
+      if (form !== undefined) return deps.fetch(path, { ...(rest as RequestInit), body: form });
       return deps.fetch(path, Object.keys(rest).length === 0 ? undefined : (rest as RequestInit));
     },
     inApplet: () => deps.host() !== null,

@@ -23,6 +23,7 @@ import { askOnDevice, type DevicePlace, keptTurnsAt, OFFLINE_TUTOR_LEDE } from "
 import type { CostView } from "lara-delat";
 import { type About, aboutHash, aboutPlace, addCost, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, costWords, explainAction, followUps, parseAbout, statePath, todayCostWords, tutorPieces, type Turn, tutorWho, unitHref } from "./tutor-data.ts";
 import { makeHref } from "./explainer-data.ts";
+import { mountSpeechButton } from "./speech-button.ts";
 
 const shell = mountShell({ place: "tutor", trail: [{ label: "Tutor" }] });
 shell.sync(null);
@@ -333,6 +334,9 @@ async function startOnDevice(): Promise<boolean> {
   lede.hidden = false;
   return true;
 }
+
+// Talk to the tutor: the words land in the box; the place's name and the conversation help spell its terms.
+mountSpeechButton(box, { before: ask, after: box.parentElement, context: () => [placeTitle ?? "", thread.textContent ?? ""].join("\n") });
 
 void start();
 // keep the about line's hash in step when the page was opened with one

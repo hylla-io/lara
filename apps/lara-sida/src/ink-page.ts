@@ -73,6 +73,7 @@ import { parseOpenness, readerName } from "./settings-data.ts";
 import { CORNER_KEY, mountShell } from "./shell.ts";
 import { createNoteTutor } from "./note-tutor.ts";
 import { createProjectsMenu } from "./projects-menu.ts";
+import { deviceKeep } from "./device-keep.ts";
 import { readByWords } from "./read-by.ts";
 import { noteExplainers, pageNote, sectionNote } from "./note-ask.ts";
 import { micIcon, mountSpeechButton, type SpeechButton } from "./speech-button.ts";
@@ -330,7 +331,8 @@ let pending: PendingPortal | null = parsePendingPortal(sessionGet(PENDING_PORTAL
 /** The rarer choices, kept on this device: the paper, whether a finger draws, each text's hand sliders and first reading. */
 /** This page's paper (paper.ts): its colour and ruling, kept per page on this device, with a choice for new pages. */
 // New pages: this device's own choice ("Only on this device"), else the one synced for every device (settings' paper).
-const forNewPaper = (): PaperChoice | null => paperForNew(parsePaperChoice(localGet(PAPER_NEW_KEY)), settings.paper);
+// This device's own choice is kept by deviceKeep: localStorage in a browser, the host's kv inside ro (read at the start).
+const forNewPaper = (): PaperChoice | null => paperForNew(parsePaperChoice(deviceKeep.get(PAPER_NEW_KEY)), settings.paper);
 let paperChoice: PaperChoice = paperOf(parsePaperChoice(localGet(paperKey(page))), forNewPaper(), parsePaper(localGet(PAPER_KEY)));
 let paperKind = paperChoice.style;
 let fingerSetting = parseFinger(localGet(FINGER_KEY));
@@ -3633,10 +3635,11 @@ const projectsMenu = createProjectsMenu({
   post: postJson,
   announce,
   say,
-  note: (words, actions) => {
-    if (shell.isOpen) shell.close();
+  note: (words, actions, closeMenu = true) => {
+    if (closeMenu && shell.isOpen) shell.close();
     showAppletNote(words, actions);
   },
+  menuOpens: () => shell.opens,
   hideNote: () => hideAppletNote(),
   changed: () => paintPages(),
   showPages: () => {
@@ -3720,9 +3723,9 @@ const paperDone = (words: string, offer: "only-here" | "everywhere" | null): voi
 paperForNewButton.addEventListener("click", () => {
   const mine = paperChoice;
   // This device keeps its own: the change stays here.
-  if (parsePaperChoice(localGet(PAPER_NEW_KEY)) !== null) {
-    localSet(PAPER_NEW_KEY, JSON.stringify(mine));
-    return paperDone("New pages on this device start on this paper.", "everywhere");
+  if (parsePaperChoice(deviceKeep.get(PAPER_NEW_KEY)) !== null) {
+    void deviceKeep.set(PAPER_NEW_KEY, JSON.stringify(mine)).then((kept) => paperDone(kept ? "New pages on this device start on this paper." : "This device could not keep it. Try again.", "everywhere"));
+    return;
   }
   paperBefore = settings.paper ?? null;
   // Kept at once on this device (saveSettings sets it before it asks the Mac), so the button says so at once.
@@ -3732,13 +3735,15 @@ paperForNewButton.addEventListener("click", () => {
 });
 paperOffer.addEventListener("click", () => {
   if (paperOffer.dataset.offer === "only-here") {
-    localSet(PAPER_NEW_KEY, JSON.stringify(forNewPaper() ?? paperChoice));
-    void saveSettings({ paper: paperBefore }).then(() => paperDone("Kept on this device only. Your other devices keep the paper before.", "everywhere"));
+    void deviceKeep.set(PAPER_NEW_KEY, JSON.stringify(forNewPaper() ?? paperChoice)).then((kept) =>
+      kept ? saveSettings({ paper: paperBefore }).then(() => paperDone("Kept on this device only. Your other devices keep the paper before.", "everywhere")) : paperDone("This device could not keep it. Try again.", null),
+    );
     return;
   }
-  const mine = parsePaperChoice(localGet(PAPER_NEW_KEY));
-  localSet(PAPER_NEW_KEY, null);
-  if (mine !== null) void saveSettings({ paper: mine }).then(() => paperDone("Saved for all your devices.", null));
+  const mine = parsePaperChoice(deviceKeep.get(PAPER_NEW_KEY));
+  void deviceKeep.set(PAPER_NEW_KEY, null).then(() => {
+    if (mine !== null) void saveSettings({ paper: mine }).then(() => paperDone("Saved for all your devices.", null));
+  });
 });
 const paperMore = el("details", { class: "more", attrs: { id: "paper" } }, [
   el("summary", {}, [canvasIcon("paper"), el("span", { class: "t" }, [el("b", { text: "Paper" }), paperNote])]),
@@ -4797,7 +4802,7 @@ async function start(): Promise<void> {
     // A round now, so what other devices wrote comes in without waiting for the host's own.
     void applet.host.sync.now().catch(() => undefined);
   }
-  const [settingsAnswer, canvasAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(canvasPath(page)), pullInk(), loadPages(), loadReader(), projectsMenu.load()]);
+  const [settingsAnswer, canvasAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(canvasPath(page)), pullInk(), loadPages(), loadReader(), projectsMenu.load(), deviceKeep.load(PAPER_NEW_KEY)]);
   if (ok(settingsAnswer)) {
     settingsOnServer = true;
     settings = parseSettings(settingsAnswer.body);
@@ -4806,14 +4811,15 @@ async function start(): Promise<void> {
     writingChanged();
     pageTools = settings.chrome.mode === "standard";
     applyMode();
-    // A page with no paper of its own takes the paper for new pages, which may have come from another device.
-    if (parsePaperChoice(localGet(paperKey(page))) === null) {
-      const next = paperOf(null, forNewPaper(), parsePaper(localGet(PAPER_KEY)));
-      if (next.colour !== paperChoice.colour || next.style !== paperChoice.style) {
-        paperChoice = next;
-        paperKind = next.style;
-        applyPaper();
-      }
+  }
+  // A page with no paper of its own takes the paper for new pages: this device's own (inside ro, just read from the
+  // host's kv), else the one that may have come from another device.
+  if (parsePaperChoice(localGet(paperKey(page))) === null) {
+    const next = paperOf(null, forNewPaper(), parsePaper(localGet(PAPER_KEY)));
+    if (next.colour !== paperChoice.colour || next.style !== paperChoice.style) {
+      paperChoice = next;
+      paperKind = next.style;
+      applyPaper();
     }
   }
   paintSettings();

@@ -206,7 +206,7 @@ function drawStart(): void {
   startTrain.textContent = offer.button;
   for (const b of handedButtons) b.setAttribute("aria-pressed", String(b.dataset.handed === walk.setup.handed));
   for (const sw of capsSwitches) sw.setAttribute("aria-checked", String(walk.setup.allCaps));
-  restart.hidden = ownKeys(state).length === 0;
+  drawRestart();
   const penRow = document.querySelector("#pen-row-words");
   if (penRow) penRow.textContent = penLine(walk.pen);
 }
@@ -215,6 +215,10 @@ const penLine = (p: PenProfile): string => p.tip.charAt(0).toUpperCase() + p.tip
 // ---- start over: quiet, inside the hand's settings, and always asked once more ----------------------
 
 const restart = must<HTMLElement>("#restart");
+/** Start over has something to clear only when a shape is trained; it shows on every place the settings do. */
+function drawRestart(): void {
+  restart.hidden = ownKeys(state).length === 0;
+}
 const restartAll = must<HTMLButtonElement>("#restart-all");
 const restartAsk = must<HTMLElement>("#restart-ask");
 const restartWords = must<HTMLElement>("#restart-words");
@@ -290,6 +294,7 @@ function show(moved: boolean): void {
   place.hidden = route.place === "start";
   for (const n of document.querySelectorAll<HTMLElement>("[data-place]")) n.hidden = n.dataset.place !== route.place;
   if (route.place !== "pen") penView.hide();
+  drawRestart();
   if (route.place === "start") drawStart();
   else {
     placeEyebrow.textContent = route.place === "hand" && route.key !== null ? "The shape Lära (handstil) fitted" : "";

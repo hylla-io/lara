@@ -7,7 +7,7 @@
  * it offers to keep it on this device only. The data and words are models-data.ts.
  */
 import { el, getJson, ok, sendJson } from "./dom.ts";
-import { inApplet } from "./transport.ts";
+import { deviceKeep } from "./device-keep.ts";
 import {
   API_MODELS, CHANGE_IN, type Choice, choiceOf, fallbacksChoice, isTypedModelId, type JobView, LOCAL_KEY, modelChoice, modelName, moveProvider, parseModels, priceOf, priceWords, providerName,
   providersChoice, readLocal, routeChoice, savedWords, spendWords, summaryWords, toggleProvider, withLocal,
@@ -20,27 +20,18 @@ const priceLine = (words: string): string => (/^price\b/i.test(words) ? words : 
 
 /**
  * Where a choice can be kept on one device: the jobs the Mac runs for each request (reading, the tutor,
- * explainers), in a browser, which sends this device's choices with its requests. Zephium carries no
- * such header (transport.ts), and search by meaning keeps one index per model on the Mac.
+ * explainers, the agent). The device sends its choices with each request: a header in a browser, a query field
+ * inside ro, whose bridge drops other headers (transport.ts). Search by meaning keeps one index per model on the Mac.
  */
-const canKeepHere = (job: string): boolean => !inApplet() && (job === "read" || job === "tutor" || job === "explainer" || job === "agent");
+const canKeepHere = (job: string): boolean => job === "read" || job === "tutor" || job === "explainer" || job === "agent";
 
+/** This device's own choices: localStorage in a browser, the host's kv inside ro (device-keep.ts), read before the rows are drawn. */
 function localChoices(): Record<string, Choice> {
-  try {
-    return readLocal(localStorage.getItem(LOCAL_KEY));
-  } catch {
-    return {};
-  }
+  return readLocal(deviceKeep.get(LOCAL_KEY));
 }
 
-function keepLocal(all: Record<string, Choice>): boolean {
-  try {
-    if (Object.keys(all).length === 0) localStorage.removeItem(LOCAL_KEY);
-    else localStorage.setItem(LOCAL_KEY, JSON.stringify(all));
-    return true;
-  } catch {
-    return false;
-  }
+function keepLocal(all: Record<string, Choice>): Promise<boolean> {
+  return deviceKeep.set(LOCAL_KEY, Object.keys(all).length === 0 ? null : JSON.stringify(all));
 }
 
 /** Mounts the section into its list; hidden until the Mac answers. */
@@ -67,7 +58,7 @@ export function mountModels(section: HTMLElement, list: HTMLElement, failed: HTM
     const local = localChoices();
     if (local[j.job] !== undefined) {
       local[j.job] = next;
-      said.set(j.job, { words: keepLocal(local) ? "Kept on this device only." : "This device could not keep it. Try again.", offer: null, before: null });
+      said.set(j.job, { words: (await keepLocal(local)) ? "Kept on this device only." : "This device could not keep it. Try again.", offer: null, before: null });
       return draw(j.job);
     }
     const before = j.saved ? choiceOf(j) : null;
@@ -91,7 +82,7 @@ export function mountModels(section: HTMLElement, list: HTMLElement, failed: HTM
     }
     const local = localChoices();
     local[job] = mine;
-    said.set(job, { words: keepLocal(local) ? "Kept on this device only. Your other devices use the choice before." : "This device could not keep it. Try again.", offer: null, before: null });
+    said.set(job, { words: (await keepLocal(local)) ? "Kept on this device only. Your other devices use the choice before." : "This device could not keep it. Try again.", offer: null, before: null });
     draw(job);
   }
 
@@ -106,7 +97,7 @@ export function mountModels(section: HTMLElement, list: HTMLElement, failed: HTM
       return draw(job);
     }
     delete local[job];
-    keepLocal(local);
+    await keepLocal(local);
     said.set(job, { words: "Saved for all your devices.", offer: null, before: null });
     draw(job);
   }
@@ -292,7 +283,7 @@ export function mountModels(section: HTMLElement, list: HTMLElement, failed: HTM
 
   return {
     async load() {
-      const answer = await getJson(API_MODELS);
+      const [answer] = await Promise.all([getJson(API_MODELS), deviceKeep.load(LOCAL_KEY)]);
       if (answer.status !== 200) {
         failed.hidden = false;
         list.replaceChildren();

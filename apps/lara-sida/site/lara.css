@@ -182,9 +182,9 @@ h3{font-size:16px;margin:0 0 6px}
 /* the depth switch (option 1): one of a few, used for One line | Short | Deep, Ink | Result | Both */
 .seg{display:inline-flex;padding:3px;gap:2px;border-radius:14px;background:var(--sunk);border:1px solid var(--line);max-width:100%;overflow-x:auto}
 .seg button{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border:0;border-radius:11px;background:none;color:var(--ink-3);font-size:14.5px;font-weight:560;white-space:nowrap}
-.seg button[aria-pressed=true]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);box-shadow:0 1px 3px rgba(0,0,0,.1)}
 .seg a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:11px;color:var(--ink-3);text-decoration:none;font-size:14.5px;font-weight:560;white-space:nowrap}
-.seg a[aria-current]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.seg a[aria-current]{background:var(--ink);color:var(--bg);box-shadow:0 1px 3px rgba(0,0,0,.1)}
 .seg .pip{width:7px;height:7px;border-radius:50%;border:1.5px solid currentColor}
 .seg [aria-pressed=true] .pip{background:currentColor}
 /* chips */
@@ -907,3 +907,8 @@ span.bmath{display:block}
 #models-list .select-wrap{position:relative;display:inline-flex;max-width:100%}
 #models-list .select-wrap::after{content:"";position:absolute;right:14px;top:50%;width:8px;height:8px;margin-top:-6px;border-right:2px solid var(--ink-3);border-bottom:2px solid var(--ink-3);transform:rotate(45deg);pointer-events:none}
 #models-list .select{-webkit-appearance:none;appearance:none;min-height:44px;padding:0 38px 0 12px;border:1px solid var(--line-2);border-radius:12px;background:var(--surface);color:var(--ink);font:inherit;font-size:15px}
+/* Settings › Models (models-view.ts): a row's words keep clear of its focus ring; the row reaches out by the room it
+   takes, so its words stay in line with the section's (and with the opened row's labels). */
+#models-list .more>summary{padding:0 10px;margin:0 -10px;border-radius:var(--r-s)}
+/* A legend's own 2 px of padding put its words off the line every other label keeps. */
+.choices>legend{padding-left:0;padding-right:0}

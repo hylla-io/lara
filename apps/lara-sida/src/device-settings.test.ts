@@ -39,10 +39,10 @@ test("the day, the kept count and its words", () => {
 });
 
 test("the honest line: what Zephium counts, or that it caps nothing; never a cap in money", () => {
-  expect(hostCapWords(null)).toBe("This Zephium sets no cap on these calls, and there is no cap in money. Lära's own limit is the only stop.");
-  expect(hostCapWords({ tokensToday: 1500, tokenCap: 2000000, requestsToday: 3, requestCap: 0 })).toBe("Zephium's own count for this connection today: 1,500 of 2,000,000 tokens, 3 requests (no request cap set). It goes back to 0 at midnight. There is no cap in money.");
+  expect(hostCapWords(null)).toBe("This version of ro sets no cap on these calls, and there is no cap in money. Lära's own limit is the only stop.");
+  expect(hostCapWords({ tokensToday: 1500, tokenCap: 2000000, requestsToday: 3, requestCap: 0 })).toBe("ro's own count for this connection today: 1,500 of 2,000,000 tokens, 3 requests (no request cap set). It goes back to 0 at midnight. There is no cap in money.");
   expect(hostCapWords({ tokensToday: 0, tokenCap: 0, requestsToday: 2, requestCap: 2000 })).toContain("0 tokens (no token cap set), 2 of 2,000 requests");
-  expect(NO_CONNECTION_LINE).toBe("Add a connection in Zephium's Settings › Applets to read handwriting with the Mac off.");
+  expect(NO_CONNECTION_LINE).toBe("Add a connection in ro's Settings › Applets to read handwriting with the Mac off.");
 });
 
 test("a failure in plain words, from the error's kind; nothing of the request is quoted", () => {

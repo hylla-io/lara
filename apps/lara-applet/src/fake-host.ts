@@ -480,7 +480,7 @@ export function outsideRequestProblem(a: Record<string, unknown>): string | null
   if (path === "" || path.startsWith("/") || first.includes(":") || !plainRelativePath(path)) return OP + ": path must be a plain relative API path, such as chat/completions";
   for (const [n, v] of Object.entries((a.headers ?? {}) as Record<string, string>).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) {
     const name = n.toLowerCase();
-    if (name === "authorization" || name === "proxy-authorization" || name === "cookie" || name.startsWith("x-zs-")) return OP + ": the header " + name + " is set by Zephium";
+    if (name === "authorization" || name === "proxy-authorization" || name === "cookie" || name.startsWith("x-zs-")) return OP + ": the header " + name + " is set by ro";
     if (!CONNECTION_PAGE_HEADERS.includes(name)) return OP + ": the header " + name + " is not allowed";
     if (byteLength(v) > 256 || !/^[\x20-\x7e]*$/.test(v)) return OP + ": the header " + name + " is not plain";
   }

@@ -9,7 +9,7 @@ import { APPLE_DICTATION, fixerAvailability, fixerOf, type FixerSpec, type Liste
 import { fixerModel, type FixerModel, SPEECH_CHAT_PROVIDERS } from "lara-delat";
 import { el, ok, sendJson } from "./dom.ts";
 import { providerWords } from "./settings-data.ts";
-import { canRecord, keepOwnSpeech, ownSpeech, speechSetup } from "./speech-button.ts";
+import { canRecord, keepOwnSpeech, loadOwnSpeech, ownSpeech, speechSetup } from "./speech-button.ts";
 import { API_SPEECH_SETTINGS, fixerPriceWords, hourLine, priceWords, speechEnv, type SpeechWire, todayWords, withSpeechSettings } from "./speech-data.ts";
 import { appletParts } from "./applet-boot.ts";
 import { connectionsOf, type DeviceHost } from "./device-models.ts";
@@ -24,8 +24,8 @@ export function whereRuns(spec: ListenerSpec): string {
   return "at " + ep.host;
 }
 
-/** A choice that cannot run here says what it needs, shortly; Zephium's own Settings named as such. */
-const notHere = (needs: string): string => "not ready here: " + needs.charAt(0).toLowerCase() + needs.slice(1).replace(/\.$/, "").replace("as a connection on this device", "as a connection in Zephium");
+/** A choice that cannot run here says what it needs, shortly; ro's own Settings named as such. */
+const notHere = (needs: string): string => "not ready here: " + needs.charAt(0).toLowerCase() + needs.slice(1).replace(/\.$/, "").replace("as a connection on this device", "as a connection in ro");
 
 const LANGUAGES: readonly [string, string][] = [["", "Detect it"], ["en", "English"], ["sv", "Svenska"], ["de", "Deutsch"], ["fr", "Français"], ["es", "Español"]];
 const LENGTHS: readonly [number, string][] = [[30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"], [300, "5 minutes"], [600, "10 minutes"]];
@@ -90,7 +90,7 @@ export function mountSpeechSettings(sect: HTMLElement): void {
           said.textContent = failed;
           return offering(null);
         }
-        const kept = keepOwnSpeech(mine);
+        const kept = await keepOwnSpeech(mine);
         await load(true);
         said.textContent = kept ? "Kept on this device only. Your other devices keep the settings before." : "This device could not keep it. Try again.";
         return offering(kept ? "everywhere" : null);
@@ -101,7 +101,7 @@ export function mountSpeechSettings(sect: HTMLElement): void {
         said.textContent = failed;
         return offering(null);
       }
-      keepOwnSpeech(null);
+      await keepOwnSpeech(null);
       offering(null);
       await load(true);
       said.textContent = "Saved for all your devices.";
@@ -120,7 +120,7 @@ export function mountSpeechSettings(sect: HTMLElement): void {
   const save = async (next: SpeechSettings, words: string): Promise<void> => {
     // This device keeps its own: the change stays here.
     if (ownSpeech() !== null) {
-      const kept = keepOwnSpeech(next);
+      const kept = await keepOwnSpeech(next);
       await load(false);
       said.textContent = kept ? words + " On this device only." : "This device could not keep it. Try again.";
       return offering("everywhere");
@@ -248,10 +248,9 @@ export function mountSpeechSettings(sect: HTMLElement): void {
 
   let deviceConns: { name: string; host: string }[] = [];
   const load = async (fresh = false): Promise<void> => {
-    const s = await speechSetup(fresh);
+    const [s, own] = await Promise.all([speechSetup(fresh), loadOwnSpeech()]);
     shared = s.wire?.settings ?? null;
-    // This device's own settings, when it keeps them, are what it shows and uses.
-    const own = ownSpeech();
+    // This device's own settings, when it keeps them, are what it shows and uses (inside ro, from the host's kv).
     wire = s.wire === null ? null : withSpeechSettings(s.wire, own);
     if (own !== null && offer.hidden) {
       said.textContent = "This device keeps its own speech settings.";

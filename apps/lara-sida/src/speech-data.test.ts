@@ -79,11 +79,11 @@ describe("the plan of a turn", () => {
     expect(p.fixVia).toBe("device");
   });
 
-  test("with the Mac off and no connection: Apple dictation, and why, in plain words naming Zephium's Settings", () => {
+  test("with the Mac off and no connection: Apple dictation, and why, in plain words naming ro's Settings", () => {
     const p = planSpeech(wire(), speechEnv(wire(), { macReachable: false, deviceConnections: [], audioCapture: true }), 0);
     expect(p.listener).toBe(APPLE_DICTATION);
     expect(p.config.system).toBe(true);
-    expect(p.note).toContain("Add one in Zephium's Settings › Applets, or use Apple dictation.");
+    expect(p.note).toContain("Add one in ro's Settings › Applets, or use Apple dictation.");
     expect(p.fixVia).toBeNull();
   });
 

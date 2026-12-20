@@ -64,7 +64,7 @@ export async function runDeviceCommand(
   if (command.kind === "pair") {
     const { device, link } = await devices.pair({ label: command.label, base: command.base, randomBytes: options.randomBytes, now: options.now });
     out("Paired " + device.label + " as device " + device.id + ".");
-    out("Paste this link into Zephium's settings. It holds the device's secret and is shown only now:");
+    out("Paste this link in ro: Settings › Applets, or open it on the iPhone or iPad. It holds the device's secret and is shown only now:");
     out(link);
     return 0;
   }

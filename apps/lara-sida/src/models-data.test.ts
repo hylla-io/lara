@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  CHANGE_IN, choiceOf, deviceModelsHeaders, fallbacksChoice, isTypedModelId, type JobView, modelChoice, modelName, moveProvider, parseModels, priceWords, providersChoice, readLocal, routeChoice, savedWords, spendWords,
+  base64url, CHANGE_IN, choiceOf, deviceModelsHeaders, deviceModelsPath, fallbacksChoice, isTypedModelId, type JobView, modelChoice, modelName, moveProvider, parseModels, priceWords, providersChoice, readLocal, routeChoice, savedWords, spendWords,
   summaryWords, toggleProvider, withLocal,
 } from "./models-data.ts";
 
@@ -110,6 +110,23 @@ describe("choices kept on this device only", () => {
         throw new Error("storage refused");
       }),
     ).toBeNull();
+  });
+
+  test("inside ro the same choices go as the lara-models query field, as base64url, checked as the header is", () => {
+    const raw = JSON.stringify({ read: { route: "claude-code", model: "haiku" }, meaning: { route: "openrouter", model: "x/y" } });
+    const mine = JSON.stringify({ read: { route: "claude-code", model: "haiku" } });
+    const field = Buffer.from(mine, "utf8").toString("base64url");
+    expect(base64url(mine)).toBe(field);
+    expect(base64url("Lära ✓")).toBe(Buffer.from("Lära ✓", "utf8").toString("base64url"));
+    expect(deviceModelsPath("/api/canvas/region/a/convert", () => raw)).toBe("/api/canvas/region/a/convert?lara-models=" + field);
+    expect(deviceModelsPath("/api/strokes?page=p1", () => raw)).toBe("/api/strokes?page=p1&lara-models=" + field);
+    // Plain URL characters only, as ro's request asks of a path.
+    expect(/^[A-Za-z0-9\-._~!$&'()*+,;=:@/?%]+$/.test(deviceModelsPath("/api/read", () => raw))).toBe(true);
+    expect(deviceModelsPath("/api/models", () => raw)).toBe("/api/models");
+    expect(deviceModelsPath("/api/read", () => null)).toBe("/api/read");
+    // Longer than ro takes (2048): the path goes as it is, and the shared choices are used.
+    const long = JSON.stringify({ read: { route: "openrouter", model: "v/" + "m".repeat(190), fallbacks: ["v/" + "a".repeat(190), "v/" + "b".repeat(190), "v/" + "c".repeat(190), "v/" + "d".repeat(190)], providers: ["together"] }, tutor: { route: "openrouter", model: "v/" + "t".repeat(190) }, explainer: { route: "openrouter", model: "v/" + "x".repeat(190) }, agent: { route: "openrouter", model: "v/" + "g".repeat(190) } });
+    expect(deviceModelsPath("/api/read", () => long)).toBe("/api/read");
   });
 
   test("this device's choice is shown over the shared one, with the price the server offered for it", () => {

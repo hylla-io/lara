@@ -110,6 +110,25 @@ describe("model choices on a running server", () => {
     expect(answer.reader.model).toBe("vendor/reader-2");
   });
 
+  test("inside ro, whose bridge drops every other header, the same choice comes as the lara-models query field", async () => {
+    const field = (v: unknown): string => Buffer.from(JSON.stringify(v), "utf8").toString("base64url");
+    const mine = field({ read: { route: "claude-code", model: "haiku" }, tutor: { route: "openrouter", model: "vendor/mine", providers: ["together"] } });
+    const own = (await (await fetch(base + "/api/config?lara-models=" + mine)).json()) as { reader: unknown };
+    expect(own.reader).toEqual({ ready: true, kind: "claude-code", model: "haiku", providers: [] });
+    const who = ((await (await fetch(base + "/api/tutor?lara-models=" + mine)).json()) as { who: string }).who;
+    expect(who).toBe("vendor/mine, through OpenRouter on together");
+    // The header wins over the field.
+    const header = { "x-lara-models": JSON.stringify({ read: { route: "openrouter", model: "vendor/from-header", providers: ["together"] } }) };
+    expect((((await (await fetch(base + "/api/config?lara-models=" + mine, { headers: header })).json()) as { reader: { model: string } }).reader.model)).toBe("vendor/from-header");
+    // Checked the same way: a provider outside the list, a field that is not base64url, or not JSON, is not used.
+    for (const bad of [field({ read: { route: "openrouter", model: "vendor/x", providers: ["deepinfra"] } }), "not*base64", field("{") + "!", Buffer.from("{nope", "utf8").toString("base64url"), "A".repeat(6000)]) {
+      const answer = (await (await fetch(base + "/api/config?lara-models=" + encodeURIComponent(bad))).json()) as { reader: { model: string } };
+      expect({ bad: bad.slice(0, 20), model: answer.reader.model }).toEqual({ bad: bad.slice(0, 20), model: "vendor/reader-2" });
+    }
+    // Every other device keeps the shared choice.
+    expect(((await get("/api/config")).reader as { model: string }).model).toBe("vendor/reader-2");
+  });
+
   test("a write from another origin is refused", async () => {
     const res = await fetch(base + "/api/models", { method: "PUT", headers: { "content-type": "application/json", origin: "https://elsewhere.example" }, body: JSON.stringify({ patch: { fix: { model: "none" } } }) });
     expect(res.status).toBe(403);

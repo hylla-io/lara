@@ -65,9 +65,9 @@ export async function planBundle(files: ReadonlyMap<string, Uint8Array>, options
     if (path === MANIFEST_FILE) problems.push("the site has its own " + MANIFEST_FILE + ", which the bundle's manifest would replace");
   }
   if (!files.has(entry)) problems.push("the entry " + entry + " is not among the files");
-  if (files.size > MAX_FILES) problems.push("the site has " + files.size + " files; Zephium keeps at most " + MAX_FILES);
+  if (files.size > MAX_FILES) problems.push("the site has " + files.size + " files; ro keeps at most " + MAX_FILES);
   for (const [path, bytes] of files) {
-    if (bytes.length > MAX_FILE_BYTES) problems.push(path + " is larger than the 32 MB Zephium keeps of a file");
+    if (bytes.length > MAX_FILE_BYTES) problems.push(path + " is larger than the 32 MB ro keeps of a file");
     const tp = mediaTypeProblem(contentType(path));
     if (tp !== null) problems.push(path + ": " + tp);
   }

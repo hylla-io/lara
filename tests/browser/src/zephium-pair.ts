@@ -24,7 +24,7 @@ const UA = {
   phone: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Mobile/15E148 Safari/604.1",
   mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15",
 };
-const INSIDE = "Lära is running inside Zephium on this device.";
+const INSIDE = "Lära is running inside ro on this device.";
 const WARNING = "This link lets one device read and write your notebook. Do not share it.";
 const GONE = "The link is cleared from this page. Make a new one when you need it.";
 
@@ -94,12 +94,14 @@ export async function zephiumPairSteps(suite: Suite, browser: Browser, shots: st
     for (const [size, viewport] of SIZES) {
       const ua = size === "ipad" ? UA.ipad : UA.phone;
       const kind = size === "ipad" ? "iPad" : "iPhone";
-      await suite.step("zephium " + size + ": one primary button, then a name, then a link that opens Zephium, copies, and shows a code", async () => {
+      await suite.step("ro pairing " + size + ": one primary button, then a name, then a ro-applet link that opens ro, copies, and shows a code", async () => {
         const { page, watch } = await open(viewport, ua, { clock: true });
         await page.locator("#zephium-add").waitFor({ state: "visible" });
-        assert((await page.locator("#zephium-add").textContent())?.trim() === "Add Lära to Zephium on this device", "the button's words");
+        assert((await page.locator("#zephium-add").textContent())?.trim() === "Add Lära to ro on this device", "the button's words");
+        assert(((await page.locator("#zephium-h").textContent()) ?? "") === "Lära in ro", "the section's heading");
+        assert(!/zephium/i.test((await page.locator("#zephium-sect").innerText())), "the section still says Zephium");
         assert(!(await page.locator("#zephium-devices").evaluate((d) => (d as HTMLDetailsElement).open)), "Paired devices is open at first");
-        assert(JSON.stringify(await primaries(page)) === JSON.stringify(["Add Lära to Zephium on this device"]), "not one primary: " + (await primaries(page)).join(" | "));
+        assert(JSON.stringify(await primaries(page)) === JSON.stringify(["Add Lära to ro on this device"]), "not one primary: " + (await primaries(page)).join(" | "));
         await page.locator("#zephium-sect").scrollIntoViewIfNeeded();
         await page.screenshot({ path: join(shots, "zephium-" + size + "-start.png") });
         await page.locator("#zephium-add").click();
@@ -109,12 +111,14 @@ export async function zephiumPairSteps(suite: Suite, browser: Browser, shots: st
         await page.locator("#zephium-make").click();
         await page.locator("#zephium-made").waitFor({ state: "visible" });
         const href = (await page.locator("#zephium-open").getAttribute("href")) ?? "";
+        assert(href.startsWith("ro-applet://pair?v=1&name=lara&"), "the link is not printed in the ro-applet form: " + href.slice(0, 40));
         const link = parsePairLink(href);
         assert(link.base === "https://" + NAME, "the link's base: " + link.base);
-        assert(await visible(page, "#zephium-open"), "Open in Zephium is not shown on " + kind);
-        assert(JSON.stringify(await primaries(page)) === JSON.stringify(["Open in Zephium"]), "not one primary: " + (await primaries(page)).join(" | "));
+        assert(await visible(page, "#zephium-open"), "Open in ro is not shown on " + kind);
+        assert(JSON.stringify(await primaries(page)) === JSON.stringify(["Open in ro"]), "not one primary: " + (await primaries(page)).join(" | "));
+        assert(((await page.locator("#zephium-where").textContent()) ?? "") === "ro asks before it adds Lära. To move Lära from another Mac, paste the link in ro: Settings › Applets.", "the tap's line: " + (await page.locator("#zephium-where").textContent()));
         assert(((await page.locator("#zephium-made").textContent()) ?? "").includes(WARNING), "the warning line is missing");
-        assert(((await page.locator("#zephium-made").textContent()) ?? "").includes("Paste it in Zephium: Settings › Applets"), "the paste line is missing");
+        assert(!/zephium/i.test(await page.locator("#zephium-sect").innerText()), "the made link's words still say Zephium");
         const stored = await storedDevices(server.data);
         assert(stored.some((d) => d.id === link.device && d.label === kind && !d.revoked), "the device is not in the store");
         // The secret is nowhere the page keeps.
@@ -169,25 +173,28 @@ export async function zephiumPairSteps(suite: Suite, browser: Browser, shots: st
       });
     }
 
-    await suite.step("zephium on a Mac: no tap is offered (Zephium there does not open the link); Copy is the one primary", async () => {
+    await suite.step("ro pairing on a Mac: no tap is offered (a click does not open ro there yet); Copy is the one primary, and where to paste it", async () => {
       const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, userAgent: UA.mac, deviceScaleFactor: 2 });
       contexts.push(ctx);
       const page = await ctx.newPage();
       const watch = watchPage(page);
       await page.goto(server.base + "/settings.html");
       await makeLink(page, "Mac");
-      assert(!(await visible(page, "#zephium-open")), "Open in Zephium shows on a Mac");
+      assert(!(await visible(page, "#zephium-open")), "Open in ro shows on a Mac");
+      assert(((await page.locator("#zephium-where").textContent()) ?? "") === "Paste it in ro: Settings › Applets. On a Mac a click on the link does not open ro yet.", "the paste line on a Mac: " + (await page.locator("#zephium-where").textContent()));
+      await page.locator("#zephium-copy").click();
+      await eventually("the copy said where to paste", async () => /^Copied\. Paste it in ro: Settings › Applets\.$|selected/.test((await page.locator("#zephium-said").textContent()) ?? ""));
       assert(JSON.stringify(await primaries(page)) === JSON.stringify(["Copy the link"]), "not one primary: " + (await primaries(page)).join(" | "));
       await page.locator("#zephium-sect").scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(shots, "zephium-mac-link.png") });
       noErrors(watch, "zephium mac");
     });
 
-    await suite.step("zephium inside Zephium: one line and nothing to press", async () => {
+    await suite.step("ro pairing inside ro: one line and nothing to press", async () => {
       const { page } = await open({ width: 1180, height: 820 }, UA.ipad, { host: true });
       await page.locator("#zephium-inside").waitFor({ state: "visible" });
       assert(((await page.locator("#zephium-inside").textContent()) ?? "") === INSIDE, "the inside line");
-      assert(!(await visible(page, "#zephium-add")), "the pairing button shows inside Zephium");
+      assert(!(await visible(page, "#zephium-add")), "the pairing button shows inside ro");
       await page.locator("#zephium-sect").scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(shots, "zephium-inside.png") });
     });

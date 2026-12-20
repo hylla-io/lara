@@ -28,8 +28,13 @@ export interface ProjectsMenuDeps {
   readonly announce: (words: string) => void;
   /** Says a failure on the page. */
   readonly say: (words: string) => void;
-  /** A short note on the page with its buttons (Undo), as a deleted page's. */
-  readonly note: (words: string, actions: HTMLButtonElement[]) => void;
+  /**
+   * A short note on the page with its buttons (Undo), as a deleted page's. closeMenu false: the menu was closed and
+   * opened again while the answer was on its way, so the note leaves that new opening alone.
+   */
+  readonly note: (words: string, actions: HTMLButtonElement[], closeMenu?: boolean) => void;
+  /** How many times the menu (the panel this sits in) has been opened; left out: every answer is taken as the same opening. */
+  readonly menuOpens?: () => number;
   readonly hideNote: () => void;
   /** The projects changed: the Pages row is drawn again. */
   readonly changed: () => void;
@@ -108,10 +113,12 @@ export function createProjectsMenu(deps: ProjectsMenuDeps): ProjectsMenu {
   const pageProject = (): string => (state === null ? DEFAULT_PROJECT : projectOfKey(state, "page", deps.page));
   let noteTimer: ReturnType<typeof setTimeout> | null = null;
   /** The note with Undo, taken away again after a while (or when its Undo is pressed). */
-  const undoNote = (words: string, undo: HTMLButtonElement): void => {
+  const undoNote = (words: string, undo: HTMLButtonElement, sameOpening = true): void => {
     if (noteTimer !== null) clearTimeout(noteTimer);
-    deps.note(words, [undo]);
-    undo.focus();
+    deps.note(words, [undo], sameOpening);
+    // Focus goes to Undo only when the menu that asked is the one closing; a menu opened since keeps its focus.
+    if (sameOpening) undo.focus();
+    else deps.announce(words);
     noteTimer = setTimeout(() => {
       noteTimer = null;
       if (undo.isConnected) deps.hideNote();
@@ -246,18 +253,26 @@ export function createProjectsMenu(deps: ProjectsMenuDeps): ProjectsMenu {
 
   async function archive(p: Project): Promise<void> {
     const to = p.archived !== true;
+    const started = open;
     if ((await write(archiveProject(state!, p.id, to))) === null) return;
     if (to && here() === p.id) current = DEFAULT_PROJECT;
-    open = null;
+    // A late answer closes only the ⋯ that asked: one opened since (on a slow link) stays open.
+    if (open === started) open = null;
     paint();
     deps.changed();
     deps.announce(to ? "Archived " + p.name + ". It is kept, out of the list." : p.name + " is back in the list.");
   }
 
+  /** The opening of the menu now, to tell a late answer from one the same opening waits for. */
+  const opening = (): number | null => deps.menuOpens?.() ?? null;
+
   async function remove(p: Project): Promise<void> {
+    const started = open;
+    const openedAt = opening();
     if ((await write(deleteProject(state!, p.id))) === null) return;
     if (here() === p.id) current = DEFAULT_PROJECT;
-    open = null;
+    // A late answer closes only the ⋯ that asked: one opened since (on a slow link) stays open.
+    if (open === started) open = null;
     paint();
     deps.changed();
     const undo = el("button", { class: "btn primary", text: "Undo", attrs: { type: "button", "data-act": "undo-project-delete" } });
@@ -265,7 +280,7 @@ export function createProjectsMenu(deps: ProjectsMenuDeps): ProjectsMenu {
       deps.hideNote();
       void restore(p.id);
     });
-    undoNote("Deleted " + p.name + ". Its pages are in Notes.", undo);
+    undoNote("Deleted " + p.name + ". Its pages are in Notes.", undo, opening() === openedAt);
   }
 
   async function restore(id: string): Promise<void> {
@@ -338,7 +353,11 @@ export function createProjectsMenu(deps: ProjectsMenuDeps): ProjectsMenu {
     if (archived && archivedCount(s) === 0) archived = false;
     const shown = moving ? listedProjects(s, query).filter((p) => p.id !== pageProject()) : listedProjects(s, query, archived);
     heading.textContent = moving ? "Move this page to" : archived ? "Archived projects" : "Projects";
+    // Drawn again under the person's hands (an answer that came late): the control they were on keeps the focus.
+    const at = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement : null;
+    const again = at?.dataset.act !== undefined ? '[data-act="' + at.dataset.act + '"]' + (at.dataset.for !== undefined ? '[data-for="' + at.dataset.for + '"]' : "") : null;
     list.replaceChildren(...shown.map(rowOf));
+    if (again !== null && !list.contains(document.activeElement)) list.querySelector<HTMLElement>(again)?.focus({ preventScroll: true });
     empty.hidden = shown.length > 0;
     empty.textContent = query.trim() !== "" ? "No project is called that." : moving ? "There is no other project yet. Make one with New project." : "None.";
     const nArchived = archivedCount(s);

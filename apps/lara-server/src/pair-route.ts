@@ -32,8 +32,8 @@ const REVOKE = /^\/api\/devices\/([A-Za-z0-9_-]{1,64})\/revoke$/;
 
 /** The words a refusal carries; the page shows them as they are. */
 export const NO_HTTPS_NAME =
-  "Zephium reaches Lära by its https name on your tailnet, and this Lära has none set up. Whoever set up this Mac can start Lära with --allow-host <mac>.<tailnet>.ts.net and --behind-https.";
-export const SIGNED_REFUSED = "A device paired with Zephium cannot add or remove devices.";
+  "ro reaches Lära by its https name on your tailnet, and this Lära has none set up. Whoever set up this Mac can start Lära with --allow-host <mac>.<tailnet>.ts.net and --behind-https.";
+export const SIGNED_REFUSED = "A device paired with ro cannot add or remove devices.";
 export const NOT_FROM_PAGE = "Pairing works only from Lära's own Settings page.";
 export const TOO_MANY = "Too many links were made in the last minute. Wait a minute and try again.";
 

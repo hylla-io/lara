@@ -264,12 +264,8 @@ export function readLocal(raw: string | null): Record<string, Choice> {
 /** The header the Mac reads a device's own choices from (lara-server's models-api.ts, "around"). */
 export const DEVICE_MODELS_HEADER = "x-lara-models";
 
-/**
- * The header for one request: this device's own choices, on the Mac's /api/ requests only, or null
- * when it keeps none. Search by meaning is never chosen per device (the Mac keeps one index per model).
- * A browser only: Zephium refuses a call with any header but content-type and accept (transport.ts).
- */
-export function deviceModelsHeaders(path: string, read: () => string | null): Record<string, string> | null {
+/** This device's own choices as JSON for one request to the Mac's /api/, or null when it keeps none (or the path is not one). */
+function deviceModelsJson(path: string, read: () => string | null): string | null {
   if (!path.startsWith("/api/") || path === API_MODELS) return null;
   let raw: string | null;
   try {
@@ -278,7 +274,42 @@ export function deviceModelsHeaders(path: string, read: () => string | null): Re
     return null;
   }
   const { meaning: _shared, ...mine } = readLocal(raw);
-  return Object.keys(mine).length === 0 ? null : { [DEVICE_MODELS_HEADER]: JSON.stringify(mine) };
+  return Object.keys(mine).length === 0 ? null : JSON.stringify(mine);
+}
+
+/**
+ * The header for one request: this device's own choices, on the Mac's /api/ requests only, or null
+ * when it keeps none. Search by meaning is never chosen per device (the Mac keeps one index per model).
+ * A browser only: ro's bridge sends no header but content-type and accept (transport.ts); inside ro the
+ * same choices go as a query field (deviceModelsPath).
+ */
+export function deviceModelsHeaders(path: string, read: () => string | null): Record<string, string> | null {
+  const mine = deviceModelsJson(path, read);
+  return mine === null ? null : { [DEVICE_MODELS_HEADER]: mine };
+}
+
+/** The query field the Mac reads the same choices from when no header can carry them (lara-server models-api.ts). */
+export const DEVICE_MODELS_QUERY = "lara-models";
+/** The longest path ro's request takes (BRIDGE.md, "request"). */
+export const HOST_PATH_MAX = 2048;
+
+/** UTF-8 text as unpadded base64url: plain URL characters, so ro takes the path. */
+export function base64url(text: string): string {
+  let bin = "";
+  for (const b of new TextEncoder().encode(text)) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/**
+ * The path for one request inside ro, with this device's own choices as the lara-models field (the JSON as base64url),
+ * checked by the Mac as strictly as the header. The path as it is when the device keeps none, or when the field would
+ * make it longer than ro takes (the shared choices are used then).
+ */
+export function deviceModelsPath(path: string, read: () => string | null): string {
+  const mine = deviceModelsJson(path, read);
+  if (mine === null) return path;
+  const next = path + (path.includes("?") ? "&" : "?") + DEVICE_MODELS_QUERY + "=" + base64url(mine);
+  return next.length <= HOST_PATH_MAX ? next : path;
 }
 
 /** A job as this device shows it: its own choice over the shared one, with the price the server offered for it. */

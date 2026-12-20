@@ -317,7 +317,7 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
     const src = await mediaSrc(url);
     if (mine !== press) return;
     if (src === null) {
-      npNote.textContent = needsMacWords("The sample cannot play inside Zephium yet.");
+      npNote.textContent = needsMacWords("The sample cannot play inside ro yet.");
       return;
     }
     audio.src = src;

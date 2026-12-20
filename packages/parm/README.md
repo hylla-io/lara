@@ -98,7 +98,7 @@ Wired: lara-server answers it (apps/lara-server/CONTRACT.md, "Projects", which i
 [docs/api.md](docs/api.md) was the proposal. In short:
 `GET /api/projects` answers the folded view as JSON; `POST /api/projects/entry` takes one
 `{v: 1, kind, payload}`, checks it with `readParm` and `admit`, appends it to the change log and
-answers the new view. A device inside Zephium appends the same entries to the host log and syncs
+answers the new view. A device inside ro appends the same entries to the host log and syncs
 them as any other entry.
 
 ## Tests

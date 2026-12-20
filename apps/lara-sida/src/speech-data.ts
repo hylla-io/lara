@@ -4,7 +4,7 @@
  * fixer run, by which route, what is said once about where the voice goes and what it costs), the page's terms when
  * "Use the page for spelling" is on, and where the words land in a text box.
  *
- * tal's catalog holds the providers' addresses; the page never needs them (the Mac or Zephium holds the address and
+ * tal's catalog holds the providers' addresses; the page never needs them (the Mac or ro holds the address and
  * the key), so this file takes the listeners from the Mac's answer and imports none of tal's catalog constants.
  */
 import {
@@ -152,8 +152,8 @@ export function speechEnv(wire: SpeechWire | null, where: Where): SpeechEnv {
 export const NO_MICROPHONE = "The microphone is not available here yet.";
 
 const sentence = (s: string): string => (s === "" ? s : s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : "."));
-/** tal's reasons name "Settings › Applets"; on this device that is Zephium's. */
-const zephiums = (s: string): string => s.replace(/(?<!Zephium's )Settings › Applets/g, "Zephium's Settings › Applets");
+/** tal's reasons name "Settings › Applets"; on this device that is ro's (the host browser, called Zephium before). */
+const zephiums = (s: string): string => s.replace(/(?<!ro's )Settings › Applets/g, "ro's Settings › Applets");
 
 /** One turn's plan: who listens and fixes, by which route, and what the button says. */
 export interface SpeechPlan {

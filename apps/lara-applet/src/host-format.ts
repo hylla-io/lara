@@ -44,7 +44,7 @@ export class FormatError extends Error {
 }
 
 export function versionProblem(version: string): string | null {
-  return VERSION_RULE.test(version) ? null : "the version must be 1 to 64 lower-case hex digits, as Zephium reads it";
+  return VERSION_RULE.test(version) ? null : "the version must be 1 to 64 lower-case hex digits, as ro reads it";
 }
 
 export function mediaTypeProblem(type: string): string | null {
@@ -87,7 +87,7 @@ export function decodeManifest(text: string): BundleManifest {
     total += r.size;
     return { path: r.path, sha256: r.sha256, size: r.size, type: r.type };
   });
-  if (total > MAX_TOTAL_BYTES) throw new FormatError("the files are larger than Zephium keeps");
+  if (total > MAX_TOTAL_BYTES) throw new FormatError("the files are larger than ro keeps");
   if (!files.some((f) => f.path === ENTRY)) throw new FormatError("the entry " + ENTRY + " is not among the files");
   return { name: m.name, version: m.version, entry: ENTRY, files };
 }

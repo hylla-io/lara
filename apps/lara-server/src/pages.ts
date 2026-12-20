@@ -5,6 +5,7 @@
  * from the log's index; only the create and rename entries are read from the file.
  */
 import { cursorAt, type Entry, foldPages as foldPagesShared, isPageId, KIND_PAGE_CREATE, KIND_PAGE_REMOVE, KIND_PAGE_RENAME, type Json, type PageSummary, titleHeads } from "lara-delat";
+import { ERASED_DAYS, type ErasedGroup, erasedGroups, foldPageList, isTitledKind, KIND_PAGE_RESTORE, type RemovedPage, removeUpto } from "lara-delat";
 import type { ChangeLog, IndexRow } from "./changelog.ts";
 import { MAC_PAGE_DEVICE } from "./store.ts";
 
@@ -25,8 +26,16 @@ export interface PageStore {
   create(options: { title?: string }): Promise<PageSummary>;
   /** Null when no page has the id. */
   rename(options: { id: string; title: string }): Promise<PageSummary | null>;
-  /** Takes a page out of the list for good (page.remove); false when no listed page has the id. Its entries stay in the log. */
+  /** Takes a page out of the list (page.remove, with the writes it has seen); false when no listed page has the id. Its entries stay in the log. */
   remove(id: string): Promise<boolean>;
+  /** The live pages and the removed ones (for Recently deleted). */
+  listAll(): Promise<{ pages: PageSummary[]; removed: RemovedPage[] }>;
+  /** Brings a removed page back (page.restore); false when no removed page has the id. */
+  restore(id: string): Promise<boolean>;
+  /** The hides of a page still standing in the last 30 days, newest first (Erased ink). */
+  erased(id: string): Promise<ErasedGroup[]>;
+  /** Shows hidden strokes of a live page again (stroke.show); the number named. */
+  showStrokes(id: string, ids: readonly string[]): Promise<number>;
   /** Makes page p1 when the log names no p1 yet. */
   ensureFirst(): Promise<void>;
 }
@@ -49,10 +58,13 @@ export const foldPages: (options: { rows: readonly IndexRow[]; titled: readonly 
 export function createPageStore(options: { log: ChangeLog; now: () => number; newId: () => string }): PageStore {
   const { log } = options;
   const isTitled = (row: IndexRow): boolean => row.page !== null && (row.kind === KIND_PAGE_CREATE || row.kind === KIND_PAGE_RENAME);
-  const list = async (): Promise<PageSummary[]> => {
-    const titled = (await log.select(isTitled)).map((x) => x.entry);
-    return foldPages({ rows: log.rows(), titled });
+  // Titles, and the removes and restores that decide a page's life (page-life.ts).
+  const isFolded = (row: IndexRow): boolean => row.page !== null && isTitledKind(row.kind);
+  const listAll = async (): Promise<{ pages: PageSummary[]; removed: RemovedPage[] }> => {
+    const titled = (await log.select(isFolded)).map((x) => x.entry);
+    return foldPageList({ rows: log.rows(), titled });
   };
+  const list = async (): Promise<PageSummary[]> => (await listAll()).pages;
   const one = async (id: string): Promise<PageSummary> => {
     const found = (await list()).find((p) => p.id === id);
     if (!found) throw new Error("the page just written is not in the log");
@@ -85,8 +97,25 @@ export function createPageStore(options: { log: ChangeLog; now: () => number; ne
     },
     async remove(id) {
       if (!isPageId(id) || !(await list()).some((p) => p.id === id)) return false;
-      await log.appendLocal((turn) => [{ id: options.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: options.now(), kind: KIND_PAGE_REMOVE, payload: { v: 1, page: id, meta: { seen: cursorAt(turn.head) } } as Json }]);
+      // upto: the writes on the page this remove has seen; a write another device makes unseen keeps the page.
+      await log.appendLocal((turn) => [{ id: options.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: options.now(), kind: KIND_PAGE_REMOVE, payload: { v: 1, page: id, upto: removeUpto(log.rows(), id), meta: { seen: cursorAt(turn.head) } } as Json }]);
       return true;
+    },
+    listAll,
+    async restore(id) {
+      if (!isPageId(id) || !(await listAll()).removed.some((p) => p.id === id)) return false;
+      await log.appendLocal((turn) => [{ id: options.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: options.now(), kind: KIND_PAGE_RESTORE, payload: { v: 1, page: id, meta: { seen: cursorAt(turn.head) } } as Json }]);
+      return true;
+    },
+    async erased(id) {
+      if (!isPageId(id)) return [];
+      return erasedGroups(log.rows(), id, options.now() - ERASED_DAYS * 24 * 60 * 60 * 1000);
+    },
+    async showStrokes(id, ids) {
+      if (!isPageId(id)) throw new PageInputError("page must be a page id");
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > 10_000 || !ids.every((x) => typeof x === "string" && x.length >= 1 && x.length <= 128)) throw new PageInputError("ids must be 1 to 10000 stroke ids");
+      await log.appendLocal((turn) => [{ id: options.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: options.now(), kind: "stroke.show", payload: { v: 1, page: id, ids: [...ids], meta: { seen: cursorAt(turn.head) } } as Json }]);
+      return ids.length;
     },
     async ensureFirst() {
       if (log.rows().some((r) => r.page === FIRST_PAGE)) return;

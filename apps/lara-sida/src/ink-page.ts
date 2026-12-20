@@ -104,10 +104,15 @@ import { foldCapsFromInk } from "./hand-caps.ts";
 import { writingOffer } from "./writing-offer.ts";
 import { penWords } from "./pen-profile.ts";
 import { corners as guideCorners, moveRigid, partOf, type Rigid, startingPitch } from "./notebook-guides.ts";
+// Deleting pages safely: the start page, Recently deleted, Erased ink, the deleted page's banner (one block, for the merge).
+import { startPageId } from "./page-start.ts";
+import { LAST_PAGE_KEY, nextPageAfterDelete, parsePagesAnswer, restorePagePath } from "./page-safety.ts";
+import { mountPageSafety } from "./page-safety-view.ts";
 
 const params = new URLSearchParams(location.search);
-const asked = params.get("page") ?? "p1";
-const page = isPageId(asked) ? asked : "p1";
+// The page to open (page-start.ts): the link's, else the one last opened on this device if live, else the most
+// recently changed live page, else a new one. Never a deleted page, never "p1" by default.
+const page = await startPageId(params);
 /** Where an older version of this page kept unsent changes; read once, then moved to the device store. */
 const queueKey = "lara-unsent:" + page;
 const SETTINGS_KEY = "lara-canvas-settings";
@@ -3310,7 +3315,7 @@ canvasEl.addEventListener("pointerdown", (e) => {
     // The pointer may be gone already; up or cancel still ends it.
   }
   // Begun on something that is not the paper: never a mark, whatever the pointer or the setting.
-  if ((route === "draw" || route === "constrain") && keptOut(e)) {
+  if ((route === "draw" || route === "constrain") && (keptOut(e) || pageGoneNow())) {
     e.preventDefault();
     return;
   }
@@ -4181,14 +4186,35 @@ measuresButton.addEventListener("click", () => {
 let pages: PageInfo[] = [{ id: page, title: "", created: 0, updated: 0, strokes: 0 }];
 const current = (): PageInfo => pages.find((p) => p.id === page) ?? { id: page, title: "", created: 0, updated: 0, strokes: 0 };
 
-/** A page put away with "Delete", not yet written: Undo brings it back until the time is up. */
-let deleting: { readonly id: string; readonly timer: ReturnType<typeof setTimeout> } | null = null;
 /** How long "Undo" stands after a page is deleted. */
 const DELETE_UNDO_MS = 8000;
+/** A delete of the open page, carried to the page opened next so its Undo stands there: { id, title, until }. */
+const UNDO_DELETE_KEY = "lara-undo-delete";
+
+/** Recently deleted (in Pages), Erased ink (in More) and the deleted page's banner (page-safety-view.ts). */
+const pageSafety = mountPageSafety({
+  page,
+  get: getJson,
+  post: postJson,
+  announce,
+  say,
+  now: () => Date.now(),
+  open: (id) => location.assign("?page=" + encodeURIComponent(id)),
+  pull: () => pullInk(),
+});
+appletNote.after(pageSafety.banner);
+pagesMore.querySelector(".body")?.append(pageSafety.deleted);
+notebookMore.querySelector(".nb-rows")?.append(el("li", {}, [pageSafety.erased]));
+/** A deleted page takes no ink: its pen and finger strokes are refused before they start. */
+function pageGoneNow(): boolean {
+  return pageSafety.gone;
+}
+// The page opened last on this device is where the notebook opens next (page-start.ts).
+void deviceKeep.set(LAST_PAGE_KEY, page);
 
 /** The pages, most recent first: a name each, sparse; its options (⋯, or a long press on the name) rename or delete it. */
 function paintPages(): void {
-  const kept = pages.filter((p) => p.id !== deleting?.id);
+  const kept = pages;
   // The Pages row lists the pages of the project the menu is in (projects-menu.ts).
   const shown = kept.filter((p) => projectsMenu.holds(p.id)).sort((a, b) => b.updated - a.updated || b.created - a.created);
   pageList.replaceChildren(...shown.map((p) => pageRow(p, kept.length)));
@@ -4207,7 +4233,7 @@ function paintPages(): void {
   renderPortalList();
 }
 
-/** One page in the list: its name opens it; its options rename it or delete it (with Undo). The last page cannot be deleted. */
+/** One page in the list: its name opens it; its options rename it or delete it (with Undo). The last page can be deleted too: a fresh one is made. */
 function pageRow(p: PageInfo, count: number): HTMLElement {
   const label = pageLabel(p);
   const a = el("a", { class: "row", attrs: { href: "?page=" + encodeURIComponent(p.id) } }, [el("span", { class: "t" }, [el("b", { text: label })])]);
@@ -4216,7 +4242,7 @@ function pageRow(p: PageInfo, count: number): HTMLElement {
   const opts = el("button", { class: "btn icon quiet", attrs: { type: "button", "aria-label": "Options for " + label, "aria-expanded": "false", "aria-controls": actsId, "data-act": "page-options" } }, [canvasIcon("more", true)]);
   const rename = el("button", { class: "btn quiet", text: "Rename", attrs: { type: "button", "data-act": "page-rename-row" } });
   const remove = el("button", { class: "btn quiet danger", text: "Delete", attrs: { type: "button", "data-act": "page-delete" } });
-  const acts = el("div", { class: "btns page-acts", attrs: { id: actsId } }, count > 1 ? [rename, remove] : [rename]);
+  const acts = el("div", { class: "btns page-acts", attrs: { id: actsId, "data-count": String(count) } }, [rename, remove]);
   acts.hidden = true;
   const li = el("li", { class: "page-row" }, [el("div", { class: "page-line" }, [a, opts]), acts]);
   const toggle = (open: boolean): void => {
@@ -4269,7 +4295,7 @@ function pageRow(p: PageInfo, count: number): HTMLElement {
     input.focus();
     input.select();
   });
-  remove.addEventListener("click", () => deletePage(p));
+  remove.addEventListener("click", () => void deletePage(p));
   return li;
 }
 
@@ -4286,57 +4312,87 @@ async function renamePage(id: string, title: string): Promise<boolean> {
   return true;
 }
 
-/** Deletes a page after a short while, with "Undo" until then; the page being shown is left for the most recent other one. */
-function deletePage(p: PageInfo): void {
-  if (deleting) commitDelete();
-  const timer = setTimeout(commitDelete, DELETE_UNDO_MS);
-  deleting = { id: p.id, timer };
-  paintPages();
-  const undoDelete = el("button", { class: "btn primary", text: "Undo", attrs: { type: "button", "data-act": "undo-delete" } });
-  undoDelete.addEventListener("click", () => {
-    if (deleting?.id !== p.id) return;
-    clearTimeout(deleting.timer);
-    deleting = null;
-    hideAppletNote();
+/**
+ * Deletes a page at once (page.remove is written before anything else, so leaving can lose nothing); Undo writes
+ * page.restore. The open page deleted: the most recently changed page left in this project opens, never one deleted
+ * (page-safety.ts); none left, a fresh page is made there. Its Undo stands on the page opened next.
+ */
+async function deletePage(p: PageInfo): Promise<void> {
+  // keepalive: a delete in flight when the person leaves is still sent (inside ro it is the device's own log).
+  const answer = await fetchForSync(removePagePath(p.id), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", keepalive: true })
+    .then((res) => ({ status: res.status as number | null, body: null as unknown }))
+    .catch(() => ({ status: null, body: null }));
+  if (!ok(answer)) {
+    say(answer.status === 404 ? "Lära on your Mac cannot delete pages yet." : "The page was not deleted. Try again.");
+    return;
+  }
+  pages = pages.filter((x) => x.id !== p.id);
+  const until = Date.now() + DELETE_UNDO_MS;
+  if (p.id !== page) {
     paintPages();
-    announce(pageLabel(p) + " is back.");
+    void loadPages();
+    offerUndoDelete({ id: p.id, title: pageLabel(p), until }, false);
+    return;
+  }
+  const next = nextPageAfterDelete(pages.filter((x) => projectsMenu.holds(x.id)), new Set([p.id]));
+  let open = "open" in next ? next.open : null;
+  if (open === null) {
+    const made = await postJson(API_PAGES, "{}");
+    const fresh = ok(made) ? parsePageReply(made.body) : undefined;
+    if (fresh) await projectsMenu.placeNewPage(fresh.id);
+    open = fresh?.id ?? null;
+  }
+  sessionSet(UNDO_DELETE_KEY, JSON.stringify({ id: p.id, title: pageLabel(p), until }));
+  if (open !== null) location.assign("?page=" + encodeURIComponent(open));
+  else {
+    // No page could be made (the Mac away in a browser): this page stays, said deleted, with Restore.
+    sessionSet(UNDO_DELETE_KEY, null);
+    void loadPages();
+  }
+}
+
+/** The note "Deleted X." with Undo until the time is up; left: the delete was of the page opened before this one. */
+function offerUndoDelete(d: { readonly id: string; readonly title: string; readonly until: number }, left: boolean): void {
+  const undoDelete = el("button", { class: "btn primary", text: "Undo", attrs: { type: "button", "data-act": "undo-delete" } });
+  const timer = setTimeout(() => {
+    if (undoDelete.isConnected) hideAppletNote();
+  }, Math.max(0, d.until - Date.now()));
+  undoDelete.addEventListener("click", async () => {
+    clearTimeout(timer);
+    undoDelete.disabled = true;
+    const answer = await postJson(restorePagePath(d.id), "{}");
+    hideAppletNote();
+    if (!ok(answer)) {
+      say("The page was not brought back. It is in ≡ › Pages › Recently deleted.");
+      return;
+    }
+    announce(d.title + " is back.");
+    if (left) location.assign("?page=" + encodeURIComponent(d.id));
+    else void loadPages();
   });
   // The note is on the page, so the menu makes way for it; Undo takes the focus, as the one thing to do next.
   if (shell.isOpen) shell.close();
-  showAppletNote("Deleted " + pageLabel(p) + ".", [undoDelete]);
+  showAppletNote("Deleted " + d.title + ".", [undoDelete]);
   undoDelete.focus();
 }
 
-/** Writes the delete that waited (its time is up, another delete came, or the page is being left). */
-function commitDelete(goingAway = false): void {
-  const d = deleting;
-  if (!d) return;
-  clearTimeout(d.timer);
-  deleting = null;
-  hideAppletNote();
-  pages = pages.filter((x) => x.id !== d.id);
-  if (goingAway) {
-    // The page is going: the delete leaves with keepalive, so the browser still sends it; its answer is never read.
-    void fetchForSync(removePagePath(d.id), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", keepalive: true }).catch(() => undefined);
-    return;
+// A delete of the page opened before: its Undo stands here for the rest of its time.
+{
+  const carried = safeJson(sessionGet(UNDO_DELETE_KEY)) as { id?: unknown; title?: unknown; until?: unknown } | null;
+  sessionSet(UNDO_DELETE_KEY, null);
+  if (carried !== null && typeof carried === "object" && typeof carried.id === "string" && isPageId(carried.id) && typeof carried.title === "string" && typeof carried.until === "number" && carried.until > Date.now()) {
+    offerUndoDelete({ id: carried.id, title: carried.title, until: carried.until }, true);
   }
-  const leaving = d.id === page;
-  void postJson(removePagePath(d.id), "{}").then((answer) => {
-    if (!ok(answer)) say(answer.status === 404 ? "Lära on your Mac cannot delete pages yet." : "The page was not deleted. Try again.");
-    else if (leaving) {
-      const next = [...pages].sort((a, b) => b.updated - a.updated)[0];
-      if (next) location.assign("?page=" + encodeURIComponent(next.id));
-    }
-  });
-  paintPages();
 }
-addEventListener("pagehide", () => commitDelete(true));
 
 async function loadPages(): Promise<void> {
   const answer = await getJson(API_PAGES);
   if (ok(answer)) {
-    const got = parsePageList(answer.body);
-    pages = got.some((p) => p.id === page) ? got : [current(), ...got];
+    const got = parsePagesAnswer(answer.body);
+    // A page no entry names yet is listed as it is opened; a deleted page never is (it shows its banner instead).
+    const known = got.pages.some((p) => p.id === page) || got.removed.some((p) => p.id === page);
+    pages = known ? got.pages : [current(), ...got.pages];
+    pageSafety.setDeleted(got.removed);
   }
   paintPages();
 }

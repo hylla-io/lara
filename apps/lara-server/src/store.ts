@@ -10,7 +10,7 @@
 import { join } from "node:path";
 import { decodeStroke, strokeFromJson, type StrokeJson, strokeToJson } from "linje";
 import { isPageId, parseIds } from "lara-sida";
-import { changeOf, cursorAt, cursorPosition, type Entry, foldStrokes, isRecord, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, payloadBytes, sha256Hex } from "lara-delat";
+import { changeOf, cursorAt, cursorPosition, type Entry, foldStrokes, isRecord, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, payloadBytes, sha256Hex, writerOrder } from "lara-delat";
 import type { ChangeLog, IndexRow, LogFiles } from "./changelog.ts";
 
 /** The device id of the Mac's own page in the change log. */
@@ -92,7 +92,7 @@ function plan(op: unknown, at: number, page: string, inkStored: boolean): Planne
   return refused(isShortId(op.id) ? op.id : "", "bad-request", 'op must be "add", "hide" or "show"');
 }
 
-/** Each stroke's first add and last hide or show, from the index alone. */
+/** Each stroke's first add and deciding hide or show (the last writer), from the index alone. */
 function strokeRows(rows: readonly IndexRow[], page: string): { firstAdd: Map<string, IndexRow>; lastToggle: Map<string, IndexRow> } {
   const firstAdd = new Map<string, IndexRow>();
   const lastToggle = new Map<string, IndexRow>();
@@ -105,7 +105,11 @@ function strokeRows(rows: readonly IndexRow[], page: string): { firstAdd: Map<st
       const id = t.slice(prefix.length);
       if (row.kind === "stroke.add") {
         if (!firstAdd.has(id)) firstAdd.set(id, row);
-      } else lastToggle.set(id, row);
+      } else {
+        // The last writer decides, not the last to arrive (page-life.ts), so every device ends the same.
+        const had = lastToggle.get(id);
+        if (had === undefined || writerOrder(had, row) <= 0) lastToggle.set(id, row);
+      }
     }
   }
   return { firstAdd, lastToggle };

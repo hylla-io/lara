@@ -216,7 +216,9 @@ export function createNotebook(deps: NotebookDeps): Notebook {
   };
 
   const get = async (path: string, query: URLSearchParams): Promise<Response | null> => {
-    if (path === API_PAGES) return json(200, { pages: await deps.pages.list() });
+    if (path === API_PAGES) return json(200, await deps.pages.listAll());
+    const erased = /^\/api\/pages\/([^/]+)\/erased$/.exec(path);
+    if (erased) return json(200, { page: erased[1], erased: await deps.pages.erased(erased[1]!) });
     if (path === API_CONFIG) return config();
     if (path === API_READINGS) {
       const page = query.get("page") ?? "";
@@ -248,6 +250,13 @@ export function createNotebook(deps: NotebookDeps): Notebook {
       }
       const remove = /^\/api\/pages\/([^/]+)\/remove$/.exec(path);
       if (remove) return (await deps.pages.remove(remove[1]!)) ? json(200, { ok: true }) : problem(404, "not-found", "no page has this id");
+      const restore = /^\/api\/pages\/([^/]+)\/restore$/.exec(path);
+      if (restore) return (await deps.pages.restore(restore[1]!)) ? json(200, { ok: true }) : problem(404, "not-found", "no deleted page has this id");
+      const show = /^\/api\/pages\/([^/]+)\/show$/.exec(path);
+      if (show) {
+        if (!isRecord(body)) return problem(400, "bad-request", "send { ids }");
+        return json(200, { shown: await deps.pages.showStrokes(show[1]!, body.ids as string[]) });
+      }
       if (path === API_READ) return await readPage(body);
       const fix = /^\/api\/readings\/([^/]+)\/correct$/.exec(path);
       if (fix) return await correct(fix[1]!, body);

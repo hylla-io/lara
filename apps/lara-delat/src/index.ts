@@ -229,6 +229,25 @@ export {
   keepVersion,
 } from "./board.ts";
 export { displayLatex, firstRelation, latexRows, ROW_ENVIRONMENTS } from "./latex-lines.ts";
+// Pages: live or removed, Recently deleted, erased ink, and the last-writer order (page-life.ts).
+export { foldPageList, foldPageListOf, isTitledKind, type RemovedPage } from "./board.ts";
+export { KIND_PAGE_RESTORE, MAX_UPTO } from "./kinds.ts";
+export {
+  ERASED_DAYS,
+  type ErasedGroup,
+  erasedGroups,
+  isPageMark,
+  isPageRemoved,
+  isPageWriteKind,
+  type LifeRow,
+  PAGE_REMOVED_WORDS,
+  PAGE_WRITE_KINDS,
+  type PageLife,
+  pageLives,
+  PageRemovedError,
+  removeUpto,
+  writerOrder,
+} from "./page-life.ts";
 export {
   type AnswerReply,
   type BookRef,

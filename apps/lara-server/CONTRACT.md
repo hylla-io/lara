@@ -145,13 +145,38 @@ answer holds are read from the file.
 
 ## Pages
 
-- `GET /api/pages` → 200 `{ pages: PageSummary[] }`, newest first. `PageSummary` is
-  `{ id, title, created, updated, strokes }` (times in epoch ms, strokes = visible count).
+- `GET /api/pages` → 200 `{ pages: PageSummary[], removed: RemovedPage[] }`, newest first. `PageSummary` is
+  `{ id, title, created, updated, strokes }` (times in epoch ms, strokes = visible count); `RemovedPage` is a
+  `PageSummary` with `removed`, when it was deleted (epoch ms), latest deleted first. The page shows the removed ones
+  of the last 30 days under ≡ › Pages › Recently deleted. The applet's own server answers the same (applet-api.ts).
 - `POST /api/pages`, body `{ title?: string }` → 200 `{ page: PageSummary }`; 400 `bad-request`; 507 `full`.
 - `POST /api/pages/<id>/rename`, body `{ title: string }` → 200 `{ page }`; 400 `bad-request`; 404 `not-found`.
 - `POST /api/pages/<id>/remove`, no body → 200 `{ ok: true }`; 404 `not-found`. Writes one `page.remove`
-  entry; the page leaves `GET /api/pages` and its strokes stay in the log. The page waits a few
-  seconds with Undo before it sends this.
+  entry with `upto` (below); the page leaves `pages` for `removed`, and its strokes stay in the log. The page
+  sends this at once and offers Undo, which is a restore.
+- `POST /api/pages/<id>/restore`, no body → 200 `{ ok: true }`; 404 `not-found` when no removed page has the id.
+  Writes one `page.restore` entry.
+- `GET /api/pages/<id>/erased` → 200 `{ page, erased: [{ id, time, ids }] }`: the page's hides still standing from the
+  last 30 days, newest first; `id` is the hide entry's, `ids` the strokes it hid that no later show brought back
+  (≡ › More › Erased ink).
+- `POST /api/pages/<id>/show`, body `{ ids: string[] }` (1 to 10000) → 200 `{ shown: n }`; 400 `bad-request`; 409
+  `page-removed`. Writes one `stroke.show` entry.
+
+**Live or removed** (lara-delat page-life.ts), the same on the server and on every device, whatever order the
+entries arrived in: of a page's `page.remove` and `page.restore` entries the last writer decides, by (time, device,
+seq). A `page.remove` carries `upto`, `{ <device>: <seq> }`, the highest seq of each device's writes on the page the
+remover held; a write on the page by another device with a higher seq (one the remover never saw) keeps the page
+live, with that write. The remover's own later writes do not. A remove with no `upto` (written before it existed)
+wins as before. Writes are the content kinds: strokes, rename, notes, readings, sections, regions, portals, neat
+layers and agent turns; `canvas.view.set` is not one.
+
+**A removed page takes no writes from this server.** Every write the server makes for the page (`/api/ops`, strokes,
+regions, sections, text, a conversion, a rename, the agent) on a removed page is 409 `page-removed`, message "This page
+was deleted. Restore it first: ≡ › Pages › Recently deleted." The agent is refused before any model is asked.
+`/sync/push` is not refused: a device refuses such writes itself, and what it wrote unseen keeps the page.
+
+**Hides and shows** of a stroke: the last writer by (time, device, seq) decides, on the server (`GET /api/strokes`,
+the counts) and on every device alike.
 
 ## Config
 

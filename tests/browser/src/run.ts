@@ -53,6 +53,7 @@ import { projectSteps } from "./projects.ts";
 import { feelSteps } from "./notebook-feel.ts";
 import { roFixesSteps } from "./ro-fixes.ts";
 import { readerRoomSteps } from "./reader-room.ts";
+import { pagesSafetySteps } from "./pages-safety.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -244,6 +245,9 @@ async function main(): Promise<number> {
     // 21. The reader out of room, on its own server with a fake OpenRouter: thinking off asked again, the ledger's real
     // costs, the one sentence, and Settings › Models' Let it think and Test.
     await readerRoomSteps(suite, browser, shots);
+    // 22. Deleting pages safely, on its own server: the next page never one deleted, the last page deletable, a deleted
+    // page's banner with Restore and no ink, the start page, Erased ink, and inside ro.
+    await pagesSafetySteps(suite, browser, shots);
   } finally {
     await browser.close();
     await server.stop();

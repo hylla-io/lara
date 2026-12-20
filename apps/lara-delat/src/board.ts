@@ -4,8 +4,8 @@
  * entries in, in the order the log holds them (arrival on the server, local order on a device),
  * the board out.
  *
- * - foldStrokes: a page's visible strokes; a repeated add keeps the first, a hide or show of an
- *   id applies whatever came before.
+ * - foldStrokes: a page's visible strokes; a repeated add keeps the first; of the hides and shows of
+ *   an id the last writer decides (page-life.ts writerOrder), so every device ends the same.
  * - foldCanvas: regions, portals and the last view (canvas.*), as the server has always folded them:
  *   canvas.region.set makes a region (state "ink") or changes its shape, its state left as it was
  *   (a set that names no show keeps the last show: how the result is shown is the same on every device);
@@ -17,7 +17,8 @@
  * - foldSections: section.add / set / remove, with the implicit ink section of a page that has
  *   strokes and has never had a section entry.
  * - foldPages: page.create / page.rename and the stroke counts, from rows (see pageRowsOf); a
- *   page.remove takes the page out of the list for good.
+ *   page removed (page-life.ts: the last remove or restore, a remove not winning over writes it had
+ *   not seen) leaves the list; foldPageList gives the removed ones too.
  * - foldHand: the last hand.save.
  *
  * Strokes are linje's JSON; lara-delat does not read them. A fold that needs a stroke read takes
@@ -28,6 +29,7 @@ import { applySettingsPatch, type CanvasRect, type CanvasView, DEFAULT_SETTINGS,
 import { entryTargets, type LoggedEntry } from "./conflicts.ts";
 import type { Entry, Json } from "./entry.ts";
 import { changeOf, isChangeKind, KIND_HAND_SAVE, KIND_PAGE_CREATE, KIND_PAGE_REMOVE, KIND_PAGE_RENAME, KIND_SECTION_ADD, KIND_SECTION_REMOVE, KIND_SECTION_SET, readChange } from "./kinds.ts";
+import { isPageMark, pageLives, writerOrder } from "./page-life.ts";
 import { compareSections, contentFields, type ExplainerContent, type InkContent, type SectionContent, type SectionKind, type SectionShow, type TextContent } from "./sections.ts";
 
 /** A stroke read for the board: linje's JSON, with its id. */
@@ -60,6 +62,17 @@ export function foldStrokes<S extends BoardStroke>(entries: readonly LoggedEntry
   const order: string[] = [];
   const strokes = new Map<string, S>();
   const hidden = new Set<string>();
+  // Each id's deciding hide or show so far: the last writer, whatever order the entries came in.
+  const toggled = new Map<string, Entry>();
+  const toggle = (entry: Entry, ids: readonly string[], hide: boolean): void => {
+    for (const id of ids) {
+      const had = toggled.get(id);
+      if (had !== undefined && writerOrder(had, entry) > 0) continue;
+      toggled.set(id, entry);
+      if (hide) hidden.add(id);
+      else hidden.delete(id);
+    }
+  };
   let skipped = 0;
   for (const { entry } of entries) {
     try {
@@ -72,8 +85,8 @@ export function foldStrokes<S extends BoardStroke>(entries: readonly LoggedEntry
           strokes.set(stroke.id, stroke);
           order.push(stroke.id);
         }
-      } else if (change.kind === "stroke.hide") for (const id of change.ids) hidden.add(id);
-      else if (change.kind === "stroke.show") for (const id of change.ids) hidden.delete(id);
+      } else if (change.kind === "stroke.hide") toggle(entry, change.ids, true);
+      else if (change.kind === "stroke.show") toggle(entry, change.ids, false);
     } catch {
       skipped += 1;
     }
@@ -486,6 +499,9 @@ export interface PageRow {
   readonly kind: string;
   readonly page: string | null;
   readonly targets: readonly string[];
+  /** The writer, for the last-writer order (page-life.ts); the server's index rows carry them. */
+  readonly device?: string;
+  readonly seq?: number;
 }
 
 /** The page an entry's payload names, or null. */
@@ -498,7 +514,7 @@ export function pageOfEntry(entry: Entry): string | null {
 
 /** The rows of entries, as the server's index holds them. */
 export function pageRowsOf(entries: readonly LoggedEntry[]): PageRow[] {
-  return entries.map(({ entry }) => ({ id: entry.id, time: entry.time, kind: entry.kind, page: pageOfEntry(entry), targets: entryTargets(entry) }));
+  return entries.map(({ entry }) => ({ id: entry.id, time: entry.time, kind: entry.kind, page: pageOfEntry(entry), targets: entryTargets(entry), device: entry.device, seq: entry.seq }));
 }
 
 interface PageFold {
@@ -507,17 +523,34 @@ interface PageFold {
   title: string | null;
   added: Set<string>;
   hidden: Set<string>;
+  /** Each stroke's deciding hide or show so far. */
+  toggled: Map<string, PageRow>;
   heads: Map<string, TitleVersion & { seq: number }>;
   replaced: Set<string>;
   removed: boolean;
 }
 
+/** A removed page, for "Recently deleted": its summary and when it was removed. */
+export interface RemovedPage extends PageSummary {
+  /** Epoch milliseconds: when the deciding remove was written. */
+  readonly removed: number;
+}
+
 /** Folds rows and the page entries (create and rename) into summaries, newest page first. Pure. */
 export function foldPages(options: { rows: readonly PageRow[]; titled: readonly Entry[] }): PageSummary[] {
+  return foldPageList(options).pages;
+}
+
+/**
+ * The live pages and the removed ones, from rows and the page entries: create and rename for the titles, and remove
+ * entries for their upto (page-life.ts; a remove not given counts as one without). Newest page first. Pure.
+ */
+export function foldPageList(options: { rows: readonly PageRow[]; titled: readonly Entry[] }): { pages: PageSummary[]; removed: RemovedPage[] } {
+  const lives = pageLives(options.rows, options.titled.filter((e) => isPageMark(e.kind)));
   const byPage = new Map<string, PageFold>();
   const fold = (page: string, time: number): PageFold => {
     let f = byPage.get(page);
-    if (!f) byPage.set(page, (f = { created: time, updated: time, title: null, added: new Set(), hidden: new Set(), heads: new Map(), replaced: new Set(), removed: false }));
+    if (!f) byPage.set(page, (f = { created: time, updated: time, title: null, added: new Set(), hidden: new Set(), toggled: new Map(), heads: new Map(), replaced: new Set(), removed: false }));
     return f;
   };
   const titles = new Map<string, Entry>();
@@ -530,9 +563,15 @@ export function foldPages(options: { rows: readonly PageRow[]; titled: readonly 
     const prefix = "stroke:" + row.page + "/";
     const ids = row.targets.filter((t) => t.startsWith(prefix));
     if (row.kind === "stroke.add") for (const t of ids) f.added.add(t);
-    else if (row.kind === "stroke.hide") for (const t of ids) f.hidden.add(t);
-    else if (row.kind === "stroke.show") for (const t of ids) f.hidden.delete(t);
-    else if (row.kind === KIND_PAGE_REMOVE) f.removed = true;
+    else if (row.kind === "stroke.hide" || row.kind === "stroke.show") {
+      for (const t of ids) {
+        const had = f.toggled.get(t);
+        if (had !== undefined && writerOrder(had, row) > 0) continue;
+        f.toggled.set(t, row);
+        if (row.kind === "stroke.hide") f.hidden.add(t);
+        else f.hidden.delete(t);
+      }
+    } else if (row.kind === KIND_PAGE_REMOVE) f.removed = lives.get(row.page)?.removed === true;
     else if (row.kind === KIND_PAGE_CREATE || row.kind === KIND_PAGE_RENAME) {
       const e = titles.get(row.id);
       if (e !== undefined) {
@@ -544,14 +583,18 @@ export function foldPages(options: { rows: readonly PageRow[]; titled: readonly 
     }
   }
   const out: PageSummary[] = [];
+  const removed: RemovedPage[] = [];
   for (const [id, f] of byPage) {
-    if (f.removed) continue;
     let strokes = 0;
     for (const t of f.added) if (!f.hidden.has(t)) strokes += 1;
     const conflict = f.heads.size > 1 ? { conflict: { versions: [...f.heads.values()].sort(byTime).map(({ seq: _seq, ...v }) => v) } } : {};
-    out.push({ id, title: f.title ?? id, created: f.created, updated: f.updated, strokes, ...conflict });
+    const summary: PageSummary = { id, title: f.title ?? id, created: f.created, updated: f.updated, strokes, ...conflict };
+    const life = lives.get(id);
+    if (life?.removed === true) removed.push({ ...summary, removed: life.removedAt ?? f.updated });
+    else out.push(summary);
   }
-  return out.sort((a, b) => b.created - a.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const order = (a: PageSummary, b: PageSummary): number => b.created - a.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  return { pages: out.sort(order), removed: removed.sort((a, b) => b.removed - a.removed || order(a, b)) };
 }
 
 /** The names of a page no rename has replaced yet: what a device that renames it now has seen, so its base. */
@@ -568,9 +611,17 @@ export function titleHeads(titled: readonly Entry[], page: string): string[] {
 
 /** The pages of a whole log of entries. */
 export function foldPagesOf(entries: readonly LoggedEntry[]): PageSummary[] {
+  return foldPageListOf(entries).pages;
+}
+
+/** The entries foldPageList reads whole: create and rename for titles, remove and restore for the page's life. */
+export const isTitledKind = (kind: string): boolean => kind === KIND_PAGE_CREATE || kind === KIND_PAGE_RENAME || isPageMark(kind);
+
+/** The live and removed pages of a whole log of entries. */
+export function foldPageListOf(entries: readonly LoggedEntry[]): { pages: PageSummary[]; removed: RemovedPage[] } {
   const rows = pageRowsOf(entries);
-  const titled = entries.filter(({ entry }) => (entry.kind === KIND_PAGE_CREATE || entry.kind === KIND_PAGE_RENAME) && pageOfEntry(entry) !== null).map((e) => e.entry);
-  return foldPages({ rows, titled });
+  const titled = entries.filter(({ entry }) => isTitledKind(entry.kind) && pageOfEntry(entry) !== null).map((e) => e.entry);
+  return foldPageList({ rows, titled });
 }
 
 // ---- the hand ------------------------------------------------------------------------------------

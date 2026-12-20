@@ -9,6 +9,7 @@
  * Entries this page appended are known by id, so reading them again later adds nothing.
  */
 import { strokeFromJson } from "linje";
+import { isPageMark, isPageRemoved, isPageWriteKind, PageRemovedError, pageRowsOf } from "lara-delat";
 import { checkProjectPayload, ContractError, type Entry, foldCanvas, isChangeKind, isProjectKind, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, pageOfEntry, payloadBytes, readChange, titleHeads } from "lara-delat";
 
 /** Where the kept cursor lives in the host's kv. */
@@ -82,6 +83,16 @@ export function checkPayload(kind: string, payload: Json): void {
     throw new PayloadError(e instanceof ContractError ? e.message : (e as Error).message);
   }
   if (payloadBytes(payload) > MAX_PAYLOAD_BYTES) throw new PayloadError("this change is larger than one change may be (256 KB)");
+}
+
+/** Throws PageRemovedError for a page write on a page the entries hold as removed. */
+export function refuseOnRemoved(kind: string, payload: Json, entries: readonly LoggedEntry[]): void {
+  if (!isPageWriteKind(kind) || typeof payload !== "object" || payload === null || Array.isArray(payload)) return;
+  const page = (payload as Record<string, unknown>).page;
+  if (typeof page !== "string") return;
+  const mine = entries.filter((e) => pageOfEntry(e.entry) === page);
+  if (!mine.some((e) => isPageMark(e.entry.kind))) return;
+  if (isPageRemoved(pageRowsOf(mine), mine.filter((e) => isPageMark(e.entry.kind)).map((e) => e.entry), page)) throw new PageRemovedError(page);
 }
 
 const entryOf = (e: HostEntry): LoggedEntry => ({ at: e.order, entry: { id: e.id, device: e.device, seq: e.seq, time: e.time, kind: e.kind, payload: e.payload as Json } });
@@ -172,6 +183,8 @@ export class LogBoard {
    * has it on disk. The payload is checked first as the server will check it.
    */
   async append(kind: string, payload0: Json): Promise<LoggedEntry> {
+    // A page this device holds as removed takes no writes (lara-delat page-life.ts): restored first, then written.
+    refuseOnRemoved(kind, payload0, this.#entries);
     const payload = this.withBase(kind, payload0);
     const withSeen = this.seen !== null && this.seen !== "" && typeof payload === "object" && payload !== null && !Array.isArray(payload) && !("meta" in payload) ? ({ ...payload, meta: { seen: this.seen } } as Json) : payload;
     checkPayload(kind, withSeen);

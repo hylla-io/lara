@@ -43,8 +43,10 @@ export const KIND_STROKE_HIDE = "stroke.hide";
 export const KIND_STROKE_SHOW = "stroke.show";
 export const KIND_PAGE_CREATE = "page.create";
 export const KIND_PAGE_RENAME = "page.rename";
-/** A page put away for good: it leaves the list of pages; its entries stay in the log. */
+/** A page put away: it leaves the list of pages; its entries stay in the log, and page.restore brings it back. */
 export const KIND_PAGE_REMOVE = "page.remove";
+/** A removed page brought back: the last remove or restore of a page decides (page-life.ts). */
+export const KIND_PAGE_RESTORE = "page.restore";
 export const KIND_NOTE_TEXT = "note.text";
 export const KIND_READING_ADD = "reading.add";
 export const KIND_READING_CORRECT = "reading.correct";
@@ -80,6 +82,8 @@ export const CHANGE_KINDS = [
   KIND_CANVAS_NEAT_SET,
   KIND_CANVAS_NEAT_REMOVE,
   KIND_AGENT_TURN,
+  // A removed page brought back (page-life.ts).
+  KIND_PAGE_RESTORE,
 ] as const;
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
 
@@ -135,7 +139,15 @@ export type Change =
       readonly base?: readonly string[];
       readonly meta?: ChangeMeta;
     }
-  | { readonly kind: "page.remove"; readonly v: 1; readonly page: string; readonly meta?: ChangeMeta }
+  | {
+      readonly kind: "page.remove";
+      readonly v: 1;
+      readonly page: string;
+      /** The writes on the page the removing device had seen: the highest seq of each device (page-life.ts). Absent on an older remove. */
+      readonly upto?: Readonly<Record<string, number>>;
+      readonly meta?: ChangeMeta;
+    }
+  | { readonly kind: "page.restore"; readonly v: 1; readonly page: string; readonly meta?: ChangeMeta }
   | {
       readonly kind: "note.text";
       readonly v: 1;
@@ -319,6 +331,11 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       return withMeta({ kind, v: 1, page: page(p), title: p.title, ...(p.base !== undefined ? { base: readBase(p.base, kind) } : {}) }, meta(p.meta));
     }
     case "page.remove": {
+      const p = exactKeys(payload, kind, ["v", "page"], ["upto", "meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      return withMeta({ kind, v: 1, page: page(p), ...(p.upto !== undefined ? { upto: readUpto(p.upto, kind) } : {}) }, meta(p.meta));
+    }
+    case "page.restore": {
       const p = exactKeys(payload, kind, ["v", "page"], ["meta"]);
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       return withMeta({ kind, v: 1, page: page(p) }, meta(p.meta));
@@ -479,6 +496,23 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
   }
 }
 
+/** The most devices a remove's upto names. */
+export const MAX_UPTO = 64;
+
+/** A remove's upto: device id to the highest seq seen of it on the page. */
+function readUpto(value: unknown, kind: string): Record<string, number> {
+  if (!isRecord(value)) throw new ContractError(kind + ": upto must be an object of device ids to seq numbers");
+  const keys = Object.keys(value);
+  if (keys.length > MAX_UPTO) throw new ContractError(kind + ": upto names at most " + MAX_UPTO + " devices");
+  const out: Record<string, number> = {};
+  for (const k of keys) {
+    const n = value[k];
+    if (!isShortId(k) || typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) throw new ContractError(kind + ": upto must map device ids to whole numbers from 0");
+    out[k] = n;
+  }
+  return out;
+}
+
 function sectionId(p: Record<string, unknown>, kind: string): string {
   if (!isSectionId(p.section)) throw new ContractError(kind + ": section must be an id of 1 to 128 of A-Z, a-z, 0-9, '.', '_' and '-'");
   return p.section;
@@ -509,6 +543,7 @@ export function targetsOf(change: Change): string[] {
     case "page.create":
     case "page.rename":
     case "page.remove":
+    case "page.restore":
       return ["page:" + change.page];
     case "note.text":
       return ["note:" + change.page + "/" + change.region.id];

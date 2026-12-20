@@ -132,6 +132,8 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
   } catch (e) {
     if (e instanceof StoreInputError) return refuse(400, "bad-request", e.message);
     if ((e as Error).name === "CapError") return refuse(507, "full", (e as Error).message);
+    // A write on a removed page (page-guard.ts): refused in plain words.
+    if ((e as Error).name === "PageRemovedError") return refuse(409, "page-removed", (e as Error).message);
     throw e;
   }
 

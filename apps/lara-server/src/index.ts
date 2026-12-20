@@ -31,6 +31,7 @@ import { DEFAULT_MATH_URL, mathDoor } from "./math.ts";
 import { checkMathUrl } from "./math-url.ts";
 import { createNotebook } from "./notebook.ts";
 import { createPageStore } from "./pages.ts";
+import { guardRemovedPages } from "./page-guard.ts";
 import { makeReader, type Reader, type ReaderKind, spent, todayLedger } from "./reader.ts";
 import type { CostMeter } from "./spend.ts";
 import { todayCost } from "./spend.ts";
@@ -568,8 +569,10 @@ async function openStores(options: StartOptions, now: () => number): Promise<{ l
   if (imported.added > 0) options.log("lara-server: read " + imported.added + " changes from the earlier per-page files into the change log");
   const gaps = log.gaps();
   for (const g of gaps) options.log("lara-server: device " + g.device + " is missing seq " + g.missing.map(([a, b]) => (a === b ? a : a + "-" + b)).join(", "));
-  const store = createStrokeStore({ log, now, newId: () => crypto.randomUUID() });
-  return { log, sync: { log, blobs }, store };
+  // Every write of this server's own on a removed page is refused (page-guard.ts); sync is not.
+  const guarded = guardRemovedPages(log);
+  const store = createStrokeStore({ log: guarded, now, newId: () => crypto.randomUUID() });
+  return { log: guarded, sync: { log, blobs }, store };
 }
 
 /** Builds the page, opens the stores, then listens on 127.0.0.1 and, with tailscale, on the Tailscale address. */

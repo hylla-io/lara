@@ -41,6 +41,13 @@ import {
 } from "lara-delat";
 import type { ChangeLog } from "./changelog.ts";
 import { MAC_PAGE_DEVICE } from "./store.ts";
+import { isPageMark, isPageRemoved, PAGE_REMOVED_WORDS, pageRowsOf } from "lara-delat";
+
+/** Whether the page is removed now, from its own entries (page-life.ts). */
+async function removedPage(log: Pick<ChangeLog, "entriesOfPage">, page: string): Promise<boolean> {
+  const entries = await log.entriesOfPage(page);
+  return isPageRemoved(pageRowsOf(entries), entries.filter((e) => isPageMark(e.entry.kind)).map((e) => e.entry), page);
+}
 
 export const API_AGENT = "/api/agent";
 export const API_AGENT_TURN = "/api/agent/turn";
@@ -198,12 +205,14 @@ export function createAgentRoute(deps: AgentRouteDeps): AgentRoute {
     const selection = readSelection(b.selection);
     if (selection === null) return refuse(400, "bad-request", "selection must be { refs?, strokes? }, lists of ids");
     if (deps.model === null && quick === undefined) return json(200, { ok: false, on: false, reason: deps.offReason ?? AGENT_OFF });
+    // A removed page takes no turn: refused before any model is asked (page-guard.ts).
+    if (await removedPage(deps.log, page)) return refuse(409, "page-removed", PAGE_REMOVED_WORDS);
     return guarded(async () => {
       let out: TurnOutcome;
       try {
         out = await inTurn(() => runTurn(log, deps.model, { page, request: b.request as string, turn: newTurn(), ...(visible !== undefined ? { visible } : {}), ...(selection !== undefined ? { selection } : {}), ...(quick !== undefined ? { quick } : {}) }));
       } catch (e) {
-        if (e instanceof AgentWriteError || (e as Error).name === "CapError") throw e;
+        if (e instanceof AgentWriteError || (e as Error).name === "CapError" || (e as Error).name === "PageRemovedError") throw e;
         const kind = (e as { kind?: unknown }).kind;
         deps.note("lara-server: the agent failed: " + (e as Error).message);
         if (kind === "refused-by-limits") return refuse(429, "limit", "The agent has made its calls for today. It can answer again tomorrow; Tidy still works, by rule.");

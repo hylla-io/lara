@@ -435,3 +435,11 @@ body.notebook .app { background: var(--page-paper, var(--paper)); }
   .finger-hint.show { animation: finger-hint-fade 4000ms ease-out both; }
   @keyframes finger-hint-fade { 0% { opacity: 0; } 8% { opacity: 1; } 85% { opacity: 1; } 100% { opacity: 0; } }
 }
+
+/* ---- a deleted page opened by its link (page-safety-view.ts): says so, with Restore; the canvas takes no ink ---- */
+.page-gone { position: absolute; z-index: 16; top: calc(14px + var(--sat)); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(34rem, calc(100% - 128px)); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-lift); }
+.page-gone[hidden] { display: none; }
+.page-gone .t { display: flex; flex-direction: column; gap: 2px; }
+.page-gone .btn { min-height: 44px; }
+:root[data-page-gone] #ink { cursor: not-allowed; }
+#deleted-pages-list .btn, #erased-list .btn { min-height: 44px; }

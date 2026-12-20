@@ -380,6 +380,9 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         await openRow(page, "pages");
         await page.locator("#page-list .page-row", { hasText: "Limits " + name }).locator('[data-act="page-options"]').click();
         await page.locator("#page-list .page-row", { hasText: "Limits " + name }).locator('[data-act="page-delete"]').click();
+        // The delete is written at once (no longer when the page is left): its answer takes the row away. A delete still
+        // in flight when the page is left is pages-safety.ts's step.
+        await page.locator("#page-list .page-row", { hasText: "Limits " + name }).waitFor({ state: "detached" });
         await fresh(page, base, made);
         await eventually("the server lists it no more", async () => !((await (await page.request.get(base + "/api/pages")).json()) as { pages: { title: string }[] }).pages.some((p) => p.title === "Limits " + name));
         await closeMenu(page).catch(() => undefined);

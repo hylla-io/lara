@@ -41,6 +41,7 @@ import {
   type Section,
 } from "lara-delat";
 import { type LogBoard, PayloadError } from "./log-board.ts";
+import { ERASED_DAYS, erasedGroups, foldPageListOf, PageRemovedError, pageRowsOf, removeUpto } from "lara-delat";
 import { answerProjects, isProjectsRoute } from "./applet-projects.ts";
 
 /** The blob part of appletHost. */
@@ -79,6 +80,10 @@ const REGION_ACTION = /^\/api\/canvas\/region\/([^/]+)\/(convert|result|check-st
 const PORTAL_ID = /^\/api\/canvas\/portal\/([^/]+)$/;
 const RENAME = /^\/api\/pages\/([^/]+)\/rename$/;
 const PAGE_REMOVE = /^\/api\/pages\/([^/]+)\/remove$/;
+// Recently deleted and Erased ink (lara-delat page-life.ts), as the server answers them.
+const PAGE_RESTORE = /^\/api\/pages\/([^/]+)\/restore$/;
+const PAGE_ERASED = /^\/api\/pages\/([^/]+)\/erased$/;
+const PAGE_SHOW = /^\/api\/pages\/([^/]+)\/show$/;
 const HAND_FORMAT = "handstil.hand";
 const TRAINER_FORMAT = "handstil.trainer";
 const MAX_HAND_BYTES = 4 * 1024 * 1024;
@@ -113,6 +118,8 @@ export function isLocalRoute(method: string, path: string): boolean {
   if (REGION_ID.test(p) || PORTAL_ID.test(p)) return m === "DELETE";
   if (REGION_ACTION.exec(p)?.[2] === "result") return m === "POST";
   if (RENAME.test(p) || PAGE_REMOVE.test(p)) return m === "POST";
+  if (PAGE_RESTORE.test(p) || PAGE_SHOW.test(p)) return m === "POST";
+  if (PAGE_ERASED.test(p)) return m === "GET";
   if (p.startsWith("/api/sections/")) return m === "POST" || m === "DELETE";
   if (p.startsWith("/api/blob/")) return m === "GET";
   if (isProjectsRoute(m, p)) return true;
@@ -138,6 +145,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApi {
     try {
       return await work();
     } catch (e) {
+      if (e instanceof PageRemovedError) return problem(409, "page-removed", e.message);
       if (e instanceof PayloadError || e instanceof ContractError) return problem(400, "bad-request", e.message);
       throw e;
     }
@@ -302,7 +310,13 @@ export function createLocalApi(deps: LocalApiDeps): LocalApi {
         if (method === "GET") {
           if (path.startsWith("/api/blob/")) return blob(path);
           if (path === "/api/settings") return json(200, foldSettings(await entries()));
-          if (path === "/api/pages") return json(200, { pages: foldPagesOf(await entries()) });
+          if (path === "/api/pages") return json(200, foldPageListOf(await entries()));
+          const erased = PAGE_ERASED.exec(path);
+          if (erased) {
+            const id = erased[1]!;
+            if (!isPageId(id)) return problem(404, "not-found", "no page has this id");
+            return json(200, { page: id, erased: erasedGroups(pageRowsOf(await entries()), id, Date.now() - ERASED_DAYS * 24 * 60 * 60 * 1000) });
+          }
           if (path === "/api/hand") return getHand();
           const page = query.get("page") ?? "";
           if (!isPageId(page)) return problem(400, "bad-request", "page must be a page id");
@@ -380,8 +394,25 @@ export function createLocalApi(deps: LocalApiDeps): LocalApi {
         if (removed) {
           const id = removed[1]!;
           if (!isPageId(id) || !foldPagesOf(await entries()).some((x) => x.id === id)) return problem(404, "not-found", "no page has this id");
-          await append("page.remove", { page: id });
+          // upto: the writes on the page this device has seen; another device's write it has not seen keeps the page.
+          await append("page.remove", { page: id, upto: removeUpto(pageRowsOf(await entries()), id) });
           return json(200, { ok: true });
+        }
+        const restored = PAGE_RESTORE.exec(path);
+        if (restored) {
+          const id = restored[1]!;
+          if (!isPageId(id) || !foldPageListOf(await entries()).removed.some((x) => x.id === id)) return problem(404, "not-found", "no deleted page has this id");
+          await append("page.restore", { page: id });
+          return json(200, { ok: true });
+        }
+        const shown = PAGE_SHOW.exec(path);
+        if (shown) {
+          const id = shown[1]!;
+          if (!isPageId(id)) return problem(404, "not-found", "no page has this id");
+          const ids = isRecord(body) ? body.ids : undefined;
+          if (!Array.isArray(ids) || ids.length === 0 || ids.length > 10_000 || !ids.every((x) => typeof x === "string" && x.length >= 1 && x.length <= 128)) return problem(400, "bad-request", "ids must be 1 to 10000 stroke ids");
+          await append("stroke.show", { page: id, ids: ids as string[] });
+          return json(200, { shown: ids.length });
         }
         const rename = RENAME.exec(path);
         if (rename) {

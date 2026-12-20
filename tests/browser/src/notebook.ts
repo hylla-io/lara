@@ -318,7 +318,9 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
 
   await suite.step("a new page is made from the panel and renamed", async () => {
     await openRow(page, "pages");
-    await Promise.all([page.waitForURL(/\?page=/), page.click("#page-new")]);
+    // The link names the page open now (the start page writes it in): the new page is another.
+    const was = new URL(page.url()).searchParams.get("page");
+    await Promise.all([page.waitForURL((u) => u.searchParams.get("page") !== null && u.searchParams.get("page") !== was), page.click("#page-new")]);
     await page.waitForLoadState("networkidle");
     await page.locator("#ink").waitFor();
     await openRow(page, "pages");

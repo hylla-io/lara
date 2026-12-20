@@ -24,6 +24,7 @@ import type { ChapterProblems, Held } from "./pieces.ts";
 import type { Left } from "./progress.ts";
 import { GRAPH_BUILDER_SYSTEM, SAVANT_SYSTEM, statementsQuestion } from "./prompts.ts";
 import { savantPlan } from "./savant.ts";
+import { labelInNotes, notesSayLacking, SECTION_STATEMENTS_SAVANT_TAG, SECTION_STATEMENTS_TAG, sectionGroups, type SectionGroup, sectionsLogKey, sectionStatementsQuestion } from "./statements-sections.ts";
 
 /** Ledger tags of the repair's calls: Savant's question, Sonnet's rewrite. */
 export const STATEMENTS_SAVANT_TAG = "lara-bok:course-statements-savant";
@@ -132,6 +133,8 @@ export interface StatementsContext {
   notes: string;
   maxQuotedWords: number;
   seen?: SeenText;
+  /** How a statement's exercise is found in the notes; the first pass's own when not given (numberInNotes of its number). */
+  numberMatch?: (t: StatementTarget, notes: string) => boolean;
 }
 
 export interface StatementsChecked {
@@ -182,7 +185,7 @@ export function checkStatements(json: unknown, asked: readonly StatementTarget[]
     const f: string[] = [];
     if (thinStatement(s)) f.push(`${ref} (exercise ${n}): the statement still names the exercise without posing it; give the whole statement with its mathematics, or null`);
     if (s.length > MAX_STATEMENT_CHARS) f.push(`${ref} (exercise ${n}): the statement has ${s.length} characters, at most ${MAX_STATEMENT_CHARS}`);
-    if (!numberInNotes(t.number, ctx.notes, "any-form")) f.push(`${ref}: exercise ${n} is not printed in the reader's new notes`);
+    if (!(ctx.numberMatch ?? firstPassMatch)(t, ctx.notes)) f.push(`${ref}: exercise ${n} is not printed in the reader's new notes`);
     if (!ctx.mayShare) f.push(...copyFaults([{ name: "", fields: [{ name: `${ref} (exercise ${n}) statement`, text: s }] }], "", ctx.maxQuotedWords, ctx.seen));
     if (f.length > 0) {
       faults.push(...f);
@@ -195,6 +198,8 @@ export function checkStatements(json: unknown, asked: readonly StatementTarget[]
   return { ok: true, value: { fixed, left }, ...(failed > 0 ? { itemsAtFault: failed } : {}) };
 }
 
+const firstPassMatch = (t: StatementTarget, notes: string): boolean => numberInNotes(t.number, notes, "any-form");
+
 export interface StatementRepairOptions {
   book: Book;
   /** The book's graph from stage B, and its chapters with the problems of each. */
@@ -206,6 +211,12 @@ export interface StatementRepairOptions {
   /** The repair's two call logs. */
   savantCalls: string;
   sonnetCalls: string;
+  /**
+   * The second pass's two call logs (statements-sections.ts). Given, the problems the first pass
+   * left thin are asked again by section once the first pass's logs answer every call of the book.
+   */
+  sectionSavantCalls?: string;
+  sectionSonnetCalls?: string;
   /** Ask the calls the logs do not answer. False: replay what the logs hold and ask nothing, so a later run keeps the repaired statements. */
   ask: boolean;
   batchSize?: number;
@@ -232,6 +243,22 @@ export interface StatementsOwed {
   savantQuestionTokens: number[];
   sonnetBatchTokens: number[];
   /** Exercise numbers in each owed Savant question, for the output guess. */
+  savantNumbers: number[];
+  /** The second pass, by section: counted from its logs once the first pass is done; absent before. */
+  bySection?: SectionOwed;
+}
+
+/** What the second pass would still ask, from its logs: one Savant question and one Sonnet rewrite a group. */
+export interface SectionOwed {
+  /** Groups and the problems in them; problems not asked as the first notes say the book's text lacks their mathematics. */
+  groups: number;
+  problems: number;
+  skipped: number;
+  savant: Left;
+  sonnet: Left;
+  savantQuestionTokens: number[];
+  sonnetBatchTokens: number[];
+  /** Problems in each owed group, for the output guess. */
   savantNumbers: number[];
 }
 
@@ -332,9 +359,11 @@ export async function repairStatements(o: StatementRepairOptions): Promise<State
   };
   const prefix = savantPlan(o.book).prefix;
   const statements = new Map<string, string>();
-  const held: Held[] = [];
+  // By problem id, in the order kept: the second pass takes out those it recovers.
+  const heldById = new Map<string, Held>();
+  const firstNotes = new Map<number, string>();
   const keep = (chapter: ChapterProblems, t: StatementTarget, faults: string[]): void => {
-    held.push({
+    heldById.set(t.id, {
       stage: "B", what: book + ": " + chapter.label + ': problem "' + t.number + '": its statement was not recovered, so it keeps its old text', faults: [
         ...faults, ...(mayShare ? [] : ["this book may not be shared, so only what the copy check allows is kept; the problem points to its place in the book" + (t.section !== undefined ? ", section " + t.section : "")]),
       ],
@@ -352,6 +381,7 @@ export async function repairStatements(o: StatementRepairOptions): Promise<State
       for (const t of targets) keep(chapter, t, ["Savant gave no statements for this chapter, twice"]);
       continue;
     }
+    firstNotes.set(chapter.index, notes.value);
     for (const [b, part] of batches(targets, size).entries()) {
       const slot = STATEMENT_SLOTS.sonnet(chapter.index, b);
       if (!may(sonnetLog, slot)) continue;
@@ -370,12 +400,124 @@ export async function repairStatements(o: StatementRepairOptions): Promise<State
       }
     }
   }
+  if (o.sectionSavantCalls !== undefined && o.sectionSonnetCalls !== undefined && owed.savant.worst === 0 && owed.sonnet.worst === 0) {
+    owed.bySection = await secondPass({
+      o, found, heldById, firstNotes, statements, usage, may, prefix, mayShare, maxQuotedWords, seenOf, sectionSavantCalls: o.sectionSavantCalls, sectionSonnetCalls: o.sectionSonnetCalls,
+    });
+  }
+  const held = [...heldById.values()];
   if (statements.size === 0) return { ...none, held };
   const graph: Graph = {
     ...o.graph,
     problems: o.graph.problems.map((p) => (statements.has(p.id) ? { ...p, statement: [{ kind: "text" as const, text: statements.get(p.id)! }] } : p)),
   };
   return { graph, held, found: owed.problems, rewritten: statements.size, owed, usage };
+}
+
+interface SecondPassInput {
+  o: StatementRepairOptions;
+  found: { chapter: ChapterProblems; targets: StatementTarget[] }[];
+  heldById: Map<string, Held>;
+  firstNotes: ReadonlyMap<number, string>;
+  statements: Map<string, string>;
+  usage: { savant: Usage; sonnet: Usage };
+  may: (log: CallLog, window: number) => boolean;
+  prefix: string;
+  mayShare: boolean;
+  maxQuotedWords: number;
+  seenOf: () => SeenGrams;
+  sectionSavantCalls: string;
+  sectionSonnetCalls: string;
+}
+
+/**
+ * The second pass (statements-sections.ts) over the problems the first pass left thin: those
+ * whose first notes say the book's text lacks their mathematics are not asked; the rest are asked
+ * by section in groups, one Savant question and one Sonnet rewrite a group, each in its own log.
+ * A problem it recovers leaves held; one it does not keeps its entry, with why first.
+ */
+async function secondPass(i: SecondPassInput): Promise<SectionOwed> {
+  const { o } = i;
+  const savantLog = await CallLog.open({
+    store: o.store, path: i.sectionSavantCalls, key: sectionsLogKey(o.book, "savant"), model: o.savant, tag: SECTION_STATEMENTS_SAVANT_TAG,
+    otherJob: "lara-bok: the statement repair's second Savant call log belongs to another book; give another course folder",
+    ...(o.estimateSavantUsd ? { estimateUsd: o.estimateSavantUsd } : {}),
+  });
+  const sonnetLog = await CallLog.open({
+    store: o.store, path: i.sectionSonnetCalls, key: sectionsLogKey(o.book, "sonnet"), model: o.sonnet, tag: SECTION_STATEMENTS_TAG,
+    otherJob: "lara-bok: the statement repair's second Sonnet call log belongs to another book; give another course folder",
+    ...(o.estimateSonnetUsd ? { estimateUsd: o.estimateSonnetUsd } : {}),
+  });
+  await settleLost(savantLog, i.usage.savant, o.onLost, async () => {});
+  await settleLost(sonnetLog, i.usage.sonnet, o.onLost, async () => {});
+  const note = (id: string, fault: string): void => {
+    const h = i.heldById.get(id);
+    if (h !== undefined) i.heldById.set(id, { ...h, faults: ["second pass, by section: " + fault, ...h.faults] });
+  };
+  const owed: SectionOwed = { groups: 0, problems: 0, skipped: 0, savant: { calls: 0, worst: 0 }, sonnet: { calls: 0, worst: 0 }, savantQuestionTokens: [], sonnetBatchTokens: [], savantNumbers: [] };
+  const add = (into: Left, more: Left): void => {
+    into.calls += more.calls;
+    into.worst += more.worst;
+  };
+  const asked: { chapter: ChapterProblems; group: SectionGroup }[] = [];
+  for (const { chapter, targets } of i.found) {
+    const left = targets.filter((t) => i.heldById.has(t.id));
+    if (left.length === 0) continue;
+    const notes = i.firstNotes.get(chapter.index);
+    const ask: StatementTarget[] = [];
+    for (const t of left) {
+      const line = notes === undefined ? null : notesSayLacking(notes, t);
+      if (line === null) ask.push(t);
+      else {
+        owed.skipped++;
+        note(t.id, "not asked, as the reader's first notes say the book's text lacks its mathematics: " + clip(line.trim()));
+      }
+    }
+    for (const group of sectionGroups(chapter.index, ask)) {
+      owed.groups++;
+      owed.problems += group.targets.length;
+      asked.push({ chapter, group });
+      const s = slotState(savantLog, group.window);
+      if (s.state === "given-up") continue;
+      if (s.state === "open") {
+        add(owed.savant, s.left);
+        owed.savantQuestionTokens.push(tokens(sectionStatementsQuestion(chapter.label, group).length));
+        owed.savantNumbers.push(group.targets.length);
+      }
+      const w = s.state === "open" ? { state: "open" as const, left: { calls: 1, worst: 2 } } : slotState(sonnetLog, group.window);
+      if (w.state !== "open") continue;
+      add(owed.sonnet, w.left);
+      owed.sonnetBatchTokens.push(tokens(group.targets.reduce((n, t) => n + t.text.length + 40, 0)) + group.targets.length * STATEMENT_NOTES_GUESS);
+    }
+  }
+  for (const { chapter, group } of asked) {
+    if (!i.may(savantLog, group.window)) continue;
+    const first: Message = { role: "user", parts: [{ type: "text", text: i.prefix }, { type: "text", text: sectionStatementsQuestion(chapter.label, group) }] };
+    const notes = await askTwice(savantLog, group.window, { system: SAVANT_SYSTEM, temperature: 0 }, first,
+      (r: Response): Checked<string> => (r.text.trim() === "" ? { ok: false, faults: ["the answer is empty; give the statements in prose or loose JSON"] } : { ok: true, value: r.text }),
+      (u) => addUsage(i.usage.savant, u));
+    if (!notes.ok) {
+      for (const t of group.targets) note(t.id, "Savant gave no statements for this group, twice");
+      continue;
+    }
+    if (!i.may(sonnetLog, group.window)) continue;
+    const ctx: StatementsContext = { mayShare: i.mayShare, notes: notes.value, maxQuotedWords: i.maxQuotedWords, numberMatch: labelInNotes, ...(i.mayShare ? {} : { seen: i.seenOf() }) };
+    const message = statementsMessage({ bookTitle: o.book.source.title, chapter: chapter.label, mayShare: i.mayShare, maxQuotedWords: i.maxQuotedWords, targets: group.targets, notes: notes.value });
+    const done = await askTwice(sonnetLog, group.window, { system: GRAPH_BUILDER_SYSTEM, json: { schema: STATEMENTS_SCHEMA, name: "statements" }, temperature: 0 }, userMessage(message),
+      (r: Response) => checkStatements(jsonOf(r), group.targets, ctx), (u) => addUsage(i.usage.sonnet, u));
+    if (!done.ok) {
+      for (const t of group.targets) note(t.id, "the rewrite was refused twice: " + done.faults.slice(0, 3).join("; "));
+      continue;
+    }
+    for (const t of group.targets) {
+      const s = done.value.fixed.get(t.id);
+      if (s !== undefined) {
+        i.statements.set(t.id, "Exercise " + t.number + ": " + s);
+        i.heldById.delete(t.id);
+      } else note(t.id, (done.value.left.get(t.id) ?? ["the rewrite did not give it"]).join("; "));
+    }
+  }
+  return owed;
 }
 
 /**

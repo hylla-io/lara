@@ -10,6 +10,7 @@ import type { StateStore } from "../state.ts";
 import type { Book } from "../types.ts";
 import { type Curriculum, LEARNER_TRACKS, planCurriculum, type TrackSpec } from "./curriculum.ts";
 import { type Games, generateGames } from "./games.ts";
+import { heldJoinRule } from "./held-joins.ts";
 import { type LoadDeps, loadText, TEXT_FORMATS, type TextFormat } from "./loaders.ts";
 import { buildBookGraph, type Held } from "./pieces.ts";
 import { ingestProblemSets, parseProblemSet, type ProblemSet, SET_KINDS, type SetKind, setProblemId } from "./problem-sets.ts";
@@ -51,6 +52,12 @@ export interface CourseFile {
   version: 1;
   books: CourseBookEntry[];
   problemSets: CourseSetEntry[];
+  /**
+   * Join a held "same" verdict by rule, with no call (held-joins.ts): one name, one kind, and shared
+   * mathematics or one family of subjects. Off unless set: the joins change the merged graph, so
+   * the stages after the join ask again for what they touch; the plan counts those calls.
+   */
+  joinHeldByRule?: boolean;
 }
 
 export interface LoadedCourse {
@@ -58,6 +65,8 @@ export interface LoadedCourse {
   sets: ProblemSet[];
   /** The track course.json names for a book, by source id. */
   bookTracks?: ReadonlyMap<string, string>;
+  /** course.json's joinHeldByRule. */
+  joinHeldByRule?: boolean;
 }
 
 export function courseFile(dir: string): string {
@@ -95,6 +104,7 @@ export function readCourseFile(text: string): CourseFile {
       || (s.link !== undefined && typeof s.link !== "string"))
       faults.push("problemSets[" + i + "] needs file, source, collection and kind (" + SET_KINDS.join(" or ") + ")");
   });
+  if (o?.joinHeldByRule !== undefined && typeof o.joinHeldByRule !== "boolean") faults.push("joinHeldByRule must be true or false");
   const ids = [...books, ...sets].map((x) => (isSource(x?.source) ? x.source.id : ""));
   const twice = ids.filter((id, i) => id !== "" && ids.indexOf(id) !== i);
   if (twice.length > 0) faults.push("source ids must differ; given twice: " + [...new Set(twice)].join(", "));
@@ -116,7 +126,7 @@ export async function loadCourse(dir: string, deps: LoadDeps): Promise<LoadedCou
     const items = parseProblemSet(await loadText(join(dir, s.file), deps, s.format));
     sets.push({ source: s.source, collection: s.collection, kind: s.kind, ...(s.link !== undefined ? { link: s.link } : {}), file: s.file, items });
   }
-  return { books, sets, ...(bookTracks.size > 0 ? { bookTracks } : {}) };
+  return { books, sets, ...(bookTracks.size > 0 ? { bookTracks } : {}), ...(file.joinHeldByRule === true ? { joinHeldByRule: true } : {}) };
 }
 
 /** Where each part of a course run lives inside the course folder. */
@@ -127,6 +137,9 @@ export function courseFiles(dir: string) {
     /** The statement repair's two logs: their own, so the logs of stages A and B replay as they are. */
     statementsSavantCalls: (book: string) => join(dir, "jobs", book, "statements-savant-calls.jsonl"),
     statementsSonnetCalls: (book: string) => join(dir, "jobs", book, "statements-sonnet-calls.jsonl"),
+    /** The repair's second pass, by section: its own two logs, so the first pass's replay as they are. */
+    statementsSectionsSavantCalls: (book: string) => join(dir, "jobs", book, "statements-sections-savant-calls.jsonl"),
+    statementsSectionsSonnetCalls: (book: string) => join(dir, "jobs", book, "statements-sections-sonnet-calls.jsonl"),
     bookGraph: (book: string) => join(dir, "books", book + ".json"),
     setsCalls: join(dir, "jobs", "sets-calls.jsonl"),
     /** The second tagging pass, with the topics: its own log, so the first pass's log stays as it is. */
@@ -241,6 +254,7 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
         fixed = await repairStatements({
           ...common, book, graph: r.graph, chapters: r.chapters, savant: o.savant, sonnet: o.sonnet, ask: o.repairStatements === true,
           savantCalls: files.statementsSavantCalls(book.source.id), sonnetCalls: files.statementsSonnetCalls(book.source.id),
+          sectionSavantCalls: files.statementsSectionsSavantCalls(book.source.id), sectionSonnetCalls: files.statementsSectionsSonnetCalls(book.source.id),
           ...(o.estimateSavantUsd ? { estimateSavantUsd: o.estimateSavantUsd } : {}), ...(o.estimateSonnetUsd ? { estimateSonnetUsd: o.estimateSonnetUsd } : {}),
         });
       } catch (e) {
@@ -272,9 +286,13 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
     add(sonnetUsage, joined.usage);
     joinedLibrary = joined.library;
   }
-  const merged = mergeLibrary(joinedLibrary);
+  // With course.json's joinHeldByRule, a held "same" verdict of two concepts with one name, one kind and shared mathematics (or one family of subjects) is joined by rule, with no call.
+  const titles = new Map(joinedLibrary.books.map((b) => [b.source.id, b.source.title]));
+  const merged = mergeLibrary(joinedLibrary, o.course.joinHeldByRule === true ? heldJoinRule(o.tracks ?? LEARNER_TRACKS, titles, o.course.bookTracks) : {});
   for (const r of merged.refused) held.push({ stage: "C", what: "join decision " + r.decision, faults: r.faults });
-  for (const d of joinedLibrary.decisions) if (d.held !== undefined) held.push({ stage: "C", what: "join decision " + d.id, faults: [d.held] });
+  const ruled = new Set(merged.ruled.map((r) => r.decision));
+  for (const d of joinedLibrary.decisions) if (d.held !== undefined && !ruled.has(d.id)) held.push({ stage: "C", what: "join decision " + d.id, faults: [d.held] });
+  if (merged.ruled.length > 0) say("Joins by rule: " + merged.ruled.length + " held \"same\" verdicts of concepts with one name and kind and shared mathematics, or books of one family, joined with no call");
   await o.store.write(files.merged, toJson(merged.graph));
 
   say("Problem sets");

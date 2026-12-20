@@ -35,6 +35,58 @@ export interface MergedLibrary {
   refused: { decision: string; faults: string[] }[];
   /** Decisions left out because a definition they judged has changed; the next join asks again. */
   stale: string[];
+  /** Held "same" verdicts applied by a rule (MergeOptions.acceptHeld), each with why: they no longer wait for a person. */
+  ruled: { decision: string; why: string }[];
+}
+
+export interface MergeOptions {
+  /**
+   * A rule that accepts a held "same" verdict without a person, with why, or undefined to keep it
+   * held. A person's overrule always wins over it. Without it every held verdict waits.
+   */
+  acceptHeld?: (d: JoinDecision, a: { book: string; concept: Concept }, b: { book: string; concept: Concept }) => string | undefined;
+}
+
+/**
+ * The joins by rule that keep every decision in force: none may join, with the joins before it,
+ * two concepts that a "different" or "one-generalises-the-other" verdict keeps apart. Each is
+ * tried in order over the classes the earlier joins make.
+ */
+function withoutConflicts(library: Library, joins: readonly { d: JoinDecision }[], byRule: readonly { d: JoinDecision }[]): { d: JoinDecision; by: Asserter }[] {
+  const apart = new Map<string, string[]>();
+  for (const d of library.decisions) {
+    const f = inForce(library, d);
+    if (f.verdict !== "different" && f.verdict !== "one-generalises-the-other") continue;
+    apart.set(d.a.concept, [...(apart.get(d.a.concept) ?? []), d.b.concept]);
+    apart.set(d.b.concept, [...(apart.get(d.b.concept) ?? []), d.a.concept]);
+  }
+  const parent = new Map<string, string>();
+  const find = (x: string): string => {
+    let r = x;
+    while (parent.has(r)) r = parent.get(r)!;
+    return r;
+  };
+  const members = new Map<string, Set<string>>();
+  const membersOf = (r: string): Set<string> => members.get(r) ?? new Set([r]);
+  const unite = (a: string, b: string): void => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb) return;
+    parent.set(rb, ra);
+    members.set(ra, new Set([...membersOf(ra), ...membersOf(rb)]));
+    members.delete(rb);
+  };
+  for (const j of joins) unite(j.d.a.concept, j.d.b.concept);
+  const out: { d: JoinDecision; by: Asserter }[] = [];
+  for (const r of byRule as { d: JoinDecision; by: Asserter }[]) {
+    const ra = find(r.d.a.concept);
+    const rb = find(r.d.b.concept);
+    const clash = ra !== rb && [...membersOf(ra)].some((x) => (apart.get(x) ?? []).some((y) => find(y) === rb));
+    if (clash) continue;
+    unite(r.d.a.concept, r.d.b.concept);
+    out.push(r);
+  }
+  return out;
 }
 
 /**
@@ -42,9 +94,12 @@ export interface MergedLibrary {
  * person's newest overrule, else the model's verdict). Nothing is merged without a decision:
  * same joins the pair through karta (which keeps a merge record, so karta's unmerge undoes
  * it too), one-generalises-the-other adds an encompasses link from the general concept,
- * different and undecided do nothing, and a held "same" waits for a person. Pure.
+ * different and undecided do nothing, and a held "same" waits for a person unless the rule of
+ * o.acceptHeld takes it; those are joined after every other, so they never change which of the
+ * others karta takes. A generalisation whose link the graph already holds (two decisions giving
+ * the same link once their concepts are joined) is applied, as the link is there. Pure.
  */
-export function mergeLibrary(library: Library): MergedLibrary {
+export function mergeLibrary(library: Library, o: MergeOptions = {}): MergedLibrary {
   if (library.books.length === 0) throw new Error("the library holds no book");
   let graph = library.books[0]!.graph;
   for (const b of library.books.slice(1)) {
@@ -57,6 +112,8 @@ export function mergeLibrary(library: Library): MergedLibrary {
 
   const stale: string[] = [];
   const joins: { d: JoinDecision; by: Asserter }[] = [];
+  const byRule: { d: JoinDecision; by: Asserter }[] = [];
+  const ruled: MergedLibrary["ruled"] = [];
   const general: { d: JoinDecision; from: string; to: string; by: Asserter }[] = [];
   for (const d of library.decisions) {
     const a = original.get(d.a.concept);
@@ -67,6 +124,13 @@ export function mergeLibrary(library: Library): MergedLibrary {
     }
     const f = inForce(library, d);
     if (f.verdict === "same" && !f.held) joins.push({ d, by: f.by });
+    if (f.verdict === "same" && f.held && o.acceptHeld !== undefined) {
+      const why = o.acceptHeld(d, a, b);
+      if (why !== undefined) {
+        byRule.push({ d, by: f.by });
+        ruled.push({ decision: d.id, why });
+      }
+    }
     if (f.verdict === "one-generalises-the-other" && f.general !== undefined)
       general.push({ d, from: f.general === "a" ? d.a.concept : d.b.concept, to: f.general === "a" ? d.b.concept : d.a.concept, by: f.by });
   }
@@ -74,6 +138,13 @@ export function mergeLibrary(library: Library): MergedLibrary {
   const applied: MergedLibrary["applied"] = [];
   const refused: MergedLibrary["refused"] = [];
   const pairs = (js: readonly { d: JoinDecision; by: Asserter }[]): SameAsPair[] => js.map((j) => ({ a: j.d.a.concept, b: j.d.b.concept, assertedBy: { ...j.by } }));
+  // A join by rule never puts into one concept two concepts that a decision in force calls different or one more general.
+  const ruleJoins = withoutConflicts(library, joins, byRule);
+  for (const r of byRule) if (!ruleJoins.includes(r)) ruled.splice(ruled.findIndex((x) => x.decision === r.d.id), 1);
+  const fromRule = new Set(ruleJoins);
+  // A join by rule karta refuses (a prereq cycle) is not made and stays held as it was.
+  const notByRule = new Set<string>();
+  joins.push(...ruleJoins);
   const all = joinSameAs(graph, pairs(joins));
   if (all.ok) {
     graph = all.value;
@@ -84,6 +155,7 @@ export function mergeLibrary(library: Library): MergedLibrary {
     for (const j of joins) {
       const tried = joinSameAs(graph, pairs([...kept, j]));
       if (tried.ok) kept = [...kept, j];
+      else if (fromRule.has(j)) notByRule.add(j.d.id);
       else refused.push({ decision: j.d.id, faults: tried.faults.map((x) => x.message) });
     }
     const final = joinSameAs(graph, pairs(kept));
@@ -98,6 +170,11 @@ export function mergeLibrary(library: Library): MergedLibrary {
     const edge: Edge = { from: now(g.from), to: now(g.to), kind: "encompasses", label: "generalises", assertedBy: [{ ...g.by }] };
     if (edge.from === edge.to) {
       refused.push({ decision: g.d.id, faults: ["both concepts are joined into one already"] });
+      continue;
+    }
+    if (graph.edges.some((e) => e.from === edge.from && e.to === edge.to && e.kind === edge.kind)) {
+      // Another decision, or the book, gives this link already: it is in the graph, and nothing is added twice.
+      applied.push({ decision: g.d.id, effect: "generalises" });
       continue;
     }
     const next = { ...graph, edges: [...graph.edges, edge] };
@@ -126,5 +203,5 @@ export function mergeLibrary(library: Library): MergedLibrary {
       decisions: touching.map((d) => d.id),
     };
   });
-  return { graph, concepts, applied, refused, stale };
+  return { graph, concepts, applied, refused, stale, ruled: ruled.filter((r) => !notByRule.has(r.decision)) };
 }

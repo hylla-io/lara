@@ -38,6 +38,8 @@ export const COURSE_USAGE = [
   "      (under 60 characters with no mathematics, or marked as not in the notes), one Savant question for their whole statements and one",
   "      Sonnet call a batch of up to 25 to rewrite only those; each in its own call log, so the logs of every stage replay as they are.",
   "      Without it the repair asks nothing and replays what its logs hold. plan takes --repair-statements too, and counts it.",
+  "      Once a book's first repair is done, the flag also asks a second pass for the problems still thin: by section, in groups of up to 15,",
+  "      one Savant question and one Sonnet rewrite a group, in their own logs; those whose first notes say the text lacks their mathematics are not asked.",
   "  lara-bok course held --library <course folder> [--max-rounds <n>] [--max-questions <n>]",
   "      What waits for a person in held.json, by book and chapter: why, and what a rerun would do about each piece (taken from the call log",
   "      with no call, asked again with so many calls, or needs a person). Replays the call logs in memory; sends nothing and writes nothing.",

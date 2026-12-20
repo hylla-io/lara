@@ -13,6 +13,7 @@ import type { DryRun, DryStage } from "./dry-run.ts";
 import { DEFAULT_RETAG_BATCH, RETAG_FOUND } from "./retag.ts";
 import { TOPICS } from "./topics.ts";
 import { DEFAULT_STATEMENT_BATCH, STATEMENT_NOTES_GUESS, STATEMENT_REWRITE_GUESS, STATEMENTS_SCHEMA, type StatementsOwed } from "./statements.ts";
+import { SECTION_BATCH } from "./statements-sections.ts";
 
 /** A2 and B2: the statement repair's Savant question and Sonnet rewrite (course run --repair-statements). */
 export type CourseStage = "A" | "B" | "A2" | "B2" | "C" | "sets" | "retag" | "D" | "E";
@@ -275,6 +276,22 @@ export function coursePlan(course: LoadedCourse, o: CoursePlanOptions = {}): Pla
       cachedInputTokens: 0, outputTokens: DEFAULT_STATEMENT_BATCH * STATEMENT_REWRITE_GUESS,
       guess: "the new notes are guessed at " + STATEMENT_NOTES_GUESS + " tokens an exercise of the chapter, and each statement out at " + STATEMENT_REWRITE_GUESS,
     });
+    const by = s.bySection;
+    if (by !== undefined && by.groups > 0) {
+      const what = s.book + ": the statement repair's second pass, by section, of the problems the first pass left thin (" + by.problems + " problems in " + by.groups + " group"
+        + (by.groups === 1 ? "" : "s") + " of up to " + SECTION_BATCH + "; " + by.skipped + " not asked, as the first notes say the book's text lacks their mathematics); counted from its call logs";
+      out.push({
+        stage: "A2", model: "savant", what: what + ": one Savant question a group",
+        calls: by.savant.calls, worstCalls: by.savant.worst, inputTokens: mean(by.savantQuestionTokens), cachedInputTokens: by.savant.worst > 0 ? prefix : 0,
+        outputTokens: mean(by.savantNumbers) * STATEMENT_NOTES_GUESS,
+      });
+      out.push({
+        stage: "B2", model: "sonnet", what: what + ": one Sonnet rewrite a group, from its new notes",
+        calls: by.sonnet.calls, worstCalls: by.sonnet.worst, inputTokens: fixed + mean(by.sonnetBatchTokens), worstInputTokens: fixed + Math.max(0, ...by.sonnetBatchTokens) + SECTION_BATCH * STATEMENT_REWRITE_GUESS + 300,
+        cachedInputTokens: 0, outputTokens: SECTION_BATCH * STATEMENT_REWRITE_GUESS,
+        guess: "the new notes are guessed at " + STATEMENT_NOTES_GUESS + " tokens an item of the group, and each statement out at " + STATEMENT_REWRITE_GUESS,
+      });
+    }
   }
   const dry = o.dryRun;
   if (o.from === "D") {

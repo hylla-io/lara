@@ -11,6 +11,7 @@ import { SETS_TAG, tagLayout } from "./problem-sets.ts";
 import { DEFAULT_RETAG_BATCH, RETAG_TAG } from "./retag.ts";
 import { SAVANT_TAG } from "./savant.ts";
 import { STATEMENTS_SAVANT_TAG, STATEMENTS_TAG, type StatementsOwed } from "./statements.ts";
+import { SECTION_STATEMENTS_SAVANT_TAG, SECTION_STATEMENTS_TAG } from "./statements-sections.ts";
 
 /**
  * The plan's count of the calls a run would really make: the run itself, over every call log it
@@ -85,6 +86,7 @@ const STAGE_OF: readonly [string, CourseStage, "savant" | "sonnet"][] = [
   [SAVANT_TAG, "A", "savant"], [PIECES_TAG, "B", "sonnet"], [LIBRARY_JOIN_TAG, "C", "sonnet"], [SETS_TAG, "sets", "sonnet"],
   [RETAG_TAG, "retag", "sonnet"], [CURRICULUM_TAG, "D", "sonnet"], [GAMES_TAG, "E", "sonnet"],
   [STATEMENTS_SAVANT_TAG, "A2", "savant"], [STATEMENTS_TAG, "B2", "sonnet"],
+  [SECTION_STATEMENTS_SAVANT_TAG, "A2", "savant"], [SECTION_STATEMENTS_TAG, "B2", "sonnet"],
 ];
 
 /** The input tokens of a request at 4 characters a token: system, every text part and the reply schema. */

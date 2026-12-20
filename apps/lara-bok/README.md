@@ -161,7 +161,18 @@ file and karta `Source`). Every model is passed in; tests use fakes.
   `statements-sonnet-calls.jsonl`, are its own, so the logs of stages A and B replay as they are; a statement is in no
   message of stages C to E, so they replay too. Without the flag the repair asks nothing and replays its logs, so a later
   run keeps the repaired statements. `course plan --repair-statements` counts it per book (lines A2 and B2).
-- Stage C: the library join already here, then `mergeLibrary`.
+  A second pass (`statements-sections.ts`) runs for a book once the first pass's logs answer every call of it: the
+  problems still thin are asked again in groups of at most 15, by section (each item with its label as printed,
+  "Example 9", "Try It #2", "16.7.11", its section and what it is about), one Savant question and one Sonnet rewrite
+  a group, matched by section and label. A problem whose first notes say the book's text lacks its mathematics
+  ("the supplied text prints only the numbers") is not asked again. Its own logs,
+  `statements-sections-savant-calls.jsonl` and `statements-sections-sonnet-calls.jsonl`; the plan counts it exactly.
+- Stage C: the library join already here, then `mergeLibrary`. A generalisation whose link the graph already holds
+  is applied, not refused as the same edge given twice. With `"joinHeldByRule": true` in course.json, a held "same"
+  verdict is joined with no call when both concepts have one name and kind and their definitions share a term with
+  mathematics in it, or their books' tracks are of one family (`library-rules.ts`, `held-joins.ts`), unless a
+  decision in force keeps two of the concepts it would join apart. Those joins change the merged graph, so the
+  stages after the join ask again for what they touch; the plan counts it.
 - Problem sets (`parseProblemSet`, `ingestProblemSets`): olympiad papers by year and number, puzzle
   collections by number; each problem gets its source, year, number, topic tags (concepts of the
   graph, chosen by the model), a difficulty, and no solution. Each call carries one batch of 8 problems

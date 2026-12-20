@@ -30,6 +30,12 @@ export function line(from: readonly [number, number], to: readonly [number, numb
 }
 
 /** A rough closed triangle, as a hand draws one. */
+/** A loop round a box, as a lasso is drawn with Select: along the top, down, back along the bottom, and up to close. */
+export function loop(x: number, y: number, w: number, h: number): PenPoint[] {
+  const sides = [line([x, y], [x + w, y], 10), line([x + w, y], [x + w, y + h], 8), line([x + w, y + h], [x, y + h], 10), line([x, y + h], [x, y + 4], 8)];
+  return sides.flatMap((s, i) => (i === 0 ? s : s.slice(1)));
+}
+
 export function roughTriangle(x: number, y: number, size = 120): PenPoint[] {
   const a: [number, number] = [x, y + size * 0.9];
   const b: [number, number] = [x + size * 0.52, y + 4];

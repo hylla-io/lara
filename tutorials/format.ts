@@ -37,6 +37,8 @@ export interface Tutorial {
   readonly world?: WorldNeeds;
   /** Run before the recording's first chapter: seed data, open the first page. Not narrated. */
   readonly setup?: (page: Page, kit: Kit) => Promise<void>;
+  /** Where the Help page's "Try it" leads: the real place the tutorial shows, a path in Lära, and what it opens, in a few words. */
+  readonly tryIt?: { readonly href: string; readonly label: string };
   /** Which step's last screen is the poster, from 1; the middle step by default. */
   readonly poster?: number;
   readonly steps: readonly Step[];
@@ -53,6 +55,7 @@ export function tutorial(t: Tutorial): Tutorial {
     if (sentencesOf(s.say).length === 0) throw new Error("tutorials: " + t.id + " step " + (i + 1) + " says nothing");
     if (s.say.includes("$")) throw new Error("tutorials: " + t.id + " step " + (i + 1) + " has a dollar sign; say the words a voice says");
   });
+  if (t.tryIt !== undefined && (!/^\/[a-z0-9./?=#&-]*$/.test(t.tryIt.href) || t.tryIt.label.trim() === "")) throw new Error("tutorials: " + t.id + " Try it needs a path in Lära and words");
   if (t.poster !== undefined && (t.poster < 1 || t.poster > t.steps.length)) throw new Error("tutorials: " + t.id + " poster is not one of its steps");
   return t;
 }

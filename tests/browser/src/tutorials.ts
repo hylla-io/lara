@@ -12,7 +12,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { HELP_TUTORIALS } from "../../../apps/lara-sida/src/help-catalog.ts";
-import { NOT_MADE } from "../../../apps/lara-sida/src/help-data.ts";
+import { clockText, NOT_MADE } from "../../../apps/lara-sida/src/help-data.ts";
 import { TUTORIALS } from "../../../tutorials/all.ts";
 import { indexVtt, parseManifest } from "../../../tutorials/manifest.ts";
 import { silenceWav } from "../../../tutorials/narration.ts";
@@ -94,9 +94,22 @@ const videoState = (page: Page) => page.evaluate(() => {
 });
 const currentChapter = (page: Page) => page.evaluate(() => [...document.querySelectorAll("#tut-chapters .row")].findIndex((b) => b.getAttribute("aria-current") === "true"));
 
-/** parts: the tutorials played, the Help page, or both (the suite runs the two as separate units, in parallel). */
-export async function tutorialSteps(suite: Suite, browser: Browser, shots: string, only: readonly string[] | null = null, parts: "all" | "play" | "help" = "all"): Promise<void> {
-  for (const l of parts === "help" ? [] : TUTORIALS) {
+/** The tutorials the first of the two play units plays (by number, from 1); the second plays the rest. Balanced by time. */
+export const PLAY_A_LAST = 7;
+
+/** One control is at least 44 by 44 points, by its box. */
+async function targets44(page: Page, selector: string, what: string): Promise<void> {
+  const small = await page.locator(selector).evaluateAll((list) => list.filter((e) => (e as HTMLElement).offsetParent !== null).map((e) => ({ name: e.getAttribute("aria-label") ?? e.id ?? e.textContent, r: e.getBoundingClientRect() })).filter((e) => e.r.width < 43.5 || e.r.height < 43.5).map((e) => e.name + " " + Math.round(e.r.width) + "x" + Math.round(e.r.height)));
+  assert(small.length === 0, what + ": targets under 44 points: " + small.join(", "));
+}
+
+/**
+ * parts: the tutorials played (all, or one of two halves), the Help page, or everything (the suite runs play-a,
+ * play-b and help as separate units, in parallel).
+ */
+export async function tutorialSteps(suite: Suite, browser: Browser, shots: string, only: readonly string[] | null = null, parts: "all" | "play" | "play-a" | "play-b" | "help" = "all"): Promise<void> {
+  const played = parts === "help" ? [] : parts === "play-a" ? TUTORIALS.filter((l) => l.number <= PLAY_A_LAST) : parts === "play-b" ? TUTORIALS.filter((l) => l.number > PLAY_A_LAST) : TUTORIALS;
+  for (const l of played) {
     if (l.tutorial.rebuilding === true || (only !== null && !only.includes(l.tutorial.id))) continue;
     await suite.step("tutorial " + l.number + " (" + l.tutorial.title + "): every step runs on the real pages", async () => {
       let watch: { take(): string[] } | null = null;
@@ -105,7 +118,7 @@ export async function tutorialSteps(suite: Suite, browser: Browser, shots: strin
     });
   }
 
-  if (only !== null || parts === "play") return;
+  if (only !== null || parts === "play" || parts === "play-a" || parts === "play-b") return;
   const server = await startServer();
   const media = await tempDir("lara-help-media-");
   try {
@@ -132,6 +145,10 @@ export async function tutorialSteps(suite: Suite, browser: Browser, shots: strin
             assert(((await page.textContent("#help-not-made")) ?? "") === NOT_MADE, "the not-made line: " + (await page.textContent("#help-not-made")));
             const rows = await page.locator("#help-list > li").count();
             assert(rows === HELP_TUTORIALS.length, "the list has " + rows + " rows for " + HELP_TUTORIALS.length + " tutorials");
+            // Each row says about how long it plays, from its narration, before a video is made.
+            const ends = await page.locator("#help-list .help-row-end").allTextContents();
+            assert(JSON.stringify(ends) === JSON.stringify(HELP_TUTORIALS.map((t) => clockText(t.estimateMs))), "the rows' lengths: " + ends.join(", "));
+            await targets44(page, "#help-list a.row", "the list");
             for (const t of HELP_TUTORIALS.filter((x) => x.rebuilding)) assert((await page.locator("#help-list > li", { hasText: t.title }).locator("a").count()) === 0, t.title + " is being rebuilt and still links somewhere");
             await page.screenshot({ path: join(shots, name + "-" + scheme + "-help-not-made.png") });
             assert((await sideways(page)) <= 0, "the list scrolls sideways");
@@ -148,6 +165,9 @@ export async function tutorialSteps(suite: Suite, browser: Browser, shots: strin
             assert(((await page.textContent("#tut-steps")) ?? "").includes(first.steps[0]!.say), "the first step's words are missing");
             assert(await page.locator("#help-read-note").isVisible(), "reading with no media does not say why there is no video");
             assert(!(await page.locator("#tut-to-watch").isVisible()), "Watch the video is offered with no video");
+            // Try it leads into the real place the tutorial shows.
+            assert(first.tryIt !== null && (await page.getAttribute("#tut-try", "href")) === first.tryIt.href && ((await page.textContent("#tut-try")) ?? "") === "Try it: " + first.tryIt.label, "Try it: " + (await page.getAttribute("#tut-try", "href")) + " " + (await page.textContent("#tut-try")));
+            await targets44(page, "#tut-try", "Try it");
             await page.screenshot({ path: join(shots, name + "-" + scheme + "-help-read-text.png") });
             noErrors(watch, "help no media " + name + " " + scheme);
           } finally {
@@ -179,6 +199,9 @@ export async function tutorialSteps(suite: Suite, browser: Browser, shots: strin
             assert(await page.locator("#tut-chapters .row").count() === made.chapters, "not one chapter a step");
             assert((await page.getAttribute("#tut-cc", "aria-checked")) === "true", "captions are not on at first");
             assert((await page.locator(".tut-bar .btn.primary").count()) === 1, "not one primary action");
+            assert((await page.locator("#help-one .btn.primary:visible").count()) === 1, "not one primary action on the page");
+            await targets44(page, "#tut-play, #tut-pos, #tut-cc, #tut-speed button, #tut-chapters .row, #tut-to-read, #tut-try", "the player");
+            assert(await page.locator("#tut-try").isVisible(), "no Try it under the player");
             await page.screenshot({ path: join(shots, name + "-" + scheme + "-help-watch.png") });
             await page.click("#tut-play");
             await eventually("the video plays", async () => (await videoState(page)).t > 0.3);

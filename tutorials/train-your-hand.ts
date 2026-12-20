@@ -2,11 +2,12 @@ import { tutorial } from "./format.ts";
 import { line } from "./handwriting.ts";
 import type { Kit } from "./kit.ts";
 import type { Locator } from "./pw.ts";
-import { palmOnNext, promptStrokes, promptText } from "./walk-writing.ts";
+import { promptStrokes, promptText } from "./walk-writing.ts";
 
 type Stored = { progress?: { entries?: Record<string, { status?: string }>; walk?: { patches?: Record<string, unknown[]> } } | null };
 const stored = async (kit: Kit): Promise<Stored> => (await (await kit.page.request.get(kit.base + "/api/hand")).json()) as Stored;
 const patchesOf = async (kit: Kit, letter: string): Promise<unknown[]> => (await stored(kit)).progress?.walk?.patches?.[letter] ?? [];
+const viewOf = async (kit: Kit): Promise<number[]> => ((await kit.page.getAttribute(".walk-stage", "data-view")) ?? "0,0,1").split(",").map(Number);
 const turned = async (kit: Kit): Promise<number> => Number(await kit.page.getAttribute(".walk-handle", "aria-valuenow"));
 
 /** Writes the word the walk asks for, with the Pencil, on its lines. */
@@ -47,6 +48,7 @@ export default tutorial({
   id: "train-your-hand",
   title: "Train your hand",
   summary: "Teach Lära your handwriting, so typed math can be shown in your own hand.",
+  tryIt: { href: "/hand.html", label: "Open My hand" },
   device: "ipad",
   poster: 4,
   async setup(page, kit) {
@@ -77,7 +79,7 @@ export default tutorial({
       },
     },
     {
-      say: "Tap Start training. The page fills the screen, with lines to write on, and asks for one word.",
+      say: "Tap Start training. The page fills the screen, with lines at a natural writing size. It asks for one word.",
       do: async (page, kit) => {
         await kit.tap("#start-train");
         await page.locator("#walk:not([hidden])").waitFor();
@@ -85,14 +87,27 @@ export default tutorial({
       },
     },
     {
-      say: "Write the word with your Pencil, as you always do.",
+      say: "Fingers move this page as they move a note. One finger pans, a pinch zooms, and two fingers turn it.",
+      hold: 400,
+      do: async (_page, kit) => {
+        const v0 = await viewOf(kit);
+        await kit.fingers([[520, 520]], { move: [-80, -40], label: "One finger drags", on: ".walk-stage" });
+        await kit.until("the page moved", async () => (await viewOf(kit))[0] !== v0[0]);
+        await kit.fingers([[420, 460], [620, 460]], { moves: [[-70, 0], [70, 0]], label: "Pinch", on: ".walk-stage" });
+        await kit.until("the page zoomed", async () => ((await viewOf(kit))[2] ?? 1) > 1.05);
+        await kit.fingers([[300, 420], [500, 420]], { moves: [[0, 0], [-10, 120]], label: "Two fingers turn the page", on: ".walk-stage" });
+        await kit.until("the page turned", async () => (await turned(kit)) > 20);
+      },
+    },
+    {
+      say: "Write the word with your Pencil, as you always do. On a turned page your letters are kept upright.",
       hold: 500,
       do: async (_page, kit) => {
         await writeWord(kit);
       },
     },
     {
-      say: "Tap Next. Lära takes in each letter, and asks for the next word.",
+      say: "Tap Next. Lära takes in each letter, and asks for the next word. Upright puts the page straight again.",
       do: async (_page, kit) => {
         const word = await next(kit);
         // Kept on the Mac. A letter the walk was unsure of is asked again alone later, so not every one need be taken yet.
@@ -100,36 +115,41 @@ export default tutorial({
           const e = (await stored(kit)).progress?.entries ?? {};
           return [...word].some((k) => e[k]?.status === "accepted");
         });
-      },
-    },
-    {
-      say: "A palm that lands on Next while you write never presses it. Again clears what you wrote.",
-      hold: 400,
-      do: async (page, kit) => {
-        const before = await promptText(page);
-        await kit.label("A palm on Next, while the Pencil writes");
-        await page.evaluate(palmOnNext, { penId: 4101, palmId: 4102 });
-        await page.locator(".walk-again:visible").waitFor();
-        kit.check((await promptText(page)) === before, "a palm pressed Next");
-        await kit.tap(".walk-again");
-        await kit.until("the writing cleared", async () => (await page.locator(".walk-ink path").count()) === 0);
-      },
-    },
-    {
-      say: "Turn the page with two fingers, as you turn paper. Write on it turned: your letters are kept upright.",
-      hold: 500,
-      do: async (_page, kit) => {
-        await kit.fingers([[300, 420], [500, 420]], { moves: [[0, 0], [-10, 120]], label: "Two fingers turn the page", on: ".walk-stage" });
-        await kit.until("the page turned", async () => (await turned(kit)) > 20);
-        await writeWord(kit);
-      },
-    },
-    {
-      say: "Tap Next to keep the word. Upright puts the page straight again.",
-      do: async (_page, kit) => {
-        await next(kit);
         await kit.tap(".walk-upright");
         await kit.until("upright", async () => (await turned(kit)) === 0);
+      },
+    },
+    {
+      say: "Made a slip? Tap Eraser, and rub it out. Undo brings it back.",
+      hold: 400,
+      do: async (page, kit) => {
+        const strokes = await promptStrokes(page);
+        await kit.write(strokes, { on: ".walk-stage" });
+        await page.locator(".walk-again:visible").waitFor();
+        // What the ink draws: a rub cuts or takes strokes, so the drawing changes even when the count does not.
+        const ink = (): Promise<string> => page.locator(".walk-ink").innerHTML();
+        const before = await ink();
+        const xs = strokes.flat().map((p) => p.x);
+        const ys = strokes.flat().map((p) => p.y);
+        const x = (Math.min(...xs) + Math.max(...xs)) / 2;
+        await kit.tap(".walk-eraser");
+        await kit.write([line([x, Math.min(...ys) - 12], [x + 4, Math.max(...ys) + 12], 12)], { on: ".walk-stage" });
+        await kit.until("rubbed out", async () => (await ink()) !== before);
+        await kit.tap(".walk-undo");
+        await kit.until("back again", async () => (await ink()) === before);
+        await kit.tap(".walk-pen");
+      },
+    },
+    {
+      say: "The Pen, tapped once more, opens its tips here too. Writing size makes the lines bigger or smaller.",
+      hold: 500,
+      do: async (page, kit) => {
+        await kit.tap(".walk-pen");
+        await page.locator("#walk-pen-panel").waitFor({ state: "visible" });
+        await kit.see(page.locator("#walk-pen-panel .tip").first());
+        await kit.see("#walk-zoom");
+        await kit.tap(".walk-pen");
+        await page.locator("#walk-pen-panel").waitFor({ state: "hidden" });
       },
     },
     {
@@ -192,18 +212,6 @@ export default tutorial({
         await kit.until("the word gap changed", async () => (await figs()) !== before);
         await kit.see(page.locator(".try-figs"));
         await kit.tap(undoIn(kit, "#try"));
-      },
-    },
-    {
-      say: "Pen and tip sets how the pen writes: its tip, width and pressure. Try it on the pad.",
-      hold: 600,
-      do: async (page, kit) => {
-        await row(kit, "#pen", "Pen and tip");
-        await kit.tap(page.getByRole("button", { name: "Pencil", exact: true }));
-        await kit.tap(page.getByRole("button", { name: "Firm press" }));
-        await page.locator(".pen-pad").scrollIntoViewIfNeeded();
-        await across(kit, ".pen-pad", [0.2, 0.6], [0.7, 0.45]);
-        await kit.until("the pad draws", async () => (await page.locator(".pen-pad path").count()) === 1);
       },
     },
   ],

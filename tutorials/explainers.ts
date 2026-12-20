@@ -5,6 +5,7 @@ export default tutorial({
   title: "Explainers and listening",
   summary: "Watch an explainer, add a voice at its price, and choose the voice.",
   device: "ipad",
+  tryIt: { href: "/paj.html", label: "Open Explainers" },
   poster: 2,
   async setup(page, kit) {
     await kit.go("/paj.html");

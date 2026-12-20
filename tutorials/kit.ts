@@ -37,6 +37,11 @@ export interface Kit {
    * canvas, or on another surface: on.
    */
   hold(points: readonly (readonly [number, number])[], what: string, done: () => Promise<boolean>, options?: { readonly label?: string; readonly on?: string }): Promise<void>;
+  /**
+   * A finger presses a control and drags it by some points (dx, dy) from its middle, as a size is dragged or the tools
+   * are moved by their grip. Recording, it rests at the end before it lifts, so what the drag shows (a size) is seen.
+   */
+  drag(target: Target, by: readonly [number, number], options?: { readonly label?: string }): Promise<void>;
   /** Drags a slider's thumb to a fraction of its width from the left (0 to 1), as a finger does. */
   slide(target: Target, fraction: number): Promise<void>;
   /**
@@ -195,6 +200,35 @@ const by = (i: number): [number, number] => a.moves?.[i] ?? [0, 0];
   a.points.forEach(([x, y], i) => fire("pointerup", a.ids + i, x + by(i)[0], y + by(i)[1], 0));
   if (a.stepMs > 0) await wait(350);
   for (const m of marks) m.remove();
+}
+
+/** Runs in the page: one finger on an element, from its middle by (dx, dy), then a rest, then the lift; the dot follows. */
+async function playDrag(e: Element, a: { by: [number, number]; id: number; stepMs: number; restMs: number; show: boolean }): Promise<void> {
+  const r = e.getBoundingClientRect();
+  const x0 = r.left + r.width / 2;
+  const y0 = r.top + r.height / 2;
+  const dot = document.getElementById("tut-dot");
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  const fire = (type: string, x: number, y: number, buttons: number) =>
+    e.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerId: a.id, pointerType: "touch", isPrimary: true, button: type === "pointermove" ? -1 : 0, buttons, pressure: buttons ? 0.5 : 0, width: 12, height: 12, clientX: x, clientY: y }));
+  const show = (x: number, y: number) => {
+    if (!a.show || !dot) return;
+    dot.style.transition = "opacity .15s";
+    Object.assign(dot.style, { left: x + "px", top: y + "px", width: "44px", height: "44px", margin: "-22px 0 0 -22px", opacity: "1" });
+  };
+  show(x0, y0);
+  fire("pointerdown", x0, y0, 1);
+  const steps = 12;
+  for (let k = 1; k <= steps; k++) {
+    if (a.stepMs > 0) await wait(a.stepMs);
+    const x = x0 + (a.by[0] * k) / steps;
+    const y = y0 + (a.by[1] * k) / steps;
+    fire("pointermove", x, y, 1);
+    show(x, y);
+  }
+  if (a.restMs > 0) await wait(a.restMs);
+  fire("pointerup", x0 + a.by[0], y0 + a.by[1], 0);
+  if (a.show && dot) dot.style.opacity = "0";
 }
 
 /** Runs in the page: touches that land on a surface and stay; their marks are kept until liftHeld. */
@@ -368,6 +402,16 @@ export function createKit(page: Page, options: KitOptions): Kit {
         await page.waitForTimeout(400);
         await page.evaluate(showChip, null);
       }
+    },
+    async drag(target, by, options = {}) {
+      const l = loc(target);
+      await l.waitFor({ state: "visible" });
+      await until("the palm window to pass", () => page.evaluate(() => performance.now() - ((window as unknown as { __tutPenUp?: number }).__tutPenUp ?? -1e9) > 700), 3000);
+      await point(l);
+      if (paced && options.label !== undefined) await page.evaluate(showChip, options.label);
+      await l.evaluate(playDrag, { by: [by[0], by[1]] as [number, number], id: (fingerIds += 10), stepMs: paced ? 45 : 0, restMs: paced ? 700 : 0, show: paced });
+      if (paced && options.label !== undefined) await page.evaluate(showChip, null);
+      await release();
     },
     async slide(target, fraction) {
       const l = loc(target);

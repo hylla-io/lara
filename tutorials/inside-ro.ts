@@ -8,6 +8,7 @@ export default tutorial({
   summary: "Add Lära to ro, the browser on your iPad or iPhone, and keep working with the Mac off.",
   device: "ipad",
   world: { pairing: true, macOff: true },
+  tryIt: { href: "/settings.html#zephium-sect", label: "Open Settings" },
   poster: 2,
   async setup(page, kit) {
     await kit.go("/settings.html");

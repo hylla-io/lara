@@ -11,6 +11,7 @@ export default tutorial({
   title: "Speech",
   summary: "Talk instead of typing: the words land in the box, names from your page spelled right.",
   device: "ipad",
+  tryIt: { href: "/settings.html#speech-sect", label: "Open Speech in Settings" },
   poster: 3,
   async setup(page, kit) {
     await seedTextSection(kit, PAGE, "sec-cs", { x: 140, y: 140, w: 420, h: 110 }, TEXT, [[160, 180], [300, 190], [520, 185]]);

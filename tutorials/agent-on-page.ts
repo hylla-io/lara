@@ -1,7 +1,7 @@
 import { tutorial } from "./format.ts";
 import type { Kit } from "./kit.ts";
-import { regionsOn, seedStroke, pickTool } from "./seed.ts";
-import { line, roughTriangle } from "./handwriting.ts";
+import { regionsOn, seedStroke } from "./seed.ts";
+import { line, loop, roughTriangle } from "./handwriting.ts";
 
 const PAGE = "agent-on-page";
 const SECTION = { x: 140, y: 460, w: 220, h: 90 };
@@ -22,6 +22,7 @@ export default tutorial({
   title: "The agent on the page",
   summary: "Ask the agent to tidy a drawing or move things back; every change is in the history.",
   device: "ipad",
+  tryIt: { href: "/", label: "Open the Library" },
   poster: 3,
   async setup(page, kit) {
     await seedStroke(kit, PAGE, "tri", roughTriangle(160, 140, 170).map((p) => [p.x, p.y] as const));
@@ -33,15 +34,19 @@ export default tutorial({
   },
   steps: [
     {
-      say: "This triangle was drawn by hand, a bit rough. The agent can help with the page.",
-      do: async (_page, kit) => {
-        await kit.see(".menu-btn");
+      say: "This triangle was drawn by hand, a bit rough. Tap Select, and draw a loop round it.",
+      do: async (page, kit) => {
+        await kit.tap('#toolpill [data-tool="select"]');
+        await kit.write([loop(120, 110, 250, 210)]);
+        await kit.see("#select-bar");
+        await kit.until("the triangle selected", async () => ((await page.textContent("#select-count")) ?? "").startsWith("1"));
       },
     },
     {
-      say: "Open the menu and tap Agent. Choose Do, so the agent acts on the page. The sheet says who answers, and what is sent.",
-      do: async (_page, kit) => {
-        await summon(kit);
+      say: "Tap Agent in the bar. It opens on Do, to act on what you chose. The sheet says who answers, and what is sent.",
+      do: async (page, kit) => {
+        await kit.tap("#select-agent");
+        await page.locator("#agent-sheet").waitFor({ state: "visible" });
         await kit.see("#agent-sends");
       },
     },
@@ -59,6 +64,7 @@ export default tutorial({
       hold: 400,
       do: async (_page, kit) => {
         await kit.tap("#agent-sheet [data-act='close-agent']");
+        if (await kit.page.locator("#select-done").isVisible()) await kit.tap("#select-done");
         await kit.fingers([[700, 620], [780, 630]], { label: "Two-finger tap" });
         await kit.until("the tidy taken back", async () => (await neat(kit)) === 0);
         await kit.fingers([[680, 620], [760, 632], [840, 624]], { label: "Three-finger tap" });
@@ -66,10 +72,10 @@ export default tutorial({
       },
     },
     {
-      say: "Now move a section by hand. Pick Select, and drag the section to the right.",
-      do: async (_page, kit) => {
+      say: "Now move a section by hand. With Select, drag the section to the right.",
+      do: async (page, kit) => {
         const x0 = await sectionX(kit);
-        await pickTool(kit, "select");
+        if ((await page.getAttribute('#toolpill [data-tool="select"]', "aria-pressed")) !== "true") await kit.tap('#toolpill [data-tool="select"]');
         await kit.write([line([SECTION.x + SECTION.w / 2, SECTION.y + 10], [SECTION.x + SECTION.w / 2 + 160, SECTION.y + 10], 16)]);
         await kit.until("the section moved", async () => Math.abs((await sectionX(kit)) - (x0 + 160)) < 0.5);
       },

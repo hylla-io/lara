@@ -1,55 +1,54 @@
 import { tutorial } from "./format.ts";
-import type { Page } from "./pw.ts";
-import { handwritten, line } from "./handwriting.ts";
+import { handwritten, loop } from "./handwriting.ts";
+import { regionsOn } from "./seed.ts";
 
-const PAGE = "first-page";
-
-interface Region {
-  readonly id: string;
-  readonly state: string;
-  readonly show?: string;
-}
-const regions = async (kit: { page: Page; base: string }): Promise<Region[]> =>
-  ((await (await kit.page.request.get(kit.base + "/api/canvas?page=" + PAGE)).json()) as { regions: Region[] }).regions;
+/** The note this tutorial makes: New note opens it. */
+let note = "";
 
 export default tutorial({
   id: "first-page",
   title: "Your first page",
-  summary: "Write with the Pencil, mark it, and turn it into typed math.",
+  summary: "Start a note, write with the Pencil, and turn it into typed math.",
   device: "ipad",
   world: { readsAs: "x^2 + 1 = 5" },
-  poster: 4,
+  tryIt: { href: "/", label: "Open the Library" },
+  poster: 6,
   async setup(page, kit) {
-    await kit.go("/?page=" + PAGE);
-    await page.locator("#ink").waitFor();
+    await kit.go("/");
+    await page.locator("html[data-library-ready]").waitFor({ state: "attached" });
+    await page.locator("html[data-library-drawing]").waitFor({ state: "detached" });
   },
   steps: [
     {
-      say: "This is your notebook. It is one big page. The small button in the corner is the menu.",
-      do: async (_page, kit) => {
-        await kit.see(".menu-btn");
+      say: "Lära opens on your Library. Tap New note to start a page.",
+      do: async (page, kit) => {
+        await kit.tap("#lib-new-note");
+        await page.waitForURL((u) => u.searchParams.get("page") !== null);
+        await page.locator("#ink").waitFor();
+        note = new URL(page.url()).searchParams.get("page")!;
+        await kit.see("#toolpill");
       },
     },
     {
       say: "Write with your Pencil, as on paper. Here we write x squared plus one equals five.",
       do: async (page, kit) => {
-        const { strokes } = handwritten("x^2 + 1 = 5", { x: 140, y: 190 }, 52);
+        const { strokes } = handwritten("x^2 + 1 = 5", { x: 160, y: 190 }, 52);
         await kit.write(strokes);
         await kit.until("the ink on the page", async () => /Canvas, [1-9]\d* stroke/.test((await page.getAttribute("#ink", "aria-label")) ?? ""));
       },
     },
     {
-      say: "To turn writing into text, open the menu. Then tap Mark to convert.",
-      do: async (page, kit) => {
-        await kit.menu();
-        await kit.tap('#shell-menu [data-tool="section"]');
-        await page.locator("#shell-menu").waitFor({ state: "hidden" });
+      say: "To turn writing into typed math, tap Select on the tools. Then draw a loop round your writing.",
+      do: async (_page, kit) => {
+        await kit.tap('#toolpill [data-tool="select"]');
+        await kit.write([loop(130, 150, 420, 150)]);
+        await kit.see("#select-bar");
       },
     },
     {
-      say: "Now draw a box round your writing, from one corner to the other.",
-      do: async (page, kit) => {
-        await kit.write([line([110, 160], [520, 300], 24)]);
+      say: "A bar comes up beside it. Tap Convert.",
+      do: async (_page, kit) => {
+        await kit.tap("#select-section");
         await kit.see("#region-menu");
       },
     },
@@ -61,31 +60,11 @@ export default tutorial({
       },
     },
     {
-      say: "A model reads a picture of the box. The typed math now stands where your ink was.",
+      say: "A model reads a picture of your writing. The typed math now stands where your ink was. Your ink is kept under it.",
       hold: 800,
-      do: async (page, kit) => {
-        await kit.until("the section converted", async () => (await regions(kit))[0]?.state === "converted");
+      do: async (_page, kit) => {
+        await kit.until("the section converted", async () => (await regionsOn(kit, note))[0]?.state === "converted");
         await kit.see("#overlay [data-plate] svg.math");
-      },
-    },
-    {
-      say: "Your ink is kept. Tap the section. A small handle appears. Tap it to open the card. Show my ink brings your writing back.",
-      do: async (page, kit) => {
-        const r = (await regions(kit))[0]!;
-        await kit.openHandle('#overlay .handle[aria-controls="card-' + r.id + '"]');
-        await kit.tap("#card-" + r.id + ' [data-act="show-ink"]');
-        await page.locator('#overlay [data-plate="' + r.id + '"]').waitFor({ state: "detached" });
-        await kit.until("the ink shown, kept on the Mac", async () => (await regions(kit))[0]?.show === "ink");
-      },
-    },
-    {
-      say: "Tap it once more, and the typed math is back. Nothing you write is ever lost.",
-      hold: 600,
-      do: async (page, kit) => {
-        const r = (await regions(kit))[0]!;
-        await kit.tap("#card-" + r.id + ' [data-act="show-ink"]');
-        await kit.see('#overlay [data-plate="' + r.id + '"]');
-        await kit.key("Escape");
       },
     },
   ],

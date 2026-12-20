@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ALL_CAPS_KEY } from "./hand-caps.ts";
 import { DEFAULT_PEN, PEN_PROFILE_KEY } from "./pen-profile.ts";
+import { ERASER_PT } from "./eraser-size.ts";
 import { createWritingStore, DEFAULT_WRITING, effectiveWriting, type LocalStore, MAC_DID_NOT_KEEP, parseWriting, SAVED_EVERYWHERE, SAVED_HERE, WRITING_HERE_KEY, WRITING_SHARED_KEY, writingPart } from "./writing-settings.ts";
 
 function memory(init: Record<string, string> = {}): LocalStore & { all: Map<string, string> } {
@@ -27,16 +28,16 @@ function mac(keeps = true) {
 describe("the writing setting", () => {
   test("reads what it can", () => {
     expect(parseWriting(null)).toEqual(DEFAULT_WRITING);
-    expect(parseWriting('{"pen":{"tip":"pencil"},"allCaps":true}')).toEqual({ pen: { ...DEFAULT_PEN, tip: "pencil" }, allCaps: true });
+    expect(parseWriting('{"pen":{"tip":"pencil"},"allCaps":true}')).toEqual({ pen: { ...DEFAULT_PEN, tip: "pencil" }, allCaps: true, eraser: ERASER_PT.start });
     expect(parseWriting({ allCaps: "yes" }).allCaps).toBe(false);
   });
 
   test("this device's own wins, then the shared one, then what the device kept before", () => {
     const local = memory({ [PEN_PROFILE_KEY]: JSON.stringify({ ...DEFAULT_PEN, width: 4 }), [ALL_CAPS_KEY]: "true" });
-    expect(effectiveWriting(undefined, local)).toEqual({ writing: { pen: { ...DEFAULT_PEN, width: 4 }, allCaps: true }, here: false });
+    expect(effectiveWriting(undefined, local)).toEqual({ writing: { pen: { ...DEFAULT_PEN, width: 4 }, allCaps: true, eraser: ERASER_PT.start }, here: false });
     expect(effectiveWriting({ allCaps: false, pen: { tip: "fineliner" } }, local).writing.pen.tip).toBe("fineliner");
     local.set(WRITING_HERE_KEY, JSON.stringify({ allCaps: true, pen: { tip: "pencil" } }));
-    expect(effectiveWriting({ allCaps: false }, local)).toEqual({ writing: { pen: { ...DEFAULT_PEN, tip: "pencil" }, allCaps: true }, here: true });
+    expect(effectiveWriting({ allCaps: false }, local)).toEqual({ writing: { pen: { ...DEFAULT_PEN, tip: "pencil" }, allCaps: true, eraser: ERASER_PT.start }, here: true });
   });
 
   test("a change is shared, Only on this device keeps it here and puts the others back, Use everywhere shares it again", async () => {
@@ -71,5 +72,15 @@ describe("the writing setting", () => {
     expect(await store.set({ ...DEFAULT_WRITING, allCaps: true })).toEqual({ words: MAC_DID_NOT_KEEP, offer: "everywhere" });
     expect(store.here()).toBe(true);
     expect(store.now().allCaps).toBe(true);
+  });
+});
+
+describe("the eraser's size rides in the writing setting", () => {
+  test("a dragged size is read back, kept to its range, and sent with the rest", () => {
+    expect(parseWriting({ eraser: 22.5 }).eraser).toBe(22.5);
+    expect(parseWriting({ eraser: 500 }).eraser).toBe(ERASER_PT.max);
+    expect(parseWriting({ eraser: "big" }).eraser).toBe(ERASER_PT.start);
+    expect(parseWriting({}).eraser).toBe(ERASER_PT.start);
+    expect(writingPart({ ...DEFAULT_WRITING, eraser: 30 }).eraser).toBe(30);
   });
 });

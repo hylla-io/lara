@@ -19,39 +19,48 @@ import { type PenPoint, playMany } from "./strokes.ts";
 
 let nextPointer = 700;
 
-/** Runs in the page: the walk's lines in the sheet's units, and how the sheet shows on the stage. */
-function walkGeometry(): { baseline: number; xHeight: number; size: number; m: [number, number, number, number, number, number]; text: string } {
+export interface WalkLine {
+  readonly text: string;
+  readonly x0: number;
+  readonly x1: number;
+  readonly baseline: number;
+  readonly xHeight: number;
+}
+
+/** Runs in the page: the walk's ruled lines in page units, and how the page shows on the stage (zoomed, panned, turned or not). */
+export function walkGeometry(): { lines: WalkLine[]; m: [number, number, number, number, number, number]; text: string } {
   const stage = document.querySelector(".walk-stage")!.getBoundingClientRect();
   const guides = document.querySelector("#walk .walk-guides") as SVGSVGElement;
-  const base = Number(document.querySelector("#walk .walk-base")?.getAttribute("y1"));
-  const x = Number(document.querySelector("#walk .walk-x")?.getAttribute("y1"));
-  const vb = (guides.getAttribute("viewBox") ?? "0 0 0 0").split(" ").map(Number);
+  const lines = [...document.querySelectorAll<SVGGElement>("#walk .walk-line")].map((g) => ({ text: g.dataset.text ?? "", x0: Number(g.dataset.x0), x1: Number(g.dataset.x1), baseline: Number(g.dataset.baseline), xHeight: Number(g.dataset.xHeight) }));
   const c = guides.getScreenCTM()!;
-  return { baseline: base, xHeight: base - x, size: vb[2] ?? 0, m: [c.a, c.b, c.c, c.d, c.e - stage.left, c.f - stage.top], text: document.querySelector("#walk-text")?.textContent ?? "" };
+  return { lines, m: [c.a, c.b, c.c, c.d, c.e - stage.left, c.f - stage.top], text: document.querySelector("#walk-text")?.textContent ?? "" };
 }
 
-/** The prompt written in the built-in hand on the walk's lines, centred, as strokes in the stage's pixels. */
-export async function promptStrokes(page: Page, text?: string): Promise<PenPoint[][]> {
+/** Page points to the stage's pixels, as the page itself draws them. */
+export const onStage = (m: readonly number[], x: number, y: number): { x: number; y: number } => ({ x: m[0]! * x + m[2]! * y + m[4]!, y: m[1]! * x + m[3]! * y + m[5]! });
+
+/** The prompt written in the built-in hand on the walk's ruled lines, each line from its start, as strokes in the stage's pixels. Only the lines asked for. */
+export async function promptStrokes(page: Page, text?: string, only?: readonly number[]): Promise<PenPoint[][]> {
   const g = await page.evaluate(walkGeometry);
-  const what = text ?? g.text;
-  const size = g.xHeight / BUILTIN_HAND.metrics.xHeight;
-  const probe = write(what, BUILTIN_HAND, { seed: 9, x: 0, y: g.baseline, size, settings: { jitterScale: 0.4 } });
-  const right = Math.max(...probe.strokes.flatMap((s) => s.samples.map((q) => q.x)));
-  const w = write(what, BUILTIN_HAND, { seed: 9, x: g.size / 2 - right / 2, y: g.baseline, size, settings: { jitterScale: 0.4 } });
-  // Where each sheet point shows on screen, as the page itself draws it (turned or not).
-  const [a, b, c, d, e, f] = g.m;
-  return w.strokes.map((s) => s.samples.map((q) => ({ x: a * q.x + c * q.y + e, y: b * q.x + d * q.y + f, pressure: Math.max(0.15, Math.min(0.9, q.pressure)) })));
+  const lines = text !== undefined ? [{ ...g.lines[0]!, text }] : g.lines;
+  return lines.flatMap((l, i) => {
+    if (only !== undefined && !only.includes(i)) return [];
+    const size = l.xHeight / BUILTIN_HAND.metrics.xHeight;
+    const w = write(l.text, BUILTIN_HAND, { seed: 9 + i, x: l.x0 + l.xHeight * 0.4, y: l.baseline, size, settings: { jitterScale: 0.4 } });
+    return w.strokes.map((s) => s.samples.map((q) => ({ ...onStage(g.m, q.x, q.y), pressure: Math.max(0.15, Math.min(0.9, q.pressure)) })));
+  });
 }
 
-/** Writes the current prompt on the walk's surface with the Pencil. */
-export async function writeCurrent(page: Page, text?: string): Promise<void> {
-  const strokes = await promptStrokes(page, text);
+/** Writes the current prompt (or only some of its lines) on the walk's surface with the Pencil. */
+export async function writeCurrent(page: Page, text?: string, only?: readonly number[]): Promise<void> {
+  const strokes = await promptStrokes(page, text, only);
   await page.evaluate(playMany, { selector: ".walk-stage", strokes, firstPointerId: nextPointer });
   nextPointer += strokes.length + 1;
   await page.locator(".walk-again:visible").waitFor();
 }
 
-export const promptText = async (page: Page): Promise<string> => (await page.textContent("#walk-text")) ?? "";
+/** The prompt as asked, its lines joined again. */
+export const promptText = async (page: Page): Promise<string> => ((await page.textContent("#walk-text")) ?? "").replace(/\n/g, " ");
 
 /** Writes the current prompt and presses Next; resolves when the next prompt shows. */
 export async function writeAndNext(page: Page): Promise<string> {
@@ -62,13 +71,13 @@ export async function writeAndNext(page: Page): Promise<string> {
   return before;
 }
 
-type Stored = { progress?: { entries?: Record<string, { status?: string; samples?: { baseline: number; xHeight: number; strokes: { samples: { x: number; y: number }[] }[] }[] }>; walk?: { patches?: Record<string, unknown[]>; handEdits?: unknown[]; setup?: { allCaps?: boolean }; turn?: number } } | null };
+type Stored = { progress?: { entries?: Record<string, { status?: string; samples?: { baseline: number; xHeight: number; scale?: number; strokes: { samples: { x: number; y: number }[] }[] }[] }>; walk?: { patches?: Record<string, unknown[]>; handEdits?: unknown[]; setup?: { allCaps?: boolean }; turn?: number; zoom?: number } } | null };
 export async function stored(page: Page, base: string): Promise<Stored> {
   return (await (await page.request.get(base + "/api/hand")).json()) as Stored;
 }
 
 /** Runs in the page: pointer events of one kind on an element, with a click after a touch, as a finger makes. */
-function fire(args: { selector: string; type: string; pointerType: "pen" | "touch"; pointerId: number; x?: number; y?: number; click?: boolean }): void {
+export function fire(args: { selector: string; type: string; pointerType: "pen" | "touch"; pointerId: number; x?: number; y?: number; click?: boolean }): void {
   const t = document.querySelector(args.selector)!;
   const r = t.getBoundingClientRect();
   const x = r.left + (args.x ?? r.width / 2);
@@ -100,7 +109,7 @@ export async function handSteps(suite: SuiteType, page: Page, base: string, watc
     noErrors(watch, "opening /hand.html");
   });
 
-  await suite.step("hand: the walk fills the screen with the prompt, its lines, and only Next and ✕ on the left", async () => {
+  await suite.step("hand: the walk fills the screen with the prompt, its lines, and only the pen, Next and ✕ on the left", async () => {
     await page.click("#start-train");
     await page.locator("#walk:not([hidden])").waitFor();
     const box = await page.locator("#walk").boundingBox();
@@ -109,7 +118,7 @@ export async function handSteps(suite: SuiteType, page: Page, base: string, watc
     assert((await promptText(page)) === "the", "the first prompt is " + (await promptText(page)));
     assert((await page.locator(".walk-guides line").count()) === 4, "not four guide lines");
     const shown = await page.locator("#walk button:visible").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim() ?? ""));
-    assert(JSON.stringify(shown) === JSON.stringify(["Stop here and see my hand", "Next", "Turn the page"]), "the walk shows " + shown.join(", "));
+    assert(JSON.stringify(shown) === JSON.stringify(["Write with the pen", "Stop here and see my hand", "Next", "Turn the page"]), "the walk shows " + shown.join(", "));
     const next = await page.locator(".walk-next").boundingBox();
     assert(next !== null && next.x + next.width < view.width / 4, "Next is not on the side away from a right hand");
     assert(await page.locator("#app").evaluate((a) => (a as HTMLElement).inert), "the page under the walk is not inert");
@@ -174,8 +183,9 @@ export async function handSteps(suite: SuiteType, page: Page, base: string, watc
     const turned = Number(await page.getAttribute(".walk-handle", "aria-valuenow"));
     assert(turned > 20 && turned < 60, "two fingers did not twist the page: " + turned);
     await page.click(".walk-upright");
+    await eventually("upright after the twist", async () => (await page.getAttribute(".walk-handle", "aria-valuenow")) === "0");
     // Upright is kept on the server before the next step: later steps on this server open the walk as it was left.
-    await eventually("upright kept", async () => (await stored(page, base)).progress?.walk?.turn === 0, 10_000);
+    await eventually("the upright page kept with the hand", async () => (await stored(page, base)).progress?.walk?.turn === 0, 10_000);
     noErrors(watch, "turning the page");
   });
 

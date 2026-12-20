@@ -121,6 +121,8 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         await page.locator(".cmap-band", { hasText: "This idea" }).waitFor();
         await page.locator(".cmap-card", { hasText: "The value a function approaches near a point." }).waitFor();
         assert((await page.locator(".cnode").count()) === 3, "the concept's map is not it and its two neighbours");
+        // The concept asks for its explainers as it opens: a reload while that is on its way cancels it.
+        await page.waitForLoadState("networkidle");
         await page.reload();
         await page.locator(".cmap-band", { hasText: "This idea" }).waitFor();
         await shot("map-concept", false);

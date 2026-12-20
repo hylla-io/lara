@@ -4,19 +4,25 @@
  * new pages: kept in the Mac's settings (lara-delat Settings.writing), with "Only on this device" to
  * keep a device's own (under WRITING_HERE_KEY), and "Use everywhere" to share it again.
  *
+ * The eraser's size (in points, eraser-size.ts) rides in the same setting, so a size dragged in
+ * training or in the notebook is the one every device uses.
+ *
  * Training ("My hand" › Pen and tip) and the notebook (≡ › More › Pen) read and write the same
  * setting, through the same view (hand-try-view.ts mountPen). Before a device has the setting, what
  * it kept on its own before (the pen under "lara-pen-profile", all caps under "hand.allCaps") is used.
  */
 import { ALL_CAPS_KEY } from "./hand-caps.ts";
 import { DEFAULT_PEN, parsePenProfile, PEN_PROFILE_KEY, type PenProfile } from "./pen-profile.ts";
+import { ERASER_PT, parseEraserPt } from "./eraser-size.ts";
 
 export interface Writing {
   readonly pen: PenProfile;
   readonly allCaps: boolean;
+  /** The eraser's size in points (eraser-size.ts); the start size until one is dragged. */
+  readonly eraser: number;
 }
 
-export const DEFAULT_WRITING: Writing = { pen: DEFAULT_PEN, allCaps: false };
+export const DEFAULT_WRITING: Writing = { pen: DEFAULT_PEN, allCaps: false, eraser: ERASER_PT.start };
 
 /** This device's own writing setting, when it keeps one ("Only on this device"). */
 export const WRITING_HERE_KEY = "lara.writing.thisDevice";
@@ -34,12 +40,12 @@ export function parseWriting(value: unknown): Writing {
   }
   if (typeof v !== "object" || v === null || Array.isArray(v)) return DEFAULT_WRITING;
   const o = v as Record<string, unknown>;
-  return { pen: parsePenProfile(o.pen), allCaps: o.allCaps === true };
+  return { pen: parsePenProfile(o.pen), allCaps: o.allCaps === true, eraser: parseEraserPt(o.eraser) };
 }
 
 /** The setting as the Mac keeps it: a small JSON object. */
-export function writingPart(w: Writing): { pen: PenProfile; allCaps: boolean } {
-  return { pen: { ...w.pen }, allCaps: w.allCaps };
+export function writingPart(w: Writing): { pen: PenProfile; allCaps: boolean; eraser: number } {
+  return { pen: { ...w.pen }, allCaps: w.allCaps, eraser: w.eraser };
 }
 
 export interface LocalStore {
@@ -60,7 +66,7 @@ export function effectiveWriting(shared: unknown, local: LocalStore): { readonly
   const cached = local.get(WRITING_SHARED_KEY);
   if (cached !== null) return { writing: parseWriting(cached), here: false };
   const pen = local.get(PEN_PROFILE_KEY);
-  return { writing: { pen: pen === null ? DEFAULT_PEN : parsePenProfile(pen), allCaps: local.get(ALL_CAPS_KEY) === "true" }, here: false };
+  return { writing: { pen: pen === null ? DEFAULT_PEN : parsePenProfile(pen), allCaps: local.get(ALL_CAPS_KEY) === "true", eraser: ERASER_PT.start }, here: false };
 }
 
 export interface WritingSaid {

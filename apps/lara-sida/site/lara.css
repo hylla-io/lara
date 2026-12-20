@@ -924,3 +924,23 @@ span.bmath{display:block}
 .m-check .btn[aria-disabled=true]{opacity:.6}
 .m-steps{margin:8px 0 0;padding:0;list-style:none}
 .m-steps li{padding:8px 0;border-bottom:1px solid var(--line)}
+
+/* ---- the pen's tips and sizes (tip-icons.ts, size-slider.ts): "My hand" › Pen and tip, the walk, and the notebook's ≡ › More › Pen ---- */
+.tip-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5rem,1fr));gap:8px}
+.tip-card{position:relative;display:grid;grid-template-columns:28px 1fr;grid-template-areas:"i n" "s s";align-items:center;gap:2px 8px;min-height:44px;padding:8px 10px;border:1px solid var(--line-2);border-radius:var(--r-s);background:var(--paper);color:var(--ink);text-align:left;font:inherit}
+.tip-card .tip-icon{grid-area:i;width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.tip-card .tip-name{grid-area:n;font-weight:560}
+.tip-card .tip-line{grid-area:s;display:block;color:var(--ink)}
+.tip-card .tip-sample{display:block;width:100%;max-width:150px;height:30px}
+.tip-card .tip-tick{position:absolute;top:6px;right:8px;font-weight:700;visibility:hidden}
+.tip-card[aria-pressed=true]{border:2.5px solid var(--ink);padding:6.5px 8.5px}
+.tip-card[aria-pressed=true] .tip-tick{visibility:visible}
+.tip-card:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.width-num{display:inline-flex;align-items:center;justify-content:flex-end;gap:8px}
+.width-dot{display:inline-block;border-radius:50%;background:var(--ink);flex:none}
+.size-slider{position:relative;width:44px;height:168px;display:grid;place-items:center;touch-action:none;cursor:ns-resize;border-radius:22px}
+.size-slider:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.size-track{position:relative;width:4px;height:140px;border-radius:2px;background:var(--line-2)}
+.size-thumb{position:absolute;left:50%;transform:translate(-50%,50%);border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--paper)}
+.size-ring{position:fixed;z-index:90;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:50%;border:1.5px solid var(--ink);background:color-mix(in srgb,var(--ink) 8%,transparent);pointer-events:none}
+.size-ring[hidden]{display:none}

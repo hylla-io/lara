@@ -1,12 +1,20 @@
 /**
- * Where the walk's lines sit: one row of guide lines across the turned sheet, sized so the prompt
- * fits across the screen with room to spare, never smaller than a comfortable writing size. Pure.
+ * Where the walk's lines sit: ruled lines at a natural handwriting size (hand-surface.ts), as many
+ * as the prompt needs. A prompt longer than a line is wrapped at its spaces onto the next line,
+ * as on paper; each line has its own guides (cap, x-height, baseline, descender). Written strokes
+ * are given back to the line they were written on. Pure.
  */
 import { DEFAULT_METRICS, type HandMetrics } from "handstil";
+import type { Stroke } from "linje";
 import type { Handed } from "./hand-walk.ts";
 
-export interface WalkGuides {
-  /** In the sheet's units (CSS pixels), y down. */
+/** One ruled line on the page, in page units, y down. */
+export interface RuledLine {
+  /** The part of the prompt written on this line. */
+  readonly text: string;
+  /** Where the line starts and ends. */
+  readonly x0: number;
+  readonly x1: number;
   readonly baseline: number;
   readonly xLine: number;
   readonly capLine: number;
@@ -14,18 +22,70 @@ export interface WalkGuides {
   readonly xHeight: number;
 }
 
-/** The x-height for a prompt on a w by h stage: a share of the width per character, held between two sizes. */
-export function walkXHeight(w: number, h: number, text: string): number {
-  const n = Math.max(3, Array.from(text).length);
-  const across = (w * 0.8) / (n * 0.62);
-  return Math.round(Math.max(16, Math.min(across, h * 0.14, 96)));
+/** The room one written character takes, in x-heights: a generous handwriting width, spaces included. */
+export const CHAR_ADVANCE = 1.3;
+/** From one baseline to the next, in x-heights: room for capitals above and tails below. */
+export const LINE_PITCH = 3.6;
+/** A line is never shorter than this many characters, nor longer. */
+export const MIN_LINE_CHARS = 6;
+export const MAX_LINE_CHARS = 48;
+
+/** The width a line gets for a stage `stageWidth` CSS pixels wide at a zoom, leaving room for the controls. */
+export function lineWidthFor(stageWidth: number, zoom: number, xHeight: number, reserve = 92): number {
+  const per = xHeight * CHAR_ADVANCE;
+  const fit = (Math.max(0, stageWidth - reserve) / Math.max(0.01, zoom)) / per;
+  return Math.ceil(Math.min(MAX_LINE_CHARS, Math.max(MIN_LINE_CHARS, Math.floor(fit))) * per);
 }
 
-/** The guide lines on a sheet of side `size`: the baseline a little below its middle. */
-export function walkGuides(size: number, xHeight: number, metrics: HandMetrics = DEFAULT_METRICS): WalkGuides {
-  const baseline = Math.round(size / 2 + xHeight * 0.6);
+/** The prompt's words in lines of at most `chars` characters; a word longer than a line has a line of its own. */
+export function wrapWords(text: string, chars: number): string[] {
+  const words = text.split(/ +/).filter((w) => w !== "");
+  const out: string[] = [];
+  let line = "";
+  for (const w of words) {
+    const next = line === "" ? w : line + " " + w;
+    if (line !== "" && Array.from(next).length > chars) {
+      out.push(line);
+      line = w;
+    } else line = next;
+  }
+  if (line !== "" || out.length === 0) out.push(line);
+  return out;
+}
+
+/** The ruled lines for a prompt: the first baseline at y 0, each line `width` long from x 0. */
+export function walkLines(text: string, width: number, xHeight: number, metrics: HandMetrics = DEFAULT_METRICS): RuledLine[] {
+  const chars = Math.max(1, Math.floor(width / (xHeight * CHAR_ADVANCE) + 1e-9));
   const unit = xHeight / metrics.xHeight;
-  return { baseline, xLine: baseline - xHeight, capLine: baseline - unit * metrics.capHeight, descender: baseline + unit * metrics.descent, xHeight };
+  return wrapWords(text, chars).map((t, i) => {
+    const baseline = Math.round(i * LINE_PITCH * xHeight * 100) / 100;
+    return { text: t, x0: 0, x1: width, baseline, xLine: baseline - xHeight, capLine: baseline - unit * metrics.capHeight, descender: baseline + unit * metrics.descent, xHeight };
+  });
+}
+
+/** The line a stroke was written on: the one whose x-height band its middle is nearest. */
+export function lineOf(stroke: Pick<Stroke, "samples">, lines: readonly RuledLine[]): number {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const q of stroke.samples) {
+    lo = Math.min(lo, q.y);
+    hi = Math.max(hi, q.y);
+  }
+  if (lo === Infinity || lines.length === 0) return 0;
+  const mid = (lo + hi) / 2;
+  let best = 0;
+  for (let i = 1; i < lines.length; i++) {
+    const d = (l: RuledLine): number => Math.abs(mid - (l.baseline - l.xHeight / 2));
+    if (d(lines[i]!) < d(lines[best]!)) best = i;
+  }
+  return best;
+}
+
+/** The strokes of each line, in the order written. */
+export function strokesByLine(strokes: readonly Stroke[], lines: readonly RuledLine[]): Stroke[][] {
+  const out: Stroke[][] = lines.map(() => []);
+  for (const s of strokes) out[lineOf(s, lines)]?.push(s);
+  return out;
 }
 
 /** The controls sit on the side away from the writing hand, where the palm does not rest. */

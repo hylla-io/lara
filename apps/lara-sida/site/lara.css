@@ -912,3 +912,15 @@ span.bmath{display:block}
 #models-list .more>summary{padding:0 10px;margin:0 -10px;border-radius:var(--r-s)}
 /* A legend's own 2 px of padding put its words off the line every other label keeps. */
 .choices>legend{padding-left:0;padding-right:0}
+
+/* "Let it think" and the reader's self-check (models-think-view.ts, reader-check-view.ts): a quiet switch, and a
+   Test button with each call of the test as a line under it. */
+.m-think{margin:4px 0}
+.m-think .switch{display:inline-block}
+.m-check{margin:12px 0 4px}
+.m-check>p{margin:0 0 8px}
+.m-check>.btn{margin-bottom:8px}
+.m-check>p:empty{display:none}
+.m-check .btn[aria-disabled=true]{opacity:.6}
+.m-steps{margin:8px 0 0;padding:0;list-style:none}
+.m-steps li{padding:8px 0;border-bottom:1px solid var(--line)}

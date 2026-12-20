@@ -12,13 +12,14 @@ const START: StartModels = {
 describe("the choice used now", () => {
   test("with nothing saved, every job is as the Mac was started", () => {
     expect(effectiveModels(START, {})).toEqual({
-      read: START.read,
+      read: { ...START.read, think: false },
       tutor: START.tutor,
       explainer: "same-as-tutor",
       meaning: START.meaning,
       listen: "apple-dictation",
       fix: "none",
       agent: "same-as-tutor",
+      fixThink: false,
     });
   });
 
@@ -33,11 +34,11 @@ describe("the choice used now", () => {
 
   test("a saved part wins over the start; the parts not saved stay as started", () => {
     const e = effectiveModels(START, { read: { route: "openrouter", model: "vendor/other" } });
-    expect(e.read).toEqual({ route: "openrouter", model: "vendor/other", fallbacks: ["vendor/b"], providers: ["wafer", "together"] });
+    expect(e.read).toEqual({ route: "openrouter", model: "vendor/other", fallbacks: ["vendor/b"], providers: ["wafer", "together"], think: false });
   });
 
   test("moving reading to Claude Code takes haiku and drops OpenRouter's parts", () => {
-    expect(effectiveModels(START, { read: { route: "claude-code" } }).read).toEqual({ route: "claude-code", model: "haiku", fallbacks: [], providers: [] });
+    expect(effectiveModels(START, { read: { route: "claude-code" } }).read).toEqual({ route: "claude-code", model: "haiku", fallbacks: [], providers: [], think: false });
   });
 
   test("the tutor through OpenRouter, and explainers with their own model", () => {

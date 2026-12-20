@@ -284,6 +284,11 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
 
     await suite.step("notebook menu (" + name + "): the button's corner is kept, and the panel's search finds a typed block", async () => {
       await chooseTool(page, "text");
+      // A card left open: the first press on the paper only puts it away; the next places the block.
+      if ((await page.locator("#overlay .result:not([hidden])").count()) > 0) {
+        await tapAt(page, 200, 500);
+        await eventually("the card put away", async () => (await page.locator("#overlay .result:not([hidden])").count()) === 0);
+      }
       await tapAt(page, 200, 500);
       await page.locator("#new-text").fill("Pythagoras with $a^2 + b^2 = c^2$");
       await page.locator(".new-text").getByRole("button", { name: "Save" }).click();

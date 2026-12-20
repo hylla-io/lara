@@ -43,13 +43,16 @@ import { funTopicSteps } from "./fun-topics.ts";
 import { noteAgentSteps } from "./note-agent.ts";
 import { pageAgentSteps } from "./page-agent.ts";
 import { firstUseSteps } from "./first-use.ts";
+import { touchTapSteps } from "./touch-taps.ts";
 import { zephiumPairSteps } from "./zephium-pair.ts";
 import { modelsSteps } from "./models.ts";
 import { a11yLog, a11ySteps, proofLeanSteps, syncConflictSteps } from "./sync-and-a11y.ts";
 import { brandSteps } from "./brand.ts";
 import { speechSteps } from "./speech.ts";
 import { projectSteps } from "./projects.ts";
+import { feelSteps } from "./notebook-feel.ts";
 import { roFixesSteps } from "./ro-fixes.ts";
+import { readerRoomSteps } from "./reader-room.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -213,6 +216,8 @@ async function main(): Promise<number> {
     // 12b. The agent on the page, on its own server with a fake agent model, and with none: tidy, undo by fingers, drags, history.
     await pageAgentSteps(suite, browser, shots);
     await firstUseSteps(suite, browser, shots);
+    // 12c. Touch as met on a real iPad, fresh storage: who draws with a finger, quiet taps, no mark from a press that closes.
+    await touchTapSteps(suite, browser, shots);
     // 13. Settings › Zephium on its own server with an https name: pairing from the page, the code, Paired devices, and inside Zephium.
     await zephiumPairSteps(suite, browser, shots);
     await modelsSteps(suite, browser, shots);
@@ -229,10 +234,16 @@ async function main(): Promise<number> {
     await speechSteps(suite, browser, shots);
     // 19. Projects in the notebook's menu, and the Explainers list by project; last, as it moves pages out of Notes.
     await projectSteps(suite, browser, server.base, shots);
+    // 20. The notebook writes like training, turns, and takes temporary guides, each on its own server:
+    // frame time on 2,000 strokes, the lift, ≡ › More › Pen, the turned page, guides, all caps read.
+    await feelSteps(suite, browser, shots);
     // 20. The host renamed to ro, and the iPad's rough spots: this device's own choices in ro's kv and in the path, the
     // .seg contrast, the agent's heading, History view and a formula's full stop, Models' open row, a late delete.
     await roFixesSteps(suite, browser, server.base, shots);
     await (await import("./tutorials.ts")).tutorialSteps(suite, browser, shots);
+    // 21. The reader out of room, on its own server with a fake OpenRouter: thinking off asked again, the ledger's real
+    // costs, the one sentence, and Settings › Models' Let it think and Test.
+    await readerRoomSteps(suite, browser, shots);
   } finally {
     await browser.close();
     await server.stop();

@@ -34,6 +34,12 @@ export interface Request {
   readonly onDelta?: (text: string) => void;
   /** Told when withRetries sends the call again (next is the try that comes: 2 for the first retry), or withFallbacks moves to the next model. */
   readonly onRetry?: (next: number) => void;
+  /**
+   * Whether the model may think before it answers: "off" asks it not to, "on" asks it to, absent says nothing
+   * (the model's own default). Sent only to an endpoint that takes it (OpenRouter's "reasoning"); an endpoint
+   * that refuses it is asked again without it, and never sent it again by that client.
+   */
+  readonly reasoning?: "off" | "on";
 }
 
 export interface Usage {
@@ -66,6 +72,10 @@ export interface Response {
   readonly providers?: readonly string[];
   /** The provider's own reply, for debugging. */
   readonly raw?: unknown;
+  /** Why the model stopped, as the endpoint says it ("stop", "length", ...), when it says. */
+  readonly finishReason?: string;
+  /** Of the output tokens, how many the model spent thinking, when the endpoint says. */
+  readonly reasoningTokens?: number;
 }
 
 /**

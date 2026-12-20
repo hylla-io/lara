@@ -27,6 +27,8 @@ export interface DeviceConvertJob {
   readonly height: number;
   /** The section's strokes to hide once it is converted, when the person keeps no ink after converting. */
   readonly hideStrokes?: readonly string[];
+  /** A text reading in ordinary case for a person who writes in all caps (handstil foldCapsFromInk over the section's ink). */
+  readonly foldText?: (text: string) => string;
 }
 
 export type DeviceConvertOutcome = { readonly ok: true; readonly result: RegionResult; readonly model: string | null; readonly via?: string; readonly cost?: number } | { readonly ok: false; readonly error: string };
@@ -37,6 +39,16 @@ function base64(bytes: Uint8Array): string {
   let s = "";
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
+}
+
+/** A text reading through the all-caps fold, when there is one; any other kind as it is. */
+export function foldedResult(result: RegionResult, fold: ((text: string) => string) | undefined): RegionResult {
+  if (fold === undefined || result.kind !== "text" || typeof result.text !== "string") return result;
+  try {
+    return { ...result, text: fold(result.text) };
+  } catch {
+    return result;
+  }
 }
 
 /** Runs one conversion to its end; never throws for the model's sake (a log that refuses an entry does throw). */
@@ -71,7 +83,7 @@ export async function convertOnDevice(deps: DeviceConvertDeps, job: DeviceConver
     outcome = read.ok
       ? {
           ok: true,
-          result: deviceResult(read.reading),
+          result: foldedResult(deviceResult(read.reading), job.foldText),
           model: read.model !== "" ? read.model.slice(0, 200) : null,
           ...(read.provider !== undefined ? { via: read.provider.slice(0, 64) } : {}),
           ...(read.costUsd !== undefined && read.costUsd <= 10 ? { cost: read.costUsd } : {}),

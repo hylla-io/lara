@@ -11,7 +11,9 @@ import { deviceKeep } from "./device-keep.ts";
 import {
   API_MODELS, CHANGE_IN, type Choice, choiceOf, fallbacksChoice, isTypedModelId, type JobView, LOCAL_KEY, modelChoice, modelName, moveProvider, parseModels, priceOf, priceWords, providerName,
   providersChoice, readLocal, routeChoice, savedWords, spendWords, summaryWords, toggleProvider, withLocal,
+  thinkChoice,
 } from "./models-data.ts";
+import { macReadCheck, thinkSwitch, withThinkWords } from "./models-think-view.ts";
 
 const OTHER = "__other__";
 
@@ -232,9 +234,14 @@ export function mountModels(section: HTMLElement, list: HTMLElement, failed: HTM
       body.push(routeField(j, id));
       body.push(...modelField(j, id));
     }
-    if (j.route !== "same-as-tutor") body.push(el("p", { class: "small", attrs: { id: id + "-price" }, text: priceLine(priceWords(priceOf(raw, j.route, j.model))) }));
+    // The price line says what thinking does to cost and time when it is on (lara-delat think.ts).
+    if (j.route !== "same-as-tutor") body.push(el("p", { class: "small", attrs: { id: id + "-price" }, text: withThinkWords(priceLine(priceWords(priceOf(raw, j.route, j.model))), j) }));
+    // "Let it think": a quiet switch on a chat model's row (also fixing's, which is otherwise chosen in Speech).
+    body.push(thinkSwitch(j, id, (on) => void change(j, thinkChoice(j, on))));
     if (j.editable) body.push(fallbackField(j, id), providerField(j));
     body.push(el("p", { class: "small muted", text: j.sends }));
+    // The reading row's self-check: one built-in picture through the chain above.
+    if (raw.job === "read" && j.route !== null) body.push(macReadCheck(id));
     // Chosen in another section (listening and fixing, in Speech): one editor for one setting, and a quiet link to it.
     if (j.changeIn !== null) {
       const to = CHANGE_IN[j.changeIn];

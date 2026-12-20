@@ -26,13 +26,17 @@ test("zoomed far out, the ruling thins so lines stay apart on screen, and a huge
   expect(far.dots.length).toBeLessThanOrEqual(12_000);
 });
 
-test("finger draws: as chosen; when not chosen, until a pen is seen", () => {
+test("finger draws: only when chosen, on every device (a phone too)", () => {
   expect(parseFinger("on")).toBe("on");
   expect(parseFinger("maybe")).toBeNull();
-  expect(fingerDraws(null, false)).toBe(true);
-  expect(fingerDraws(null, true)).toBe(false);
-  expect(fingerDraws("on", true)).toBe(true);
-  expect(fingerDraws("off", false)).toBe(false);
+  // [setting, draws]
+  const cases: [ReturnType<typeof parseFinger>, boolean][] = [
+    [null, false],
+    ["on", true],
+    ["off", false],
+    [parseFinger("maybe"), false],
+  ];
+  for (const [setting, draws] of cases) expect([setting, fingerDraws(setting)]).toEqual([setting, draws]);
 });
 
 test("with finger draws on, one finger draws even after a pen; off, it moves the canvas; a stroke in progress keeps the device's rule", () => {
@@ -41,6 +45,8 @@ test("with finger draws on, one finger draws even after a pen; off, it moves the
   expect(route(true)).toBe("draw");
   expect(route(false)).toBe("pan");
   expect(route(true, true)).toBe("constrain");
+  // A second finger on a finger's own stroke pans, even where a pen was seen: it never shapes a finger's stroke.
+  expect(routePointer({ pointerType: "touch", penSeen: touchPenSeen({ penSeen: true, fingerDraws: true, drawing: true, fingerDrawing: true }), panKey: false, drawing: true, fingers: 1 })).toBe("pan");
 });
 
 test("clearing asks first, in plain words", () => {

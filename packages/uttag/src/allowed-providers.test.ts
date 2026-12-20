@@ -105,16 +105,16 @@ describe("the clients refuse at the call site", () => {
     expect(r.sent).toHaveLength(0);
   });
 
-  test("an OpenRouter chat with no list is kept to the allowed providers", async () => {
+  test("an OpenRouter chat with no list is kept to the allowed providers, asked in the owner's order", async () => {
     const r = recorder("chat");
     await openAiCompatible({ baseUrl: OPENROUTER, model: "m", apiKey: () => "k", fetch: r.fetch }).complete(hello);
-    expect(r.sent[0]?.provider).toEqual({ only: ["wafer", "sail-research", "together"], allow_fallbacks: false });
+    expect(r.sent[0]?.provider).toEqual({ order: ["wafer", "sail-research", "together"], only: ["wafer", "sail-research", "together"], allow_fallbacks: false });
   });
 
-  test("an allowed order is sent as given", async () => {
+  test("an allowed order is sent as given, and as the only providers it may use", async () => {
     const r = recorder("chat");
     await openAiCompatible({ baseUrl: OPENROUTER, model: "m", apiKey: () => "k", providerOrder: ["together", "wafer"], fetch: r.fetch }).complete(hello);
-    expect(r.sent[0]?.provider).toEqual({ order: ["together", "wafer"], allow_fallbacks: false });
+    expect(r.sent[0]?.provider).toEqual({ order: ["together", "wafer"], only: ["together", "wafer"], allow_fallbacks: false });
   });
 
   test("another endpoint (OpenAI directly) is not given an OpenRouter provider list", async () => {
@@ -133,7 +133,7 @@ describe("the clients refuse at the call site", () => {
     expect(isModelError(await refused.complete(hello).catch((x: unknown) => x), "provider-not-allowed")).toBe(true);
     expect(bodies).toHaveLength(0);
     await openAiChat({ transport, model: "m", openRouter: true }).complete(hello);
-    expect((JSON.parse(bodies[0]!) as { provider: unknown }).provider).toEqual({ only: ["wafer", "sail-research", "together"], allow_fallbacks: false });
+    expect((JSON.parse(bodies[0]!) as { provider: unknown }).provider).toEqual({ order: ["wafer", "sail-research", "together"], only: ["wafer", "sail-research", "together"], allow_fallbacks: false });
   });
 
   test("an OpenRouter embedder naming another provider is refused and nothing is sent; none named keeps to Google", async () => {

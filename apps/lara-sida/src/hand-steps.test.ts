@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { glyphHash, handTitle, handTrail, keyLabel, progressWords, routeOf, startOffer } from "./hand-steps.ts";
+import { figureKeyWords, glyphHash, handTitle, handTrail, keyLabel, progressWords, routeOf, startOffer } from "./hand-steps.ts";
 
 test("the hash names the place, and #hand/<key> a letter", () => {
   const cases: [string, string, string | null][] = [
@@ -31,4 +31,11 @@ test("the start offers one action, and says how far the hand is", () => {
   expect(startOffer({ done: 30, total: 30, letters: 1 })).toEqual({ button: "Train some more", gist: "1 shape from your writing" });
   expect(progressWords(0, 34)).toBe("1 of 34");
   expect(progressWords(34, 34)).toBe("34 of 34");
+});
+
+test("the figure's words never promise a grey line that cannot show: one writing is covered by its own fit", () => {
+  expect(figureKeyWords(1)).not.toContain("grey");
+  expect(figureKeyWords(1)).toContain("one writing");
+  expect(figureKeyWords(0)).not.toContain("grey");
+  expect(figureKeyWords(3)).toBe("Thin grey lines are your 3 writings; the dark line is the shape handstil fitted.");
 });

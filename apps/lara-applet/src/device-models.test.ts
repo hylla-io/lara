@@ -82,7 +82,7 @@ describe("converting a section on the device", () => {
     // One request, to the connection's chat endpoint: the picture, the Mac's providers in order with no fallbacks, no key from the page.
     const sent = s.ep.seen[0]!;
     expect(sent.req.url).toBe("https://openrouter.ai/api/v1/chat/completions");
-    expect(sent.body.provider).toEqual({ order: [...READ_PROVIDERS], allow_fallbacks: false });
+    expect(sent.body.provider).toEqual({ order: [...READ_PROVIDERS], only: [...READ_PROVIDERS], allow_fallbacks: false });
     expect(sent.body.model).toBe("qwen/qwen3.8-27b");
     expect(JSON.stringify(sent.body)).toContain("data:image/png;base64,");
     expect(sent.req.headers.authorization).toBe("Bearer sk-or-not-a-real-key");
@@ -135,7 +135,7 @@ describe("the tutor and explainers on the device", () => {
     expect(sent.body.stream).toBe(true);
     expect(sent.body.stream_options).toEqual({ include_usage: true });
     // The tutor goes only to the allowed providers, in the reader's order (uttag's allowed-providers.ts).
-    expect(sent.body.provider).toEqual({ order: ["wafer", "sail-research", "together"], allow_fallbacks: false });
+    expect(sent.body.provider).toEqual({ order: ["wafer", "sail-research", "together"], only: ["wafer", "sail-research", "together"], allow_fallbacks: false });
     const user = JSON.stringify(sent.body.messages);
     expect(user).toContain("Not available to you this time");
     expect(user).toContain("the concept \\\"Slope\\\" (id c/slope)");

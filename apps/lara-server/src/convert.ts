@@ -192,7 +192,7 @@ export interface Converter {
   /** Gives the slot back when the job did not start. */
   release(page: string, id: string): void;
   /** Runs the job for a claimed region in the background; the promise is for tests and never rejects. */
-  run(job: { page: string; id: string; want: Want; base64: string }): Promise<void>;
+  run(job: { page: string; id: string; want: Want; base64: string; allCaps?: boolean }): Promise<void>;
   /** Marks every region left "converting" (by a server that stopped) as failed. */
   recover(): Promise<number>;
   /**
@@ -216,6 +216,12 @@ export interface ConverterDeps {
   readonly atOnce?: number;
   /** The clock of the time limit; the global timers when left out. */
   readonly timers?: Timers;
+  /**
+   * "I write in all caps": a text reading of the section's ink in ordinary case, its letters' sizes
+   * deciding (handstil foldCapsFromInk). Asked only when the device that asked for the reading
+   * writes in all caps; left out, the reader's text is kept as it came.
+   */
+  readonly capsFold?: (page: string, region: Region, text: string) => Promise<string>;
 }
 
 /** A timer edge, so a test can end a time limit without waiting. */
@@ -282,10 +288,17 @@ export function createConverter(deps: ConverterDeps): Converter {
     }
   };
 
-  const finish = async (page: string, id: string, outcome: Outcome): Promise<void> => {
+  const finish = async (page: string, id: string, outcome: Outcome, allCaps = false): Promise<void> => {
     const now: Region | null = await deps.canvas.region(page, id);
     // Removed, or the person set a result by hand meanwhile: their word stands.
     if (now === null || now.state !== "converting") return;
+    if (outcome.ok && allCaps && deps.capsFold !== undefined && outcome.result.kind === "text" && typeof outcome.result.text === "string") {
+      try {
+        outcome = { ...outcome, result: { ...outcome.result, text: await deps.capsFold(page, now, outcome.result.text) } };
+      } catch {
+        deps.log("lara-server: the all-caps reading could not be applied; the reader's text is kept");
+      }
+    }
     if (outcome.ok) {
       const settings = await deps.canvas.settings();
       try {
@@ -313,7 +326,7 @@ export function createConverter(deps: ConverterDeps): Converter {
     async run(job) {
       try {
         const outcome = job.want === "image" ? await convertPicture({ model: modelNow(), math: deps.math, want: "image", base64: job.base64 }) : await timed(job);
-        await finish(job.page, job.id, outcome);
+        await finish(job.page, job.id, outcome, job.allCaps === true);
       } catch (e) {
         deps.log("lara-server: a conversion stopped (" + (e as Error).name + ")");
         try {

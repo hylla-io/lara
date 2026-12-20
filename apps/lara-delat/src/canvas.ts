@@ -187,7 +187,16 @@ export interface Settings {
    * here only as a small JSON object; the Mac and the page check it with tal and Lära's provider rule before use.
    */
   readonly speech?: SpeechPart;
+  /**
+   * How the person writes, for every device: the pen (tip, width, pressure, steadiness) and "I
+   * write in all caps". Read here only as a small JSON object; the page checks it (writing-settings.ts).
+   */
+  readonly writing?: WritingPart;
 }
+
+/** The writing part: a JSON object of at most MAX_WRITING_PART characters. */
+export type WritingPart = { readonly [key: string]: Json };
+export const MAX_WRITING_PART = 1024;
 
 /** The speech part: a JSON object of at most MAX_SPEECH_PART characters. */
 export type SpeechPart = { readonly [key: string]: Json };
@@ -209,6 +218,8 @@ export interface SettingsPatch {
   readonly paper?: PaperDefault | null;
   /** Settings › Speech, whole; null forgets it (the Mac's file, else the owner's default). */
   readonly speech?: SpeechPart | null;
+  /** How the person writes, whole; null forgets it (each device's own, else the app's). */
+  readonly writing?: WritingPart | null;
 }
 
 /** Less ink is kept by default than a drawing app keeps: this runs in a browser. */
@@ -424,9 +435,14 @@ export function readView(v: unknown, where: string): CanvasView {
 
 /** A settings patch: each part given replaces that one setting; at least one setting. */
 export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
-  const r = exactKeys(v, where, [], ["ink", "chrome", "models", "paper", "speech"]);
-  const out: { ink?: { keep?: InkKeep; level?: InkLevel }; chrome?: { mode?: ChromeMode; corner?: ChromeCorner }; models?: ModelsPatch; paper?: PaperDefault | null; speech?: SpeechPart | null } = {};
+  const r = exactKeys(v, where, [], ["ink", "chrome", "models", "paper", "speech", "writing"]);
+  const out: { ink?: { keep?: InkKeep; level?: InkLevel }; chrome?: { mode?: ChromeMode; corner?: ChromeCorner }; models?: ModelsPatch; paper?: PaperDefault | null; speech?: SpeechPart | null; writing?: WritingPart | null } = {};
   let any = false;
+  if (r.writing !== undefined) {
+    if (r.writing !== null && (!isRecord(r.writing) || JSON.stringify(r.writing).length > MAX_WRITING_PART)) throw new ContractError(where + ".writing must be an object of at most " + MAX_WRITING_PART + " characters as JSON");
+    out.writing = r.writing as WritingPart | null;
+    any = true;
+  }
   if (r.speech !== undefined) {
     if (r.speech !== null && (!isRecord(r.speech) || JSON.stringify(r.speech).length > MAX_SPEECH_PART)) throw new ContractError(where + ".speech must be an object of at most " + MAX_SPEECH_PART + " characters as JSON");
     out.speech = r.speech as SpeechPart | null;
@@ -474,7 +490,7 @@ export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
       any = true;
     }
   }
-  if (!any) throw new ContractError(where + " changes nothing; give ink.keep, ink.level, chrome.mode, chrome.corner, models, paper or speech");
+  if (!any) throw new ContractError(where + " changes nothing; give ink.keep, ink.level, chrome.mode, chrome.corner, models, paper, speech or writing");
   return out;
 }
 
@@ -483,7 +499,8 @@ export function applySettingsPatch(settings: Settings, patch: SettingsPatch): Se
   const models = patch.models !== undefined ? applyModelsPatch(settings.models ?? {}, patch.models) : settings.models;
   const paper = patch.paper === undefined ? settings.paper : (patch.paper ?? undefined);
   const speech = patch.speech === undefined ? settings.speech : (patch.speech ?? undefined);
-  return { ink: { ...settings.ink, ...patch.ink }, chrome: { ...settings.chrome, ...patch.chrome }, ...(models !== undefined ? { models } : {}), ...(paper !== undefined ? { paper } : {}), ...(speech !== undefined ? { speech } : {}) };
+  const writing = patch.writing === undefined ? settings.writing : (patch.writing ?? undefined);
+  return { ink: { ...settings.ink, ...patch.ink }, chrome: { ...settings.chrome, ...patch.chrome }, ...(models !== undefined ? { models } : {}), ...(paper !== undefined ? { paper } : {}), ...(speech !== undefined ? { speech } : {}), ...(writing !== undefined ? { writing } : {}) };
 }
 
 export function isRegionState(v: unknown): v is RegionState {

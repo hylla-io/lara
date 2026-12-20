@@ -20,6 +20,7 @@ import { inApplet } from "./transport.ts";
 import { mountZephiumPair } from "./zephium-pair.ts";
 import { mountSpeechSettings } from "./speech-settings.ts";
 import { mountModels } from "./models-view.ts";
+import { mountDeviceCheck } from "./device-check.ts";
 
 const shell = mountShell({ place: "settings" });
 
@@ -215,6 +216,8 @@ awayCap.addEventListener("change", () => {
 });
 
 void loadAway();
+// The reader's self-check on this device (device-check.ts).
+mountDeviceCheck(must<HTMLElement>("#away-check"));
 
 // ---- speech to text (speech-settings.ts) ------------------------------------------------------------------
 

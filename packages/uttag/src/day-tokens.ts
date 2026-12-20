@@ -48,6 +48,8 @@ export function withDayTokens(model: Model, options: DayTokensOptions): Model {
         response = await model.complete(request);
       } catch (e) {
         if (isModelError(e) && e.spent !== undefined) await add(e.spent.inputTokens);
+        // Answered and billed but failed (out of room, cut short): its tokens were used, so they count.
+        if (isModelError(e) && e.usage !== undefined) await add(e.usage.inputTokens + e.usage.outputTokens);
         throw e;
       }
       await add(response.usage.inputTokens + response.usage.outputTokens);

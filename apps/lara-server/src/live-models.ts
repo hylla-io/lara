@@ -5,8 +5,8 @@
  * next call, without a restart. Search by meaning takes its choice at the next start, since its
  * index is kept per model.
  */
-import type { ModelChoices } from "lara-delat";
-import { ModelError, type Model, type Request } from "uttag";
+import { type ModelChoices, thinks } from "lara-delat";
+import { ModelError, type Model, type Request, withReasoning } from "uttag";
 import type { Reader } from "./reader.ts";
 
 /** How the Mac was started: the flags and the environment, before any saved choice. */
@@ -24,11 +24,14 @@ export interface ChatChoice {
   readonly route: "openrouter" | "claude-code";
   readonly model: string;
   readonly providers: readonly string[];
+  /** "Let it think" (lara-delat think.ts); absent: on. Only an OpenRouter model is told. */
+  readonly think?: boolean;
 }
 
 /** Every job's model as it is used now. */
 export interface Effective {
-  readonly read: { readonly route: "openrouter" | "claude-code"; readonly model: string | null; readonly fallbacks: readonly string[]; readonly providers: readonly string[] };
+  /** think: "Let it think" for reading and its fallbacks; off unless chosen. */
+  readonly read: { readonly route: "openrouter" | "claude-code"; readonly model: string | null; readonly fallbacks: readonly string[]; readonly providers: readonly string[]; readonly think?: boolean };
   readonly tutor: ChatChoice | null;
   /** "same-as-tutor", or its own model. */
   readonly explainer: "same-as-tutor" | ChatChoice;
@@ -37,6 +40,8 @@ export interface Effective {
   readonly fix: string;
   /** The agent on the page: "same-as-tutor", or its own model. */
   readonly agent: "same-as-tutor" | ChatChoice;
+  /** "Let it think" for fixing what was heard with a chat model; off unless chosen. */
+  readonly fixThink?: boolean;
 }
 
 /** The Claude Code model the reader uses when none is named (reader.ts). */
@@ -54,7 +59,8 @@ function chat(saved: ModelChoices["tutor"], start: ChatChoice | null): ChatChoic
   if (route === "claude-code") return { route, model: CLAUDE_TUTOR_MODEL, providers: [] };
   const model = saved.model ?? (start?.route === "openrouter" ? start.model : null);
   if (model === null) return start;
-  return { route, model, providers: saved.providers ?? (start?.route === "openrouter" ? start.providers : []) };
+  const think = saved.think ?? start?.think;
+  return { route, model, providers: saved.providers ?? (start?.route === "openrouter" ? start.providers : []), ...(think !== undefined ? { think } : {}) };
 }
 
 /** The saved choices over the start, part by part. Pure. */
@@ -67,6 +73,7 @@ export function effectiveModels(start: StartModels, saved: ModelChoices): Effect
     model: r?.model ?? (sameRoute ? start.read.model : readRoute === "claude-code" ? CLAUDE_READ_DEFAULT : null),
     fallbacks: readRoute === "openrouter" ? (r?.fallbacks ?? (sameRoute ? start.read.fallbacks : [])) : [],
     providers: readRoute === "openrouter" ? (r?.providers ?? (sameRoute ? start.read.providers : [])) : [],
+    think: thinks("read", r),
   };
   const tutor = chat(saved.tutor, start.tutor);
   const e = saved.explainer;
@@ -82,7 +89,12 @@ export function effectiveModels(start: StartModels, saved: ModelChoices): Effect
   const a = saved.agent;
   const startAgent = start.agent ?? null;
   const agent = a === undefined ? (startAgent ?? ("same-as-tutor" as const)) : a.route === "same-as-tutor" || a.route === undefined ? ("same-as-tutor" as const) : (chat(a, startAgent ?? tutor) ?? ("same-as-tutor" as const));
-  return { read, tutor, explainer, meaning, listen: saved.listen?.model ?? DEFAULT_LISTENER, fix: saved.fix?.model ?? DEFAULT_FIXER, agent };
+  return { read, tutor, explainer, meaning, listen: saved.listen?.model ?? DEFAULT_LISTENER, fix: saved.fix?.model ?? DEFAULT_FIXER, agent, fixThink: thinks("fix", saved.fix) };
+}
+
+/** "Let it think" for a chat choice: a model through OpenRouter is told (on unless chosen off); Claude Code is not. */
+export function thinking(c: ChatChoice | null, model: Model): Model {
+  return c?.route === "openrouter" ? withReasoning(model, c.think === false ? "off" : "on") : model;
 }
 
 /** LARA_TUTOR and LARA_TUTOR_PROVIDERS for lara-larare's tutorModel, from a chat choice. */

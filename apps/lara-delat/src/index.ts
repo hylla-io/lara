@@ -178,6 +178,8 @@ export {
   type PaperDefault,
   MAX_SPEECH_PART,
   type SpeechPart,
+  MAX_WRITING_PART,
+  type WritingPart,
   readStrokeIds,
   readView,
   REGION_STATES,
@@ -276,7 +278,7 @@ export {
 } from "./course.ts";
 export {
   AgentReplyError, askChecked, AUTO_KINDS, type Checked, checkReply, CONVERT_MAX_OUTPUT_TOKENS, CONVERT_SYSTEM, CONVERT_TAG, convertSchema, convertTask, DEVICE_LEAN_NOTE,
-  deviceResult, LEAN_NOTE_START, LINES_FORM, type ModelReading, READ_WORDS, BUSY_PROGRESS, busyWords, readFailureWords, type ReaderMessage, type ReaderModel, type ReaderPart, type ReaderReply, type Reading, readRegion, readTypedClaim, MAX_TYPED_CLAIM, TYPED_CLAIM_SYSTEM,
+  deviceResult, LEAN_NOTE_START, LINES_FORM, type ModelReading, READ_WORDS, BUSY_PROGRESS, busyWords, readFailureWords, type ReaderMessage, type ReaderModel, type ReaderPart, type ReaderReply, type Reading, readRegion, EMPTY_ANSWER, readTypedClaim, MAX_TYPED_CLAIM, TYPED_CLAIM_SYSTEM,
   type Want,
 } from "./reading.ts";
 // The agent on a page: its kinds, folds and change history (agent-kinds.ts, agent.ts), and the engine over ordna (agent-engine.ts).
@@ -296,6 +298,9 @@ export {
 } from "./speech.ts";
 // Projects (pärm) in the shared log.
 export { checkProjectPayload, foldProjects, isProjectKind, type ProjectCountsView, type ProjectItem, projectItems, projectOfItem, projectsReply, projectTargets } from "./projects.ts";
+// "Let it think" (think.ts) and the reader's self-check (reader-check.ts).
+export { THINK_DEFAULT, THINK_JOBS, THINK_MEASURED, thinkFactor, thinks, thinkWords } from "./think.ts";
+export { CHECK_TEXT, type CheckCall, checkPicture, type CheckResult, type CheckStep, runReaderCheck, stepWords } from "./reader-check.ts";
 // The person's model choices, synced as the "models" part of settings.set (models.ts).
 export {
   applyModelsPatch, isChoiceModelId, isModelJob, isModelRoute, isProviderSlug, type JobChoice, MAX_FALLBACKS, MAX_MODEL_ID, MAX_PROVIDERS, type ModelChoices, MODEL_JOBS, MODEL_ROUTES,

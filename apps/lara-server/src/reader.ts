@@ -21,7 +21,7 @@
  * The cap is per day: the ledger the limits see holds only today's calls.
  */
 import type { Model as BlickaModel } from "blicka";
-import { claudeCode, type Ledger, type LedgerEntry, type Model, openAiCompatible, type Spawn, timerSleep, withFallbacks, withLimits, withRetries } from "uttag";
+import { type CallStep, claudeCode, type Ledger, type LedgerEntry, type Model, observed, openAiCompatible, type Spawn, timerSleep, withFallbacks, withLimits, withRetries, withRoom } from "uttag";
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const KEY_VARIABLE = "OPENROUTER_API_KEY";
@@ -88,6 +88,10 @@ export interface ReaderSetup {
   readonly fetch?: typeof fetch;
   /** The wait between tries; the global timers when absent. */
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** "Let it think" for reading (Settings › Models); off when absent. An answer out of room is asked again (uttag's withRoom). */
+  readonly think?: boolean;
+  /** Told about each call sent to the provider, numbers only: the reader's self-check (reader-check-route.ts) shows them. */
+  readonly onCall?: (step: CallStep) => void;
 }
 
 /** The model wrapped in the daily cap and the ledger, and around them the retries of a busy service. */
@@ -108,7 +112,8 @@ export function makeReader(setup: ReaderSetup): Reader {
     // safe-mode keeps the person's own setup out (CLAUDE.md, skills, plugins, hooks, MCP) and
     // works with the program's login; claudeCode passes no tools in either mode.
     const client = claudeCode({ model, systemPrompt: "", isolation: "safe-mode", ...(setup.spawn ? { spawn: setup.spawn } : {}) });
-    return { ready: true, kind: "claude-code", model: limited(client, setup) as BlickaModel, modelName: model, providers: [] };
+    const watchedClient = setup.onCall !== undefined ? observed(client, setup.onCall, setup.now) : client;
+    return { ready: true, kind: "claude-code", model: limited(watchedClient, setup) as BlickaModel, modelName: model, providers: [] };
   }
   if ((setup.env(KEY_VARIABLE) ?? "") === "") return { ready: false, kind: "openrouter", why: KEY_VARIABLE + " is not set in the server's environment" };
   if (setup.readModel === null) return { ready: false, kind: "openrouter", why: "no model is named: start the server with --read-model <OpenRouter model id>" };
@@ -125,7 +130,10 @@ export function makeReader(setup: ReaderSetup): Reader {
       ...(setup.fetch ? { fetch: setup.fetch } : {}),
     });
   const fallbacks = (setup.fallbackModels ?? []).filter((m) => m !== setup.readModel);
-  const models = [setup.readModel, ...fallbacks].map((m) => limited(client(m), setup));
+  // Each model: its calls watched (for the self-check), capped and booked, tried again when busy, and asked again
+  // when its answer ran out of room (thinking off, then more room); then the next model.
+  const watched = (m: Model): Model => (setup.onCall !== undefined ? observed(m, setup.onCall, setup.now) : m);
+  const models = [setup.readModel, ...fallbacks].map((m) => withRoom(limited(watched(client(m)), setup), { reasoning: setup.think === true ? "on" : "off" }));
   // OpenRouter names the provider in a reply by display name, not by the routing slug, so the
   // providers are kept by routing (provider.only, no fallbacks) and not checked after the reply.
   return {

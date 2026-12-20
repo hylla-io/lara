@@ -25,7 +25,7 @@ import {
   transcribe,
   type Transport as TalTransport,
 } from "tal";
-import { connectionTransport, type ConnectionHost, openAiChat, type StreamEvents, withDayTokens } from "uttag/core";
+import { connectionTransport, type ConnectionHost, openAiChat, type StreamEvents, withDayTokens, withReasoning } from "uttag/core";
 import { NOT_ALLOWED_WORDS, routedBody, SPEECH_LISTEN_PROVIDERS, type FixerModel } from "lara-delat";
 import { APP_TITLE, KV_USAGE, localDay, readUsage } from "./device-settings.ts";
 import { API_SPEECH_FIX, API_SPEECH_TRANSCRIBE } from "./speech-data.ts";
@@ -145,7 +145,8 @@ export function deviceCalls(deps: DeviceDeps): SpeechCalls {
     async fix(raw, signal) {
       const m = deps.fixer;
       if (m === null) return { text: raw, changes: [], result: "failed", reason: "no chat model", cost: { usd: 0, kind: "free" } };
-      const chat = withDayTokens(openAiChat({ transport: plain, model: m.id, providerOrder: m.providers, headers: { "x-title": APP_TITLE } }), {
+      // OpenRouter's routing: the fixer's providers in order and no other (openRouter: Lära's allowed list checked); thinking off.
+      const chat = withDayTokens(withReasoning(openAiChat({ transport: plain, model: m.id, providerOrder: m.providers, headers: { "x-title": APP_TITLE }, openRouter: true }), "off"), {
         read: async () => readUsage(await deps.kv.get(KV_USAGE).catch(() => null)),
         write: (count) => deps.kv.set(KV_USAGE, count as never),
         cap: deps.capTokens,

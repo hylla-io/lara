@@ -73,6 +73,11 @@ async function fresh(page: Page, base: string, pg: string): Promise<void> {
   await page.locator("#ink").waitFor();
 }
 
+/** The page's own outbox is answered (the dot says saved): only then may a step leave the page. */
+async function allSaved(page: Page): Promise<void> {
+  await eventually("All saved", async () => (await page.getAttribute("#app", "data-sync")) === "saved");
+}
+
 interface Region {
   readonly id: string;
   readonly state: string;
@@ -186,13 +191,20 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         await card.locator('[data-act="show-ink"]').click();
         await plate.waitFor({ state: "detached" });
         await eventually("the show is kept on the server", async () => (await regions(page, base, pg))[0]?.show === "ink");
+        // The server has it before the page has its answer: leaving now would cut the PUT short.
+        await allSaved(page);
         await page.reload();
         await page.locator('#overlay .handle[aria-controls="card-' + r.id + '"]').waitFor();
         assert((await page.locator('#overlay [data-plate="' + r.id + '"]').count()) === 0, "after a reload the result covers the ink again");
         await openCard(page, r.id);
+        // The page's own PUT must have its answer before the next step navigates, or the navigation cancels it
+        // (the server may hold the change before the browser has the reply).
+        const putAnswered = page.waitForResponse((res) => res.url().endsWith("/api/canvas/region") && res.request().method() === "PUT");
         await page.locator("#card-" + r.id + ' [data-act="show-ink"]').click();
         await page.locator('#overlay [data-plate="' + r.id + '"]').waitFor();
+        await putAnswered;
         await eventually("back to the result on the server", async () => (await regions(page, base, pg))[0]?.show === "result");
+        await allSaved(page);
         noErrors(watch, "busy " + name);
       });
 
@@ -244,13 +256,13 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         const two = [[x0 + 60, 520], [x0 + 140, 530]];
         await page.evaluate(touches, { points: two, ids: (pointer += 10) });
         await eventually("two-finger tap undoes", async () => (await count(page)) === 2);
-        assert((await page.textContent("#tap-toast")) === "Undo" && (await page.locator("#tap-toast").isVisible()), "no Undo toast");
+        assert((await page.textContent("#tap-toast")) === "Undone" && (await page.locator("#tap-toast").isVisible()), "no small Undone word");
         await page.screenshot({ path: join(shots, name + "-first-tap-undo.png") });
         await page.evaluate(touches, { points: two, ids: (pointer += 10) });
         await eventually("again: undoes again", async () => (await count(page)) === 1);
         await page.evaluate(touches, { points: [[x0 + 60, 520], [x0 + 120, 530], [x0 + 180, 525]], ids: (pointer += 10) });
         await eventually("three-finger tap redoes", async () => (await count(page)) === 2);
-        assert((await page.textContent("#tap-toast")) === "Redo", "no Redo toast");
+        assert((await page.textContent("#tap-toast")) === "Redone", "no small Redone word");
         assert((await page.getAttribute("#ink", "data-view")) === view, "a tap moved the view");
         await page.evaluate(touches, { points: two, move: [90, 60], ids: (pointer += 10) });
         await eventually("a two-finger drag moves the page", async () => (await page.getAttribute("#ink", "data-view")) !== view);

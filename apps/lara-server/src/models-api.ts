@@ -14,15 +14,25 @@ import { applyModelsPatch, ContractError, isRecord, type JobChoice, type ModelCh
 import { ALLOWED_PROVIDERS, PROVIDER_COMPANIES, providerRefusal, STRIPPED_MODELS } from "uttag";
 import { fixerOf, type FixerId, listenerOf, LISTENERS, type SpeechSettings } from "tal";
 import { fixerModel } from "lara-delat";
-import { CLAUDE_TUTOR_MODEL, type Effective, effectiveModels, type StartModels } from "./live-models.ts";
+import { type ChatChoice as ChatChoiceLike, CLAUDE_TUTOR_MODEL, type Effective, effectiveModels, type StartModels } from "./live-models.ts";
 import { chatPrice, FIXERS, fixPrice, listenPrice, PRICE_NOT_KNOWN, type PriceView, voicePrice } from "./model-prices.ts";
 import type { JobSpend } from "./model-spend.ts";
 import type { ModelsStore } from "./models-store.ts";
 import { keptSettings } from "./speech-route.ts";
+import { API_MODELS_READ_CHECK, type ReadCheckAnswer } from "./reader-check-route.ts";
+import { thinkWords } from "lara-delat";
+
+export { API_MODELS_READ_CHECK } from "./reader-check-route.ts";
+
+/** "Let it think" on a chat job's row: on or off, and when on, what thinking does to cost and time. */
+export interface ThinkView {
+  readonly on: boolean;
+  readonly words: string | null;
+}
 
 export const API_MODELS = "/api/models";
-export const isModelsPath = (path: string): boolean => path === API_MODELS;
-export const modelsMethods = (): readonly string[] => ["GET", "PUT"];
+export const isModelsPath = (path: string): boolean => path === API_MODELS || path === API_MODELS_READ_CHECK;
+export const modelsMethods = (path: string = API_MODELS): readonly string[] => (path === API_MODELS_READ_CHECK ? ["POST"] : ["GET", "PUT"]);
 
 /** The reader's model of lara.example.json, offered beside what is configured. */
 export const EXAMPLE_READ_MODEL = "qwen/qwen3.8-27b";
@@ -81,6 +91,8 @@ export interface JobView {
   readonly editable: boolean;
   /** Chosen in another section of Settings: the row links there ("Change in Speech"). */
   readonly changeIn?: "speech";
+  /** "Let it think", for a chat model reached through OpenRouter; absent where it does not apply (Claude Code). */
+  readonly think?: ThinkView;
 }
 
 export interface ModelsView {
@@ -293,7 +305,18 @@ export function modelsView(input: ViewInput): ModelsView {
   const agent: JobView = agentSame
     ? { ...agentBase, route: "same-as-tutor", where: ROUTE_WORDS["same-as-tutor"]!, sends: eff.tutor === null ? "Nothing is sent: Tidy, Line these up and Make this a section work by rule." : "With the tutor's model: " + agentBase.sends.charAt(0).toLowerCase() + agentBase.sends.slice(1) }
     : agentBase;
-  return { v: 1, jobs: [read, tutor, explainer, agent, meaning, listen, fix, voice].map(withSends) };
+  // "Let it think": only a chat model through OpenRouter is told; a job on the tutor's choice follows the tutor's row.
+  const thinkView = (on: boolean): ThinkView => ({ on, words: on ? thinkWords() : null });
+  const ownChat = (c: Effective["explainer"]): ChatChoiceLike | null => (c === "same-as-tutor" ? null : c);
+  const thinkOf: Partial<Record<ViewJob, ThinkView>> = {
+    ...(eff.read.route === "openrouter" ? { read: thinkView(eff.read.think === true) } : {}),
+    ...(eff.tutor?.route === "openrouter" ? { tutor: thinkView(eff.tutor.think !== false) } : {}),
+    ...(ownChat(eff.explainer)?.route === "openrouter" ? { explainer: thinkView(ownChat(eff.explainer)!.think !== false) } : {}),
+    ...(ownChat(eff.agent)?.route === "openrouter" ? { agent: thinkView(ownChat(eff.agent)!.think !== false) } : {}),
+    ...(fixId === "chat" ? { fix: thinkView(eff.fixThink === true) } : {}),
+  };
+  const withThink = (j: JobView): JobView => (thinkOf[j.job] !== undefined ? { ...j, think: thinkOf[j.job]! } : j);
+  return { v: 1, jobs: [read, tutor, explainer, agent, meaning, listen, fix, voice].map(withSends).map(withThink) };
 }
 
 /** What a job sends where on a route, in one plain line. */
@@ -325,7 +348,10 @@ export function patchRefusal(patch: ModelsPatch, reach: Reach): { error: "provid
       if (c.route === "claude-code" && !reach.claudeCode) return bad("Claude Code is not set up on this Mac, so it cannot be chosen.");
     }
     // Listening and fixing are kept by Settings › Speech (speech-route.ts): one setting, one place to change it.
-    if (job === "listen" || job === "fix") return bad(TITLES[job] + " is chosen in Settings › Speech.");
+    // Fixing's "Let it think" alone is kept here, beside its price.
+    const thinkOnly = Object.keys(c).length === 1 && c.think !== undefined;
+    if (job === "listen" || (job === "fix" && !thinkOnly)) return bad(TITLES[job] + " is chosen in Settings › Speech.");
+    if (job === "fix") continue;
     if (c.providers !== undefined) {
       if (c.route !== "openrouter") return bad("A provider order goes only with OpenRouter.");
       if (c.providers.length === 0) return bad("Keep at least one provider in the order.");
@@ -359,12 +385,16 @@ export interface ModelsApiDeps {
   readonly tutorLive?: boolean;
   /** Told after a saved change, to use it from the next call. */
   readonly applied: (eff: Effective) => void | Promise<void>;
+  /** The reader's self-check (reader-check-route.ts); absent: POST /api/models/read-check answers 404. */
+  readonly readCheck?: () => Promise<ReadCheckAnswer>;
   readonly log: (line: string) => void;
 }
 
 export interface ModelsApi {
   get(path: string): Promise<Response | null>;
   put(path: string, raw: string): Promise<Response | null>;
+  /** POST /api/models/read-check: the reader's self-check. */
+  post(path: string, raw: string): Promise<Response | null>;
   /**
    * Runs one request's work with the choices its device keeps for itself (the x-lara-models header, or the
    * lara-models query field from inside ro; checked as strictly as a PUT; one that does not pass is ignored),
@@ -420,12 +450,18 @@ export function createModelsApi(deps: ModelsApiDeps): ModelsApi {
   };
   return {
     async get(path) {
-      if (!isModelsPath(path)) return null;
+      if (path !== API_MODELS) return null;
       savedNow = await deps.store.get();
       return json(200, await view(savedNow));
     },
+    async post(path) {
+      if (path !== API_MODELS_READ_CHECK) return null;
+      if (deps.readCheck === undefined) return problem(404, "not-found", "not found");
+      const answer = await deps.readCheck();
+      return answer.ready ? json(200, { v: 1, ...answer }) : problem(409, "reader-not-ready", answer.why);
+    },
     async put(path, raw) {
-      if (!isModelsPath(path)) return null;
+      if (path !== API_MODELS) return null;
       let body: unknown;
       try {
         body = JSON.parse(raw);

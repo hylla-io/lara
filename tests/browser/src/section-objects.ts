@@ -17,7 +17,7 @@ import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
-import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
+import { assert, eventually, noErrors, settle, Suite, watchPage } from "./harness.ts";
 import { chooseTool, draw, openMenu } from "./notebook.ts";
 import { startServer } from "./server.ts";
 import { type PenPoint, penLine, penLoop } from "./strokes.ts";
@@ -451,6 +451,10 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
               if (r.url().includes("/api/strokes")) strokeBytes += b.length;
             }, () => undefined);
           });
+          // Opening a page only reads: not one write (a section saved back, a view kept) goes out for merely looking.
+          const writes: string[] = [];
+          const onWrite = (q: { method(): string; url(): string }): void => void (q.method() !== "GET" && writes.push(q.method() + " " + q.url()));
+          page.on("request", onWrite);
           await page.goto(base + "/?page=" + pg + "&at=0,0,1");
           await eventually("the first ink on the paper", async () => page.evaluate(() => performance.getEntriesByName("lara-first-ink").length > 0), 20_000);
           await page.waitForLoadState("networkidle");
@@ -459,6 +463,9 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           const line = "page open, 300 converted sections of " + per + " strokes and 40 loose: " + (bytes / 1024).toFixed(0) + " KB from /api/ (" + (strokeBytes / 1024).toFixed(0) + " KB of strokes), first ink at " + firstInk.toFixed(0) + " ms; " + label;
           console.log("measured " + line);
           assert(label === "Canvas, 40 strokes, 300 sections", "the page loaded more than the ink that shows: " + label);
+          assert(await settle(page), "the page did not settle after opening");
+          page.off("request", onWrite);
+          assert(writes.length === 0, "opening the page wrote: " + writes.join(" "));
           assert(strokeBytes < 400 * 1024, "the page's strokes took " + strokeBytes + " bytes: the hidden ink came with it");
           await page.screenshot({ path: join(shots, "objects-held-300-open.png") });
           // Show my ink: that section's ink is fetched then, and only it; hidden again, it leaves the page.
@@ -485,6 +492,8 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           await page.locator("#card-h0").waitFor({ state: "hidden" });
           // The toggle's last PUT is on the server before the page is left (else leaving cancels it).
           await eventually("the result shown again, on the server", async () => (await regions(page, base, pg)).find((x) => x.id === "h0")?.show === "result", 15_000);
+          // The server holding it is not the page holding its answer: until the answer is in, the page says "saving", and leaving cancels the PUT.
+          assert(await settle(page), "the toggle's save was still unanswered on the page");
 
           // In the thick of the page (a section with sections all round it): no card button and no select action moves the view.
           await page.goto(base + "/?page=" + pg + "&at=1410,1145,1");

@@ -18,7 +18,7 @@ import {
   strokeBox, toCanvas, toScreen, union, type View, visibleRect, zoomAbout,
 } from "lara-yta";
 import { API_CONFIG, API_PAGES, pageLabel, type PageInfo, parsePageList, parsePageReply, removePagePath, renameBody, renamePath } from "./api.ts";
-import { isDark, PAPER_COLOURS, PAPER_NEW_KEY, paperBg, type PaperChoice, paperForNew, paperKey, paperOf, parsePaperChoice, ruleOn, shownInk } from "./paper.ts";
+import { isDark, PAPER_COLOURS, PAPER_NEW_KEY, paperBg, type PaperChoice, paperForNew, paperKey, paperOf, parsePaperChoice, parseRgb, ruleOn, shownInk } from "./paper.ts";
 import {
   API_CANVAS_PORTAL, API_CANVAS_REGION, API_SETTINGS, blobPath, type CanvasSupport, canvasPath, convertBody, convertFailure, convertPath, errorCode,
   parseCanvas, parsePortalReply, parseRegionReply, parseSettings, type Portal, portalBody, portalDeletePath, type Region, regionBody, regionDeletePath, type RegionResult,
@@ -42,7 +42,7 @@ import {
 import { layerTransform, transformCss, transformFarOff } from "./canvas-layers.ts";
 import { type CanvasColours, canvasColours, INK_CHOICES, inkChoice, inkColour, WIDTH_CHOICES, widthChoice } from "./canvas-look.ts";
 import { canvasIcon, type IconName } from "./canvas-icons.ts";
-import { type Box, type CardAsk, cardWidth, dotBox, fitScale, inPlaceScale, NARROW, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, wantedBox } from "./card-layout.ts";
+import { type Box, type CardAsk, cardWidth, dotBox, fitScale, inPlaceScale, NARROW, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, roomBelow, wantedBox } from "./card-layout.ts";
 import { Measures } from "./canvas-measures.ts";
 import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
@@ -53,6 +53,7 @@ import {
 import type { SenderClock, SenderEvents } from "./canvas-sender.ts";
 import { type DeviceStore, MemoryDeviceStore } from "./canvas-store.ts";
 import { moveOp, placedStrokes } from "./canvas-sync.ts";
+import { freeFromGround, groundOf, inkKeptLine, inkRemovedLine, isEmptySection, movePlan, nearView, ORIGINAL_CHOICES, outlineStyle, type Rgb, sectionChrome, sectionsInLasso, selectionWords } from "./section-objects.ts";
 import { type FetchLike, httpTransport } from "./canvas-transport.ts";
 import { announce, el, getJson, must, ok, postJson, reducedMotion, sendJson } from "./dom.ts";
 import { createTapRecogniser, type TapResult } from "./gestures.ts";
@@ -298,7 +299,9 @@ function readColours(): void {
   paperShown = paperBg(paperChoice.colour) ?? (cs.getPropertyValue("--paper").trim() || cs.getPropertyValue("--bg").trim() || "#ffffff");
   colours = paperBg(paperChoice.colour) === null ? read : { ...read, rule: ruleOn(paperShown, read.rule) };
   inkShown.clear();
-  redraw();
+  // A kept picture is shown in the paper's colours: its result is drawn again on a new paper.
+  if (regions.size > 0) renderOverlay();
+  else redraw();
 }
 
 /** The colour shown on this paper: the stored colour, mapped for contrast on a paper it does not stand out on (paper.ts, shownInk). */
@@ -329,6 +332,10 @@ let showModes: Record<string, ShowMode> = parseShowModes(localGet(SHOW_KEY));
 let penSeen = deviceKeep.get(PEN_SEEN_KEY) === "1";
 let snapOn = parseSnapSetting(localGet(SNAP_KEY));
 let selected: ReadonlySet<string> = new Set();
+/** Sections the lasso took whole, with their result and their hidden ink: one object each (section-objects.ts). */
+let selSections: ReadonlySet<string> = new Set();
+/** The section picked by a tap, the Select tool or the keyboard: its frame and its one handle show (agent-page.ts picks). */
+let chosenSection: string | null = null;
 let trail = EMPTY_TRAIL;
 let pending: PendingPortal | null = parsePendingPortal(sessionGet(PENDING_PORTAL_KEY));
 /** The rarer choices, kept on this device: the paper, whether a finger draws, each text's hand sliders and first reading. */
@@ -372,6 +379,10 @@ const regionNumber = (id: string): number => regionOrder().findIndex((r) => r.id
 const nameOf = (r: Region): string => regionName(r, regionNumber(r.id));
 const showOf = (r: Region): ShowMode => shownAs(r, showModes[r.id]);
 const rectOfRegion = (r: { readonly rect: Region["rect"] }): Rect => ({ minX: r.rect.x, minY: r.rect.y, maxX: r.rect.x + r.rect.w, maxY: r.rect.y + r.rect.h });
+
+/** What of a section shows now: at rest a converted one is only its content (section-objects.ts). */
+const chromeOf = (r: Region): ReturnType<typeof sectionChrome> =>
+  sectionChrome(r, { marking: tool === "section", chosen: r.id === chosenSection, open: r.id === cardFor || r.id === menuFor, hot: r.id === dotHot });
 
 /** Ids of strokes whose region shows its result in their place. */
 function hiddenInk(): Set<string> {
@@ -544,7 +555,10 @@ function outlineSections(list: Iterable<Region>, px: number): void {
   paperCtx.lineWidth = 1.25 * px;
   paperCtx.setLineDash([5 * px, 5 * px]);
   for (const r of list) {
-    const look = outlineLook(r.state, r.id === cardFor || r.id === menuFor || r.id === dotHot);
+    // At rest a converted section is only its content; a picked one has the pick frame instead (agent-page.ts).
+    if (r.id === chosenSection) continue;
+    const look = outlineStyle(chromeOf(r).outline);
+    if (look === null) continue;
     paperCtx.globalAlpha = look.alpha;
     paperCtx.strokeStyle = look.accent ? colours.accent : colours.muted;
     paperCtx.stroke(regionPath(r));
@@ -1081,10 +1095,12 @@ let dotHot: string | null = null;
 let editing: string | null = null;
 
 function renderOverlay(): void {
+  sectionsSeen++;
   for (const [id, h] of handles) if (!regions.has(id)) (h.remove(), handles.delete(id));
   for (const [id, c] of cards) if (!regions.has(id)) (cardSizes.unobserve(c.el), c.el.remove(), cards.delete(id));
   for (const [id, p] of plates) if (!regions.has(id) || !cards.has(id)) dropPlate(id, p);
   for (const [id, s] of statuses) if (!regions.has(id)) (s.remove(), statuses.delete(id));
+  for (const id of [...deferred]) if (!regions.has(id)) deferred.delete(id);
   for (const [id, s] of shimmers) if (regions.get(id)?.state !== "converting") (s.remove(), shimmers.delete(id));
   for (const r of regionOrder()) {
     let h = handles.get(r.id);
@@ -1096,12 +1112,34 @@ function renderOverlay(): void {
         const next = on ? r.id : dotHot === r.id ? null : dotHot;
         if (next === dotHot) return;
         dotHot = next;
+        paintHandles();
         if (live.size === 0) redraw();
       };
       hb.addEventListener("pointerenter", warm(true));
       hb.addEventListener("pointerleave", warm(false));
-      hb.addEventListener("focus", warm(true));
-      hb.addEventListener("blur", warm(false));
+      // A press on the dot itself: the browser may move the focus off it before the click, which must not hide it.
+      let pressing = false;
+      hb.addEventListener("pointerdown", () => void (pressing = true));
+      for (const k of ["pointerup", "pointercancel"]) hb.addEventListener(k, () => void (pressing = false));
+      // Only the keyboard's focus shows a dot at rest (a focus given by a script after a press does not): its section is
+      // picked, its light frame shows, and Tab reaches the frame next, whose arrow keys move it.
+      let byKeys = false;
+      hb.addEventListener("focus", () => {
+        byKeys = hb.matches(":focus-visible");
+        if (!byKeys) return;
+        warm(true)();
+        agentUi?.pickSection(r.id, hb);
+      });
+      // The keyboard's focus going elsewhere (not to its frame, its corner or its card) lets the section go.
+      hb.addEventListener("blur", (e) => {
+        if (!byKeys) return;
+        byKeys = false;
+        warm(false)();
+        const to = e.relatedTarget;
+        if (pressing || agentUi?.pickedSection() !== r.id) return;
+        if (to instanceof HTMLElement && (to.id === "agent-pick" || to.classList.contains("agent-corner") || to.closest(".canvas-card, .region-sheet") !== null)) return;
+        agentUi.unpick();
+      });
       overlay.append(hb);
       handles.set(r.id, hb);
       h = hb;
@@ -1119,29 +1157,9 @@ function renderOverlay(): void {
     const opens = dotOpens(r);
     h.setAttribute("aria-controls", opens === "card" ? "card-" + r.id : "region-menu");
     h.setAttribute("aria-expanded", String(opens === "card" ? cardFor === r.id : menuFor === r.id));
-    const mode = showOf(r);
-    const place = cardPlace(r, mode);
-    const sig = place === null ? "" : JSON.stringify([r.changed, r.result, r.image, mode, checkedSteps.get(r.id)?.latex ?? null, checking.has(r.id), support, reader?.ready ?? null, nameOf(r), noteExplainers(explainerGraph, page, r.id).length, r.conflict?.versions.map((v) => v.id) ?? null]);
-    const had = cards.get(r.id);
-    if (editing === r.id) continue;
-    if (place === null) {
-      if (had) (cardSizes.unobserve(had.el), had.el.remove(), cards.delete(r.id));
-      const p = plates.get(r.id);
-      if (p) dropPlate(r.id, p);
-    } else if (!had || had.sig !== sig) {
-      const { card, plate } = resultCard(r);
-      // A control pressed in the card keeps the focus when the card is drawn again.
-      const act = had && had.el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.act : undefined;
-      if (had) (cardSizes.unobserve(had.el), had.el.replaceWith(card));
-      else overlay.prepend(card);
-      cards.set(r.id, { el: card, sig });
-      cardSizes.observe(card);
-      const old = plates.get(r.id);
-      if (old) dropPlate(r.id, old);
-      if (plate) addPlate(r.id, plate, plateKind(r, mode));
-      if (act) card.querySelector<HTMLElement>('[data-act="' + act + '"]')?.focus();
-    }
+    syncCard(r);
   }
+  paintHandles();
   // Closed by default: only the card its dot opened shows.
   if (cardFor !== null && !cards.has(cardFor)) {
     const was = cardFor;
@@ -1164,6 +1182,93 @@ function renderOverlay(): void {
   updateLabel();
   placeOverlay();
   redraw();
+}
+
+/**
+ * A converted section's card and the result on the paper, made or made again when what it shows changed. A section
+ * far from the view gets none until it comes near (placeOverlay): a page of hundreds keeps only what is near in it.
+ */
+function syncCard(r: Region): void {
+  const mode = showOf(r);
+  const place = cardPlace(r, mode);
+  const had = cards.get(r.id);
+  if (editing === r.id) return;
+  if (place === null) {
+    deferred.delete(r.id);
+    if (had) (cardSizes.unobserve(had.el), had.el.remove(), cards.delete(r.id));
+    const p = plates.get(r.id);
+    if (p) dropPlate(r.id, p);
+    return;
+  }
+  if (!had && r.id !== cardFor && !nearView(screenBox(r), size(), farMargin())) {
+    deferred.add(r.id);
+    return;
+  }
+  deferred.delete(r.id);
+  const sig = JSON.stringify([r.changed, r.result, r.image, mode, checkedSteps.get(r.id)?.latex ?? null, checking.has(r.id), support, reader?.ready ?? null, nameOf(r), noteExplainers(explainerGraph, page, r.id).length, r.conflict?.versions.map((v) => v.id) ?? null, r.keepInk ?? false, r.inkRemoved?.days ?? null, settings.ink.original ?? null, res(r) ? paperShown : null]);
+  if (had && had.sig === sig) return;
+  const { card, plate } = resultCard(r);
+  // Closed by default: only the card its dot opened shows.
+  card.hidden = r.id !== cardFor;
+  // A control pressed in the card keeps the focus when the card is drawn again.
+  const act = had && had.el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.act : undefined;
+  if (had) (cardSizes.unobserve(had.el), had.el.replaceWith(card));
+  else overlay.prepend(card);
+  cards.set(r.id, { el: card, sig });
+  cardSizes.observe(card);
+  const old = plates.get(r.id);
+  if (old) dropPlate(r.id, old);
+  if (plate) addPlate(r.id, plate, plateKind(r, mode));
+  if (act) card.querySelector<HTMLElement>('[data-act="' + act + '"]')?.focus();
+}
+
+/** A picture's look follows the paper: its card is made again when the paper changes. */
+const res = (r: Region): boolean => r.result?.kind === "image";
+
+/** Sections whose card waits until the view comes near them. */
+const deferred = new Set<string>();
+let cardsTimer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * Makes the waiting results near the view, nearest first, in slices of a few milliseconds between frames, so a pan
+ * that brings many into view never stops for them; each is fitted to its section as it is made.
+ */
+function scheduleCards(): void {
+  if (cardsTimer !== null) return;
+  cardsTimer = setTimeout(() => {
+    cardsTimer = null;
+    const screen = size();
+    const margin = farMargin();
+    const mid = { x: screen.width / 2, y: screen.height / 2 };
+    const near = [...deferred]
+      .map((id) => regions.get(id))
+      .filter((r): r is Region => r !== undefined && nearView(screenBox(r), screen, margin))
+      .map((r) => ({ r, d: Math.hypot(screenBox(r).x - mid.x, screenBox(r).y - mid.y) }))
+      .sort((a, b) => a.d - b.d);
+    const until = performance.now() + 3;
+    let made = 0;
+    for (const { r } of near) {
+      if (made > 0 && performance.now() > until) break;
+      syncCard(r);
+      const p = plates.get(r.id);
+      if (p) placePlate(r, p, screenBox(r), view.scale);
+      made++;
+    }
+    if (made > 0) {
+      overlayDirty = true;
+      requestFrame();
+    }
+    if (made < near.length) scheduleCards();
+  }, 16);
+}
+/** How far outside the screen a result is still kept in the page: half a screen, in screen pixels. */
+const farMargin = (): number => Math.max(size().width, size().height) / 2;
+
+/** Each section's handle: shown when its chrome says so; at rest it is reached only by the keyboard, and shows when focused. */
+function paintHandles(): void {
+  for (const [id, h] of handles) {
+    const r = regions.get(id);
+    if (r) h.classList.toggle("rest", !chromeOf(r).handle);
+  }
 }
 
 /** The line under an unsettled section: the busy words while it is tried again; the failure with "Try again" as its one action. */
@@ -1211,11 +1316,19 @@ function placeOverlay(): void {
   const { width, height } = size();
   guides.place();
   const s = view.scale;
+  const margin = farMargin();
+  // Results that waited far from the view are made as it comes near them, a few at a time between frames.
+  if (deferred.size > 0) scheduleCards();
   for (const r of regions.values()) {
     const h = handles.get(r.id);
     if (!h) continue;
-    const at = toScreen(view, { x: r.rect.x + r.rect.w, y: r.rect.y });
-    h.style.transform = "translate(" + (at.x - 22).toFixed(1) + "px," + (at.y - 22).toFixed(1) + "px)";
+    const sec = screenBox(r);
+    // A handle far from the view is not placed while the view moves; the keyboard still reaches it.
+    const far = !nearView(sec, { width, height }, margin) && document.activeElement !== h;
+    h.classList.toggle("far", far);
+    if (far) continue;
+    const lift = dragging(r.id);
+    h.style.transform = "translate(" + (sec.x + sec.w + lift.x - 22).toFixed(1) + "px," + (sec.y + lift.y - 22).toFixed(1) + "px)";
   }
   placeCardsOnScreen(width, height, s);
   for (const r of regions.values()) {
@@ -1262,6 +1375,11 @@ function placeOverlay(): void {
   }
 }
 
+/** How far a section rides with the selection being dragged, in screen pixels. */
+function dragging(id: string): { x: number; y: number } {
+  return dragOffset !== null && selSections.has(id) ? { x: dragOffset.dx * view.scale, y: dragOffset.dy * view.scale } : { x: 0, y: 0 };
+}
+
 /** A section's box on the screen. */
 function screenBox(r: { readonly rect: Region["rect"] }): Box {
   const a = toScreen(view, { x: r.rect.x, y: r.rect.y });
@@ -1281,11 +1399,17 @@ const boxOf = (s: Stroke): Rect => {
  * its section (under it on a phone) and moves down past any ink, section or result (card-layout.ts).
  */
 function placeCardsOnScreen(width: number, height: number, s: number): void {
-  const hidden = hiddenInk();
-  const sections = [...regions.values()].map(screenBox);
-  // Every section's dot stays clear of the open card, so it can always be pressed.
-  const dots = sections.map(dotBox);
+  // Read only when a result beside its ink or the open card needs them: a pan over hundreds of results costs nothing more.
+  let parts: { hidden: Set<string>; sections: Box[]; dots: Box[] } | null = null;
+  const need = (): { hidden: Set<string>; sections: Box[]; dots: Box[] } => {
+    if (parts !== null) return parts;
+    const sections = [...regions.values()].map(screenBox);
+    // Every section's dot stays clear of the open card, so it can always be pressed.
+    parts = { hidden: hiddenInk(), sections, dots: sections.map(dotBox) };
+    return parts;
+  };
   const blocked = (b: Box): Box[] => {
+    const { hidden, sections } = need();
     const a = toCanvas(view, { x: b.x, y: b.y });
     const z = toCanvas(view, { x: b.x + b.w, y: b.y + b.h });
     const out: Box[] = sections.filter((x) => overlaps(b, x));
@@ -1299,10 +1423,20 @@ function placeCardsOnScreen(width: number, height: number, s: number): void {
     return out;
   };
   const near: CardAsk[] = [];
+  const screen = { width, height };
+  const margin = farMargin();
   for (const r of regions.values()) {
     const plate = plates.get(r.id);
     if (!plate) continue;
-    const sec = screenBox(r);
+    const lift = dragging(r.id);
+    const at = screenBox(r);
+    const sec = { ...at, x: at.x + lift.x, y: at.y + lift.y };
+    // Far from the view, a result leaves the page until the view comes near again: only what is in sight costs.
+    if (!nearView(sec, screen, margin)) {
+      if (plate.el.isConnected) plate.el.remove();
+      continue;
+    }
+    if (!plate.el.isConnected) overlay.prepend(plate.el);
     const h = placePlate(r, plate, sec, s);
     if (plate.kind === "near") near.push({ id: r.id, want: nearBox(sec, h) });
   }
@@ -1325,12 +1459,12 @@ function placeCardsOnScreen(width: number, height: number, s: number): void {
     const at = toScreen(view, p.from);
     return { x: at.x - 22, y: at.y - 22, w: 44, h: 44 };
   });
-  const cardBlocked = (b: Box): Box[] => [...blocked(b), ...results.filter((x) => overlaps(b, x)), ...dots.filter((x) => overlaps(b, x)), ...chipBoxes.filter((x) => overlaps(b, x))];
+  const cardBlocked = (b: Box): Box[] => [...blocked(b), ...results.filter((x) => overlaps(b, x)), ...need().dots.filter((x) => overlaps(b, x)), ...chipBoxes.filter((x) => overlaps(b, x))];
   card.style.maxHeight = "";
   let at: Box | undefined;
   if (width < NARROW) {
     // On a phone: under its section, else above it, else docked at the foot; never beside another section.
-    const spot = phoneCardSpot({ section: sec, size: { w: card.offsetWidth, h: card.offsetHeight }, screen: { w: width, h: height }, blocked: cardBlocked, dots });
+    const spot = phoneCardSpot({ section: sec, size: { w: card.offsetWidth, h: card.offsetHeight }, screen: { w: width, h: height }, blocked: cardBlocked, dots: need().dots });
     card.classList.toggle("docked", spot.docked);
     if (spot.docked) card.style.maxHeight = spot.box.h.toFixed(0) + "px";
     at = spot.box;
@@ -1386,10 +1520,23 @@ function dropPlate(id: string, p: Plate): void {
   plates.delete(id);
 }
 
+/** The free paper under each section, found again only when the sections change (renderOverlay). */
+let sectionsSeen = 0;
+const rooms = new Map<string, { seen: number; room: number }>();
+function roomOf(r: Region): number {
+  const had = rooms.get(r.id);
+  if (had && had.seen === sectionsSeen) return had.room;
+  const room = roomBelow(r.rect, [...regions.values()].filter((o) => o.id !== r.id).map((o) => o.rect));
+  rooms.set(r.id, { seen: sectionsSeen, room });
+  return room;
+}
+
 /** Sizes a result to its section and gives its height on the screen; a "near" one is moved into place by the caller. */
 function placePlate(r: Region, p: Plate, sec: Box, s: number): number {
   // Found in canvas units, so a zoom only scales it; found again when the section or its content changes.
-  const key = r.rect.w + "x" + r.rect.h + ":" + (cards.get(r.id)?.sig ?? "");
+  // It grows down only into the free paper under it: never into the section below.
+  const room = p.kind === "fill" ? roomOf(r) : Infinity;
+  const key = r.rect.w + "x" + r.rect.h + ":" + room + ":" + (cards.get(r.id)?.sig ?? "");
   if (!p.fit || p.fit.key !== key) {
     const measure = (w: number): { w: number; h: number } => {
       p.inner.style.width = w + "px";
@@ -1397,7 +1544,7 @@ function placePlate(r: Region, p: Plate, sec: Box, s: number): number {
     };
     // In place of ink it fills the box; at its own size it is only kept as narrow as the section.
     // In place of ink it fills the box, or keeps the box's width and grows down when it is long (inPlaceScale).
-    const scale = p.kind === "fill" ? inPlaceScale({ w: r.rect.w, h: r.rect.h }, measure, PLATE_MOST) : fitScale({ w: r.rect.w, h: 1e9 }, measure, 1);
+    const scale = p.kind === "fill" ? inPlaceScale({ w: r.rect.w, h: r.rect.h }, measure, PLATE_MOST, room) : fitScale({ w: r.rect.w, h: 1e9 }, measure, 1);
     const h = measure(r.rect.w / Math.max(scale, 1e-3)).h;
     p.fit = { key, scale, h };
   }
@@ -1428,6 +1575,8 @@ function pressDot(id: string): void {
 function openCard(id: string): void {
   closeRegionMenu(false);
   closeCard(false);
+  // The card takes the frame's place: no frame or corner over it, and nothing picked for the tutor to read instead.
+  if (agentUi?.pickedSection() != null) agentUi.unpick();
   cardFor = id;
   renderOverlay();
   const card = cards.get(id)?.el;
@@ -1453,6 +1602,7 @@ function closeCard(focusDot: boolean): void {
 function openRegionMenu(id: string): void {
   closeRegionMenu(false);
   closeCard(false);
+  if (agentUi?.pickedSection() != null) agentUi.unpick();
   menuFor = id;
   redraw();
   menuEl = el("div", { class: "pop region-sheet", attrs: { id: "region-menu", role: "dialog" } });
@@ -1610,7 +1760,8 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
   const head = el("div", { class: "result-head" }, [el("span", { class: "k", text: name + " · " + kind })]);
   const choices = r.conflict !== undefined ? [] : showChoices(r);
   // One toggle: the result stands in place of the ink; "Show my ink" brings the ink back, and again takes it away.
-  if (choices.includes("ink")) {
+  // Once the original ink was removed after the kept time, there is none to show: the card says so instead.
+  if (choices.includes("ink") && r.inkRemoved === undefined) {
     const inkOn = mode === "ink";
     const b = el("button", { class: "btn quiet toggle", text: "Show my ink", attrs: { type: "button", "aria-pressed": String(inkOn), "data-act": "show-ink" } });
     b.addEventListener("click", () => setShow(r.id, inkOn ? "result" : "ink", "show-ink"));
@@ -1631,7 +1782,7 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
   // The result is on the paper, in place of the ink or just under it, with no card round it; the card keeps only the controls, so nothing shows twice.
   const shown = plateKind(r, mode);
   const body = el("div", { class: "result-body" });
-  const plate = el("div", { class: "canvas-card result-plate" + (shown === "near" ? " near" : ""), attrs: { role: "group", "aria-label": name + ", " + (mode === "hand" ? "in your hand" : "result"), "data-plate": r.id } }, [el("div", { class: "result-body plate-inner" })]);
+  const plate = el("div", { class: "canvas-card result-plate" + (shown === "near" ? " near" : "") + (res.kind === "image" ? " picture" : ""), attrs: { role: "group", "aria-label": name + ", " + (mode === "hand" ? "in your hand" : "result"), "data-plate": r.id } }, [el("div", { class: "result-body plate-inner" })]);
   // Until the hand is found, and when none is stored, the typed text stands in place of the ink: never a blank.
   if (res.kind === "text" && mode === "hand") plate.firstElementChild!.append(el("p", { class: "text", text: res.text ?? "" }));
   const steps = res.kind === "latex" ? stepsOf(r) : null;
@@ -1669,9 +1820,7 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
         body.append(res.graph ? graphSvg(res.graph) : el("p", { class: "meta", text: "The graph came back empty." }));
         break;
       case "image":
-        body.append(
-          r.image ? pictureOf(r.image, name + ", your writing kept as a picture") : el("p", { class: "meta", text: "Kept as a picture." }),
-        );
+        body.append(pictureResult(r, name + ", your writing kept as a picture"));
         break;
     }
     const field = editableText(res);
@@ -1821,15 +1970,32 @@ function askRow(r: Region): HTMLElement {
 function sectionActions(r: Region): HTMLElement {
   const name = nameOf(r);
   const row = el("div", { class: "btns" });
-  if (r.strokeIds.length > 0) {
+  const parts: HTMLElement[] = [];
+  if (r.inkRemoved !== undefined) parts.push(el("p", { class: "small muted", text: inkRemovedLine(r.inkRemoved.days) }));
+  else if (r.strokeIds.length > 0) {
     const again = el("button", { class: "btn", text: "Convert again", attrs: { type: "button", "data-act": "convert-again", "aria-label": "Convert " + name + " again" } });
     again.addEventListener("click", () => openRegionMenu(r.id));
     row.append(again);
+    // The original ink is kept for a time (Settings), then removed for good; "Keep this ink" keeps it.
+    if (r.state === "converted") {
+      const kept = r.keepInk === true;
+      const keep = el("button", { class: "btn quiet toggle", text: "Keep this ink", attrs: { type: "button", "aria-pressed": String(kept), "data-act": "keep-ink", "aria-describedby": "ink-kept-" + r.id } });
+      keep.addEventListener("click", () => {
+        const next = { ...r, keepInk: !kept };
+        regions.set(r.id, next);
+        void putRegion(next);
+        renderOverlay();
+        cards.get(r.id)?.el.querySelector<HTMLButtonElement>('[data-act="keep-ink"]')?.focus();
+        announce(name + ": " + inkKeptLine(settings.ink.original ?? "30d", !kept));
+      });
+      parts.push(el("p", { class: "small muted", text: inkKeptLine(settings.ink.original ?? "30d", kept), attrs: { id: "ink-kept-" + r.id } }));
+      row.append(keep);
+    }
   }
   const remove = el("button", { class: "btn quiet", text: r.strokeIds.length > 0 ? "Remove the section" : "Remove", attrs: { type: "button", "data-act": "remove", "aria-label": "Remove " + name + (r.strokeIds.length > 0 ? ", keeping its ink" : "") } });
   remove.addEventListener("click", () => void removeRegion(r.id));
   row.append(remove);
-  return row;
+  return parts.length === 0 ? row : el("div", { class: "ink-kept" }, [...parts, row]);
 }
 
 function textWithDoubts(r: Region, text: string): HTMLElement {
@@ -2154,7 +2320,7 @@ function takeRegionReply(got: Region): void {
  * is out of reach, behind the ink before it, and only the newest of one region goes.
  */
 async function putRegion(r: Region): Promise<boolean> {
-  const body = regionBody(page, { id: r.id, rect: r.rect, ...(r.lasso ? { lasso: r.lasso } : {}), ...(r.title !== undefined ? { title: r.title } : {}), strokeIds: r.strokeIds, ...(r.show !== undefined ? { show: r.show } : {}) });
+  const body = regionBody(page, { id: r.id, rect: r.rect, ...(r.lasso ? { lasso: r.lasso } : {}), ...(r.title !== undefined ? { title: r.title } : {}), strokeIds: r.strokeIds, ...(r.show !== undefined ? { show: r.show } : {}), ...(r.keepInk !== undefined ? { keepInk: r.keepInk } : {}) });
   const d = device;
   if (d) {
     unsaved.add(r.id);
@@ -2226,24 +2392,65 @@ function joinRegions(strokes: readonly Stroke[]): void {
   }
 }
 
-async function removeRegion(id: string): Promise<void> {
+async function removeRegion(id: string, quiet = false): Promise<void> {
   const r = regions.get(id);
   if (!r) return;
   const name = nameOf(r);
-  closeRegionMenu(false);
+  // A section removed on its own (an empty one when marking ends) leaves another's open sheet open.
+  if (!quiet || menuFor === id) closeRegionMenu(false);
   const d = device;
   if (d) {
     // Through the outbox, so it is removed offline too; it takes the place of a change to it not sent yet.
     await d.queueCanvas({ method: "DELETE", path: regionDeletePath(id, page), key: "region:" + id });
   } else {
     const answer = await sendJson("DELETE", regionDeletePath(id, page));
-    if (!ok(answer)) return say("The section was not removed. Try again.");
+    if (!ok(answer) && !(quiet && answer.status === 404)) return quiet ? undefined : say("The section was not removed. Try again.");
   }
   unsaved.delete(id);
   regions.delete(id);
   renderOverlay();
+  if (quiet) return;
   canvasEl.focus();
   announce(name + " removed; its ink stays.");
+}
+
+// ---- empty sections go; Undo makes them again -------------------------------------------------------
+
+/** A section made again by Undo has a new id (a removed id is not used again): the first id names the one there now. */
+const sectionAlias = new Map<string, string>();
+
+/**
+ * Marked sections with nothing in them (section-objects.ts isEmptySection) are removed, as one step in the history:
+ * when marking ends (has: the page's ink, known now), and when a page opens (only sections whose own list is empty).
+ */
+function dropEmptySections(has?: (id: string) => boolean): void {
+  if (!canKeepSections()) return;
+  const empty = [...regions.values()].filter((r) => !unsaved.has(r.id) && r.id !== menuFor && isEmptySection(r, has));
+  if (empty.length === 0) return;
+  board.do({ kind: "batch", ops: empty.map((r) => ({ kind: "section", before: sectionOf(r), after: null })) });
+  for (const r of empty) void removeRegion(r.id, true);
+}
+
+/** Undo or redo of a section's removal (only of removals this page made: a section op never comes from elsewhere). */
+function replaySections(op: Op): void {
+  if (op.kind === "batch") return op.ops.forEach(replaySections);
+  if (op.kind !== "section") return;
+  if (op.after !== null && op.before === null) void remakeSection(op.after);
+  else if (op.before !== null && op.after === null) {
+    const id = sectionAlias.get(op.before.id) ?? op.before.id;
+    if (regions.has(id)) void removeRegion(id, true);
+  }
+}
+
+async function remakeSection(s: NonNullable<Extract<Op, { kind: "section" }>["after"]>): Promise<void> {
+  const g = s.region;
+  if (g.kind === "open") return;
+  const pts = g.kind === "lasso" ? g.points : [{ x: g.rect.minX, y: g.rect.minY }, { x: g.rect.maxX, y: g.rect.maxY }];
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const rect = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  const made = await makeRegion({ rect, ...(g.kind === "lasso" ? { lasso: g.points.map((p) => [p.x, p.y] as const) } : {}) }, s.strokeIds, false);
+  if (made) sectionAlias.set(s.id, made.id);
 }
 
 const makeSurface: MakeSurface = (width, height) => {
@@ -2301,14 +2508,83 @@ async function rasterOf(r: Region, strokes: readonly Stroke[], want: Want): Prom
 function pictureStrokes(r: Region): string[] {
   const box = rectOfRegion(r);
   const ids = new Set<string>();
-  for (const s of board.strokes.inRect(box)) ids.add(s.meta.id);
+  // Another section's hidden ink is not in this one's picture: only what shows, and this section's own.
+  const hidden = hiddenInk();
+  for (const s of board.strokes.inRect(box)) if (!hidden.has(s.meta.id)) ids.add(s.meta.id);
   for (const id of r.strokeIds) if (board.strokes.has(id)) ids.add(id);
   return [...ids];
 }
 
-/** A picture's look: the paper's colour and the ink as shown on it, the whole box, at 2 pixels a unit or the strokes' own finer scale. */
+/**
+ * A picture's look: no ground and the ink in its own colours, the whole box, at 2 pixels a unit or the strokes' own
+ * finer scale. Nothing of this paper is baked in: it is shown on whatever paper the page has then (pictureResult).
+ */
 function pictureOptions(strokes: readonly Stroke[], box: Rect): Omit<Parameters<typeof rasterise>[2], "maxPixels"> {
-  return { scale: Math.max(PICTURE_SCALE, rasterScale(strokes)), background: paperShown, ink: (c) => shown(c), area: box, padding: 0, maxSide: PICTURE_MAX_SIDE };
+  return { scale: Math.max(PICTURE_SCALE, rasterScale(strokes)), background: null, area: box, padding: 0, maxSide: PICTURE_MAX_SIDE };
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/**
+ * A kept picture as the page shows it, following the paper now: while the section's own ink is kept, that ink drawn
+ * again as clean vectors with no ground, each stroke in the colour the paper's rule gives it (paper.ts); once the ink
+ * is gone, the stored picture with any ground of an older paper taken away and its colours shown the same way.
+ */
+function pictureResult(r: Region, alt: string): HTMLElement | SVGSVGElement {
+  // Only the ink the paper no longer draws: a stroke still shown there (one crossing the box's edge) is not drawn twice.
+  const hidden = hiddenInk();
+  const own = r.strokeIds.filter((id) => board.strokes.get(id) !== undefined);
+  const strokes = own.filter((id) => hidden.has(id)).map((id) => board.strokes.get(id)!);
+  if (own.length > 0) {
+    const { x, y, w, h } = r.rect;
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "picture-ink");
+    svg.setAttribute("viewBox", [x, y, Math.max(1, w), Math.max(1, h)].map((n) => n.toFixed(2)).join(" "));
+    svg.setAttribute("width", Math.max(1, w).toFixed(1));
+    svg.setAttribute("height", Math.max(1, h).toFixed(1));
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", alt);
+    for (const s of strokes) {
+      const p = document.createElementNS(SVG_NS, "path");
+      const sp = pathOf(s);
+      p.setAttribute("d", paths.get(s)?.d ?? "");
+      p.setAttribute("fill", shown(s.meta.color));
+      if (sp.opacity < 1) p.setAttribute("fill-opacity", String(sp.opacity));
+      svg.append(p);
+    }
+    return svg;
+  }
+  if (!r.image) return el("p", { class: "meta", text: "Kept as a picture." });
+  const img = pictureOf(r.image, alt);
+  img.addEventListener("load", () => void freePicture(img), { once: true });
+  return img;
+}
+
+/** A stored picture on today's paper: its ground (an older paper's colour) taken away, its ink shown by the paper's rule. */
+async function freePicture(img: HTMLImageElement): Promise<void> {
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  if (w === 0 || h === 0 || w * h > 16_777_216) return;
+  const c = Object.assign(document.createElement("canvas"), { width: w, height: h });
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return;
+  ctx.drawImage(img, 0, 0);
+  let data: ImageData;
+  try {
+    data = ctx.getImageData(0, 0, w, h);
+  } catch {
+    return;
+  }
+  const hex = (q: Rgb): string => "#" + q.map((n) => Math.round(n).toString(16).padStart(2, "0")).join("");
+  freeFromGround(data.data, groundOf(data.data, w, h), (q) => parseRgb(shown(hex(q))) ?? q);
+  ctx.putImageData(data, 0, 0);
+  c.setAttribute("role", "img");
+  c.setAttribute("aria-label", img.alt);
+  c.style.width = img.getAttribute("width") + "px";
+  c.style.height = img.getAttribute("height") + "px";
+  c.setAttribute("width", String(w));
+  c.setAttribute("height", String(h));
+  if (img.isConnected) img.replaceWith(c);
 }
 
 async function convert(id: string, want: Want): Promise<void> {
@@ -2633,40 +2909,96 @@ const selectBar = must<HTMLElement>("#select-bar");
 const selectCount = must<HTMLElement>("#select-count");
 const selectSmooth = must<HTMLButtonElement>("#select-smooth");
 const selectBack = must<HTMLButtonElement>("#select-back");
+const selectConvert = must<HTMLButtonElement>("#select-section");
 
 function selectionBox(): { x: number; y: number; w: number; h: number } | undefined {
-  if (selected.size === 0) return undefined;
-  return strokesBox([...selected].map((id) => board.strokes.get(id)).filter((s): s is Stroke => s !== undefined), 6);
+  if (selected.size === 0 && selSections.size === 0) return undefined;
+  const ink = strokesBox([...selected].map((id) => board.strokes.get(id)).filter((s): s is Stroke => s !== undefined), 6);
+  const boxes = [...selSections].map((id) => regions.get(id)?.rect).filter((r): r is Region["rect"] => r !== undefined);
+  if (ink) boxes.push(ink);
+  if (boxes.length === 0) return undefined;
+  const minX = Math.min(...boxes.map((b) => b.x));
+  const minY = Math.min(...boxes.map((b) => b.y));
+  return { x: minX, y: minY, w: Math.max(...boxes.map((b) => b.x + b.w)) - minX, h: Math.max(...boxes.map((b) => b.y + b.h)) - minY };
 }
 
-function setSelection(ids: readonly string[]): void {
-  const had = selected.size;
-  selected = new Set(ids.filter((id) => board.strokes.has(id)));
+/**
+ * The selection: loose strokes the lasso took, and sections it took whole (a converted section is one object: its
+ * result, its frame and its hidden ink). Hidden ink is never in it on its own.
+ */
+function setSelection(ids: readonly string[], sections: readonly string[] = []): void {
+  const had = selected.size + selSections.size;
+  const hidden = hiddenInk();
+  selected = new Set(ids.filter((id) => board.strokes.has(id) && !hidden.has(id)));
+  selSections = new Set(sections.filter((id) => regions.has(id)));
   const n = selected.size;
-  selectBar.hidden = n === 0;
-  selectCount.textContent = n + (n === 1 ? " stroke selected" : " strokes selected");
+  const m = selSections.size;
+  selectBar.hidden = n + m === 0;
+  selectCount.textContent = selectionWords(m, n);
   // One stroke: it can be smoothed, and one that was cleaned up or smoothed can go back to the ink as written.
-  const one = n === 1 ? board.strokes.get([...selected][0]!) : undefined;
+  const one = n === 1 && m === 0 ? board.strokes.get([...selected][0]!) : undefined;
   selectSmooth.hidden = one === undefined;
   selectBack.hidden = one?.written === undefined;
-  if (n !== had) announce(n === 0 ? "Selection cleared." : selectCount.textContent + ". Drag inside the box, or use the arrow keys, to move.");
-  // The selection is drawn on the marks layer only; the paper does not change.
-  redrawMarks();
+  // Convert: loose strokes become a section; one section alone is converted again; a mix is not converted at once.
+  const convertOne = m === 1 && n === 0;
+  selectConvert.hidden = m > 0 && !convertOne;
+  selectConvert.textContent = convertOne ? "Convert again…" : "Convert…";
+  if (n + m !== had) announce(n + m === 0 ? "Selection cleared." : selectCount.textContent + ". Drag inside the box, or use the arrow keys, to move.");
+  // The selection is drawn on the marks layer only; the paper does not change, but the outlines of its sections do.
+  if (m > 0 || had > 0) {
+    paintHandles();
+    redraw();
+  } else redrawMarks();
 }
 
+/** Ids of strokes that some section holds: moving one of them is a move of the page's agent engine, so the section follows its ink. */
+function heldInk(): Set<string> {
+  const out = new Set<string>();
+  for (const r of regions.values()) for (const id of r.strokeIds) out.add(id);
+  return out;
+}
+
+/** A move of the selection still on its way to the Mac (or this device's engine): another waits for it. */
+let movingTurn = false;
+
 function moveSelection(dx: number, dy: number): void {
-  if (selected.size === 0 || (dx === 0 && dy === 0)) return;
-  const { op, ids } = moveOp(placedStrokes(board, selected), dx, dy, randomId);
-  board.do(op);
-  setSelection(ids);
+  if ((selected.size === 0 && selSections.size === 0) || (dx === 0 && dy === 0) || movingTurn) return;
+  const plan = movePlan({ sections: [...selSections], strokes: [...selected] }, heldInk());
+  if (plan.via === "page") {
+    const { op, ids } = moveOp(placedStrokes(board, selected), dx, dy, randomId);
+    board.do(op);
+    setSelection(ids);
+    return;
+  }
+  // Sections with their hidden ink, and loose strokes, by the same delta: one turn, one undo (ordna's move).
+  const keep = [...selSections];
+  const words = "Moved " + selectionWords(selSections.size, selected.size).replace(/ selected$/u, "") + ".";
+  movingTurn = true;
+  // Until the turn is written, what moves rides on the marks layer at its new place.
+  dragOffset = { dx, dy };
+  markSelection();
+  overlayDirty = true;
+  void (agentUi?.move(plan.refs, dx, dy, words) ?? Promise.resolve(false)).finally(() => {
+    movingTurn = false;
+    dragOffset = null;
+    overlayDirty = true;
+    // The moved ink has new ids: the sections stay selected, the loose strokes are let go.
+    setSelection([], keep);
+    redraw();
+  });
 }
 
 must<HTMLButtonElement>("#select-delete").addEventListener("click", () => {
   const n = selected.size;
-  board.do(board.removal(selected));
+  const secs = [...selSections];
+  // A section goes whole: its frame and result, and its ink (Undo brings the ink back).
+  const ink = new Set(selected);
+  for (const id of secs) for (const s of regions.get(id)?.strokeIds ?? []) if (board.strokes.has(s)) ink.add(s);
+  if (ink.size > 0) board.do(board.removal(ink));
   setSelection([]);
+  for (const id of secs) void removeRegion(id, true);
   canvasEl.focus();
-  announce(n + (n === 1 ? " stroke deleted." : " strokes deleted.") + " Undo brings it back.");
+  announce(secs.length > 0 ? selectionWords(secs.length, n).replace(/ selected$/u, "") + " deleted. Undo brings back the ink." : n + (n === 1 ? " stroke deleted." : " strokes deleted.") + " Undo brings it back.");
 });
 /** One selected stroke for another, in one undoable step, the new one left selected. */
 function swapSelected(make: (s: Stroke) => Stroke | null, done: string, cannot: string): void {
@@ -2690,7 +3022,12 @@ must<HTMLButtonElement>("#select-done").addEventListener("click", () => {
   setSelection([]);
   canvasEl.focus();
 });
-must<HTMLButtonElement>("#select-section").addEventListener("click", () => {
+selectConvert.addEventListener("click", () => {
+  if (selSections.size === 1 && selected.size === 0) {
+    const id = [...selSections][0]!;
+    setSelection([]);
+    return openRegionMenu(id);
+  }
   const box = selectionBox();
   const ids = [...selected];
   if (!box) return;
@@ -2809,6 +3146,8 @@ function onPen(events: readonly PenEvent[]): void {
             // The first move takes the selection off the paper, once; after that only the marks layer moves.
             if (dragOffset === null) markSelection();
             dragOffset = { dx: last.x - l.from.x, dy: last.y - l.from.y };
+            // The selected sections' results ride with it.
+            if (selSections.size > 0) overlayDirty = true;
           }
           marksDirty = true;
         }
@@ -2908,9 +3247,17 @@ function finish(l: Live, stroke: Stroke, original: Stroke | undefined): void {
       eraseHidden = null;
       return;
     case "lasso": {
+      // Only what shows is taken: a converted section's hidden ink never on its own; the lasso takes the section whole.
+      const hidden = hiddenInk();
+      const tap = { area: 64 / (view.scale * view.scale), radius: 12 / view.scale };
+      const whole = [...regions.values()].filter((r) => r.state === "converted" && r.result !== undefined && !unsaved.has(r.id));
+      const sections = sectionsInLasso(pts, whole, tap);
+      const taken = new Set(sections.flatMap((id) => regions.get(id)?.strokeIds ?? []));
       const box = strokesBox([stroke]);
-      const near = box ? board.strokes.inRect({ minX: box.x - 20, minY: box.y - 20, maxX: box.x + box.w + 20, maxY: box.y + box.h + 20 }) : [];
-      setSelection(lassoSelect({ strokes: near, path: pts, tapArea: 64 / (view.scale * view.scale), tapRadius: 12 / view.scale }));
+      const near = box ? board.strokes.inRect({ minX: box.x - 20, minY: box.y - 20, maxX: box.x + box.w + 20, maxY: box.y + box.h + 20 }).filter((s) => !hidden.has(s.meta.id) && !taken.has(s.meta.id)) : [];
+      // A tap on a section takes the section, not a stroke beside it.
+      const strokes = sections.length > 0 && (pts.length < 3 || (box !== undefined && box.w * box.h < tap.area)) ? [] : lassoSelect({ strokes: near, path: pts, tapArea: tap.area, tapRadius: tap.radius });
+      setSelection(strokes, sections);
       return;
     }
     case "move": {
@@ -2919,6 +3266,7 @@ function finish(l: Live, stroke: Stroke, original: Stroke | undefined): void {
       dragOffset = null;
       // The move's own operation marks the tiles of the strokes it took away and put down.
       if (off) moveSelection(off.dx, off.dy);
+      else overlayDirty = true;
       return;
     }
     case "section": {
@@ -2930,7 +3278,9 @@ function finish(l: Live, stroke: Stroke, original: Stroke | undefined): void {
         return;
       }
       const box = shape.rect;
-      const near = board.strokes.inRect({ minX: box.x, minY: box.y, maxX: box.x + box.w, maxY: box.y + box.h });
+      // A converted section's hidden ink stays its own: a new section around it takes only what shows.
+      const hidden = hiddenInk();
+      const near = board.strokes.inRect({ minX: box.x, minY: box.y, maxX: box.x + box.w, maxY: box.y + box.h }).filter((s) => !hidden.has(s.meta.id));
       void makeRegion(shape, strokesInShape(shape, near), true);
       return;
     }
@@ -3270,6 +3620,8 @@ canvasEl.addEventListener("pointerdown", (e) => {
     return;
   }
   const at = local(e);
+  // A press on the paper takes the keyboard's focus off a section's handle, so its frame and handle go with the tap.
+  if (document.activeElement instanceof HTMLElement && document.activeElement.classList.contains("handle")) canvasEl.focus({ preventScroll: true });
   if (e.pointerType === "pen") {
     markPen(e.timeStamp);
     penTap(e, "down");
@@ -3515,7 +3867,7 @@ document.addEventListener("keydown", (e) => {
       cardOpen: cardFor !== null,
       keyRect: keyRect !== null,
       portalPending: pending !== null,
-      selection: selected.size > 0,
+      selection: selected.size > 0 || selSections.size > 0,
     });
     if (target === "region-menu") return closeRegionMenu(true);
     if (target === "card") return closeCard(true);
@@ -3529,6 +3881,8 @@ document.addEventListener("keydown", (e) => {
     if (target === "portal") return must<HTMLButtonElement>("#portal-cancel").click();
     if (target === "selection") return setSelection([]);
     if (guides.asking || guides.box) return guides.close(true);
+    // A picked section is let go; the focus stays where it is.
+    if (agentUi?.pickedSection() != null) return agentUi.unpick();
     return;
   }
   if (inField(e.target)) return;
@@ -3545,7 +3899,8 @@ document.addEventListener("keydown", (e) => {
       keyRect = null;
       redraw();
       const box = shape.rect;
-      const near = board.strokes.inRect({ minX: box.x, minY: box.y, maxX: box.x + box.w, maxY: box.y + box.h });
+      const hidden = hiddenInk();
+      const near = board.strokes.inRect({ minX: box.x, minY: box.y, maxX: box.x + box.w, maxY: box.y + box.h }).filter((s) => !hidden.has(s.meta.id));
       void makeRegion(shape, strokesInShape(shape, near), true);
       return;
     }
@@ -3567,7 +3922,7 @@ document.addEventListener("keydown", (e) => {
     announce("Marking a section at the centre of the view. Arrow keys change its size, Enter makes it, Escape cancels.");
     return;
   }
-  if (selected.size > 0 && onCanvas(e.target) && (e.key === "Delete" || e.key === "Backspace")) {
+  if ((selected.size > 0 || selSections.size > 0) && onCanvas(e.target) && (e.key === "Delete" || e.key === "Backspace")) {
     e.preventDefault();
     return must<HTMLButtonElement>("#select-delete").click();
   }
@@ -3590,7 +3945,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (!onCanvas(e.target)) return;
   e.preventDefault();
-  if (action.kind === "pan" && selected.size > 0) {
+  if (action.kind === "pan" && (selected.size > 0 || selSections.size > 0)) {
     const n = (e.shiftKey ? 32 : 8) / view.scale;
     return moveSelection(-Math.sign(action.dx) * n, -Math.sign(action.dy) * n);
   }
@@ -3610,6 +3965,7 @@ const TOOL_NAMES: Readonly<Record<CanvasTool, string>> = { pen: "Pen", pencil: "
 const TOOL_ICONS: Readonly<Record<CanvasTool, IconName>> = { pen: "pen", pencil: "pencil", eraser: "eraser", select: "lasso", section: "section", portal: "portal", text: "text" };
 
 function setTool(next: CanvasTool, words = true): void {
+  const was = tool;
   if (next !== tool) previousTool = tool;
   tool = next;
   for (const b of toolButtons) b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
@@ -3619,6 +3975,13 @@ function setTool(next: CanvasTool, words = true): void {
     redraw();
   }
   if (words) announce(TOOL_NAMES[tool] + ".");
+  // Marking on or off: the outlines and handles of sections not converted show only while marking.
+  if ((was === "section") !== (tool === "section")) {
+    paintHandles();
+    redraw();
+  }
+  // Marking ends: a marked section with nothing in it goes (one step, undone by Undo).
+  if (was === "section" && tool !== "section") dropEmptySections((id) => board.strokes.has(id));
 }
 
 globalThis.addEventListener(PENCIL_EVENT, (event) => {
@@ -3878,6 +4241,7 @@ const settingsMore = el("details", { class: "more", attrs: { id: "settings" } },
     setRow("Hold to clean up", "Hold the pen still at the end of a line or shape; writing is never changed", (t, n) => switchButton("snap-shapes", t, n)).row,
     setRow("How much ink is kept", null, () => selectOf("ink-level", [["least", "Less"], ["default", "Default"], ["full", "Everything the pen gives"]]), true).row,
     setRow("Ink after converting", null, () => selectOf("ink-keep", [["keep", "Keep it"], ["drop-after-convert", "Drop it once converted"], ["never-store", "Never store it"]]), true).row,
+    setRow("Keep my original ink for", "After converting; then it is removed on every device. A section's Keep this ink keeps it.", () => selectOf("ink-original", ORIGINAL_CHOICES), true).row,
     setRow("Show measures", "How the pen and the saving are doing; sent nowhere", (t, n) => switchButton("measures-switch", t, n)).row,
     measuresBox,
   ]),
@@ -4030,12 +4394,14 @@ globalThis.visualViewport?.addEventListener("scroll", measureCanvas);
 
 const levelSelect = must<HTMLSelectElement>("#ink-level");
 const keepSelect = must<HTMLSelectElement>("#ink-keep");
+const originalSelect = must<HTMLSelectElement>("#ink-original");
 const snapButton = must<HTMLButtonElement>("#snap-shapes");
 
 function paintSettings(): void {
   paintMoreSettings();
   levelSelect.value = settings.ink.level;
   keepSelect.value = settings.ink.keep;
+  originalSelect.value = settings.ink.original ?? "30d";
   snapButton.setAttribute("aria-checked", String(snapOn));
 }
 
@@ -4056,6 +4422,11 @@ keepSelect.addEventListener("change", () => {
   const v = keepSelect.value;
   if (v === "keep" || v === "drop-after-convert" || v === "never-store") void saveSettings({ ink: { keep: v } });
   if (v === "never-store") announce("New ink stays on this screen only, until you leave the page.");
+});
+originalSelect.addEventListener("change", () => {
+  const v = ORIGINAL_CHOICES.find(([id]) => id === originalSelect.value)?.[0];
+  if (v === undefined) return;
+  void saveSettings({ ink: { original: v } }).then(() => renderOverlay());
 });
 snapButton.addEventListener("click", () => {
   snapOn = !snapOn;
@@ -4424,6 +4795,7 @@ board.listen((op) => {
     requestFrame();
     return;
   }
+  if (replaying !== null) replaySections(op);
   // A stroke stamped at its lift is on the paper already; any other change draws its tiles again.
   if (!stamping) markChanged(op);
   labelDirty = true;
@@ -4945,6 +5317,8 @@ async function start(): Promise<void> {
   for (const b of toolButtons) if (b.dataset.tool === "section" || b.dataset.tool === "text") b.setAttribute("aria-disabled", String(!canKeepSections()));
   for (const b of toolButtons) if (b.dataset.tool === "portal") b.setAttribute("aria-disabled", String(support !== "canvas"));
   must<HTMLButtonElement>("#convert-view").setAttribute("aria-disabled", String(support !== "canvas"));
+  // Sections marked and never filled are not kept on the page (one step: Undo brings them back).
+  dropEmptySections();
   renderOverlay();
   // The neat drawings the agent laid on this page, and its conversation, from the Mac (or this device with the Mac off).
   if (support === "canvas" || (inApplet() && macReachable() === false)) void agentUi?.load();
@@ -4998,6 +5372,14 @@ agentUi = createAgentPage({
   client: pickAgentClient,
   pageText,
   pageAt: (x, y) => toCanvas(view, sheet.onSheet(x, y)),
+  // A picked section shows its frame and its one handle; let go, it is only its content again.
+  picked: (id) => {
+    if (chosenSection === id) return;
+    chosenSection = id;
+    paintHandles();
+    overlayDirty = true;
+    redraw();
+  },
 });
 agentUi.element.querySelector(".nt-head")?.after(agentMode.element);
 canvasEl.dataset.view = "0.00,0.00,1.0000";

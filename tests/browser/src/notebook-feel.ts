@@ -30,7 +30,7 @@ import { fakeModel } from "../../../packages/uttag/src/index.ts";
 import { BUILTIN_HAND, withScript, write } from "../../../packages/handstil/src/index.ts";
 import { strokeToJson } from "../../../packages/linje/src/index.ts";
 import { checkKeyboard } from "./keyboard.ts";
-import { openMenu, openMore, chooseTool, closeMenu, PANEL } from "./notebook.ts";
+import { openMenu, openMore, chooseTool, closeMenu, PANEL, pressDot } from "./notebook.ts";
 import { strokeJson } from "../../../apps/lara-delat/src/agent-fixture.ts";
 import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
 
@@ -462,7 +462,7 @@ export async function turnSteps(suite: Suite, browser: Browser, shots: string): 
           await page.locator("#upright").waitFor();
           await page.locator("#overlay .handle").first().waitFor();
           await page.screenshot({ path: join(shots, name + "-" + scheme + "-turned.png") });
-          await page.locator("#overlay .handle").first().click();
+          await pressDot(page, "#overlay .handle");
           await page.locator("#region-menu").waitFor();
           // The convert sheet stays upright on the screen.
           assert((await page.locator("#overlay-top #region-menu").count()) === 1, "the convert sheet turned with the page");
@@ -655,7 +655,7 @@ export async function capsSteps(suite: Suite, browser: Browser, shots: string): 
       const region = await page.request.put(s.base + "/api/canvas/region", { data: { page: "caps", region: { id: "rc", rect: { x: 90, y: 180, w: 760, h: 180 }, strokeIds: ink.map((x) => (x as { id: string }).id) } }, headers: { origin: s.base } });
       assert(region.ok(), "PUT region answered " + region.status());
       await page.goto(s.base + "/?page=caps");
-      await page.locator("#overlay .handle").first().click();
+      await pressDot(page, "#overlay .handle");
       await page.locator('#region-menu [data-want="text"]').click();
       await page.locator('#region-menu [data-act="convert"]').click();
       await eventually("read as Mixed Case", async () => {

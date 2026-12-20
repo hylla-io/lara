@@ -10,6 +10,7 @@
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { pressDot } from "./notebook.ts";
 import { liveServer } from "./livecheck.ts";
 
 const TRIG = "c761c6bc-8638-46c7-954b-0d5ad976ac19";
@@ -93,7 +94,7 @@ export async function explainSceneSteps(suite: Suite, browser: Browser, shots: s
           await page.goto(base + "/?page=" + pg);
           await page.locator(dot("slate")).waitFor();
           for (const open of ["sno", "slate", "sg"]) {
-            await page.click(dot(open));
+            await pressDot(page, dot(open));
             await page.locator(card(open)).waitFor({ state: "visible" });
             const c = await page.locator(card(open)).boundingBox();
             assert(c, "no box for the card of " + open);

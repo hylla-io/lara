@@ -53,6 +53,7 @@ import { projectSteps } from "./projects.ts";
 import { feelSteps } from "./notebook-feel.ts";
 import { roFixesSteps } from "./ro-fixes.ts";
 import { readerRoomSteps } from "./reader-room.ts";
+import { sectionObjectSteps } from "./section-objects.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -243,6 +244,9 @@ async function main(): Promise<number> {
     // 21. The reader out of room, on its own server with a fake OpenRouter: thinking off asked again, the ledger's real
     // costs, the one sentence, and Settings › Models' Let it think and Test.
     await readerRoomSteps(suite, browser, shots);
+    // 22. A converted section is one object, and only what is meant to show is drawn: no box or dot at rest, a lasso
+    // takes it whole and moves its hidden ink with it, the picture follows the paper, 300 sections pan.
+    await sectionObjectSteps(suite, browser, shots);
   } finally {
     await browser.close();
     await server.stop();

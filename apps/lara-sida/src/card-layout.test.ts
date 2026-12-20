@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, cardWidth, dotBox, fitScale, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, wantedBox } from "./card-layout.ts";
+import { type Box, cardWidth, dotBox, fitScale, inPlaceScale, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, roomBelow, wantedBox } from "./card-layout.ts";
 
 describe("phoneCardSpot", () => {
   const screen = { w: 390, h: 844 };
@@ -146,5 +146,25 @@ describe("nearBox", () => {
     const at = placeCards({ cards: [{ id: "r", want: nearBox(upper, 40) }], blocked: (b) => [upper, lower].filter((s) => overlaps(b, s)), gap: NEAR_GAP }).get("r")!;
     expect(overlaps(at, upper) || overlaps(at, lower)).toBe(false);
     expect(at.y).toBe(lower.y + lower.h + NEAR_GAP);
+  });
+});
+
+describe("a result in place of its ink never reaches into the section below", () => {
+  // A long text: 100 units of words to a line of 100 wide, 20 units high a line; it wraps at narrower widths.
+  const measure = (width: number): { w: number; h: number } => ({ w: Math.min(width, 400), h: Math.ceil(400 / Math.max(1, width)) * 20 });
+  const box = { w: 100, h: 40 };
+  test("with free paper under it, it keeps the box's width and grows down", () => {
+    const k = inPlaceScale(box, measure, 3);
+    expect(k).toBeCloseTo(1, 2);
+    expect(measure(box.w / k).h * k).toBeGreaterThan(box.h);
+  });
+  test("with a section close below, it grows only into the room there, then shrinks to fit", () => {
+    const k = inPlaceScale(box, measure, 3, 20);
+    expect(measure(box.w / k).h * k).toBeLessThanOrEqual(box.h + 20 + 0.5);
+  });
+  test("the room is down to the nearest section that overlaps it across", () => {
+    const me = { x: 0, y: 0, w: 100, h: 40 };
+    expect(roomBelow(me, [{ x: 50, y: 100, w: 80, h: 20 }, { x: 0, y: 70, w: 20, h: 10 }, { x: 200, y: 45, w: 10, h: 10 }])).toBe(26);
+    expect(roomBelow(me, [{ x: 0, y: -50, w: 100, h: 20 }])).toBe(Infinity);
   });
 });

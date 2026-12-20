@@ -20,6 +20,7 @@ import { builtCourse } from "../../../apps/lara-server/src/course-fixture.ts";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
 import { FAKE_EXPLAINER } from "./explainers.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { pressDot } from "./notebook.ts";
 
 const REAL_EXPLAINERS = join(import.meta.dir, "..", "..", "..", "data", "explainers");
 const CONTRAPOSITIVE = "04b917df-86f7-4763-8458-2d7bd4a0e891";
@@ -223,7 +224,7 @@ export async function liveCheckSteps(suite: Suite, browser: Browser, shots: stri
         await page.goto(base + "/?page=" + pg);
         for (const [id, , words] of cases) {
           const rid = id + "-" + name;
-          await page.click('#overlay .handle[aria-controls="card-' + rid + '"]');
+          await pressDot(page, '#overlay .handle[aria-controls="card-' + rid + '"]');
           await page.locator("#card-" + rid).waitFor({ state: "visible" });
           const foot = ((await page.locator("#card-" + rid + " .result-foot .k").textContent()) ?? "").trim();
           assert(foot === words, rid + " says " + foot);

@@ -23,6 +23,7 @@ import { builtCourse, courseGraph } from "../../../apps/lara-server/src/course-f
 import { HostState, hostPage } from "./applet-log.ts";
 import { courseServer } from "./course.ts";
 import { funTopicFiles } from "./fun-topics.ts";
+import { pressDot } from "./notebook.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { checkKeyboard } from "./keyboard.ts";
 import { writeAndNext } from "./hand.ts";
@@ -111,7 +112,7 @@ export async function syncConflictSteps(suite: Suite, browser: Browser, base: st
         const dot = page.locator("#overlay .handle");
         await dot.first().waitFor();
         assert((await page.locator("#overlay .handle[data-conflict]").count()) === 0, "a chosen conflict still shows");
-        await dot.first().click();
+        await pressDot(page, "#overlay .handle");
         const card = page.locator("section.canvas-card:not([hidden])");
         await card.locator("details.more > summary").click();
         await card.locator('[data-act="show-hand"]').click();

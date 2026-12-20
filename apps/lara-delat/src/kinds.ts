@@ -41,6 +41,12 @@ export const MAX_READER_COST = 10;
 export const KIND_STROKE_ADD = "stroke.add";
 export const KIND_STROKE_HIDE = "stroke.hide";
 export const KIND_STROKE_SHOW = "stroke.show";
+/**
+ * Strokes removed for good: the original ink of a converted section past the kept time. A purged id never shows again
+ * (a later show or add of it changes nothing), on every device. region names the section it was the ink of, days the
+ * time it was kept, so the section can say "The original ink was removed after 30 days."
+ */
+export const KIND_STROKE_PURGE = "stroke.purge";
 export const KIND_PAGE_CREATE = "page.create";
 export const KIND_PAGE_RENAME = "page.rename";
 /** A page put away for good: it leaves the list of pages; its entries stay in the log. */
@@ -59,6 +65,7 @@ export const CHANGE_KINDS = [
   KIND_STROKE_ADD,
   KIND_STROKE_HIDE,
   KIND_STROKE_SHOW,
+  KIND_STROKE_PURGE,
   KIND_PAGE_CREATE,
   KIND_PAGE_RENAME,
   KIND_PAGE_REMOVE,
@@ -126,6 +133,7 @@ export type JsonObject = { readonly [key: string]: Json };
 export type Change =
   | { readonly kind: "stroke.add"; readonly v: 1; readonly page: string; readonly stroke: StrokeJsonOutline; readonly meta?: ChangeMeta }
   | { readonly kind: "stroke.hide" | "stroke.show"; readonly v: 1; readonly page: string; readonly ids: readonly string[]; readonly meta?: ChangeMeta }
+  | { readonly kind: "stroke.purge"; readonly v: 1; readonly page: string; readonly ids: readonly string[]; readonly region?: string; readonly days?: number; readonly meta?: ChangeMeta }
   | {
       readonly kind: "page.create" | "page.rename";
       readonly v: 1;
@@ -310,6 +318,17 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       if (!Array.isArray(p.ids) || p.ids.length > MAX_IDS || !p.ids.every(isShortId)) throw new ContractError(kind + ": ids must be at most " + MAX_IDS + " ids of 1 to 128 characters");
       return withMeta({ kind, v: 1, page: page(p), ids: p.ids as string[] }, meta(p.meta));
+    }
+    case "stroke.purge": {
+      const p = exactKeys(payload, kind, ["v", "page", "ids"], ["region", "days", "meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      if (!Array.isArray(p.ids) || p.ids.length > MAX_IDS || !p.ids.every(isShortId)) throw new ContractError(kind + ": ids must be at most " + MAX_IDS + " ids of 1 to 128 characters");
+      if (p.region !== undefined && !isShortId(p.region)) throw new ContractError(kind + ": region must be an id of 1 to 128 characters");
+      if (p.days !== undefined && !(typeof p.days === "number" && Number.isSafeInteger(p.days) && p.days >= 0 && p.days <= 36_500)) throw new ContractError(kind + ": days must be a whole number from 0 to 36500");
+      return withMeta(
+        { kind, v: 1, page: page(p), ids: p.ids as string[], ...(p.region !== undefined ? { region: p.region as string } : {}), ...(p.days !== undefined ? { days: p.days as number } : {}) },
+        meta(p.meta),
+      );
     }
     case "page.create":
     case "page.rename": {
@@ -505,6 +524,7 @@ export function targetsOf(change: Change): string[] {
       return ["stroke:" + change.page + "/" + change.stroke.id];
     case "stroke.hide":
     case "stroke.show":
+    case "stroke.purge":
       return change.ids.map((id) => "stroke:" + change.page + "/" + id);
     case "page.create":
     case "page.rename":

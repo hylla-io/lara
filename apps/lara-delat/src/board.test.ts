@@ -79,3 +79,42 @@ test("a removed page leaves the list for good; the other pages stay", () => {
   const list = [e("page.create", { v: 1, page: "p1", title: "One" }, 1), e("page.create", { v: 1, page: "p2", title: "Two" }, 2), e("page.remove", { v: 1, page: "p2" }, 3), e("stroke.add", { v: 1, page: "p2", stroke: stroke("z") }, 4)];
   expect(foldPagesOf(list).map((p) => p.id)).toEqual(["p1"]);
 });
+
+// ---- the original ink of a converted section, kept for a limited time ------------------------------------------
+
+test("a purge removes strokes for good: a later show or a second add brings none back, and the data leaves the fold", () => {
+  const list = [
+    e("stroke.add", { v: 1, page: "p1", stroke: stroke("a") }),
+    e("stroke.add", { v: 1, page: "p1", stroke: stroke("b") }),
+    e("stroke.purge", { v: 1, page: "p1", ids: ["a"], region: "r1", days: 30 }),
+    e("stroke.show", { v: 1, page: "p1", ids: ["a"] }),
+    e("stroke.add", { v: 1, page: "p1", stroke: stroke("a") }),
+  ];
+  const f = foldStrokes(list, "p1", outlineStroke);
+  expect(f.strokes.map((s) => s.id)).toEqual(["b"]);
+  expect(f.hidden).toContain("a");
+  expect(foldPagesOf(list).find((p) => p.id === "p1")?.strokes).toBe(1);
+});
+
+test("a region keeps when it was first converted; converting again restarts nothing; a purge naming it says so", () => {
+  const shape = { id: "r1", rect: { x: 0, y: 0, w: 1, h: 1 }, strokeIds: ["a"] };
+  const list = [
+    e("canvas.region.set", { v: 1, page: "p1", region: shape }, 1),
+    e("canvas.region.state", { v: 1, page: "p1", region: "r1", state: "converted", result: { kind: "text", text: "x" } }, 100),
+    e("canvas.region.state", { v: 1, page: "p1", region: "r1", state: "converted", result: { kind: "text", text: "y" } }, 200),
+  ];
+  expect(foldCanvas(list, "p1").regions[0]).toMatchObject({ converted: 100 });
+  expect(foldCanvas(list, "p1").regions[0]).not.toHaveProperty("inkRemoved");
+  const purged = [...list, e("stroke.purge", { v: 1, page: "p1", ids: ["a"], region: "r1", days: 7 }, 300)];
+  expect(foldCanvas(purged, "p1").regions[0]?.inkRemoved).toEqual({ days: 7 });
+});
+
+test("Keep this ink is kept for every device: a set without it leaves the last choice", () => {
+  const shape = { id: "r1", rect: { x: 0, y: 0, w: 1, h: 1 }, strokeIds: [] };
+  const kept = [e("canvas.region.set", { v: 1, page: "p1", region: { ...shape, keepInk: true } })];
+  expect(foldCanvas(kept, "p1").regions[0]?.keepInk).toBe(true);
+  const moved = [...kept, e("canvas.region.set", { v: 1, page: "p1", region: { ...shape, rect: { x: 9, y: 9, w: 1, h: 1 } } })];
+  expect(foldCanvas(moved, "p1").regions[0]?.keepInk).toBe(true);
+  const let_go = [...moved, e("canvas.region.set", { v: 1, page: "p1", region: { ...shape, keepInk: false } })];
+  expect(foldCanvas(let_go, "p1").regions[0]).not.toHaveProperty("keepInk");
+});

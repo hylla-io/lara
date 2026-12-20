@@ -57,6 +57,8 @@ export interface AgentHost {
   pageText?(): string;
   /** A screen point in page units, the page's turn counted; left out, the canvas's box is read. */
   pageAt?(clientX: number, clientY: number): { readonly x: number; readonly y: number };
+  /** The section picked now, or null: the page shows its frame's handle and outline (section-objects.ts). */
+  picked?(section: string | null): void;
 }
 
 export interface AgentPage {
@@ -78,6 +80,14 @@ export interface AgentPage {
   pointerUp(e: PointerEvent, cancelled: boolean): boolean;
   /** Reads the page's agent state: the neat layers, the conversation and the history. */
   load(): Promise<void>;
+  /** Picks a section, as a tap on it does: its frame shows, after the given element in the focus order. */
+  pickSection(id: string, after?: HTMLElement): void;
+  /** The section picked now, or null. */
+  pickedSection(): string | null;
+  /** Lets the picked item go. */
+  unpick(): void;
+  /** Moves these items (section:, text:, stroke: references) together, as one turn: one undo. Whether it was kept. */
+  move(refs: readonly string[], dx: number, dy: number, words: string): Promise<boolean>;
 }
 
 const LONG_PRESS_MS = 450;
@@ -458,21 +468,28 @@ export function createAgentPage(host: AgentHost): AgentPage {
     return items().find((i) => inBox(i.box, p, pad)) ?? null;
   };
 
+  const sectionOf = (item: Item | null): string | null => (item !== null && (item.ref.startsWith("section:") || item.ref.startsWith("text:")) ? item.ref.slice(item.ref.indexOf(":") + 1) : null);
+
   function unpick(): void {
+    const was = picked;
     picked = null;
+    if (was !== null) host.picked?.(null);
     keyOffset = { dx: 0, dy: 0 };
     shown(pickFrame, false);
     shown(corner, false);
   }
 
-  function pick(item: Item): void {
+  function pick(item: Item, after?: HTMLElement, quiet = false): void {
     picked = item;
     keyOffset = { dx: 0, dy: 0 };
     shown(pickFrame, true);
     shown(corner, item.resizable);
+    // Next in the focus order after what picked it (a section's handle): Tab reaches the frame, whose arrow keys move it.
+    if (after?.isConnected) after.after(pickFrame, ...(item.resizable ? [corner] : []));
+    host.picked?.(sectionOf(item));
     pickFrame.setAttribute("aria-label", cap(item.name) + ", picked. Arrow keys move it, Enter puts it there, Escape lets it go. The agent's quick asks act on it.");
     place();
-    announce(cap(item.name) + " picked. Drag it, or use the arrow keys and Enter. Escape lets it go.");
+    if (!quiet) announce(cap(item.name) + " picked. Drag it, or use the arrow keys and Enter. Escape lets it go.");
   }
 
   const startDrag = (id: number, item: Item, from: { x: number; y: number }, kind: "move" | "resize"): void => {
@@ -669,6 +686,11 @@ export function createAgentPage(host: AgentHost): AgentPage {
     },
     pointerDown(e, at) {
       if (drag !== null) return true;
+      // A second finger: a gesture (two fingers undo, pan or pinch), not a tap on a section.
+      if (pending !== null && e.pointerId !== pending.id) {
+        clearTimeout(pending.timer);
+        pending = null;
+      }
       if (picked !== null && !inBox(picked.box, at)) unpick();
       const item = hit(at);
       if (item === null) return false;
@@ -723,7 +745,10 @@ export function createAgentPage(host: AgentHost): AgentPage {
     pointerUp(e, cancelled) {
       if (pending !== null && pending.id === e.pointerId) {
         clearTimeout(pending.timer);
+        const p = pending;
         pending = null;
+        // A finger's quick tap on a section picks it: its frame and its one handle come on demand.
+        if (!cancelled && e.pointerType === "touch" && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= SLOP_PX) pick(p.item);
       }
       if (drag === null || drag.id !== e.pointerId) return false;
       const d = drag;
@@ -735,5 +760,33 @@ export function createAgentPage(host: AgentHost): AgentPage {
       return true;
     },
     load,
+    pickSection(id, after) {
+      const item = items().find((i) => i.ref === "section:" + id || i.ref === "text:" + id);
+      if (item === undefined) return;
+      if (picked?.ref === item.ref) {
+        if (after?.isConnected && pickFrame.previousElementSibling !== after) after.after(pickFrame, ...(item.resizable ? [corner] : []));
+        return;
+      }
+      pick(item, after, true);
+    },
+    pickedSection: () => sectionOf(picked),
+    unpick,
+    async move(refs, dx, dy, words) {
+      const r = (n: number): number => Math.round(n * 100) / 100;
+      if (refs.length === 0 || (r(dx) === 0 && r(dy) === 0)) return false;
+      const c = await host.client();
+      const out = await c.act(host.page, [{ do: "move", items: [...refs], dx: r(dx), dy: r(dy) }]);
+      if (failed(out) || !out.ok) {
+        announce(failed(out) ? out.error : "That move was not kept: " + (out.problems[0]?.reason ?? "the page changed") + ".");
+        return false;
+      }
+      const again = picked === null ? null : items().find((i) => i.ref === picked!.ref) ?? null;
+      await took(out, words);
+      if (again !== null) {
+        const now = items().find((i) => i.ref === again.ref);
+        if (now !== undefined) pick(now, undefined, true);
+      }
+      return true;
+    },
   };
 }

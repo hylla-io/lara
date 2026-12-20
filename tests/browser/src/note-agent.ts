@@ -20,7 +20,7 @@ import { startServer as startLara } from "../../../apps/lara-server/src/index.ts
 import type { Embedder, Model, Request } from "../../../packages/uttag/src/index.ts";
 import { FAKE_EXPLAINER } from "./explainers.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
-import { closeMenu, draw, MENU, openCard, openMenu, PANEL } from "./notebook.ts";
+import { closeMenu, draw, MENU, openCard, openMenu, PANEL, pressDot } from "./notebook.ts";
 import { penLine } from "./strokes.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
@@ -280,7 +280,7 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         const uid = "raw-" + name;
         await seedUnconverted(page, base, pg, uid);
         await fresh(page, base, pg);
-        await page.locator('#overlay .handle[aria-controls="region-menu"]').first().click();
+        await pressDot(page, '#overlay .handle[aria-controls="region-menu"]');
         const menu = page.locator(".region-sheet");
         await menu.locator('[data-act="ask"]').waitFor({ state: "visible" });
         await menu.locator('[data-act="ask"]').click();

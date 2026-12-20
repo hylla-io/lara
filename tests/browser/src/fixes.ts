@@ -18,6 +18,7 @@ import { startServer as startLara } from "../../../apps/lara-server/src/index.ts
 import { FAKE_EXPLAINER } from "./explainers.ts";
 import { stored, writeAndNext } from "./hand.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { pressDot } from "./notebook.ts";
 
 const GIST = "The value $\\lim_{x \\to a} f(x)$ that a function approaches, as $2 \\cdot 3$ is six.";
 
@@ -199,7 +200,7 @@ export async function fixesSteps(suite: Suite, browser: Browser, shots: string):
       await suite.step("fixes " + name + ": a Lean statement Lean did not check offers Check again as its one primary action", async () => {
         await page.goto(base + "/?page=" + pg);
         const id = "lean-" + name;
-        await page.locator('#overlay .handle[aria-controls="card-' + id + '"]').click();
+        await pressDot(page, '#overlay .handle[aria-controls="card-' + id + '"]');
         const card = page.locator("#card-" + id);
         await card.waitFor({ state: "visible" });
         const again = card.locator('button[data-act="check-lean"]');

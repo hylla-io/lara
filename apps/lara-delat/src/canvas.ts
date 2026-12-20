@@ -36,6 +36,35 @@ export type PortalBy = (typeof PORTAL_BY)[number];
 export const INK_KEEP = ["keep", "drop-after-convert", "never-store"] as const;
 export type InkKeep = (typeof INK_KEEP)[number];
 export const INK_LEVELS = ["least", "default", "full"] as const;
+/**
+ * How long the original ink of a converted section is kept once its result stands in its place: then it is removed for
+ * good (a stroke.purge entry), unless the person keeps it ("Keep this ink" on the section). Absent: 30 days.
+ */
+export const INK_ORIGINAL = ["30d", "7d", "1d", "forever"] as const;
+export type InkOriginal = (typeof INK_ORIGINAL)[number];
+export const DEFAULT_INK_ORIGINAL: InkOriginal = "30d";
+/** The days an original-ink choice keeps the ink, or null for forever. */
+export const originalDays = (o: InkOriginal): number | null => (o === "forever" ? null : Number(o.slice(0, -1)));
+/** The choice the settings hold, or the default. */
+export const inkOriginalOf = (s: { readonly ink: { readonly original?: InkOriginal } }): InkOriginal => s.ink.original ?? DEFAULT_INK_ORIGINAL;
+const DAY_MS = 86_400_000;
+
+/**
+ * Whether a converted section's original ink is due to be removed for good at now: its result stands in place of the
+ * ink (shown as the result, or in the person's hand), it was first converted at least the kept days ago, the person did
+ * not keep it, and it still has ink and none was removed. Pure: the clock is given.
+ */
+export function inkPurgeDue(
+  region: { readonly state: RegionState; readonly strokeIds: readonly string[]; readonly show?: RegionShow | undefined; readonly keepInk?: boolean | undefined; readonly converted?: number | undefined; readonly inkRemoved?: unknown },
+  original: InkOriginal,
+  now: number,
+): boolean {
+  const days = originalDays(original);
+  if (days === null || region.state !== "converted" || region.converted === undefined) return false;
+  if (region.keepInk === true || region.inkRemoved !== undefined || region.strokeIds.length === 0) return false;
+  if (region.show === "ink" || region.show === "both") return false;
+  return now - region.converted >= days * DAY_MS;
+}
 export type InkLevel = (typeof INK_LEVELS)[number];
 export const CHROME_MODES = ["zen", "standard"] as const;
 export type ChromeMode = (typeof CHROME_MODES)[number];
@@ -149,6 +178,8 @@ export interface RegionShape {
   readonly strokeIds: readonly string[];
   /** How it is shown once converted; a set without it leaves the last choice as it was. */
   readonly show?: RegionShow;
+  /** "Keep this ink": its original ink is never removed after the kept time; a set without it leaves the last choice. */
+  readonly keepInk?: boolean;
 }
 
 export interface PortalFrom {
@@ -176,7 +207,8 @@ export interface CanvasView {
 }
 
 export interface Settings {
-  readonly ink: { readonly keep: InkKeep; readonly level: InkLevel };
+  /** original: how long a converted section's original ink is kept (absent: 30 days). */
+  readonly ink: { readonly keep: InkKeep; readonly level: InkLevel; readonly original?: InkOriginal };
   readonly chrome: { readonly mode: ChromeMode; readonly corner: ChromeCorner };
   /** The person's model choices (models.ts); absent until one is made. */
   readonly models?: ModelChoices;
@@ -211,7 +243,7 @@ export interface PaperDefault {
 }
 
 export interface SettingsPatch {
-  readonly ink?: { readonly keep?: InkKeep; readonly level?: InkLevel };
+  readonly ink?: { readonly keep?: InkKeep; readonly level?: InkLevel; readonly original?: InkOriginal };
   readonly chrome?: { readonly mode?: ChromeMode; readonly corner?: ChromeCorner };
   readonly models?: ModelsPatch;
   /** The paper for new pages; null forgets it (each device's own, else the app's). */
@@ -268,9 +300,10 @@ export function readStrokeIds(v: unknown, where: string): string[] {
 
 /** A region's shape: { id, rect, lasso?, title?, strokeIds }. */
 export function readRegionShape(v: unknown, where: string): RegionShape {
-  const r = exactKeys(v, where, ["id", "rect", "strokeIds"], ["lasso", "title", "show"]);
+  const r = exactKeys(v, where, ["id", "rect", "strokeIds"], ["lasso", "title", "show", "keepInk"]);
   const title = optionalText(r.title, where + ".title", MAX_REGION_TITLE);
   if (r.show !== undefined && !isRegionShow(r.show)) throw new ContractError(where + ".show must be one of " + REGION_SHOWS.join(", "));
+  if (r.keepInk !== undefined && typeof r.keepInk !== "boolean") throw new ContractError(where + ".keepInk must be true or false");
   return {
     id: readCanvasId(r.id, where + ".id"),
     rect: readRect(r.rect, where + ".rect"),
@@ -278,6 +311,7 @@ export function readRegionShape(v: unknown, where: string): RegionShape {
     ...(title !== undefined ? { title } : {}),
     strokeIds: readStrokeIds(r.strokeIds, where + ".strokeIds"),
     ...(r.show !== undefined ? { show: r.show as RegionShow } : {}),
+    ...(r.keepInk !== undefined ? { keepInk: r.keepInk as boolean } : {}),
   };
 }
 
@@ -436,7 +470,7 @@ export function readView(v: unknown, where: string): CanvasView {
 /** A settings patch: each part given replaces that one setting; at least one setting. */
 export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
   const r = exactKeys(v, where, [], ["ink", "chrome", "models", "paper", "speech", "writing"]);
-  const out: { ink?: { keep?: InkKeep; level?: InkLevel }; chrome?: { mode?: ChromeMode; corner?: ChromeCorner }; models?: ModelsPatch; paper?: PaperDefault | null; speech?: SpeechPart | null; writing?: WritingPart | null } = {};
+  const out: { ink?: { keep?: InkKeep; level?: InkLevel; original?: InkOriginal }; chrome?: { mode?: ChromeMode; corner?: ChromeCorner }; models?: ModelsPatch; paper?: PaperDefault | null; speech?: SpeechPart | null; writing?: WritingPart | null } = {};
   let any = false;
   if (r.writing !== undefined) {
     if (r.writing !== null && (!isRecord(r.writing) || JSON.stringify(r.writing).length > MAX_WRITING_PART)) throw new ContractError(where + ".writing must be an object of at most " + MAX_WRITING_PART + " characters as JSON");
@@ -463,7 +497,7 @@ export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
     any = true;
   }
   if (r.ink !== undefined) {
-    const i = exactKeys(r.ink, where + ".ink", [], ["keep", "level"]);
+    const i = exactKeys(r.ink, where + ".ink", [], ["keep", "level", "original"]);
     out.ink = {};
     if (i.keep !== undefined) {
       if (!oneOf(INK_KEEP, i.keep)) throw new ContractError(where + ".ink.keep must be one of " + INK_KEEP.join(", "));
@@ -473,6 +507,11 @@ export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
     if (i.level !== undefined) {
       if (!oneOf(INK_LEVELS, i.level)) throw new ContractError(where + ".ink.level must be one of " + INK_LEVELS.join(", "));
       out.ink.level = i.level;
+      any = true;
+    }
+    if (i.original !== undefined) {
+      if (!oneOf(INK_ORIGINAL, i.original)) throw new ContractError(where + ".ink.original must be one of " + INK_ORIGINAL.join(", "));
+      out.ink.original = i.original;
       any = true;
     }
   }
@@ -490,7 +529,7 @@ export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
       any = true;
     }
   }
-  if (!any) throw new ContractError(where + " changes nothing; give ink.keep, ink.level, chrome.mode, chrome.corner, models, paper, speech or writing");
+  if (!any) throw new ContractError(where + " changes nothing; give ink.keep, ink.level, ink.original, chrome.mode, chrome.corner, models, paper, speech or writing");
   return out;
 }
 

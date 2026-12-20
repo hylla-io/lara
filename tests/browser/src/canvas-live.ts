@@ -14,6 +14,7 @@
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { pressDot } from "./notebook.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
 
@@ -35,12 +36,19 @@ async function boxOf(page: Page, selector: string): Promise<Box> {
   return b;
 }
 
-/** Whether the middle of an element is what the screen shows there, and not something over it. */
+/**
+ * Whether the middle of an element is what the screen shows there, and not something over it. A section's dot at rest
+ * takes no pointer until its section is tapped; it is looked at as it is then.
+ */
 const onTop = (page: Page, selector: string): Promise<boolean> =>
   page.locator(selector).evaluate((e) => {
-    const r = e.getBoundingClientRect();
+    const el = e as HTMLElement;
+    const was = el.style.pointerEvents;
+    el.style.pointerEvents = "auto";
+    const r = el.getBoundingClientRect();
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    return hit !== null && (hit === e || e.contains(hit));
+    el.style.pointerEvents = was;
+    return hit !== null && (hit === el || el.contains(hit));
   });
 
 async function region(page: Page, base: string, pg: string, id: string, rect: { x: number; y: number; w: number; h: number }, result: Record<string, unknown>): Promise<void> {
@@ -91,7 +99,7 @@ export async function canvasLiveSteps(suite: Suite, browser: Browser, base: stri
       await page.route("**/api/canvas/region/" + ids.lines + "/check-steps", (route) =>
         route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ pairs: steps, lines: ["2x + 3 = 7", "2x = 4", "x = 2"], region: { ...stored, result: { ...stored.result, steps } } }) }),
       );
-      await page.click(dot(ids.lines));
+      await pressDot(page, dot(ids.lines));
       await page.locator(card(ids.lines)).waitFor({ state: "visible" });
       const check = page.locator(card(ids.lines) + ' [data-act="check-steps"]');
       assert((await check.textContent()) === "Check my steps", "the newline lines offer no Check my steps");
@@ -124,7 +132,7 @@ export async function canvasLiveSteps(suite: Suite, browser: Browser, base: stri
       await page.keyboard.press("Escape");
       await page.locator(card(ids.lines)).waitFor({ state: "hidden" });
       const before = await where();
-      await page.click(dot(ids.lines));
+      await pressDot(page, dot(ids.lines));
       const c = await boxOf(page, card(ids.lines));
       assert((await where()) === before, "opening the card scrolled the paper: " + before + " then " + (await where()));
       for (const id of [ids.lines, ids.breaks]) assert(!overlap(c, await boxOf(page, dot(id))), "the card covers the dot of " + id);
@@ -137,7 +145,7 @@ export async function canvasLiveSteps(suite: Suite, browser: Browser, base: stri
       assert(c.y >= 0 && c.y + c.height <= viewport.height + 1, "the card runs off the screen: " + JSON.stringify(c));
       await shot("card-open");
       // The other dot opens its own card, and this one closes.
-      await page.click(dot(ids.breaks));
+      await pressDot(page, dot(ids.breaks));
       await page.locator(card(ids.breaks)).waitFor({ state: "visible" });
       assert(await page.locator(card(ids.lines)).isHidden(), "the first card stayed open");
       assert(((await page.locator(card(ids.breaks) + ' [data-act="check-steps"]').textContent()) ?? "") === "Check my steps", "the \\\\ lines offer no Check my steps");
@@ -171,11 +179,11 @@ export async function canvasLiveSteps(suite: Suite, browser: Browser, base: stri
       const chip = (await page.getAttribute("#overlay .chip.portal", "aria-label")) ?? "";
       assert(chip === "Portal to a place on this page", "the portal chip says: " + chip);
       await shot("graph-lean-rest");
-      await page.click(dot(no));
+      await pressDot(page, dot(no));
       const footNo = ((await page.locator(card(no) + " .result-foot .k").textContent()) ?? "").trim();
       assert(footNo === "Lean did not accept this statement and gave no reason.", "a stored no says: " + footNo);
       await shot("lean-no");
-      await page.click(dot(late));
+      await pressDot(page, dot(late));
       // A portal chip under the open card is either clear of it or drawn under it, never over its controls.
       const lateCard = await boxOf(page, card(late));
       const chipBox = await boxOf(page, "#overlay .chip.portal");
@@ -188,7 +196,7 @@ export async function canvasLiveSteps(suite: Suite, browser: Browser, base: stri
       assert(!more.includes("time limit"), "the reason is said twice");
       assert(!/0 errors|Checked by Lean/.test((await page.locator("#overlay").textContent()) ?? ""), "something reads as a pass");
       await shot("lean-late");
-      await page.click(dot(g));
+      await pressDot(page, dot(g));
       await page.locator(card(g)).waitFor({ state: "visible" });
       await shot("graph-card");
       noErrors(watch, "graph, lean, portal " + name);

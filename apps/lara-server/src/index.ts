@@ -68,7 +68,7 @@ import { createSectionStore } from "./sections.ts";
 import { createSectionsApi } from "./sections-api.ts";
 import { createCanvasStore } from "./canvas.ts";
 import { createCanvasApi } from "./canvas-api.ts";
-import { checkTypedClaim, createConverter } from "./convert.ts";
+import { checkTypedClaim, createConverter, DEFAULT_CONVERT_TIMEOUT_MS } from "./convert.ts";
 import { type ConceptDoc, type EmbedSettings, indexFolder, makeEmbedder, meaningSearcher, meaningSwitch, type Meter, nodeIndexFiles, type Searcher, wordSearcher } from "./meaning.ts";
 import type { Embedder } from "uttag";
 import { nodeLauncherEdges, runUp, startMath } from "./launcher.ts";
@@ -79,7 +79,7 @@ import { createTutorRoute, larareTutorMaker, TUTOR_MAX_CALLS_PER_DAY, tutorSessi
 import { createExplainersRoute, explainerSearchDocs, explainerVoiceStore, nodeExplainerFiles } from "./explainers.ts";
 import { createProjectsRoute, knownItems, tutorTalks } from "./projects.ts";
 import { tutorChoice, tutorModel } from "lara-larare";
-import { ENV_KEYS, type Model } from "uttag";
+import { type CallStep, ENV_KEYS, type Model } from "uttag";
 import { TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
 import { handleSync, hasSignature, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps, verifyApiRequest } from "./sync.ts";
 import { createNarrationRoute, isNarrationPath } from "./narration-route.ts";
@@ -88,7 +88,8 @@ import { bunFetch, bunRunner, createVoiceEngine, type VoiceEngine } from "lara-r
 import { createSpeechRoute, type FixChoice, isSpeechPath, speechSettingsOf } from "./speech-route.ts";
 import { KIND_SETTINGS_SET, type SpeechPart } from "lara-delat";
 import { createModelsStore, MODELS_FILE } from "./models-store.ts";
-import { type ChatChoice, type Effective, effectiveModels, liveModel, liveReader, recent, tutorVars } from "./live-models.ts";
+import { type ChatChoice, type Effective, effectiveModels, liveModel, liveReader, recent, thinking, tutorVars } from "./live-models.ts";
+import { readCheck } from "./reader-check-route.ts";
 import { createModelsApi } from "./models-api.ts";
 import { chosenVoice, ledgerSpend, reachOf, startModelsOf, withMeaningChoice } from "./models-setup.ts";
 
@@ -595,7 +596,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   });
   const startModels = startModelsOf(options, env);
   let models: Effective = effectiveModels(startModels, await modelsStore.get().catch(() => ({})));
-  const buildReader = (r: Effective["read"]): Reader =>
+  const buildReader = (r: Effective["read"], onCall?: (step: CallStep) => void): Reader =>
     makeReader({
       kind: r.route,
       env,
@@ -608,6 +609,8 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       now,
       onLedgerError: () => log("lara-server: the ledger could not be written"),
       fetch: netFetch,
+      ...(r.think !== undefined ? { think: r.think } : {}),
+      ...(onCall !== undefined ? { onCall } : {}),
     });
   // The choices of the device whose request is answered, when it keeps its own (models-api.ts, "around"); set below.
   let deviceModels: () => Effective | null = () => null;
@@ -754,12 +757,15 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         entries: () => tutorLedger.entries(),
         now,
       };
-      tutorAt = tutorModel(vars, {
-        ledger: tutorLedger,
-        now,
-        maxCalls: TUTOR_MAX_CALLS_PER_DAY,
-        onLedgerError: () => log("lara-server: the tutor ledger could not be written"),
-      });
+      tutorAt = thinking(
+        models.tutor,
+        tutorModel(vars, {
+          ledger: tutorLedger,
+          now,
+          maxCalls: TUTOR_MAX_CALLS_PER_DAY,
+          onLedgerError: () => log("lara-server: the tutor ledger could not be written"),
+        }),
+      );
     } catch (e) {
       // The learner is told it cannot start; the why, which names settings, is for the log.
       tutorOff = TUTOR_BROKEN;
@@ -772,7 +778,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const makeTutor = (c: ChatChoice): Model => {
     const vars: Record<string, string | undefined> = { ...tutorVars(c) };
     for (const k of ENV_KEYS) vars[k] = env(k);
-    return tutorModel(vars, { ledger: tutorLedger, now, maxCalls: TUTOR_MAX_CALLS_PER_DAY, onLedgerError: () => log("lara-server: the tutor ledger could not be written") });
+    return thinking(c, tutorModel(vars, { ledger: tutorLedger, now, maxCalls: TUTOR_MAX_CALLS_PER_DAY, onLedgerError: () => log("lara-server: the tutor ledger could not be written") }));
   };
   const tutorFor = recent((c: ChatChoice): Model | null => {
     try {
@@ -844,7 +850,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const makeAgent = (c: ChatChoice): Model => {
     const vars: Record<string, string | undefined> = { ...tutorVars(c) };
     for (const k of ENV_KEYS) vars[k] = env(k);
-    return tutorModel(vars, { ledger: agentLedger, now, maxCalls: AGENT_MAX_CALLS_PER_DAY, onLedgerError: () => log("lara-server: the agent ledger could not be written") });
+    return thinking(c, tutorModel(vars, { ledger: agentLedger, now, maxCalls: AGENT_MAX_CALLS_PER_DAY, onLedgerError: () => log("lara-server: the agent ledger could not be written") }));
   };
   const agentChoiceOf = (m: Effective): ChatChoice | null => (m.agent === "same-as-tutor" ? m.tutor : m.agent);
   const chatWho = (c: ChatChoice): string | null => tutorWhoWords(c.route === "claude-code" ? { kind: "claude-code", model: c.model } : { kind: "openrouter", model: c.model, providers: c.providers });
@@ -913,6 +919,11 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     voice: chosenVoice(options.dataDir),
     speech: speechSettingsOf(options.dataDir, () => stores.log.select((row) => row.kind === KIND_SETTINGS_SET)),
     tutorLive: tutorOnAtStart || options.tutorModel !== undefined,
+    // The reader's self-check: a fresh reader for this request's choice, its calls watched (reader-check-route.ts).
+    readCheck: () => {
+      const r = (deviceModels() ?? models).read;
+      return readCheck({ reader: (onCall) => options.reader ?? buildReader(r, onCall), think: () => r.think === true, timeoutMs: options.convertTimeoutMs ?? DEFAULT_CONVERT_TIMEOUT_MS });
+    },
     applied: (next) => {
       models = next;
       if (options.reader === undefined) liveRead.set(buildReader(next.read));
@@ -1041,6 +1052,8 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       cap: options.speechCap ?? {},
       harness: options.speechHarness ?? Bun.which("claude") !== null,
       ...(options.speechFixModel !== undefined ? { fixModel: options.speechFixModel } : {}),
+      // "Let it think" for fixing with a chat model (Settings › Models); off unless chosen.
+      fixThink: () => models.fixThink === true,
       // Kept settings are shared through the log as a settings.set speech part (CONTRACT.md, "Speech").
       synced: { entries: () => stores.log.select((row) => row.kind === KIND_SETTINGS_SET), append: (s) => canvas.patchSettings({ speech: s as unknown as SpeechPart }) },
     }),

@@ -30,6 +30,10 @@ export interface ReaderReply {
   readonly model: string;
   /** Who served the reply, as the provider names it (uttag's Response.provider), when known. */
   readonly provider?: string;
+  /** Why the model stopped ("stop", "length"), when the endpoint said (uttag's Response.finishReason). */
+  readonly finishReason?: string;
+  /** Of the output tokens, those spent thinking, when the endpoint said. */
+  readonly reasoningTokens?: number;
 }
 /** Any client with this shape: uttag's Model, blicka's Model. */
 export interface ReaderModel {
@@ -43,6 +47,8 @@ export interface ReaderModel {
     readonly tag?: string;
     /** Told when the call is sent again after a passing failure, or goes to a fallback model (uttag's withRetries). */
     readonly onRetry?: (next: number) => void;
+    /** Whether the model may think first (uttag's Request.reasoning); absent: the model's own setting. */
+    readonly reasoning?: "off" | "on";
   }): Promise<ReaderReply>;
 }
 
@@ -76,12 +82,15 @@ export async function askChecked<T>(options: {
   signal?: AbortSignal;
   /** Told when a call is sent again (the service was busy) or goes to a fallback model. */
   onRetry?: (next: number) => void;
+  /** Whether the model may think first; absent: the model's own setting. */
+  reasoning?: "off" | "on";
 }): Promise<T> {
   const ask = (messages: readonly ReaderMessage[]): Promise<ReaderReply> =>
     options.model.complete({
       system: options.system, messages, json: { schema: options.schema, name: options.name }, temperature: 0, maxOutputTokens: options.maxOutputTokens, tag: options.tag,
       ...(options.signal ? { signal: options.signal } : {}),
       ...(options.onRetry ? { onRetry: options.onRetry } : {}),
+      ...(options.reasoning !== undefined ? { reasoning: options.reasoning } : {}),
     });
   const read = (reply: ReaderReply): Checked<T> => options.check(reply.json !== undefined ? reply.json : parseOrNull(reply.text));
   const reply = await ask([options.first]);
@@ -252,8 +261,12 @@ export const READ_WORDS = {
   cap: "Today's reading budget is spent (the daily cap). Your ink is safe. Try again tomorrow, or raise the cap on your Mac.",
   key: "The reading service has no working key on your Mac (OPENROUTER_API_KEY). Your ink is safe.",
   shape: "The reader answered, but its answer could not be understood. Your ink is safe. Try again.",
+  room: "The reader ran out of room before it answered. Your ink is safe. Try again.",
   failed: "The reading did not finish. Your ink is safe. Try again.",
 } as const;
+
+/** uttag's message for an answer that was empty but not cut (EMPTY_ANSWER there); read here by its words, so this file needs no uttag. */
+export const EMPTY_ANSWER = "the model wrote no answer";
 
 /** The progress line while a busy service is tried again. */
 export const BUSY_PROGRESS = "The reading service is busy. Trying again…";
@@ -274,7 +287,10 @@ export function readFailureWords(e: unknown): string {
   if (!(e instanceof Error)) return READ_WORDS.failed;
   const { kind, status } = e as { kind?: unknown; status?: unknown };
   if (kind === "refused-by-limits") return READ_WORDS.cap;
-  if (kind === "bad-response") return READ_WORDS.shape;
+  // Out of room (all its allowance spent, often on thinking) or cut at it: nothing to understand, so it is said plainly.
+  if (kind === "out-of-room" || kind === "cut-short") return READ_WORDS.room;
+  // An empty answer is never "could not be understood": there was nothing to understand.
+  if (kind === "bad-response") return e.message === EMPTY_ANSWER ? READ_WORDS.failed : READ_WORDS.shape;
   if (/is not set|no longer set/u.test(e.message) && kind === undefined) return READ_WORDS.key;
   if (kind === "provider-error" && (status === 401 || status === 403)) return READ_WORDS.key;
   const who = "provider: " + (providerOf(e) ?? "the provider");
@@ -304,7 +320,7 @@ export type Reading = { readonly ok: true; readonly reading: ModelReading; reado
  * Never throws; a failure is a plain message for the person that never quotes model output. The
  * model named is the one that wrote the last reply, as the provider names it.
  */
-export async function readRegion(input: { model: ReaderModel; want: Exclude<Want, "image">; base64: string; signal?: AbortSignal; onRetry?: (next: number) => void }): Promise<Reading> {
+export async function readRegion(input: { model: ReaderModel; want: Exclude<Want, "image">; base64: string; signal?: AbortSignal; onRetry?: (next: number) => void; reasoning?: "off" | "on" }): Promise<Reading> {
   const { want } = input;
   const first: ReaderMessage = {
     role: "user",
@@ -338,6 +354,7 @@ export async function readRegion(input: { model: ReaderModel; want: Exclude<Want
       check: (reply) => checkReply(want, reply),
       ...(input.signal ? { signal: input.signal } : {}),
       ...(input.onRetry ? { onRetry: input.onRetry } : {}),
+      ...(input.reasoning !== undefined ? { reasoning: input.reasoning } : {}),
     });
     return { ok: true, reading, model, ...(provider !== undefined && provider !== "" ? { provider } : {}), ...(cost !== undefined ? { costUsd: cost } : {}) };
   } catch (e) {

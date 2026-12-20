@@ -1,5 +1,5 @@
 import { toBase64 } from "./base64.ts";
-import { isModelError, ModelError, parseRetryAfter, withRequests } from "./errors.ts";
+import { type CallUsage, isModelError, ModelError, parseRetryAfter, withRequests } from "./errors.ts";
 import { jsonInstruction, parseAndCheck } from "./json.ts";
 import { asRecord, numberOr } from "./record.ts";
 import { createSseReader } from "./sse.ts";
@@ -17,13 +17,13 @@ export interface OpenAiChatOptions {
   readonly transport: Transport;
   readonly model: string;
   /**
-   * OpenRouter only: restricts routing to exactly these provider slugs.
-   * Sent as provider: { only, allow_fallbacks: false }.
+   * OpenRouter only: restricts routing to exactly these provider slugs. With openRouter, sent with the order
+   * too (routingLists): provider: { order, only, allow_fallbacks: false }.
    */
   readonly allowedProviders?: readonly string[];
   /**
-   * OpenRouter only: tries these provider slugs in this order and no other.
-   * Sent as provider: { order, allow_fallbacks: false }. With allowedProviders too, both are sent.
+   * OpenRouter only: tries these provider slugs in this order and no other. With openRouter, sent as
+   * provider: { order, only, allow_fallbacks: false }, one list standing for both when only one is given.
    */
   readonly providerOrder?: readonly string[];
   /** Extra headers for every request, such as x-title. */
@@ -54,20 +54,41 @@ export interface OpenAiChatOptions {
    * anything is sent, and a call with no list is kept to the allowed ones.
    */
   readonly openRouter?: boolean;
+  /**
+   * How a request's reasoning setting ("off", "on") is sent. "openrouter": OpenRouter's unified field,
+   * reasoning: { enabled: false } or { enabled: true }. "none": never sent. Absent: "openrouter" for an
+   * OpenRouter endpoint (openRouter true), else "none", since a plain OpenAI-compatible endpoint may refuse it.
+   */
+  readonly reasoningControl?: "openrouter" | "none";
+}
+
+/**
+ * OpenRouter's provider routing for a call with a provider list: the order it asks them in and the only ones it
+ * may use, both sent, so it tries them in order and never leaves the list. One list given stands for both (every
+ * list in Lära is kept in the order asked).
+ */
+export function routingLists(lists: { readonly allowedProviders?: readonly string[]; readonly providerOrder?: readonly string[] }): { allowedProviders?: readonly string[]; providerOrder?: readonly string[] } {
+  const only = lists.allowedProviders ?? lists.providerOrder;
+  const order = lists.providerOrder ?? lists.allowedProviders;
+  return { ...(only !== undefined ? { allowedProviders: only } : {}), ...(order !== undefined ? { providerOrder: order } : {}) };
 }
 
 /** A Model over an OpenAI-compatible Chat Completions endpoint, through the given transport. */
 export function openAiChat(options: OpenAiChatOptions): Model {
   const mode = options.structuredOutput ?? "auto";
   const stream = options.stream === true;
+  const control = options.reasoningControl ?? (options.openRouter === true ? "openrouter" : "none");
+  // Set once this endpoint refuses the reasoning field: it is never sent again by this client.
+  let reasoningRefused = false;
+  const sendsReasoning = (request: Request): boolean => control === "openrouter" && request.reasoning !== undefined && !reasoningRefused;
 
-  async function send(request: Request, native: boolean, routed: OpenAiChatOptions): Promise<{ status: number; body: string; retryAfter?: string }> {
+  async function send(request: Request, native: boolean, routed: OpenAiChatOptions, reasoning: boolean): Promise<{ status: number; body: string; retryAfter?: string }> {
     // Each piece of the answer's text as it arrives, for a page that shows progress; the reply is still read whole.
     const delta = stream && request.onDelta !== undefined ? deltaReader(request.onDelta) : undefined;
     return options.transport({
       path: "chat/completions",
       headers: { ...options.headers, "content-type": "application/json", ...(stream ? { accept: "text/event-stream" } : {}) },
-      body: JSON.stringify(buildBody(routed, request, native)),
+      body: JSON.stringify(buildBody(routed, request, native, reasoning)),
       stream,
       ...(delta !== undefined ? { onText: delta } : {}),
       ...(request.signal !== undefined ? { signal: request.signal } : {}),
@@ -77,19 +98,27 @@ export function openAiChat(options: OpenAiChatOptions): Model {
   return {
     id: options.model,
     maxRequests(request) {
-      return request.json !== undefined && mode === "auto" ? 2 : 1;
+      return (request.json !== undefined && mode === "auto" ? 2 : 1) + (sendsReasoning(request) ? 1 : 0);
     },
     async complete(request) {
       const native = request.json !== undefined && mode !== "prompt";
       // Checked before anything is sent; a refusal reaches no provider.
-      const routed: OpenAiChatOptions = options.openRouter === true ? { ...options, ...checkedProviders(options, "chat") } : options;
+      const routed: OpenAiChatOptions = options.openRouter === true ? { ...options, ...routingLists(checkedProviders(options, "chat")) } : options;
       let sent = 0;
       try {
+        let asNative = native;
+        let reasoning = sendsReasoning(request);
         sent += 1;
-        let reply = await send(request, native, routed);
-        if (native && mode === "auto" && refusedStructuredOutput(reply)) {
+        let reply = await send(request, asNative, routed, reasoning);
+        // At most one step back each: without the reasoning field (remembered), then without structured output.
+        for (let step = 0; step < 2; step++) {
+          if (reasoning && refusedReasoning(reply)) {
+            reasoningRefused = true;
+            reasoning = false;
+          } else if (asNative && mode === "auto" && refusedStructuredOutput(reply)) asNative = false;
+          else break;
           sent += 1;
-          reply = await send(request, false, routed);
+          reply = await send(request, asNative, routed, reasoning);
         }
         if (reply.status < 200 || reply.status > 299) {
           const retryAfterMs = parseRetryAfter(reply.retryAfter);
@@ -132,6 +161,8 @@ export function buildBody(
   options: Pick<OpenAiChatOptions, "model" | "allowedProviders" | "providerOrder" | "sendTemperature" | "stream" | "streamUsage">,
   request: Request,
   native: boolean,
+  /** Send the request's reasoning setting as OpenRouter's reasoning field. */
+  reasoning = false,
 ): Record<string, unknown> {
   const system = [request.system, request.json !== undefined && !native ? jsonInstruction(request.json.schema) : undefined]
     .filter((s): s is string => s !== undefined && s !== "")
@@ -154,6 +185,7 @@ export function buildBody(
       allow_fallbacks: false,
     };
   }
+  if (reasoning && request.reasoning !== undefined) body.reasoning = { enabled: request.reasoning === "on" };
   if (options.stream === true) {
     body.stream = true;
     if (options.streamUsage !== false) body.stream_options = { include_usage: true };
@@ -176,6 +208,7 @@ export function streamedBody(body: string): string {
   let model: unknown;
   let provider: unknown;
   let usage: unknown;
+  let finish: unknown;
   let chunks = 0;
   for (const event of events) {
     const data = event.trim();
@@ -197,6 +230,7 @@ export function streamedBody(body: string): string {
     if (asRecord(root?.usage) !== undefined) usage = root?.usage;
     const choice = asRecord(Array.isArray(root?.choices) ? root.choices[0] : undefined);
     const delta = asRecord(choice?.delta);
+    if (typeof choice?.finish_reason === "string") finish = choice.finish_reason;
     if (typeof delta?.content === "string") text += delta.content;
     if (typeof delta?.refusal === "string") refusal += delta.refusal;
   }
@@ -204,7 +238,7 @@ export function streamedBody(body: string): string {
   return JSON.stringify({
     ...(model !== undefined ? { model } : {}),
     ...(provider !== undefined ? { provider } : {}),
-    choices: [{ message: { role: "assistant", content: text, ...(refusal !== "" ? { refusal } : {}) } }],
+    choices: [{ message: { role: "assistant", content: text, ...(refusal !== "" ? { refusal } : {}) }, ...(finish !== undefined ? { finish_reason: finish } : {}) }],
     ...(usage !== undefined ? { usage } : {}),
   });
 }
@@ -218,6 +252,11 @@ function toWire(message: Message): unknown {
         : { type: "image_url", image_url: { url: `data:${part.mediaType};base64,${toBase64(part.data)}` } },
     ),
   };
+}
+
+/** The endpoint turned the request away for its reasoning field (a 400 or 422 that names it). */
+function refusedReasoning(reply: { status: number; body: string }): boolean {
+  return (reply.status === 400 || reply.status === 422) && /reasoning/i.test(reply.body);
 }
 
 function refusedStructuredOutput(reply: { status: number; body: string }): boolean {
@@ -235,28 +274,71 @@ function readReply(body: string, request: Request, configuredModel: string): Res
   const root = asRecord(data);
   const choice = asRecord(Array.isArray(root?.choices) ? root.choices[0] : undefined);
   const message = asRecord(choice?.message);
+  const usage = callUsage(root?.usage);
+  const finish = typeof choice?.finish_reason === "string" ? choice.finish_reason : undefined;
+  // What a failed answer used and why it stopped, so the ledger books it at its real cost.
+  const billed = { ...(usage !== undefined ? { usage } : {}), ...(finish !== undefined ? { finish } : {}) };
   if (message === undefined) {
-    throw new ModelError({ kind: "bad-response", message: "the reply has no choices[0].message", detail: body });
+    throw new ModelError({ kind: "bad-response", message: "the reply has no choices[0].message", detail: body, ...billed });
   }
   if (typeof message.refusal === "string" && message.refusal !== "") {
-    throw new ModelError({ kind: "bad-response", message: "the model refused", detail: message.refusal });
+    throw new ModelError({ kind: "bad-response", message: "the model refused", detail: message.refusal, ...billed });
   }
   const text = contentText(message.content);
-  const usage = asRecord(root?.usage);
-  const cost = usage?.cost;
+  if (text.trim() === "" && finish === "length") {
+    const out = usage?.outputTokens ?? 0;
+    throw new ModelError({ kind: "out-of-room", message: outOfRoomMessage(out, usage?.reasoningTokens ?? 0), ...billed });
+  }
   const response: Response = {
     text,
     usage: {
-      inputTokens: numberOr(usage?.prompt_tokens, 0),
-      outputTokens: numberOr(usage?.completion_tokens, 0),
-      ...(typeof cost === "number" ? { costUsd: cost } : {}),
+      inputTokens: usage?.inputTokens ?? 0,
+      outputTokens: usage?.outputTokens ?? 0,
+      ...(usage?.costUsd !== undefined ? { costUsd: usage.costUsd } : {}),
     },
     model: typeof root?.model === "string" ? root.model : configuredModel,
     ...(typeof root?.provider === "string" ? { provider: root.provider } : {}),
     raw: data,
+    ...(finish !== undefined ? { finishReason: finish } : {}),
+    ...(usage?.reasoningTokens !== undefined ? { reasoningTokens: usage.reasoningTokens } : {}),
   };
   if (request.json === undefined) return response;
-  return { ...response, json: parseAndCheck(text, request.json.schema) };
+  if (text.trim() === "") throw new ModelError({ kind: "bad-response", message: EMPTY_ANSWER, ...billed });
+  try {
+    return { ...response, json: parseAndCheck(text, request.json.schema) };
+  } catch (error) {
+    if (!isModelError(error)) throw error;
+    // An answer cut at the allowance does not read: that is not the model's fault of form, it ran out of room.
+    throw new ModelError({
+      kind: finish === "length" ? "cut-short" : error.kind,
+      message: finish === "length" ? "the model's answer was cut short at its allowance of " + (usage?.outputTokens ?? 0) + " tokens" : error.message,
+      ...(error.detail !== undefined ? { detail: error.detail } : {}),
+      ...billed,
+    });
+  }
+}
+
+/** The message of an empty answer that was not cut: the model stopped and wrote nothing. */
+export const EMPTY_ANSWER = "the model wrote no answer";
+
+/** The out-of-room message: numbers only. */
+export function outOfRoomMessage(outputTokens: number, reasoningTokens: number): string {
+  return "the model used its whole allowance (" + outputTokens + " tokens, " + reasoningTokens + " of them thinking) and wrote no answer";
+}
+
+/** The reply's usage as numbers: tokens in and out, the thinking tokens among them, and the reported cost. */
+function callUsage(v: unknown): CallUsage | undefined {
+  const usage = asRecord(v);
+  if (usage === undefined) return undefined;
+  const details = asRecord(usage.completion_tokens_details);
+  const reasoning = details?.reasoning_tokens;
+  const cost = usage.cost;
+  return {
+    inputTokens: numberOr(usage.prompt_tokens, 0),
+    outputTokens: numberOr(usage.completion_tokens, 0),
+    ...(typeof reasoning === "number" && Number.isFinite(reasoning) && reasoning >= 0 ? { reasoningTokens: reasoning } : {}),
+    ...(typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? { costUsd: cost } : {}),
+  };
 }
 
 function contentText(content: unknown): string {

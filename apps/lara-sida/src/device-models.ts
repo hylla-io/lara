@@ -7,7 +7,7 @@
  * soft daily token cap counted in the host's kv. The key stays in Zephium; this page never sees it,
  * and nothing here logs a request's text.
  */
-import { connectionTransport, type ConnectionHost, type Model, openAiChat, type StreamEvents, timerSleep, withDayTokens, withRetries } from "uttag/core";
+import { type CallStep, connectionTransport, type ConnectionHost, type Model, observed, openAiChat, type StreamEvents, timerSleep, withDayTokens, withRetries, withRoom } from "uttag/core";
 import { APP_TITLE, chosenConnection, type DeviceSettings, DEVICE_KEYS, KV_USAGE, localDay, READ_PROVIDERS, readDeviceSettings, readUsage } from "./device-settings.ts";
 
 /** The part of appletHost.connections the page uses. */
@@ -65,6 +65,8 @@ export interface DeviceModelOptions {
   readonly now?: () => number;
   /** The wait between tries of a busy service; the page's timers when absent. */
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Told about each call sent through the connection, numbers only: the reader's self-check shows them (device-check.ts). */
+  readonly onCall?: (step: CallStep) => void;
 }
 
 /**
@@ -84,13 +86,14 @@ export function deviceModel(purpose: "read" | "tutor", o: DeviceModelOptions): M
       : // The tutor too goes only to the allowed providers (uttag's allowed-providers.ts), in the reader's order.
         openAiChat({ transport, model: o.settings.tutorModel, stream: true, providerOrder: READ_PROVIDERS, headers: { "x-title": APP_TITLE }, openRouter: true });
   const now = o.now ?? (() => Date.now());
-  const capped = withDayTokens(inner, {
+  const capped = withDayTokens(o.onCall !== undefined ? observed(inner, o.onCall, now) : inner, {
     read: async () => readUsage(await o.host.kv.get(KV_USAGE).catch(() => null)),
     write: (count) => o.host.kv.set(KV_USAGE, count as never),
     cap: () => o.settings.capTokens,
     today: () => localDay(now()),
   });
-  return purpose === "read" ? withRetries(capped, { sleep: o.sleep ?? timerSleep, now }) : capped;
+  // Reading asks with thinking off, and an answer out of room is asked again: thinking off, then twice the room (uttag's withRoom).
+  return purpose === "read" ? withRoom(withRetries(capped, { sleep: o.sleep ?? timerSleep, now }), { reasoning: "off" }) : capped;
 }
 
 /** Today's count in kv. */

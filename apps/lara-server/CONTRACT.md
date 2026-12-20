@@ -1256,3 +1256,22 @@ The person's choice of model for each job: `GET /api/models` and `PUT /api/model
   provider), so a reply that names an allowed provider as a person reads it is never refused.
   lara-delat's speech lists (`speech.ts`) are a copy held equal to uttag's by lara-sida's
   `provider-lists.test.ts` (lara-delat does not depend on uttag).
+- Every OpenRouter chat call with a provider list sends both `provider.order` and `provider.only` (the same list,
+  in the order asked; one given stands for both) with `allow_fallbacks: false`: OpenRouter tries them in order and
+  never leaves the list (uttag `routingLists`). The owner's order is Wafer, then Sail Research, then Together.
+- "Let it think": a chat job's choice may hold `think: true | false` (`read`, `tutor`, `explainer`, `agent`, and
+  `fix`, whose `think` alone may be saved here; any other part of `fix` is still Speech's). Absent: off for
+  reading and fixing, on for the tutor, the agent and explainers (lara-delat `think.ts`). A job through OpenRouter
+  sends it as `reasoning: { enabled }` (uttag `Request.reasoning`); Claude Code is not told. GET gives
+  `think: { on, words }` on a row whose model goes through OpenRouter (`words` says what thinking does to cost and
+  time when on, from two measured calls), and no `think` elsewhere.
+- Reading asks with thinking off unless chosen; an answer out of room (`out-of-room`: the whole allowance spent,
+  no content; `cut-short`: cut at the allowance) is asked again once with thinking off (when it was on), then once
+  with twice the allowance (at most 16,000), then the fallback models; the card's cost is the whole chain's. Each
+  call is booked in data/ledger.jsonl at the cost the provider reported; a failed call that was billed carries
+  `why: { kind, status?, finish?, completionTokens?, reasoningTokens? }`, never content.
+- `POST /api/models/read-check` (any JSON body) → 200 `{ v: 1, ready: true, model, think, ok, words, steps: [ { model,
+  provider?, ms, inputTokens, outputTokens, reasoningTokens?, costUsd?, finish?, reasoning?, maxOutputTokens?, outcome,
+  status?, words } ], costUsd? }`: one built-in picture ("2+2=4", lara-delat `reader-check.ts`; none of the person's
+  writing) read through the reading chain this request would use (a device's own choice too), each call a step.
+  409 `reader-not-ready` with plain words when no reader is set up. The calls are real and booked like a reading.

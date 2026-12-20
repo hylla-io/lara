@@ -172,7 +172,7 @@ export async function speechSteps(suite: Suite, browser: Browser, shots: string)
           const listen = sent[0]!.body;
           assert(JSON.stringify(listen.provider) === JSON.stringify({ only: ["together"], allow_fallbacks: false }), "the listener's routing: " + JSON.stringify(listen.provider));
           assert(String(listen.prompt).includes("Cauchy–Schwarz"), "the page's terms did not reach the listener: " + String(listen.prompt));
-          assert(JSON.stringify(sent[1]!.body.provider) === JSON.stringify({ order: ["wafer", "sail-research", "together"], allow_fallbacks: false }), "the fixer's routing");
+          assert(JSON.stringify(sent[1]!.body.provider) === JSON.stringify({ order: ["wafer", "sail-research", "together"], only: ["wafer", "sail-research", "together"], allow_fallbacks: false }), "the fixer's routing");
           await page.screenshot({ path: join(shots, name + "-" + scheme + "-speech-tutor-done.png") });
           assert((await sideways(page)) === 0, "the page scrolls sideways");
           // The question asks as typed.

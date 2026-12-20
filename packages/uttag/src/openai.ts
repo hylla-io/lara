@@ -48,6 +48,8 @@ export interface OpenAiCompatibleOptions {
    * and Bun's default idle limit holds.
    */
   readonly callTimeoutMs?: number;
+  /** How a request's reasoning setting is sent (see OpenAiChatOptions.reasoningControl); by the endpoint when absent. */
+  readonly reasoningControl?: "openrouter" | "none";
 }
 
 /**
@@ -71,6 +73,7 @@ export function openAiCompatible(options: OpenAiCompatibleOptions): Model {
     ...(options.sendTemperature !== undefined ? { sendTemperature: options.sendTemperature } : {}),
     ...(options.stream !== undefined ? { stream: options.stream } : {}),
     ...(options.streamUsage !== undefined ? { streamUsage: options.streamUsage } : {}),
+    ...(options.reasoningControl !== undefined ? { reasoningControl: options.reasoningControl } : {}),
     // OpenRouter's providers are checked against Lära's allowed list at each call (allowed-providers.ts).
     ...(isOpenRouterUrl(options.baseUrl) ? { openRouter: true } : {}),
   });

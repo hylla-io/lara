@@ -78,7 +78,7 @@ const tooLarge = (limit: number): Response => refuse(413, "too-large", "the requ
 
 /** The methods a path takes. */
 function methodsOf(path: string): readonly string[] {
-  if (isModelsPath(path)) return modelsMethods();
+  if (isModelsPath(path)) return modelsMethods(path);
   if (path === API_EXPORT) return ["GET"];
   if (path === API_OPS) return ["POST"];
   if (isTutorPath(path)) return tutorMethods(path);
@@ -176,6 +176,7 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
     if (path === API_HIDE) return json(200, { hidden: await deps.store.hide(page, body) });
     if (path === API_SHOW) return json(200, { shown: await deps.store.show(page, body) });
     return (
+      (await deps.models?.post(path, body)) ??
       (await deps.course?.post(path, body)) ??
       (await deps.tutor?.post(path, body)) ??
       (await deps.agent?.post(path, body)) ??

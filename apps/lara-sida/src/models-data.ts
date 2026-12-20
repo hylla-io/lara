@@ -4,6 +4,7 @@
  * makes as patches for PUT /api/models, and the choices kept on this device only. The server decides
  * what is offered and checks every change; nothing here invents a model or a price.
  */
+import { thinkWords } from "lara-delat";
 import { dollars, modelWords, providerWords } from "./settings-data.ts";
 
 export const API_MODELS = "/api/models";
@@ -60,6 +61,8 @@ export interface JobView {
   readonly editable: boolean;
   /** Chosen in another section of Settings: the row has a quiet link there instead of a second editor. */
   readonly changeIn: "speech" | null;
+  /** "Let it think" for a chat model through OpenRouter, with what thinking costs when on; null where it does not apply. */
+  readonly think: { readonly on: boolean; readonly words: string | null } | null;
 }
 
 /** Where a row chosen elsewhere links, and its words. */
@@ -114,6 +117,7 @@ function readJob(v: unknown): JobView | null {
     applies: v.applies === "next-start" ? "next-start" : "now",
     editable: v.editable === true,
     changeIn: v.changeIn === "speech" ? "speech" : null,
+    think: isObj(v.think) && typeof v.think.on === "boolean" ? { on: v.think.on, words: str(v.think.words, 300) } : null,
   };
 }
 
@@ -169,6 +173,8 @@ export interface Choice {
   readonly model?: string;
   readonly fallbacks?: readonly string[];
   readonly providers?: readonly string[];
+  /** "Let it think" (lara-delat think.ts). */
+  readonly think?: boolean;
 }
 
 /** The choice the job shows now, whole, so a change to one part keeps the rest. */
@@ -181,7 +187,13 @@ export function choiceOf(j: JobView): Choice | null {
     ...(j.model !== null ? { model: j.model } : {}),
     ...(j.route === "openrouter" && j.fallbacks !== null && j.job === "read" ? { fallbacks: j.fallbacks } : {}),
     ...(j.route === "openrouter" && j.providers !== null ? { providers: j.providers } : {}),
+    ...(j.route === "openrouter" && j.think !== null ? { think: j.think.on } : {}),
   };
+}
+
+/** "Let it think" turned on or off; the rest kept. Fixing keeps only this part here (its model is chosen in Speech). */
+export function thinkChoice(j: JobView, on: boolean): Choice {
+  return j.job === "fix" ? { think: on } : { ...(choiceOf(j) ?? {}), think: on };
 }
 
 /** Moving to another route: its first model, and on OpenRouter the allowed providers in order. */
@@ -253,6 +265,7 @@ export function readLocal(raw: string | null): Record<string, Choice> {
         ...(model !== null ? { model } : {}),
         ...(Array.isArray(c.fallbacks) ? { fallbacks: strs(c.fallbacks, 4) } : {}),
         ...(Array.isArray(c.providers) ? { providers: strs(c.providers, 8) } : {}),
+        ...(typeof c.think === "boolean" ? { think: c.think } : {}),
       };
     }
     return out;
@@ -330,5 +343,7 @@ export function withLocal(j: JobView, local: Choice | undefined): JobView {
     sends: opt?.sends ?? (route === j.route && model === j.model ? j.sends : (r?.sends ?? "")),
     providers: local.providers ?? (route === "openrouter" ? j.providers : null),
     fallbacks: local.fallbacks ?? (route === "openrouter" ? j.fallbacks : null),
+    // Thinking follows this device's choice; only a model through OpenRouter is told.
+    think: route !== "openrouter" ? null : local.think !== undefined ? { on: local.think, words: local.think ? thinkWords() : null } : j.think,
   };
 }

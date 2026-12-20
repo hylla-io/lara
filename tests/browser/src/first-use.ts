@@ -190,8 +190,12 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         await page.locator('#overlay .handle[aria-controls="card-' + r.id + '"]').waitFor();
         assert((await page.locator('#overlay [data-plate="' + r.id + '"]').count()) === 0, "after a reload the result covers the ink again");
         await openCard(page, r.id);
+        // The page's own PUT must have its answer before the next step navigates, or the navigation cancels it
+        // (the server may hold the change before the browser has the reply).
+        const putAnswered = page.waitForResponse((res) => res.url().endsWith("/api/canvas/region") && res.request().method() === "PUT");
         await page.locator("#card-" + r.id + ' [data-act="show-ink"]').click();
         await page.locator('#overlay [data-plate="' + r.id + '"]').waitFor();
+        await putAnswered;
         await eventually("back to the result on the server", async () => (await regions(page, base, pg))[0]?.show === "result");
         noErrors(watch, "busy " + name);
       });

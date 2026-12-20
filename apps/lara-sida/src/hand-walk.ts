@@ -29,6 +29,7 @@ import {
 import { DEFAULT_QUEUE, step, type TrainerSample, type TrainerState } from "handstil/trainer";
 import type { Stroke } from "linje";
 import { DEFAULT_PEN, type PenProfile, parsePenProfile } from "./pen-profile.ts";
+import { parseZoom, ZOOM } from "./hand-surface.ts";
 
 export type WalkPart = "words" | "small" | "lines" | "digits" | "math" | "again";
 export type Role = "text" | "math";
@@ -79,6 +80,8 @@ export interface WalkRecord {
   readonly handEdits: readonly HandEdit[];
   /** How far the writing surface is turned, in radians. */
   readonly turn: number;
+  /** The writer's zoom on the surface (hand-surface.ts): how large they write on the glass. */
+  readonly zoom: number;
 }
 
 export const MAX_SPACING = 60;
@@ -109,7 +112,7 @@ export const PART_WORDS: Readonly<Record<WalkPart, string>> = {
 };
 
 export function newWalk(setup: WalkSetup): WalkRecord {
-  return { v: 1, setup, done: [], again: [], spacing: [], pen: DEFAULT_PEN, patches: {}, handEdits: [], turn: 0 };
+  return { v: 1, setup, done: [], again: [], spacing: [], pen: DEFAULT_PEN, patches: {}, handEdits: [], turn: 0, zoom: ZOOM.start };
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -171,6 +174,7 @@ export function readWalk(progress: string | null): WalkRecord {
     patches,
     handEdits: Array.isArray(w.handEdits) ? w.handEdits.flatMap((e): HandEdit[] => (isObj(e) && typeof e.setting === "string" && e.setting.length <= 40 && typeof e.change === "number" && Number.isFinite(e.change) ? [{ setting: e.setting, change: e.change }] : [])).slice(0, 200) : [],
     turn: typeof w.turn === "number" && Number.isFinite(w.turn) ? w.turn : 0,
+    zoom: parseZoom(w.zoom),
   };
 }
 
@@ -287,6 +291,8 @@ export interface Written {
   /** Strokes in the surface's upright units. */
   readonly strokes: readonly Stroke[];
   readonly guides: SegmentGuides;
+  /** The zoom each stroke was written at, by stroke id; kept with each letter's sample as its scale. */
+  readonly scales?: ReadonlyMap<string, number>;
 }
 
 export interface WriteResult {
@@ -310,7 +316,8 @@ export function writePrompt(state: TrainerState, walk: WalkRecord, prompt: Promp
     const key = keyFor(l.char, prompt.role);
     const strokes = pieceStrokes(written.strokes, l);
     if (key === null || strokes.length === 0) continue;
-    items.push({ key, sample: { strokes, baseline: written.guides.baseline, xHeight: written.guides.xHeight, source: "pen" } });
+    const scale = scaleOf(strokes, written.scales);
+    items.push({ key, sample: { strokes, baseline: written.guides.baseline, xHeight: written.guides.xHeight, source: "pen", ...(scale !== undefined ? { scale } : {}) } });
   }
   const learned = addSamples(state, items, walk.patches);
   // The trainer learns the slant again from the letters; the person's own change stays on top of it.
@@ -335,6 +342,44 @@ export function writePrompt(state: TrainerState, walk: WalkRecord, prompt: Promp
   const spacing = prompt.role === "math" || prompt.part === "again" ? walk.spacing : [...walk.spacing, seg.spacing].slice(-MAX_SPACING);
   const w: WalkRecord = { ...walk, done: [...walk.done, prompt.id], again, spacing };
   return { state: withSpacing(next, w), walk: w, letters: items.length, unsure: seg.unsure };
+}
+
+/** The mean zoom a letter's strokes were written at, to three places; undefined when none is known. */
+function scaleOf(strokes: readonly Stroke[], scales: ReadonlyMap<string, number> | undefined): number | undefined {
+  const known = strokes.flatMap((s) => {
+    const k = scales?.get(s.meta.id);
+    return k !== undefined && Number.isFinite(k) && k > 0 ? [k] : [];
+  });
+  return known.length === 0 ? undefined : Math.round((known.reduce((a, b) => a + b, 0) / known.length) * 1000) / 1000;
+}
+
+/** One ruled line of a written prompt: its part of the prompt, its strokes and its guides. */
+export interface WrittenLine {
+  readonly text: string;
+  readonly strokes: readonly Stroke[];
+  readonly guides: SegmentGuides;
+}
+
+/**
+ * A prompt written over several ruled lines into the hand: each line is cut into letters on its own
+ * guides (segmentWriting reads one line), its spacing kept as a line of its own; a line left empty
+ * teaches nothing. The prompt is done once, whatever the lines.
+ */
+export function writeLines(state: TrainerState, walk: WalkRecord, prompt: Prompt, lines: readonly WrittenLine[], scales?: ReadonlyMap<string, number>): WriteResult {
+  let s = state;
+  let w = walk;
+  let letters = 0;
+  const unsure: Unsure[] = [];
+  for (const line of lines) {
+    if (line.strokes.length === 0 || line.text.trim() === "") continue;
+    const r = writePrompt(s, w, { ...prompt, text: line.text }, { strokes: line.strokes, guides: line.guides, ...(scales ? { scales } : {}) });
+    s = r.state;
+    w = r.walk;
+    letters += r.letters;
+    unsure.push(...r.unsure);
+  }
+  w = { ...w, done: [...new Set([...w.done, prompt.id])], again: w.again.filter((p) => p.id !== prompt.id) };
+  return { state: s, walk: w, letters, unsure };
 }
 
 /** The hand's spacing fitted from the lines written so far; a value with too few measures stays. */
@@ -400,11 +445,11 @@ export function retrainLetters(state: TrainerState, walk: WalkRecord, keys: read
   return { state: s, walk: { ...walk, patches, again: [...clean, ...walk.again.filter((p) => !clean.some((c) => c.id === p.id))], done: walk.done.filter((id) => !clean.some((c) => c.id === id)) } };
 }
 
-/** The whole hand cleared: every trained shape, the walk's progress and the person's changes; which hand, all caps, the pen and the turn stay. */
+/** The whole hand cleared: every trained shape, the walk's progress and the person's changes; which hand, all caps, the pen, the turn and the zoom stay. */
 export function startOver(state: TrainerState, walk: WalkRecord): { state: TrainerState; walk: WalkRecord } {
   let s = state;
   for (const key of ownKeys(state)) s = clearLetter(s, key);
   for (const key of Object.keys(s.entries)) s = clearLetter(s, key);
   const fresh = newWalk(walk.setup);
-  return { state: { ...s, hand: { ...s.hand, settings: state.baseSlant !== undefined ? { ...s.hand.settings, slant: state.baseSlant } : s.hand.settings } }, walk: { ...fresh, pen: walk.pen, turn: walk.turn } };
+  return { state: { ...s, hand: { ...s.hand, settings: state.baseSlant !== undefined ? { ...s.hand.settings, slant: state.baseSlant } : s.hand.settings } }, walk: { ...fresh, pen: walk.pen, turn: walk.turn, zoom: walk.zoom } };
 }

@@ -13,6 +13,7 @@ import { type Browser, type BrowserContextOptions, webkit } from "playwright";
 import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
 import { handSteps } from "./hand.ts";
 import { handPagesSteps } from "./hand-pages.ts";
+import { handTrainSteps } from "./hand-train.ts";
 import { canvasMoreSteps } from "./canvas-more.ts";
 import { canvasCardSteps } from "./canvas-cards.ts";
 import { canvasLiveSteps } from "./canvas-live.ts";
@@ -189,6 +190,8 @@ async function main(): Promise<number> {
     await bigCourseSteps(suite, browser, shots);
     // 6. My hand and Explainers on the shell, iPad and phone: every control pressed.
     await handPagesSteps(suite, browser, server.base, shots);
+    // 6b. Training behaves like the notebook's page: pan, zoom, undo, the eraser, wrapped lines, the tips.
+    await handTrainSteps(suite, browser, server.base, shots);
     // 7. The voice of Explainers on its own lara-server with fake speakers, iPad and phone: every voice control pressed.
     await explainerVoiceSteps(suite, browser, shots);
     // 7a. The voice of the explainers the tutor makes: chosen at creation, never silent without a word, kept with its explainer.

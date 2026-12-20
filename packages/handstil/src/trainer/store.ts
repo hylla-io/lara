@@ -49,7 +49,12 @@ function sample(v: unknown, path: string): TrainerSample {
     }
     return s as Stroke;
   });
-  const out = { strokes, baseline: num(o.baseline, `${path}.baseline`, -1e7, 1e7), xHeight: num(o.xHeight, `${path}.xHeight`, 1e-6, 1e7) };
+  const out = {
+    strokes,
+    baseline: num(o.baseline, `${path}.baseline`, -1e7, 1e7),
+    xHeight: num(o.xHeight, `${path}.xHeight`, 1e-6, 1e7),
+    ...(o.scale !== undefined ? { scale: num(o.scale, `${path}.scale`, 0.01, 100) } : {}),
+  };
   if (o.source === undefined) return out;
   if (!(SAMPLE_SOURCES as readonly unknown[]).includes(o.source)) fail(`${path}.source`, `must be one of ${SAMPLE_SOURCES.join(", ")}`);
   return { ...out, source: o.source as SampleSource };

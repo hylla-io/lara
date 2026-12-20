@@ -1,32 +1,45 @@
 /**
- * The walk, full screen: one prompt at a time, the writing surface edge to edge with its guide
- * lines, a small prompt at the top, and only three small controls on the side away from the writing
- * hand (Next, Again, and ✕ to stop and see the hand), plus a small handle to turn the surface and
- * "Upright" once it is turned. The Pencil writes anywhere on the surface; a palm or a stray finger
- * that lands while the Pencil is down, or just after it lifts, never presses a control and never
- * draws (canvas-palm.ts). Two fingers twist the surface; strokes are kept upright on it.
+ * The walk, full screen: one prompt at a time on a writing surface that behaves as the notebook's
+ * page does. The lines are ruled at a natural handwriting size (hand-surface.ts: small letters
+ * 4.5 mm tall on an iPad) and a long prompt is wrapped onto as many lines as it needs
+ * (hand-walk-layout.ts). The writer sets the size: pinch, or "Writing size" in the pen; the zoom
+ * is kept with the hand, and strokes are kept in page units, so a letter is kept at the same size
+ * whatever the zoom it was written at (the zoom rides with its sample as its scale).
  *
- * Fingers follow the notebook's rules (touch-rules.ts): a finger draws only when "Draw with a
- * finger" is on (the same device choice, ≡ → More on the notebook), on every device; a finger's
- * stroke that is cancelled is dropped; and a press that begins on what is not the writing surface
- * (the prompt's words over it, or a host control over the page) never draws. The choice is read
- * when the walk opens, never changed under a stroke being written.
+ * Fingers (hand-walk-touch.ts): one finger pans, two pinch and twist, a two-finger tap undoes, a
+ * hold undoes again and again, three fingers redo; a finger never draws unless "Draw with a
+ * finger" is on (the notebook's device choice); a palm does nothing (canvas-palm.ts). "Shift as you
+ * go" (hand-shift.ts): after a lift near the right or bottom edge the view glides on to the next
+ * writing space, never while the pen is down, and jumps under reduced motion.
+ *
+ * One small tool cluster on the side away from the writing hand (hand-walk-tools.ts): the pen,
+ * the eraser with its dragged size, Undo and Redo; Again, Next and ✕ below it; the turn handle at
+ * the bottom. A palm or a stray finger that lands while the Pencil is down, or just after it lifts,
+ * never presses a control. Keys: arrows move the page, + and − change the writing size, [ and ]
+ * turn it, Ctrl or ⌘ Z undoes and with Shift redoes, E and P choose the eraser and the pen.
  */
 import type { TrainerState } from "handstil/trainer";
 import { attachPen, type PenAttachment } from "linje/pen";
 import type { Stroke } from "linje";
 import { PalmGuard } from "./canvas-palm.ts";
-import { FINGER_KEY, fingerDraws, parseFinger } from "./canvas-prefs.ts";
+import { FINGER_KEY, fingerDraws, ONE_FINGER_PAN_KEY, parseFinger, parseOneFingerPan, parsePenInUse, PEN_IN_USE_KEY } from "./canvas-prefs.ts";
 import { deviceKeep } from "./device-keep.ts";
 import { watchHostOverlays } from "./host-overlays.ts";
 import { fingerStyle, insideAny, type KeepOutRect } from "./touch-rules.ts";
-import { announce, el } from "./dom.ts";
+import { announce, el, reducedMotion } from "./dom.ts";
+import { eraseAlong, eraserRadius } from "./eraser-size.ts";
 import { inkD, inkPath, svgEl } from "./hand-ink.ts";
 import { progressWords } from "./hand-steps.ts";
-import { controlsSide, walkGuides, walkXHeight, type WalkGuides } from "./hand-walk-layout.ts";
-import { nextPrompt, PART_WORDS, progressOf, type Prompt, skipPrompt, type WalkRecord, writePrompt } from "./hand-walk.ts";
-import { strokeStyle } from "./pen-profile.ts";
-import { angleWords, attachTwist, handleAngle, keyTurn, normalAngle, sheetTransform, snapUpright, strokeToSurface, type Turn, turnFor } from "./surface-rotate.ts";
+import { createLiftShift, GLIDE_MS, shiftAfterLift } from "./hand-shift.ts";
+import { boxOf, clampZoom, glideView, panBy, type Point, type Sheet, type Size, stageToPage, strokeToPage, viewBoxOf, type ViewLike, viewShowing, visiblePage, WALK_X_HEIGHT, zoomAt } from "./hand-surface.ts";
+import { attachSurfaceTouch } from "./hand-walk-touch.ts";
+import { mountWalkTools, type WalkTool } from "./hand-walk-tools.ts";
+import { controlsSide, lineWidthFor, type RuledLine, strokesByLine, walkLines } from "./hand-walk-layout.ts";
+import { nextPrompt, PART_WORDS, progressOf, type Prompt, skipPrompt, type WalkRecord, writeLines } from "./hand-walk.ts";
+import { sheetCss, sheetFor, turnKey, viewKeeping } from "./notebook-turn.ts";
+import { type PenProfile, strokeStyle } from "./pen-profile.ts";
+import { angleWords, handleAngle, keyTurn, normalAngle, snapUpright } from "./surface-rotate.ts";
+import { addStroke, clearInk, EMPTY_INK, redoInk, removeStrokes, undoInk, type WalkInk } from "./walk-ink.ts";
 
 export interface WalkHost {
   state(): TrainerState;
@@ -36,6 +49,11 @@ export interface WalkHost {
   commit(state: TrainerState, walk: WalkRecord): void;
   /** Leaves the walk for the hand built so far. */
   leave(): void;
+  /** The pen changed in the walk: keep it as the Pen and tip page does (every device). */
+  setPen(p: PenProfile): void;
+  /** The eraser's size in points (the writing setting), and a new one, kept when `done`. */
+  eraser(): number;
+  setEraser(pt: number, done: boolean): void;
 }
 
 export interface WalkView {
@@ -45,29 +63,42 @@ export interface WalkView {
 }
 
 const INK = "#1b1a18";
+/** Screen pixels kept clear before a line's start, on the side the controls are on and the other. */
+const MARGIN_CONTROLS = 92;
+const MARGIN_OTHER = 24;
+/** Where the first line's baseline sits, as a share of the stage's height. */
+const FIRST_LINE_AT = 0.45;
 
 /** Whether a finger draws on this device, as last read (the notebook's switch). */
 const fingerOn = (): boolean => fingerDraws(parseFinger(deviceKeep.get(FINGER_KEY)));
+const localGet = (k: string): string | null => {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+};
 
 export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
   root.classList.add("walk");
   root.setAttribute("role", "dialog");
   root.setAttribute("aria-modal", "true");
   root.setAttribute("aria-labelledby", "walk-say");
-  root.setAttribute("aria-describedby", "walk-text");
+  root.setAttribute("aria-describedby", "walk-text walk-keys");
   root.hidden = true;
 
   const bar = el("span");
   const progress = el("div", { class: "walk-progress", attrs: { "aria-hidden": "true" } }, [bar]);
-  const guidesSvg = svgEl("svg", { class: "walk-guides", "aria-hidden": "true" });
-  const inkSvg = svgEl("svg", { class: "walk-ink", "aria-hidden": "true" });
-  const sheet = el("div", { class: "walk-sheet" });
-  sheet.append(guidesSvg, inkSvg);
-  const stage = el("div", { class: "walk-stage", attrs: { "aria-hidden": "true" } }, [sheet]);
+  const guidesSvg = svgEl("svg", { class: "walk-guides", "aria-hidden": "true", preserveAspectRatio: "none" });
+  const inkSvg = svgEl("svg", { class: "walk-ink", "aria-hidden": "true", preserveAspectRatio: "none" });
+  const sheetEl = el("div", { class: "walk-sheet" });
+  sheetEl.append(guidesSvg, inkSvg);
+  const stage = el("div", { class: "walk-stage", attrs: { "aria-hidden": "true" } }, [sheetEl]);
   const say = el("p", { class: "walk-say", attrs: { id: "walk-say" } });
   const text = el("p", { class: "walk-text", attrs: { id: "walk-text", tabindex: "-1" } });
   const why = el("p", { class: "walk-why" });
   const top = el("header", { class: "walk-top" }, [say, text, why]);
+  const keys = el("p", { class: "sr", attrs: { id: "walk-keys" }, text: "Arrow keys move the page; plus and minus change the writing size; [ and ] turn it. Control or Command Z undoes, with Shift redoes. E is the eraser, P the pen." });
   const close = el("button", { class: "walk-close", text: "✕", attrs: { type: "button", "aria-label": "Stop here and see my hand" } });
   const next = el("button", { class: "btn primary walk-next", text: "Next", attrs: { type: "button" } });
   const again = el("button", { class: "btn walk-again", text: "Again", attrs: { type: "button" } });
@@ -76,19 +107,30 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
   handle.append(svgIcon());
   const upright = el("button", { class: "btn quiet walk-upright", text: "Upright", attrs: { type: "button" } });
   const turnBox = el("div", { class: "walk-turn" }, [handle, upright]);
-  root.replaceChildren(progress, stage, top, controls, turnBox);
+  const toastEl = el("p", { class: "walk-toast", attrs: { "aria-hidden": "true" } });
+  toastEl.hidden = true;
 
   let open = false;
   let prompt: Prompt | null = null;
-  let strokes: Stroke[] = [];
-  let paths: SVGPathElement[] = [];
+  let lines: RuledLine[] = [];
+  let ink: WalkInk = EMPTY_INK;
+  /** The zoom each stroke of this prompt was written at. */
+  let scales = new Map<string, number>();
+  let paths = new Map<string, SVGPathElement>();
   let livePath: SVGPathElement | null = null;
   let live: Stroke | null = null;
   let frame = 0;
-  let guides: WalkGuides = walkGuides(1000, 60);
-  let turn: Turn = turnFor(1000, 800, 0);
+  let tool: WalkTool = "pen";
+  /** The eraser's pass now: its path on the page and the strokes it took so far. */
+  let erasing: { path: Point[]; ids: Set<string> } | null = null;
+  let ring: SVGCircleElement | null = null;
+  let eraserPt = 14;
+  let stageSize: Size = { width: 1000, height: 800 };
+  let angle = 0;
+  let sheet: Sheet = sheetFor(stageSize, 0);
+  let view: ViewLike = { x: 0, y: 0, scale: 1 };
   let pen: PenAttachment | null = null;
-  let untwist: (() => void) | null = null;
+  let untouch: (() => void) | null = null;
   const guard = new PalmGuard();
   /** The finger rule the attached pen was given. */
   let fingersDraw = false;
@@ -96,55 +138,217 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
   let downType = "";
   let overlays: ReturnType<typeof watchHostOverlays> | null = null;
 
-  // ---- the turned sheet ------------------------------------------------------------------------
+  const tools = mountWalkTools({
+    tool: () => tool,
+    setTool(t) {
+      tool = t;
+      announce(t === "eraser" ? "Eraser. Drag its size beside it." : "Pen.");
+      showControls();
+    },
+    pen: () => host.walk().pen,
+    setPen(p) {
+      host.setPen(p);
+      redrawInk();
+    },
+    eraserPt: () => eraserPt,
+    setEraserPt(pt, done) {
+      eraserPt = pt;
+      if (done) host.setEraser(pt, true);
+      showControls();
+    },
+    zoom: () => view.scale,
+    setZoom(z, done) {
+      setView(zoomAt(view, clampZoom(z), centre(), sheet, stageSize));
+      if (done) keepZoom();
+    },
+    undo: () => void undo(),
+    redo: () => void redo(),
+  });
+  const side = el("div", { class: "walk-side" }, [tools.element]);
+  root.replaceChildren(progress, stage, top, side, controls, turnBox, toastEl, keys);
+
+  // ---- the sheet and the view ------------------------------------------------------------------
+
+  const centre = (): Point => ({ x: stageSize.width / 2, y: stageSize.height / 2 });
+  const measure = (): void => {
+    const r = stage.getBoundingClientRect();
+    stageSize = { width: r.width || innerWidth, height: r.height || innerHeight };
+  };
 
   function placeSheet(): void {
-    const s = sheetTransform(turn);
-    Object.assign(sheet.style, s);
-    const deg = Math.round((turn.angle * 180) / Math.PI);
+    sheet = sheetFor(stageSize, angle);
+    Object.assign(sheetEl.style, sheetCss(stageSize, sheet));
+    const deg = Math.round((angle * 180) / Math.PI);
     handle.setAttribute("aria-valuenow", String(deg));
-    handle.setAttribute("aria-valuetext", angleWords(turn.angle));
+    handle.setAttribute("aria-valuetext", angleWords(angle));
     upright.hidden = deg === 0;
+    placeView();
   }
 
-  function setTurn(angle: number, keep = false): void {
-    const r = stage.getBoundingClientRect();
-    turn = turnFor(r.width || innerWidth, r.height || innerHeight, angle);
-    placeSheet();
-    if (keep) host.commit(host.state(), { ...host.walk(), turn: turn.angle });
+  function placeView(): void {
+    const vb = viewBoxOf(view, sheet);
+    guidesSvg.setAttribute("viewBox", vb);
+    inkSvg.setAttribute("viewBox", vb);
+    stage.dataset.view = [view.x, view.y, view.scale].map((v) => Math.round(v * 100) / 100).join(",");
   }
+
+  function setView(v: ViewLike): void {
+    view = { x: v.x, y: v.y, scale: clampZoom(v.scale) };
+    placeView();
+  }
+
+  /** Turns the sheet, the page under `at` (the stage's middle by default) staying where it is. */
+  function setAngle(a: number, at?: Point): void {
+    const before = sheet;
+    angle = normalAngle(a);
+    const after = sheetFor(stageSize, angle);
+    view = viewKeeping(view, before, after, stageSize, at) as ViewLike;
+    placeSheet();
+  }
+
+  const keepTurn = (): void => host.commit(host.state(), { ...host.walk(), turn: angle });
+  function keepZoom(): void {
+    const z = Math.round(view.scale * 1000) / 1000;
+    if (z !== host.walk().zoom) host.commit(host.state(), { ...host.walk(), zoom: z });
+    showControls();
+  }
+
+  // ---- a glide to the next writing space -----------------------------------------------------
+
+  let glideFrame = 0;
+  function stopGlide(): void {
+    if (glideFrame !== 0) cancelAnimationFrame(glideFrame);
+    glideFrame = 0;
+  }
+  function glideTo(to: ViewLike): void {
+    stopGlide();
+    if (reducedMotion()) {
+      setView(to);
+      return;
+    }
+    const from = view;
+    const start = performance.now();
+    const stepGlide = (now: number): void => {
+      const t = (now - start) / GLIDE_MS;
+      setView(glideView(from, to, t));
+      glideFrame = t < 1 ? requestAnimationFrame(stepGlide) : 0;
+    };
+    glideFrame = requestAnimationFrame(stepGlide);
+  }
+  const margin = (): number => (root.dataset.side === "left" ? MARGIN_CONTROLS : MARGIN_OTHER) / view.scale;
+  const shift = createLiftShift({
+    clock: { set: (fn, ms) => window.setTimeout(fn, ms), clear: (id) => window.clearTimeout(id) },
+    decide() {
+      const last = ink.past.at(-1);
+      if (!open || last?.kind !== "add") return null;
+      const box = boxOf([last.stroke]);
+      return box ? shiftAfterLift({ visible: visiblePage(view, sheet, stageSize), last: box, lines, margin: margin() }) : null;
+    },
+    glide: (s) => glideTo({ x: view.x + s.dx, y: view.y + s.dy, scale: view.scale }),
+    stop: stopGlide,
+  });
+
+  // ---- the lines ---------------------------------------------------------------------------------
 
   function drawGuides(): void {
-    const S = turn.size;
-    guidesSvg.setAttribute("viewBox", "0 0 " + S + " " + S);
-    inkSvg.setAttribute("viewBox", "0 0 " + S + " " + S);
-    const line = (y: number, cls: string): SVGLineElement => svgEl("line", { x1: "0", x2: String(S), y1: y.toFixed(1), y2: y.toFixed(1), class: cls });
+    const n = (v: number): string => v.toFixed(2);
     guidesSvg.replaceChildren(
-      svgEl("rect", { x: "0", width: String(S), y: guides.xLine.toFixed(1), height: guides.xHeight.toFixed(1), class: "walk-band" }),
-      line(guides.capLine, "walk-cap"),
-      line(guides.xLine, "walk-x"),
-      line(guides.baseline, "walk-base"),
-      line(guides.descender, "walk-desc"),
+      ...lines.map((l, i) => {
+        const g = svgEl("g", { class: "walk-line" });
+        Object.assign(g.dataset, { i: String(i), text: l.text, x0: String(l.x0), x1: String(l.x1), baseline: String(l.baseline), xHeight: String(l.xHeight) });
+        const line = (y: number, cls: string): SVGLineElement => svgEl("line", { x1: n(l.x0), x2: n(l.x1), y1: n(y), y2: n(y), class: cls });
+        g.append(
+          svgEl("rect", { x: n(l.x0), width: n(l.x1 - l.x0), y: n(l.xLine), height: n(l.xHeight), class: "walk-band" }),
+          line(l.capLine, "walk-cap"),
+          line(l.xLine, "walk-x"),
+          line(l.baseline, "walk-base"),
+          line(l.descender, "walk-desc"),
+        );
+        return g;
+      }),
     );
   }
 
   // ---- the ink ---------------------------------------------------------------------------------
 
-  const profile = () => host.walk().pen;
+  const profile = (): PenProfile => host.walk().pen;
 
   function drawLive(): void {
     frame = 0;
     if (!live) return;
-    const upright = strokeToSurface(live, turn);
+    const kept = strokeToPage(live, view, sheet, stageSize);
     livePath ??= inkSvg.appendChild(svgEl("path", { class: "hand-ink" }));
-    livePath.setAttribute("d", inkD(upright, profile()).d);
+    livePath.setAttribute("d", inkD(kept, profile()).d);
   }
 
   function redrawInk(): void {
     inkSvg.replaceChildren();
-    paths = strokes.map((s) => inkSvg.appendChild(inkPath(s, profile())));
+    paths = new Map(ink.strokes.map((s) => [s.meta.id, inkSvg.appendChild(inkPath(s, profile()))]));
     livePath = null;
+    ring = null;
     showControls();
+  }
+
+  function showControls(): void {
+    const has = ink.strokes.length > 0;
+    again.hidden = !has;
+    if (!has && tool === "eraser" && ink.past.length === 0) tool = "pen";
+    stage.dataset.tool = tool;
+    tools.sync({ ink: has, canUndo: ink.past.length > 0, canRedo: ink.future.length > 0 });
+  }
+
+  function setInk(next: WalkInk): void {
+    ink = next;
+    redrawInk();
+  }
+
+  function undo(quiet = false): boolean {
+    const r = undoInk(ink);
+    if (r === null) return false;
+    setInk(r);
+    if (!quiet) announce("Undone.");
+    return true;
+  }
+  function redo(quiet = false): boolean {
+    const r = redoInk(ink);
+    if (r === null) return false;
+    setInk(r);
+    if (!quiet) announce("Redone.");
+    return true;
+  }
+
+  let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  function toast(words: string): void {
+    toastEl.textContent = words;
+    toastEl.hidden = false;
+    toastEl.classList.remove("show");
+    void toastEl.offsetWidth;
+    toastEl.classList.add("show");
+    if (toastTimer !== null) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastEl.hidden = true;
+      toastEl.classList.remove("show");
+    }, 600);
+  }
+
+  /** The eraser at its newest readings: the strokes it touches leave the page at once, and come back if the pass is cancelled. */
+  function eraseTo(s: Stroke): void {
+    if (!erasing) return;
+    const pts = s.samples.slice(erasing.path.length).map((q) => stageToPage(q, view, sheet, stageSize));
+    if (pts.length === 0) return;
+    const from = erasing.path.at(-1);
+    erasing.path.push(...pts);
+    const r = eraserRadius(eraserPt, view.scale);
+    const left = ink.strokes.filter((k) => !erasing!.ids.has(k.meta.id));
+    for (const id of eraseAlong(left, from ? [from, ...pts] : pts, r)) {
+      erasing.ids.add(id);
+      paths.get(id)?.setAttribute("visibility", "hidden");
+    }
+    const at = pts.at(-1)!;
+    ring ??= inkSvg.appendChild(svgEl("circle", { class: "walk-eraser-ring" }));
+    ring.setAttribute("cx", at.x.toFixed(2));
+    ring.setAttribute("cy", at.y.toFixed(2));
+    ring.setAttribute("r", r.toFixed(2));
   }
 
   /**
@@ -159,24 +363,55 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       style: () => fingerStyle(strokeStyle(profile(), INK), downType === "touch"),
       palm: { touch: fingersDraw ? "draw" : "ignore" },
       onStart: (s) => {
+        stopGlide();
+        if (tool === "eraser") {
+          erasing = { path: [], ids: new Set() };
+          eraseTo(s);
+          return;
+        }
         live = s;
       },
       onPoint: (s) => {
+        if (erasing) {
+          eraseTo(s);
+          return;
+        }
         live = s;
         if (frame === 0) frame = requestAnimationFrame(drawLive);
       },
       onEnd: (s) => {
+        if (erasing) {
+          eraseTo(s);
+          const ids = [...erasing.ids];
+          erasing = null;
+          ring?.remove();
+          ring = null;
+          if (ids.length > 0) {
+            setInk(removeStrokes(ink, ids));
+            announce(ids.length === 1 ? "Erased a stroke." : "Erased " + ids.length + " strokes.");
+          }
+          return;
+        }
         live = null;
         if (frame !== 0) cancelAnimationFrame(frame);
         frame = 0;
-        const upright = strokeToSurface(s, turn);
-        strokes = [...strokes, upright];
+        const kept = strokeToPage(s, view, sheet, stageSize);
+        scales.set(kept.meta.id, Math.round(view.scale * 1000) / 1000);
         livePath?.remove();
         livePath = null;
-        paths.push(inkSvg.appendChild(inkPath(upright, profile())));
+        ink = addStroke(ink, kept);
+        paths.set(kept.meta.id, inkSvg.appendChild(inkPath(kept, profile())));
         showControls();
+        shift.penUp();
       },
       onCancel: () => {
+        if (erasing) {
+          for (const id of erasing.ids) paths.get(id)?.removeAttribute("visibility");
+          erasing = null;
+          ring?.remove();
+          ring = null;
+          return;
+        }
         live = null;
         livePath?.remove();
         livePath = null;
@@ -186,39 +421,42 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
 
   // ---- the prompt ------------------------------------------------------------------------------
 
-  function showControls(): void {
-    again.hidden = strokes.length === 0;
-  }
-
   function show(): void {
     prompt = nextPrompt(host.plan(), host.walk());
-    strokes = [];
-    const r = stage.getBoundingClientRect();
-    const w = r.width || innerWidth;
-    const h = r.height || innerHeight;
-    turn = turnFor(w, h, host.walk().turn);
-    placeSheet();
-    const side = controlsSide(host.walk().setup.handed);
-    root.dataset.side = side;
+    ink = EMPTY_INK;
+    scales = new Map();
+    tool = "pen";
+    shift.cancel();
+    measure();
+    angle = normalAngle(host.walk().turn);
+    const zoom = clampZoom(host.walk().zoom);
+    root.dataset.side = controlsSide(host.walk().setup.handed);
     const p = progressOf(host.plan(), host.walk());
     bar.style.width = (p.fraction * 100).toFixed(1) + "%";
+    const width = lineWidthFor(stageSize.width, zoom, WALK_X_HEIGHT, MARGIN_CONTROLS + MARGIN_OTHER);
+    const words = prompt === null ? "your hand" : prompt.text;
+    lines = walkLines(words, width, WALK_X_HEIGHT, host.state().hand.metrics);
     if (prompt === null) {
       say.textContent = "That is the whole walk";
       text.textContent = "Your hand is ready to see.";
-      text.classList.remove("small-caps");
+      text.classList.remove("small-caps", "math", "lines");
       why.textContent = "";
       next.textContent = "See my hand";
-      guides = walkGuides(turn.size, walkXHeight(w, h, "your hand"), host.state().hand.metrics);
     } else {
       say.textContent = PART_WORDS[prompt.part] + " · " + progressWords(p.done, p.total);
-      text.textContent = prompt.text;
+      // The prompt broken as its lines are, so each line's words are plain to see.
+      text.textContent = lines.map((l) => l.text).join("\n");
       text.classList.toggle("small-caps", prompt.small === true);
       text.classList.toggle("math", prompt.role === "math");
+      text.classList.toggle("lines", lines.length > 1);
       why.textContent = prompt.why ?? "";
       next.textContent = "Next";
-      guides = walkGuides(turn.size, walkXHeight(w, h, prompt.text), host.state().hand.metrics);
     }
     why.hidden = why.textContent === "";
+    sheet = sheetFor(stageSize, angle);
+    const startX = root.dataset.side === "left" ? MARGIN_CONTROLS : MARGIN_OTHER;
+    view = viewShowing({ x: lines[0]!.x0, y: lines[0]!.baseline }, { x: startX, y: Math.round(stageSize.height * FIRST_LINE_AT) }, zoom, sheet, stageSize);
+    placeSheet();
     drawGuides();
     redrawInk();
   }
@@ -230,11 +468,13 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
     }
     const state = host.state();
     const walk = host.walk();
-    if (strokes.length === 0) {
+    if (ink.strokes.length === 0) {
       host.commit(state, skipPrompt(walk, prompt));
       announce("Skipped.");
     } else {
-      const r = writePrompt(state, walk, prompt, { strokes, guides: { baseline: guides.baseline, xHeight: guides.xHeight } });
+      const byLine = strokesByLine(ink.strokes, lines);
+      const written = lines.map((l, i) => ({ text: l.text, strokes: byLine[i] ?? [], guides: { baseline: l.baseline, xHeight: l.xHeight } }));
+      const r = writeLines(state, walk, prompt, written, scales);
       host.commit(r.state, r.walk);
       if (r.unsure.length > 0) announce(r.unsure.map((u) => u.words).join(" ") + " I will ask for those alone.");
     }
@@ -256,6 +496,7 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       return [...range.getClientRects()].map((r) => ({ x: r.left, y: r.top, w: r.width, h: r.height }));
     });
   const keptOut = (e: PointerEvent): boolean => insideAny(e.clientX, e.clientY, overlays?.rects() ?? []) || insideAny(e.clientX, e.clientY, wordsOver());
+  const onControls = (t: EventTarget | null): boolean => t instanceof Node && (controls.contains(t) || turnBox.contains(t) || side.contains(t));
   const onDownAnywhere = (e: PointerEvent): void => {
     downType = e.pointerType;
     if (stage.contains(e.target as Node) && keptOut(e)) {
@@ -264,6 +505,16 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       e.stopPropagation();
       if (e.pointerType === "pen") guard.penSeen(e.timeStamp);
       return;
+    }
+    if (stage.contains(e.target as Node)) {
+      if (tools.closePanel()) {
+        // A press on the page that puts the pen away does only that.
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (e.pointerType === "pen" || e.pointerType === "mouse") shift.penDown();
+      else if (e.pointerType === "touch") shift.cancel();
     }
     if (e.pointerType === "pen") {
       guard.penSeen(e.timeStamp);
@@ -277,7 +528,7 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
     }
     const palm = guard.touchDown(e.pointerId, e.timeStamp);
     lastDownWasPalm = palm;
-    if (palm && (controls.contains(e.target as Node) || turnBox.contains(e.target as Node))) {
+    if (palm && onControls(e.target)) {
       e.preventDefault();
       e.stopPropagation();
     }
@@ -301,21 +552,74 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
 
   next.addEventListener("click", onNext);
   again.addEventListener("click", () => {
-    strokes = [];
-    redrawInk();
-    announce("Cleared. Write it again.");
+    setInk(clearInk(ink));
+    announce("Cleared. Write it again, or undo to bring it back.");
     text.focus({ preventScroll: true });
   });
   close.addEventListener("click", () => host.leave());
   upright.addEventListener("click", () => {
-    setTurn(0, true);
+    setAngle(0);
+    keepTurn();
     announce("The page is upright.");
     handle.focus();
   });
+
+  // ---- keys ------------------------------------------------------------------------------------
+
   root.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && e.target !== handle) {
+    const t = e.target as HTMLElement | null;
+    if (e.key === "Escape") {
+      if (tools.closePanel()) {
+        e.preventDefault();
+        return;
+      }
+      if (t !== handle) {
+        e.preventDefault();
+        host.leave();
+      }
+      return;
+    }
+    // A control that reads keys of its own keeps them.
+    if (t && (t.matches("input, textarea, select, [role=slider]") || t.isContentEditable)) return;
+    const mod = e.metaKey || e.ctrlKey;
+    const k = e.key.toLowerCase();
+    if (mod && (k === "z" || k === "y")) {
       e.preventDefault();
-      host.leave();
+      const did = k === "y" || e.shiftKey ? redo() : undo();
+      if (did) toast(k === "y" || e.shiftKey ? "Redone" : "Undone");
+      return;
+    }
+    if (mod || e.altKey) return;
+    const step = 0.15;
+    const pan: Record<string, [number, number]> = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+    const d = pan[e.key];
+    if (d) {
+      e.preventDefault();
+      stopGlide();
+      setView(panBy(view, d[0] * stageSize.width * step, d[1] * stageSize.height * step, angle));
+      return;
+    }
+    if (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "_" || e.key === "0") {
+      e.preventDefault();
+      const z = e.key === "0" ? 1 : e.key === "-" || e.key === "_" ? view.scale / 1.25 : view.scale * 1.25;
+      setView(zoomAt(view, clampZoom(z), centre(), sheet, stageSize));
+      keepZoom();
+      announce("Writing size: " + (Math.round(view.scale * 100) + "%") + ".");
+      return;
+    }
+    const turned = turnKey(e.key, angle, e.shiftKey);
+    if (turned !== null) {
+      e.preventDefault();
+      setAngle(turned);
+      keepTurn();
+      announce("The page is " + angleWords(angle) + ".");
+      return;
+    }
+    if (k === "e" || k === "p") {
+      e.preventDefault();
+      tool = k === "e" ? "eraser" : "pen";
+      announce(tool === "eraser" ? "Eraser." : "Pen.");
+      showControls();
     }
   });
 
@@ -331,35 +635,29 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
   handle.addEventListener("pointermove", (e) => {
     if (dragging !== e.pointerId) return;
     const r = stage.getBoundingClientRect();
-    setTurn(handleAngle({ x: e.clientX - r.left, y: e.clientY - r.top }, { x: r.width / 2, y: r.height / 2 }));
+    setAngle(handleAngle({ x: e.clientX - r.left, y: e.clientY - r.top }, { x: r.width / 2, y: r.height / 2 }));
   });
   const endDrag = (e: PointerEvent): void => {
     if (dragging !== e.pointerId) return;
     dragging = null;
-    setTurn(snapUpright(turn.angle), true);
+    setAngle(snapUpright(angle));
+    keepTurn();
   };
   handle.addEventListener("pointerup", endDrag);
   handle.addEventListener("pointercancel", endDrag);
   handle.addEventListener("keydown", (e) => {
-    const a = keyTurn(e.key, turn.angle, e.shiftKey);
+    const a = keyTurn(e.key, angle, e.shiftKey);
     if (a === null) return;
     e.preventDefault();
-    setTurn(a, true);
+    e.stopPropagation();
+    setAngle(a);
+    keepTurn();
   });
 
   const onResize = (): void => {
     if (!open) return;
-    const before = turn.size;
-    const r = stage.getBoundingClientRect();
-    turn = turnFor(r.width, r.height, turn.angle);
-    const d = (turn.size - before) / 2;
-    if (d !== 0) {
-      strokes = strokes.map((s) => ({ ...s, samples: s.samples.map((q) => ({ ...q, x: q.x + d, y: q.y + d })) }));
-      guides = { ...guides, baseline: guides.baseline + d, xLine: guides.xLine + d, capLine: guides.capLine + d, descender: guides.descender + d };
-    }
+    measure();
     placeSheet();
-    drawGuides();
-    redrawInk();
   };
 
   const app = document.getElementById("app");
@@ -374,16 +672,35 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       if (app) app.inert = true;
       document.documentElement.classList.add("walk-open");
       overlays = watchHostOverlays(globalThis as unknown as Parameters<typeof watchHostOverlays>[0]);
+      eraserPt = host.eraser();
       attach();
       // Inside ro the choice is in the host's kv: read, then used if it differs and nothing is being written.
       void deviceKeep.load(FINGER_KEY).then(() => {
-        if (open && live === null && fingerOn() !== fingersDraw) attach();
+        if (open && live === null && erasing === null && fingerOn() !== fingersDraw) attach();
       });
-      untwist = attachTwist(stage, {
+      untouch = attachSurfaceTouch(stage, {
         guard,
-        angle: () => turn.angle,
-        turn: (a) => setTurn(normalAngle(a)),
-        done: (a) => setTurn(a, true),
+        view: () => view,
+        setView,
+        angle: () => angle,
+        setAngle,
+        sheet: () => sheet,
+        stage: () => stageSize,
+        clampScale: clampZoom,
+        fingersDraw: () => fingersDraw,
+        oneFingerPans: () => parseOneFingerPan(localGet(ONE_FINGER_PAN_KEY)),
+        penInUseMs: () => parsePenInUse(localGet(PEN_IN_USE_KEY)) * 1000,
+        undo,
+        redo,
+        toast,
+        announce,
+        moving() {
+          shift.cancel();
+        },
+        settled() {
+          keepZoom();
+          if (normalAngle(host.walk().turn) !== angle) keepTurn();
+        },
       });
       addEventListener("resize", onResize);
       show();
@@ -396,13 +713,15 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       pen = null;
       overlays?.stop();
       overlays = null;
-      untwist?.();
-      untwist = null;
+      untouch?.();
+      untouch = null;
+      shift.cancel();
+      tools.closePanel();
       removeEventListener("resize", onResize);
       root.hidden = true;
       if (app) app.inert = false;
       document.documentElement.classList.remove("walk-open");
-      strokes = [];
+      ink = EMPTY_INK;
     },
   };
 }

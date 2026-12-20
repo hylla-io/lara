@@ -19,6 +19,7 @@ import { mountPen, mountTry } from "./hand-try-view.ts";
 import { mountWalk } from "./hand-walk-view.ts";
 import { addSamples, ownKeys, progressOf, progressText, publishedHand, readWalk, retrainLetters, startOver, walkPlan, walkTrainer, type WalkRecord } from "./hand-walk.ts";
 import { PEN_PROFILE_KEY, parsePenProfile, type PenProfile } from "./pen-profile.ts";
+import { penPt } from "./hand-surface.ts";
 import { API_SETTINGS, parseSettings, settingsBody } from "./canvas-api.ts";
 import { browserLocal, createWritingStore } from "./writing-settings.ts";
 import { writingOffer } from "./writing-offer.ts";
@@ -210,7 +211,7 @@ function drawStart(): void {
   const penRow = document.querySelector("#pen-row-words");
   if (penRow) penRow.textContent = penLine(walk.pen);
 }
-const penLine = (p: PenProfile): string => p.tip.charAt(0).toUpperCase() + p.tip.slice(1) + ", " + p.width + " px";
+const penLine = (p: PenProfile): string => p.tip.charAt(0).toUpperCase() + p.tip.slice(1) + ", " + penPt(p.width) + " pt";
 
 // ---- start over: quiet, inside the hand's settings, and always asked once more ----------------------
 
@@ -247,6 +248,17 @@ restartYes.addEventListener("click", () => {
 
 // ---- the places ---------------------------------------------------------------------------------
 
+/** A new pen, from Pen and tip or from the walk: kept on this device and for every device. */
+function keepPen(pen: PenProfile): void {
+  try {
+    localStorage.setItem(PEN_PROFILE_KEY, JSON.stringify(pen));
+  } catch {
+    // The record keeps it.
+  }
+  commit(state, { ...walk, pen });
+  void writingStore.set({ ...writingStore.now(), pen }).then((s) => penSaid.said(s));
+}
+
 const walkView = mountWalk(must<HTMLElement>("#walk"), {
   state: () => state,
   walk: () => walk,
@@ -255,20 +267,18 @@ const walkView = mountWalk(must<HTMLElement>("#walk"), {
   leave() {
     location.hash = "#hand";
   },
+  setPen: keepPen,
+  // The eraser's size is the writing setting's, for every device (writing-settings.ts).
+  eraser: () => writingStore.now().eraser,
+  setEraser(pt, done) {
+    if (done && pt !== writingStore.now().eraser) void writingStore.set({ ...writingStore.now(), eraser: pt });
+  },
 });
 const review = mountReview(must<HTMLElement>("#review"), host);
 const tryView = mountTry(must<HTMLElement>("#try"), host);
 const penView = mountPen(must<HTMLElement>("#pen"), {
   pen: () => walk.pen,
-  setPen(pen) {
-    try {
-      localStorage.setItem(PEN_PROFILE_KEY, JSON.stringify(pen));
-    } catch {
-      // The record keeps it.
-    }
-    commit(state, { ...walk, pen });
-    void writingStore.set({ ...writingStore.now(), pen }).then((s) => penSaid.said(s));
-  },
+  setPen: keepPen,
   below: penSaid.element,
 });
 // What the all-caps switch did, under it.

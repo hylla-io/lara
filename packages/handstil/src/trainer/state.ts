@@ -57,6 +57,12 @@ export interface TrainerSample {
   readonly baseline: number;
   /** Height of the x-height line above the baseline, in the strokes' units. */
   readonly xHeight: number;
+  /**
+   * Screen pixels per stroke unit while it was written (the view's zoom), when the page knew it.
+   * The fit never reads it: a sample is put in em by its own xHeight, so the zoom it was written
+   * at changes nothing in the shape. It tells how large the writing was on the glass.
+   */
+  readonly scale?: number;
 }
 
 export type EntryStatus = "collecting" | "fitted" | "accepted" | "skipped";

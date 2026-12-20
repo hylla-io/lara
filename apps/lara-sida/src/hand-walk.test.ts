@@ -21,8 +21,11 @@ import {
   walkTrainer,
   type Prompt,
   type WalkRecord,
+  writeLines,
   writePrompt,
 } from "./hand-walk.ts";
+import { strokesByLine, walkLines } from "./hand-walk-layout.ts";
+import { unitsToMm, WALK_X_HEIGHT } from "./hand-surface.ts";
 
 const SIZE = 120;
 const BASE = 300;
@@ -216,5 +219,55 @@ describe("the record", () => {
     expect(odd.done).toEqual(["a"]);
     expect(odd.again).toEqual([]);
     expect(odd.turn).toBe(0);
+  });
+});
+
+describe("a prompt over several ruled lines, at the writer's zoom", () => {
+  const X = WALK_X_HEIGHT;
+  const unit = X / BUILTIN_HAND.metrics.xHeight;
+  const prompt: Prompt = { id: "lines:the quick brown fox", part: "lines", text: "the quick brown fox", role: "text" };
+  /** The prompt written line by line on its ruled lines, as the walk keeps it: in page units. */
+  const onLines = (width: number) => {
+    const lines = walkLines(prompt.text, width, X);
+    const strokes = lines.flatMap((l, i) => write(l.text, BUILTIN_HAND, { seed: 20 + i, x: l.x0 + 8, y: l.baseline, size: unit, settings: { jitterScale: 0.5 } }).strokes);
+    return { lines, strokes: [...strokes] };
+  };
+  const written = (lines: ReturnType<typeof walkLines>, strokes: readonly Stroke[]) => {
+    const by = strokesByLine(strokes, lines);
+    return lines.map((l, i) => ({ text: l.text, strokes: by[i]!, guides: { baseline: l.baseline, xHeight: l.xHeight } }));
+  };
+
+  test("each line is cut on its own guides; the prompt is done once and every line's spacing is kept", () => {
+    const { lines, strokes } = onLines(X * 1.3 * 10);
+    expect(lines.map((l) => l.text)).toEqual(["the quick", "brown fox"]);
+    const r = writeLines(fresh(), right, prompt, written(lines, strokes));
+    for (const k of "thequickbrownfx") expect(r.state.entries[k]?.status).toBe("accepted");
+    expect(r.walk.done).toEqual([prompt.id]);
+    expect(r.walk.spacing.length).toBe(2);
+    // A line left empty teaches nothing and is no error.
+    const half = writeLines(fresh(), right, prompt, written(lines, strokesByLine(strokes, lines)[0]!));
+    expect(half.state.entries.b).toBeUndefined();
+    expect(half.walk.done).toEqual([prompt.id]);
+  });
+
+  test("written at zoom 1 or zoom 2, a letter is kept at the same size in real units; its scale says how large it was on the glass", () => {
+    const { lines, strokes } = onLines(X * 1.3 * 30);
+    const at = (zoom: number) => writeLines(fresh(), right, prompt, written(lines, strokes), new Map(strokes.map((s) => [s.meta.id, zoom])));
+    const one = at(1).state.entries.t!.samples.at(-1)!;
+    const two = at(2).state.entries.t!.samples.at(-1)!;
+    expect(one.scale).toBe(1);
+    expect(two.scale).toBe(2);
+    expect(unitsToMm(one.xHeight)).toBeCloseTo(4.5, 1);
+    expect(unitsToMm(two.xHeight)).toBeCloseTo(unitsToMm(one.xHeight), 9);
+    expect(unitsToMm(two.xHeight, two.scale)).toBeCloseTo(9, 1);
+    // And the fitted shape is the same: the fit reads the sample in its own x-heights.
+    expect(at(2).state.hand.glyphs.t).toEqual(at(1).state.hand.glyphs.t);
+  });
+
+  test("the zoom is kept in the record, and nonsense is read as the start", () => {
+    expect(readWalk(progressText(fresh(), { ...right, zoom: 1.75 })).zoom).toBe(1.75);
+    expect(readWalk(JSON.stringify({ walk: { zoom: "big" } })).zoom).toBe(1);
+    expect(readWalk(JSON.stringify({ walk: { zoom: 99 } })).zoom).toBe(4);
+    expect(startOver(fresh(), { ...right, zoom: 2 }).walk.zoom).toBe(2);
   });
 });

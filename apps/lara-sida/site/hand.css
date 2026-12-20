@@ -19,8 +19,11 @@ html.walk-open,html.walk-open body{overflow:hidden}
 .walk-progress span{display:block;height:100%;width:0;background:var(--hand);transition:width .3s var(--ease)}
 .walk-top{position:absolute;top:calc(var(--sat) + 14px);left:72px;right:72px;text-align:center;pointer-events:none}
 .walk-say{margin:0;font-size:13px;color:var(--ink-3)}
-.walk-text{margin:2px 0 0;font-size:22px;font-weight:600;letter-spacing:.01em;outline:none}
+.walk-text{margin:2px 0 0;font-size:22px;font-weight:600;letter-spacing:.01em;outline:none;white-space:pre-line}
 .walk-text.small-caps{font-variant:small-caps}
+.walk-text.lines{font-size:18px;line-height:1.3}
+/* the prompt stays readable over ink that the view has slid under it */
+.walk-say,.walk-text,.walk-why{width:fit-content;max-width:100%;margin-inline:auto;padding-inline:8px;border-radius:8px;background:color-mix(in srgb,var(--paper) 86%,transparent)}
 .walk-text.math{font-family:var(--math)}
 .walk-why{margin:4px 0 0;font-size:14px;color:var(--unsure)}
 /* low in the corner on the side away from the writing hand, clear of the writing line in the middle */
@@ -37,6 +40,40 @@ html.walk-open,html.walk-open body{overflow:hidden}
 .walk-upright{background:var(--glass)}
 .walk button:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){.walk-progress span{transition:none}}
+
+/* ---- the walk's tools: one small cluster on the side away from the writing hand ---- */
+.walk-side{position:absolute;top:calc(var(--sat) + 76px)}
+.walk[data-side=left] .walk-side{left:calc(var(--sal) + 12px)}
+.walk[data-side=right] .walk-side{right:calc(var(--sar) + 12px)}
+.walk-tools{position:relative;display:flex;flex-direction:column;gap:8px}
+.walk-tool{width:44px;height:44px;border-radius:50%;border:1px solid var(--line-2);background:var(--glass);color:var(--ink-2);display:grid;place-items:center;padding:0;touch-action:manipulation}
+.walk-tool[hidden]{display:none}
+.walk-tool .i,.walk-tip .i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+/* the chosen tool: a heavy ring and the ink's own colour, not colour alone */
+.walk-tool[aria-pressed=true]{border:2.5px solid var(--ink);color:var(--ink);background:var(--paper)}
+.walk-size-box{position:absolute;top:52px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;border-radius:24px;background:var(--glass);border:1px solid var(--line-2)}
+.walk[data-side=left] .walk-size-box{left:52px}
+.walk[data-side=right] .walk-size-box{right:52px}
+.walk-size-box[hidden]{display:none}
+.walk-size-num{font-size:12px;color:var(--ink-2);font-variant-numeric:tabular-nums;min-width:44px;text-align:center}
+.walk-panel{position:absolute;top:0;width:min(300px,calc(100vw - 88px));padding:12px 14px;background:var(--paper);border:1px solid var(--line-2);border-radius:var(--r);box-shadow:0 8px 24px rgba(0,0,0,.14);display:grid;gap:6px}
+.walk[data-side=left] .walk-panel{left:56px}
+.walk[data-side=right] .walk-panel{right:56px}
+.walk-panel[hidden]{display:none}
+.walk-panel p{margin:0}
+.walk-tips{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.walk-tip{min-height:52px;display:grid;justify-items:center;gap:2px;padding:4px;border:1px solid var(--line-2);border-radius:var(--r-s);background:transparent;color:var(--ink-2);font-size:13px}
+.walk-tip[aria-pressed=true]{border:2.5px solid var(--ink);color:var(--ink);font-weight:600}
+.walk-panel .walk-range{grid-template-columns:1fr minmax(0,7rem);grid-template-areas:"l n" "r r";gap:0 8px}
+.walk-panel .walk-range label{grid-area:l;font-size:14px}
+.walk-panel .walk-range input{grid-area:r}
+.walk-panel .walk-range .num{grid-area:n;text-align:right}
+.walk-toast{position:absolute;z-index:3;left:50%;top:calc(var(--sat) + 8px);margin:0;transform:translateX(-50%);padding:2px 10px;border-radius:999px;background:color-mix(in srgb,var(--bg) 82%,transparent);color:var(--ink-2);font-weight:500;font-size:13px;pointer-events:none}
+.walk-toast.show{animation:walk-fade .6s ease-out both}
+@keyframes walk-fade{0%{opacity:0}15%{opacity:1}70%{opacity:1}100%{opacity:0}}
+.walk-eraser-ring{fill:color-mix(in srgb,var(--ink) 6%,transparent);stroke:var(--ink-2);stroke-width:1.25;vector-effect:non-scaling-stroke}
+.walk-stage[data-tool=eraser]{cursor:cell}
+@media (prefers-reduced-motion:reduce){.walk-toast.show{animation:none}}
 
 /* ---- the start ---- */
 .hand-setup{display:grid;gap:14px}

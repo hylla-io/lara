@@ -63,7 +63,7 @@ export default tutorial({
     {
       beats: [
         {
-          say: "Show my ink brings your writing back.",
+          say: "My ink brings your writing back.",
           hold: 500,
           do: async (page, kit) => {
             await kit.tap("#card-" + SID + ' [data-act="show-ink"]');

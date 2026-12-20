@@ -106,3 +106,17 @@ export function parseErased(value: unknown): ErasedInk[] {
 export function erasedWords(g: ErasedInk, now: number): string {
   return (g.ids.length === 1 ? "1 stroke" : g.ids.length + " strokes") + ", " + agoWords(g.time, now);
 }
+
+/**
+ * Erased ink as the list shows it: groups next to each other that read the same ("1 stroke, just now" twice) are one
+ * row, so no row says what the one above it says; Bring back brings back the strokes of both. Newest first, as given.
+ */
+export function erasedRows(groups: readonly ErasedInk[], now: number): ErasedInk[] {
+  const out: ErasedInk[] = [];
+  for (const g of groups) {
+    const last = out[out.length - 1];
+    if (last !== undefined && agoWords(last.time, now) === agoWords(g.time, now)) out[out.length - 1] = { ...last, ids: [...last.ids, ...g.ids] };
+    else out.push(g);
+  }
+  return out;
+}

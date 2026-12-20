@@ -7,7 +7,7 @@
 import { DEFAULT_PROJECT, type Project } from "parm";
 import type { PageInfo } from "./api.ts";
 import type { SearchHit } from "./canvas-api.ts";
-import { startPage } from "./page-safety.ts";
+import { RECENTLY_DELETED_DAYS, startPage } from "./page-safety.ts";
 import { projectById, projectOfKey, type ProjectsState } from "./projects-data.ts";
 
 export const API_LIBRARY = "/api/library";
@@ -144,6 +144,12 @@ export function notesOf(pages: readonly PageInfo[], projects: ProjectsState | nu
 /** Whether a note's preview should be drawn again: none yet, or the page's ink changed since it was drawn. */
 export const needsThumb = (n: Pick<Note, "strokes" | "thumb">): boolean => n.thumb === null || n.thumb.strokes !== n.strokes;
 
+/**
+ * A note with nothing on it yet: no ink, and no preview kept (one drawn from sections alone counts). Its tile shows a calm
+ * empty page rather than a white box that looks broken.
+ */
+export const isBlankNote = (n: Pick<Note, "strokes" | "thumb">): boolean => n.strokes === 0 && n.thumb === null;
+
 const collator = typeof Intl !== "undefined" ? new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }) : null;
 const byName = (a: Note, b: Note): number => (collator ? collator.compare(a.title, b.title) : a.title.localeCompare(b.title)) || a.id.localeCompare(b.id);
 
@@ -221,6 +227,24 @@ export function changedWords(at: number, now: number, date: (ms: number, withYea
 
 function defaultDate(ms: number, withYear: boolean): string {
   return new Date(ms).toLocaleDateString(undefined, withYear ? { day: "numeric", month: "short", year: "numeric" } : { day: "numeric", month: "short" });
+}
+
+// ---- Recently deleted -----------------------------------------------------------------------------
+
+/**
+ * The one line over Recently deleted. It says the kept days once; a row says only when it goes, and only when that differs
+ * from the whole stay. When a project is there, the line says where its notes wait, once (the toast and the row do not).
+ */
+export function binIntro(hasProject: boolean): string {
+  return "Deleted notes and projects stay here for " + RECENTLY_DELETED_DAYS + " days." + (hasProject ? " A deleted project's notes stay in Notes." : "");
+}
+
+/** A row's line in Recently deleted: when it goes, in days; null while it has the whole stay left (the line above says it). */
+export function goesWords(removed: number, now: number): string | null {
+  const days = Math.floor(Math.max(0, now - removed) / DAY);
+  const left = Math.max(0, RECENTLY_DELETED_DAYS - days);
+  if (left >= RECENTLY_DELETED_DAYS) return null;
+  return left === 0 ? "Goes today" : left === 1 ? "Goes tomorrow" : "Goes in " + left + " days";
 }
 
 // ---- search --------------------------------------------------------------------------------------

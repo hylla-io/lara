@@ -22,13 +22,13 @@ import { API_PAGES, parsePageReply, removePagePath, renameBody, renamePath } fro
 import { canvasPath, parseCanvas, parseSearch, parseSettings, searchPath } from "./canvas-api.ts";
 import { PAPER_KEY, parsePaper, SETTINGS_KEY } from "./canvas-prefs.ts";
 import { parseShowModes, SHOW_KEY, shownAs } from "./canvas-regions.ts";
-import { type DeletedPage, deletedPageWords, LAST_PAGE_KEY, parsePagesAnswer, recentlyDeletedPages, restorePagePath } from "./page-safety.ts";
+import { type DeletedPage, LAST_PAGE_KEY, parsePagesAnswer, recentlyDeletedPages, restorePagePath } from "./page-safety.ts";
 import { canvasColours, inkColour } from "./canvas-look.ts";
 import { canvasIcon } from "./canvas-icons.ts";
 import { deviceKeep } from "./device-keep.ts";
 import { type Answer, announce, el, getJson, ok, postJson, reducedMotion, sendJson } from "./dom.ts";
 import {
-  ALL, API_LIBRARY, API_LIBRARY_PIN, API_LIBRARY_THUMB, changedWords, chosenWords, continueOf, duplicatePath, EMPTY_LIBRARY, emptyWords, type Found, foundWords, gridMove, type Layout, LAYOUT_WORDS, type LibraryInfo,
+  ALL, API_LIBRARY, API_LIBRARY_PIN, API_LIBRARY_THUMB, binIntro, changedWords, chosenWords, continueOf, duplicatePath, EMPTY_LIBRARY, emptyWords, type Found, foundWords, goesWords, gridMove, isBlankNote, type Layout, LAYOUT_WORDS, type LibraryInfo,
   libraryHref, needsThumb, type Note, noteCounts, noteName, noteHref, notesOf, notesWords, parseLibrary, parseViewPrefs, PLACE_KEY, placeName, placeOf, searchNotes, shelfList, shelfOf, sideProjects, type SortBy, SORT_WORDS,
   stillShown, thumbPath, toggled, VIEW_KEY, type ViewPrefs, viewPrefsText,
 } from "./library-data.ts";
@@ -37,7 +37,7 @@ import { newNoteTitle } from "./library-data.ts";
 import { PAPER_NEW_KEY, paperBg, paperForNew, paperKey, paperOf, parsePaperChoice } from "./paper.ts";
 import { colourPicker, iconPicker, projectWriteFailure } from "./projects-edit.ts";
 import {
-  API_PROJECTS, API_PROJECTS_ENTRY, archiveProject, bringBack, COLOUR_WORDS, colourProject, deletedWords, deleteProject, entryBody, ICON_WORDS, iconProject, makeProject, movePage, parseEntryReply, parseProjects,
+  API_PROJECTS, API_PROJECTS_ENTRY, archiveProject, bringBack, COLOUR_WORDS, colourProject, deleteProject, entryBody, ICON_WORDS, iconProject, makeProject, movePage, parseEntryReply, parseProjects,
   projectById, type ProjectsState, recentlyDeleted, renameProject, undoPageMove,
 } from "./projects-data.ts";
 import { projectIcon } from "./projects-view.ts";
@@ -118,9 +118,10 @@ const archivedList = el("ul", { class: "lib-projects", attrs: { "aria-label": "A
 const archivedCount = el("span", { class: "n" });
 const archived = el("details", { class: "lib-archived", attrs: { id: "lib-archived" } }, [el("summary", {}, [el("span", { text: "Archived" }), archivedCount]), archivedList]);
 archived.hidden = true;
-// Recently deleted: quiet, at the foot of the projects, shown only while something is there to restore.
+// Recently deleted: quiet, at the foot of the projects, shown only while something is there to restore. Its icon keeps
+// its words in the same column as the projects' names.
 const binCount = el("span", { class: "n" });
-const binButton = el("button", { class: "lib-proj lib-bin-btn", attrs: { type: "button", id: "lib-deleted" } }, [el("span", { class: "t", text: "Recently deleted" }), binCount]);
+const binButton = el("button", { class: "lib-proj lib-bin-btn", attrs: { type: "button", id: "lib-deleted" } }, [canvasIcon("trash", true), el("span", { class: "t", text: "Recently deleted" }), binCount]);
 binButton.hidden = true;
 const goHead = el("h2", { class: "lib-go-h", text: "Go to", attrs: { id: "lib-go-h" } });
 const goList = el(
@@ -134,16 +135,16 @@ const side = el("nav", { class: "lib-side", attrs: { id: "lib-side", "aria-label
 
 // ---- the main area: heading, tools, the notes ----------------------------------------------------
 
-const backButton = el("button", { class: "btn quiet lib-back", attrs: { type: "button", id: "lib-back" } }, [el("span", { text: "\u2039", attrs: { "aria-hidden": "true" } }), "Projects"]);
+const backButton = el("button", { class: "btn quiet lib-back", attrs: { type: "button", id: "lib-back" } }, [el("span", { text: "\u2039", attrs: { "aria-hidden": "true" } }), "Library"]);
+// The heading names the project; its count is in the side column, so it is not said twice here.
 const title = el("h2", { class: "lib-title", attrs: { id: "lib-title", tabindex: "-1" } });
-const count = el("span", { class: "lib-count", attrs: { id: "lib-count" } });
 const newNote = el("button", { class: "btn primary lib-new", attrs: { type: "button", id: "lib-new-note" } }, [canvasIcon("plus", true), "New note"]);
 const searchInput = el("input", { attrs: { type: "search", id: "lib-search", "aria-label": "Search names and converted text", placeholder: "Search", enterkeyhint: "search", autocomplete: "off", maxlength: "200" } });
 const searchBox = el("form", { class: "field lib-search", attrs: { role: "search" } }, [canvasIcon("search", true), searchInput]);
 const viewButton = el("button", { class: "btn quiet lib-view-btn", attrs: { type: "button", id: "lib-view", "aria-haspopup": "menu", "aria-expanded": "false" } }, ["View"]);
 const selectButton = el("button", { class: "btn quiet", attrs: { type: "button", id: "lib-select", "aria-pressed": "false" } }, ["Select"]);
 const head = el("header", { class: "lib-head" }, [
-  el("div", { class: "lib-titles" }, [backButton, el("div", { class: "lib-name" }, [title, count])]),
+  el("div", { class: "lib-titles" }, [backButton, title]),
   el("div", { class: "lib-tools" }, [searchBox, viewButton, selectButton, newNote]),
 ]);
 const status = el("p", { class: "lib-said small muted", attrs: { id: "lib-said", role: "status" } });
@@ -153,7 +154,8 @@ const grid = el("ul", { class: "lib-grid", attrs: { id: "lib-notes", "aria-label
 const empty = el("p", { class: "lib-empty", attrs: { id: "lib-empty" } });
 empty.hidden = true;
 const binList = el("ul", { class: "lib-bin", attrs: { id: "lib-deleted-list", "aria-labelledby": "lib-title" } });
-const bin = el("section", { class: "lib-bin-box", attrs: { id: "lib-bin" } }, [el("p", { class: "small muted", text: "Deleted notes and projects stay here for 30 days. Restore puts one back." }), binList]);
+const binIntroLine = el("p", { class: "small muted", attrs: { id: "lib-bin-intro" } });
+const bin = el("section", { class: "lib-bin-box", attrs: { id: "lib-bin" } }, [binIntroLine, binList]);
 bin.hidden = true;
 const tools = head.querySelector<HTMLElement>(".lib-tools")!;
 const main = el("main", { class: "lib-main", attrs: { id: "lib-main", "aria-labelledby": "lib-title" } }, [head, status, retry, grid, empty, bin]);
@@ -344,33 +346,37 @@ function paintSide(): void {
 
 // ---- Recently deleted: notes (page-safety.ts) and projects (projects-data.ts), 30 days, with Restore --------
 
-type BinItem = { readonly kind: "note"; readonly page: DeletedPage } | { readonly kind: "project"; readonly id: string; readonly name: string; readonly words: string };
+type BinItem = { readonly kind: "note"; readonly page: DeletedPage } | { readonly kind: "project"; readonly id: string; readonly name: string; readonly removed: number };
 
 function binItems(): BinItem[] {
   const now = Date.now();
   const notes: BinItem[] = recentlyDeletedPages(removed, now).map((p) => ({ kind: "note", page: p }));
-  const gone: BinItem[] = projects === null ? [] : recentlyDeleted(projects, now).map((p) => ({ kind: "project", id: p.id, name: p.name, words: deletedWords(p, now) }));
+  const gone: BinItem[] = projects === null ? [] : recentlyDeleted(projects, now).map((p) => ({ kind: "project", id: p.id, name: p.name, removed: p.removed }));
   return [...notes, ...gone];
 }
 
 function paintBin(): void {
   const items = binItems();
-  const row = (name: string, words: string, act: string, run: (b: HTMLButtonElement) => void): HTMLLIElement => {
+  // The days kept are said once, over the list; a row says only when it goes, once that is sooner than the whole stay.
+  const row = (name: string, removedAt: number, act: string, run: (b: HTMLButtonElement) => void): HTMLLIElement => {
+    const words = goesWords(removedAt, Date.now());
     const back = el("button", { class: "btn", text: "Restore", attrs: { type: "button", "data-act": act, "aria-label": "Restore " + name } });
     back.addEventListener("click", () => {
       back.disabled = true;
       run(back);
     });
-    return el("li", { class: "lib-bin-row" }, [el("span", { class: "t" }, [el("b", { text: name }), el("span", { class: "small muted", text: words })]), back]);
+    return el("li", { class: "lib-bin-row" }, [el("span", { class: "t" }, [el("b", { text: name }), ...(words === null ? [] : [el("span", { class: "small muted", text: words })])]), back]);
   };
   const notes = items.filter((i): i is Extract<BinItem, { kind: "note" }> => i.kind === "note");
   const gone = items.filter((i): i is Extract<BinItem, { kind: "project" }> => i.kind === "project");
   const both = notes.length > 0 && gone.length > 0;
+  binIntroLine.textContent = binIntro(gone.length > 0);
+  binIntroLine.hidden = items.length === 0;
   binList.replaceChildren(
     ...(both ? [el("li", { class: "lib-bin-h", text: "Notes", attrs: { "aria-hidden": "true" } })] : []),
-    ...notes.map((i) => row(noteName(i.page.title), deletedPageWords(i.page, Date.now()), "note-restore", () => void restoreNote(i.page.id, noteName(i.page.title)))),
+    ...notes.map((i) => row(noteName(i.page.title), i.page.removed, "note-restore", () => void restoreNote(i.page.id, noteName(i.page.title)))),
     ...(both ? [el("li", { class: "lib-bin-h", text: "Projects", attrs: { "aria-hidden": "true" } })] : []),
-    ...gone.map((i) => row(i.name, i.words + ". Its notes are in Notes until then.", "project-restore", () => void restoreProject(i.id, i.name))),
+    ...gone.map((i) => row(i.name, i.removed, "project-restore", () => void restoreProject(i.id, i.name))),
   );
   if (items.length === 0) binList.append(el("li", { class: "lib-bin-none small muted", text: "Nothing deleted in the last 30 days." }));
 }
@@ -427,8 +433,6 @@ function paintMain(): void {
   bin.hidden = !binOpen;
   grid.hidden = binOpen;
   const shown = shownNotes();
-  // An empty project says so once, below; the heading does not repeat it.
-  count.textContent = searching || binOpen || shown.length === 0 ? "" : notesWords(shown.length);
   grid.dataset.layout = prefs.layout;
   grid.setAttribute("aria-label", (searching ? "Found" : placeName(place, s)) + ", " + notesWords(shown.length));
   selectButton.setAttribute("aria-pressed", String(selecting));
@@ -477,21 +481,31 @@ function tile(n: Note, isNext: boolean, snippet: string | null): HTMLLIElement {
   const paper = n.thumb?.paper ?? "auto";
   const thumb = el("span", { class: "lib-thumb", attrs: { "data-paper": paper === "auto" ? "auto" : "own", "data-for": n.id } });
   if (paper !== "auto") thumb.style.setProperty("--tile-paper", paper);
+  // Nothing on it yet: a calm blank page with a quiet pencil, not a white box that looks broken.
+  const blank = isBlankNote(n);
+  if (blank) {
+    thumb.classList.add("blank");
+    thumb.append(canvasIcon("pencil"));
+  }
   const where = [snippet !== null ? snippet : changedWords(n.updated, Date.now())];
-  if ((place === ALL || found !== null) && projects !== null && projects.view.projects.length > 1) where.push(projectById(projects, n.project).name);
+  // In All notes and in search, the note's project on a line of its own, so neither line is cut on a narrow tile.
+  const inProject = (place === ALL || found !== null) && projects !== null && projects.view.projects.length > 1 ? projectById(projects, n.project) : null;
+  const project = inProject?.name ?? null;
   // A pinned note says so by a pin before the line, not a word, so a narrow tile keeps "Changed just now" whole.
   const pinned = n.pinned && snippet === null;
   const cap = el("span", { class: "lib-cap" }, [
     ...(isNext ? [el("span", { class: "lib-next", text: "Continue" })] : []),
     el("b", { class: "lib-name", text: n.title }),
     el("span", { class: "lib-when" }, [...(pinned ? [pinIcon()] : []), where.join(" · ")]),
+    ...(project === null ? [] : [el("span", { class: "lib-when lib-where" }, [projectIcon(inProject!, true), project])]),
+    ...(blank ? [el("span", { class: "sr", text: "Nothing written yet." })] : []),
   ]);
   const body = [thumb, cap];
   const open: HTMLElement = selecting
     ? el("button", { class: "lib-open", attrs: { type: "button", role: "checkbox", "aria-checked": String(chosen.has(n.id)) } }, body)
     : el("a", { class: "lib-open", attrs: { href: noteHref(n.id) } }, body);
   open.dataset.open = n.id;
-  const said = (pinned ? "Pinned. " : "") + where.join(", ");
+  const said = (pinned ? "Pinned. " : "") + [...where, ...(project === null ? [] : [project])].join(", ") + (blank ? ". Nothing written yet." : "");
   if (isNext && !selecting) open.setAttribute("aria-label", "Continue: " + n.title + ". " + said);
   else if (pinned) open.setAttribute("aria-label", n.title + ". " + said);
   const more = el("button", { class: "btn icon quiet lib-more", attrs: { type: "button", "aria-label": "Options for " + n.title, "aria-haspopup": "menu", "data-act": "note-options" } }, [canvasIcon("more", true)]);
@@ -1058,7 +1072,7 @@ async function projectDelete(p: Project): Promise<void> {
       announce(p.name + " is back, with its notes.");
     });
   });
-  showToast("Deleted " + p.name + ". Its notes are in Notes.", undo, undefined, openedAt);
+  showToast("Deleted " + p.name + ".", undo, undefined, openedAt);
 }
 
 // ---- New project, New note ------------------------------------------------------------------------
@@ -1129,9 +1143,9 @@ viewButton.addEventListener("click", () => {
   };
   showMenu(
     [
-      el("p", { class: "lib-menu-h", text: "Show as", attrs: { id: "lib-show-h" } }),
+      el("p", { class: "lib-menu-h lib-sec-h", text: "Show as", attrs: { id: "lib-show-h" } }),
       el("div", { attrs: { role: "group", "aria-labelledby": "lib-show-h" } }, (["tiles", "list"] as Layout[]).map((l) => choice(LAYOUT_WORDS[l], prefs.layout === l, "layout-" + l, () => setPrefs({ ...prefs, layout: l })))),
-      el("p", { class: "lib-menu-h", text: "Order by", attrs: { id: "lib-sort-h" } }),
+      el("p", { class: "lib-menu-h lib-sec-h", text: "Order by", attrs: { id: "lib-sort-h" } }),
       el("div", { attrs: { role: "group", "aria-labelledby": "lib-sort-h" } }, (["changed", "created", "name"] as SortBy[]).map((s) => choice(SORT_WORDS[s], prefs.sort === s, "sort-" + s, () => setPrefs({ ...prefs, sort: s })))),
     ],
     "View",

@@ -17,7 +17,7 @@ import {
   type Inertia, type Jump, type Op, jumpAt, leave, type MakeSurface, NO_GESTURE, type PanSample, panBy, planJump, rasterise, type Rect, startInertia, stepInertia,
   strokeBox, toCanvas, toScreen, union, type View, visibleRect, zoomAbout,
 } from "lara-yta";
-import { API_CONFIG, API_PAGES, pageLabel, type PageInfo, parsePageReply, removePagePath, renameBody, renamePath } from "./api.ts";
+import { API_CONFIG, API_PAGES, type PageInfo, parsePageReply, removePagePath, renameBody, renamePath } from "./api.ts";
 import { isDark, PAPER_COLOURS, PAPER_NEW_KEY, paperBg, type PaperChoice, paperForNew, paperKey, paperOf, parsePaperChoice, parseRgb, ruleOn, shownInk } from "./paper.ts";
 import { ruleColour } from "./paper-rule.ts";
 import { eraseAt as eraseReading, sweep } from "./erase.ts";
@@ -50,8 +50,8 @@ import { type Box, type CardAsk, cardWidth, DOT_IN, dotBox, fitScale, inPlaceSca
 import { Measures } from "./canvas-measures.ts";
 import { PalmGuard, palmSized, touchRole } from "./canvas-palm.ts";
 import {
-  bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, KIND_NAMES, leanPieces, leanReason, leanTruthBy, leanWords, makePortal, portalWords as portalWordsFor, moreHint, parseAt, parsePendingPortal, parseShowModes,
-  PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, type ReaderSaid, regionName, regionStatus, resultPlace, afterDot, shownAs, dotOpens, outlineLook, sectionOf, SHOW_KEY, showChoices, showName, type ShowMode,
+  bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, defaultShow, doubtSegments, editableText, editResult, fixDoubt, goesLine, inkHidden, leanPieces, leanReason, leanTruthBy, leanWords, makePortal, portalWords as portalWordsFor, parseAt, parsePendingPortal, parseShowModes,
+  PENDING_PORTAL_KEY, type PendingPortal, placeQuery, pngFits, pollDelay, RASTER_TRIES, rasterScale, type ReaderSaid, regionName, regionStatus, resultPlace, afterDot, shownAs, dotOpens, outlineLook, sectionOf, SHOW_KEY, showChoices, type ShowMode,
   stateChanges, stateWords, stillConverting, strokesInShape, portalEndAt, CONFLICT_DOT_WORDS, CONFLICT_LINE, KEEP_THIS, versionName, versionText, shownWhy,
 } from "./canvas-regions.ts";
 import type { SenderClock, SenderEvents } from "./canvas-sender.ts";
@@ -85,6 +85,7 @@ import { FINGER_HINT_KEY, fingerStyle, FRAME_BAND_PX, insideAny, isPhoneSized, t
 import { watchHostOverlays } from "./host-overlays.ts";
 import { boxAround, duplicateMove } from "./duplicate-place.ts";
 import { readByWords } from "./read-by.ts";
+import { hintMayShow, pillSide, saidAlready, toastSpot } from "./overlay-rules.ts";
 import { routeApart } from "./route-words.ts";
 import { routeDetails } from "./route-view.ts";
 import { noteExplainers, pageNote, sectionNote } from "./note-ask.ts";
@@ -115,7 +116,9 @@ import { penWords } from "./pen-profile.ts";
 import { corners as guideCorners, moveRigid, partOf, type Rigid, startingPitch } from "./notebook-guides.ts";
 // Deleting pages safely: Recently deleted, Erased ink, the deleted page's banner (one block, for the merge).
 import { LAST_PAGE_KEY, nextPageAfterDelete, parsePagesAnswer, restorePagePath } from "./page-safety.ts";
-import { libraryHref, newNoteTitle } from "./library-data.ts";
+import { libraryHref, newNoteTitle, noteName } from "./library-data.ts";
+/** A page's name as the Library says it: its title, or "Untitled" (never "Page" and its id). One name per thing. */
+const pageLabel = (p: Pick<PageInfo, "title">): string => noteName(p.title);
 import { mountPageSafety } from "./page-safety-view.ts";
 // The Library's preview of this page (thumbs-page.ts; one block, for the merge).
 import { type ThumbSnapshot, thumbnails } from "./thumbs-page.ts";
@@ -278,14 +281,49 @@ function sessionSet(key: string, value: string | null): void {
 let messageTimer: ReturnType<typeof setTimeout> | null = null;
 /** A visible sentence that is also read out once; it fades after a while, the canvas stays clear. */
 function say(text: string): void {
+  // Already on the screen in an open sheet or card: said to a screen reader only, never a second time in a toast.
+  if (saidAlready(text, shownTexts())) return announce(text);
   if (messageTimer !== null) clearTimeout(messageTimer);
   message.hidden = false;
   message.textContent = "";
-  requestAnimationFrame(() => (message.textContent = text));
+  requestAnimationFrame(() => {
+    message.textContent = text;
+    placeToast();
+  });
   messageTimer = setTimeout(() => {
     message.hidden = true;
     messageTimer = null;
   }, 6000);
+}
+
+/** The words an open sheet, card, status line or note shows now: a toast does not say them again (overlay-rules.ts). */
+function shownTexts(): string[] {
+  const open = document.querySelectorAll<HTMLElement>("#overlay > .region-sheet, #overlay-top > .region-sheet, #overlay > .canvas-card:not([hidden]):not(.result-plate), #overlay > .region-status, #applet-note:not([hidden])");
+  return [...open].map((e) => e.textContent ?? "");
+}
+
+/** What a toast must not cover: an open sheet, the open card, the ≡ panel, a bar or the tools, as they are on the screen. */
+function toastObstacles(): Box[] {
+  const out: Box[] = [];
+  const a = document.getElementById("app")?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  for (const e of document.querySelectorAll<HTMLElement>("#overlay > .region-sheet, #overlay-top > .region-sheet, #overlay > .canvas-card:not([hidden]):not(.result-plate), #shell-menu, .menu-btn, #select-bar, #portal-bar, #toolpill, #applet-note, .note-tutor, .tool-pop, #finger-hint")) {
+    if (e.hidden || e.closest("[hidden]") !== null) continue;
+    const r = e.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) out.push({ x: r.left - a.left, y: r.top - a.top, w: r.width, h: r.height });
+  }
+  return out;
+}
+
+/** The toast placed where nothing open covers it, or is covered by it (overlay-rules.ts toastSpot). */
+function placeToast(): void {
+  if (message.hidden) return;
+  for (const k of ["left", "top", "bottom", "transform", "maxWidth"] as const) message.style[k] = "";
+  const app = document.getElementById("app");
+  if (!app) return;
+  const obstacles = toastObstacles();
+  if (obstacles.length === 0) return;
+  const spot = toastSpot({ w: app.clientWidth, h: app.clientHeight }, { w: message.offsetWidth, h: message.offsetHeight }, obstacles);
+  Object.assign(message.style, { left: spot.x + "px", top: spot.y + "px", bottom: "auto", transform: "none", maxWidth: spot.maxW + "px" });
 }
 
 /**
@@ -338,6 +376,12 @@ function shown(stroke: string): string {
 }
 
 // ---- state ------------------------------------------------------------------------------------
+
+/** Set once the pill and the finger hint are made (further down): what runs before then leaves them alone. */
+let pillReady = false;
+let hintReady = false;
+/** Whether a hand of the person's own is stored, once known: "In my hand" is offered only then. */
+let handStored: boolean | null = null;
 
 const board = new Board({ historyLimit: 200 });
 /** The agent on the page (agent-page.ts): made once the page's parts are; its neat drawings stand in for the ink they cover. */
@@ -1299,6 +1343,7 @@ function renderOverlay(): void {
   updateLabel();
   placeOverlay();
   redraw();
+  if (hintReady) fingerHint.refresh();
 }
 
 /**
@@ -1322,7 +1367,7 @@ function syncCard(r: Region): void {
     return;
   }
   deferred.delete(r.id);
-  const sig = JSON.stringify([r.changed, r.result, r.image, mode, checkedSteps.get(r.id)?.latex ?? null, checking.has(r.id), support, reader?.ready ?? null, nameOf(r), noteExplainers(explainerGraph, page, r.id).length, r.conflict?.versions.map((v) => v.id) ?? null, r.keepInk ?? false, r.inkRemoved?.days ?? null, settings.ink.original ?? null, res(r) ? paperShown : null]);
+  const sig = JSON.stringify([r.changed, r.result, r.image, mode, checkedSteps.get(r.id)?.latex ?? null, checking.has(r.id), support, reader?.ready ?? null, nameOf(r), noteExplainers(explainerGraph, page, r.id).length, r.conflict?.versions.map((v) => v.id) ?? null, r.keepInk ?? false, r.inkRemoved?.days ?? null, settings.ink.original ?? null, res(r) ? paperShown : null, handStored]);
   if (had && had.sig === sig) return;
   const { card, plate } = resultCard(r);
   // Closed by default: only the card its dot opened shows.
@@ -1402,10 +1447,11 @@ function paintStatus(r: Region): void {
     overlay.append(s);
     statuses.set(r.id, s);
   }
-  const sig = st.text + "|" + String(st.retry);
+  const sig = st.text + "|" + String(st.retry) + "|" + (st.route ?? "");
   if (s.dataset.sig === sig) return;
   s.dataset.sig = sig;
   const parts: HTMLElement[] = [el("span", { class: "small", text: st.text })];
+  if (st.route !== undefined) parts.push(routeDetails(st.route));
   if (st.retry) {
     const again = el("button", { class: "btn primary", text: "Try again", attrs: { type: "button", "data-act": "try-again", "aria-label": "Try again: convert " + nameOf(r) } });
     again.addEventListener("click", () => void convert(r.id, lastWants.get(r.id) ?? sheetWant.get(r.id) ?? r.result?.kind ?? "latex"));
@@ -1475,6 +1521,7 @@ function placeOverlay(): void {
     const w = newText.el.offsetWidth || 320;
     newText.el.style.transform = "translate(" + clampN(at.x, 8, Math.max(8, width - w - 8)).toFixed(1) + "px," + clampN(at.y, 8, Math.max(8, height - 200)).toFixed(1) + "px)";
   }
+  if (pillReady) pillAtRest();
   if (menuEl && menuFor && menuEl.parentElement === sheet.top) placeTopMenu(menuEl, menuFor);
   else if (menuEl && menuFor) {
     const h = handles.get(menuFor);
@@ -1776,7 +1823,7 @@ function fillRegionMenu(id: string): void {
   close.addEventListener("click", () => closeRegionMenu(true));
   const n = r.strokeIds.length;
   const canConvert = support === "canvas" && n > 0;
-  const title = canConvert ? "Turn " + name + " into" : name;
+  const title = canConvert ? "Turn this into" : name;
   const head = el("div", { class: "sheet-head" }, [el("h2", { text: title, attrs: { id: headId } }), close]);
   const parts: HTMLElement[] = [head];
   const said = r.state === "ink" ? (canConvert ? "" : n === 0 ? "No ink in it yet." : "Converting waits until Lära on your Mac answers.") : stateWords(r) + ".";
@@ -1824,18 +1871,17 @@ function fillRegionMenu(id: string): void {
     const goes = routeApart(goesLine(pick.want, reader));
     parts.push(list, go, el("p", { class: "goes", text: goes.head, attrs: { id: "region-menu-goes" } }), ...(goes.route !== null ? [routeDetails(goes.route)] : []));
   }
-  const remove =
-    n === 0
-      ? el("button", { class: "btn quiet", text: "Remove", attrs: { type: "button", "data-act": "remove", "aria-label": "Remove " + name } })
-      : el("button", { class: "btn quiet", text: "Remove the section", attrs: { type: "button", "data-act": "remove", "aria-label": "Remove " + name + ", keeping its ink" } });
-  remove.addEventListener("click", () => void removeRegion(r.id));
-  // The tutor is reached from here too, so a section not converted yet still says calmly what to do first.
-  const ask = el("button", { class: "btn quiet", text: "Ask about this", attrs: { type: "button", "data-act": "ask", "aria-label": "Ask the tutor about " + name } });
-  ask.addEventListener("click", () => {
+  // The tutor is reached from here too, so a section not converted yet still says calmly what to do first; then
+  // Remove, in red, as on the card. Rows with an icon each, as the card's list.
+  const ask = cardRow("ask", "Ask about this", "ask", { "aria-label": "Ask the tutor about " + name });
+  ask.firstElementChild!.addEventListener("click", () => {
     closeRegionMenu(false);
     openNoteTutor(r.id);
   });
-  parts.push(el("div", { class: "btns sheet-foot" }, [ask, remove]));
+  const remove = cardRow("trash", n === 0 ? "Remove" : "Remove the section", "remove", { "aria-label": "Remove " + name + (n === 0 ? "" : ", keeping its ink") });
+  remove.firstElementChild!.classList.add("danger");
+  remove.firstElementChild!.addEventListener("click", () => void removeWithUndo(r.id));
+  parts.push(el("ul", { class: "card-acts sheet-foot" }, [ask, remove]));
   menuEl.replaceChildren(...parts);
   if (focusedAct) menuEl.querySelector<HTMLButtonElement>('[data-act="' + focusedAct + '"]')?.focus();
 }
@@ -1866,178 +1912,257 @@ function setShow(id: string, m: ShowMode, focusAct: string): void {
   announce(name + ": " + (m === "ink" ? "your ink." : m === "result" ? "the result in place of your ink." : m === "hand" ? "written in your hand." : "your ink and the result side by side."));
 }
 
-/** Cards whose closed "More" row the person opened, so a redraw keeps it open. */
-const moreOpen = new Set<string>();
+function knowHand(): void {
+  if (handStored !== null) return;
+  handStored = false;
+  void myHand()
+    .catch(() => null)
+    .then((h) => {
+      if (h === null) return;
+      handStored = true;
+      renderOverlay();
+    });
+}
+
+/** The card's one view switch, in the order the person meets them: Typed · My ink · Both · In my hand. */
+const VIEW_ORDER: readonly ShowMode[] = ["result", "ink", "both", "hand"];
+function viewWord(m: ShowMode, kind: RegionResult["kind"]): string {
+  if (m === "result") return kind === "image" ? "Picture" : kind === "graph" ? "Diagram" : "Typed";
+  return m === "ink" ? "My ink" : m === "both" ? "Both" : "In my hand";
+}
+
+/** One row of the card's plain list: an icon and a word, 44 points high; a link when it leads to another page. */
+function cardRow(icon: IconName, words: string, act: string, attrs: Record<string, string> = {}, href?: string, note?: HTMLElement): HTMLElement {
+  const body = [canvasIcon(icon, true), el("span", { class: "t" }, [el("span", { text: words }), ...(note ? [note] : [])])];
+  const b = href === undefined ? el("button", { class: "card-act", attrs: { type: "button", "data-act": act, ...attrs } }, body) : el("a", { class: "card-act", attrs: { href, "data-act": act, ...attrs } }, body);
+  return el("li", {}, [b]);
+}
 
 /**
- * A converted section as one card: its name and kind with the Ink | Result | Both switch, the
- * result, one line that sums it up with the one primary action, and a closed "More" row with the
- * source and who checked. Showing only the ink, the card is just its head.
+ * A converted section as one card, high first: one switch for how it shows (Typed · My ink · Both · In my hand), the
+ * one line that sums it up with the one primary action (Check my steps for lines, Check again for Lean, else Edit),
+ * the one line of who read it and what it cost (the route behind a closed "Where it goes"), then a plain list: Edit
+ * (when it is not the primary), Ask about this, Explain this to me, Convert again, Keep this ink, and Remove in red.
  */
 function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null } {
   const name = nameOf(r);
   const mode = showOf(r);
-  const card = el("section", { class: "result canvas-card", attrs: { id: "card-" + r.id, "aria-label": name + ", result", "data-region": r.id, "data-show": mode } });
+  const card = el("section", { class: "result canvas-card", attrs: { id: "card-" + r.id, "aria-label": name, "data-region": r.id, "data-show": mode } });
   const res = r.result;
   if (!res) return { card, plate: null };
-  const kind = isTextBlock(r) ? "typed text" : res.kind === "image" ? "a picture" : KIND_NAMES[res.kind];
-  const head = el("div", { class: "result-head" }, [el("span", { class: "k", text: name + " · " + kind })]);
-  const choices = r.conflict !== undefined ? [] : showChoices(r);
-  // One toggle: the result stands in place of the ink; "Show my ink" brings the ink back, and again takes it away.
-  // Once the original ink was removed after the kept time, there is none to show: the card says so instead.
-  if (choices.includes("ink") && r.inkRemoved === undefined) {
-    const inkOn = mode === "ink";
-    const b = el("button", { class: "btn quiet toggle", text: "Show my ink", attrs: { type: "button", "aria-pressed": String(inkOn), "data-act": "show-ink" } });
-    b.addEventListener("click", () => setShow(r.id, inkOn ? "result" : "ink", "show-ink"));
-    head.append(b);
-  }
-  card.append(head);
+  knowHand();
   // Changed on two devices apart: both versions side by side, one choice; nothing else until it is made.
   if (r.conflict !== undefined) {
     card.append(conflictBox(r, r.conflict.versions));
     return { card, plate: null };
   }
-  // Showing only the ink, the card is its head and, closed under it, what the dot opened before converting.
-  if (mode === "ink") {
-    card.append(moreRow(r, [askRow(r), sectionActions(r)], ["ask, convert again, remove"]));
-    return { card, plate: null };
+  const offered = showChoices(r).filter((m) => (m === "ink" || m === "both" ? r.inkRemoved === undefined : m === "hand" ? handStored === true || mode === "hand" : true));
+  const views = VIEW_ORDER.filter((m) => offered.includes(m));
+  if (views.length > 1) {
+    const seg = el("div", { class: "seg view-seg", attrs: { role: "group", "aria-label": "Show " + name + " as" } });
+    for (const m of views) {
+      const on = mode === m;
+      const b = el("button", { text: viewWord(m, res.kind), attrs: { type: "button", "aria-pressed": String(on), "data-act": "show-" + m } });
+      // Each is a toggle (aria-pressed): pressed again, the view goes back to the typed result.
+      b.addEventListener("click", () => {
+        if (!on) setShow(r.id, m, "show-" + m);
+        else if (m !== "result") setShow(r.id, "result", "show-result");
+      });
+      seg.append(b);
+    }
+    card.append(el("div", { class: "result-head" }, [seg]));
   }
 
   // The result is on the paper, in place of the ink or just under it, with no card round it; the card keeps only the controls, so nothing shows twice.
-  const shown = plateKind(r, mode);
-  const body = el("div", { class: "result-body" });
-  const plate = el("div", { class: "canvas-card result-plate" + (shown === "near" ? " near" : "") + (res.kind === "image" ? " picture" : ""), attrs: { role: "group", "aria-label": name + ", " + (mode === "hand" ? "in your hand" : "result"), "data-plate": r.id } }, [el("div", { class: "result-body plate-inner" })]);
-  // Until the hand is found, and when none is stored, the typed text stands in place of the ink: never a blank.
-  if (res.kind === "text" && mode === "hand") plate.firstElementChild!.append(el("p", { class: "text", text: res.text ?? "" }));
+  let plate: HTMLElement | null = null;
   const steps = res.kind === "latex" ? stepsOf(r) : null;
-  if (res.kind === "text" && mode === "hand") {
-    card.classList.add("in-hand");
-    body.append(
-      handBox({
-        id: r.id,
-        name,
-        text: res.text ?? "",
-        asRead: r.strokeIds.length > 0 ? asRead[r.id] : undefined,
-        choice: handChoices[r.id] ?? DEFAULT_HAND_CHOICE,
-        hand: myHand(),
-        pictureHost: plate.firstElementChild as HTMLElement,
-        onChange: (choice) => {
-          handChoices = { ...handChoices, [r.id]: choice };
-          localSet(HAND_CHOICE_KEY, JSON.stringify(handChoices));
-        },
-      }),
-    );
-  } else {
-    switch (res.kind) {
-      case "text":
-        body.append(isTextBlock(r) ? textBlockContent(res.text ?? "", 16) : textWithDoubts(r, res.text ?? ""));
-        break;
-      case "latex": {
-        const svg = steps ? null : res.latex !== undefined ? mathSvg({ latex: res.latex, em: 18 }) : null;
-        body.append(steps ? stepsList(steps, 18) : (svg ?? el("pre", { text: res.latex ?? "" })));
-        break;
+  const body = el("div", { class: "result-body" });
+  if (mode !== "ink") {
+    const shown = plateKind(r, mode);
+    plate = el("div", { class: "canvas-card result-plate" + (shown === "near" ? " near" : "") + (res.kind === "image" ? " picture" : ""), attrs: { role: "group", "aria-label": name + ", " + (mode === "hand" ? "in your hand" : "result"), "data-plate": r.id } }, [el("div", { class: "result-body plate-inner" })]);
+    // Until the hand is found, and when none is stored, the typed text stands in place of the ink: never a blank.
+    if (res.kind === "text" && mode === "hand") plate.firstElementChild!.append(el("p", { class: "text", text: res.text ?? "" }));
+    if (res.kind === "text" && mode === "hand") {
+      card.classList.add("in-hand");
+      body.append(
+        handBox({
+          id: r.id,
+          name,
+          text: res.text ?? "",
+          asRead: r.strokeIds.length > 0 ? asRead[r.id] : undefined,
+          choice: handChoices[r.id] ?? DEFAULT_HAND_CHOICE,
+          hand: myHand(),
+          pictureHost: plate.firstElementChild as HTMLElement,
+          onChange: (choice) => {
+            handChoices = { ...handChoices, [r.id]: choice };
+            localSet(HAND_CHOICE_KEY, JSON.stringify(handChoices));
+          },
+        }),
+      );
+    } else {
+      switch (res.kind) {
+        case "text":
+          body.append(isTextBlock(r) ? textBlockContent(res.text ?? "", 16) : textWithDoubts(r, res.text ?? ""));
+          break;
+        case "latex": {
+          const svg = steps ? null : res.latex !== undefined ? mathSvg({ latex: res.latex, em: 18 }) : null;
+          body.append(steps ? stepsList(steps, 18) : (svg ?? el("pre", { text: res.latex ?? "" })));
+          break;
+        }
+        case "lean":
+          body.append(res.lean ? leanStatement(res.lean.statement) : el("pre", { text: res.latex ?? "" }));
+          break;
+        case "graph":
+          body.append(res.graph ? graphSvg(res.graph) : el("p", { class: "meta", text: "The graph came back empty." }));
+          break;
+        case "image":
+          body.append(pictureResult(r, name + ", your writing kept as a picture"));
+          break;
       }
-      case "lean":
-        body.append(res.lean ? leanStatement(res.lean.statement) : el("pre", { text: res.latex ?? "" }));
-        break;
-      case "graph":
-        body.append(res.graph ? graphSvg(res.graph) : el("p", { class: "meta", text: "The graph came back empty." }));
-        break;
-      case "image":
-        body.append(pictureResult(r, name + ", your writing kept as a picture"));
-        break;
+      const field = editableText(res);
+      const doubts = res.doubts ?? [];
+      const listed = res.kind === "text" ? doubtSegments(field ?? "", doubts).unplaced : doubts.map((_, i) => i);
+      if (listed.length > 0) {
+        const row = el("div", { class: "btns doubts", attrs: { role: "group", "aria-label": "Unsure parts" } });
+        for (const i of listed) row.append(doubtButton(r, i, "Unsure: " + doubts[i]!.text));
+        body.append(row);
+      }
     }
-    const field = editableText(res);
-    const doubts = res.doubts ?? [];
-    const listed = res.kind === "text" ? doubtSegments(field ?? "", doubts).unplaced : doubts.map((_, i) => i);
-    if (listed.length > 0) {
-      const row = el("div", { class: "btns doubts", attrs: { role: "group", "aria-label": "Unsure parts" } });
-      for (const i of listed) row.append(doubtButton(r, i, "Unsure: " + doubts[i]!.text));
-      body.append(row);
-    }
+    // The result goes on the paper; its unsure parts and the hand's sliders, being controls, stay in the card.
+    const inner = plate.firstElementChild as HTMLElement;
+    for (const child of [...body.children]) if (!(child.classList.contains("doubts") || child.classList.contains("hand-box"))) inner.append(child);
+    if (body.children.length > 0) card.append(body);
   }
-  // The result goes on the paper; its unsure parts and the hand's sliders, being controls, stay in the card.
-  const inner = plate.firstElementChild as HTMLElement;
-  for (const child of [...body.children]) if (!(child.classList.contains("doubts") || child.classList.contains("hand-box"))) inner.append(child);
-  if (body.children.length > 0) card.append(body);
 
-  // The foot: one line that sums it up, and the one primary action.
+  // The one line that sums it up, and the one primary action.
   const field = editableText(res);
   const canEdit = field !== undefined && support === "canvas";
-  const edit = (): HTMLButtonElement => {
-    const b = el("button", { class: "btn", text: "Edit", attrs: { type: "button", "data-act": "edit", "aria-label": "Edit " + name + "'s result" } });
-    b.addEventListener("click", () => openEditor(r, card, field ?? "", null));
-    return b;
-  };
   let primary: HTMLButtonElement | null = null;
-  const checks = support === "canvas" && canCheckSteps(r);
+  // Showing only the ink, the result's actions wait: the card is its switch and its list.
+  const checks = mode !== "ink" && support === "canvas" && canCheckSteps(r);
   if (checks) {
     const busy = checking.has(r.id);
     primary = el("button", { class: "btn primary", text: busy ? "Checking…" : steps ? "Check again" : "Check my steps", attrs: { type: "button", "data-act": "check-steps", "aria-disabled": String(busy), "aria-describedby": "steps-hint" } });
     primary.addEventListener("click", () => void checkSteps(r.id));
-  } else if (support === "canvas" && canCheckLean(r)) {
+  } else if (mode !== "ink" && support === "canvas" && canCheckLean(r)) {
     // Lean did not check the statement (it was warming up, say): the one action is to ask it again.
     const busy = checking.has(r.id);
     primary = el("button", { class: "btn primary", text: busy ? "Checking…" : "Check again", attrs: { type: "button", "data-act": "check-lean", "aria-disabled": String(busy), "aria-label": busy ? "Checking " + name + " with Lean" : "Check " + name + " with Lean again" } });
     primary.addEventListener("click", () => void checkLean(r.id));
-  } else if (canEdit) {
-    primary = edit();
-    primary.classList.add("primary");
+  } else if (canEdit && mode !== "ink") {
+    primary = el("button", { class: "btn primary", text: "Edit", attrs: { type: "button", "data-act": "edit", "aria-label": "Edit " + name + "'s result" } });
+    primary.addEventListener("click", () => openEditor(r, card, field ?? "", null));
   }
-  const sum = steps ? stepsSummary(steps.check) : res.kind === "lean" && res.lean ? leanWords(res.lean, res.note) : "";
+  const sum = mode === "ink" ? "" : steps ? stepsSummary(steps.check) : res.kind === "lean" && res.lean ? leanWords(res.lean, res.note) : "";
   // No summary, no empty line beside the action.
-  if (primary || sum) card.append(el("div", { class: "result-foot" }, [...(sum ? [el("span", { class: "k", text: sum })] : []), ...(primary ? [primary] : [])]));
+  if (primary || sum) card.append(el("div", { class: "result-foot" }, [...(sum ? [el("p", { class: "k", text: sum })] : []), ...(primary ? [primary] : [])]));
 
-  // More, closed: the source, a second action, and who checked.
-  const extra: HTMLElement[] = [];
-  // A Lean statement is on the paper as it is, so it is not shown again as source.
-  const source = res.kind === "latex" ? res.latex : res.kind === "lean" && !res.lean ? res.latex : undefined;
-  if (source !== undefined && !(res.kind === "latex" && !steps && mathSvg({ latex: source, em: 18 }) === null)) extra.push(el("pre", { class: "source", text: source, attrs: { "aria-label": res.kind === "lean" ? "Lean source" : "LaTeX source" } }));
-  if (res.kind === "lean" && res.lean?.errors && res.lean.errors.length > 0) extra.push(el("ul", { class: "small errors" }, res.lean.errors.slice(0, 20).map((e) => el("li", { text: e }))));
-  if (checks && canEdit) extra.push(el("div", { class: "btns" }, [edit()]));
-  // The other ways to show it, quiet, in More: side by side with the ink, and for text, in the person's hand.
-  const others = choices.filter((m) => m === "both" || m === "hand");
-  if (others.length > 0) {
-    const row = el("div", { class: "btns show-others", attrs: { role: "group", "aria-label": "Show" } });
-    for (const m of others) {
-      const on = mode === m;
-      const b = el("button", { class: "btn quiet", text: m === "both" ? "Side by side with my ink" : "In my hand", attrs: { type: "button", "aria-pressed": String(on), "data-act": "show-" + m } });
-      b.addEventListener("click", () => setShow(r.id, on ? "result" : m, "show-" + m));
-      row.append(b);
-    }
-    extra.push(row);
+  // What Lean found, said once under the summary; a note the summary already says is not said again.
+  const facts: HTMLElement[] = [];
+  if (res.kind === "lean" && res.lean?.errors && res.lean.errors.length > 0) facts.push(el("ul", { class: "small errors" }, res.lean.errors.slice(0, 20).map((e) => el("li", { text: e }))));
+  const settled = res.kind === "lean" && res.lean ? leanTruthBy(res.lean) : null;
+  if (settled !== null) facts.push(el("p", { class: "small muted", text: settled }));
+  if (res.note && !(res.kind === "lean" && res.lean && leanReason(res.note) !== null)) facts.push(el("p", { class: "small muted", text: res.note }));
+  const why = shownWhy(mode, res.kind);
+  if (why !== null) {
+    // Said only once the person's hand is found: with none stored, the box above says so and the typed text shows.
+    const line = el("p", { class: "small muted shown-why", text: why.line, attrs: { hidden: "" } });
+    void myHand().then((h) => line.toggleAttribute("hidden", h === null));
+    facts.push(line);
   }
-  const who: string[] = [];
-  // The model that read it, as the reader named it (a fallback model when the first was busy), else the reader set up now;
-  // who served it behind a closed "Where it goes".
-  let route: string | null = null;
+  // Who read it and what it cost, once, in plain words; who served it and where the steps were checked behind "Where it goes".
+  const routes: string[] = [];
+  let readLine: string | null = null;
   if (r.strokeIds.length > 0 && res.kind !== "image" && (r.model !== undefined || reader?.ready)) {
     const now = routeApart("Read by " + (reader?.ready ? reader.name : "") + ".");
     const read = r.model !== undefined ? readByWords(r.model, r.via, r.cost) : { line: now.head, route: now.route };
-    who.push(read.line);
-    route = read.route;
+    readLine = read.line;
+    if (read.route !== null) routes.push(read.route);
   }
-  if (steps) who.push("Steps checked by the math service on your Mac. It says only whether each line follows.");
-  if (res.kind === "image") who.push("Kept on your Mac as a picture; no model read it.");
-  const settled = res.kind === "lean" && res.lean ? leanTruthBy(res.lean) : null;
-  if (settled !== null) who.push(settled);
-  if (who.length > 0) extra.push(el("p", { class: "small muted", text: who.join(" ") }));
-  if (route !== null) extra.push(routeDetails(route));
-  // A Lean note that the summary already says is not said again.
-  if (res.note && !(res.kind === "lean" && res.lean && leanReason(res.note) !== null)) extra.push(el("p", { class: "small muted", text: res.note }));
-  // Shown another way than plain (in the person's hand): one line that the text is unchanged, and the way back.
-  const why = shownWhy(mode, res.kind);
-  if (why !== null) {
-    const back = el("button", { class: "btn quiet", text: why.back, attrs: { type: "button", "data-act": "show-plain" } });
-    back.addEventListener("click", () => setShow(r.id, why.to, "show-plain"));
-    // Said only once the person's hand is found: with none stored, the box above says so and the typed text shows.
-    const line = el("div", { class: "shown-why", attrs: { hidden: "" } }, [el("p", { class: "small", text: why.line }), back]);
-    void myHand().then((h) => line.toggleAttribute("hidden", h === null));
-    extra.unshift(line);
+  if (res.kind === "image" && r.strokeIds.length > 0) readLine = "Kept as a picture. No model read it.";
+  // The steps are checked on the Mac itself: said in the one line when no model is named, else with the route.
+  if (steps && readLine === null) readLine = "Steps checked by the math service on your Mac.";
+  else if (steps) routes.push("Steps are checked by the math service on your Mac. It says only whether each line follows.");
+  if (readLine !== null) facts.push(el("p", { class: "small muted read-by", text: readLine }));
+  if (routes.length > 0) facts.push(routeDetails(routes.join(" ")));
+  if (facts.length > 0) card.append(el("div", { class: "card-facts" }, facts));
+
+  // The rest, in one plain list.
+  const rows: HTMLElement[] = [];
+  if (canEdit && primary?.dataset.act !== "edit") {
+    const e = cardRow("edit", "Edit", "edit", { "aria-label": "Edit " + name + "'s result" });
+    e.firstElementChild!.addEventListener("click", () => openEditor(r, card, field ?? "", null));
+    rows.push(e);
   }
-  extra.push(askRow(r), sectionActions(r));
-  card.append(moreRow(r, extra, [moreHint({ source: source !== undefined, edit: checks && canEdit, ask: true, convertAgain: r.strokeIds.length > 0 })]));
+  const ask = cardRow("ask", "Ask about this", "ask", { "aria-label": "Ask the tutor about " + name });
+  ask.firstElementChild!.addEventListener("click", () => openNoteTutor(r.id));
+  rows.push(ask);
+  const note = sectionNote(r);
+  if (note.kind === "text") rows.push(cardRow("explain", "Explain this to me", "explain", { "aria-label": "Explain " + name + " to me" }, makeHref({ note: { page, section: r.id, text: note.text } })));
+  const made = noteExplainers(explainerGraph, page, r.id);
+  const count = explainersCount(made.length);
+  // One opens at once; several are listed by title. A title's formulas are said in words in a name, never raw LaTeX.
+  if (count !== null && made.length === 1) rows.push(cardRow("explain", count, "explainers", { "aria-label": count + ": " + spokenTitle(made[0]!.title) }, EXPLAINERS_PAGE + keptHash(made[0]!.id)));
+  if (r.inkRemoved === undefined && r.strokeIds.length > 0) {
+    const again = cardRow("again", "Convert again", "convert-again", { "aria-label": "Convert " + name + " again" });
+    again.firstElementChild!.addEventListener("click", () => openRegionMenu(r.id));
+    rows.push(again);
+    // The original ink is kept for a time (Settings), then removed for good; "Keep this ink" keeps it.
+    if (r.state === "converted") {
+      const kept = r.keepInk === true;
+      const keepNote = el("span", { class: "small muted", text: inkKeptLine(settings.ink.original ?? "30d", kept), attrs: { id: "ink-kept-" + r.id } });
+      const keep = cardRow("keep", "Keep this ink", "keep-ink", { "aria-pressed": String(kept), "aria-describedby": "ink-kept-" + r.id }, undefined, keepNote);
+      keep.firstElementChild!.addEventListener("click", () => {
+        const next = { ...r, keepInk: !kept };
+        regions.set(r.id, next);
+        void putRegion(next);
+        renderOverlay();
+        cards.get(r.id)?.el.querySelector<HTMLButtonElement>('[data-act="keep-ink"]')?.focus({ preventScroll: true });
+        announce(name + ": " + inkKeptLine(settings.ink.original ?? "30d", !kept));
+      });
+      rows.push(keep);
+    }
+  }
+  const remove = cardRow("trash", r.strokeIds.length > 0 ? "Remove the section" : "Remove", "remove", { "aria-label": "Remove " + name + (r.strokeIds.length > 0 ? ", keeping its ink" : "") });
+  remove.firstElementChild!.classList.add("danger");
+  remove.firstElementChild!.addEventListener("click", () => void removeWithUndo(r.id));
+  rows.push(remove);
+  const list = el("ul", { class: "card-acts", attrs: { "aria-label": "More for " + name } }, rows);
+  if (r.inkRemoved !== undefined) card.append(el("p", { class: "small muted ink-gone", text: inkRemovedLine(r.inkRemoved.days, r.inkRemoved.why) }));
+  if (count !== null && made.length > 1) card.append(el("div", { class: "card-explainers" }, [el("p", { class: "small", text: count, attrs: { id: "explainers-of-" + r.id } }), el("ul", { class: "small", attrs: { "aria-labelledby": "explainers-of-" + r.id } }, made.slice(0, 8).map((x) => el("li", {}, [setInlineText(el("a", { attrs: { href: EXPLAINERS_PAGE + keptHash(x.id) } }), x.title, 15)])))]));
+  card.append(list);
   return { card, plate };
+}
+
+/**
+ * Removes a section, keeping its ink, with Undo for a while: Undo makes the section again over the same ink, with the
+ * same result, as it was shown.
+ */
+async function removeWithUndo(id: string): Promise<void> {
+  const r = regions.get(id);
+  if (!r) return;
+  const name = nameOf(r);
+  closeCard(false);
+  await removeRegion(id, false);
+  if (regions.has(id)) return;
+  const undo = el("button", { class: "btn primary", text: "Undo", attrs: { type: "button", "data-act": "undo-remove" } });
+  const timer = setTimeout(() => {
+    if (undo.isConnected) hideAppletNote();
+  }, DELETE_UNDO_MS);
+  undo.addEventListener("click", async () => {
+    clearTimeout(timer);
+    undo.disabled = true;
+    hideAppletNote();
+    const made = await makeRegion({ rect: r.rect, ...(r.lasso ? { lasso: r.lasso } : {}) }, r.strokeIds, false);
+    if (made === null) return say("The section was not brought back. Your ink is still on the page.");
+    if (r.result) await saveResult(made.id, r.result);
+    const mode = showModes[r.id];
+    if (mode !== undefined) setShow(made.id, mode, "show-" + mode);
+    announce(name + " is back.");
+    handles.get(made.id)?.focus();
+  });
+  showAppletNote(name + " removed. Your ink stays.", [undo]);
+  undo.focus();
 }
 
 /**
@@ -2063,72 +2188,6 @@ function conflictBox(r: Region, versions: readonly ResultVersion[]): HTMLElement
     list.append(el("li", { class: "version" }, [el("h3", { class: "k", text: title }), el("div", { class: "version-body" }, [shown]), keep]));
   });
   return el("div", { class: "conflict result-body" }, [el("p", { class: "small", text: CONFLICT_LINE, attrs: { id: lineId } }), list]);
-}
-
-/** The closed "More" row of a card; a redraw keeps it open if the person opened it. */
-function moreRow(r: Region, body: HTMLElement[], what: string[]): HTMLDetailsElement {
-  const more = el("details", { class: "more" }, [el("summary", {}, ["More ", el("span", { class: "muted small", text: what.join(", ") })]), el("div", { class: "body" }, body)]);
-  // The live card's row first: its "toggle" event comes a moment after the press, and a redraw can come between.
-  const live = document.querySelector<HTMLDetailsElement>("#card-" + CSS.escape(r.id) + " details.more");
-  more.open = live !== null ? live.open : moreOpen.has(r.id);
-  if (more.open) moreOpen.add(r.id);
-  more.addEventListener("toggle", () => (more.open ? moreOpen.add(r.id) : moreOpen.delete(r.id)));
-  return more;
-}
-
-/**
- * The tutor at this section, in its card's More: "Ask about this" opens the side sheet; "Explain this to me" makes an
- * explainer of its text (a picture has none); "Explainers: 1" opens the ones made from it.
- */
-function askRow(r: Region): HTMLElement {
-  const name = nameOf(r);
-  const ask = el("button", { class: "btn", text: "Ask about this", attrs: { type: "button", "data-act": "ask", "aria-label": "Ask the tutor about " + name } });
-  ask.addEventListener("click", () => openNoteTutor(r.id));
-  const parts: HTMLElement[] = [ask];
-  const note = sectionNote(r);
-  if (note.kind === "text") parts.push(el("a", { class: "btn", text: "Explain this to me", attrs: { href: makeHref({ note: { page, section: r.id, text: note.text } }), "data-act": "explain", "aria-label": "Explain " + name + " to me" } }));
-  const made = noteExplainers(explainerGraph, page, r.id);
-  const count = explainersCount(made.length);
-  const row = el("div", { class: "ask-row" }, [el("div", { class: "btns" }, parts)]);
-  if (count !== null) {
-    // One opens at once; several are listed by title.
-    // A title's formulas are said in words in a name, and drawn in a visible link: never raw LaTeX.
-    if (made.length === 1) row.append(el("a", { class: "small", text: count, attrs: { href: EXPLAINERS_PAGE + keptHash(made[0]!.id), "data-act": "explainers", "aria-label": count + ": " + spokenTitle(made[0]!.title) } }));
-    else row.append(el("p", { class: "small", text: count, attrs: { id: "explainers-of-" + r.id } }), el("ul", { class: "small", attrs: { "aria-labelledby": "explainers-of-" + r.id } }, made.slice(0, 8).map((x) => el("li", {}, [setInlineText(el("a", { attrs: { href: EXPLAINERS_PAGE + keptHash(x.id) } }), x.title, 15)]))));
-  }
-  return row;
-}
-
-/** What the dot opened before the section was converted, kept in its card: convert it again, or remove it. */
-function sectionActions(r: Region): HTMLElement {
-  const name = nameOf(r);
-  const row = el("div", { class: "btns" });
-  const parts: HTMLElement[] = [];
-  if (r.inkRemoved !== undefined) parts.push(el("p", { class: "small muted", text: inkRemovedLine(r.inkRemoved.days, r.inkRemoved.why) }));
-  else if (r.strokeIds.length > 0) {
-    const again = el("button", { class: "btn", text: "Convert again", attrs: { type: "button", "data-act": "convert-again", "aria-label": "Convert " + name + " again" } });
-    again.addEventListener("click", () => openRegionMenu(r.id));
-    row.append(again);
-    // The original ink is kept for a time (Settings), then removed for good; "Keep this ink" keeps it.
-    if (r.state === "converted") {
-      const kept = r.keepInk === true;
-      const keep = el("button", { class: "btn quiet toggle", text: "Keep this ink", attrs: { type: "button", "aria-pressed": String(kept), "data-act": "keep-ink", "aria-describedby": "ink-kept-" + r.id } });
-      keep.addEventListener("click", () => {
-        const next = { ...r, keepInk: !kept };
-        regions.set(r.id, next);
-        void putRegion(next);
-        renderOverlay();
-        cards.get(r.id)?.el.querySelector<HTMLButtonElement>('[data-act="keep-ink"]')?.focus({ preventScroll: true });
-        announce(name + ": " + inkKeptLine(settings.ink.original ?? "30d", !kept));
-      });
-      parts.push(el("p", { class: "small muted", text: inkKeptLine(settings.ink.original ?? "30d", kept), attrs: { id: "ink-kept-" + r.id } }));
-      row.append(keep);
-    }
-  }
-  const remove = el("button", { class: "btn quiet", text: r.strokeIds.length > 0 ? "Remove the section" : "Remove", attrs: { type: "button", "data-act": "remove", "aria-label": "Remove " + name + (r.strokeIds.length > 0 ? ", keeping its ink" : "") } });
-  remove.addEventListener("click", () => void removeRegion(r.id));
-  row.append(remove);
-  return parts.length === 0 ? row : el("div", { class: "ink-kept" }, [...parts, row]);
 }
 
 function textWithDoubts(r: Region, text: string): HTMLElement {
@@ -3711,8 +3770,14 @@ function scheduleTapHold(): void {
 }
 function holdEnded(): void {
   if (taps.holding || holdSteps === 0) return;
-  announce((holdAction === "undo" ? "Undone " : "Redone ") + holdSteps + ".");
+  announce(holdWords(holdAction, holdSteps) + ".");
   holdSteps = 0;
+}
+
+/** What a hold took back or put again, counted: "Undid 8 steps". One step is the plain "Undone" or "Redone". */
+function holdWords(action: "undo" | "redo", steps: number): string {
+  if (steps <= 1) return action === "undo" ? "Undone" : "Redone";
+  return (action === "undo" ? "Undid " : "Redid ") + steps + " steps";
 }
 
 /** A tap, or a hold's step: the view and turn go back to where the fingers found them, then undo or redo. Whether anything changed. */
@@ -3721,7 +3786,7 @@ function tapDid(result: TapResult): boolean {
   if (hold !== undefined && hold > 1) {
     if (!holdSpent || !(result.action === "undo" ? undo(true) : redo(true))) return false;
     holdSteps++;
-    tapToast((result.action === "undo" ? "Undone " : "Redone ") + holdSteps);
+    tapToast(holdWords(result.action, holdSteps));
     return true;
   }
   // The two fingers may have nudged the view: it goes back to where it was, and no glide follows.
@@ -3740,7 +3805,7 @@ function tapDid(result: TapResult): boolean {
     holdSteps = 0;
     if (!(result.action === "undo" ? undo : redo)(true)) return false;
     holdSteps = 1;
-    tapToast((result.action === "undo" ? "Undone " : "Redone ") + holdSteps);
+    tapToast(holdWords(result.action, holdSteps));
     return true;
   }
   // Silent when nothing changed; else a small status word, never a button.
@@ -3757,7 +3822,29 @@ function penTap(e: PointerEvent, kind: "down" | "move" | "up" | "cancel"): void 
 const tapNote = el("p", { class: "tap-toast", attrs: { id: "tap-toast", "aria-hidden": "true" } });
 tapNote.hidden = true;
 must<HTMLElement>("#app").append(tapNote);
-const fingerHint = installFingerHint({ canvas: canvasEl, host: must<HTMLElement>("#app"), fingerDraws: () => fingerDraws(fingerSetting), phone: onPhone, keep: deviceKeep });
+const fingerHint = installFingerHint({
+  canvas: canvasEl,
+  host: must<HTMLElement>("#app"),
+  fingerDraws: () => fingerDraws(fingerSetting),
+  drawWithFinger: () => {
+    fingerSetting = "on";
+    void deviceKeep.set(FINGER_KEY, fingerSetting);
+    paintMoreSettings();
+    announce("One finger draws; two fingers move the page.");
+  },
+  // One thing claims the screen at a time: the hint waits while a sheet, a card, the menu or a toast is open.
+  blocked: () => !hintMayShow({ sheet: menuFor !== null, card: cardFor !== null, menu: shell.isOpen, toast: !message.hidden || !appletNote.hidden }),
+  phone: onPhone,
+  keep: deviceKeep,
+});
+hintReady = true;
+{
+  const again = new MutationObserver(() => fingerHint.refresh());
+  for (const id of ["message", "applet-note", "shell-menu"]) {
+    const n = document.getElementById(id);
+    if (n) again.observe(n, { attributes: true, attributeFilter: ["hidden"] });
+  }
+}
 /** The host app's own controls over the page, when it says where they are (host-overlays.ts). */
 const hostOverlays = watchHostOverlays(globalThis as unknown as Parameters<typeof watchHostOverlays>[0]);
 
@@ -4284,12 +4371,12 @@ renameForm.hidden = true;
 const noteProject = createNoteProject({ page, get: getJson, post: postJson });
 const pageHead = el("div", { class: "page-head" }, [renameButton, renameForm, noteProject.chip]);
 
-const toolsSwitch = setRow("Tools on the page", "Off is zen: only this button", (t, n) => switchButton("tools-switch", t, n));
+const toolsSwitch = setRow("Tools on the page", "Off: only the ≡ button shows", (t, n) => switchButton("tools-switch", t, n));
 
 const canvasNote = el("p", { class: "small muted", attrs: { id: "canvas-note" } });
 canvasNote.hidden = true;
 const convertViewButton = el("button", { class: "btn", text: "Convert everything in view", attrs: { type: "button", id: "convert-view" } });
-const clearButton = el("button", { class: "btn quiet", text: "Clear this page", attrs: { type: "button", id: "clear-page", "aria-expanded": "false", "aria-controls": "clear-ask" } });
+const clearButton = el("button", { class: "btn quiet danger", text: "Clear this page", attrs: { type: "button", id: "clear-page", "aria-expanded": "false", "aria-controls": "clear-ask" } });
 // Deletes this page at once, with Undo (deletePage); it stays under Recently deleted for 30 days.
 const deleteHereButton = el("button", { class: "btn quiet danger", text: "Delete this page", attrs: { type: "button", id: "page-delete-here" } });
 const clearQuestionLine = el("p", { attrs: { id: "clear-question" } });
@@ -4309,7 +4396,7 @@ const portalSection = el("section", { class: "portals", attrs: { "aria-labelledb
 ]);
 portalSection.hidden = true;
 const pageMore = el("details", { class: "more", attrs: { id: "page-more" } }, [
-  el("summary", {}, [el("span", { class: "t" }, [el("b", { text: "This page" }), el("span", { class: "muted small", text: "convert all, portals, clear, delete" })])]),
+  el("summary", {}, [el("span", { class: "t" }, [el("b", { text: "This page" })])]),
   el("div", { class: "body" }, [canvasNote, el("div", { class: "btns" }, [convertViewButton, clearButton, deleteHereButton]), clearAsk, portalSection]),
 ]);
 
@@ -4387,15 +4474,13 @@ const measuresList = el("dl", { class: "dl", attrs: { id: "measures-list" } });
 // Shown while Settings › Advanced › Show measures is on.
 const measuresBox = el("section", { attrs: { id: "measures", "aria-label": "Measures" } }, [el("h3", { class: "sect-h", text: "Measures" }), measuresList]);
 measuresBox.hidden = true;
-const settingsMore = el("details", { class: "more", attrs: { id: "settings" } }, [
-  el("summary", {}, [el("span", { class: "t" }, [el("b", { text: "Pen and fingers" }), el("span", { class: "muted small", text: "fingers, clean-up, how much ink" })])]),
-  el("div", { class: "body sets" }, [
-    setRow("Finger draws", "Off: fingers move the page", (t, n) => switchButton("finger-draws", t, n)).row,
-    setRow("One finger moves the page while writing", "Off: a resting hand cannot push it; two fingers still move it", (t, n) => switchButton("one-finger-pan", t, n)).row,
-    setRow("Hold to clean up", "Hold the pen still at the end of a line or shape; writing is never changed", (t, n) => switchButton("snap-shapes", t, n)).row,
-    setRow("How much ink is kept", null, () => selectOf("ink-level", [["least", "Less"], ["default", "Default"], ["full", "Everything the pen gives"]]), true).row,
-    measuresBox,
-  ]),
+// Fingers, clean-up and how much ink is kept: in the one "Pen and fingers" row (below), with the pen.
+const fingerSets = el("div", { class: "body sets finger-sets", attrs: { id: "settings", role: "group", "aria-label": "Fingers and ink" } }, [
+  setRow("Finger draws", "Off: fingers move the page", (t, n) => switchButton("finger-draws", t, n)).row,
+  setRow("One finger moves the page while writing", "Off: a resting hand cannot push it; two fingers still move it", (t, n) => switchButton("one-finger-pan", t, n)).row,
+  setRow("Hold to clean up", "Hold the pen still at the end of a line or shape; writing is never changed", (t, n) => switchButton("snap-shapes", t, n)).row,
+  setRow("How much ink is kept", null, () => selectOf("ink-level", [["least", "Less"], ["default", "Default"], ["full", "Everything the pen gives"]]), true).row,
+  measuresBox,
 ]);
 
 // The agent on this page: one entry, a sheet beside the page that acts on it (Do) or explains it (Explain, the tutor).
@@ -4405,12 +4490,12 @@ agentButton.addEventListener("click", () => {
   showAgent(defaultAgentMode(agentUi?.hasSelection() ?? false), false);
 });
 const notebookMore = el("details", { class: "more", attrs: { id: "nb-more" } }, [
-  el("summary", {}, [canvasIcon("more"), el("span", { class: "t" }, [el("b", { text: "More" }), el("span", { class: "muted small", attrs: { id: "nb-more-note" } })])]),
+  el("summary", {}, [canvasIcon("more"), el("span", { class: "t" }, [el("b", { text: "More" })])]),
   el("div", { class: "body" }, [
     el("h3", { class: "sect-h", text: "Write with" }),
     toolGrid,
     editRow,
-    el("ul", { class: "rows nb-rows" }, [el("li", {}, [toolsSwitch.row]), el("li", {}, [pageMore]), el("li", {}, [settingsMore])]),
+    el("ul", { class: "rows nb-rows" }, [el("li", {}, [toolsSwitch.row]), el("li", {}, [pageMore])]),
   ]),
 ]);
 shell.top([pageHead]);
@@ -4425,7 +4510,6 @@ shell.tools(
       el("li", {}, [notebookMore]),
     ]),
   ],
-  "This notebook",
 );
 
 /** This page's paper, kept on this device: drawn at once, the menu marked, the summary line said. */
@@ -4495,7 +4579,6 @@ function applyMode(): void {
   // Convert…, does it), Undo and Redo, the Pen, Eraser and Select, and the Pen row (the pill's Pen panel reaches it).
   for (const n of document.querySelectorAll<HTMLElement>("[data-pill-off]")) n.hidden = pageTools;
   toolGrid.hidden = pageTools;
-  must<HTMLElement>("#nb-more-note").textContent = pageTools ? "text, portals, this page, fingers" : "tools, pen, text, this page, fingers";
   paintPenRow();
   if (!pill.hidden) requestAnimationFrame(() => placePill(keptPillAt(), false));
   must<HTMLElement>("#app").classList.toggle("pill-on", pageTools);
@@ -4541,8 +4624,14 @@ globalThis.visualViewport?.addEventListener("scroll", measureCanvas);
 
 // ---- settings ----------------------------------------------------------------------------------------
 
-const levelSelect = must<HTMLSelectElement>("#ink-level");
-const snapButton = must<HTMLButtonElement>("#snap-shapes");
+/** One of the finger and ink rows, found in its row (it joins the page with the Pen and fingers row, further down). */
+function inSets<T extends HTMLElement>(sel: string): T {
+  const e = fingerSets.querySelector<T>(sel);
+  if (!e) throw new Error("lara-sida: the page has no " + sel);
+  return e;
+}
+const levelSelect = inSets<HTMLSelectElement>("#ink-level");
+const snapButton = inSets<HTMLButtonElement>("#snap-shapes");
 
 function paintSettings(): void {
   paintMoreSettings();
@@ -4569,8 +4658,8 @@ snapButton.addEventListener("click", () => {
   paintSettings();
 });
 
-const fingerButton = must<HTMLButtonElement>("#finger-draws");
-const oneFingerButton = must<HTMLButtonElement>("#one-finger-pan");
+const fingerButton = inSets<HTMLButtonElement>("#finger-draws");
+const oneFingerButton = inSets<HTMLButtonElement>("#one-finger-pan");
 
 function paintMoreSettings(): void {
   fingerButton.setAttribute("aria-checked", String(fingerDraws(fingerSetting)));
@@ -4701,7 +4790,7 @@ const pageSafety = mountPageSafety({
   pull: () => pullInk(),
 });
 appletNote.after(pageSafety.banner);
-notebookMore.querySelector(".nb-rows")?.append(el("li", {}, [pageSafety.deleted]), el("li", {}, [pageSafety.erased]));
+notebookMore.querySelector(".nb-rows")?.append(el("li", {}, [pageSafety.erased]));
 /** A deleted page takes no ink: its pen and finger strokes are refused before they start. */
 function pageGoneNow(): boolean {
   return pageSafety.gone;
@@ -5277,7 +5366,7 @@ const penColours = el(
     return b;
   }),
 );
-const penMore = el("details", { class: "more", attrs: { id: "pen-more" } }, [el("summary", {}, [canvasIcon("pen"), el("span", { class: "t" }, [el("b", { text: "Pen" }), penWordsEl])]), el("div", { class: "body" }, [penColours]), penBody]);
+const penMore = el("details", { class: "more", attrs: { id: "pen-more" } }, [el("summary", {}, [canvasIcon("pen"), el("span", { class: "t" }, [el("b", { text: "Pen and fingers" }), penWordsEl])]), el("div", { class: "body" }, [penColours]), penBody, fingerSets]);
 const penRow = el("li", {}, [penMore]);
 /** The Pen row shows in More with the tools off the page, or once the pill's "All pen settings" opened it. */
 function paintPenRow(): void {
@@ -5324,7 +5413,8 @@ penMore.addEventListener("toggle", () => {
   else penView.hide();
   paintPenRow();
 });
-notebookMore.querySelector("ul.nb-rows")?.append(penRow);
+// Pen and fingers sits before Erased ink: the pen first, the safety net last.
+notebookMore.querySelector("ul.nb-rows")?.insertBefore(penRow, pageSafety.erased.parentElement);
 paintPenRow();
 
 /** Strokes moved onto a guide, settling there: drawn moving on the marks layer for a moment, not yet on the paper. */
@@ -5403,14 +5493,14 @@ const guides = mountGuides({
   nudge: (strokes, move) => nudgeStrokes(strokes, move),
   focusCanvas: () => canvasEl.focus(),
 });
-const guidesButton = el("button", { class: "btn quiet", attrs: { type: "button", id: "guides-ask" } }, ["Guides for a part"]);
+const guidesButton = el("button", { class: "btn", attrs: { type: "button", id: "guides-ask", "aria-describedby": "guides-note" } }, [canvasIcon("guides", true), "Guides for a part"]);
 guidesButton.addEventListener("click", (e) => {
   shell.close();
   // A key's click places the box at the middle of the view; a pointer's asks for a drag.
   if (e.detail === 0) void guides.placeAtCentre();
   else guides.ask();
 });
-paperMore.querySelector(".body")?.append(el("div", { class: "btns guides-row" }, [guidesButton, el("span", { class: "small muted", text: "Lines, a grid or dots in one box, gone when you are done. Never part of the page." })]));
+paperMore.querySelector(".body")?.append(el("div", { class: "btns guides-row" }, [guidesButton, el("span", { class: "small muted", text: "Lines, a grid or dots in one box, gone when you are done. Never part of the page.", attrs: { id: "guides-note" } })]));
 
 
 // ---- the tool pill's panels, the sizes, the precise eraser, the selection's bar (one block, for the merge) ----
@@ -5597,6 +5687,52 @@ grip.addEventListener("keydown", (e) => {
 });
 placePill(keptPillAt(), false);
 addEventListener("resize", () => placePill(keptPillAt(), false));
+
+pillReady = true;
+
+/**
+ * At rest the pill covers no writing: when the paper moves under it, or a result lands there, and the other side of
+ * the screen is clearer, it goes to that side (overlay-rules.ts pillSide). Only on a wide screen, only while the
+ * person has not put it somewhere themselves, and never while the pen is down.
+ */
+let pillRestTimer: ReturnType<typeof setTimeout> | null = null;
+function pillAtRest(): void {
+  if (!pillReady || pill.hidden || pill.dataset.placed !== undefined) return;
+  if (pillRestTimer !== null) clearTimeout(pillRestTimer);
+  pillRestTimer = setTimeout(settlePillSide, 350);
+}
+function settlePillSide(): void {
+  pillRestTimer = null;
+  if (pill.hidden || pill.dataset.placed !== undefined || live.size > 0) return;
+  const a = app.getBoundingClientRect();
+  if (a.width < NARROW) return;
+  const p = pill.getBoundingClientRect();
+  const now: "left" | "right" = pill.dataset.side === "right" ? "right" : "left";
+  // The pill's box on each side, with room round it, in the app's pixels.
+  const pad = 16;
+  const at = (side: "left" | "right"): Box => {
+    const x = side === now ? p.left - a.left : a.width - (p.right - a.left);
+    return { x: x - pad, y: p.top - a.top - pad, w: p.width + 2 * pad, h: p.height + 2 * pad };
+  };
+  const hidden = hiddenInk();
+  const under = (b: Box): number => {
+    let n = 0;
+    for (const pl of plates.values()) {
+      if (!pl.el.isConnected) continue;
+      const r = pl.el.getBoundingClientRect();
+      if (r.width > 0 && overlaps(b, { x: r.left - a.left, y: r.top - a.top, w: r.width, h: r.height })) n++;
+    }
+    const lo = toCanvas(view, sheet.onSheet(b.x + a.left, b.y + a.top));
+    const hi = toCanvas(view, sheet.onSheet(b.x + b.w + a.left, b.y + b.h + a.top));
+    for (const st of board.strokes.inRect({ minX: Math.min(lo.x, hi.x), minY: Math.min(lo.y, hi.y), maxX: Math.max(lo.x, hi.x), maxY: Math.max(lo.y, hi.y) })) if (!hidden.has(st.meta.id)) n++;
+    return n;
+  };
+  const side = pillSide(now, { left: under(at("left")), right: under(at("right")) });
+  if (side === now) return;
+  if (side === "right") pill.dataset.side = "right";
+  else delete pill.dataset.side;
+  clearOfMenu();
+}
 // The ≡ button moved to another corner: the pill goes back to its own place, clear of the button.
 {
   const btn = document.querySelector<HTMLElement>(".menu-btn");

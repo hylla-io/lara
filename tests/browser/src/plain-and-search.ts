@@ -12,7 +12,7 @@
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { assert, eventually, noErrors, settle, type Suite, watchPage } from "./harness.ts";
-import { closeMenu, draw, openCard, openMenu, openMore, PANEL, pressDot } from "./notebook.ts";
+import { closeMenu, draw, openCard, openMenu, openMore, openPenRow, PANEL, pressDot } from "./notebook.ts";
 import { penLine } from "./strokes.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
@@ -181,33 +181,20 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         const card = page.locator('#overlay .result[data-region="' + id + '"]');
         await page.locator('#overlay [data-plate="' + id + '"]').waitFor();
         await openCard(page, id);
-        // "Show my ink" and back; In my hand and side by side are in More.
+        // My ink and back, in the card's one switch; with no hand stored, In my hand is not offered.
         await card.locator('[data-act="show-ink"]').click();
         await eventually("show ink", async () => (await card.getAttribute("data-show")) === "ink");
         await card.locator('[data-act="show-ink"]').click();
         await eventually("the result again", async () => (await card.getAttribute("data-show")) === "result");
-        await card.locator("details.more > summary").click();
-        await card.locator('[data-act="show-hand"]').click();
-        await eventually("show hand", async () => (await card.getAttribute("data-show")) === "hand");
-        await page.screenshot({ path: join(shots, name + "-" + scheme + "-card-hand.png") });
-        await card.locator('[data-act="show-hand"]').click();
-        await eventually("the result again, from hand", async () => (await card.getAttribute("data-show")) === "result");
+        assert((await card.locator('[data-act="show-hand"]').count()) === 0, "In my hand is offered with no hand stored");
         await card.locator(".result-foot .primary").click();
         await card.locator(".fix textarea").waitFor();
         await card.locator(".fix").getByRole("button", { name: "Cancel" }).click();
         await card.locator(".fix").waitFor({ state: "detached" });
-        // With no reader, a typed card's More holds the tutor's asks and what the dot opened before converting: convert again, remove.
-        await card.locator("details.more > summary").click();
-        const more = (await card.locator("details.more .body").textContent()) ?? "";
-        assert(more.includes("Convert again") && more.includes("Remove the section") && !more.includes("Read by"), "More holds: " + more);
-        await card.locator("details.more > summary").click();
-        // The In my hand view, with no hand stored, leads to My hand. More stays as it was left: open.
-        if (!(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open))) await card.locator("details.more > summary").click();
-        await card.locator('[data-act="show-hand"]').click();
-        await card.locator(".hand-box a, .hand-box .hand-picture").first().waitFor();
-        assert((await card.locator('.hand-box a[href="/hand.html"]').count()) === 1, "In my hand does not lead to My hand");
+        // With no reader, a typed card's list holds the tutor's asks and what the dot opened before converting: convert again, remove.
+        const more = (await card.locator(".card-acts").textContent()) ?? "";
+        assert(more.includes("Convert again") && more.includes("Remove") && !((await card.textContent()) ?? "").includes("Read by"), "the list holds: " + more);
         await page.unroute("**/api/hand");
-        if (!(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open))) await card.locator("details.more > summary").click();
         await card.locator('[data-act="show-both"]').click();
         await eventually("side by side", async () => (await card.getAttribute("data-show")) === "both");
         const headFits = await card.locator(".result-head").evaluate((s) => s.scrollWidth <= s.clientWidth + 1);
@@ -215,8 +202,10 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         await page.screenshot({ path: join(shots, name + "-" + scheme + "-card.png") });
         await noSideways(page, "card");
         // The two closed rows of the panel.
-        await openMore(page);
-        for (const row of ["page-more", "settings", "paper"]) {
+        // Pen and fingers opens from the pen's panel (All pen settings) when the tools are on the page; then the other rows.
+        await openPenRow(page);
+        if (!(await page.locator("#nb-more").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#nb-more > summary");
+        for (const row of ["page-more", "paper"]) {
           if (!(await page.locator("#" + row).evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#" + row + " > summary");
         }
         const rows = (await page.textContent("#page-more")) + " " + (await page.textContent("#settings"));

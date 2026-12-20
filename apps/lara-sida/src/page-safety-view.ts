@@ -1,8 +1,7 @@
 /**
  * The notebook's safety nets for pages, as DOM (the data is page-safety.ts):
  *
- * - "Recently deleted", inside ≡ › More: pages deleted in the last 30 days, each with Restore. Hidden while none is.
- *   (The Library lists the same under its own Recently deleted.)
+ * - Deleted pages are listed in one place only: the Library's Recently deleted (not again in ≡ › More).
  * - "Erased ink", inside ≡ › More: this page's ink hidden by undo or the eraser, by time ("2 strokes, 3 minutes ago"),
  *   each with Bring back. Read when opened.
  * - The deleted page's banner: a page opened by its link after it was deleted says so, with Restore, and takes no ink.
@@ -10,8 +9,7 @@
  * Nothing here is on the canvas at rest: the banner shows only on a deleted page.
  */
 import { el, type Answer } from "./dom.ts";
-import { pageLabel } from "./api.ts";
-import { type DeletedPage, deletedPageWords, erasedPath, erasedWords, parseErased, recentlyDeletedPages, restorePagePath, showPath } from "./page-safety.ts";
+import { type DeletedPage, erasedPath, erasedRows, erasedWords, parseErased, restorePagePath, showPath } from "./page-safety.ts";
 
 export interface PageSafetyDeps {
   readonly page: string;
@@ -29,8 +27,6 @@ export interface PageSafetyDeps {
 }
 
 export interface PageSafety {
-  /** Recently deleted, for More. */
-  readonly deleted: HTMLDetailsElement;
   /** Erased ink, for More. */
   readonly erased: HTMLDetailsElement;
   /** The deleted page's banner, for the page; hidden unless this page is deleted. */
@@ -44,15 +40,6 @@ export interface PageSafety {
 const ok = (a: Answer): boolean => a.status !== null && a.status >= 200 && a.status < 300;
 
 export function mountPageSafety(deps: PageSafetyDeps): PageSafety {
-  // ---- Recently deleted ----
-  const deletedList = el("ul", { class: "rows", attrs: { id: "deleted-pages-list", "aria-label": "Pages deleted in the last 30 days" } });
-  const deletedNote = el("span", { class: "muted small" });
-  const deleted = el("details", { class: "more", attrs: { id: "deleted-pages" } }, [
-    el("summary", {}, [el("span", { class: "t" }, [el("b", { text: "Recently deleted" }), deletedNote])]),
-    el("div", { class: "body" }, [el("p", { class: "small muted", text: "Deleted pages stay here for 30 days, with their ink. Restore puts one back." }), deletedList]),
-  ]);
-  deleted.hidden = true;
-
   // ---- the banner ----
   const restoreHere = el("button", { class: "btn primary", text: "Restore", attrs: { type: "button", "data-act": "page-restore-here" } });
   const banner = el("section", { class: "page-gone", attrs: { id: "page-gone", role: "region", "aria-labelledby": "page-gone-h" } }, [
@@ -74,17 +61,6 @@ export function mountPageSafety(deps: PageSafetyDeps): PageSafety {
   restoreHere.addEventListener("click", () => void restore(deps.page, "This page"));
 
   function setDeleted(list: readonly DeletedPage[]): void {
-    const shown = recentlyDeletedPages(list, deps.now());
-    deleted.hidden = shown.length === 0;
-    deletedNote.textContent = shown.length === 1 ? "1 page" : shown.length + " pages";
-    deletedList.replaceChildren(
-      ...shown.map((p) => {
-        const label = pageLabel(p);
-        const back = el("button", { class: "btn", text: "Restore", attrs: { type: "button", "data-act": "page-restore", "aria-label": "Restore " + label } });
-        back.addEventListener("click", () => void restore(p.id, label));
-        return el("li", {}, [el("div", { class: "row" }, [el("span", { class: "t" }, [el("b", { text: label }), el("span", { text: deletedPageWords(p, deps.now()) })]), back])]);
-      }),
-    );
     const was = gone;
     gone = list.some((p) => p.id === deps.page);
     banner.hidden = !gone;
@@ -96,7 +72,7 @@ export function mountPageSafety(deps: PageSafetyDeps): PageSafety {
   const erasedList = el("ul", { class: "rows", attrs: { id: "erased-list", "aria-label": "Ink erased on this page, newest first" } });
   const erasedSaid = el("p", { class: "small muted", attrs: { role: "status" } });
   const erased = el("details", { class: "more", attrs: { id: "erased-ink" } }, [
-    el("summary", {}, [el("span", { class: "t" }, [el("b", { text: "Erased ink" }), el("span", { class: "muted small", text: "bring back what undo or the eraser took" })])]),
+    el("summary", {}, [el("span", { class: "t" }, [el("b", { text: "Erased ink" })])]),
     el("div", { class: "body" }, [erasedSaid, erasedList]),
   ]);
 
@@ -108,8 +84,9 @@ export function mountPageSafety(deps: PageSafetyDeps): PageSafety {
       erasedSaid.textContent = answer.status === 404 ? "Lära on your Mac cannot list erased ink yet." : "Erased ink could not be read. Try again.";
       return;
     }
-    const groups = parseErased(answer.body);
-    erasedSaid.textContent = groups.length === 0 ? "No ink erased on this page in the last 30 days." : "Erased in the last 30 days, newest first.";
+    const groups = erasedRows(parseErased(answer.body), deps.now());
+    // What undo or the eraser took, newest first: said once, over the list.
+    erasedSaid.textContent = groups.length === 0 ? "No ink erased on this page in the last 30 days." : "What undo or the eraser took in the last 30 days, newest first.";
     erasedList.replaceChildren(
       ...groups.map((g) => {
         const words = erasedWords(g, deps.now());
@@ -136,7 +113,6 @@ export function mountPageSafety(deps: PageSafetyDeps): PageSafety {
   });
 
   return {
-    deleted,
     erased,
     banner,
     setDeleted,

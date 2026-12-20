@@ -81,6 +81,15 @@ export function phoneCardSpot(o: { readonly section: Box; readonly size: { reado
     const above = { x, y: section.y - CARD_GAP - h, w, h };
     if (free(above)) return { box: above, docked: false };
   }
+  // Too tall for either side: cut to the clear span under its section, else above it (it scrolls inside), so the card
+  // never covers the section it is about, as long as that span holds a fair part of it.
+  const underTop = section.y + section.h + CARD_GAP;
+  const cutUnder = { x, y: underTop, w, h: Math.min(h, screen.h - EDGE - underTop) };
+  const clearOfDots = (b: Box): boolean => !(o.dots ?? []).some((d) => overlaps(b, d));
+  if (cutUnder.h >= CUT_MIN && free(cutUnder) && clearOfDots(cutUnder)) return { box: cutUnder, docked: true };
+  const aboveH = Math.min(h, section.y - CARD_GAP - EDGE);
+  const cutAbove = { x, y: section.y - CARD_GAP - aboveH, w, h: aboveH };
+  if (aboveH >= CUT_MIN && free(cutAbove) && clearOfDots(cutAbove)) return { box: cutAbove, docked: true };
   return { box: dockClear({ x, y: screen.h - EDGE - h, w, h }, o.dots ?? [], screen.h), docked: true };
 }
 
@@ -94,8 +103,21 @@ export function wideCardSpot(o: { readonly section: Box; readonly size: { readon
   const want = wantedBox(o.section, o.size, o.screen.w);
   const box = placeCards({ cards: [{ id: "card", want }], blocked: (b) => o.blocked(b) }).get("card") ?? want;
   if (box.y >= EDGE && box.y + box.h <= o.screen.h - EDGE) return { box, docked: false };
+  // Pushed off the screen: still beside its section, lifted to end at the screen's foot, when nothing is in the way there.
+  if (want.h <= o.screen.h - 2 * EDGE) {
+    let lifted: Box = { ...want, y: Math.max(EDGE, o.screen.h - EDGE - want.h) };
+    // What stands in its way there (its own section's dot, most often) moves it right, past it, while the screen allows.
+    for (let i = 0; i < 4 && lifted.x + lifted.w <= o.screen.w - EDGE; i++) {
+      const inWay = o.blocked(lifted).filter((b) => overlaps(lifted, b));
+      if (inWay.length === 0) return { box: lifted, docked: false };
+      lifted = { ...lifted, x: Math.max(...inWay.map((b) => b.x + b.w)) + CARD_GAP / 3 };
+    }
+  }
   return phoneCardSpot(o);
 }
+
+/** The least height a card cut to the span beside its section keeps: its view switch, its one action and a row or two. */
+const CUT_MIN = 220;
 
 /** The least height a docked card is cut to: its head and a line or two of its body. */
 const DOCK_MIN = 120;

@@ -40,8 +40,11 @@ describe("phoneCardSpot", () => {
     for (const d of dots2) expect(overlaps(cut.box, d)).toBe(false);
     expect(cut.box.h).toBeGreaterThanOrEqual(120);
   });
-  test("a card too tall for the screen is docked and kept on it", () => {
-    expect(phoneCardSpot({ section: box(22, 400, 162, 100), size: { w: 374, h: 900 }, screen, blocked: () => [] })).toEqual({ box: box(8, 8, 374, 828), docked: true });
+  test("a card too tall for the screen is cut to the span under its section, kept on the screen, its section in sight", () => {
+    expect(phoneCardSpot({ section: box(22, 400, 162, 100), size: { w: 374, h: 900 }, screen, blocked: () => [] })).toEqual({ box: box(8, 512, 374, 324), docked: true });
+  });
+  test("a card too tall for the screen, with no fair span beside its section, is docked and kept on it", () => {
+    expect(phoneCardSpot({ section: box(22, 200, 162, 500), size: { w: 374, h: 900 }, screen, blocked: () => [] })).toEqual({ box: box(8, 8, 374, 828), docked: true });
   });
 });
 
@@ -188,5 +191,41 @@ describe("wideCardSpot", () => {
     const spot = wideCardSpot({ section, size, screen, blocked, dots: rows.map(dotBox) });
     expect(spot.box.y).toBeGreaterThanOrEqual(8);
     expect(spot.box.y + spot.box.h).toBeLessThanOrEqual(screen.h - 8);
+  });
+  test("a tall card that would run off the screen stays beside its section, lifted to end at the foot, not docked over the section below", () => {
+    const tall = { w: 360, h: 640 };
+    const section = box(80, 110, 260, 170);
+    const below = box(80, 420, 260, 90);
+    const blocked = (b: Box): Box[] => [section, below].filter((o) => overlaps(b, o));
+    const spot = wideCardSpot({ section, size: tall, screen, blocked });
+    expect(spot.docked).toBe(false);
+    expect(spot.box.x).toBeGreaterThanOrEqual(section.x + section.w);
+    expect(spot.box.y + spot.box.h).toBeLessThanOrEqual(screen.h - 8);
+    expect(overlaps(spot.box, below)).toBe(false);
+  });
+  test("lifted past its own section's dot, never over it", () => {
+    const tall = { w: 364, h: 500 };
+    const section = box(68, 408, 364, 104);
+    const dot = dotBox(section);
+    const blocked = (b: Box): Box[] => [section, dot].filter((o) => overlaps(b, o));
+    const spot = wideCardSpot({ section, size: tall, screen, blocked, dots: [dot] });
+    expect(spot.docked).toBe(false);
+    expect(overlaps(spot.box, dot)).toBe(false);
+    expect(overlaps(spot.box, section)).toBe(false);
+    expect(spot.box.y + spot.box.h).toBeLessThanOrEqual(screen.h - 8);
+  });
+});
+
+describe("phoneCardSpot, a card taller than either side", () => {
+  test("cut to the span under its section (it scrolls inside), never docked over the section it is about", () => {
+    const screen = { w: 390, h: 844 };
+    const first = box(18, 208, 237, 74);
+    const section = box(18, 408, 237, 74);
+    const blocked = (b: Box): Box[] => [first, section, dotBox(first), dotBox(section)].filter((o) => overlaps(b, o));
+    const spot = phoneCardSpot({ section, size: { w: 374, h: 460 }, screen, blocked });
+    expect(spot.docked).toBe(true);
+    expect(overlaps(spot.box, section)).toBe(false);
+    expect(spot.box.y).toBe(section.y + section.h + 12);
+    expect(spot.box.y + spot.box.h).toBe(screen.h - 8);
   });
 });

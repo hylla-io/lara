@@ -3,7 +3,7 @@ import type { Stroke } from "linje";
 import { rasterise, type Surface2D } from "lara-yta";
 import type { Region, RegionResult } from "./canvas-api.ts";
 import {
-  afterDot, bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, dotOpens, goesLine, outlineLook, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanPieces, leanTruthBy, leanWords, makePortal, portalWords, moreHint, parseAt, parsePendingPortal, parseShowModes, placeQuery,
+  afterDot, bytesToBase64, canCheckLean, checkLeanFailure, checkLeanPath, CONVERT_CHOICES, dotOpens, goesLine, outlineLook, defaultShow, doubtSegments, editResult, fixDoubt, inkHidden, leanPieces, leanTruthBy, leanWords, makePortal, portalWords, parseAt, parsePendingPortal, parseShowModes, placeQuery,
   pngFits, pollDelay, rasterScale, regionName, regionStatus, resultPlace, sectionOf, shownAs, showChoices, showName, stateChanges, stateWords, strokesInShape, portalEndAt,
   stillConverting,
 } from "./canvas-regions.ts";
@@ -152,20 +152,6 @@ test("a Lean statement is cut into pieces that keep together: its name, each bin
   expect(leanPieces("")).toEqual([]);
 });
 
-test("a converted card's More hint names what More holds, in few words", () => {
-  expect(moreHint({ source: true, edit: false, convertAgain: true })).toBe("source, convert again, remove");
-  expect(moreHint({ source: true, edit: true, convertAgain: true })).toBe("source, edit, convert again, remove");
-  expect(moreHint({ source: false, edit: false, convertAgain: true })).toBe("convert again, remove");
-  expect(moreHint({ source: false, edit: false, convertAgain: false })).toBe("remove");
-  // Asking the tutor is named after the source when the hint still fits one short line.
-  expect(moreHint({ source: true, edit: false, ask: true, convertAgain: true })).toBe("source, ask, convert again, remove");
-  expect(moreHint({ source: false, edit: false, ask: true, convertAgain: true })).toBe("ask, convert again, remove");
-  expect(moreHint({ source: true, edit: true, ask: true, convertAgain: true })).toBe("source, edit, convert again, remove");
-  expect(moreHint({ source: true, edit: false, ask: true, convertAgain: true }).length).toBeLessThanOrEqual(36);
-  // The longest hint stays short enough for one line in a card on a phone.
-  expect(moreHint({ source: true, edit: true, convertAgain: true }).length).toBeLessThanOrEqual(36);
-});
-
 test("a portal's end is the region under the point, else the place; its address round-trips", () => {
   expect(portalEndAt({ x: 10, y: 10 }, [region()])).toEqual({ x: 10, y: 10, region: "r1" });
   expect(portalEndAt({ x: 500, y: 10 }, [region()])).toEqual({ x: 500, y: 10 });
@@ -242,10 +228,20 @@ test("the quiet line under an unsettled section: busy, failed with Try again, no
   expect(regionStatus({ state: "converting" })).toBeNull();
   expect(regionStatus({ state: "converted" })).toBeNull();
   const failed = "The reading service is busy right now (provider: Wafer is rate-limited). Your ink is safe. Try again.";
-  expect(regionStatus({ state: "failed", error: failed })).toEqual({ text: failed, retry: true });
+  expect(regionStatus({ state: "failed", error: failed })).toEqual({ text: "The reading service is busy right now. Your ink is safe. Try again.", retry: true, route: "Wafer is rate-limited." });
   expect(regionStatus({ state: "failed", error: "Today's reading budget is spent (the daily cap). Your ink is safe. Try again tomorrow, or raise the cap on your Mac." })?.retry).toBe(false);
   expect(regionStatus({ state: "failed", error: "The reading service has no working key on your Mac (OPENROUTER_API_KEY). Your ink is safe." })?.retry).toBe(false);
   expect(regionStatus({ state: "failed", error: "no picture" })).toEqual({ text: "Could not convert: no picture.", retry: true });
   expect(stateWords(region({ state: "converting", progress: busy }))).toBe("The reading service is busy. Trying again…");
   expect(stateWords(region({ state: "failed", error: failed }))).toBe(failed.slice(0, -1));
+});
+
+test("a reader's failure says what it means; the provider waits apart", async () => {
+  const { providerApart, regionStatus } = await import("./canvas-regions.ts");
+  expect(providerApart("The reading service is busy right now (provider: Wafer is rate-limited). Your ink is safe. Try again.")).toEqual({ head: "The reading service is busy right now. Your ink is safe. Try again.", route: "Wafer is rate-limited." });
+  expect(providerApart("Could not convert.")).toEqual({ head: "Could not convert.", route: null });
+  const st = regionStatus({ state: "failed", error: "The reading service is busy right now (provider: Wafer is rate-limited). Your ink is safe. Try again." });
+  expect(st?.text).toBe("The reading service is busy right now. Your ink is safe. Try again.");
+  expect(st?.route).toBe("Wafer is rate-limited.");
+  expect(st?.text).not.toMatch(/provider|\(/u);
 });

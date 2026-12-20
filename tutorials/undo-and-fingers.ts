@@ -109,7 +109,7 @@ export default tutorial({
             // What was written here is taken back; the line from before stays.
             heldBack = n - FIRST.length;
             await kit.hold([[620, 560], [700, 570]], "every new stroke undone by the hold", async () => (await strokesShown(kit)) <= FIRST.length, { label: "Two fingers held" });
-            kit.check(((await page.textContent("#tap-toast")) ?? "") === "Undone " + heldBack, "the word is not Undone " + heldBack + ": " + (await page.textContent("#tap-toast")));
+            kit.check(((await page.textContent("#tap-toast")) ?? "") === (heldBack > 1 ? "Undid " + heldBack + " steps" : "Undone"), "the word is not Undid " + heldBack + " steps: " + (await page.textContent("#tap-toast")));
             kit.check((await strokesShown(kit)) === FIRST.length, "the hold took back the line from before");
           },
         },
@@ -124,7 +124,7 @@ export default tutorial({
             await kit.fingers([[600, 560], [680, 575], [760, 565]], { label: "Three-finger tap" });
             await kit.until("one stroke back", async () => (await strokesShown(kit)) === FIRST.length + 1);
             await kit.hold([[600, 560], [680, 575], [760, 565]], "every stroke back", async () => (await strokesShown(kit)) >= FIRST.length + heldBack, { label: "Three fingers held" });
-            kit.check(/^Redone \d+$/.test((await page.textContent("#tap-toast")) ?? ""), "no Redone count: " + (await page.textContent("#tap-toast")));
+            kit.check(/^Redid \d+ steps$|^Redone$/.test((await page.textContent("#tap-toast")) ?? ""), "no Redid count: " + (await page.textContent("#tap-toast")));
           },
         },
       ],
@@ -190,11 +190,20 @@ export default tutorial({
     {
       beats: [
         {
-          say: "To draw with a finger, open the menu, then More, then Pen and fingers.",
+          say: "To draw with a finger, tap the Pen, then All pen settings.",
           do: async (page, kit) => {
-            await kit.menu();
-            if (!(await page.locator("#nb-more").evaluate((d) => (d as HTMLDetailsElement).open))) await kit.tap("#nb-more > summary");
-            await kit.tap("#settings > summary");
+            // Fingers and the pen are in one row, Pen and fingers: the Pen's panel opens it; with no tools on the page, the menu's More does.
+            const pen = '#toolpill [data-tool="pen"]';
+            if (await page.locator(pen).isVisible()) {
+              if ((await page.getAttribute(pen, "aria-pressed")) !== "true") await kit.tap(pen);
+              await kit.tap(pen);
+              await kit.tap('#pen-pop [data-act="pen-all"]');
+            } else {
+              await kit.menu();
+              if (!(await page.locator("#nb-more").evaluate((d) => (d as HTMLDetailsElement).open))) await kit.tap("#nb-more > summary");
+              await kit.tap("#pen-more > summary");
+            }
+            await page.locator("#pen-more[open]").waitFor();
           },
         },
         {

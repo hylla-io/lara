@@ -10,7 +10,11 @@
  * several; a tile dragged onto a project moves it; search finds a note by its converted text and names its
  * project; the view (tiles or list) is kept; the keyboard alone opens, renames and moves through the grid; a
  * project's colour, archive and delete with Undo; the phone's two screens; and inside ro with the Mac off
- * (a fake host): the Library from the host's log, a new note, and its preview kept in the host's blobs.
+ * (a fake host): the Library from the host's log, a new note, and its preview kept in the host's blobs. Then the look,
+ * at both sizes, light and dark: real handwriting reads on its tile (ink counted on the screen) and a blank note
+ * shows a calm empty page; the heading counts nothing the side column counts; the phone's back button names the
+ * Library; Recently deleted says its days once and its row has an icon; one header style; every Delete red words
+ * with Undo; every control 44 px, with a ring and a name; muted text at 4.5:1 or more.
  * Every check reads the server's (or the host's) answer as well as the screen. No console error.
  */
 import { mkdtemp } from "node:fs/promises";
@@ -183,6 +187,134 @@ async function settledShot(page: Page, path: string): Promise<void> {
   await page.waitForFunction(() => [...document.querySelectorAll(".lib-thumb.shown img")].every((i) => getComputedStyle(i).opacity === "1"));
   await page.screenshot({ path });
 }
+
+/**
+ * A note in real handwriting: words of zigzag letters about 28 units high, nine words a line, lines 60 apart, written
+ * from x 60 up to `right` on a 1180-wide iPad page, in the default dark ink at a pen's width.
+ */
+async function handwritingNote(page: Page, base: string, title: string, lines: number, right: number): Promise<string> {
+  const id = await made(page, base, title);
+  let k = 0;
+  for (let l = 0; l < lines; l++) {
+    for (let x = 60; x + 96 <= right; x += 116) {
+      const xy: number[] = [];
+      for (let i = 0; i <= 12; i++) xy.push(x + i * 8, 140 + l * 60 - (i % 2 === 0 ? 0 : 28) + (i % 4 === 1 ? 6 : 0));
+      const n = xy.length / 2;
+      const r = await page.request.post(base + "/api/strokes?page=" + id, {
+        data: { v: 1, id: "hw-" + id + "-" + k++, tool: "pen", color: "#222222", baseWidth: 2.4, seed: 7, device: "pencil", xy, t: Array.from({ length: n }, (_, i) => i * 9), p: Array.from({ length: n }, () => 0.55) },
+      });
+      assert(r.ok(), "a stroke was not stored: " + r.status());
+    }
+  }
+  return id;
+}
+
+/**
+ * How much of a tile's preview, as the screen shows it, is ink: the share of its pixels far from its paper (the
+ * tile's own background), read from a screenshot of the tile, so the dark look (the picture turned over) counts too.
+ */
+async function inkShare(page: Page, id: string): Promise<number> {
+  const box = tile(page, id).locator(".lib-thumb");
+  const paper = await box.evaluate((e) => getComputedStyle(e).backgroundColor);
+  const m = paper.match(/[\d.]+/g)!.map(Number);
+  const rgb = paper.startsWith("color(") ? m.slice(0, 3).map((v) => v * 255) : m.slice(0, 3);
+  const shot = pngPixels(new Uint8Array(await box.screenshot()));
+  let n = 0;
+  // The rounded corners and the border are not the paper: only the inner part is read.
+  const inset = 8;
+  let all = 0;
+  for (let y = inset; y < shot.height - inset; y++) {
+    for (let x = inset; x < shot.width - inset; x++) {
+      const i = (y * shot.width + x) * 4;
+      all++;
+      if (Math.abs(shot.rgba[i]! - rgb[0]!) + Math.abs(shot.rgba[i + 1]! - rgb[1]!) + Math.abs(shot.rgba[i + 2]! - rgb[2]!) > 150) n++;
+    }
+  }
+  return n / all;
+}
+
+/** Runs in the page: the text contrast of each element named, against what is painted behind it. */
+function contrastOf(selectors: string[]): { what: string; ratio: number; text: string }[] {
+  const parse = (c: string): [number, number, number, number] => {
+    const v = (c.match(/[\d.]+/g) ?? []).map(Number);
+    if (c.startsWith("color(")) return [v[0]! * 255, v[1]! * 255, v[2]! * 255, v[3] ?? 1];
+    return [v[0] ?? 0, v[1] ?? 0, v[2] ?? 0, v[3] ?? 1];
+  };
+  const over = (top: number[], under: number[]): number[] => [0, 1, 2].map((k) => top[k]! * top[3]! + under[k]! * (1 - top[3]!)).concat(1);
+  const behind = (e: Element): number[] => {
+    const layers: number[][] = [];
+    for (let at: Element | null = e; at !== null; at = at.parentElement) {
+      const c = parse(getComputedStyle(at).backgroundColor);
+      if (c[3] > 0) layers.push(c);
+      if (c[3] >= 1) break;
+    }
+    let bg = layers.length > 0 && layers[layers.length - 1]![3]! >= 1 ? layers.pop()! : parse(getComputedStyle(document.body).backgroundColor);
+    while (layers.length > 0) bg = over(layers.pop()!, bg);
+    return bg;
+  };
+  const lum = (c: number[]): number => {
+    const ch = c.slice(0, 3).map((x) => {
+      const s = x / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * ch[0]! + 0.7152 * ch[1]! + 0.0722 * ch[2]!;
+  };
+  const out: { what: string; ratio: number; text: string }[] = [];
+  for (const sel of selectors) {
+    for (const e of document.querySelectorAll(sel)) {
+      const r = e.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0 || e.closest("[hidden]")) continue;
+      const bg = behind(e);
+      const fg = over(parse(getComputedStyle(e).color), bg);
+      const [a, b] = [lum(fg), lum(bg)];
+      out.push({ what: sel, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), text: (e.textContent ?? "").trim().slice(0, 30) });
+    }
+  }
+  return out;
+}
+
+/** Runs in the page: every visible control in the Library smaller than 44 by 44 CSS px. */
+function smallTargets(): string[] {
+  const out: string[] = [];
+  for (const e of document.querySelectorAll<HTMLElement>("#app button, #app a[href], #app input, #app summary, #app [role^=menuitem]")) {
+    const r = e.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0 || e.closest("[hidden]") || e.classList.contains("sr")) continue;
+    if (r.width < 43.5 || r.height < 43.5) out.push((e.id || e.className || e.tagName) + " " + Math.round(r.width) + "x" + Math.round(r.height) + " " + (e.textContent ?? "").trim().slice(0, 20));
+  }
+  return out;
+}
+
+/** Tabs through the page and names each control that shows no focus ring when the keyboard reaches it. */
+async function ringless(page: Page, presses = 40): Promise<string[]> {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < presses; i++) {
+    await page.keyboard.press("Tab");
+    const got = await page.evaluate(() => {
+      const e = document.activeElement as HTMLElement | null;
+      if (e === null || e === document.body) return null;
+      // A field's input draws its ring on the whole field.
+      const s = getComputedStyle(e.closest(".field") ?? e);
+      const ring = (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2) || s.boxShadow !== "none";
+      return { key: (e.id || e.className || e.tagName) + ":" + (e.getAttribute("aria-label") ?? e.textContent ?? "").trim().slice(0, 24), ring, visible: e.matches(":focus-visible") };
+    });
+    if (got === null || seen.has(got.key)) continue;
+    seen.add(got.key);
+    if (!got.ring || !got.visible) out.push(got.key);
+  }
+  return out;
+}
+
+/** How many times a string stands in an element's shown text. */
+const timesIn = async (page: Page, sel: string, what: string): Promise<number> => ((await page.locator(sel).innerText()).split(what).length - 1);
+
+/** The style that makes a small section header, read in the page. */
+const headStyle = (page: Page, sel: string): Promise<string> =>
+  page.locator(sel).first().evaluate((e) => {
+    const s = getComputedStyle(e);
+    return [s.fontFamily, s.fontSize, s.fontWeight, s.letterSpacing, s.textTransform, s.fontVariantCaps, s.color].join(" | ");
+  });
 
 async function optionsOf(page: Page, id: string): Promise<void> {
   await tile(page, id).locator(".lib-more").click();
@@ -439,8 +571,10 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
     await openLibrary(page, base + "/?project=" + math);
     await page.fill("#lib-search", "photosynth");
     await tile(page, id).waitFor();
-    const when = (await tile(page, id).locator(".lib-when").textContent()) ?? "";
+    const when = (await tile(page, id).locator(".lib-cap").textContent()) ?? "";
     assert(when.includes("Photosynthesis") && when.includes("Notes"), "the row says " + when);
+    // The project on a line of its own: neither line is cut.
+    assert(((await tile(page, id).locator(".lib-where").textContent()) ?? "").trim() === "Notes", "the project's line says " + (await tile(page, id).locator(".lib-where").textContent()));
     await page.fill("#lib-search", "derivat");
     await tile(page, note).waitFor();
     assert((await page.locator(".lib-tile").count()) === 1, "a title search found more than Derivatives");
@@ -582,6 +716,174 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
       noErrors(w, "phone " + scheme);
       await pctx.close();
     });
+  }
+
+// ---- the look, at both sizes, light and dark: real ink, a blank note, Recently deleted, a note's options ----------
+
+  /** Made once, for the look steps below: a project of real handwriting, a short note, a blank one; a note and a project deleted. */
+  const look = { project: "", full: "", short: "", blank: "" };
+  await suite.step("library look: real handwriting reads on its tile; a blank note shows a calm empty page", async () => {
+    const lctx = await browser.newContext({ viewport: IPAD, colorScheme: "light", hasTouch: true, deviceScaleFactor: 2 });
+    const p = await lctx.newPage();
+    const w = watchPage(p);
+    look.full = await handwritingNote(p, base, "Lecture notes", 6, 1120);
+    look.short = await handwritingNote(p, base, "Two lines", 2, 460);
+    look.blank = await made(p, base, "Fresh page");
+    look.project = await ensureProject(p, base, "Physics", look.full);
+    await ensureProject(p, base, "Physics", look.short);
+    await ensureProject(p, base, "Physics", look.blank);
+    // A note and a project deleted, for Recently deleted.
+    const gone = await made(p, base, "Old draft");
+    assert((await p.request.post(base + "/api/pages/" + gone + "/remove", { headers: { "Content-Type": "application/json" }, data: "{}" })).ok(), "the note was not deleted");
+    const spare = await ensureProject(p, base, "Spare");
+    await openLibrary(p, base + "/?project=" + spare);
+    await p.click('.lib-proj-row.here [data-act="project-options"]');
+    await p.click('#lib-menu [data-act="project-delete"]');
+    await eventually("Spare deleted", async () => !(await projectsOf(p, base)).projects.some((x) => x.id === spare));
+    // The toast says the act and offers Undo; where the notes went is said once, in Recently deleted.
+    assert(((await p.textContent("#lib-toast .t")) ?? "") === "Deleted Spare.", "the toast says: " + (await p.textContent("#lib-toast .t")));
+    await p.locator('#lib-toast [data-act="undo-project-delete"]').waitFor();
+    await openLibrary(p, base + "/?project=" + look.project);
+    for (const id of [look.full, look.short]) await tile(p, id).locator(".lib-thumb.shown img").waitFor();
+    await p.waitForFunction(() => [...document.querySelectorAll(".lib-thumb.shown img")].every((i) => getComputedStyle(i).opacity === "1"));
+    const full = await inkShare(p, look.full);
+    const short = await inkShare(p, look.short);
+    // Ink that reads at card size: a page of handwriting covers a fair part of its tile, and two short lines are not lost in white.
+    assert(full >= 0.03, "the page of handwriting is too faint on its tile: " + (full * 100).toFixed(2) + "% ink");
+    assert(short >= 0.02, "two lines of handwriting are too faint on their tile: " + (short * 100).toFixed(2) + "% ink");
+    // A blank note: its paper and a quiet pencil, no picture; its name says it is empty.
+    await tile(p, look.blank).locator(".lib-thumb.blank svg").waitFor();
+    assert((await tile(p, look.blank).locator(".lib-thumb img").count()) === 0, "the blank note shows a picture");
+    assert(((await tile(p, look.blank).locator(".lib-open").textContent()) ?? "").includes("Nothing written yet."), "the blank note's name does not say it is empty");
+    await p.emulateMedia({ colorScheme: "dark" });
+    await p.waitForFunction(() => getComputedStyle(document.body).backgroundColor !== "rgb(250, 249, 246)");
+    const fullDark = await inkShare(p, look.full);
+    assert(fullDark >= 0.03, "the page of handwriting is too faint on its tile in dark: " + (fullDark * 100).toFixed(2) + "% ink");
+    noErrors(w, "look setup");
+    await lctx.close();
+  });
+
+  for (const [size, viewport] of [["ipad", IPAD], ["phone", PHONE]] as const) {
+    for (const scheme of ["light", "dark"] as const) {
+      await suite.step("library look (" + size + ", " + scheme + "): one name for each thing, nothing said twice, targets, rings and contrast", async () => {
+        const lctx = await browser.newContext({ viewport, colorScheme: scheme, hasTouch: true, deviceScaleFactor: 2 });
+        const p = await lctx.newPage();
+        const w = watchPage(p);
+        const name = (screen: string) => join(shots, "lib-" + screen + "-" + size + "-" + scheme + ".png");
+        const muted = [".lib-when", ".lib-proj .n", ".lib-go-h", ".lib-go a", ".lib-proj", ".lib-bin-btn", ".lib-next", ".lib-name"];
+
+        // The root. On a phone, the side column is the first screen.
+        await openLibrary(p, base + "/");
+        await settledShot(p, name("root"));
+        // No tile's line is cut short (All notes names each note's project on a line of its own).
+        const cut = await p.locator(".lib-when").evaluateAll((es) => es.filter((e) => e.getBoundingClientRect().width > 0 && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
+        assert(cut.length === 0, "lines cut short: " + cut.join(" | "));
+        // The Recently deleted row has an icon, so its words start in the projects' names' column.
+        const col = async (sel: string) => (await p.locator(sel).first().boundingBox())!.x;
+        assert((await p.locator("#lib-deleted svg").count()) === 1, "Recently deleted has no icon");
+        assert(Math.abs((await col("#lib-deleted .t")) - (await col("#lib-projects .lib-proj .t"))) <= 1, "Recently deleted's words are not in the names' column");
+        const sideContrast = (await p.evaluate(contrastOf, [".lib-proj .t", ".lib-proj .n", ".lib-go-h", ".lib-go a span", ".lib-bin-btn .t"])).filter((c) => c.ratio < 4.5);
+        assert(sideContrast.length === 0, "text under 4.5:1 in the side column: " + JSON.stringify(sideContrast));
+
+        // A project's notes: real ink on its tiles; the heading names the project once and counts nothing.
+        await openLibrary(p, base + "/?project=" + look.project);
+        await tile(p, look.full).locator(".lib-thumb.shown img").waitFor();
+        await settledShot(p, name("notes"));
+        assert((await p.locator("#lib-count").count()) === 0, "the heading still has a count beside it");
+        const headWords = await p.locator(".lib-head").innerText();
+        assert(!/\b\d+ notes?\b/.test(headWords), "the heading repeats the side column's count: " + headWords);
+        const primaries = await p.locator("#app .btn.primary:visible").count();
+        assert(primaries === 1, "the notes screen has " + primaries + " primary actions");
+        if (size === "phone") {
+          // One name for the root: the back button says where it goes.
+          const back = ((await p.textContent("#lib-back")) ?? "").replace("\u2039", "").trim();
+          assert(back === "Library" && back === (await p.textContent("#lib-h")), "the back button says " + back);
+          // Nothing cut off or on top of another in the head at 390 px.
+          const boxes = await p.locator(".lib-head :is(#lib-back, #lib-title, .lib-search, #lib-view, #lib-select)").evaluateAll((es) => es.filter((e) => e.getBoundingClientRect().width > 0).map((e) => ({ id: e.id || e.className, ...e.getBoundingClientRect().toJSON() })));
+          for (const b of boxes) assert(b.left >= 0 && b.right <= viewport.width, b.id + " is cut off: " + b.left + ".." + b.right);
+          for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+            const [a, b] = [boxes[i]!, boxes[j]!];
+            assert(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, a.id + " and " + b.id + " overlap");
+          }
+          const fab = (await p.locator("#lib-new-note").boundingBox())!;
+          assert(fab.x >= 0 && fab.x + fab.width <= viewport.width && fab.y + fab.height <= viewport.height, "New note is cut off");
+        }
+        const small = await p.evaluate(smallTargets);
+        assert(small.length === 0, "controls under 44 px: " + small.join("; "));
+        const notesContrast = (await p.evaluate(contrastOf, muted)).filter((c) => c.ratio < 4.5);
+        assert(notesContrast.length === 0, "text under 4.5:1 on the notes: " + JSON.stringify(notesContrast));
+        const noRing = await ringless(p);
+        assert(noRing.length === 0, "controls with no focus ring: " + noRing.join("; "));
+        // A heading the page focuses itself shows no ring.
+        await p.locator("#lib-title").focus();
+        assert(await p.locator("#lib-title").evaluate((e) => getComputedStyle(e).outlineStyle === "none" && getComputedStyle(e).boxShadow === "none"), "the focused heading shows a ring");
+
+        // A note's options: Delete in the one destructive style, red words on no fill.
+        await optionsOf(p, look.short);
+        await p.locator('#lib-menu [data-act="delete"]').waitFor();
+        await settledShot(p, name("menu"));
+        const danger = async (sel: string) =>
+          p.locator(sel).evaluate((e) => {
+            const s = getComputedStyle(e);
+            const bad = getComputedStyle(document.documentElement).getPropertyValue("--bad").trim();
+            const probe = document.createElement("i");
+            probe.style.color = bad;
+            document.body.append(probe);
+            const want = getComputedStyle(probe).color;
+            probe.remove();
+            const clear = s.backgroundColor === "rgba(0, 0, 0, 0)" || s.backgroundColor === "transparent" || / 0\)$/.test(s.backgroundColor);
+            return { red: s.color === want, clear, colour: s.color, want, bg: s.backgroundColor };
+          });
+        const d1 = await danger('#lib-menu [data-act="delete"]');
+        assert(d1.red && d1.clear, "the note menu's Delete is not red words on no fill: " + JSON.stringify(d1));
+        const menuContrast = (await p.evaluate(contrastOf, [".lib-item", ".lib-menu-h"])).filter((c) => c.ratio < 4.5);
+        assert(menuContrast.length === 0, "text under 4.5:1 in the menu: " + JSON.stringify(menuContrast));
+        const menuSmall = await p.evaluate(smallTargets);
+        assert(menuSmall.length === 0, "menu controls under 44 px: " + menuSmall.join("; "));
+        await p.keyboard.press("Escape");
+        // The View menu's section headers wear the side column's "Go to" style.
+        await p.click("#lib-view");
+        await p.locator("#lib-show-h").waitFor();
+        if (size === "ipad") assert((await headStyle(p, "#lib-show-h")) === (await headStyle(p, "#lib-go-h")), "Show as and Go to differ: " + (await headStyle(p, "#lib-show-h")) + " / " + (await headStyle(p, "#lib-go-h")));
+        await p.keyboard.press("Escape");
+        // The project's options and the Select bar: the same style.
+        // On a phone the project's options are on the first screen.
+        if (size === "phone") await p.click("#lib-back");
+        await p.click('.lib-proj-row.here [data-act="project-options"]');
+        await p.locator('#lib-menu [data-act="project-delete"]').waitFor();
+        const d2 = await danger('#lib-menu [data-act="project-delete"]');
+        assert(d2.red && d2.clear, "the project menu's Delete is not red words on no fill: " + JSON.stringify(d2));
+        await p.keyboard.press("Escape");
+        await openLibrary(p, base + "/?project=" + look.project);
+        await p.click("#lib-select");
+        await tile(p, look.blank).locator(".lib-open").click();
+        const d3 = await danger("#lib-chosen-delete");
+        assert(d3.red && d3.clear, "the Select bar's Delete is not red words on no fill: " + JSON.stringify(d3));
+        await p.click("#lib-select");
+
+        // Recently deleted: the kept days said once, over the list; a row says only when it goes, once that is sooner.
+        await openLibrary(p, base + "/?deleted=1");
+        await p.locator('#lib-deleted-list [data-act="project-restore"]').first().waitFor();
+        await settledShot(p, name("deleted"));
+        const binText = await p.locator("#lib-main").innerText();
+        assert((await timesIn(p, "#lib-main", "30")) === 1, "Recently deleted says 30 days more than once: " + binText);
+        assert((await timesIn(p, "#lib-main", "in Notes")) === 1, "Recently deleted says where a project's notes are more than once: " + binText);
+        assert(!binText.includes("Restore puts"), "the line over the list explains Restore, which its button says");
+        if (size === "ipad") assert((await headStyle(p, ".lib-bin-h")) === (await headStyle(p, "#lib-go-h")), "Recently deleted's headers differ from Go to: " + (await headStyle(p, ".lib-bin-h")));
+        const binContrast = (await p.evaluate(contrastOf, ["#lib-bin-intro", ".lib-bin-row b", ".lib-bin-row .small", ".lib-bin-h"])).filter((c) => c.ratio < 4.5);
+        assert(binContrast.length === 0, "text under 4.5:1 in Recently deleted: " + JSON.stringify(binContrast));
+        const binSmall = await p.evaluate(smallTargets);
+        assert(binSmall.length === 0, "controls under 44 px in Recently deleted: " + binSmall.join("; "));
+        const binPrimaries = await p.locator("#lib-main .btn.primary:visible").count();
+        assert(binPrimaries <= 1, "Recently deleted has " + binPrimaries + " primary actions");
+        // Words for this device only: the Library never says "this computer", nor "your Mac" when the Mac answers.
+        const all = await p.locator("#app").innerText();
+        assert(!/this computer|your Mac/.test(all), "device-blind words: " + all.match(/.{0,30}(this computer|your Mac).{0,30}/)?.[0]);
+        await noSideways(p, size + " " + scheme);
+        noErrors(w, "look " + size + " " + scheme);
+        await lctx.close();
+      });
+    }
   }
 
   await suite.step("library inside ro with the Mac off: notes from the host's log, a new note, its preview in the host's blobs", async () => {

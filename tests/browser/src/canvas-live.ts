@@ -191,9 +191,9 @@ export async function canvasLiveSteps(suite: Suite, browser: Browser, base: stri
       for (const id of [g, no, late]) assert(await onTop(page, dot(id)), "the dot of " + id + " is covered");
       const footLate = ((await page.locator(card(late) + " .result-foot .k").textContent()) ?? "").trim();
       assert(footLate === "Not checked by Lean: it ran past its time limit. Lean is likely still warming up; convert again in a minute.", "a time-out says: " + footLate);
-      await page.locator(card(late) + " .more > summary").click();
-      const more = (await page.locator(card(late) + " .more .body").textContent()) ?? "";
-      assert(!more.includes("time limit"), "the reason is said twice");
+      // The reason is said once, in the summary: nowhere else in the card.
+      const said = ((await page.locator(card(late)).textContent()) ?? "").split("time limit").length - 1;
+      assert(said === 1, "the reason is said " + said + " times");
       assert(!/0 errors|Checked by Lean/.test((await page.locator("#overlay").textContent()) ?? ""), "something reads as a pass");
       await shot("lean-late");
       await pressDot(page, dot(g));

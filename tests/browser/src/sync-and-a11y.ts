@@ -115,18 +115,17 @@ export async function syncConflictSteps(suite: Suite, browser: Browser, base: st
         assert((await page.locator("#overlay .handle[data-conflict]").count()) === 0, "a chosen conflict still shows");
         await pressDot(page, "#overlay .handle");
         const card = page.locator("section.canvas-card:not([hidden])");
-        await card.locator("details.more > summary").click();
-        await card.locator('[data-act="show-hand"]').click();
+        // In my hand is in the card's one view switch, offered because a hand is stored here.
+        await card.locator('.view-seg [data-act="show-hand"]').click();
         await eventually("shown in the hand", async () => (await card.getAttribute("data-show")) === "hand");
-        if (!(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open))) await card.locator("details.more > summary").click();
         const why = card.locator(".shown-why");
         await why.waitFor({ state: "visible" });
-        assert(((await why.locator("p").textContent()) ?? "") === "Shown in your hand. The text is the same.", "the line: " + (await why.textContent()));
+        assert(((await why.textContent()) ?? "") === "Shown in your hand. The text is the same.", "the line: " + (await why.textContent()));
         await page.screenshot({ path: join(shots, name + "-why-shown-hand.png") });
         await toScheme(page, "dark");
         await page.screenshot({ path: join(shots, name + "-dark-why-shown-hand.png") });
         await toScheme(page, "light");
-        await why.locator('[data-act="show-plain"]').click();
+        await card.locator('.view-seg [data-act="show-result"]').click();
         await eventually("shown as plain text", async () => (await card.getAttribute("data-show")) === "result");
         assert((await page.locator(".canvas-card:not([hidden]) .shown-why").count()) === 0, "the line stays once shown plainly");
         noErrors(watch, "why shown");

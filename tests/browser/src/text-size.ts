@@ -145,18 +145,16 @@ export async function textSizeSteps(suite: Suite, browser: Browser, shots: strin
       await page.keyboard.press("Escape");
       await page.locator("#region-menu").waitFor({ state: "detached" });
       await chooseTool(page, "pen");
-      // A text section's card, with More open.
+      // A text section's card: its one plain list and its Read by line.
       await textSection(page, base, pg, "said");
       await page.reload();
       await page.locator("#ink").waitFor();
       await openCard(page, "said");
-      const more = page.locator("#card-said details.more");
-      if (!(await more.evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#card-said details.more > summary");
       await readable(page, "a text section's card");
       // Nothing empty in the card: every box there holds words or a control.
       const empty = await page.locator("#card-said").evaluate(emptyBoxes);
       assert(empty.length === 0, "the card shows empty boxes: " + empty.join("; "));
-      await plainRoute(page, "#card-said", "#card-said details.more .body > p.small", "Read by Qwen 3.8 27B.", join(shots, "text-size-card-route.png"));
+      await plainRoute(page, "#card-said", "#card-said .read-by", "Read by Qwen 3.8 27B.", join(shots, "text-size-card-route.png"));
       await page.click('#card-said [data-act="ask"]');
       await page.locator("#note-tutor").waitFor({ state: "visible" });
       await eventually("the line of what is sent", async () => ((await page.textContent("#note-goes")) ?? "") !== "");

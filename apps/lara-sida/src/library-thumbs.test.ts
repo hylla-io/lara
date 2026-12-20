@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Stroke } from "linje";
 import type { Region } from "./canvas-api.ts";
-import { base64Bytes, createThumbs, makeThumb, MIN_WORLD, type Painter, paintThumb, pictureBlobs, readableLatex, resultLines, SETTLE_MS, sigKey, type ThumbSnapshot, thumbPlan, thumbSignature } from "./library-thumbs.ts";
+import { base64Bytes, canvasPainter, createThumbs, makeThumb, MIN_WORLD, type Painter, paintThumb, pictureBlobs, readableLatex, resultLines, resultSize, SETTLE_MS, sigKey, TALL_FIT, THUMB_HEIGHT, THUMB_LINE_PX, THUMB_TEXT_PX, THUMB_WIDTH, type ThumbSnapshot, thumbPlan, thumbSignature } from "./library-thumbs.ts";
 
 const stroke = (id: string, x: number, y: number, color = "currentColor"): Stroke => ({
   meta: { id, tool: "pen", color, baseWidth: 2.6, seed: 3, device: "pencil" },
@@ -261,4 +261,92 @@ test("makeThumb draws the stored picture onto the canvas when loaded", () => {
   expect(drawn).toEqual([]);
   expect(makeThumb({ ...base, pictures: () => loaded }, fakeCanvas)?.strokes).toBe(0);
   expect(drawn).toEqual([[loaded, 50, 60, 200, 100]]);
+});
+
+
+// ---- real ink at card size -------------------------------------------------------------------------
+
+/** A tile shows the preview about this wide on an iPad and a phone (CSS px): library.css's grid at 1180 and 390. */
+const TILE_CSS = 170;
+/** Handwriting: words of letters about 28 units high, lines 60 apart, written across a 1180-wide iPad page. */
+function handwriting(lines: number, right = 1100): Stroke[] {
+  const out: Stroke[] = [];
+  for (let l = 0; l < lines; l++) {
+    for (let x = 60; x + 40 <= right; x += 52) {
+      out.push({
+        meta: { id: "w" + l + "-" + x, tool: "pen", color: "currentColor", baseWidth: 2.6, seed: 1, device: "pencil" },
+        samples: Array.from({ length: 10 }, (_, i) => ({ x: x + i * 4, y: 120 + l * 60 + (i % 2 === 0 ? 0 : 28), t: i * 8, pressure: 0.5 })),
+      });
+    }
+  }
+  return out;
+}
+/** How tall a thing of so many canvas units shows on a tile, in CSS px. */
+const onTile = (units: number, scale: number): number => (units * scale * TILE_CSS) / THUMB_WIDTH;
+
+test("the plan fits the written part: a few lines in a corner fill the tile; a full page of handwriting stays readable", () => {
+  // Three short lines in the top left: the view is MIN_WORLD wide, so the letters are not tiny dots.
+  const corner = thumbPlan(snap({ strokes: handwriting(3, 420) }));
+  expect(corner.scale).toBeCloseTo(THUMB_WIDTH / MIN_WORLD);
+  expect(onTile(28, corner.scale)).toBeGreaterThanOrEqual(7.5);
+  // Six lines across the whole page: its width, and the letters still about 4 CSS px high, the lines apart.
+  const page = thumbPlan(snap({ strokes: handwriting(6) }));
+  expect(page.scale).toBeGreaterThan(THUMB_WIDTH / 1200);
+  expect(onTile(28, page.scale)).toBeGreaterThanOrEqual(3.8);
+  expect(onTile(60, page.scale)).toBeGreaterThanOrEqual(8);
+});
+
+test("a tall column of ink is fitted in height, but never past TALL_FIT times its width: a long page shows its top", () => {
+  const column = (n: number): Stroke[] => Array.from({ length: n }, (_, i) => stroke("c" + i, 100, 100 + i * 60));
+  const tall = (s: Stroke[]): number => {
+    const ys = s.flatMap((st) => st.samples.map((p) => p.y));
+    return ((Math.max(...ys) - Math.min(...ys) + 2 * 24) * THUMB_WIDTH) / THUMB_HEIGHT;
+  };
+  // 7 lines: their height fits within MIN_WORLD.
+  expect(tall(column(7))).toBeLessThan(MIN_WORLD);
+  expect(thumbPlan(snap({ strokes: column(7) })).scale).toBeCloseTo(THUMB_WIDTH / MIN_WORLD);
+  // 9 lines: the view grows to show them all.
+  expect(tall(column(9))).toBeGreaterThan(MIN_WORLD);
+  expect(tall(column(9))).toBeLessThan(MIN_WORLD * TALL_FIT);
+  expect(THUMB_WIDTH / thumbPlan(snap({ strokes: column(9) })).scale).toBeCloseTo(tall(column(9)));
+  const long = thumbPlan(snap({ strokes: column(80) }));
+  expect(THUMB_WIDTH / long.scale).toBeCloseTo(MIN_WORLD * TALL_FIT);
+  expect(long.y).toBe(100 - 24 + Math.min(0, ...column(1)[0]!.samples.map((p) => p.y - 100)));
+});
+
+test("ink keeps a weight that reads at card size: every line is at least THUMB_LINE_PX image pixels, about 2 CSS px", () => {
+  const widths: number[] = [];
+  const g = {
+    setTransform: () => {},
+    fill: () => {},
+    stroke() {
+      widths.push(this.lineWidth);
+    },
+    lineWidth: 0,
+    globalAlpha: 1,
+    fillStyle: "",
+    strokeStyle: "",
+    lineJoin: "",
+    lineCap: "",
+  };
+  const OldPath = (globalThis as { Path2D?: unknown }).Path2D;
+  (globalThis as { Path2D?: unknown }).Path2D = class {};
+  try {
+    const plan = thumbPlan(snap({ strokes: handwriting(6) }));
+    const p = canvasPainter(g as unknown as CanvasRenderingContext2D);
+    p.view(plan.scale, plan.x, plan.y);
+    p.path("M0 0L10 10", "#1d2a4a", 1);
+    widths.forEach((w) => expect(w * plan.scale).toBeCloseTo(THUMB_LINE_PX));
+    expect(widths.length).toBe(1);
+    expect((THUMB_LINE_PX * TILE_CSS) / THUMB_WIDTH).toBeGreaterThanOrEqual(1.75);
+  } finally {
+    (globalThis as { Path2D?: unknown }).Path2D = OldPath;
+  }
+});
+
+test("converted words are never smaller than THUMB_TEXT_PX in the picture, however wide the view", () => {
+  const r = region("r", [], { rect: { x: 60, y: 100, w: 380, h: 30 } });
+  for (const scale of [0.8, 0.39, 0.15]) expect(resultSize(r, 1, scale) * scale).toBeGreaterThanOrEqual(THUMB_TEXT_PX - 1e-9);
+  // In a tall box the page's own size stands.
+  expect(resultSize(region("r", [], { rect: { x: 0, y: 0, w: 300, h: 44 } }), 1, 0.8)).toBeCloseTo(Math.max(44 / 1.3, THUMB_TEXT_PX / 0.8));
 });

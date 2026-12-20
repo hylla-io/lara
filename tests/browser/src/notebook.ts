@@ -202,8 +202,10 @@ export async function openMore(page: Page): Promise<void> {
   if (!(await page.locator("#nb-more").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#nb-more > summary");
 }
 
-/** Opens one of the panel's closed rows (paper on the first level; page-more, settings, deleted-pages and erased-ink inside More). */
+/** Opens one of the panel's closed rows (paper on the first level; page-more, pen-more (settings opens it) and erased-ink inside More). */
 export async function openRow(page: Page, id: string): Promise<void> {
+  // Fingers, clean-up and how much ink are in the one "Pen and fingers" row now (ink-page.ts fingerSets).
+  if (id === "settings") return openPenRow(page);
   await openMenu(page);
   if (id !== "paper") await openMore(page);
   if (!(await page.locator("#" + id).evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#" + id + " > summary");

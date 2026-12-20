@@ -72,6 +72,7 @@ import { readerRoomSteps } from "./reader-room.ts";
 import { pagesSafetySteps } from "./pages-safety.ts";
 import { sectionObjectSteps } from "./section-objects.ts";
 import { textSizeSteps } from "./text-size.ts";
+import { notebookCriticSteps } from "./notebook-critic.ts";
 
 const unit = (name: string, run: (c: UnitContext) => Promise<void>): Unit => ({ name, file: name.split(":")[0]!, run });
 
@@ -172,6 +173,8 @@ export const UNITS: readonly Unit[] = [
   unit("section-objects", (c) => sectionObjectSteps(c.suite, c.browser, c.shots)),
   // Text big enough to read on the iPad: the notebook, the Library, Settings and My hand.
   unit("text-size", (c) => textSizeSteps(c.suite, c.browser, c.shots)),
+  // The notebook as a demanding designer saw it: one switch and one primary on a card, solid sheets, no repeats, on its own server.
+  unit("notebook-critic", (c) => notebookCriticSteps(c.suite, c.browser, c.shots)),
 ];
 
 const TIMINGS = join(import.meta.dir, "..", "timings.json");

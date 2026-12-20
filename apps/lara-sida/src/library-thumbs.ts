@@ -4,8 +4,8 @@
  * that has none yet. Only what changed is drawn: a cheap signature of the page is kept per device,
  * and a page whose signature is the one last drawn is not drawn again.
  *
- * The picture is the top of the page at the width of its ink (at least MIN_WORLD units, so a single
- * line is not blown up), 480 x 360 pixels, a PNG of at most 40 KB (smaller sizes are tried when it is
+ * The picture fits the written part, not the whole page: the ink's left and top edge, wide enough for its width and,
+ * up to TALL_FIT times that, its height (at least MIN_WORLD units, so a single line is not blown up), 480 x 360 pixels, a PNG of at most 40 KB (smaller sizes are tried when it is
  * larger). A page that follows light and dark is drawn on white, the ink as it shows on white; the
  * Library turns it over in dark.
  *
@@ -27,8 +27,15 @@ export const THUMB_SIZES: readonly (readonly [number, number])[] = [[480, 360], 
 export const SETTLE_MS = 2500;
 /** Room around the ink, in canvas units. */
 export const THUMB_PAD = 24;
-/** The narrowest stretch of canvas a preview shows, in canvas units. */
-export const MIN_WORLD = 900;
+/**
+ * The narrowest stretch of canvas a preview shows, in canvas units: about half an iPad page, so a few lines of
+ * handwriting fill the tile and read at card size, while one short line is not blown up.
+ */
+export const MIN_WORLD = 600;
+/** How much wider than the ink the view may grow to show all of the ink's height; a long page shows its top. */
+export const TALL_FIT = 1.25;
+/** The least size of a converted result's words in a preview, in image pixels (about 7 CSS px on a tile). */
+export const THUMB_TEXT_PX = 18;
 /** Where this device keeps the signature last drawn for each page. */
 export const sigKey = (page: string): string => "lara-thumb-sig:" + page;
 
@@ -117,29 +124,38 @@ export interface ThumbPlan {
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
-/** Where the preview looks: the ink's left and top edge, at the ink's width (or MIN_WORLD); the paper behind. */
+/**
+ * Where the preview looks: the ink's left and top edge; wide enough for the ink's width (never under MIN_WORLD) and,
+ * when the ink is tall, for its height too, up to TALL_FIT times that width; the paper behind.
+ */
 export function thumbPlan(s: ThumbSnapshot, width = THUMB_WIDTH, height = THUMB_HEIGHT): ThumbPlan {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
+  let maxY = -Infinity;
   for (const st of s.strokes) {
     for (const p of st.samples) {
       if (p.x < minX) minX = p.x;
       if (p.y < minY) minY = p.y;
       if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
     }
   }
   for (const r of s.regions) {
     minX = Math.min(minX, r.rect.x);
     minY = Math.min(minY, r.rect.y);
     maxX = Math.max(maxX, r.rect.x + r.rect.w);
+    maxY = Math.max(maxY, r.rect.y + r.rect.h);
   }
   if (!Number.isFinite(minX)) {
     minX = 0;
     minY = 0;
     maxX = MIN_WORLD;
+    maxY = 0;
   }
-  const span = Math.max(MIN_WORLD, maxX - minX + 2 * THUMB_PAD);
+  const across = Math.max(MIN_WORLD, maxX - minX + 2 * THUMB_PAD);
+  const down = ((maxY - minY + 2 * THUMB_PAD) * width) / height;
+  const span = Math.max(across, Math.min(down, across * TALL_FIT));
   const paper = s.paper !== null && HEX.test(s.paper) ? s.paper.toLowerCase() : "auto";
   return { width, height, scale: width / span, x: minX - THUMB_PAD, y: minY - THUMB_PAD, background: paper === "auto" ? "#ffffff" : paper, paper };
 }
@@ -220,17 +236,25 @@ export function paintThumb(s: ThumbSnapshot, plan: ThumbPlan, painter: Painter):
   for (const r of results) {
     painter.rect(r.rect.x, r.rect.y, r.rect.w, r.rect.h, plan.background);
     const lines = resultLines(r.result!);
-    const size = Math.max(12, Math.min(34, r.rect.h / Math.max(1, lines.length) / 1.3));
-    lines.forEach((l, i) => painter.text(l, r.rect.x + 6, r.rect.y + size * (1.1 + i * 1.3), size, words, Math.max(10, r.rect.w - 12)));
+    const size = resultSize(r, lines.length, plan.scale);
+    lines.forEach((l, i) => painter.text(l, r.rect.x + 6, r.rect.y + size * (1.1 + i * 1.3), size, words, textRoom(r, plan)));
   }
   // "Both": the ink stays and the result shows just under it, as the page sets it.
   for (const r of beside) {
     const lines = resultLines(r.result!);
-    const size = Math.max(12, Math.min(34, r.rect.h / Math.max(1, lines.length) / 1.3));
+    const size = resultSize(r, lines.length, plan.scale);
     const top = r.rect.y + r.rect.h + 8;
-    lines.forEach((l, i) => painter.text(l, r.rect.x + 6, top + size * (1.1 + i * 1.3), size, words, Math.max(10, r.rect.w - 12)));
+    lines.forEach((l, i) => painter.text(l, r.rect.x + 6, top + size * (1.1 + i * 1.3), size, words, textRoom(r, plan)));
   }
 }
+
+/** A result's words' size in canvas units: as the page sets them in their box, but never under THUMB_TEXT_PX in the picture. */
+export function resultSize(r: Region, lines: number, scale: number): number {
+  return Math.max(12, Math.min(34, r.rect.h / Math.max(1, lines) / 1.3), THUMB_TEXT_PX / scale);
+}
+
+/** How far a result's words may run, in canvas units: to the picture's right edge, so they are never squeezed into their box. */
+const textRoom = (r: Region, plan: ThumbPlan): number => Math.max(10, r.rect.w - 12, plan.x + plan.width / plan.scale - r.rect.x - 12);
 
 /** The least width a line of ink has in a preview, in image pixels: a tile shows the 480 px image at about 190 CSS px, so 5 stays near 2 px on screen. */
 export const THUMB_LINE_PX = 5;

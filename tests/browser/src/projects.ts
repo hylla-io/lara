@@ -222,6 +222,8 @@ export async function projectSteps(suite: Suite, browser: Browser, base: string,
         return v.removed.some((p) => p.id === id) && v.items["page:" + pg] === "notes";
       });
       await page.locator('#lib-toast [data-act="undo-project-delete"]').waitFor({ state: "visible" });
+      // The toast says the act and offers Undo; where the notes went is said once, in Recently deleted.
+      assert(((await page.textContent("#lib-toast .t")) ?? "") === "Deleted Matematik " + name + ".", "the toast says: " + (await page.textContent("#lib-toast .t")));
       await still(page);
       await page.screenshot({ path: join(shots, name + "-projects-deleted-undo.png") });
       await page.click('#lib-toast [data-act="undo-project-delete"]');
@@ -234,6 +236,10 @@ export async function projectSteps(suite: Suite, browser: Browser, base: string,
       await page.click("#lib-deleted");
       const restore = page.locator('#lib-deleted-list [data-act="project-restore"][aria-label="Restore Matematik ' + name + '"]');
       await restore.waitFor({ state: "visible" });
+      // Each fact once: the days kept and where the project's notes wait, in the line over the list; the row adds nothing.
+      const said = await page.locator("#lib-main").innerText();
+      assert(said.split("30").length - 1 === 1, "Recently deleted says 30 days more than once: " + said);
+      assert(said.split("in Notes").length - 1 === 1, "Recently deleted says where the notes are more than once: " + said);
       await checkKeyboard(page, "recently deleted " + name);
       await still(page);
       await page.screenshot({ path: join(shots, name + "-projects-recently-deleted.png") });

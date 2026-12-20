@@ -15,7 +15,7 @@ import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
 import { READ_WORDS, thinkWords } from "../../../apps/lara-delat/src/index.ts";
-import { dollars } from "../../../apps/lara-sida/src/settings-data.ts";
+import { plainCost } from "../../../apps/lara-sida/src/read-by.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { chooseTool, draw, openCard } from "./notebook.ts";
 import { penLine } from "./strokes.ts";
@@ -146,9 +146,10 @@ export async function readerRoomSteps(suite: Suite, browser: Browser, shots: str
         assert(JSON.stringify(sent[0]!.provider) === JSON.stringify({ order: PROVIDERS, only: PROVIDERS, allow_fallbacks: false }), "routing: " + JSON.stringify(sent[0]!.provider));
         await openCard(page, r.id);
         const card = page.locator("#card-" + r.id);
-        await card.locator("details.more > summary").click();
-        const more = (await card.locator("details.more").textContent()) ?? "";
-        assert(more.includes("Read by " + READ_MODEL + " · " + dollars(0.0019 + 0.00016) + ".") && more.includes("Served by Wafer."), "the chain's cost on the card: " + more);
+        // The chain's cost, both calls, in plain words once; who served it behind Where it goes.
+        const more = (await card.textContent()) ?? "";
+        const readBy = ((await card.locator(".read-by").textContent()) ?? "").trim();
+        assert(readBy.startsWith("Read by ") && readBy.endsWith(" · " + plainCost(0.0019 + 0.00016) + ".") && !readBy.includes(READ_MODEL) && ((await card.locator("details.route").textContent()) ?? "").includes("Served by Wafer."), "the chain's cost on the card: " + more);
         await page.screenshot({ path: join(shots, name + "-reader-room-converted.png") });
         noErrors(watch, "room good " + name);
       });

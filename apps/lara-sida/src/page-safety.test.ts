@@ -50,3 +50,12 @@ test("erased ink reads newest first and says how much and when", () => {
   expect(list.map((g) => erasedWords(g, now))).toEqual(["1 stroke, just now", "2 strokes, 3 minutes ago"]);
   expect([agoWords(now - 3_600_000, now), agoWords(now - 2 * DAY, now), agoWords(now - DAY, now)]).toEqual(["1 hour ago", "2 days ago", "yesterday"]);
 });
+
+test("erased ink: rows that would read the same are one row, with all their strokes", async () => {
+  const { erasedRows, erasedWords } = await import("./page-safety.ts");
+  const now = Date.UTC(2026, 11, 20, 12, 0, 0);
+  const rows = erasedRows([{ id: "a", time: now - 5_000, ids: ["s1"] }, { id: "b", time: now - 9_000, ids: ["s2"] }, { id: "c", time: now - 3 * 3_600_000, ids: ["s3", "s4"] }], now);
+  expect(rows.map((r) => erasedWords(r, now))).toEqual(["2 strokes, just now", "2 strokes, " + erasedWords({ id: "c", time: now - 3 * 3_600_000, ids: ["x"] }, now).split(", ")[1]]);
+  expect(rows[0]!.ids).toEqual(["s1", "s2"]);
+  expect(new Set(rows.map((r) => erasedWords(r, now))).size).toBe(rows.length);
+});

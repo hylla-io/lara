@@ -124,8 +124,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "The Pencil writes, fingers move the page; two fingers undo, three redo; pinch to zoom, twist to turn.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "5827b5d56854538ee7efd502612988729dfa2d9218ebde8058a254f74e574dc4",
-    "estimateMs": 63496,
+    "hash": "9e99c9951c1387f1877522ea8c2a4318df6550c2f988639f25c0336660b08bfb",
+    "estimateMs": 62769,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -164,8 +164,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "With a keyboard, Command Z undoes, and Shift Command Z redoes. The square brackets turn the page, and backslash stands it up."
       },
       {
-        "title": "To draw with a finger, open the menu, then More, then Pen…",
-        "say": "To draw with a finger, open the menu, then More, then Pen and fingers. Finger draws stays off until you turn it on."
+        "title": "To draw with a finger, tap the Pen, then All pen settings",
+        "say": "To draw with a finger, tap the Pen, then All pen settings. Finger draws stays off until you turn it on."
       }
     ]
   },
@@ -276,8 +276,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "What you converted: open it, see your ink, move it, convert it again, copy or delete it.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "e12b91f23fbe752644515e904bc0601994710f65ab2a3c91145678dde6e00c33",
-    "estimateMs": 44788,
+    "hash": "8b00e7768bbae2c319f1ed72e5eaab962e82880e1690a54a2f621640da79f1a7",
+    "estimateMs": 44425,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -292,8 +292,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Tap it with a finger. A light frame and one small handle appear. Tap the handle to open its card."
       },
       {
-        "title": "Show my ink brings your writing back",
-        "say": "Show my ink brings your writing back."
+        "title": "My ink brings your writing back",
+        "say": "My ink brings your writing back."
       },
       {
         "title": "Tap it once more, and the result is back",
@@ -364,8 +364,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Ask the tutor about a section, or have it made into a short explainer.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "6ebda03e74f1ee863177a1279efbe83c5b2ed9d7391c97ed32887f468e14f928",
-    "estimateMs": 48763,
+    "hash": "5a59b2b32ec8097bbb2fc6a233b5e95c27dab23170f40c20920f261596ee4c34",
+    "estimateMs": 47673,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -376,8 +376,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "This section was converted to text. Tap the section, and a small handle appears. Tap the handle."
       },
       {
-        "title": "Open More, then tap Ask about this",
-        "say": "Open More, then tap Ask about this. The Agent opens on Explain, about this section."
+        "title": "Tap Ask about this",
+        "say": "Tap Ask about this. The Agent opens on Explain, about this section."
       },
       {
         "title": "The sheet says what is sent: only the text of this section,…",
@@ -388,8 +388,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Type your question, and press Return. The answer comes beside your page."
       },
       {
-        "title": "Explain this, under More, makes a short animated explainer…",
-        "say": "Explain this, under More, makes a short animated explainer of the same section."
+        "title": "Explain this to me makes a short animated explainer of the…",
+        "say": "Explain this to me makes a short animated explainer of the same section."
       },
       {
         "title": "First it says what it is about, and what it costs",

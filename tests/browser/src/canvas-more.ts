@@ -135,20 +135,20 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
     noErrors(watch, "corrections");
   });
 
-  await suite.step("canvas: a text section shows as my ink, typed or in my hand; with no hand stored, a link to the My hand page", async () => {
-    // The card's head holds one toggle, "Show my ink"; In my hand and side by side are in its More.
-    const head = await page.locator("#overlay .result:not([hidden]) .result-head button").allTextContents();
-    assert(head.join("|") === "Show my ink", "the card's head: " + head.join("|"));
-    const others = await page.locator('#overlay .result:not([hidden]) [role="group"][aria-label="Show"] button').allTextContents();
-    assert(others.join("|") === "In my hand|Side by side with my ink", "More's show choices: " + others.join("|"));
-    const more = page.locator("#overlay .result:not([hidden]) details.more");
-    if (!(await more.evaluate((d: HTMLDetailsElement) => d.open))) await more.locator("> summary").click();
+  await suite.step("canvas: a text section shows as my ink, typed or both; with no hand stored, In my hand is not offered", async () => {
+    // The card's head holds one switch: Typed, My ink, Both; In my hand joins it only once a hand is stored.
+    const head = await page.locator("#overlay .result:not([hidden]) .result-head .view-seg button").allTextContents();
+    assert(head.join("|") === "Typed|My ink|Both", "the card's head: " + head.join("|"));
     // The choice is kept on the server for every device: its PUT lands before the page is left.
     await Promise.all([
       page.waitForResponse((res) => res.url().endsWith("/api/canvas/region") && res.request().method() === "PUT"),
-      page.click('#overlay .result:not([hidden]) [data-act="show-hand"]'),
+      page.click('#overlay .result:not([hidden]) [data-act="show-both"]'),
     ]);
-    await page.locator('#overlay .result.in-hand a[href="/hand.html"]').waitFor();
+    await eventually("side by side", async () => (await page.getAttribute('#overlay .result:not([hidden]) [data-act="show-both"]', "aria-pressed")) === "true");
+    await Promise.all([
+      page.waitForResponse((res) => res.url().endsWith("/api/canvas/region") && res.request().method() === "PUT"),
+      page.click('#overlay .result:not([hidden]) [data-act="show-both"]'),
+    ]);
     await page.unroute("**/api/hand");
     noErrors(watch, "in my hand");
   });

@@ -232,8 +232,7 @@ export async function liveCheckSteps(suite: Suite, browser: Browser, shots: stri
           const again = await page.locator("#card-" + rid + ' [data-act="check-lean"]').count();
           assert((again === 1) === (id === "un" || id === "rd"), rid + ": Check again is " + (again === 1 ? "offered" : "missing"));
           if (id === "rf") {
-            await page.locator("#card-" + rid + " .more > summary").click();
-            assert(/proved its negation with the tactic norm_num/.test(await page.locator("#card-" + rid + " .more .body").innerText()), "More does not name the tactic");
+            assert(/proved its negation with the tactic norm_num/.test(await page.locator("#card-" + rid + " .card-facts").innerText()), "the card does not name the tactic");
             await shot("lean-false");
           }
           await page.keyboard.press("Escape");

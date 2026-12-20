@@ -244,19 +244,19 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       const rid = (await plate.getAttribute("data-plate")) ?? "";
       await openCard(page, rid);
       const card = page.locator("#card-" + rid);
-      // "Show my ink" brings the ink back and takes it away again; side by side is in More.
+      // One switch: My ink brings the ink back and takes it away again; Both puts them side by side.
       await card.locator('[data-act="show-ink"]').click();
       await eventually("show my ink", async () => (await card.locator('[data-act="show-ink"]').getAttribute("aria-pressed")) === "true");
       await card.locator('[data-act="show-ink"]').click();
       await eventually("the result again", async () => (await card.locator('[data-act="show-ink"]').getAttribute("aria-pressed")) === "false");
-      await card.locator("details.more > summary").click();
       await card.locator('[data-act="show-both"]').click();
       await eventually("side by side", async () => (await card.locator('[data-act="show-both"]').getAttribute("aria-pressed")) === "true");
       await card.locator('[data-act="show-both"]').click();
-      if (!(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open))) await card.locator("details.more > summary").click();
-      assert(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open), "More did not open");
+      await eventually("in place again", async () => (await card.locator('[data-act="show-both"]').getAttribute("aria-pressed")) === "false");
+      // A picture is read by no model: the card says so once.
+      assert(((await card.locator(".read-by").textContent()) ?? "") === "Kept as a picture. No model read it.", "the picture's line: " + (await card.locator(".read-by").textContent()));
       await page.screenshot({ path: join(shots, name + "-notebook-picture.png") });
-      // What the dot opened before converting is kept in More: the convert sheet again, and its close.
+      // What the dot opened before converting is in the card's list: the convert sheet again, and its close.
       await card.locator('[data-act="convert-again"]').click();
       await page.locator("#region-menu").waitFor();
       assert(!(await card.isVisible()), "the card stayed open under the sheet");
@@ -290,9 +290,7 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       assert(((await page.textContent("#overlay .lines li.bad .why")) ?? "").includes("line 2"), "the line that does not follow has no reason");
       assert((await page.textContent("#overlay .result-foot .k")) === "1 of 2 steps follow. Line 3 does not.", "the summary is wrong");
       await eventually("the focus stays on the primary", async () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.act === "check-steps"));
-      await page.click("#overlay .result details.more > summary");
-      await page.locator("#overlay pre.source").waitFor();
-      await page.click('#overlay .result details.more [data-act="edit"]');
+      await page.click('#overlay .result .card-acts [data-act="edit"]');
       await page.locator("#overlay .fix textarea").waitFor();
       await page.locator("#overlay .fix").getByRole("button", { name: "Cancel" }).click();
       await page.screenshot({ path: join(shots, name + "-notebook-checked.png") });

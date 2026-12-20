@@ -49,10 +49,9 @@ export default tutorial({
     {
       beats: [
         {
-          say: "Open More, then tap Ask about this.",
+          say: "Tap Ask about this.",
           do: async (page, kit) => {
             const card = page.locator("#card-" + SID);
-            await kit.tap(card.locator("details.more > summary"));
             await kit.tap(card.locator('[data-act="ask"]'));
             await page.locator("#note-form").waitFor({ state: "visible" });
           },
@@ -97,13 +96,12 @@ export default tutorial({
     {
       beats: [
         {
-          say: "Explain this, under More, makes a short animated explainer of the same section.",
+          say: "Explain this to me makes a short animated explainer of the same section.",
           do: async (page, kit) => {
             await kit.tap('#note-tutor [data-act="close-tutor"]');
             await page.locator("#note-tutor").waitFor({ state: "hidden" });
             const card = page.locator("#card-" + SID);
             if (!(await card.isVisible())) await kit.openHandle(handle);
-            if (!(await card.locator("details.more").evaluate((d) => (d as HTMLDetailsElement).open))) await kit.tap(card.locator("details.more > summary"));
             await kit.tap(card.locator('[data-act="explain"]'));
             await page.waitForURL(/\/paj\.html#make\?/);
           },

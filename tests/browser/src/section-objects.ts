@@ -300,7 +300,7 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           const hb = (await page.locator(handle(id)).boundingBox())!;
           assert(hb.width >= 44 && hb.height >= 44, "the handle is smaller than 44 points: " + JSON.stringify(hb));
           await page.screenshot({ path: join(shots, tag + "-objects-picked.png") });
-          // The handle opens its card: Show my ink, Convert again, More.
+          // The handle opens its card: its view switch (My ink), and its list (Convert again).
           await page.click(handle(id));
           await page.locator("#card-" + id).waitFor({ state: "visible" });
           assert(await page.locator("#card-" + id + ' [data-act="show-ink"]').isVisible(), "the card has no Show my ink");
@@ -510,8 +510,7 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           await page.click('#card-h105 [data-act="show-ink"]');
           await eventually("hidden again", async () => ((await page.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 40 strokes"), 15_000);
           await still("Hiding my ink");
-          // Convert again: from the card's closed More row, the convert sheet opens beside the section.
-          await page.click("#card-h105 details.more > summary");
+          // Convert again: a row of the card's list; the convert sheet opens beside the section.
           await page.click('#card-h105 [data-act="convert-again"]');
           await page.locator("#region-menu").waitFor({ state: "visible" });
           await onScreen(page, "#region-menu", "the convert sheet");

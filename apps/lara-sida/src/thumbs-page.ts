@@ -29,16 +29,22 @@ const local = {
   },
 };
 
+/** The most a preview's body may be to go with keepalive at any time: under the browser's 64 KB, with room for another send. */
+const KEEPALIVE_ROOM = 48_000;
+
 /** Sends a drawn preview; resolves whether the server (or the device, inside ro) kept it. */
 export async function sendThumb(page: string, s: ThumbSnapshot, leaving: boolean): Promise<boolean> {
   const t = makeThumb(s);
   if (t === null) return false;
   try {
+    const body = JSON.stringify({ of: page, png: t.png, paper: t.paper, strokes: t.strokes });
+    // Kept alive whenever the browser allows it (64 KB a page, all such sends at once): a preview on its way when the
+    // page is left is written all the same, not cut off with the page.
     const res = await send(API_LIBRARY_THUMB, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ of: page, png: t.png, paper: t.paper, strokes: t.strokes }),
-      ...(leaving ? { keepalive: true } : {}),
+      body,
+      ...(leaving || body.length <= KEEPALIVE_ROOM ? { keepalive: true } : {}),
     });
     return res.ok;
   } catch {

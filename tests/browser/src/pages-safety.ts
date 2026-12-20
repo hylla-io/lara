@@ -139,10 +139,9 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
       await page.waitForLoadState("networkidle");
       assert((await drawnCount(page)) === 1, "the pen drew on a deleted page");
       assert((await stored(page, base, "p1")) === 1, "a stroke reached the server on a deleted page");
-      // It is under ≡ › More › Recently deleted.
-      await openRow(page, "deleted-pages");
-      await page.locator('#deleted-pages-list [data-act="page-restore"]').first().waitFor();
-      assert((await page.locator('#deleted-pages-list [aria-label="Restore Page 1"]').count()) === 1, "Page 1 is not under Recently deleted");
+      // Recently deleted is the Library's alone: the menu keeps no second list.
+      await openMenu(page);
+      assert((await page.locator("#deleted-pages").count()) === 0, "Recently deleted is in the menu as well as in the Library");
       await closeMenu(page);
       for (const [name, viewport] of [["ipad", IPAD], ["phone", PHONE]] as const) {
         for (const scheme of ["light", "dark"] as const) {
@@ -150,11 +149,6 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
           await page.emulateMedia({ colorScheme: scheme });
           await still(page);
           await page.screenshot({ path: join(shots, "pages-deleted-banner-" + name + "-" + scheme + ".png") });
-          await openRow(page, "deleted-pages");
-          await page.locator("#deleted-pages-list").scrollIntoViewIfNeeded();
-          await still(page);
-          await page.screenshot({ path: join(shots, "pages-recently-deleted-" + name + "-" + scheme + ".png") });
-          await closeMenu(page);
         }
       }
       await page.setViewportSize(IPAD);

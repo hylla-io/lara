@@ -156,10 +156,10 @@ export interface ConvertChoice {
 export const CONVERT_CHOICES: readonly ConvertChoice[] = [
   { want: "text", label: "Text", note: "Plain words you can search and edit", action: "Convert to text" },
   { want: "latex", label: "LaTeX", note: "Typeset lines; then check each step", action: "Convert to LaTeX" },
-  { want: "lean", label: "Lean", note: "A Lean 4 statement, checked by Lean", action: "Convert to Lean" },
+  { want: "lean", label: "Lean", note: "A statement Lean can check", action: "Convert to Lean" },
   { want: "graph", label: "Graph", note: "Boxes and arrows from a sketched diagram", action: "Convert to a graph" },
   { want: "image", label: "Picture", note: "A tidy image; no model reads it", action: "Keep as a picture" },
-  { want: "auto", label: "Let the reader choose", note: "Text, LaTeX or a graph, as the writing looks", action: "Convert" },
+  { want: "auto", label: "Let Lära choose", note: "Text, LaTeX or a graph, as the writing looks", action: "Convert" },
 ];
 
 /** What the reader is, as far as the server said (GET /api/config); null when it did not say. */
@@ -204,12 +204,25 @@ export function stateWords(region: Region): string {
  * being tried again, or a failed conversion with "Try again" as its one action (none when trying
  * again cannot help today: the cap, or no key). Null for a section at rest.
  */
-export function regionStatus(region: Pick<Region, "state" | "error" | "progress">): { readonly text: string; readonly retry: boolean } | null {
+export function regionStatus(region: Pick<Region, "state" | "error" | "progress">): { readonly text: string; readonly retry: boolean; readonly route?: string } | null {
   if (region.state === "converting") return region.progress ? { text: region.progress, retry: false } : null;
   if (region.state !== "failed") return null;
-  const text = stateWords(region as Region) + ".";
+  // Who served it (a provider and what it said) waits behind "Where it goes"; the line says only what it means.
+  const { head, route } = providerApart(stateWords(region as Region) + ".");
   const cannot = /daily cap|no working key/u.test(region.error ?? "");
-  return { text, retry: !cannot };
+  return { text: head, retry: !cannot, ...(route !== null ? { route } : {}) };
+}
+
+/**
+ * A reader's sentence with its provider part taken out: "The reading service is busy right now (provider: Wafer is
+ * rate-limited). Your ink is safe." is "The reading service is busy right now. Your ink is safe." with "Wafer is
+ * rate-limited." kept apart. A sentence with none is kept whole.
+ */
+export function providerApart(text: string): { readonly head: string; readonly route: string | null } {
+  const m = /\s*\((?:provider|via|from)\s*:\s*([^)]*)\)/iu.exec(text);
+  if (m === null) return { head: text, route: null };
+  const said = m[1]!.trim().replace(/\.$/u, "");
+  return { head: (text.slice(0, m.index) + text.slice(m.index + m[0].length)).replace(/\s+([.,;])/gu, "$1"), route: said === "" ? null : said.charAt(0).toUpperCase() + said.slice(1) + "." };
 }
 
 // ---- doubts ---------------------------------------------------------------------------------
@@ -289,20 +302,6 @@ function withText(result: RegionResult, f: (s: string) => string): RegionResult 
   if (result.kind === "lean" && result.lean) return { ...base, lean: { statement: f(result.lean.statement), checked: "not-run" } };
   return base;
 }
-
-/**
- * The hint beside a converted card's closed More row: what opening it gives. Short enough to stay on
- * one line in a card at iPad and phone widths; the source's kind is named inside, not here.
- */
-export function moreHint(o: { readonly source: boolean; readonly edit: boolean; readonly convertAgain: boolean; readonly ask?: boolean }): string {
-  // In the order the More holds them: the source first, then asking the tutor, then the section's own actions. The hint
-  // stays one short line: "ask" is named only when it still fits.
-  const words = (ask: boolean): string => [o.source ? "source" : "", o.edit ? "edit" : "", ask ? "ask" : "", o.convertAgain ? "convert again, remove" : "remove"].filter((s) => s !== "").join(", ");
-  return o.ask === true && words(true).length <= MORE_HINT_MAX ? words(true) : words(false);
-}
-
-/** The longest a card's closed More hint may be, so it stays on one line at phone width. */
-export const MORE_HINT_MAX = 36;
 
 /** Lean read the statement and no truth attempt was made (an older check, or the service did not try). */
 export const LEAN_READ_ONLY = "Lean can read this statement. It has not checked whether it is true.";

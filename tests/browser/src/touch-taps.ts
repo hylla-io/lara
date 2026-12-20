@@ -8,7 +8,7 @@
  *   status word ("Undone", "Redone") that takes no press: a press where it shows leaves no mark,
  *   with "Draw with a finger" on too.
  * - Two or three fingers held still undo or redo again and again, faster, until a finger lifts
- *   ("Undone 8"); the hold never moves, zooms or turns the page. A two-finger drag pans, a pinch
+ *   ("Undid 8 steps"); the hold never moves, zooms or turns the page. A two-finger drag pans, a pinch
  *   zooms, a twist past 8° turns: each told apart, none undoes, none leaves a mark.
  * - A press that begins on a host control over the page (appletHost.overlays, host-overlays.ts), on
  *   the status word or on a guide box's frame never draws, with "Draw with a finger" on.
@@ -26,8 +26,8 @@ import { startServer } from "./server.ts";
 import { penLine } from "./strokes.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
-const HINT = "Write with Apple Pencil. To draw with a finger: ≡ → More.";
-const HINT_PHONE = "Fingers move the page. To draw with a finger: ≡ → More.";
+const HINT = "Write with Apple Pencil. Fingers move the page.";
+const HINT_PHONE = "Fingers move the page.";
 
 /** The strokes the canvas names in its label, read after two frames: the page writes the label in its next frame. */
 const count = async (page: Page): Promise<number> => {
@@ -209,15 +209,17 @@ export async function touchTapSteps(suite: Suite, browser: Browser, shots: strin
         await page.evaluate(fire, tapEvents([[x0 + 60, 520]]));
         assert((await count(page)) === 0, "a finger tap drew a dot");
         const words = phone ? HINT_PHONE : HINT;
-        await eventually("the one calm line", async () => ((await page.textContent("#finger-hint")) ?? "") === words && (await page.locator("#finger-hint").isVisible()));
+        await eventually("the one calm line", async () => ((await page.textContent("#finger-hint-words")) ?? "") === words && (await page.locator("#finger-hint").isVisible()));
         const hint = page.locator("#finger-hint");
-        assert((await hint.getAttribute("aria-live")) === "polite", "the line is not polite to a screen reader");
-        assert((await hint.evaluate((e) => getComputedStyle(e).pointerEvents)) === "none", "the line takes presses");
-        assert((await hint.locator("button, a").count()) === 0, "the line holds a control");
+        assert((await page.getAttribute("#finger-hint-words", "aria-live")) === "polite", "the line is not polite to a screen reader");
+        // Its two answers, one tap each: turn finger drawing on here, or put the line away.
+        const acts = await hint.locator("button").allInnerTexts();
+        assert(acts.join("|") === "Draw with a finger|Got it", "the line offers: " + acts.join("|"));
         await eventually("the line fully in", async () => (await hint.evaluate((e) => getComputedStyle(e).opacity)) === "1");
         await page.screenshot({ path: join(shots, name + "-touch-hint.png") });
-        // Once per device: after a reload, a tap shows nothing.
-        await eventually("the line goes", async () => !(await hint.isVisible()), 8000);
+        // Got it puts it away; once per device: after a reload, a tap shows nothing.
+        await hint.locator('[data-act="finger-got-it"]').click();
+        await hint.waitFor({ state: "hidden" });
         await page.reload();
         await page.locator("#ink").waitFor();
         await page.evaluate(fire, tapEvents([[x0 + 60, 520]]));
@@ -399,17 +401,17 @@ export async function touchTapSteps(suite: Suite, browser: Browser, shots: strin
         let id = (ids += 10);
         await page.evaluate(fire, downEvents(pair, id));
         await eventually("the hold undid all eight", async () => (await count(page)) === 0, 8000);
-        assert((await page.textContent("#tap-toast")) === "Undone 8", "the word is not Undone 8: " + (await page.textContent("#tap-toast")));
+        assert((await page.textContent("#tap-toast")) === "Undid 8 steps", "the word is not Undid 8 steps: " + (await page.textContent("#tap-toast")));
         // Fingers that drift during the hold move nothing.
         await page.evaluate(fire, [{ type: "pointermove", id, kind: "touch", x: x0 + 120, y: 700 }, { type: "pointermove", id: id + 1, kind: "touch", x: x0 + 220, y: 710 }] as Ev[]);
         await page.evaluate(fire, upEvents(pair, id));
         assert((await viewOf(page)) === v0 && (await turnOf(page)) === 0, "the hold moved the page: " + (await viewOf(page)) + " turn " + (await turnOf(page)));
-        await eventually("a screen reader hears the count once", async () => ((await page.textContent("#announce")) ?? "") === "Undone 8.");
+        await eventually("a screen reader hears the count once", async () => ((await page.textContent("#announce")) ?? "") === "Undid 8 steps.");
         const trio: [number, number][] = [[x0 + 40, 600], [x0 + 100, 610], [x0 + 160, 605]];
         id = (ids += 10);
         await page.evaluate(fire, downEvents(trio, id));
         await eventually("the hold redid all eight", async () => (await count(page)) === 8, 8000);
-        assert((await page.textContent("#tap-toast")) === "Redone 8", "the word is not Redone 8: " + (await page.textContent("#tap-toast")));
+        assert((await page.textContent("#tap-toast")) === "Redid 8 steps", "the word is not Redid 8 steps: " + (await page.textContent("#tap-toast")));
         await page.screenshot({ path: join(shots, name + "-touch-hold-redone.png") });
         await page.evaluate(fire, upEvents(trio, id));
         assert((await count(page)) === 8 && (await viewOf(page)) === v0, "the hold left a mark or moved the page");

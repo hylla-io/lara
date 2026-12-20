@@ -168,19 +168,18 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
       await pressDot(page, dot(0));
       await page.locator(card(0)).waitFor({ state: "visible" });
       assert((await page.getAttribute(dot(0), "aria-expanded")) === "true", "the dot does not say its card is open");
-      // The closed More row's hint stays on one line: an inline run that wraps has more than one box.
-      const hint = page.locator(card(0) + " .more > summary .muted");
-      assert(((await hint.textContent()) ?? "").startsWith("source"), "the More hint does not name the source first");
-      const lines = await hint.evaluate((e) => e.getClientRects().length);
-      assert(lines === 1, "the More hint wraps to " + lines + " lines");
+      // No closed More row listing its contents: one view switch at the head, one plain list at the foot.
+      assert((await page.locator(card(0) + " details.more").count()) === 0, "the card still has a More row");
+      assert((await page.locator(card(0) + " .result-head .view-seg").count()) === 1, "the card has no view switch at its head");
+      assert((await page.locator(card(0) + " .card-acts").count()) === 1, "the card has no plain list");
       await pressDot(page, dot(1));
       await page.locator(card(1)).waitFor({ state: "visible" });
       assert(await page.locator(card(0)).isHidden(), "the first card stayed open");
       assert((await openCards()) === 1, "more than one card is open");
       assert((await page.getAttribute(dot(0), "aria-expanded")) === "false", "the first dot still says open");
-      assert(await onTop(page, card(1) + " .result-head .k"), "the card's head is hidden");
+      assert(await onTop(page, card(1) + " .result-head .view-seg"), "the card's head is hidden");
       const c = await boxOf(page, card(1));
-      for (const s of sections) assert(!overlap(c, s), "the card covers a section's ink");
+      for (const s of sections) assert(!overlap(c, s), "the card covers a section's ink: " + JSON.stringify([c, s]));
       for (const i of [0, 1]) assert(!overlap(c, await boxOf(page, plateOf(i))), "the card covers result " + (i + 1));
       assert(!((await page.locator(card(1)).textContent()) ?? "").includes("x squared"), "the card repeats the result");
       await page.screenshot({ path: join(shots, name + "-cards-open.png") });
@@ -219,7 +218,14 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
       const math = await boxOf(page, plateOf(0) + " svg.math");
       assert(math.height > s.height * 0.3 && math.y + math.height <= s.y + s.height + 1, "the result is not fitted to its section: " + JSON.stringify(math));
       const below = await boxOf(page, plateOf(1));
-      for (const box of [sections[1]!, below]) assert(!overlap(await boxOf(page, card(0)), box), "the Result card covers the section below or its result");
+      // Beside or under its section where it fits; on a phone with no clear span that holds it, a bottom sheet with its own
+      // scroll (the critic's pass): then it covers neither its own section nor its dot, and stays wholly on the screen.
+      const cb = await boxOf(page, card(0));
+      if (name === "phone" && (await page.locator(card(0)).evaluate((e) => e.classList.contains("docked")))) {
+        assert(!overlap(cb, s) && !overlap(cb, await boxOf(page, dot(0))), "the docked card covers the section it is about, or its dot: " + JSON.stringify([cb, s]));
+        assert(cb.y >= 0 && cb.y + cb.height <= viewport.height + 0.5, "the docked card runs off the screen: " + JSON.stringify(cb));
+        assert(await page.locator(card(0)).evaluate((e) => e.scrollHeight <= e.clientHeight + 1 || getComputedStyle(e).overflowY === "auto" || getComputedStyle(e).overflowY === "scroll"), "the docked card is cut with no scroll of its own");
+      } else for (const box of [sections[1]!, below]) assert(!overlap(cb, box), "the Result card covers the section below or its result: " + JSON.stringify([cb, box]));
       assert(!overlap(p, below) && !overlap(p, sections[1]!), "the result covers the section below or its result");
       await page.screenshot({ path: join(shots, name + "-cards-result.png") });
       const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
@@ -230,9 +236,7 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
       await eventually("the ink shows again", async () => (await inkMask(page)).includes("1"));
       await page.click(card(0) + ' [data-act="show-ink"]');
       await page.locator(plateOf(0) + ":not(.near)").waitFor();
-      // Side by side, from More.
-      const more = page.locator(card(0) + " details.more");
-      if (!(await more.evaluate((d: HTMLDetailsElement) => d.open))) await more.locator("> summary").click();
+      // Side by side: Both, in the same switch.
       await page.click(card(0) + ' [data-act="show-both"]');
       await page.locator(plateOf(0) + ".near").waitFor();
       await page.click(card(0) + ' [data-act="show-both"]');

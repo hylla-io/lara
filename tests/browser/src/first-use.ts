@@ -27,8 +27,12 @@ import { penLine } from "./strokes.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
 const BUSY = "The reading service is busy. Trying again…";
-const BUSY_FINAL = "The reading service is busy right now (provider: Wafer is rate-limited). Your ink is safe. Try again.";
+const BUSY_FINAL = "The reading service is busy right now. Your ink is safe. Try again.";
+/** Who turned it away, behind the closed "Where it goes" under the busy words. */
+const BUSY_ROUTE = "Wafer is rate-limited.";
 const READ_MODEL = "vendor/reader-model";
+/** The model as the card says it: its human name. */
+const READ_WORDS = "Reader Model";
 
 /** The fake OpenRouter: busy (429, Retry-After 1, naming the provider Wafer) or answering with LaTeX. */
 function fakeOpenRouter() {
@@ -164,6 +168,7 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         await page.screenshot({ path: join(shots, name + "-first-busy-trying.png") });
         await eventually("the busy words, naming the provider, with Try again", async () => ((await status.textContent().catch(() => "")) ?? "").includes(BUSY_FINAL) && (await status.locator('[data-act="try-again"]').isVisible()), 25_000);
         assert((await status.locator("button").count()) === 1, "more than one action under the section");
+        assert(((await status.locator("details.route").textContent()) ?? "").includes(BUSY_ROUTE), "Where it goes does not name the provider: " + (await status.textContent()));
         assert((await count(page)) === 3, "the ink is not safe");
         await page.screenshot({ path: join(shots, name + "-first-busy-failed.png") });
         // Four tries, each turned away before it ran: booked at 0, with no estimate, so the daily cap is untouched.
@@ -188,11 +193,12 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         // One small handle opens the card: Show my ink, kept on the server for every device; More names the model, who served it and what it cost.
         await openCard(page, r.id);
         const card = page.locator("#card-" + r.id);
-        await card.locator("details.more > summary").click();
-        const moreSays = (await card.locator("details.more").textContent()) ?? "";
-        assert(moreSays.includes("Read by " + READ_MODEL + " · $0.0001."), "More does not say the model and what it cost: " + moreSays);
+        const cardSays = (await card.textContent()) ?? "";
+        // The model by its name and the cost in words, once; never its id or a price to four places.
+        assert(((await card.locator(".read-by").textContent()) ?? "") === "Read by " + READ_WORDS + " · under a cent.", "the card does not say the model and what it cost: " + cardSays);
+        assert(cardSays.split("Read by").length === 2 && !cardSays.includes(READ_MODEL) && !cardSays.includes("$0.0"), "the card repeats the model or shows its id: " + cardSays);
         // Who served it, behind a closed "Where it goes".
-        assert(((await card.locator("details.more details.route").textContent()) ?? "").includes("Served by Wafer."), "Where it goes does not say who served it: " + moreSays);
+        assert(((await card.locator("details.route").textContent()) ?? "").includes("Served by Wafer."), "Where it goes does not say who served it: " + cardSays);
         await page.screenshot({ path: join(shots, name + "-first-card.png") });
         await card.locator('[data-act="show-ink"]').click();
         await plate.waitFor({ state: "detached" });
@@ -351,7 +357,8 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         await draw(page, penLine([x0 + 20, 220], [x0 + 200, 230]));
         await eventually("a stroke", async () => (await count(page)) === 1);
         await openMenu(page);
-        assert(((await page.textContent("#page-rename")) ?? "").includes("pages-" + name), "the menu is not headed by the page's name: " + (await page.textContent("#page-rename")));
+        // A page with no name yet is "Untitled", as the Library says it: never its id.
+        assert(((await page.textContent("#page-rename")) ?? "").includes("Untitled") && !((await page.textContent("#page-rename")) ?? "").includes("pages-" + name), "the menu is not headed by the page's name: " + (await page.textContent("#page-rename")));
         await eventually("All saved shows in the menu", async () => ((await page.textContent(PANEL + " .menu-sync")) ?? "").includes("All saved"));
         await page.screenshot({ path: join(shots, name + "-first-menu.png") });
         await page.click("#page-rename");
@@ -387,7 +394,7 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         await page.click('#lib-toast [data-act="undo-delete"]');
         await tile.waitFor();
         await eventually("back on the server", async () => ((await (await page.request.get(base + "/api/pages")).json()) as { pages: { title: string }[] }).pages.some((p) => p.title === "Limits " + name));
-        // Deleted again: under Recently deleted, at the foot of the projects (on a phone, the first screen: ‹ Projects).
+        // Deleted again: under Recently deleted, at the foot of the projects (on a phone, the first screen: ‹ Library).
         await tile.locator(".lib-more").click();
         await page.click('#lib-menu [data-act="delete"]');
         await tile.waitFor({ state: "detached" });

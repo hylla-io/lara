@@ -206,8 +206,8 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         await fresh(page, base, pg);
         await openCard(page, sid);
         const card = page.locator("#card-" + sid);
-        await card.locator("details.more > summary").click();
-        await card.locator('[data-act="ask"]').waitFor({ state: "visible" });
+        // Ask and Explain are rows of the card's one plain list: no More to open first.
+        await card.locator('.card-acts [data-act="ask"]').waitFor({ state: "visible" });
         const explainHref = (await card.locator('[data-act="explain"]').getAttribute("href")) ?? "";
         assert(explainHref.startsWith("/paj.html#make?") && explainHref.includes("note=" + pg) && explainHref.includes("section=" + sid), "Explain this to me: " + explainHref);
         await card.locator('[data-act="ask"]').click();
@@ -255,7 +255,6 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         await fresh(page, base, pg);
         await openCard(page, pid);
         const card = page.locator("#card-" + pid);
-        if (!(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open))) await card.locator("details.more > summary").click();
         await card.locator('[data-act="ask"]').click();
         await page.locator("#note-form").waitFor({ state: "visible" });
         await page.fill("#note-q", "How do I solve this?");
@@ -314,7 +313,6 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         await fresh(page, base, pg);
         await openCard(page, sid);
         const card = page.locator("#card-" + sid);
-        if (!(await card.locator("details.more").evaluate((d: HTMLDetailsElement) => d.open))) await card.locator("details.more > summary").click();
         const link = card.locator('[data-act="explainers"]');
         await link.waitFor({ state: "visible" });
         assert((await link.textContent()) === "Explainers: 1" && (await link.getAttribute("href")) === "/paj.html#x/" + encodeURIComponent(id), "the explainers link: " + (await link.getAttribute("href")));

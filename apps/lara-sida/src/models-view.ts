@@ -9,7 +9,7 @@
 import { el, getJson, ok, sendJson } from "./dom.ts";
 import { deviceKeep } from "./device-keep.ts";
 import {
-  API_MODELS, CHANGE_IN, modelsFailedWords, type Choice, choiceOf, fallbacksChoice, isTypedModelId, type JobView, LOCAL_KEY, modelChoice, modelName, moveProvider, parseModels, priceOf, priceWords, providerName,
+  API_MODELS, CHANGE_IN, modelsFailedWords, type Choice, type Price, choiceOf, fallbacksChoice, isTypedModelId, type JobView, LOCAL_KEY, modelChoice, modelName, moveProvider, parseModels, priceOf, priceShort, priceWords, providerName,
   providersChoice, readLocal, routeChoice, savedWords, spendWords, summaryWords, toggleProvider, withLocal,
   thinkChoice,
 } from "./models-data.ts";
@@ -17,8 +17,13 @@ import { macReadCheck, thinkSwitch, withThinkWords } from "./models-think-view.t
 
 const OTHER = "__other__";
 
-/** "Price: $0.10 per million words", but "Price not known" said once, never "Price: Price not known". */
-const priceLine = (words: string): string => (/^price\b/i.test(words) ? words : "Price: " + words);
+/** The price line under the model list: "Price: $4 per million characters", "Price not known", "Free", "On your Claude plan, no charge per call". */
+function priceLine(p: Price): string {
+  if (p.kind === "unknown") return "Price not known";
+  if (p.kind === "free") return "Free";
+  if (p.kind === "subscription") return "On your Claude plan, no charge per call";
+  return "Price: " + priceShort(p);
+}
 
 /**
  * Where a choice can be kept on one device: the jobs the Mac runs for each request (reading, the tutor,
@@ -133,8 +138,9 @@ export function mountModels(
     const sid = id + "-model";
     const select = el("select", { class: "select", attrs: { id: sid } });
     const known = r.options.some((o) => o.model === j.model);
-    for (const o of r.options) select.append(new Option(modelName(o.model, o.name) + " — " + priceWords(o.price), o.model, false, o.model === j.model));
-    if (!known && j.model !== null) select.append(new Option(modelName(j.model, j.name) + " — " + priceWords(j.price), j.model, false, true));
+    // Each option is the model's name only; its price is said once, on the line below the list.
+    for (const o of r.options) select.append(new Option(modelName(o.model, o.name), o.model, false, o.model === j.model));
+    if (!known && j.model !== null) select.append(new Option(modelName(j.model, j.name), j.model, false, true));
     if (r.other) select.append(new Option("Other…", OTHER));
     const otherId = id + "-other";
     const input = el("input", { attrs: { id: otherId, type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false", placeholder: "vendor/model", "aria-describedby": id + "-said" } });
@@ -189,7 +195,7 @@ export function mountModels(
       const aid = id + "-add-fallback";
       const add = el("select", { class: "select", attrs: { id: aid } });
       add.append(new Option("Add a model to try next…", "", true, true));
-      for (const o of more) add.append(new Option(modelName(o.model, o.name) + " — " + priceWords(o.price), o.model));
+      for (const o of more) add.append(new Option(modelName(o.model, o.name), o.model));
       add.addEventListener("change", () => {
         if (add.value !== "") void change(j, fallbacksChoice(j, [...j.fallbacks!, add.value]));
       });
@@ -232,27 +238,27 @@ export function mountModels(
     const here = localChoices()[raw.job] !== undefined;
     const id = "m-" + raw.job;
     const spend = spendWords(j);
+    // At rest: the job, then its model and price once. Opened, the model and price are the list and the line under it,
+    // so the line at the top steps aside (lara.css, .m-sum) and nothing is said twice.
     const summary = el("summary", {}, [
       el("span", { class: "t" }, [
         el("b", { text: j.title }),
-        el("span", { class: "small muted", text: summaryWords(j) }),
-        ...(spend !== null ? [el("span", { class: "small", text: spend })] : []),
+        el("span", { class: "small muted m-sum", text: summaryWords(j) }),
+        ...(spend !== null ? [el("span", { class: "small m-spend", text: spend })] : []),
       ]),
       ...(here ? [el("span", { class: "mark local", text: "This device" })] : []),
     ]);
     const body: (HTMLElement | null)[] = [];
-    if (j.editable) {
-      body.push(routeField(j, id));
-      body.push(...modelField(j, id));
-    }
-    // The price line says what thinking does to cost and time when it is on (lara-delat think.ts).
-    if (j.route !== "same-as-tutor") body.push(el("p", { class: "small", attrs: { id: id + "-price" }, text: withThinkWords(priceLine(priceWords(priceOf(raw, j.route, j.model))), j) }));
+    if (j.editable) body.push(...modelField(j, id));
+    else if (j.model !== null && j.route !== "same-as-tutor") body.push(el("p", { class: "m-now", text: modelName(j.model, j.name) }));
+    else if (j.route === "same-as-tutor" && j.model !== null) body.push(el("p", { class: "m-now", text: modelName(j.model, j.name) + ", the tutor's choice" }));
+    // The price once, under the list; with what thinking does to cost and time when it is on (lara-delat think.ts).
+    const price = priceOf(raw, j.route, j.model);
+    if (j.route !== "same-as-tutor") body.push(el("p", { class: "small", attrs: { id: id + "-price" }, text: withThinkWords(priceLine(price), j) }));
     // "Let it think": a quiet switch on a chat model's row (also fixing's, which is otherwise chosen in Speech).
     body.push(thinkSwitch(j, id, (on) => void change(j, thinkChoice(j, on))));
-    if (j.editable) body.push(fallbackField(j, id), providerField(j));
-    body.push(el("p", { class: "small muted", text: j.sends }));
-    // The reading row's self-check: one built-in picture through the chain above.
-    if (raw.job === "read" && j.route !== null) body.push(macReadCheck(id));
+    // What is sent where, in one plain line.
+    if (j.sends !== "") body.push(el("p", { class: "small muted", attrs: { id: id + "-sends" }, text: j.sends }));
     // Chosen in another section (listening and fixing, in Speech): one editor for one setting, and a quiet link to it.
     if (j.changeIn !== null) {
       const to = CHANGE_IN[j.changeIn];
@@ -268,8 +274,21 @@ export function mountModels(
       });
       body.push(el("p", { class: "m-link" }, [link]));
     }
-    if (j.applies === "next-start" && j.editable) body.push(el("p", { class: "small muted", text: "A change is used from the next start of Lära on your Mac." }));
     body.push(...extra(raw.job));
+    // Details, closed: where it runs, the models tried next, the providers and their order, the day the price was read,
+    // and reading's Test. Opened on request only.
+    const more: (HTMLElement | null)[] = [];
+    if (j.editable) more.push(routeField(j, id));
+    if (j.route !== null && j.route !== "same-as-tutor" && j.where !== "" && (!j.editable || j.routes.length < 2)) more.push(el("p", { class: "small", text: "Runs: " + j.where + "." }));
+    if (j.editable) more.push(fallbackField(j, id), providerField(j));
+    if (price.kind === "list" && price.checked !== null) more.push(el("p", { class: "small muted", attrs: { id: id + "-price-checked" }, text: "List price: " + priceWords(price) + "." }));
+    if (j.applies === "next-start" && j.editable) more.push(el("p", { class: "small muted", text: "A change is used from the next start of Lära on your Mac." }));
+    // The reading row's self-check: one built-in picture through the chain above.
+    if (raw.job === "read" && j.route !== null) more.push(macReadCheck(id));
+    const moreParts = more.filter((x): x is HTMLElement => x !== null);
+    if (moreParts.length > 0) {
+      body.push(el("details", { class: "more m-more", attrs: { id: id + "-more" } }, [el("summary", { text: "Details" }), el("div", { class: "body" }, moreParts)]));
+    }
     const last = said.get(raw.job);
     const status = el("p", { class: "small", attrs: { id: id + "-said", role: "status" }, text: last?.words ?? "" });
     const quiet: HTMLElement[] = [];
@@ -293,8 +312,11 @@ export function mountModels(
     const old = document.getElementById("m-" + job);
     if (j === undefined || old === null) return;
     const focused = document.activeElement?.id ?? "";
+    const moreOpen = (document.getElementById("m-" + job + "-more") as HTMLDetailsElement | null)?.open === true;
     const next = row(j);
     (next.querySelector("details") as HTMLDetailsElement).open = true;
+    const nextMore = next.querySelector<HTMLDetailsElement>("#m-" + job + "-more");
+    if (nextMore !== null) nextMore.open = moreOpen;
     old.replaceWith(next);
     const again = focused !== "" ? document.getElementById(focused) : null;
     (again ?? (document.getElementById("m-" + job + "-only-here") as HTMLElement | null) ?? (next.querySelector("summary") as HTMLElement)).focus();

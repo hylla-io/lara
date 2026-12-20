@@ -7,7 +7,7 @@
 import { API_SETTINGS, DEFAULT_INK_CAP, INK_CAPS, type InkCap, type InkOriginal, parseSettings, settingsBody } from "./canvas-api.ts";
 import { el, getJson, must, ok, sendJson } from "./dom.ts";
 import { ORIGINAL_CHOICES } from "./section-objects.ts";
-import { API_STORAGE, capPages, capWords, keepsLess, keepsLessWords, keptLine, keptShare, keptWords, parseStorage, storageRows } from "./storage-data.ts";
+import { API_STORAGE, capPages, capWords, keepsLess, keepsLessWords, keptLine, keptShare, parseStorage, sizeWords, storageRows } from "./storage-data.ts";
 
 export function mountStorage(): { load(): Promise<void> } {
   const original = must<HTMLSelectElement>("#ink-original");
@@ -59,11 +59,17 @@ export function mountStorage(): { load(): Promise<void> } {
     return new Promise((resolve) => (answer = resolve));
   };
 
+  const capValue = must<HTMLOutputElement>("#ink-cap-value");
+  // The value beside the slider ("200 MB"), and below it what that holds ("About 140 pages of writing").
   const showCap = (c: InkCap): void => {
-    const words = capWords(c) + ", " + capPages(c);
-    capWordsEl.textContent = words;
-    cap.setAttribute("aria-valuetext", words);
+    const pages = capPages(c);
+    capValue.textContent = capWords(c);
+    capWordsEl.textContent = pages.charAt(0).toUpperCase() + pages.slice(1) + ".";
+    cap.setAttribute("aria-valuetext", capWords(c) + ", " + pages);
   };
+  showCap(capNow);
+  cap.value = String(INK_CAPS.indexOf(capNow));
+  original.value = originalNow;
   const save = async (patch: { original?: InkOriginal; cap?: InkCap }, words: string): Promise<boolean> => {
     const answer = await sendJson("PUT", API_SETTINGS, settingsBody({ ink: patch }));
     said.textContent = ok(answer) ? words : answer.status === null ? "Lära on your Mac is not answering, so this did not change." : "This did not change. Try again.";
@@ -79,7 +85,7 @@ export function mountStorage(): { load(): Promise<void> } {
         said.textContent = "Nothing changed.";
         return;
       }
-      await save({ original: pick[0] }, pick[0] === "forever" ? "Original ink is kept, within Keep at most." : pick[0] === "0d" ? "Original ink is removed once converted, from a day from now." : "Original ink is kept for " + pick[1] + " after converting.");
+      await save({ original: pick[0] }, pick[0] === "0d" ? "Saved. Converted ink goes a day from now." : "Saved.");
       await load();
     })();
   });
@@ -96,7 +102,7 @@ export function mountStorage(): { load(): Promise<void> } {
       try {
         if (next === capNow) return;
         const yes = await confirmed({ cap: next }, cap);
-        const done = yes && (await save({ cap: next }, next === "none" ? "No limit: original ink goes only by time." : "Keeping at most " + capWords(next) + " of original ink."));
+        const done = yes && (await save({ cap: next }, "Saved."));
         if (!yes) said.textContent = "Nothing changed.";
         if (done) capNow = next;
         if (capWaiting === 1) {
@@ -112,6 +118,10 @@ export function mountStorage(): { load(): Promise<void> } {
 
   async function load(): Promise<void> {
     const [settingsAnswer, storageAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(API_STORAGE)]);
+    // With the Mac not answering, the choices cannot be kept: they show their value, turned off, and one line says why.
+    const reachable = settingsAnswer.status !== null;
+    original.disabled = !reachable;
+    cap.disabled = !reachable;
     if (ok(settingsAnswer)) {
       const s = parseSettings(settingsAnswer.body);
       originalNow = s.ink.original ?? "30d";
@@ -127,10 +137,11 @@ export function mountStorage(): { load(): Promise<void> } {
     rows.hidden = f === null;
     away.hidden = f !== null;
     if (f === null) {
-      away.textContent = "How much is kept comes from Lära on your Mac, and it is not answering now.";
+      away.textContent = reachable ? "Lära on your Mac did not say how much is kept. Reload to try again." : "Lära on your Mac is not answering, so these cannot change now.";
       return;
     }
-    must<HTMLElement>("#storage-kept-size").textContent = keptWords(f.keptInk);
+    // The cap is the slider's own value; the card says only what is kept.
+    must<HTMLElement>("#storage-kept-size").textContent = sizeWords(f.keptInk.bytes);
     must<HTMLElement>("#storage-fill").style.setProperty("--v", keptShare(f.keptInk) + "%");
     must<HTMLElement>("#storage-share").textContent = f.keptInk.cap === "none" ? "" : keptShare(f.keptInk) + "% of Keep at most";
     must<HTMLElement>("#storage-kept-line").textContent = keptLine(f.keptInk, Date.now(), new Date().getTimezoneOffset());

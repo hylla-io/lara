@@ -3,12 +3,12 @@
  * defensively, and each step as one line a person reads: "1. DeepSeek V4.1 Flash via Wafer · 2.1 s · 221 tokens,
  * 0 thinking · $0.00016 · Answered (thinking off)." Nothing here invents a number.
  */
-import { dollars, modelWords } from "./settings-data.ts";
+import { costWords, dollars, modelWords, providerWords } from "./settings-data.ts";
 
 export const API_MODELS_READ_CHECK = "/api/models/read-check";
 
 /** What Test sends, said before it is pressed. */
-export const CHECK_SENDS = "Test sends one small built-in picture of 2+2=4 (none of your writing) through the reading models above, as a reading does. It costs about as much as one reading.";
+export const CHECK_SENDS = "Test reads a built-in picture of 2+2=4, not your writing. It costs about one reading.";
 export const CHECK_RUNNING = "Testing with the built-in picture…";
 
 export interface CheckStepView {
@@ -50,17 +50,30 @@ export function parseCheck(v: unknown): CheckView | null {
 
 const seconds = (ms: number): string => (ms < 1000 ? "under 1 s" : (ms / 1000).toFixed(1) + " s");
 
-/** One step as one line. */
+/** One step as one line, for the closed list of attempts: "1. DeepSeek V4.1 Flash via Wafer · under 1 s · 221 tokens, 0 thinking · $0.0002 · Answered." */
 export function stepLine(s: CheckStepView, n: number): string {
-  const parts = [n + ". " + (s.model === "" ? "The model" : s.model.includes("/") ? modelWords(s.model) : s.model) + (s.provider !== null && s.provider !== "" ? " via " + s.provider : "")];
+  const parts = [n + ". " + (s.model === "" ? "The model" : modelWords(s.model)) + (s.provider !== null && s.provider !== "" ? " via " + providerWords(s.provider) : "")];
   if (s.ms !== null) parts.push(seconds(s.ms));
   if (s.outputTokens !== null) parts.push(s.outputTokens + " tokens" + (s.reasoningTokens !== null ? ", " + s.reasoningTokens + " thinking" : ""));
-  parts.push(s.costUsd !== null ? dollars(s.costUsd) : "cost not reported");
+  parts.push(s.costUsd !== null ? (s.costUsd > 0 ? dollars(s.costUsd) : "free") : "cost not reported");
   parts.push(s.words);
   return parts.join(" · ");
 }
 
-/** The words under Test when it is done: the outcome, and what the whole check cost. */
+/** The first sentence of the check's own words, as the reason after "Could not read it: ", without its stop. */
+function reason(words: string): string {
+  const first = (/^[^.!?]*[.!?]?/.exec(words.trim())?.[0] ?? "").replace(/[.!?]$/, "").trim();
+  return first === "" ? "no reason was given" : first.charAt(0).toLowerCase() + first.slice(1);
+}
+
+/**
+ * The one line under Test when it is done, never at odds with itself: "Works: read the test picture in 1.2 s, under a
+ * cent." or "Could not read it: <the true reason>. Try again." Each attempt waits in a closed list below.
+ */
 export function checkWords(c: CheckView): string {
-  return c.words + (c.costUsd !== null ? " The test cost " + dollars(c.costUsd) + "." : "");
+  if (!c.ok) return "Could not read it: " + reason(c.words) + ". Try again.";
+  const ms = c.steps.reduce((sum, s) => sum + (s.ms ?? 0), 0);
+  const time = c.steps.some((s) => s.ms !== null) ? " in " + seconds(ms) : "";
+  const cost = c.costUsd !== null ? ", " + costWords(c.costUsd) : "";
+  return "Works: read the test picture" + time + cost + ".";
 }

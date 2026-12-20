@@ -10,8 +10,8 @@ import { el, must } from "./dom.ts";
 import { qrSvg } from "./qr.ts";
 import { inApplet, send } from "./transport.ts";
 import {
-  ADD_WORDS, addedWords, API_DEVICES, API_PAIR, cleanLabel, defaultLabel, deviceKind, GONE_WORDS, INSIDE_WORDS, LINK_SHOWN_MS, linkOf, PAIR_HEADER, pairedDevices,
-  type PairedDevice, pairFailedWords, PASTE_WORDS, QR_LABEL, seenWords, tapOpensZephium, whereWords,
+  ADD_WORDS, API_DEVICES, API_PAIR, cleanLabel, defaultLabel, deviceKind, deviceLine, deviceNames, GONE_WORDS, INSIDE_WORDS, LINK_SHOWN_MS, linkOf, PAIR_HEADER, pairedDevices,
+  type PairedDevice, pairFailedWords, QR_LABEL, tapOpensZephium, whereWords,
 } from "./zephium-pair-data.ts";
 
 async function call(method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number | null; body: unknown }> {
@@ -116,7 +116,8 @@ export function mountZephiumPair(): void {
     // One primary action: the tap where it opens ro, else the copy.
     copy.className = taps ? "btn lg" : "btn primary lg";
     made.hidden = false;
-    said.textContent = "The link is ready for " + label + ". It is shown for 5 minutes.";
+    // The buttons are the link; the line under them says what to do once, and the warning says how long it stays.
+    said.textContent = "";
     timer = setTimeout(() => clear(GONE_WORDS), LINK_SHOWN_MS);
     (taps ? open : copy).focus();
     if (devices.open) void loadDevices();
@@ -126,7 +127,7 @@ export function mountZephiumPair(): void {
     if (link === null) return;
     try {
       await navigator.clipboard.writeText(link);
-      said.textContent = "Copied. " + PASTE_WORDS + ".";
+      said.textContent = "Copied.";
     } catch {
       // Without the clipboard, the link is put in a field, selected, for the person to copy.
       copied.value = link;
@@ -155,12 +156,12 @@ export function mountZephiumPair(): void {
 
   // ---- paired devices ----------------------------------------------------------------------------
 
-  const row = (d: PairedDevice): HTMLLIElement => {
-    const remove = el("button", { class: "btn", text: "Remove", attrs: { type: "button", "aria-label": "Remove " + d.label } });
+  const row = (d: PairedDevice, shown: string): HTMLLIElement => {
+    const remove = el("button", { class: "btn", text: "Remove", attrs: { type: "button", "aria-label": "Remove " + shown } });
     const end = el("span", { class: "btns" }, [remove]);
-    const li = el("li", { class: "row" }, [el("span", { class: "t" }, [el("b", { text: d.label }), el("span", { text: addedWords(d.pairedAt) + " · " + seenWords(d.lastSeen, Date.now()) })]), end]);
+    const li = el("li", { class: "row" }, [el("span", { class: "t" }, [el("b", { text: shown }), el("span", { text: deviceLine(d, Date.now()) })]), end]);
     remove.addEventListener("click", () => {
-      const ask = el("span", { class: "small", text: "Remove " + d.label + "? ro there stops reaching Lära." });
+      const ask = el("span", { class: "small", text: "Remove " + shown + "? ro there stops reaching Lära." });
       const yes = el("button", { class: "btn primary", text: "Remove", attrs: { type: "button" } });
       const no = el("button", { class: "btn quiet", text: "Keep", attrs: { type: "button" } });
       end.replaceChildren(ask, yes, no);
@@ -177,7 +178,7 @@ export function mountZephiumPair(): void {
           listSaid.textContent = answer.status === null ? "Lära on your Mac is not answering. Try again." : "That was not removed. Try again.";
           return;
         }
-        listSaid.textContent = "Removed " + d.label + ".";
+        listSaid.textContent = "Removed " + shown + ".";
         await loadDevices();
         devices.querySelector<HTMLElement>("summary")?.focus();
       });
@@ -193,7 +194,8 @@ export function mountZephiumPair(): void {
       return;
     }
     const paired = pairedDevices(answer.body);
-    list.replaceChildren(...paired.map(row));
+    const names = deviceNames(paired);
+    list.replaceChildren(...paired.map((d) => row(d, names.get(d.id) ?? d.label)));
     list.hidden = paired.length === 0;
     if (paired.length === 0) listSaid.textContent = "No devices are paired.";
     else if (!listSaid.textContent?.startsWith("Removed")) listSaid.textContent = "";

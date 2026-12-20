@@ -62,6 +62,9 @@ export async function syncConflictSteps(suite: Suite, browser: Browser, base: st
         await dot.waitFor();
         assert((await page.locator("#overlay .handle").count()) === 1, "more than one dot for one section");
         assert(((await dot.getAttribute("aria-label")) ?? "").includes("changed on two devices"), "the dot's name does not say so: " + (await dot.getAttribute("aria-label")));
+        // The marker is a button of at least 44 by 44 px, whatever its drawn dot.
+        const hit = await dot.boundingBox();
+        assert(hit !== null && hit.width >= 44 && hit.height >= 44 && (await dot.evaluate((n) => n.tagName)) === "BUTTON", "the conflict marker is not a 44 px button: " + JSON.stringify(hit));
         await page.screenshot({ path: join(shots, name + "-sync-conflict-dot.png") });
         await dot.click();
         const versions = page.locator(".canvas-card:not([hidden]) .conflict .version");

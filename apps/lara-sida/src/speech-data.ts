@@ -149,7 +149,7 @@ export function speechEnv(wire: SpeechWire | null, where: Where): SpeechEnv {
 }
 
 /** Said when this device cannot record at all (a custom scheme that is not a secure context, or no microphone API). */
-export const NO_MICROPHONE = "The microphone is not available here yet.";
+export const NO_MICROPHONE = "No microphone here. Use the keyboard's mic key.";
 
 const sentence = (s: string): string => (s === "" ? s : s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : "."));
 /** tal's reasons name "Settings › Applets"; on this device that is ro's (the host browser, called Zephium before). */

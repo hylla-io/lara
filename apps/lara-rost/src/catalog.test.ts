@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { buildCatalog, findVoice, parseVoiceId, recommendedVoices, usdPerExplainer, voiceId, voiceLabel } from "./catalog.ts";
+import { accentName, buildCatalog, findVoice, keyNeed, modelName, PAID_MODELS, parseVoiceId, priceWords, recommendedVoices, usdPerExplainer, voiceId, voiceLabel } from "./catalog.ts";
 import { parseSayVoices } from "./say.ts";
 import { SAY_LISTING } from "./testing/fakes.ts";
 
@@ -63,4 +63,21 @@ test("the recommended Mac voice is found when its name carries its language", ()
     "mac:Matilda (Enhanced)",
   ]);
   expect(recommendedVoices(groups)[0]?.leaves).toBe("The text goes to OpenRouter and from there only to Together.");
+});
+
+test("display words: a model, an accent, a price and a missing key as a person reads them", () => {
+  expect(modelName("openrouter", "hexgrad/kokoro-82m")).toBe("Kokoro");
+  expect(modelName("openrouter", "qwen/qwen3-tts-1.7b")).toBe("Qwen3 TTS");
+  expect(modelName("openai", "gpt-4o-mini-tts")).toBe("OpenAI");
+  expect(modelName("openai", "tts-1-hd")).toBe("OpenAI HD");
+  expect(modelName("mac", null)).toBe("Mac voice");
+  expect(accentName("en_US")).toBe("US English");
+  expect(accentName("en")).toBe("US English");
+  expect(accentName("en_GB")).toBe("UK English");
+  expect(accentName("mixed")).toBe("Many languages");
+  expect(accentName("sv_SE")).toBe("Swedish (Sweden)");
+  expect([0, 0.0003, 0.0099, 0.0108, 0.054, 0.081].map(priceWords)).toEqual(["Free", "under a cent", "under a cent", "about $0.01", "about $0.05", "about $0.08"]);
+  expect(keyNeed("openai")).toBe("Needs an OpenAI key on the Mac");
+  // No id, slug or variable name in any of them.
+  for (const m of PAID_MODELS) expect(modelName(m.provider, m.model)).not.toMatch(/[/:_]/);
 });

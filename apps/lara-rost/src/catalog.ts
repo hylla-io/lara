@@ -230,7 +230,7 @@ export interface Recommended {
 
 export const OPENAI_SHUTDOWN_NOTE = "OpenAI has announced that its speech models, gpt-4o-mini-tts included, shut down on 6 January 2027.";
 
-const LEAVES: Readonly<Record<ProviderId, string>> = {
+export const LEAVES: Readonly<Record<ProviderId, string>> = {
   mac: "Nothing leaves the Mac.",
   openai: "The text goes to OpenAI.",
   openrouter: "The text goes to OpenRouter and from there only to Together.",
@@ -271,6 +271,56 @@ export function recommendedVoices(groups: readonly VoiceGroup[]): Recommended[] 
     }
   }
   return out;
+}
+
+/**
+ * Display words only (no logic reads them): what a person sees for a model, an accent, a price and a missing key.
+ * The ids, slugs and variable names stay in data and logs.
+ */
+export function modelName(provider: ProviderId, model: string | null): string {
+  if (provider === "mac") return "Mac voice";
+  if (model === null) return provider === "openai" ? "OpenAI" : "OpenRouter";
+  if (model.includes("kokoro")) return "Kokoro";
+  if (model.includes("qwen3-tts")) return "Qwen3 TTS";
+  if (model === "tts-1-hd") return "OpenAI HD";
+  if (model === "tts-1") return "OpenAI basic";
+  return "OpenAI";
+}
+
+const ACCENTS: Readonly<Record<string, string>> = {
+  en: "US English",
+  en_us: "US English",
+  en_gb: "UK English",
+  en_au: "Australian English",
+  en_ie: "Irish English",
+  en_in: "Indian English",
+  en_za: "South African English",
+  en_scotland: "Scottish English",
+  mixed: "Many languages",
+};
+
+/** "en_GB" is "UK English"; another locale is its language in English words ("fr_FR" is "French (France)"). */
+export function accentName(language: string): string {
+  const key = language.toLowerCase().replace("-", "_");
+  const known = ACCENTS[key];
+  if (known !== undefined) return known;
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language" }).of(language.replace("_", "-")) ?? language;
+  } catch {
+    return language;
+  }
+}
+
+/** A price in plain words: "Free", "under a cent", or "about $0.05". Exact figures live in receipts and logs. */
+export function priceWords(usd: number): string {
+  if (usd <= 0) return "Free";
+  if (usd < 0.01) return "under a cent";
+  return "about $" + usd.toFixed(2);
+}
+
+/** What a voice needs before it can speak, in words: "Needs an OpenAI key on the Mac". */
+export function keyNeed(provider: Exclude<ProviderId, "mac">): string {
+  return provider === "openai" ? "Needs an OpenAI key on the Mac" : "Needs an OpenRouter key on the Mac";
 }
 
 export function findVoice(groups: readonly VoiceGroup[], id: string): VoiceInfo | undefined {

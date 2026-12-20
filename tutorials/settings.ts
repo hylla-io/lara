@@ -5,7 +5,7 @@ const read = '#models-list details[open]';
 export default tutorial({
   id: "settings",
   title: "Settings: models and costs",
-  summary: "Choose the model for each job, see each price, and what leaves this computer.",
+  summary: "Choose the model for each job, see each price, and what leaves this device.",
   tryIt: { href: "/settings.html#models-sect", label: "Open Models in Settings" },
   device: "ipad",
   poster: 3,
@@ -53,10 +53,11 @@ export default tutorial({
     {
       beats: [
         {
-          say: "Reading, too, says where it runs.",
+          say: "Reading's Details say where it runs.",
           do: async (page, kit) => {
             await kit.tap(page.locator("#models-list summary").first());
             await page.locator(read).first().waitFor();
+            await kit.tap("#m-read-more > summary");
           },
         },
         {
@@ -127,13 +128,14 @@ export default tutorial({
           say: "Test reads a small picture through your choice.",
           do: async (_page, kit) => {
             await kit.tap("#m-read-test");
-            await kit.see("#m-read-test-said", "The reader read the test picture right");
+            await kit.see("#m-read-test-said", "Works: read the test picture");
           },
         },
         {
           say: "Each call is listed, with its time and its cost.",
           hold: 900,
           do: async (_page, kit) => {
+            await kit.tap("#m-read-test-attempts > summary");
             await kit.see("#m-read-test-steps");
           },
         },

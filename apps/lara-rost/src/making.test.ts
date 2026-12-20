@@ -28,7 +28,7 @@ test("the plan prices every voice for these sentences, says where the text goes,
   expect(mac).toMatchObject({ free: true, estimateUsd: 0, characters: 0, keyVariable: null, available: true, price: null });
   expect(mac.where).toContain("Nothing leaves this Mac");
   const k = row(p, KOKORO);
-  expect(k).toMatchObject({ provider: "openrouter", model: "hexgrad/kokoro-82m", voiceName: "Heart", characters: CHARS, keyVariable: "OPENROUTER_API_KEY", keySet: true, available: true });
+  expect(k).toMatchObject({ provider: "openrouter", model: "hexgrad/kokoro-82m", voiceName: "Heart", modelName: "Kokoro", accent: "US English", characters: CHARS, keyVariable: "OPENROUTER_API_KEY", keySet: true, available: true });
   expect(k.where).toBe("The text is sent to OpenRouter (openrouter.ai), which passes it only to Together.");
   expect(k.estimateUsd).toBe(Math.ceil((CHARS * 4) / 100) / 10_000);
   expect(k.price).toMatchObject({ usdPerMillionChars: 4, unverified: true, reported: "2026-12-18" });
@@ -64,7 +64,7 @@ test("a make goes ahead only with the estimate seen, a key, and room under the c
   expect(checkMake(p, KOKORO, { estimateUsd: est }, 0, 1)).toMatchObject({ ok: true });
   const refusal = checkMake(p, "openai:tts-1:nova", { estimateUsd: 0 }, 0, 1);
   expect(refusal).toMatchObject({ ok: false, reason: "missing-key", variable: "OPENAI_API_KEY" });
-  expect(refusal.ok ? "" : refusal.message).toContain("start this program in a shell where OPENAI_API_KEY is set");
+  expect(refusal.ok ? "" : refusal.message).toBe("this voice needs an OpenAI key on the Mac");
 });
 
 test("the receipt counts clips made and reused, and says when the charge is an estimate", () => {

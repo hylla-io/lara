@@ -14,15 +14,13 @@ export const LINK_SHOWN_MS = 5 * 60_000;
 
 export const ADD_WORDS = "Add Lära to ro on this device";
 export const INSIDE_WORDS = "Lära is running inside ro on this device.";
-export const PASTE_WORDS = "Paste it in ro: Settings › Applets";
+export const PASTE_WORDS = "In ro, paste it under Settings › Applets.";
 export const WARNING_WORDS = "This link lets one device read and write your notebook. Do not share it.";
 export const GONE_WORDS = "The link is cleared from this page. Make a new one when you need it.";
 export const QR_LABEL = "A code that holds the link. Scan it with the camera of the device that has ro.";
 /** What the person does with the link here, under the buttons: a tap on iPhone and iPad (ro asks first), else a paste. */
 export function whereWords(kind: DeviceKind | null): string {
-  return tapOpensZephium(kind)
-    ? "ro asks before it adds Lära. To move Lära from another Mac, paste the link in ro: Settings › Applets."
-    : PASTE_WORDS + ". On a Mac a click on the link does not open ro yet.";
+  return tapOpensZephium(kind) ? "ro asks before it adds Lära." : PASTE_WORDS;
 }
 
 export type DeviceKind = "iPhone" | "iPad" | "Mac";
@@ -80,7 +78,25 @@ export function pairedDevices(body: unknown): PairedDevice[] {
 
 const day = (ms: number): string => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
-export const addedWords = (pairedAt: number): string => "Added " + day(pairedAt);
+export const addedWords = (pairedAt: number): string => "added " + day(pairedAt);
+
+/**
+ * Each paired device's shown name: its own name, and when two or more share it, a short mark from its id after it
+ * ("iPad · 3F2A"), so the rows can be told apart.
+ */
+export function deviceNames(devices: readonly PairedDevice[]): Map<string, string> {
+  const count = new Map<string, number>();
+  for (const d of devices) count.set(d.label, (count.get(d.label) ?? 0) + 1);
+  const out = new Map<string, string>();
+  for (const d of devices) {
+    const mark = d.id.replace(/[^a-z0-9]/gi, "").slice(-4).toUpperCase();
+    out.set(d.id, (count.get(d.label) ?? 0) > 1 && mark !== "" ? d.label + " · " + mark : d.label);
+  }
+  return out;
+}
+
+/** The line under a paired device: when it was last seen first, then when it was added: "Last seen 2 hours ago · added 20 Dec 2026". */
+export const deviceLine = (d: PairedDevice, now: number): string => seenWords(d.lastSeen, now) + " · " + addedWords(d.pairedAt);
 
 export function seenWords(lastSeen: number | null, now: number): string {
   if (lastSeen === null) return "Not seen yet";

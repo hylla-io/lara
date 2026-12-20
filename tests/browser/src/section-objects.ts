@@ -578,12 +578,12 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
             await page.goto(base + "/settings.html");
             await page.locator("#storage-kept").waitFor({ state: "visible" });
             const kept = (await page.textContent("#storage-kept-size")) ?? "";
-            assert(/^[\d.]+ (KB|MB) of 200 MB$/.test(kept), "the kept ink reads " + JSON.stringify(kept));
+            assert(/^[\d.]+ (KB|MB)$/.test(kept), "the kept ink reads " + JSON.stringify(kept));
             const line = (await page.textContent("#storage-kept-line")) ?? "";
             assert(/^(The original ink of \d+ converted sections?, kept out of sight\.( .+)?|No original ink is kept now: .+)$/.test(line), "the kept line reads " + JSON.stringify(line));
             const rows = await page.locator("#storage-rows dt").allTextContents();
             assert(JSON.stringify(rows) === JSON.stringify(["Notes", "Pictures", "Previews", "Explainers"]), "the rows are " + rows.join(", "));
-            assert((await page.textContent("#ink-cap-words")) === "200 MB, about 140 pages of writing", "the cap reads " + (await page.textContent("#ink-cap-words")));
+            assert((await page.textContent("#ink-cap-value")) === "200 MB" && (await page.textContent("#ink-cap-words")) === "About 140 pages of writing.", "the cap reads " + (await page.textContent("#ink-cap-value")) + " / " + (await page.textContent("#ink-cap-words")));
             for (const id of ["#ink-cap", "#ink-original"]) {
               const b = (await page.locator(id).boundingBox())!;
               assert(b.height >= 44, id + " is lower than 44 points: " + b.height);
@@ -604,7 +604,7 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
               await eventually("200 MB kept again", async () => (await settingsNow()).cap === 200);
               await page.selectOption("#ink-original", "1y");
               await eventually("a year kept", async () => (await settingsNow()).original === "1y");
-              assert((await page.textContent("#storage-said")) === "Original ink is kept for 1 year after converting.", "said " + (await page.textContent("#storage-said")));
+              assert((await page.textContent("#storage-said")) === "Saved.", "said " + (await page.textContent("#storage-said")));
               await page.selectOption("#ink-original", "30d");
               await eventually("30 days again", async () => (await settingsNow()).original === "30d");
               // A choice that keeps less asks once, with what it removes now (the Mac's preview, given here); Keep it changes nothing.
@@ -633,7 +633,7 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
               await page.locator("#ink-confirm").waitFor({ state: "visible" });
               await page.click("#ink-confirm-yes");
               await eventually("Do not keep it kept once asked", async () => (await settingsNow()).original === "0d");
-              await page.locator("#storage-said", { hasText: "Original ink is removed once converted, from a day from now." }).waitFor();
+              await page.locator("#storage-said", { hasText: "Saved. Converted ink goes a day from now." }).waitFor();
               await page.unroute(preview);
               await page.selectOption("#ink-original", "30d");
               await eventually("30 days once more", async () => (await settingsNow()).original === "30d");

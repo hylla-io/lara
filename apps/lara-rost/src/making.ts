@@ -8,7 +8,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ledgerLockPath } from "./budget.ts";
 import { cacheKey, type CachedClip } from "./cache.ts";
-import { DEFAULT_FORMAT, EXPLAINER_CHARS, KEY_VARS, parseVoiceId, type ProviderId, type VoiceGroup, voiceLabel } from "./catalog.ts";
+import { accentName, DEFAULT_FORMAT, EXPLAINER_CHARS, KEY_VARS, keyNeed, modelName, parseVoiceId, type ProviderId, type VoiceGroup, voiceLabel } from "./catalog.ts";
 import type { Clock } from "./edges.ts";
 import type { SpeakOptions } from "./engine.ts";
 import type { Joiner } from "./join.ts";
@@ -35,8 +35,12 @@ export interface PlanRow {
   /** null for the Mac's own voices. */
   readonly model: string | null;
   readonly modelLabel: string;
+  /** The model as a person reads it: "Kokoro", "Qwen3 TTS", "OpenAI", "Mac voice". */
+  readonly modelName: string;
   readonly voiceName: string;
   readonly language: string;
+  /** The accent in words: "US English", "UK English". */
+  readonly accent: string;
   readonly where: string;
   /** Characters this narration would send; 0 for the Mac, which sends nothing. */
   readonly characters: number;
@@ -119,9 +123,11 @@ export function plan(input: PlanInput): NarrationPlan {
         provider: v.provider,
         model: v.model,
         modelLabel: v.modelLabel,
+        modelName: modelName(v.provider, v.model),
         // The name a person reads ("Heart"); the id stays in voice.
         voiceName: voiceLabel(v.id),
         language: v.language,
+        accent: accentName(v.language),
         where: WHERE[v.provider],
         characters: free ? 0 : toSend,
         price,
@@ -161,7 +167,7 @@ export function checkMake(fresh: NarrationPlan, voice: string, confirm: Confirm 
   if (row === undefined) return { ok: false, reason: "unknown-voice", message: `no voice ${JSON.stringify(voice)}` };
   if (row.free) return { ok: true, row };
   if (!row.keySet && row.keyVariable !== null) {
-    return { ok: false, reason: "missing-key", variable: row.keyVariable, message: `start this program in a shell where ${row.keyVariable} is set to use this voice` };
+    return { ok: false, reason: "missing-key", variable: row.keyVariable, message: keyNeed(row.provider as Exclude<ProviderId, "mac">).replace("Needs", "this voice needs") };
   }
   const now = row.estimateUsd.toFixed(4);
   if (confirm === undefined || !Number.isFinite(confirm.estimateUsd)) {

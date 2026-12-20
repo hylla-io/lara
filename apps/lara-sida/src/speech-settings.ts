@@ -5,12 +5,12 @@
  * and the "About this device" line wait in one closed More. The choices are kept on the Mac (PUT /api/speech/settings),
  * so a device shows the copy it last saw when the Mac is off, and says so.
  */
-import { APPLE_DICTATION, fixerAvailability, fixerOf, type FixerSpec, type ListenerSpec, listenerAvailability, type SpeechSettings } from "tal";
-import { fixerModel, type FixerModel, SPEECH_CHAT_PROVIDERS } from "lara-delat";
+import { APPLE_DICTATION, fixerAvailability, fixerOf, type ListenerSpec, listenerAvailability, type SpeechSettings } from "tal";
+import { type FixerModel, SPEECH_CHAT_PROVIDERS } from "lara-delat";
 import { el, ok, sendJson } from "./dom.ts";
-import { providerWords } from "./settings-data.ts";
+import { plainPrice, providerWords } from "./settings-data.ts";
 import { canRecord, keepOwnSpeech, loadOwnSpeech, ownSpeech, speechSetup } from "./speech-button.ts";
-import { API_SPEECH_SETTINGS, fixerPriceWords, hourLine, priceWords, speechEnv, type SpeechWire, todayWords, withSpeechSettings } from "./speech-data.ts";
+import { API_SPEECH_SETTINGS, fixerPriceWords, priceWords, speechEnv, type SpeechWire, withSpeechSettings } from "./speech-data.ts";
 import { appletParts } from "./applet-boot.ts";
 import { connectionsOf, type DeviceHost } from "./device-models.ts";
 import { inApplet } from "./transport.ts";
@@ -30,9 +30,10 @@ const notHere = (needs: string): string => "not ready here: " + needs.charAt(0).
 const LANGUAGES: readonly [string, string][] = [["", "Detect it"], ["en", "English"], ["sv", "Svenska"], ["de", "Deutsch"], ["fr", "Français"], ["es", "Español"]];
 const LENGTHS: readonly [number, string][] = [[30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"], [300, "5 minutes"], [600, "10 minutes"]];
 
-/** "About this device": what the owner reads out when the microphone is not there. */
+/** "This device": what it offers for recording, in plain words, for whoever finds the microphone missing. */
 export function deviceLine(scope: { readonly isSecureContext?: boolean; readonly navigator?: { readonly mediaDevices?: unknown } }, recorder: string): string {
-  return "About this device: secure context " + (scope.isSecureContext === true ? "yes" : "no") + "; navigator.mediaDevices is " + typeof scope.navigator?.mediaDevices + "; MediaRecorder is " + recorder + ".";
+  const yes = (b: boolean): string => (b ? "yes" : "no");
+  return "This device: secure page " + yes(scope.isSecureContext === true) + ", microphone access " + yes(typeof scope.navigator?.mediaDevices === "object" && scope.navigator.mediaDevices !== null) + ", recording " + yes(recorder === "function") + ".";
 }
 
 export function mountSpeechSettings(sect: HTMLElement): void {
@@ -108,13 +109,15 @@ export function mountSpeechSettings(sect: HTMLElement): void {
     })();
   });
 
+  /** One name for one thing on the page: the Claude "plan" as in Models, and an unknown price said shortly. */
+  const plain = (line: string): string => line.replace("price not known yet; each turn's cost shows after it", "price not known").replace("Claude subscription", "Claude plan").replace("on your subscription", "on your Claude plan");
   const radio = (group: string, value: string, checked: boolean, title: string, lines: readonly string[], onPick: () => void): HTMLLIElement => {
     const id = group + "-" + value.replace(/[^a-z0-9]+/gi, "-");
     const input = el("input", { attrs: { type: "radio", name: group, id, value } });
     input.checked = checked;
     input.disabled = !mac;
     input.addEventListener("change", onPick);
-    return el("li", {}, [input, el("label", { attrs: { for: id } }, [el("b", { text: title }), el("span", { class: "small muted", text: lines.join(" · "), attrs: { style: "display:block" } })])]);
+    return el("li", {}, [input, el("label", { attrs: { for: id } }, [el("b", { text: title }), el("span", { class: "small muted", text: lines.map(plain).join(" · "), attrs: { style: "display:block" } })])]);
   };
 
   const save = async (next: SpeechSettings, words: string): Promise<void> => {
@@ -157,21 +160,13 @@ export function mountSpeechSettings(sect: HTMLElement): void {
     const s = w.settings;
     const env = speechEnv(w, { macReachable: mac, deviceConnections: deviceConns, audioCapture: canRecord() });
     const chosen = w.listener;
-    const model = s.fixer === "chat" ? (fixerModel(s.fixerModel) ?? null) : null;
-    const fixer: FixerSpec = fixerOf(s.fixer, model !== null ? { model: model.name, ...(model.price !== undefined ? { price: model.price } : {}) } : undefined);
-
-    // The summary: who listens and fixes, about what an hour costs, and today's spend.
-    const summary = el("div", { class: "card speech-sum" }, [
-      el("p", { text: chosen.name + (fixer.id === "none" ? ", no fixing." : ", fixed by " + (fixer.id === "chat" ? (model?.name ?? "a chat model") : "Claude Code on the Mac") + ".") }),
-      el("p", { class: "num", attrs: { id: "speech-hour" }, text: hourLine(chosen, fixer, s.sendContext ? 300 : 0) }),
-      el("p", { class: "small muted num", attrs: { id: "speech-today" }, text: todayWords(mac ? w.today : null, w.cap) }),
-    ]);
+    // Who listens and fixes, and what each costs, are said in Models' Listening and Fixing rows; here are the choices.
 
     // Who listens: Apple dictation first, always there.
     const listeners = [APPLE_DICTATION, ...w.listeners.filter((l) => l.id !== "apple-dictation")];
     const lrows = listeners.map((l) => {
       const a = listenerAvailability(l, env);
-      const lines = [priceWords(l), whereRuns(l)];
+      const lines = [plainPrice(priceWords(l)), whereRuns(l)];
       if (!a.available) lines.push(notHere(l.needs));
       return radio("speech-listener", l.id, l.id === s.listener, l.name, lines, () => {
         void save({ ...now(), listener: l.id, ...(l.id !== "custom" ? { custom: undefined } : {}), ...(now().fixer === "keywords" && l.keyTerms === null ? { fixer: "none" } : {}) } as SpeechSettings, l.name + " listens from now on.");
@@ -183,7 +178,7 @@ export function mountSpeechSettings(sect: HTMLElement): void {
     const chatRow = (m: FixerModel): HTMLLIElement => {
       const spec = fixerOf("chat", { model: m.name, ...(m.price !== undefined ? { price: m.price } : {}) });
       const a = fixerAvailability(spec, chosen, env, m.id);
-      const lines = [fixerPriceWords(m, "chat"), "on " + m.providers.map(providerWords).join(", then ")];
+      const lines = [plainPrice(fixerPriceWords(m, "chat")), "on " + m.providers.map(providerWords).join(", then ")];
       if (!a.available) lines.push(notHere(spec.needs));
       return radio("speech-fixer", "chat:" + m.id, s.fixer === "chat" && s.fixerModel === m.id, m.name, lines, () => void save({ ...now(), fixer: "chat", fixerModel: m.id }, m.name + " fixes names and spelling from now on."));
     };
@@ -237,10 +232,9 @@ export function mountSpeechSettings(sect: HTMLElement): void {
 
     return [
       ...(mac ? [] : [el("p", { class: "note", text: "Lära on your Mac is not answering. This is the last copy this device saw; changes wait for the Mac." })]),
-      summary,
-      el("fieldset", { class: "choices" }, [el("legend", { class: "sect-h", text: "Who writes out your voice" }), el("ul", { class: "options", attrs: { id: "speech-listeners" } }, lrows)]),
+      el("fieldset", { class: "choices" }, [el("legend", { class: "more-h", text: "Listening" }), el("ul", { class: "options", attrs: { id: "speech-listeners" } }, lrows)]),
       sends,
-      el("fieldset", { class: "choices" }, [el("legend", { class: "sect-h", text: "Who fixes names and spelling" }), el("ul", { class: "options", attrs: { id: "speech-fixers" } }, frows)]),
+      el("fieldset", { class: "choices" }, [el("legend", { class: "more-h", text: "Fixing what was heard" }), el("ul", { class: "options", attrs: { id: "speech-fixers" } }, frows)]),
       el("div", { class: "set" }, [el("span", { class: "t" }, [ctxTitle, ctxNote]), ctx]),
       more,
     ];

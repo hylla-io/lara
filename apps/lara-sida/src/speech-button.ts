@@ -10,21 +10,23 @@
  *
  * context() is the converted text of the page or section in view (never a picture of the ink); its names and terms
  * are sent only when "Use the page for spelling" is on. When this device cannot record (no microphone API, as in a
- * web view that is not a secure context) the button offers Apple dictation: the keyboard's own microphone key.
+ * web view that is not a secure context) the button looks off (greyed, a slash through the mic, aria-disabled) and a
+ * tap says so in one line ("No microphone here. Use the keyboard's mic key.") and puts the caret in the box; what the
+ * keyboard's dictation types is still fixed when the box is left, and who fixes it waits behind one quiet tap.
  *
  * The turns themselves are speech-turn.ts; the plan and the words, speech-data.ts; where the calls go, speech-calls.ts.
  */
-import { type Capture, fixerOf, type LevelMeter, type MediaDeps, mediaRecorderCapture, type Mic, type MicView, type PageTerms } from "tal";
+import { type Capture, costLine, fixerOf, type LevelMeter, type MediaDeps, mediaRecorderCapture, type Mic, type MicView, type PageTerms } from "tal";
 import { el, getJson } from "./dom.ts";
 import { appletParts } from "./applet-boot.ts";
 import { connectionsOf, type DeviceHost, keptSettings } from "./device-models.ts";
 import { inApplet, macReachable, send } from "./transport.ts";
 import { type Answer, deviceCalls, macCalls, type SpeechCalls, type SpeechConnections } from "./speech-calls.ts";
-import { API_SPEECH, checkedSpeech, contextTerms, type DeviceConnection, insertAt, planSpeech, readSpeechWire, SPEECH_CACHE_KEY, SPEECH_OWN_KEY, type SpeechPlan, speechEnv, type SpeechWire, type Where, withSpeechSettings } from "./speech-data.ts";
+import { API_SPEECH, checkedSpeech, contextTerms, type DeviceConnection, insertAt, NO_MICROPHONE, planSpeech, readSpeechWire, SPEECH_CACHE_KEY, SPEECH_OWN_KEY, type SpeechPlan, speechEnv, type SpeechWire, type Where, withSpeechSettings } from "./speech-data.ts";
 import { foldSettings, type LoggedEntry } from "lara-delat";
 import type { SpeechSettings } from "tal";
 import { createTurns, type Turns } from "./speech-turn.ts";
-import { listeningBrief, listeningWords } from "./speech-brief.ts";
+import { dictateBrief, doneCostWords, listeningBrief, listeningWords } from "./speech-brief.ts";
 import { deviceKeep } from "./device-keep.ts";
 
 export interface SpeechButtonOptions {
@@ -181,6 +183,10 @@ const STYLE = [
   B + " .lvl{position:absolute;inset:-5px;border-radius:50%;border:2px solid var(--accent);opacity:0;transform:scale(calc(1 + var(--lvl, 0) * .22));transition:transform .08s linear;pointer-events:none}",
   B + ".on .lvl{opacity:.55}",
   B + "[aria-busy=true]{opacity:.75}",
+  // No microphone here: plainly off, never the filled look of a main action; the slash says why at a glance.
+  B + "[aria-disabled=true]{background:transparent;color:var(--ink-3);border-color:var(--line-2);cursor:default}",
+  B + " .slash{display:none}",
+  B + "[aria-disabled=true] .slash{display:inline}",
   "@media (prefers-reduced-motion:reduce){" + B + " .lvl{transform:none;transition:none}}",
   ".speech-line{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin:6px 2px 0;font-size:14px;line-height:1.35;color:var(--ink-2)}",
   ".speech-line[hidden]{display:none}",
@@ -247,7 +253,14 @@ export function mountSpeechButton(field: HTMLTextAreaElement | HTMLInputElement,
   addStyle();
   const n = ++ids;
   const lvl = el("span", { class: "lvl", attrs: { "aria-hidden": "true" } });
-  const button = el("button", { class: "speech-btn", attrs: { type: "button", "aria-label": "Start talking", "data-speech": "mic", "aria-describedby": "speech-t-" + n } }, [micIcon(), lvl]);
+  const icon = micIcon();
+  const slash = document.createElementNS(SVG, "path");
+  slash.setAttribute("class", "slash");
+  for (const [k, v] of Object.entries({ d: "M4 3.5l16 17", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round" })) slash.setAttribute(k, v);
+  icon.append(slash);
+  /** Nothing can be recorded here: the button is shown off, and a tap only readies the keyboard's own dictation. */
+  const noMic = !canRecord();
+  const button = el("button", { class: "speech-btn", attrs: { type: "button", "aria-label": noMic ? "Microphone" : "Start talking", "data-speech": "mic", "aria-describedby": "speech-t-" + n, ...(noMic ? { "aria-disabled": "true" } : {}) } }, [icon, lvl]);
   const words = el("span", { class: "t", attrs: { id: "speech-t-" + n, role: "status", "aria-live": "polite" } });
   const cancel = el("button", { class: "btn quiet", text: "Discard", attrs: { type: "button", "data-speech": "cancel" } });
   // While listening: "to Together · about $0.0009", and on a tap the whole line of what is sent where and the estimate.
@@ -337,18 +350,33 @@ export function mountSpeechButton(field: HTMLTextAreaElement | HTMLInputElement,
 
   const render = (v: MicView, mic: Mic): void => {
     // Before the Mac's answer is first read (at the first touch), the button is named for what this device can do.
-    button.setAttribute("aria-label", !ready && wire === null && mic.phase.at === "idle" ? (canRecord() ? "Start talking" : "Dictate") : v.label);
-    if (plan.config.mode === "tap-to-toggle" || plan.config.system) button.setAttribute("aria-pressed", String(v.pressed));
+    // No microphone: one name, off, never pressed; the line says why and what to do.
+    button.setAttribute("aria-label", noMic ? "Microphone" : !ready && wire === null && mic.phase.at === "idle" ? "Start talking" : v.label);
+    if (!noMic && (plan.config.mode === "tap-to-toggle" || plan.config.system)) button.setAttribute("aria-pressed", String(v.pressed));
     else button.removeAttribute("aria-pressed");
     button.setAttribute("aria-busy", String(v.busy));
-    const listening = mic.phase.at === "listening" || mic.phase.at === "dictate";
+    const listening = mic.phase.at === "listening" || (mic.phase.at === "dictate" && !noMic);
     button.classList.toggle("on", listening);
     button.style.setProperty("--lvl", String(v.level ?? 0));
     // A chosen listener that cannot run here is said once, with the turn it falls back on.
-    const note = plan.note !== null && (mic.phase.at === "dictate" || (mic.phase.at === "failed" && plan.config.system)) ? plan.note + " " : "";
+    const note = !noMic && plan.note !== null && (mic.phase.at === "dictate" || (mic.phase.at === "failed" && plan.config.system)) ? plan.note + " " : "";
     // Listening with a voice that leaves the device: the time, and the short where-and-cost; the rest on a tap.
-    const brief = mic.phase.at === "listening" && !plan.config.system ? listeningBrief(plan.listener, plan.fixVia === null ? fixerOf("none") : plan.fixer, plan.config.maxSeconds, plan.sendsContext ? terms.prompt.length : 0) : "";
-    const status = brief !== "" && mic.phase.at === "listening" ? note + listeningWords(mic.phase.elapsedMs, plan.config.maxSeconds) : note + v.status;
+    const contextChars = plan.sendsContext ? terms.prompt.length : 0;
+    const fixName = plan.fixVia === null ? "" : plan.fixer.id === "harness" ? "Claude Code" : (plan.fixerModel?.name ?? "the chat model");
+    const brief =
+      mic.phase.at === "listening" && !plan.config.system
+        ? listeningBrief(plan.listener, plan.fixVia === null ? fixerOf("none") : plan.fixer, plan.config.maxSeconds, contextChars)
+        : mic.phase.at === "dictate" && noMic
+          ? dictateBrief(fixName, plan.fixer, plan.config.maxSeconds, contextChars)
+          : "";
+    // The cost of a finished turn, once, in plain words ("Under a cent.").
+    const said = mic.phase.at === "done" ? v.status.replace(costLine(mic.costs), doneCostWords(mic.costs)).trim() : v.status;
+    const status =
+      mic.phase.at === "listening" && brief !== ""
+        ? note + listeningWords(mic.phase.elapsedMs, plan.config.maxSeconds)
+        : mic.phase.at === "dictate" && noMic
+          ? (plan.note ?? NO_MICROPHONE)
+          : note + said;
     words.textContent = status;
     whereButton.hidden = brief === "";
     if (brief !== "") {
@@ -359,10 +387,11 @@ export function mountSpeechButton(field: HTMLTextAreaElement | HTMLInputElement,
       whereButton.setAttribute("aria-expanded", "false");
       more.hidden = true;
     }
-    cancel.hidden = !v.canCancel;
+    // Dictation ends with the mic or by leaving the box: no second "Done" beside them.
+    cancel.hidden = !v.canCancel || mic.phase.at === "dictate";
     // While listening it throws the recording away; after, it stops the call.
     cancel.textContent = mic.phase.at === "listening" || mic.phase.at === "asking-permission" ? "Discard" : mic.phase.at === "dictate" ? "Done" : "Stop";
-    line.hidden = status.trim() === "" && !v.canCancel;
+    line.hidden = status.trim() === "" && cancel.hidden;
     line.dataset.phase = mic.phase.at;
   };
 

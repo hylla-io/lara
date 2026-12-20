@@ -408,7 +408,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Talk instead of typing: the words land in the box, names from your page spelled right.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "0fff8dd4bddd08bced1a37eeda39b44dee3ff691b572d99144db712c460eb9da",
+    "hash": "ee8ef3d6dfbf7df02b5ea6b684ff97082660dda4e5c53a08a6d2572b773ed964",
     "estimateMs": 47938,
     "tryIt": {
       "href": "/settings.html#speech-sect",
@@ -617,10 +617,10 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "id": "settings",
     "number": 14,
     "title": "Settings: models and costs",
-    "summary": "Choose the model for each job, see each price, and what leaves this computer.",
+    "summary": "Choose the model for each job, see each price, and what leaves this device.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "c6760a541f52f208c031bc68b6399c3bda6eaf5667e288cdf773e41a88a60d9b",
+    "hash": "ebcef92f534e5283524f8dcccbe213a7673d67fd11756aff07e5446c7b01bb48",
     "estimateMs": 52550,
     "tryIt": {
       "href": "/settings.html#models-sect",
@@ -636,8 +636,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Under Models, you choose the model for each job. Open the tutor, and it shows its price."
       },
       {
-        "title": "Reading, too, says where it runs",
-        "say": "Reading, too, says where it runs. One plain line says what is sent, and where."
+        "title": "Reading's Details say where it runs",
+        "say": "Reading's Details say where it runs. One plain line says what is sent, and where."
       },
       {
         "title": "Lära sends work only to the US and European companies…",

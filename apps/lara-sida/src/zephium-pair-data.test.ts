@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { addedWords, cleanLabel, defaultLabel, deviceKind, linkOf, pairedDevices, pairFailedWords, seenWords, tapOpensZephium } from "./zephium-pair-data.ts";
+import { addedWords, cleanLabel, defaultLabel, deviceKind, deviceLine, deviceNames, linkOf, pairedDevices, pairFailedWords, seenWords, tapOpensZephium, whereWords } from "./zephium-pair-data.ts";
 
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Mobile/15E148 Safari/604.1";
 const IPAD_DESKTOP = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15";
@@ -42,7 +42,7 @@ describe("Settings › Zephium, as data", () => {
 
   test("times in plain words", () => {
     const now = Date.UTC(2026, 11, 19, 12, 0, 0);
-    expect(addedWords(Date.UTC(2026, 11, 3, 12))).toBe("Added 3 Dec 2026");
+    expect(addedWords(Date.UTC(2026, 11, 3, 12))).toBe("added 3 Dec 2026");
     expect([null, now - 10_000, now - 60_000, now - 5 * 60_000, now - 60 * 60_000, now - 3 * 3600_000, now - 3 * 86400_000].map((t) => seenWords(t, now))).toEqual([
       "Not seen yet",
       "Last seen just now",
@@ -67,5 +67,26 @@ describe("Settings › Zephium, as data", () => {
     expect(linkOf({ link: "zephium-applet://pair?v=1" })).toBe("zephium-applet://pair?v=1");
     expect(linkOf({ link: "https://pair?v=1" })).toBeNull();
     expect([linkOf({ link: "javascript:alert(1)" }), linkOf(null), linkOf({})]).toEqual([null, null, null]);
+  });
+});
+
+describe("paired devices told apart", () => {
+  const at = Date.UTC(2026, 11, 20, 12);
+  const two = [
+    { id: "a1b2-c3d4-e5f6", label: "iPad", pairedAt: at, lastSeen: null },
+    { id: "f6e5-d4c3-b2a1", label: "iPad", pairedAt: at, lastSeen: at - 2 * 3600_000 },
+    { id: "0000-1111-2222", label: "iPhone", pairedAt: at, lastSeen: null },
+  ];
+  test("two with one name each get a short mark from their id; a name of its own stays as it is", () => {
+    const names = deviceNames(two);
+    expect([...names.values()]).toEqual(["iPad · E5F6", "iPad · B2A1", "iPhone"]);
+  });
+  test("the line under a device: last seen first, then when it was added", () => {
+    expect(deviceLine(two[1]!, at)).toBe("Last seen 2 hours ago · added 20 Dec 2026");
+    expect(deviceLine(two[0]!, at)).toBe("Not seen yet · added 20 Dec 2026");
+  });
+  test("what to do with the link is said once", () => {
+    expect(whereWords("iPad")).toBe("ro asks before it adds Lära.");
+    expect(whereWords("Mac")).toBe("In ro, paste it under Settings › Applets.");
   });
 });

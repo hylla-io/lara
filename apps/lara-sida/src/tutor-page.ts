@@ -19,7 +19,7 @@ import { inApplet, needsMacWords } from "./transport.ts";
 import { appletParts } from "./applet-boot.ts";
 import { type DeviceHost, deviceModel, deviceState } from "./device-models.ts";
 import { deviceFailure } from "./device-settings.ts";
-import { askOnDevice, type DevicePlace, keptTurnsAt, OFFLINE_TUTOR_LEDE } from "./device-tutor.ts";
+import { askOnDevice, capReachedWords, type DevicePlace, deviceTutorFooter, keptTurnsAt, macOffAdvice, OFFLINE_TUTOR_LEDE } from "./device-tutor.ts";
 import type { CostView } from "lara-delat";
 import { type About, aboutHash, aboutPlace, addCost, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, costWords, explainAction, followUps, parseAbout, statePath, todayCostWords, tutorPieces, type Turn, tutorWho, unitHref } from "./tutor-data.ts";
 import { makeHref } from "./explainer-data.ts";
@@ -39,6 +39,23 @@ const aboutName = must<HTMLAnchorElement>("#about-name");
 const aboutDrop = must<HTMLButtonElement>("#about-drop");
 const lede = must<HTMLElement>("#lede");
 const explain = must<HTMLAnchorElement>("#explain");
+
+// ---- the Mac off: the next step, under the one line that says so ------------------------------------
+/** When nothing can be asked (the Mac off or unreachable): the one thing to do next, as a button or a link. */
+const macNext = el("p", { class: "mac-next", attrs: { id: "mac-next" } });
+macNext.hidden = true;
+lede.after(macNext);
+function drawMacNext(next: "retry" | "settings" | null): void {
+  macNext.hidden = next === null;
+  if (next === null) return void macNext.replaceChildren();
+  if (next === "settings") return void macNext.replaceChildren(el("a", { class: "btn", text: "Choose a connection", attrs: { href: "/settings.html", id: "mac-next-go" } }));
+  const again = el("button", { class: "btn", text: "Try again", attrs: { type: "button", id: "mac-next-go" } });
+  again.addEventListener("click", () => {
+    again.setAttribute("aria-busy", "true");
+    void start();
+  });
+  macNext.replaceChildren(again);
+}
 
 let about: About = parseAbout(location.hash);
 const titles = new Map<string, string>();
@@ -254,7 +271,7 @@ async function sendOnDevice(question: string, asked: Turn, waiting: HTMLLIElemen
     turns = turns.filter((t) => t !== asked);
     drawThread();
     if (box.value.trim() === "") box.value = question.trim();
-    showOff(failure ?? "The tutor could not answer just now. Try again in a moment.", true);
+    showOff(capReachedWords(failure ?? "The tutor could not answer just now. Try again in a moment."), true);
     return;
   }
   box.value = "";
@@ -289,6 +306,8 @@ async function start(): Promise<void> {
   asking?.abort();
   const [state] = await Promise.all([getJson(statePath(about)), names()]);
   onDevice = false;
+  lede.classList.remove("mac-off");
+  drawMacNext(null);
   if (state.status === null && inApplet() && (await startOnDevice())) return;
   const s = state.status === 200 ? asTutorState(state.body) : null;
   const place = (state.body as { place?: { title?: unknown } } | null)?.place;
@@ -299,6 +318,8 @@ async function start(): Promise<void> {
   today = s?.today ?? null;
   drawGoes();
   if (!on) lede.textContent = s === null ? needsMacWords("The tutor cannot be reached just now. Try again in a moment.") : sentence(s.reason ?? "The tutor is not switched on on your Mac yet");
+  // Not reached at all (the Mac off, or not answering): the next step is to ask again.
+  drawMacNext(!on && s === null ? "retry" : null);
   form.hidden = !on;
   drawAbout();
   drawThread();
@@ -310,7 +331,9 @@ async function startOnDevice(): Promise<boolean> {
   if (applet === null) return false;
   const s = await deviceState(applet.host as unknown as DeviceHost);
   if (s.kind !== "ready") {
-    lede.textContent = needsMacWords("The tutor cannot be reached just now.") + " " + (s.kind === "no-connections" ? "Add a connection in ro's Settings › Applets to ask the tutor with the Mac off." : "Choose a connection in Lära's Settings, under “When the Mac is off”, to ask the tutor with the Mac off.");
+    // One line, ending in what to do, and that step under it.
+    lede.textContent = macOffAdvice(s.kind);
+    drawMacNext(s.kind === "not-chosen" ? "settings" : "retry");
     on = false;
     turns = [];
     form.hidden = true;
@@ -323,10 +346,12 @@ async function startOnDevice(): Promise<boolean> {
   placeTitle = null;
   const kept = await keptTurnsAt((applet.host as unknown as DeviceHost).kv, devicePlace());
   turns = kept.flatMap((t): Turn[] => [{ who: "you", text: t.question }, { who: "tutor", blocks: t.blocks as unknown as TutorBlockView[], hintLevel: t.hintLevel, gaveAnswer: t.gaveAnswer }]);
+  // One line, as a quiet banner: the Mac is off, and what that means for the answers.
   lede.textContent = OFFLINE_TUTOR_LEDE;
-  // What goes where, on this device: the Mac's line (its model, its 50 a day) is not true here.
+  lede.classList.add("mac-off");
+  // What goes where, on this device, said once: the model's name, the service, the one daily limit.
   const goes = document.querySelector(".xr-under .goes");
-  if (goes !== null) goes.textContent = "Your question goes from this device to " + s.settings.tutorModel + ", through your connection " + s.connection + ". Lära stops at your number of tokens a day.";
+  if (goes !== null) goes.textContent = deviceTutorFooter({ model: s.settings.tutorModel, connection: s.connection, host: s.list.find((c) => c.name === s.connection)?.host, capTokens: s.settings.capTokens });
   form.hidden = false;
   drawAbout();
   drawThread();

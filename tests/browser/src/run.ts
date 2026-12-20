@@ -72,6 +72,7 @@ import { readerRoomSteps } from "./reader-room.ts";
 import { pagesSafetySteps } from "./pages-safety.ts";
 import { sectionObjectSteps } from "./section-objects.ts";
 import { textSizeSteps } from "./text-size.ts";
+import { settingsLookSteps } from "./settings-look.ts";
 
 const unit = (name: string, run: (c: UnitContext) => Promise<void>): Unit => ({ name, file: name.split(":")[0]!, run });
 
@@ -172,6 +173,8 @@ export const UNITS: readonly Unit[] = [
   unit("section-objects", (c) => sectionObjectSteps(c.suite, c.browser, c.shots)),
   // Text big enough to read on the iPad: the notebook, the Library, Settings and My hand.
   unit("text-size", (c) => textSizeSteps(c.suite, c.browser, c.shots)),
+  // Settings as a person meets it: start high, one label style, no raw ids, one primary, 44 px, contrast; Test's one line.
+  unit("settings-look", (c) => settingsLookSteps(c.suite, c.browser, c.shots)),
 ];
 
 const TIMINGS = join(import.meta.dir, "..", "timings.json");

@@ -9,7 +9,7 @@
  * - A text box on the canvas: ≡ › More › Dictate here drops one at the middle of the view, listening; the words land
  *   in it and are kept.
  * - Cancel: Escape while listening stops, and nothing is sent.
- * - No microphone here: the calm line, and Apple dictation's hint.
+ * - No microphone here: the mic is plainly off (not filled), one short line says what to do, and no extra Done.
  * - Settings › Speech shows each choice with its price, the hour's estimate, today's spend and this device's facts.
  */
 import { tempDir } from "./test-tmp.ts";
@@ -121,6 +121,63 @@ async function talk(page: Page, scope: string): Promise<void> {
 const lineOf = async (page: Page, scope: string): Promise<string> => (await page.textContent(scope + ' [data-speech="line"] .t')) ?? "";
 const sideways = async (page: Page): Promise<number> => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 
+/** Words a person should never read: a model's slug, a key's name, a test fixture's name, "$0.0000". */
+const RAW_WORDS = [/\b[a-z0-9.-]+\/[a-z0-9.:-]+\b/, /\b[A-Z][A-Z0-9]*_API_KEY\b/, /\bfake-/, /\$0\.0000/];
+async function rawWords(page: Page, scope: string): Promise<string[]> {
+  const text = await page.locator(scope).innerText();
+  return RAW_WORDS.map((r) => r.exec(text)?.[0] ?? "").filter((w) => w !== "");
+}
+
+/**
+ * In the page: the visible buttons and links inside scope drawn filled (a background that stands out from what is
+ * behind it, contrast 3 or more), by name; and the lowest text contrast of the elements matching text.
+ */
+async function looks(page: Page, scope: string, text: string): Promise<{ filled: string[]; textContrast: number }> {
+  return page.evaluate(
+    ([scope, text]) => {
+      const rgb = (s: string): [number, number, number, number] => {
+        const m = /rgba?\(([^)]+)\)/.exec(s);
+        if (m === null) return [0, 0, 0, 0];
+        const p = m[1]!.split(/[ ,/]+/).filter((x) => x !== "").map(Number);
+        return [p[0]!, p[1]!, p[2]!, p[3] ?? 1];
+      };
+      const lum = ([r, g, b]: number[]): number => {
+        const f = (c: number) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * f(r!) + 0.7152 * f(g!) + 0.0722 * f(b!);
+      };
+      const ratio = (a: number[], b: number[]): number => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+      const behind = (e: Element | null): number[] => {
+        for (let x = e; x !== null; x = x.parentElement) {
+          const c = rgb(getComputedStyle(x).backgroundColor);
+          if (c[3] > 0.5) return c;
+        }
+        return rgb(getComputedStyle(document.body).backgroundColor);
+      };
+      const shown = (e: Element): boolean => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden";
+      };
+      const root = document.querySelector(scope);
+      const filled: string[] = [];
+      for (const e of root?.querySelectorAll("button, a, [role=button]") ?? []) {
+        if (!shown(e)) continue;
+        const c = rgb(getComputedStyle(e).backgroundColor);
+        if (c[3] > 0.5 && ratio(c, behind(e.parentElement)) >= 3) filled.push(e.getAttribute("aria-label") ?? (e.textContent ?? "").trim());
+      }
+      let textContrast = 21;
+      for (const e of document.querySelectorAll(text)) {
+        if (!shown(e)) continue;
+        textContrast = Math.min(textContrast, ratio(rgb(getComputedStyle(e).color), behind(e)));
+      }
+      return { filled, textContrast };
+    },
+    [scope, text] as const,
+  );
+}
+
+const overlaps = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }): boolean =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
 export async function speechSteps(suite: Suite, browser: Browser, shots: string): Promise<void> {
   const server = await speechServer();
   const base = server.base;
@@ -153,7 +210,7 @@ export async function speechSteps(suite: Suite, browser: Browser, shots: string)
           assert(said === "Listening 0:01 of 2:00.", "the first turn's line: " + said);
           // One or two lines: the time, then where the voice goes and about what it costs; the whole line on a tap.
           const where = page.locator('#note-tutor [data-speech="where"]');
-          assert(((await where.textContent()) ?? "") === "to Together · about $0.0009 + fixing", "the short where-and-cost: " + (await where.textContent()));
+          assert(((await where.textContent()) ?? "") === "to Together · under a cent, plus fixing", "the short where-and-cost, in plain words: " + (await where.textContent()));
           const lineBox = await page.locator('#note-tutor [data-speech="line"]').boundingBox();
           const lineHeight = await page.locator('#note-tutor [data-speech="line"] .t').evaluate((e) => parseFloat(getComputedStyle(e).lineHeight));
           assert(lineBox !== null && lineBox.height <= 2 * 44 + 8, "the listening line is more than two lines tall: " + JSON.stringify(lineBox) + " line " + lineHeight);
@@ -167,7 +224,10 @@ export async function speechSteps(suite: Suite, browser: Browser, shots: string)
           await page.screenshot({ path: join(shots, name + "-" + scheme + "-speech-tutor-listening-details.png") });
           await mic.click();
           await eventually("the fixed words in the box", async () => (await page.inputValue("#note-q")) === FIXED);
-          await eventually("the cost line", async () => /^Done\. 1 fix\. Cost: \$0\.000035\.$/.test(await lineOf(page, "#note-tutor")));
+          // The cost once, in plain words: never a fraction of a cent written out.
+          await eventually("the cost line", async () => (await lineOf(page, "#note-tutor")) === "Done. 1 fix. Under a cent.");
+          const rawSaid = await rawWords(page, '#note-tutor [data-speech="line"]');
+          assert(rawSaid.length === 0, "the speech line shows words no one should read: " + rawSaid.join(", "));
           const sent = server.outside.slice(before);
           assert(sent.length === 2, "calls outside: " + sent.map((s) => s.path).join(", "));
           const listen = sent[0]!.body;
@@ -222,31 +282,64 @@ export async function speechSteps(suite: Suite, browser: Browser, shots: string)
         await ctx.close();
       }
 
-      await suite.step("speech (" + name + "): no microphone here: the calm line, and Apple dictation's hint", async () => {
-        const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2 });
-        await ctx.addInitScript(NO_MIC);
-        const page = await ctx.newPage();
-        const watch = watchPage(page);
-        const pg = "speech-nomic-" + name;
-        await seedPage(page, base, pg);
-        await open(page, base, "/?page=" + pg);
-        await openMenu(page);
-        await page.click("#agent-open");
-        await page.locator("#note-form").waitFor({ state: "visible" });
-        const before = server.outside.length;
-        await page.click('#note-form [data-speech="mic"]');
-        await eventually("the calm line", async () => (await lineOf(page, "#note-tutor")).startsWith("The microphone is not available here yet. Tap the microphone key on the keyboard and speak."));
-        assert(await page.evaluate(() => document.activeElement?.id === "note-q"), "the box is not focused for the keyboard's dictation");
-        assert((await page.getAttribute('#note-form [data-speech="mic"]', "aria-label")) === "Stop dictating", "the mic's name while dictating");
-        await page.screenshot({ path: join(shots, name + "-speech-no-mic.png") });
-        // The keyboard's dictation types; leaving the box sends only that part to the fixer, and it comes back fixed.
-        await page.fill("#note-q", "Is " + HEARD);
-        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-        await eventually("the dictated words fixed", async () => (await page.inputValue("#note-q")) === "Is " + FIXED);
-        assert(server.outside.slice(before).every((o) => o.path.endsWith("/chat/completions")), "a recording was sent without a microphone");
-        noErrors(watch, "no microphone " + name);
-        await ctx.close();
-      });
+      for (const scheme of ["light", "dark"] as const) {
+        await suite.step("speech (" + name + " " + scheme + "): no microphone here: the mic is plainly off, one short line says what to do, and the keyboard's words are still fixed", async () => {
+          const ctx = await browser.newContext({ viewport, colorScheme: scheme, hasTouch: true, deviceScaleFactor: 2 });
+          await ctx.addInitScript(NO_MIC);
+          const page = await ctx.newPage();
+          const watch = watchPage(page);
+          const pg = "speech-nomic-" + name + "-" + scheme;
+          await seedPage(page, base, pg);
+          await open(page, base, "/?page=" + pg);
+          await openMenu(page);
+          await page.click("#agent-open");
+          await page.locator("#note-form").waitFor({ state: "visible" });
+          const mic = page.locator('#note-form [data-speech="mic"]');
+          // At rest it already looks off, and says so to a screen reader; it is never pressed.
+          assert((await mic.getAttribute("aria-disabled")) === "true", "the mic does not say it is off");
+          assert((await mic.getAttribute("aria-label")) === "Microphone", "the mic's name: " + (await mic.getAttribute("aria-label")));
+          const box = await mic.boundingBox();
+          assert(box !== null && box.width >= 44 && box.height >= 44, "the mic is under 44 points: " + JSON.stringify(box));
+          const before = server.outside.length;
+          // Played as a person would with the keyboard (a tap does the same): the button is off, yet it still readies the box.
+          await mic.focus();
+          await page.keyboard.press("Enter");
+          await eventually("the one short line", async () => (await lineOf(page, "#note-tutor")) === "No microphone here. Use the keyboard's mic key.");
+          assert(await page.evaluate(() => document.activeElement?.id === "note-q"), "the box is not focused for the keyboard's dictation");
+          assert((await mic.getAttribute("aria-pressed")) === null, "the mic says it is pressed though nothing listens");
+          assert(!(await page.locator('#note-tutor [data-speech="cancel"]').isVisible()), "a Done shows beside the line");
+          // One line of words, inside the screen, under the box and clear of the buttons.
+          const t = page.locator('#note-tutor [data-speech="line"] .t');
+          const tBox = (await t.boundingBox())!;
+          const lh = await t.evaluate((e) => parseFloat(getComputedStyle(e).lineHeight));
+          assert(tBox.height <= lh * 1.5, "the line is more than one line: " + tBox.height + " for a line of " + lh);
+          assert(tBox.x >= 0 && tBox.x + tBox.width <= viewport.width, "the line is cut off: " + JSON.stringify(tBox));
+          const ask = (await page.locator("#note-ask").boundingBox())!;
+          const micNow = (await mic.boundingBox())!;
+          assert(!overlaps(tBox, micNow) && !overlaps(tBox, ask) && !overlaps(micNow, ask), "the line, the mic and Ask overlap: " + JSON.stringify({ line: tBox, mic: micNow, ask }));
+          // Who fixes the words and about what it costs, once, behind one quiet tap.
+          const where = page.locator('#note-tutor [data-speech="where"]');
+          assert(((await where.textContent()) ?? "") === "fixed by DeepSeek V4.1 Flash · price not known", "who fixes: " + (await where.textContent()));
+          assert(!(await page.locator('#note-tutor [data-speech="more"]').isVisible()), "the whole line shows before a tap");
+          // Exactly one filled button in the box: Ask. The mic is not drawn as the main action.
+          const look = await looks(page, "#note-form", '#note-tutor [data-speech="line"] .t, #note-tutor [data-speech="where"]');
+          assert(JSON.stringify(look.filled) === JSON.stringify(["Ask"]), "filled buttons: " + JSON.stringify(look.filled));
+          assert(look.textContrast >= 4.5, "the line's contrast is " + look.textContrast.toFixed(2));
+          const raw = await rawWords(page, '#note-tutor [data-speech="line"]');
+          assert(raw.length === 0, "the line shows words no one should read: " + raw.join(", "));
+          // The once-said text appears once.
+          const sheet = await page.locator("#note-tutor").innerText();
+          assert(sheet.split("No microphone here").length === 2, "the line is said more than once");
+          await page.screenshot({ path: join(shots, name + "-" + scheme + "-speech-no-mic.png") });
+          // The keyboard's dictation types; leaving the box sends only that part to the fixer, and it comes back fixed.
+          await page.fill("#note-q", "Is " + HEARD);
+          await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+          await eventually("the dictated words fixed", async () => (await page.inputValue("#note-q")) === "Is " + FIXED);
+          assert(server.outside.slice(before).every((o) => o.path.endsWith("/chat/completions")), "a recording was sent without a microphone");
+          noErrors(watch, "no microphone " + name + " " + scheme);
+          await ctx.close();
+        });
+      }
 
       for (const scheme of ["light", "dark"] as const) {
         await suite.step("speech (" + name + " " + scheme + "): Settings › Speech shows each choice with its price", async () => {
@@ -258,19 +351,21 @@ export async function speechSteps(suite: Suite, browser: Browser, shots: string)
           await page.locator("#speech-listeners").waitFor();
           const listeners = await page.locator("#speech-listeners li").allInnerTexts();
           assert(listeners[0]!.startsWith("Apple dictation"), "Apple dictation is not first: " + listeners[0]);
-          assert(listeners.some((l) => l.includes("Whisper large v3") && l.includes("$0.00045 a minute") && l.includes("on Together, through OpenRouter")), "Whisper's price: " + listeners.join(" | "));
-          assert(listeners.some((l) => l.includes("GPT Transcribe") && l.includes("$0.0045 a minute")), "OpenAI's price");
+          // Each price once, in plain words: "under a cent a minute", never "$0.00045".
+          assert(listeners.some((l) => l.includes("Whisper large v3") && l.includes("under a cent a minute") && l.includes("on Together, through OpenRouter")), "Whisper's price: " + listeners.join(" | "));
+          assert(listeners.some((l) => l.includes("GPT Transcribe") && l.includes("under a cent a minute")), "OpenAI's price");
+          assert(listeners.every((l) => !/\$0\.000/.test(l)), "a price in four places: " + listeners.join(" | "));
           assert(await page.isChecked("#speech-listener-whisper-large-v3-openrouter"), "the owner's listener is not chosen");
           const fixers = await page.locator("#speech-fixers li").allInnerTexts();
           assert(fixers.some((f) => f.includes("DeepSeek V4.1 Flash") && f.includes("on Wafer, then Sail Research, then Together")), "the fixer: " + fixers.join(" | "));
-          assert(fixers.some((f) => f.includes("Claude Code on the Mac") && f.includes("subscription")), "Claude Code's row");
-          assert(((await page.textContent("#speech-hour")) ?? "").startsWith("About $0.027 for an hour of talking"), "the hour: " + (await page.textContent("#speech-hour")));
-          assert(((await page.textContent("#speech-today")) ?? "").startsWith("Today: $"), "today's spend: " + (await page.textContent("#speech-today")));
+          assert(fixers.some((f) => f.includes("Claude Code on the Mac") && f.includes("on your Claude plan")), "Claude Code's row");
+          // Who listens and fixes, and what each costs, are said once, in Models' rows; Speech holds the choices.
+          assert((await page.locator("#speech-hour, #speech-today").count()) === 0, "Speech repeats what Models says");
           assert((await page.getAttribute("#speech-ctx", "aria-checked")) === "true", "Use the page for spelling is off");
           await page.locator("#speech-sect").scrollIntoViewIfNeeded();
           await page.screenshot({ path: join(shots, name + "-" + scheme + "-settings-speech.png") });
           await page.click("#speech-more > summary");
-          assert(((await page.textContent("#speech-device")) ?? "").startsWith("About this device: secure context yes; navigator.mediaDevices is object"), "this device: " + (await page.textContent("#speech-device")));
+          assert(((await page.textContent("#speech-device")) ?? "") === "This device: secure page yes, microphone access yes, recording yes.", "this device: " + (await page.textContent("#speech-device")));
           await page.locator("#speech-more").scrollIntoViewIfNeeded();
           await page.screenshot({ path: join(shots, name + "-" + scheme + "-settings-speech-more.png") });
           if (scheme === "light" && name === "ipad") {

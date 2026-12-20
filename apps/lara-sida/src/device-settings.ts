@@ -29,7 +29,7 @@ export const MAX_CAP_TOKENS = 100_000_000;
 /** Who Lära says it is to an OpenRouter-style endpoint (x-title, a header the host passes; plain ASCII). */
 export const APP_TITLE = "Lara";
 
-export const NO_CONNECTION_LINE = "Add a connection in ro's Settings › Applets to read handwriting with the Mac off.";
+export const NO_CONNECTION_LINE = "To read handwriting with the Mac off, add a connection in ro under Settings › Applets.";
 export const CHOOSE_CONNECTION_LINE = "Choose a connection in Lära's Settings, under “When the Mac is off”, to read handwriting with the Mac off.";
 export const CAP_USED_LINE = "Today's tokens for the Mac-off models are used up. Raise the number in Settings, or wait until tomorrow.";
 
@@ -87,19 +87,21 @@ export function readUsage(v: unknown): { day: string; tokens: number } | null {
 
 const fmt = (n: number): string => Math.round(n).toLocaleString("en-US");
 
-/** Lära's own count as the Settings page says it, named as Lära's so it is not taken for Zephium's. */
+/** Lära's own count against its limit, under the limit's field: the limit is the field, so it is not said again. */
 export function usageWords(used: number, cap: number): string {
-  if (cap <= 0) return "Lära's count: " + fmt(used) + " tokens used today. Lära's limit is 0, so nothing is sent.";
-  const left = Math.max(0, cap - used);
-  return "Lära's count: " + fmt(used) + " of " + fmt(cap) + " tokens used today" + (left === 0 ? ". Lära sends nothing more today." : ". " + fmt(left) + " left.");
+  if (cap <= 0) return "Nothing is sent: the limit is 0.";
+  return "Used today: " + fmt(used) + (used >= cap ? ". Nothing more is sent today." : ".");
 }
 
-/** What Zephium itself counts for the connection (connections.usage), when this Zephium has it. */
+/**
+ * ro's own limit for the connection (connections.usage), in one unit: tokens when ro caps tokens, else requests.
+ * Said once; nothing when this ro counts nothing.
+ */
 export function hostCapWords(u: { tokensToday: number; tokenCap: number; requestsToday: number; requestCap: number } | null): string {
-  if (u === null) return "This version of ro sets no cap on these calls, and there is no cap in money. Lära's own limit is the only stop.";
-  const tokens = u.tokenCap > 0 ? fmt(u.tokensToday) + " of " + fmt(u.tokenCap) + " tokens" : fmt(u.tokensToday) + " tokens (no token cap set)";
-  const requests = u.requestCap > 0 ? fmt(u.requestsToday) + " of " + fmt(u.requestCap) + " requests" : fmt(u.requestsToday) + " requests (no request cap set)";
-  return "ro's own count for this connection today: " + tokens + ", " + requests + ". It goes back to 0 at midnight. There is no cap in money.";
+  if (u === null) return "";
+  if (u.tokenCap > 0) return "ro's own limit for this connection: " + fmt(u.tokensToday) + " of " + fmt(u.tokenCap) + " tokens used today.";
+  if (u.requestCap > 0) return "ro's own limit for this connection: " + fmt(u.requestsToday) + " of " + fmt(u.requestCap) + " requests used today.";
+  return "";
 }
 
 /**

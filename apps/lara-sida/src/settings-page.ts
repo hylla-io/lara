@@ -5,7 +5,7 @@
  */
 import { API_CONFIG } from "./api.ts";
 import { getJson, must, ok, sendJson } from "./dom.ts";
-import { mathRow, meaningFacts, modelWords, parseOpenness, type Row, setupLines, spendFacts } from "./settings-data.ts";
+import { connectionWords, mathRow, meaningFacts, modelWords, parseOpenness, type Row, setupLines, spendFacts } from "./settings-data.ts";
 
 /** The switch for search by meaning (CONTRACT.md, "Search"). */
 const API_SEARCH_MEANING = "/api/search/meaning";
@@ -124,7 +124,8 @@ meaningSwitch.addEventListener("click", async () => {
     return;
   }
   meaningSwitch.setAttribute("aria-checked", String(next));
-  said.textContent = next ? "Search by meaning is on." : "Search by meaning is off. Nothing more is sent.";
+  // The switch shows on or off itself; only what changes beyond it is said.
+  said.textContent = next ? "" : "Nothing more is sent.";
 });
 
 retry.addEventListener("click", () => void load());
@@ -180,8 +181,8 @@ async function loadAway(): Promise<void> {
     ...state.list.map((c) => {
       const id = "away-conn-" + c.name;
       const input = Object.assign(document.createElement("input"), { type: "radio", name: "away-conn", id, value: c.name, checked: c.name === chosen });
-      input.addEventListener("change", () => void saveAway(KV_CONNECTION, c.name, "Lära uses " + c.name + " when the Mac is off."));
-      const label = el("label", { attrs: { for: id } }, [el("b", { text: c.name }), el("span", { class: "muted", text: " · " + c.host })]);
+      input.addEventListener("change", () => void saveAway(KV_CONNECTION, c.name, "Saved."));
+      const label = el("label", { attrs: { for: id } }, [el("b", { text: connectionWords(c.name) }), el("span", { class: "muted", text: " · " + c.host })]);
       return el("li", {}, [input, label]);
     }),
   );
@@ -191,7 +192,7 @@ async function loadAway(): Promise<void> {
   awayKept.read = state.settings.readModel;
   awayKept.tutor = state.settings.tutorModel;
   paintAwayNow();
-  awayCap.value = String(state.settings.capTokens);
+  awayCap.value = state.settings.capTokens.toLocaleString("en-US");
   await drawUsage(host, state.settings.capTokens, chosen);
 }
 
@@ -232,18 +233,19 @@ awayRead.addEventListener("change", () => {
   const v = awayRead.value.trim();
   const said = must<HTMLElement>("#away-read-said");
   if (!isModelId(v)) return void (said.textContent = "A model id is like " + DEFAULT_READ_MODEL + ". The one before is kept.");
-  void saveAway(KV_READ_MODEL, v, "Handwriting is read by " + v + " when the Mac is off.", said);
+  void saveAway(KV_READ_MODEL, v, "Saved: " + modelWords(v) + " reads handwriting when the Mac is off.", said);
 });
 awayTutor.addEventListener("change", () => {
   const v = awayTutor.value.trim();
   const said = must<HTMLElement>("#away-tutor-said");
   if (!isModelId(v)) return void (said.textContent = "A model id is like " + DEFAULT_TUTOR_MODEL + ". The one before is kept.");
-  void saveAway(KV_TUTOR_MODEL, v, "The tutor uses " + v + " when the Mac is off.", said);
+  void saveAway(KV_TUTOR_MODEL, v, "Saved: the tutor uses " + modelWords(v) + " when the Mac is off.", said);
 });
 awayCap.addEventListener("change", () => {
   const n = readCapInput(awayCap.value);
-  if (n === null) return void (awaySaid.textContent = "Write a whole number of tokens, such as 200000. The number before is kept.");
-  void saveAway(KV_CAP_TOKENS, n, "Lära stops at " + n.toLocaleString("en-US") + " tokens a day.");
+  if (n === null) return void (awaySaid.textContent = "Write a whole number, such as 200,000. The number before is kept.");
+  awayCap.value = n.toLocaleString("en-US");
+  void saveAway(KV_CAP_TOKENS, n, "Saved.");
 });
 
 void loadAway();

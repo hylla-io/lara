@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<document xmlns="http://cnx.rice.edu/cnxml">
+<title>Slope</title>
+<metadata xmlns:md="http://cnx.rice.edu/mdml"><md:content-id>m11</md:content-id><md:title>Slope</md:title></metadata>
+<content>
+
+<section id="s1"><title>Finding the Slope</title>
+<para id="p2">The slope of a line through two points is a ratio; it costs $5 to learn.</para>
+<figure id="f1"><media id="md1" alt="A line rising to the right."><image src="a.jpg"/></media><caption>A rising line</caption></figure>
+<example id="e1"><exercise id="e1x"><problem id="e1p"><title>Finding the Slope of a Line</title>
+<para id="p3">Find the slope of the line through <m:math><m:mrow><m:mo>(</m:mo><m:mn>1</m:mn><m:mo>,</m:mo><m:mn>2</m:mn><m:mo>)</m:mo></m:mrow></m:math> and <m:math><m:mrow><m:mo>(</m:mo><m:mn>3</m:mn><m:mo>,</m:mo><m:mn>6</m:mn><m:mo>)</m:mo></m:mrow></m:math>.</para>
+</problem><solution id="e1s"><para id="p4">The slope is <m:math><m:mrow><m:mfrac><m:mn>4</m:mn><m:mn>2</m:mn></m:mfrac><m:mo>=</m:mo><m:mn>2</m:mn></m:mrow></m:math>.</para></solution></exercise></example>
+<note id="t1" class="precalculus try"><label>Try It</label><exercise id="t1x"><problem id="t1p"><para id="p5">Find the slope of the line in <link target-id="f1"/> through <m:math><m:mrow><m:mo>(</m:mo><m:mn>0</m:mn><m:mo>,</m:mo><m:mn>0</m:mn><m:mo>)</m:mo></m:mrow></m:math> and <m:math><m:mrow><m:mo>(</m:mo><m:mn>2</m:mn><m:mo>,</m:mo><m:mn>8</m:mn><m:mo>)</m:mo></m:mrow></m:math>.</para></problem><solution id="t1s"><para id="p6">4</para></solution></exercise></note>
+<example id="e2"><exercise id="e2x"><problem id="e2p"><title>Is the Line Falling</title><para id="p7">Is a line with slope <m:math><m:mrow><m:mo>−</m:mo><m:mn>3</m:mn></m:mrow></m:math> rising?</para></problem></exercise></example>
+</section>
+<section id="cq" class="coreq-skills"><title>Be Prepared</title>
+<example id="cqe"><exercise id="cqx"><problem id="cqp"><para id="p8">A corequisite example that this book does not print.</para></problem></exercise></example>
+</section>
+<section id="x1" class="section-exercises"><title>Section Exercises</title>
+<section id="x1v"><title>Verbal</title>
+<exercise id="x1a"><problem id="x1ap"><para id="p9">What does the slope of a line tell us?</para></problem><solution id="x1as"><para id="p10">How steep it is.</para></solution></exercise>
+</section>
+<section id="x1g"><title>Algebraic</title>
+<para id="p11">For the following exercises, find the slope of the line through the points.</para>
+<exercise id="x1b"><problem id="x1bp"><para id="p12"><m:math><m:mrow><m:mo>(</m:mo><m:mn>1</m:mn><m:mo>,</m:mo><m:mn>1</m:mn><m:mo>)</m:mo></m:mrow></m:math> and <m:math><m:mrow><m:mo>(</m:mo><m:mn>2</m:mn><m:mo>,</m:mo><m:mn>5</m:mn><m:mo>)</m:mo></m:mrow></m:math></para></problem></exercise>
+<exercise id="x1c" class="material-set-2"><problem id="x1cp"><para id="p13"><m:math><m:mrow><m:mo>(</m:mo><m:mn>0</m:mn><m:mo>,</m:mo><m:mn>3</m:mn><m:mo>)</m:mo></m:mrow></m:math> and <m:math><m:mrow><m:mo>(</m:mo><m:mn>4</m:mn><m:mo>,</m:mo><m:mn>3</m:mn><m:mo>)</m:mo></m:mrow></m:math></para></problem></exercise>
+<exercise id="x1d"><problem id="x1dp"><para id="p14">Use <link target-id="tb1"/> to find the slope.</para><table id="tb1" summary="points"><tgroup cols="2"><tbody><row><entry><m:math><m:mrow><m:mi>x</m:mi></m:mrow></m:math></entry><entry><m:math><m:mrow><m:mi>y</m:mi></m:mrow></m:math></entry></row><row><entry>0</entry><entry>1</entry></row></tbody></tgroup></table></problem></exercise>
+</section>
+</section>
+<glossary><definition id="g1"><term>slope</term><meaning id="g1m">the ratio of rise to run</meaning></definition></glossary>
+
+</content>
+</document>

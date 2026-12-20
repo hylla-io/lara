@@ -1,0 +1,45 @@
+Fixture Algebra
+
+Preface text.
+
+Chapter 1 Lines
+
+1.1 Slope
+
+EXAMPLE 1
+Finding the Slope of a Line
+Find the slope of the line through        and      .
+
+      TRY IT     #1     Find the slope of the line in Figure 1 through       and
+
+EXAMPLE 2
+Is the Line Falling
+
+1.1 SECTION EXERCISES
+Verbal
+
+1. What does the slope of a line             2.             and
+   tell us?
+
+For the following exercises, find the slope of the line through the points.
+
+4. Use Table 1 to find the slope.
+
+1.2 SECTION EXERCISES
+
+1. Write the equation of a horizontal         2. Write the equation of a vertical line
+   line through                                  through
+
+Review Exercises
+Slope
+1. Find the slope of a horizontal line.
+2. Write the equation of the line in Figure 1.
+
+Practice Test
+1. Find the slope of a vertical line.
+
+2.1 SECTION EXERCISES
+1. Simplify the expression in your head now.
+
+Answer Key
+1. How steep it is.

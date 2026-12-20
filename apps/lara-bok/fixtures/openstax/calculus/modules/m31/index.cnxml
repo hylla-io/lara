@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<document xmlns="http://cnx.rice.edu/cnxml">
+<title>Limits of Functions</title>
+<metadata xmlns:md="http://cnx.rice.edu/mdml"><md:content-id>m31</md:content-id><md:title>Limits of Functions</md:title></metadata>
+<content>
+
+<section id="cs1"><title>Intuition</title>
+<example id="ce1"><exercise id="ce1x"><problem id="ce1p"><title>Evaluating a Limit</title><para id="c1">Evaluate <m:math><m:mrow><m:munder><m:mo>lim</m:mo><m:mrow><m:mi>x</m:mi><m:mo>→</m:mo><m:mn>2</m:mn></m:mrow></m:munder><m:mrow><m:msup><m:mi>x</m:mi><m:mn>2</m:mn></m:msup></m:mrow></m:mrow></m:math>.</para></problem><solution id="ce1s"><para id="c2">4</para></solution></exercise></example>
+<note id="cc1" class="checkpoint"><exercise id="cc1x"><problem id="cc1p"><para id="c3">Evaluate <m:math><m:mrow><m:munder><m:mo>lim</m:mo><m:mrow><m:mi>x</m:mi><m:mo>→</m:mo><m:mn>1</m:mn></m:mrow></m:munder><m:mrow><m:msup><m:mi>x</m:mi><m:mn>3</m:mn></m:msup></m:mrow></m:mrow></m:math>.</para></problem><commentary id="cc1h" type="hint"><title>Hint</title><para id="c4">Substitute.</para></commentary></exercise></note>
+<equation id="eq1"><m:math display="block"><m:mrow><m:mi>f</m:mi><m:mo>′</m:mo><m:mo>=</m:mo><m:mn>0</m:mn></m:mrow></m:math></equation>
+<example id="ce2"><exercise id="ce2x"><problem id="ce2p"><title>Using the Rule</title><para id="c5">Use <link target-id="eq1"/> on a constant.</para></problem></exercise></example>
+</section>
+<section id="cx1" class="section-exercises">
+<para id="c6">For the following exercises, evaluate the limit.</para>
+<exercise id="cx1a"><problem id="cx1ap"><para id="c7"><m:math><m:mrow><m:munder><m:mo>lim</m:mo><m:mrow><m:mi>x</m:mi><m:mo>→</m:mo><m:mn>0</m:mn></m:mrow></m:munder><m:mrow><m:mn>5</m:mn></m:mrow></m:mrow></m:math></para></problem></exercise>
+<exercise id="cx1b"><problem id="cx1bp"><para id="c8"><m:math><m:mrow><m:munder><m:mo>lim</m:mo><m:mrow><m:mi>x</m:mi><m:mo>→</m:mo><m:mn>3</m:mn></m:mrow></m:munder><m:mrow><m:mi>x</m:mi></m:mrow></m:mrow></m:math></para></problem></exercise>
+</section>
+
+</content>
+</document>

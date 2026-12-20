@@ -248,6 +248,8 @@ h3{font-size:16px;margin:0 0 6px}
 .dl dd{margin:0;font-variant-numeric:tabular-nums}
 /* "open for more": the explainers' disclosure */
 .more{border-top:1px solid var(--line)}
+/* Settings › Advanced: the row above it (Appearance) already ends in a line; one divider, not two */
+#advanced{border-top:0}
 .more>summary{display:flex;align-items:center;gap:10px;min-height:52px;cursor:pointer;list-style:none;font-weight:560}
 .more>summary::-webkit-details-marker{display:none}
 .more>summary:after{content:"";margin-left:auto;width:9px;height:9px;border-right:2px solid var(--ink-3);border-bottom:2px solid var(--ink-3);transform:rotate(45deg);transition:transform .2s var(--ease)}

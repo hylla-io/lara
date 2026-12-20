@@ -89,9 +89,10 @@ function renderList(): void {
       const text = make("span", { class: "t" }, [title, line]);
       if (t.rebuilding) return make("li", {}, [make("div", { class: "row" }, [text])]);
       const thumb = m === undefined ? [] : [make("img", { class: "help-thumb", src: m.poster, alt: "", width: "112", height: "78", loading: "lazy" })];
-      const end = make("span", { class: "help-row-end", "aria-hidden": "true" }, [m === undefined ? "Read" : m.length]);
+      // How long it plays: the video's length once made, else about as long as its narration.
+      const end = make("span", { class: "help-row-end", "aria-hidden": "true" }, [m === undefined ? clockText(t.estimateMs) : m.length]);
       const route: HelpRoute = { view: reduced || m === undefined ? "read" : "watch", id: t.id };
-      const name = t.title + (m === undefined ? ", as text" : ", " + lengthWords(m.durationMs));
+      const name = t.title + (m === undefined ? ", as text, about " + lengthWords(t.estimateMs) : ", " + lengthWords(m.durationMs));
       return make("li", {}, [make("a", { class: "row", href: HELP_PAGE + helpHash(route), "aria-label": name }, [...thumb, text, end])]);
     }),
   );
@@ -271,6 +272,13 @@ async function open(t: HelpTutorial, view: "watch" | "read"): Promise<void> {
     current = { t, m, cues: [] };
     $("help-one-h").textContent = t.title;
     $("help-one-line").textContent = t.summary;
+    // Try it: the real place the tutorial shows, one quiet link (Play stays the one primary action).
+    const tryIt = $<HTMLAnchorElement>("tut-try");
+    tryIt.hidden = t.tryIt === null;
+    if (t.tryIt !== null) {
+      tryIt.href = t.tryIt.href;
+      tryIt.textContent = "Try it: " + t.tryIt.label;
+    }
     if (m !== null) {
       mode = m.video === null ? "stills" : "video";
       video.hidden = mode !== "video";

@@ -22,7 +22,11 @@ export interface UpSettings {
   readonly voices: { readonly port: number; readonly usdPerDay: number; readonly macVoices: boolean };
   /** fallbackModels: tried in order, with the same providers, when the provider finally refuses model; none by default. */
   readonly reader: { readonly kind: ReaderKind; readonly model: string | null; readonly fallbackModels: readonly string[]; readonly providers: readonly string[]; readonly usdPerDay: number };
-  /** LARA_TUTOR for the notebook server: "claude-code:opus" or "openrouter:<model id>"; null leaves the shell's own. */
+  /**
+   * LARA_TUTOR for the notebook server: "claude-code:opus", "openrouter:<model id>", or straight to a company,
+   * "anthropic:<model id>" or "openai:<model id>" (a model Settings › Models lists); null leaves the shell's own.
+   * Settings › Models can change it later; this is only where the Mac starts.
+   */
   readonly tutor: string | null;
   /** LARA_TUTOR_PROVIDERS, needed by an "openrouter:" tutor. */
   readonly tutorProviders: readonly string[];
@@ -110,6 +114,8 @@ export function secretFields(value: unknown, at = ""): string[] {
 
 const HOST = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
+/** The routes a tutor may name before its model id (claude-code takes only "claude-code:opus"). */
+const TUTOR_ROUTES = ["openrouter", "anthropic", "openai"] as const;
 const SLUG = /^[a-z0-9][a-z0-9._/-]{0,63}$/;
 const DOLLARS = /^[0-9]{1,6}(\.[0-9]{1,6})?$/;
 
@@ -201,8 +207,9 @@ export function parseSettings(text: string, file = SETTINGS_FILE): UpSettings {
   let tutor: string | null = d.tutor;
   if (top.tutor !== undefined && top.tutor !== null) {
     const t = top.tutor;
-    if (typeof t !== "string" || !(t === "claude-code:opus" || (t.startsWith("openrouter:") && MODEL.test(t.slice("openrouter:".length))))) {
-      throw new SettingsError('tutor must be "claude-code:opus" or "openrouter:<model id>"');
+    const routed = typeof t === "string" ? TUTOR_ROUTES.find((r) => t.startsWith(r + ":")) : undefined;
+    if (typeof t !== "string" || !(t === "claude-code:opus" || (routed !== undefined && MODEL.test(t.slice(routed.length + 1))))) {
+      throw new SettingsError('tutor must be "claude-code:opus", "openrouter:<model id>", "anthropic:<model id>" or "openai:<model id>"');
     }
     tutor = t;
   }
@@ -313,6 +320,8 @@ export function featuresOff(settings: UpSettings, env: Env): string[] {
   const tutor = settings.tutor ?? (set(env, "LARA_TUTOR") ? (env.LARA_TUTOR ?? "").trim() : null);
   if (tutor === null) off.push("The tutor is off: no tutor in " + SETTINGS_FILE + " and LARA_TUTOR is not set.");
   else if (tutor.startsWith("openrouter:") && !set(env, "OPENROUTER_API_KEY")) off.push("The tutor is off: OPENROUTER_API_KEY is not set.");
+  else if (tutor.startsWith("anthropic:") && !set(env, "ANTHROPIC_API_KEY")) off.push("The tutor is off: ANTHROPIC_API_KEY is not set.");
+  else if (tutor.startsWith("openai:") && !set(env, "OPENAI_API_KEY")) off.push("The tutor is off: OPENAI_API_KEY is not set.");
   const voiceKeys = ["OPENAI_API_KEY", "OPENROUTER_API_KEY"].filter((k) => !set(env, k));
   if (voiceKeys.length === 2) off.push("Voices are off: OPENAI_API_KEY and OPENROUTER_API_KEY are not set." + (settings.voices.macVoices ? " The Mac's own voices work." : ""));
   else if (voiceKeys.length === 1) off.push("Some paid voices are off: " + voiceKeys[0] + " is not set.");

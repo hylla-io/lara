@@ -60,6 +60,7 @@ test("mistakes are refused with one plain line", () => {
   expect(refused('{"reader":{"kind":"claude-code","providers":["together"]}}')).toContain("leave them out");
   expect(refused('{"tutor":"gpt"}')).toContain("tutor must be");
   expect(refused('{"tutor":"openrouter:vendor/model"}')).toContain("tutorProviders");
+  expect(refused('{"tutor":"anthropic:"}')).toContain("tutor must be");
   expect(refused('{"math":"yes"}')).toContain("math must be true or false");
 });
 
@@ -110,6 +111,15 @@ test("the servers inherit the shell's environment; the file's tutor is added", (
   expect(childEnv(DEFAULT_SETTINGS, shell)).toEqual({ PATH: "/bin", OPENROUTER_API_KEY: "k", LARA_TUTOR: "openrouter:x/y" });
   const s = parseSettings('{"tutor":"openrouter:vendor/model","tutorProviders":["together","wafer"]}');
   expect(childEnv(s, shell)).toEqual({ PATH: "/bin", OPENROUTER_API_KEY: "k", LARA_TUTOR: "openrouter:vendor/model", LARA_TUTOR_PROVIDERS: "together,wafer" });
+});
+
+test("a tutor straight to Anthropic or OpenAI needs no providers, and is off without its key", () => {
+  const a = parseSettings('{"tutor":"anthropic:claude-haiku-5-5"}');
+  expect(a.tutor).toBe("anthropic:claude-haiku-5-5");
+  expect(featuresOff(a, {})).toContain("The tutor is off: ANTHROPIC_API_KEY is not set.");
+  expect(featuresOff(a, { ANTHROPIC_API_KEY: "secret-value-1" }).some((l) => l.startsWith("The tutor"))).toBe(false);
+  const o = parseSettings('{"tutor":"openai:gpt-6-luna"}');
+  expect(featuresOff(o, { OPENROUTER_API_KEY: "secret-value-1" })).toContain("The tutor is off: OPENAI_API_KEY is not set.");
 });
 
 test("what is off names only the missing variables", () => {

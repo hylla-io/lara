@@ -148,7 +148,14 @@ export function directModel(route: DirectRoute, id: string, deps: DirectDeps): M
     ...(priced.id !== undefined ? { id: priced.id } : {}),
     ...(priced.maxRequests !== undefined ? { maxRequests: (r) => priced.maxRequests!(r) } : {}),
     complete: async (request) => {
-      const r = await priced.complete(request);
+      let r;
+      try {
+        r = await priced.complete(request);
+      } catch (error) {
+        // A direct API bills only what it reports: a failure that reported nothing used nothing, and is booked at $0.
+        if (isModelError(error) && error.usage === undefined) throw withUsage(error, { inputTokens: 0, outputTokens: 0, costUsd: 0 });
+        throw error;
+      }
       return r.provider !== undefined ? r : { ...r, provider: DIRECT_PROVIDERS[route] };
     },
   };

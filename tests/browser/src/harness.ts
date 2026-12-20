@@ -47,7 +47,8 @@ const SETTLE_MS = 5000;
 
 /**
  * Waits until the page's own requests are answered, as far as the page says so: the shell's sync dot is not "saving"
- * (#app[data-sync]) and the Library is not drawing or fetching previews (html[data-library-drawing]). A step that left a
+ * (#app[data-sync]), the Library is not drawing or fetching previews (html[data-library-drawing]), and a notebook page's
+ * first reads (its agent state, its explainers' counts) are answered (html[data-page-loading]). A step that left a
  * page mid-save would otherwise hand the next step a "request … cancelled" when that one navigates. A page that is
  * closed or navigating answers nothing and is left as it is.
  */
@@ -57,7 +58,7 @@ export async function settle(page: Page, ms = SETTLE_MS): Promise<boolean> {
     if (page.isClosed()) return true;
     let quiet: boolean;
     try {
-      quiet = await page.evaluate(() => document.getElementById("app")?.dataset.sync !== "saving" && !document.documentElement.hasAttribute("data-library-drawing"));
+      quiet = await page.evaluate(() => document.getElementById("app")?.dataset.sync !== "saving" && !document.documentElement.hasAttribute("data-library-drawing") && !document.documentElement.hasAttribute("data-page-loading"));
     } catch {
       return true;
     }

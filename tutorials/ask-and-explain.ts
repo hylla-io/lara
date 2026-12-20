@@ -10,6 +10,7 @@ export default tutorial({
   title: "Ask and Explain",
   summary: "Ask the tutor about a section, or have it made into a short explainer.",
   device: "ipad",
+  tryIt: { href: "/", label: "Open the Library" },
   poster: 4,
   async setup(page, kit) {
     await seedTextSection(kit, PAGE, SID, { x: 140, y: 150, w: 320, h: 90 }, TEXT, [[160, 190], [240, 200], [320, 185], [420, 205]]);

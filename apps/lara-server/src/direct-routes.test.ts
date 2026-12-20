@@ -158,6 +158,25 @@ describe("the reader straight to each API", () => {
     expect(["max_tokens", "temperature", "reasoning_effort", "reasoning", "provider"].filter((k) => k in body)).toEqual([]);
   });
 
+  test("a failed call is booked with its provider and $0 when the API reported nothing; with what it reported, when it did", async () => {
+    for (const [route, model, provider, said] of [["anthropic", "claude-haiku-5-5", "anthropic-api", anthropicSaid], ["openai", "gpt-6.2-sol", "openai-api", openaiSaid]] as const) {
+      const ledger = memoryLedger();
+      const r = recorder(() => ({ status: 400, body: { error: { type: "invalid_request_error", message: "bad" } } }));
+      const keys = route === "anthropic" ? { ANTHROPIC_API_KEY: ANTHROPIC_KEY } : { OPENAI_API_KEY: OPENAI_KEY };
+      const reader = makeReader({ kind: route, env: envWith(keys).env, readModel: model, providers: [], maxUsdPerDay: 1, estimateUsdPerCall: 0.05, ledger, now: () => 1000, onLedgerError: () => undefined, fetch: r.fetch });
+      if (!reader.ready) throw new Error(reader.why);
+      expect(await (reader.model as unknown as Model).complete(page).catch((x: unknown) => x)).toBeInstanceOf(ModelError);
+      const failed = (await ledger.entries()).filter((e) => e.outcome !== "ok");
+      expect(failed.length).toBeGreaterThan(0);
+      for (const e of failed) expect([e.provider, e.costUsd]).toEqual([provider, 0]);
+      expect(sumSince(ledgerSpent(await ledger.entries()), 0, 2000)).toMatchObject({ usd: 0, unknownCalls: 0 });
+      // The tutor's chat model, booked the same way (index.ts chatModel): its key gone, nothing sent, $0 at that provider.
+      const chat = memoryLedger();
+      await withLimits(directModel(route, model, { env: () => undefined, fetch: recorder(() => said(model, "x")).fetch }), { ledger: chat, now: () => 1, provider }).complete(page).catch(() => undefined);
+      expect((await chat.entries()).map((e) => [e.provider, e.costUsd, e.outcome])).toEqual([[provider, 0, "unreachable"]]);
+    }
+  });
+
   test("without its key the reader is not ready and says which variable, never a value", () => {
     const reader = makeReader({ kind: "anthropic", env: () => undefined, readModel: "claude-haiku-5-5", providers: [], maxUsdPerDay: 1, estimateUsdPerCall: 0.05, ledger: memoryLedger(), now: () => 1, onLedgerError: () => undefined });
     expect(reader).toEqual({ ready: false, kind: "anthropic", why: "ANTHROPIC_API_KEY is not set in the server's environment" });

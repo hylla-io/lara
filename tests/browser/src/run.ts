@@ -160,7 +160,8 @@ export const UNITS: readonly Unit[] = [
   // The host renamed to ro, and the iPad's rough spots.
   unit("ro-fixes", async (c) => roFixesSteps(c.suite, c.browser, await c.base(), c.shots)),
   // Every tutorial played on the real pages, and the Help page that lists them.
-  unit("tutorials:play", async (c) => (await import("./tutorials.ts")).tutorialSteps(c.suite, c.browser, c.shots, null, "play")),
+  unit("tutorials:play-a", async (c) => (await import("./tutorials.ts")).tutorialSteps(c.suite, c.browser, c.shots, null, "play-a")),
+  unit("tutorials:play-b", async (c) => (await import("./tutorials.ts")).tutorialSteps(c.suite, c.browser, c.shots, null, "play-b")),
   unit("tutorials:help", async (c) => (await import("./tutorials.ts")).tutorialSteps(c.suite, c.browser, c.shots, null, "help")),
   // The reader out of room, on its own server with a fake OpenRouter.
   unit("reader-room", (c) => readerRoomSteps(c.suite, c.browser, c.shots)),

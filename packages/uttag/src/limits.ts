@@ -18,6 +18,11 @@ interface SharedLimits {
   readonly allowedResponseModels?: readonly string[];
   /** response.provider values allowed, checked after the reply; a reply with no provider is then refused. */
   readonly allowedProviders?: readonly string[];
+  /**
+   * The one provider every call goes to (a model straight to one company's API): booked on a failed call too, where no
+   * reply names it. Left out, a failed call is booked with no provider.
+   */
+  readonly provider?: string;
   readonly ledger: Ledger;
   /**
    * Called when the ledger cannot record a call. The call's outcome stands: a good
@@ -200,6 +205,7 @@ function guard(options: SharedLimits & { readonly estimateCostUsd?: unknown }): 
         await record(
           entry(call, {
             model: name,
+            ...(options.provider !== undefined ? { provider: options.provider } : {}),
             inputTokens: 0,
             outputTokens: 0,
             ...(unused ? { costUsd: 0 } : billed?.costUsd !== undefined ? {} : estimateFields),

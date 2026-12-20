@@ -12,10 +12,23 @@ import { parseManifest, staleLines, type TutorialManifest } from "./manifest.ts"
 import { sentencesOf, wordsIn } from "./timing.ts";
 
 describe("the tutorials", () => {
-  test("thirteen, in the order of the brief, ids unique", () => {
-    expect(TUTORIALS.length).toBe(13);
-    expect(new Set(TUTORIALS.map((l) => l.tutorial.id)).size).toBe(13);
-    expect(TUTORIALS.map((l) => l.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+  test("fifteen, from the first minute to depth, ids unique", () => {
+    expect(TUTORIALS.map((l) => l.tutorial.id)).toEqual(["first-page", "tool-panel", "undo-and-fingers", "library", "paper-and-pages", "sections", "agent-on-page", "ask-and-explain", "speech", "explainers", "course", "train-your-hand", "settings", "storage", "inside-ro"]);
+    expect(new Set(TUTORIALS.map((l) => l.tutorial.id)).size).toBe(15);
+    expect(TUTORIALS.map((l) => l.number)).toEqual(TUTORIALS.map((_, i) => i + 1));
+  });
+  test("nothing said twice: no sentence is in two steps", () => {
+    const seen = new Map<string, string>();
+    const twice: string[] = [];
+    for (const l of TUTORIALS) for (const s of l.tutorial.steps) for (const sentence of sentencesOf(s.say)) {
+      const k = sentence.toLowerCase();
+      if (seen.has(k)) twice.push(sentence + " (" + seen.get(k) + ", " + l.tutorial.id + ")");
+      else seen.set(k, l.tutorial.id);
+    }
+    expect(twice).toEqual([]);
+  });
+  test("each has a Try it into the real place", () => {
+    expect(TUTORIALS.filter((l) => l.tutorial.tryIt === undefined).map((l) => l.tutorial.id)).toEqual([]);
   });
   test("each file is named by its id", () => {
     for (const l of TUTORIALS) expect(l.file).toBe(l.tutorial.id + ".ts");

@@ -956,8 +956,10 @@ whole and atomically; at most 8 MiB, else 507 `full`. The writes follow "Writes 
   `answer`, `next`, `check`, `unsure`, `remember`). On a problem the tutor gives hints
   before answers: the next hint level only, and the answer only when he asks for it plainly.
   Every pointer names a concept or a source of the course graph; one that does not is dropped.
-- The tutor is on only when the server starts with `LARA_TUTOR` set (lara-larare's choice:
-  `claude-code:opus`, or `openrouter:<model id>` with `LARA_TUTOR_PROVIDERS` and its key), at
+- The tutor is on only when the server starts with `LARA_TUTOR` set, or a model is chosen for it in Settings ›
+  Models (which wins). `LARA_TUTOR` (and `LARA_AGENT`) take the routes Models offers: `claude-code:opus`,
+  `openrouter:<model id>` with `LARA_TUTOR_PROVIDERS` and its key, or `anthropic:<model id>` / `openai:<model id>` for a
+  model listed in `src/direct-models.ts`, with its key (models-setup.ts `startChat`); anything else starts nothing. At
   most 50 calls a day over `data/ledger-tutor.jsonl`. Off, or a choice it cannot use, or the
   course not built: `{ on: false, reason }` with the reason `GET /api/tutor` gives. The body is checked first (400), and an id the
   course graph does not hold is 404 `not-found`. A model failure is 503 `tutor` with a plain

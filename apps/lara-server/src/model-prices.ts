@@ -65,6 +65,16 @@ export function chatPrice(route: string, model: string): PriceView {
   return { kind: "list", words: priceDollars(p.inputPerMTokUsd) + " in, " + priceDollars(p.outputPerMTokUsd) + " out per million tokens", checked: DIRECT_CHECKED };
 }
 
+/**
+ * An embedding model's price: the owner's figure from the Mac's start (--embed-usd-per-million), for the model it
+ * was given for only; else not known here, and the line says where it is listed. No table in this repository has one.
+ */
+export function embedPrice(route: string, model: string, start: { readonly route: string; readonly model: string; readonly usdPerMillionTokens?: number | null } | null): PriceView {
+  const given = start !== null && start.route === route && start.model === model ? (start.usdPerMillionTokens ?? null) : null;
+  if (given !== null) return { kind: "list", words: priceDollars(given) + " per million tokens, as set on your Mac" };
+  return { kind: "unknown", words: "Price not known here: " + (route === "openai" ? "OpenAI's" : "OpenRouter's") + " page for the model lists it" };
+}
+
 /** A listener's price from packages/tal's catalog. */
 export function listenPrice(id: string): PriceView {
   const l = LISTENERS.find((x) => x.id === id);

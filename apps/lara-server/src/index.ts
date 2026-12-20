@@ -86,7 +86,7 @@ import { createProjectsRoute, knownItems, tutorTalks } from "./projects.ts";
 import { createLibraryRoute } from "./library.ts";
 import { tutorChoice, tutorModel } from "lara-larare";
 import { type CallStep, ENV_KEYS, type Ledger, type Model, withLimits } from "uttag";
-import { DIRECT_KEYS, directModel, directWho, isDirectRoute } from "./direct-models.ts";
+import { DIRECT_KEYS, DIRECT_PROVIDERS, directModel, directWho, isDirectRoute } from "./direct-models.ts";
 import { TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
 import { handleSync, hasSignature, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps, verifyApiRequest } from "./sync.ts";
 import { createNarrationRoute, isNarrationPath } from "./narration-route.ts";
@@ -781,7 +781,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     const onLedgerError = () => log("lara-server: the " + what + " ledger could not be written");
     if (isDirectRoute(c.route)) {
       if ((env(DIRECT_KEYS[c.route]) ?? "").trim() === "") throw new Error(DIRECT_KEYS[c.route] + " is not set");
-      return thinking(c, withLimits(directModel(c.route, c.model, { env, fetch: netFetch }), { ledger, now, maxCalls, allowedModels: [c.model], onLedgerError }));
+      return thinking(c, withLimits(directModel(c.route, c.model, { env, fetch: netFetch }), { ledger, now, maxCalls, allowedModels: [c.model], provider: DIRECT_PROVIDERS[c.route], onLedgerError }));
     }
     const vars: Record<string, string | undefined> = { ...tutorVars(c) };
     for (const k of ENV_KEYS) vars[k] = env(k);

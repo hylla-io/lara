@@ -17,6 +17,10 @@ export interface HelpTutorial {
   readonly rebuilding: boolean;
   /** The script's hash: media made from another hash are out of date. */
   readonly hash: string;
+  /** About how long it plays, from its narration, before a video is made. */
+  readonly estimateMs: number;
+  /** Where its Try it leads: the real place it shows. */
+  readonly tryIt: { readonly href: string; readonly label: string } | null;
   readonly steps: readonly HelpStep[];
 }
 
@@ -25,53 +29,107 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "id": "first-page",
     "number": 1,
     "title": "Your first page",
-    "summary": "Write with the Pencil, mark it, and turn it into typed math.",
+    "summary": "Start a note, write with the Pencil, and turn it into typed math.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "24e0dba42680cdd5a4bca874955507e4e2a92672a5f9842fcfd31238e7e6609d",
+    "hash": "80d35da91f98609afac0b7ce84d9093ec9d59bc083f430f0bca2a8922d57ad3a",
+    "estimateMs": 38027,
+    "tryIt": {
+      "href": "/",
+      "label": "Open the Library"
+    },
     "steps": [
       {
-        "title": "This is your notebook",
-        "say": "This is your notebook. It is one big page. The small button in the corner is the menu."
+        "title": "Lära opens on your Library",
+        "say": "Lära opens on your Library. Tap New note to start a page."
       },
       {
         "title": "Write with your Pencil, as on paper",
         "say": "Write with your Pencil, as on paper. Here we write x squared plus one equals five."
       },
       {
-        "title": "To turn writing into text, pick Select",
-        "say": "To turn writing into text, pick Select."
+        "title": "To turn writing into typed math, tap Select on the tools",
+        "say": "To turn writing into typed math, tap Select on the tools. Then draw a loop round your writing."
       },
       {
-        "title": "Now draw a loop round your writing",
-        "say": "Now draw a loop round your writing. Then tap Convert."
+        "title": "A bar comes up beside it",
+        "say": "A bar comes up beside it. Tap Convert."
       },
       {
         "title": "Lära asks what it should become",
         "say": "Lära asks what it should become. LaTeX is chosen, for math. Tap Convert to LaTeX."
       },
       {
-        "title": "A model reads a picture of the box",
-        "say": "A model reads a picture of the box. The typed math now stands where your ink was."
+        "title": "A model reads a picture of your writing",
+        "say": "A model reads a picture of your writing. The typed math now stands where your ink was. Your ink is kept under it."
+      }
+    ]
+  },
+  {
+    "id": "tool-panel",
+    "number": 2,
+    "title": "The tools on the page",
+    "summary": "Pen and eraser sizes by dragging, Select and its bar, and moving the tools.",
+    "device": "ipad",
+    "rebuilding": false,
+    "hash": "4ed795a8e8be448bc6343dddde9e2403feec09ef94ec14ce988c0a8461ffe337",
+    "estimateMs": 58146,
+    "tryIt": {
+      "href": "/",
+      "label": "Open the Library"
+    },
+    "steps": [
+      {
+        "title": "The tools sit on the page: Pen, Eraser, Select, Undo and…",
+        "say": "The tools sit on the page: Pen, Eraser, Select, Undo and Redo."
       },
       {
-        "title": "Your ink is kept",
-        "say": "Your ink is kept. Tap the section. A small handle appears. Tap it to open the card. Show my ink brings your writing back."
+        "title": "Tap the Pen again to open it",
+        "say": "Tap the Pen again to open it. Each tip has its own picture. Here, Fineliner."
       },
       {
-        "title": "Tap it once more, and the typed math is back",
-        "say": "Tap it once more, and the typed math is back. Nothing you write is ever lost."
+        "title": "Drag the size up or down",
+        "say": "Drag the size up or down. The real width shows while you drag, in points. All pen settings, below, opens the rest."
+      },
+      {
+        "title": "Write a line",
+        "say": "Write a line. Tap Eraser, and rub across it. The line is cut only where you rub."
+      },
+      {
+        "title": "Tap Eraser again to drag its size",
+        "say": "Tap Eraser again to drag its size. Whole strokes takes a stroke at one touch."
+      },
+      {
+        "title": "Undo, on the tools, brings the line back whole",
+        "say": "Undo, on the tools, brings the line back whole."
+      },
+      {
+        "title": "Select takes a part of the page",
+        "say": "Select takes a part of the page. Draw a loop round it. The bar beside it offers what you can do with it."
+      },
+      {
+        "title": "Drag the grip to put the tools where your hand likes them",
+        "say": "Drag the grip to put the tools where your hand likes them."
+      },
+      {
+        "title": "Want only the page",
+        "say": "Want only the page? Open the menu, then More, and turn off Tools on the page."
       }
     ]
   },
   {
     "id": "undo-and-fingers",
-    "number": 2,
-    "title": "Undo, redo, fingers and Pencil",
-    "summary": "The Pencil writes and fingers move the page; two fingers undo, three redo; pinch to zoom, twist to turn.",
+    "number": 3,
+    "title": "Fingers and Pencil",
+    "summary": "The Pencil writes, fingers move the page; two fingers undo, three redo; pinch to zoom, twist to turn.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "41396cfa2a5853399ccc3d22f6145fbf144cf21ab5e7df24afd9609ec671ad39",
+    "hash": "7e3f213c5deeee43443985815382c39dceca9cf090030d7b0454bf0b16c30989",
+    "estimateMs": 58874,
+    "tryIt": {
+      "href": "/",
+      "label": "Open the Library"
+    },
     "steps": [
       {
         "title": "Fingers never draw",
@@ -116,13 +174,66 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     ]
   },
   {
-    "id": "paper-and-pages",
-    "number": 3,
-    "title": "Paper and pages",
-    "summary": "Choose the paper, make a new page, name it, and find it again in the Library.",
+    "id": "library",
+    "number": 4,
+    "title": "The Library",
+    "summary": "Projects and notes: move, pin, search, delete, and restore from Recently deleted.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "7128db73836af64d9e7c5d2a16296c870568474f9a138b88d20205cbd8d66444",
+    "hash": "f4e1559b5a508c3556dad5e989c69034655e9d1b4f03023fa3830b29a335472f",
+    "estimateMs": 47954,
+    "tryIt": {
+      "href": "/",
+      "label": "Open the Library"
+    },
+    "steps": [
+      {
+        "title": "Each note in the Library shows a picture of its page",
+        "say": "Each note in the Library shows a picture of its page. Continue marks the one you used last."
+      },
+      {
+        "title": "Projects keep notes together, like folders",
+        "say": "Projects keep notes together, like folders. Tap New project, and give it a name."
+      },
+      {
+        "title": "Go back to Notes",
+        "say": "Go back to Notes. Press and hold a note, and its options open."
+      },
+      {
+        "title": "Tap Move to project, then Calculus",
+        "say": "Tap Move to project, then Calculus. Undo stands by, in case you change your mind."
+      },
+      {
+        "title": "The small button on a note opens the same options",
+        "say": "The small button on a note opens the same options. Pin to the top keeps it first."
+      },
+      {
+        "title": "Search finds a note by its name, or by its converted text",
+        "say": "Search finds a note by its name, or by its converted text."
+      },
+      {
+        "title": "Delete takes a note away at once",
+        "say": "Delete takes a note away at once."
+      },
+      {
+        "title": "Deleted notes wait 30 days in Recently deleted",
+        "say": "Deleted notes wait 30 days in Recently deleted. Tap Restore, and the note is back in its project."
+      }
+    ]
+  },
+  {
+    "id": "paper-and-pages",
+    "number": 5,
+    "title": "Paper, guides and pages",
+    "summary": "Choose the paper, put guides on one part, and make and name a new page.",
+    "device": "ipad",
+    "rebuilding": false,
+    "hash": "6e898c89f74f0f796a17e98c101fc934f5910b55a252aadc2132e19b36c1c428",
+    "estimateMs": 54609,
+    "tryIt": {
+      "href": "/",
+      "label": "Open the Library"
+    },
     "steps": [
       {
         "title": "Each page has its own paper",
@@ -133,125 +244,100 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Pick a colour and a ruling. Here, cream paper with a grid."
       },
       {
-        "title": "Black paper suits a dark room",
-        "say": "Black paper suits a dark room. Your ink is shown light on it."
-      },
-      {
         "title": "Tap Use for new pages, and every new page starts on this…",
-        "say": "Tap Use for new pages, and every new page starts on this paper, on all your devices."
+        "say": "Tap Use for new pages, and every new page starts on this paper."
       },
       {
-        "title": "A new page is one tap away",
-        "say": "A new page is one tap away. Tap New page."
-      },
-      {
-        "title": "Give it a name",
-        "say": "Give it a name. Tap its name at the top of the menu, type, and press Return."
-      },
-      {
-        "title": "Your pages are in the Library, with a picture of each",
-        "say": "Your pages are in the Library, with a picture of each. Tap Library at the top of the menu."
-      },
-      {
-        "title": "Tap a page to go back to it",
-        "say": "Tap a page to go back to it."
-      }
-    ]
-  },
-  {
-    "id": "guides-and-pen",
-    "number": 4,
-    "title": "Guides and your pen",
-    "summary": "Lines, a grid or dots for one part of the page, lines kept straight, and the pen's tip and width.",
-    "device": "ipad",
-    "rebuilding": false,
-    "hash": "08ee0fea4dab6af2b45ef77fec0b4a794507bc2d8f6a64b5d265b11c961c11f8",
-    "steps": [
-      {
-        "title": "Want neat lines in one part of the page",
-        "say": "Want neat lines in one part of the page? Open the menu, tap Paper, then Guides for a part."
-      },
-      {
-        "title": "Drag a box with your Pencil",
-        "say": "Drag a box with your Pencil. The lines show only inside it."
+        "title": "Want guides on one part only",
+        "say": "Want guides on one part only? Tap Select, and draw a loop round an empty part. Then tap Guides."
       },
       {
         "title": "Choose lines, a grid or dots",
         "say": "Choose lines, a grid or dots. Wider and Closer change the spacing."
       },
       {
-        "title": "Turn on Keep my lines straight, and write",
-        "say": "Turn on Keep my lines straight, and write. When you pause, a line that leans settles onto its guide."
+        "title": "Turn on Keep my lines straight",
+        "say": "Turn on Keep my lines straight. Tap the Pen, and write. When you pause, a line that leans settles onto its guide."
       },
       {
         "title": "Tap Done",
         "say": "Tap Done. The guides go, and only your writing stays."
       },
       {
-        "title": "Tap the Pen on the tools, then tap it again, then All pen…",
-        "say": "Tap the Pen on the tools, then tap it again, then All pen settings. Choose its tip, its width, how much pressure counts, and how steady the line is."
+        "title": "A new page is one tap away",
+        "say": "A new page is one tap away. Open the menu, and tap New page."
       },
       {
-        "title": "A choice is saved for all your devices",
-        "say": "A choice is saved for all your devices. Only on this device keeps it here."
+        "title": "Give it a name",
+        "say": "Give it a name. Tap its name at the top of the menu, type, and press Return."
       }
     ]
   },
   {
-    "id": "projects",
-    "number": 5,
-    "title": "Projects",
-    "summary": "Keep notes together in projects, in the Library, with a colour and an icon.",
+    "id": "sections",
+    "number": 6,
+    "title": "Sections",
+    "summary": "What you converted: open it, see your ink, move it, convert it again, copy or delete it.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "84cd50a7a1bb2c860fa8e1d1db5b7a15948e4ca085e4d8a440dcc9f6826f3400",
+    "hash": "b8c83d086585dd868ffb89875ae1c78dd4c6d205b8d5bf085fdd75b511e06b0a",
+    "estimateMs": 40508,
+    "tryIt": {
+      "href": "/",
+      "label": "Open the Library"
+    },
     "steps": [
       {
-        "title": "Projects keep notes together, like folders",
-        "say": "Projects keep notes together, like folders. Open the menu. The chip under the page's name is its project."
+        "title": "A converted section is clean on the page: only its result…",
+        "say": "A converted section is clean on the page: only its result shows."
       },
       {
-        "title": "Tap it",
-        "say": "Tap it. The Library opens at that project, with this note in it."
+        "title": "Tap it with a finger",
+        "say": "Tap it with a finger. A light frame and one small handle appear. Tap the handle to open its card."
       },
       {
-        "title": "Tap New project, and give it a name",
-        "say": "Tap New project, and give it a name."
+        "title": "Show my ink brings your writing back",
+        "say": "Show my ink brings your writing back."
       },
       {
-        "title": "Now move the note into it",
-        "say": "Now move the note into it. Go back to Notes, tap the note's more button, then Move to project."
+        "title": "Tap it once more, and the result is back",
+        "say": "Tap it once more, and the result is back. Nothing you write is lost."
       },
       {
-        "title": "A note offers Undo, in case you change your mind",
-        "say": "A note offers Undo, in case you change your mind."
+        "title": "To move it, tap Select, and draw a loop round it",
+        "say": "To move it, tap Select, and draw a loop round it. Then drag it where you want it."
       },
       {
-        "title": "Give a project a colour and an icon, so you know it at a…",
-        "say": "Give a project a colour and an icon, so you know it at a glance."
+        "title": "The bar offers Convert again, to read it another way",
+        "say": "The bar offers Convert again, to read it another way. Duplicate makes a copy."
       },
       {
-        "title": "A project shows its notes",
-        "say": "A project shows its notes. New note starts one in it, and opens it."
+        "title": "Delete takes it away",
+        "say": "Delete takes it away. Undo, on the tools, brings it back."
       }
     ]
   },
   {
     "id": "agent-on-page",
-    "number": 6,
+    "number": 7,
     "title": "The agent on the page",
     "summary": "Ask the agent to tidy a drawing or move things back; every change is in the history.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "7fd7c48c5aecac60a19d5ce94e97e8bb888169aed4016a843f473be8535d20b7",
+    "hash": "45fd14da1ae75fc5f4b62c4b8ebd271995f4b2ee9b804b95a2608fe6d88aa9d1",
+    "estimateMs": 53309,
+    "tryIt": {
+      "href": "/",
+      "label": "Open the Library"
+    },
     "steps": [
       {
         "title": "This triangle was drawn by hand, a bit rough",
-        "say": "This triangle was drawn by hand, a bit rough. The agent can help with the page."
+        "say": "This triangle was drawn by hand, a bit rough. Tap Select, and draw a loop round it."
       },
       {
-        "title": "Open the menu and tap Agent",
-        "say": "Open the menu and tap Agent. Choose Do, so the agent acts on the page. The sheet says who answers, and what is sent."
+        "title": "Tap Agent in the bar",
+        "say": "Tap Agent in the bar. It opens on Do, to act on what you chose. The sheet says who answers, and what is sent."
       },
       {
         "title": "Tap Tidy this",
@@ -263,7 +349,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Now move a section by hand",
-        "say": "Now move a section by hand. Pick Select, and drag the section to the right."
+        "say": "Now move a section by hand. With Select, drag the section to the right."
       },
       {
         "title": "Ask the agent: put it back",
@@ -277,12 +363,17 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "ask-and-explain",
-    "number": 7,
+    "number": 8,
     "title": "Ask and Explain",
     "summary": "Ask the tutor about a section, or have it made into a short explainer.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "bb1b249aa4c851d0fb7dadc70bd123a8672d64ece4639835b77e8f12190f96f2",
+    "hash": "9e8a1d0922d077a5294f332b892065180d987457e275d334ed0493899413c2d9",
+    "estimateMs": 45318,
+    "tryIt": {
+      "href": "/",
+      "label": "Open the Library"
+    },
     "steps": [
       {
         "title": "This section was converted to text",
@@ -316,12 +407,17 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "speech",
-    "number": 8,
+    "number": 9,
     "title": "Speech",
     "summary": "Talk instead of typing: the words land in the box, names from your page spelled right.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "c12c1c9dedcef3a6793b49a32d0e2e5f92fcca6ed4231f29ce3c4d75bb1ff4f0",
+    "hash": "a1cf0823e4017f025158826ec2eefa30883db1821697484e7850109389c1a366",
+    "estimateMs": 42202,
+    "tryIt": {
+      "href": "/settings.html#speech-sect",
+      "label": "Open Speech in Settings"
+    },
     "steps": [
       {
         "title": "You can talk instead of typing",
@@ -355,12 +451,17 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "explainers",
-    "number": 9,
+    "number": 10,
     "title": "Explainers and listening",
     "summary": "Watch an explainer, add a voice at its price, and choose the voice.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "7c3fb4e8d76d6218ea25773c0add4e0c61729d4dadd72a2c8dee5829dcfd258d",
+    "hash": "0831290acf969e3e630afc5472588c84d4088eae6a42bf36d929bd8aa12f6f06",
+    "estimateMs": 30065,
+    "tryIt": {
+      "href": "/paj.html",
+      "label": "Open Explainers"
+    },
     "steps": [
       {
         "title": "Explainers are short animated lessons",
@@ -386,12 +487,17 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "course",
-    "number": 10,
+    "number": 11,
     "title": "The course",
     "summary": "Today's next thing, units, ideas from a gist to deep, problems with hints, and proofs checked with Lean.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "15f8d99d451fdde33344597d762900e896dca50ee70392aac7e2210cd051bc92",
+    "hash": "6d63af94c9d835185f88047b6b8269cf048460a71934e2abd2cb89f8f5f822e3",
+    "estimateMs": 46710,
+    "tryIt": {
+      "href": "/course.html",
+      "label": "Open the course"
+    },
     "steps": [
       {
         "title": "The course opens on today: the one next thing to learn, and…",
@@ -424,13 +530,90 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     ]
   },
   {
+    "id": "train-your-hand",
+    "number": 12,
+    "title": "Train your hand",
+    "summary": "Teach Lära your handwriting, so typed math can be shown in your own hand.",
+    "device": "ipad",
+    "rebuilding": false,
+    "hash": "9db7c901208d1bc395bf6377c072d009536a3cac41af54eb2c9e283a1ede34ed",
+    "estimateMs": 112158,
+    "tryIt": {
+      "href": "/hand.html",
+      "label": "Open My hand"
+    },
+    "steps": [
+      {
+        "title": "Lära can learn your handwriting, and write in it",
+        "say": "Lära can learn your handwriting, and write in it. Open the menu, and tap My hand."
+      },
+      {
+        "title": "Lära starts with the right hand and ordinary letters",
+        "say": "Lära starts with the right hand and ordinary letters. Change them any time under Your hand, in Settings for your hand."
+      },
+      {
+        "title": "Tap Start training",
+        "say": "Tap Start training. The page fills the screen, with lines at a natural writing size. It asks for one word."
+      },
+      {
+        "title": "Fingers move this page as they move a note",
+        "say": "Fingers move this page as they move a note. One finger pans, a pinch zooms, and two fingers turn it."
+      },
+      {
+        "title": "Write the word with your Pencil, as you always do",
+        "say": "Write the word with your Pencil, as you always do. On a turned page your letters are kept upright."
+      },
+      {
+        "title": "Tap Next",
+        "say": "Tap Next. Lära takes in each letter, and asks for the next word. Upright puts the page straight again."
+      },
+      {
+        "title": "Made a slip",
+        "say": "Made a slip? Tap Eraser, and rub it out. Undo brings it back."
+      },
+      {
+        "title": "The Pen, tapped once more, opens its tips here too",
+        "say": "The Pen, tapped once more, opens its tips here too. Writing size makes the lines bigger or smaller."
+      },
+      {
+        "title": "When every word is written, the walk says so",
+        "say": "When every word is written, the walk says so. Keep writing asks for more lines. Write my own text takes words you type or say, and asks for them one at a time."
+      },
+      {
+        "title": "Stop whenever you like",
+        "say": "Stop whenever you like. The cross under Next stops here, and shows your hand, built from what you wrote."
+      },
+      {
+        "title": "Tap a letter to open it",
+        "say": "Tap a letter to open it. Thin grey lines are your writings. The dark line is the shape Lära fitted."
+      },
+      {
+        "title": "Lean, Roundness and Size change it",
+        "say": "Lean, Roundness and Size change it. Undo takes each change back."
+      },
+      {
+        "title": "To fix one part, tap Rub out and redraw",
+        "say": "To fix one part, tap Rub out and redraw. Rub out what is wrong, draw it again, and tap Use this."
+      },
+      {
+        "title": "Try it shows a line, a paragraph and maths in your hand",
+        "say": "Try it shows a line, a paragraph and maths in your hand. The spacing beside them changes them, with Undo."
+      }
+    ]
+  },
+  {
     "id": "settings",
-    "number": 11,
-    "title": "Settings: models, speech, costs",
+    "number": 13,
+    "title": "Settings: models and costs",
     "summary": "Choose the model for each job, see each price, and what leaves this computer.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "b04581a36023b4cabbb11f101f0d097baca38b6935a1f274a70676be44b80c2e",
+    "hash": "db4cd6626438d7e165c4f46219571636f55d7e3d65feaa7100c61ac12f7da57f",
+    "estimateMs": 58709,
+    "tryIt": {
+      "href": "/settings.html#models-sect",
+      "label": "Open Models in Settings"
+    },
     "steps": [
       {
         "title": "Settings says what Lära uses, and what it spends",
@@ -450,7 +633,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Lära sends work only to providers from US and European…",
-        "say": "Lära sends work only to providers from US and European companies. It refuses any other."
+        "say": "Lära sends work only to providers from US and European companies. It refuses any other. Anthropic and OpenAI appear here too, once their keys are set on the Mac."
       },
       {
         "title": "Let it think lets the model think before it answers",
@@ -459,21 +642,62 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       {
         "title": "Test reads a small picture through your choice",
         "say": "Test reads a small picture through your choice. Each call is listed, with its time and its cost."
+      }
+    ]
+  },
+  {
+    "id": "storage",
+    "number": 14,
+    "title": "Storage and kept ink",
+    "summary": "What Lära keeps on your Mac, how much, for how long, and how to bring ink back.",
+    "device": "ipad",
+    "rebuilding": false,
+    "hash": "2f5e26e6c1663635aec9c2e625208ab8ed3356836bcc0d4be9a3593315636683",
+    "estimateMs": 45871,
+    "tryIt": {
+      "href": "/settings.html#storage-sect",
+      "label": "Open Storage in Settings"
+    },
+    "steps": [
+      {
+        "title": "Settings, under Storage, says what Lära keeps on your Mac,…",
+        "say": "Settings, under Storage, says what Lära keeps on your Mac, and the room each part takes."
       },
       {
-        "title": "Speech has its own list: each way to listen, with its price…",
-        "say": "Speech has its own list: each way to listen, with its price for a minute."
+        "title": "When you convert, your original ink is kept out of sight",
+        "say": "When you convert, your original ink is kept out of sight. This line says how much is kept."
+      },
+      {
+        "title": "Keep at most sets a size limit",
+        "say": "Keep at most sets a size limit. Drag it. The oldest kept ink goes first."
+      },
+      {
+        "title": "You choose how long it is kept, too",
+        "say": "You choose how long it is kept, too. Do not keep it removes it once converted. A shorter time asks first, and says what it would remove."
+      },
+      {
+        "title": "Ink you undo or rub out is kept for 30 days",
+        "say": "Ink you undo or rub out is kept for 30 days. Here, a line is written, then undone."
+      },
+      {
+        "title": "Open the menu, then More, then Erased ink",
+        "say": "Open the menu, then More, then Erased ink. Bring back puts it on the page again."
       }
     ]
   },
   {
     "id": "inside-ro",
-    "number": 12,
+    "number": 15,
     "title": "Lära inside ro",
     "summary": "Add Lära to ro, the browser on your iPad or iPhone, and keep working with the Mac off.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "ca21f95fd486e07fc90946e7f4a3df5091d3b40b1589aaeb0021356e05622ece",
+    "hash": "9f4871aff96162c7a75b5148e790358b375591efdc957e5b945be480ae7cb622",
+    "estimateMs": 49963,
+    "tryIt": {
+      "href": "/settings.html#zephium-sect",
+      "label": "Open Settings"
+    },
     "steps": [
       {
         "title": "Lära can also run inside ro, a browser for your iPad or…",
@@ -497,74 +721,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "With the Mac off, reading and the tutor can go through an…",
-        "say": "With the Mac off, reading and the tutor can go through an AI connection you added in ro. Settings shows which one, and both daily limits."
-      }
-    ]
-  },
-  {
-    "id": "train-your-hand",
-    "number": 13,
-    "title": "Train your hand",
-    "summary": "Teach Lära your handwriting, so typed math can be shown in your own hand.",
-    "device": "ipad",
-    "rebuilding": false,
-    "hash": "5a5fb0287aed08127b2f08bf0e2b73aee780355b6d59f51ac963be3d76c0826f",
-    "steps": [
-      {
-        "title": "Lära can learn your handwriting, and write in it",
-        "say": "Lära can learn your handwriting, and write in it. Open the menu, and tap My hand."
-      },
-      {
-        "title": "Lära starts with the right hand and ordinary letters",
-        "say": "Lära starts with the right hand and ordinary letters. Change them any time under Your hand, in Settings for your hand."
-      },
-      {
-        "title": "Tap Start training",
-        "say": "Tap Start training. The page fills the screen, with lines to write on, and asks for one word."
-      },
-      {
-        "title": "Write the word with your Pencil, as you always do",
-        "say": "Write the word with your Pencil, as you always do."
-      },
-      {
-        "title": "Tap Next",
-        "say": "Tap Next. Lära takes in each letter, and asks for the next word."
-      },
-      {
-        "title": "A palm that lands on Next while you write never presses it",
-        "say": "A palm that lands on Next while you write never presses it. Again clears what you wrote."
-      },
-      {
-        "title": "Turn the page with two fingers, as you turn paper",
-        "say": "Turn the page with two fingers, as you turn paper. Write on it turned: your letters are kept upright."
-      },
-      {
-        "title": "Tap Next to keep the word",
-        "say": "Tap Next to keep the word. Upright puts the page straight again."
-      },
-      {
-        "title": "Stop whenever you like",
-        "say": "Stop whenever you like. The cross under Next stops here, and shows your hand, built from what you wrote."
-      },
-      {
-        "title": "Tap a letter to open it",
-        "say": "Tap a letter to open it. Thin grey lines are your writings. The dark line is the shape Lära fitted."
-      },
-      {
-        "title": "Lean, Roundness and Size change it",
-        "say": "Lean, Roundness and Size change it. Undo takes each change back."
-      },
-      {
-        "title": "To fix one part, tap Rub out and redraw",
-        "say": "To fix one part, tap Rub out and redraw. Rub out what is wrong, draw it again, and tap Use this."
-      },
-      {
-        "title": "Try it shows a line, a paragraph and maths in your hand",
-        "say": "Try it shows a line, a paragraph and maths in your hand. The spacing beside them changes them, with Undo."
-      },
-      {
-        "title": "Pen and tip sets how the pen writes: its tip, width and…",
-        "say": "Pen and tip sets how the pen writes: its tip, width and pressure. Try it on the pad."
+        "say": "With the Mac off, reading and the tutor can go through an AI connection you added in ro. Settings shows which one, the models it uses, and both daily limits."
       }
     ]
   }

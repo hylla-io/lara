@@ -100,6 +100,14 @@ describe("withLimits", () => {
     expect((await ledger.entries())[0]?.outcome).toBe("unreachable");
   });
 
+  test("a failed call to a model with one provider is booked with that provider; without one, with none", async () => {
+    const ledger = memoryLedger();
+    const failure = new ModelError({ kind: "provider-error", message: "busy", status: 529 });
+    await withLimits(fakeModel([failure]), { ledger, now: clock(), provider: "anthropic-api" }).complete(ask("x")).catch(() => undefined);
+    await withLimits(fakeModel([failure]), { ledger, now: clock() }).complete(ask("x")).catch(() => undefined);
+    expect((await ledger.entries()).map((e) => [e.provider, e.outcome])).toEqual([["anthropic-api", "provider-error"], [undefined, "provider-error"]]);
+  });
+
   test("recordContent keeps the prompt and image bytes", async () => {
     const ledger = memoryLedger();
     await withLimits(fakeModel([answer(0)]), { ledger, now: clock(), recordContent: true }).complete(ask());

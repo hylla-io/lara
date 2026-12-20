@@ -19,7 +19,7 @@ export interface StartModels {
   /** null when LARA_TUTOR is not set (the tutor is off until a choice names one). */
   readonly tutor: ChatChoice | null;
   /** null when no embedder was named. */
-  readonly meaning: { readonly route: "openrouter" | "openai"; readonly model: string; readonly providers: readonly string[] } | null;
+  readonly meaning: { readonly route: "openrouter" | "openai"; readonly model: string; readonly providers: readonly string[]; readonly usdPerMillionTokens?: number | null } | null;
   /** The agent on the page from LARA_AGENT; null (or left out) when it is not set: the agent then uses the tutor's choice. */
   readonly agent?: ChatChoice | null;
 }

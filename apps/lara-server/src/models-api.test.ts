@@ -75,6 +75,18 @@ describe("the models view", () => {
     expect([job(view, "tutor").allowedProviders, job(view, "tutor").providers]).toEqual([["wafer", "sail-research", "together"], undefined]);
   });
 
+  test("search by meaning's price: the Mac's own figure for its started model, else where the price is listed", () => {
+    // No price is given at the start here: the line says where to see one, never a figure made up.
+    expect(job(view, "meaning").price).toEqual({ kind: "unknown", words: "Price not known here: OpenRouter's page for the model lists it" });
+    const given = modelsView({ start: { ...START, meaning: { ...START.meaning!, usdPerMillionTokens: 0.15 } }, saved: {}, reach: { ...ALL, openai: true }, spend: {}, voice: null });
+    expect(job(given, "meaning").price).toEqual({ kind: "list", words: "$0.15 per million tokens, as set on your Mac" });
+    // The figure is the started model's only: another model, or the same id on another route, is not given it.
+    const offered = job(given, "meaning").routes.flatMap((r) => r.options.map((o) => r.route + " " + o.model + ": " + o.price.words));
+    expect(offered).toContain("openrouter google/gemini-embedding-2: $0.15 per million tokens, as set on your Mac");
+    const other = modelsView({ start: { ...START, meaning: { ...START.meaning!, usdPerMillionTokens: 0.15 } }, saved: { meaning: { route: "openai", model: "text-embedding-3-small" } }, reach: { ...ALL, openai: true }, spend: {}, voice: null });
+    expect(job(other, "meaning").price).toEqual({ kind: "unknown", words: "Price not known here: OpenAI's page for the model lists it" });
+  });
+
   test("search by meaning goes to Google, and a change is used from the next start", () => {
     expect(job(view, "meaning")).toMatchObject({ applies: "next-start", providers: ["google-vertex", "google-ai-studio"], allowedProviders: ["google-vertex", "google-ai-studio"] });
     expect(job(view, "meaning").sends).toContain("go to Google, through OpenRouter");

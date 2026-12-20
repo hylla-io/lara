@@ -8,14 +8,16 @@ import askAndExplain from "./ask-and-explain.ts";
 import course from "./course.ts";
 import explainers from "./explainers.ts";
 import firstPage from "./first-page.ts";
-import guidesAndPen from "./guides-and-pen.ts";
 import type { Tutorial } from "./format.ts";
 import insideRo from "./inside-ro.ts";
+import library from "./library.ts";
 import paperAndPages from "./paper-and-pages.ts";
-import projects from "./projects.ts";
+import sections from "./sections.ts";
 import settings from "./settings.ts";
 import speech from "./speech.ts";
+import storage from "./storage.ts";
 import { contentHash } from "./timing.ts";
+import toolPanel from "./tool-panel.ts";
 import trainYourHand from "./train-your-hand.ts";
 import undoAndFingers from "./undo-and-fingers.ts";
 
@@ -25,20 +27,23 @@ export interface Listed {
   readonly tutorial: Tutorial;
 }
 
+/** A path from the first minute to depth: the page, then its tools, then organising, then help from models, then the rest. */
 const FILES: readonly (readonly [string, Tutorial])[] = [
   ["first-page.ts", firstPage],
+  ["tool-panel.ts", toolPanel],
   ["undo-and-fingers.ts", undoAndFingers],
+  ["library.ts", library],
   ["paper-and-pages.ts", paperAndPages],
-  ["guides-and-pen.ts", guidesAndPen],
-  ["projects.ts", projects],
+  ["sections.ts", sections],
   ["agent-on-page.ts", agentOnPage],
   ["ask-and-explain.ts", askAndExplain],
   ["speech.ts", speech],
   ["explainers.ts", explainers],
   ["course.ts", course],
-  ["settings.ts", settings],
-  ["inside-ro.ts", insideRo],
   ["train-your-hand.ts", trainYourHand],
+  ["settings.ts", settings],
+  ["storage.ts", storage],
+  ["inside-ro.ts", insideRo],
 ];
 
 export const TUTORIALS: readonly Listed[] = FILES.map(([file, tutorial], i) => ({ number: i + 1, file, tutorial }));

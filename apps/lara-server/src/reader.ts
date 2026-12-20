@@ -26,7 +26,7 @@
  */
 import type { Model as BlickaModel } from "blicka";
 import { type CallStep, claudeCode, type Ledger, type LedgerEntry, type Model, observed, openAiCompatible, type Spawn, timerSleep, withFallbacks, withLimits, withRetries, withRoom } from "uttag";
-import { DIRECT_KEYS, directModel, directModelOf, isDirectRoute, thinkable } from "./direct-models.ts";
+import { DIRECT_KEYS, DIRECT_PROVIDERS, directModel, directModelOf, isDirectRoute, thinkable } from "./direct-models.ts";
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const KEY_VARIABLE = "OPENROUTER_API_KEY";
@@ -100,8 +100,9 @@ export interface ReaderSetup {
 }
 
 /** The model wrapped in the daily cap and the ledger, and around them the retries of a busy service. */
-function limited(client: Model, setup: ReaderSetup): Model {
+function limited(client: Model, setup: ReaderSetup, provider?: string): Model {
   const capped = withLimits(client, {
+    ...(provider !== undefined ? { provider } : {}),
     ledger: setup.ledger,
     now: setup.now,
     maxCostUsd: setup.maxUsdPerDay,
@@ -126,7 +127,7 @@ export function makeReader(setup: ReaderSetup): Reader {
     if (setup.readModel === null || directModelOf(kind, setup.readModel) === undefined) return { ready: false, kind, why: "no listed model is named for " + kind };
     const client = directModel(kind, setup.readModel, { env: setup.env, ...(setup.fetch ? { fetch: setup.fetch } : {}) });
     const watched = setup.onCall !== undefined ? observed(client, setup.onCall, setup.now) : client;
-    const capped = limited(watched, setup);
+    const capped = limited(watched, setup, DIRECT_PROVIDERS[kind]);
     // A model with a thinking switch is told it (off unless chosen); one that always thinks is not, and withRoom only adds room.
     const model = thinkable(kind, setup.readModel) ? withRoom(capped, { reasoning: setup.think === true ? "on" : "off" }) : withRoom(capped);
     return { ready: true, kind, model: model as BlickaModel, modelName: setup.readModel, providers: [] };

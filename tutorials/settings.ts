@@ -2,8 +2,9 @@ import { tutorial } from "./format.ts";
 
 export default tutorial({
   id: "settings",
-  title: "Settings: models, speech, costs",
+  title: "Settings: models and costs",
   summary: "Choose the model for each job, see each price, and what leaves this computer.",
+  tryIt: { href: "/settings.html#models-sect", label: "Open Models in Settings" },
   device: "ipad",
   poster: 3,
   async setup(page, kit) {
@@ -45,7 +46,7 @@ export default tutorial({
       },
     },
     {
-      say: "Lära sends work only to providers from US and European companies. It refuses any other.",
+      say: "Lära sends work only to providers from US and European companies. It refuses any other. Anthropic and OpenAI appear here too, once their keys are set on the Mac.",
       hold: 500,
       do: async (page, kit) => {
         await kit.see(page.locator("#models-list details[open] .body").first(), "Wafer");
@@ -69,14 +70,6 @@ export default tutorial({
         await kit.tap("#m-read-test");
         await kit.see("#m-read-test-said", "The reader read the test picture right");
         await kit.see("#m-read-test-steps");
-      },
-    },
-    {
-      say: "Speech has its own list: each way to listen, with its price for a minute.",
-      hold: 800,
-      do: async (page, kit) => {
-        await page.locator("#speech-sect").scrollIntoViewIfNeeded();
-        await kit.see("#speech-listeners");
       },
     },
   ],

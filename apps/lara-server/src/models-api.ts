@@ -15,7 +15,7 @@ import { ALLOWED_PROVIDERS, PROVIDER_COMPANIES, providerRefusal, STRIPPED_MODELS
 import { fixerOf, type FixerId, listenerOf, LISTENERS, type SpeechSettings } from "tal";
 import { fixerModel } from "lara-delat";
 import { type ChatChoice as ChatChoiceLike, CLAUDE_TUTOR_MODEL, type Effective, effectiveModels, type StartModels } from "./live-models.ts";
-import { chatPrice, FIXERS, fixPrice, listenPrice, PRICE_NOT_KNOWN, type PriceView, voicePrice } from "./model-prices.ts";
+import { chatPrice, embedPrice, FIXERS, fixPrice, listenPrice, PRICE_NOT_KNOWN, type PriceView, voicePrice } from "./model-prices.ts";
 import type { JobSpend } from "./model-spend.ts";
 import type { ModelsStore } from "./models-store.ts";
 import { keptSettings } from "./speech-route.ts";
@@ -236,9 +236,10 @@ export function modelsView(input: ViewInput): ModelsView {
 
   // Search by meaning.
   const m = eff.meaning;
+  const embedOptions = (route: string, models: readonly string[]): OptionView[] => models.map((model) => ({ model, price: embedPrice(route, model, start.meaning) }));
   const meaningRoutes: RouteView[] = start.meaning === null ? [] : [
-    ...(reach.openrouter ? [{ route: "openrouter", words: ROUTE_WORDS.openrouter!, options: chatOptions("openrouter", unique([m?.route === "openrouter" ? m.model : null, start.meaning?.route === "openrouter" ? start.meaning.model : null, EXAMPLE_EMBED_MODEL])), other: true }] : []),
-    ...(reach.openai ? [{ route: "openai", words: ROUTE_WORDS.openai!, options: chatOptions("openai", unique([m?.route === "openai" ? m.model : null, start.meaning?.route === "openai" ? start.meaning.model : null])), other: true }] : []),
+    ...(reach.openrouter ? [{ route: "openrouter", words: ROUTE_WORDS.openrouter!, options: embedOptions("openrouter", unique([m?.route === "openrouter" ? m.model : null, start.meaning?.route === "openrouter" ? start.meaning.model : null, EXAMPLE_EMBED_MODEL])), other: true }] : []),
+    ...(reach.openai ? [{ route: "openai", words: ROUTE_WORDS.openai!, options: embedOptions("openai", unique([m?.route === "openai" ? m.model : null, start.meaning?.route === "openai" ? start.meaning.model : null])), other: true }] : []),
   ];
   const meaning: JobView = {
     job: "meaning",
@@ -247,7 +248,7 @@ export function modelsView(input: ViewInput): ModelsView {
     route: m?.route ?? null,
     where: start.meaning === null ? "Not set up on your Mac yet" : m === null ? "Off: no model is chosen" : ROUTE_WORDS[m.route]!,
     model: m?.model ?? null,
-    price: m === null ? PRICE_NOT_KNOWN : chatPrice(m.route, m.model),
+    price: m === null ? PRICE_NOT_KNOWN : embedPrice(m.route, m.model, start.meaning),
     sends: m === null || start.meaning === null ? "Nothing is sent." : "Your notes' text and the sections you keep as pictures go to " + to(m.route, m.providers, "embed") + ", while search by meaning is on.",
     allowedProviders: ALLOWED_PROVIDERS.embed,
     ...(m?.route === "openrouter" ? { providers: m.providers.length > 0 ? m.providers : ALLOWED_PROVIDERS.embed } : {}),

@@ -8,6 +8,7 @@ export default tutorial({
   summary: "Add Lära to ro, the browser on your iPad or iPhone, and keep working with the Mac off.",
   device: "ipad",
   world: { pairing: true, macOff: true },
+  tryIt: { href: "/settings.html#zephium-sect", label: "Open Settings" },
   poster: 2,
   async setup(page, kit) {
     await kit.go("/settings.html");
@@ -56,7 +57,7 @@ export default tutorial({
       },
     },
     {
-      say: "With the Mac off, reading and the tutor can go through an AI connection you added in ro. Settings shows which one, and both daily limits.",
+      say: "With the Mac off, reading and the tutor can go through an AI connection you added in ro. Settings shows which one, the models it uses, and both daily limits.",
       hold: 900,
       do: async (page, kit) => {
         await kit.go("/settings.html?in-ro");
@@ -64,6 +65,9 @@ export default tutorial({
         await page.locator("#away-sect").scrollIntoViewIfNeeded();
         await kit.see("#away-conns");
         await kit.see("#away-used");
+        // With the Mac off, Models has no rows to hold them: the models used on this device are here instead.
+        await kit.see("#away-read-d");
+        await kit.see("#away-tutor-d");
       },
     },
   ],

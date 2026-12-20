@@ -14,8 +14,9 @@ const turnOf = async (kit: { page: { getAttribute(s: string, a: string): Promise
 
 export default tutorial({
   id: "undo-and-fingers",
-  title: "Undo, redo, fingers and Pencil",
-  summary: "The Pencil writes and fingers move the page; two fingers undo, three redo; pinch to zoom, twist to turn.",
+  title: "Fingers and Pencil",
+  summary: "The Pencil writes, fingers move the page; two fingers undo, three redo; pinch to zoom, twist to turn.",
+  tryIt: { href: "/", label: "Open the Library" },
   device: "ipad",
   poster: 7,
   async setup(page, kit) {

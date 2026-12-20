@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { readChoice, readLedger } from "lara-rost";
 import { tutorChoice } from "lara-larare";
 import { jsonlLedger } from "uttag";
-import { type Effective, startTutor, type StartModels } from "./live-models.ts";
+import { type ChatChoice, type Effective, startTutor, type StartModels } from "./live-models.ts";
+import { directModelOf } from "./direct-models.ts";
 import type { EmbedSettings } from "./meaning.ts";
 import { explainerCalls, type JobSpend, jobSpend, ledgerSpent, tutorCalls, voiceSpent } from "./model-spend.ts";
 import type { Reach, ViewJob } from "./models-api.ts";
@@ -22,16 +23,31 @@ export interface StartInput {
   readonly embedSettings?: EmbedSettings | null;
 }
 
-/** How the Mac was started, from the server's options and LARA_TUTOR. */
+/**
+ * A chat model as the Mac was started with it (LARA_TUTOR, LARA_AGENT; lara.local.json's "tutor" sets the first): every
+ * route Settings › Models offers. "claude-code:opus" and "openrouter:<model id>" (with its providers) as lara-larare
+ * reads them; "anthropic:<model id>" and "openai:<model id>" for a model listed in direct-models.ts, straight to that
+ * company (its key set on the Mac). Unset, or anything else: null (not started; Settings can still choose one).
+ */
+export function startChat(raw: string | undefined, providers: string | undefined): ChatChoice | null {
+  const t = (raw ?? "").trim();
+  if (t === "") return null;
+  for (const route of ["anthropic", "openai"] as const) {
+    if (!t.startsWith(route + ":")) continue;
+    const model = t.slice(route.length + 1).trim();
+    return directModelOf(route, model) === undefined ? null : { route, model, providers: [] };
+  }
+  return startTutor(tutorChoice({ LARA_TUTOR: t, LARA_TUTOR_PROVIDERS: providers }));
+}
+
+/** How the Mac was started, from the server's options, LARA_TUTOR and LARA_AGENT. */
 export function startModelsOf(o: StartInput, env: (name: string) => string | undefined): StartModels {
-  const tutorSet = (env("LARA_TUTOR") ?? "").trim() !== "";
-  const agentSet = (env("LARA_AGENT") ?? "").trim() !== "";
   const e = o.embedSettings ?? null;
   return {
     read: { route: o.readerKind ?? "openrouter", model: o.readModel ?? null, fallbacks: o.readFallbackModels ?? [], providers: o.providers ?? [] },
-    tutor: tutorSet ? startTutor(tutorChoice({ LARA_TUTOR: env("LARA_TUTOR"), LARA_TUTOR_PROVIDERS: env("LARA_TUTOR_PROVIDERS") })) : null,
-    meaning: e === null ? null : { route: e.spec.provider, model: e.spec.model, providers: e.providers },
-    agent: agentSet ? startTutor(tutorChoice({ LARA_TUTOR: env("LARA_AGENT"), LARA_TUTOR_PROVIDERS: env("LARA_AGENT_PROVIDERS") ?? env("LARA_TUTOR_PROVIDERS") })) : null,
+    tutor: startChat(env("LARA_TUTOR"), env("LARA_TUTOR_PROVIDERS")),
+    meaning: e === null ? null : { route: e.spec.provider, model: e.spec.model, providers: e.providers, usdPerMillionTokens: e.usdPerMillionTokens },
+    agent: startChat(env("LARA_AGENT"), env("LARA_AGENT_PROVIDERS") ?? env("LARA_TUTOR_PROVIDERS")),
   };
 }
 

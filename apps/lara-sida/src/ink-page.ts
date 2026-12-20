@@ -5770,6 +5770,20 @@ if (appletParts() !== null) {
   });
 }
 
+/**
+ * The page's own first reads, while any is out: html[data-page-loading] (the start, the agent's state, the
+ * explainers' counts). A test waits for it to go before it leaves the page, so it never cancels one of them.
+ */
+let pageReads = 0;
+function pageRead<T>(p: Promise<T>): Promise<T> {
+  pageReads += 1;
+  document.documentElement.toggleAttribute("data-page-loading", true);
+  return p.finally(() => {
+    pageReads -= 1;
+    document.documentElement.toggleAttribute("data-page-loading", pageReads > 0);
+  });
+}
+
 async function start(): Promise<void> {
   // The device's ink paints first, with no network; the server is asked only after.
   await openDevice();
@@ -5819,12 +5833,12 @@ async function start(): Promise<void> {
   dropEmptySections();
   renderOverlay();
   // The neat drawings the agent laid on this page, and its conversation, from the Mac (or this device with the Mac off).
-  if (support === "canvas" || (inApplet() && macReachable() === false)) void agentUi?.load();
+  if (support === "canvas" || (inApplet() && macReachable() === false)) void pageRead(agentUi?.load() ?? Promise.resolve()).catch(() => undefined);
   initialView(state, (await device?.loadView()) ?? null);
   if ([...regions.values()].some((r) => r.state === "converting")) startPolling();
   if (applet !== null) offerWaiting();
   // The explainers made from this page's notes, for each card's count; read again when the page is shown again (back from making one).
-  if (support === "canvas") void loadExplainerGraph();
+  if (support === "canvas") void pageRead(loadExplainerGraph()).catch(() => undefined);
 }
 addEventListener("pageshow", (e) => {
   if (!(e as PageTransitionEvent).persisted) return;
@@ -5902,4 +5916,4 @@ paintBack();
 paintPortalBar();
 updateLabel();
 redraw();
-void start();
+void pageRead(start());

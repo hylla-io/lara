@@ -11,7 +11,7 @@
  */
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
-import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { assert, eventually, noErrors, settle, type Suite, watchPage } from "./harness.ts";
 import { closeMenu, draw, openCard, openMenu, openMore, PANEL, pressDot } from "./notebook.ts";
 import { penLine } from "./strokes.ts";
 
@@ -61,6 +61,9 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         // Advanced, closed at rest: Show measures and the pen's time, each pressed and kept on this device.
         const adv = page.locator("#advanced");
         assert(!(await adv.evaluate((d: HTMLDetailsElement) => d.open)), "Advanced is open at the start");
+        // One divider above Advanced: the last row above it ends in a line, so Advanced draws none of its own.
+        const lines = await adv.evaluate((a) => ({ top: getComputedStyle(a).borderTopWidth, above: getComputedStyle(a.previousElementSibling!.lastElementChild!).borderBottomWidth }));
+        assert(lines.top === "0px" || lines.above === "0px", "two lines above Advanced: " + JSON.stringify(lines));
         await page.click("#advanced > summary");
         await page.click("#measures-switch");
         await eventually("measures on", async () => (await page.getAttribute("#measures-switch", "aria-checked")) === "true" && (await page.evaluate(() => localStorage.getItem("lara-measures"))) === "on");
@@ -109,7 +112,8 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         await typedSection(page, base, there, "other-" + there, "Pythagoras over on " + there, 140);
         await page.goto(base + "/?page=" + here);
         await page.locator("#ink").waitFor();
-        await page.waitForLoadState("networkidle");
+        // The page's first reads (its agent state among them) answered: a hit on another page must not cancel one.
+        assert(await settle(page), "the page's first reads were not answered");
         await search(page, "Pythagoras");
         const head = (await page.textContent(PANEL + " .menu-hits .sect-h")) ?? "";
         const total = Number((await page.textContent(PANEL + " .menu-hits .count")) ?? "0");
@@ -132,14 +136,16 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         await eventually("Back returned", async () => (await viewOf(page)) === v0);
         await page.locator("#back-chip").waitFor({ state: "hidden" });
         // The hit on another page: it opens, and Back comes here again.
+        assert(await settle(page), "the page was still reading before the hit on another page");
         await search(page, "Pythagoras");
         await Promise.all([page.waitForURL(new RegExp("page=" + there + ".*back=" + here)), page.locator(PANEL + " .menu-hits a", { hasText: "over on " + there }).click()]);
         await page.locator("#back-chip").waitFor({ state: "visible" });
         // Back shows before the page has loaded; pressed while its reads are out, the browser cancels them.
-        await page.waitForLoadState("networkidle");
+        await page.locator("#ink").waitFor();
+        assert(await settle(page), "the other page's first reads were not answered");
         await Promise.all([page.waitForURL(new RegExp("page=" + here)), page.click("#back-chip")]);
         await page.locator("#ink").waitFor();
-        await page.waitForLoadState("networkidle");
+        assert(await settle(page), "the page's first reads were not answered");
         noErrors(watch, "search " + tag);
       });
 

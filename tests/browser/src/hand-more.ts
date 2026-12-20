@@ -44,6 +44,17 @@ async function bigEnough(page: Page, scope: string, where: string): Promise<void
   assert(small.length === 0, where + ": targets under 44 px: " + small.join(", "));
 }
 
+/** Every visible element named lies whole inside the viewport: nothing cut at an edge. */
+async function wholeOnScreen(page: Page, selector: string, where: string): Promise<void> {
+  const cut = await page.evaluate((sel) =>
+    [...document.querySelectorAll(sel)]
+      .filter((e) => e.closest("[hidden]") === null)
+      .map((e) => ({ e, r: e.getBoundingClientRect() }))
+      .filter(({ r }) => r.width > 0 && (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight))
+      .map(({ e, r }) => (e.id || e.tagName + ":" + (e.textContent ?? "").trim().slice(0, 20)) + " " + Math.round(r.left) + ".." + Math.round(r.right) + " of " + innerWidth), selector);
+  assert(cut.length === 0, where + ": cut off at the screen's edge: " + cut.join(", "));
+}
+
 const noSideways = async (page: Page, where: string): Promise<void> => {
   const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   assert(over === 0, where + ": the page scrolls sideways by " + over + " px");
@@ -137,6 +148,7 @@ export async function handMoreSteps(suite: Suite, browser: Browser, base: string
       assert(await page.locator(".walk-own-open").isVisible(), "no Write my own text at the end");
       assert(!(await page.locator(".walk-keep").evaluate((b) => b.classList.contains("primary"))), "Keep writing is a primary action");
       await bigEnough(page, "#walk", "the end of the walk");
+      await wholeOnScreen(page, ".walk-end, .walk-end .btn, .walk-next", "the end of the walk");
       await shot("hand-walk-end");
       await checkKeyboard(page, "the end of the walk " + name);
       noErrors(watch, "walk end " + name);
@@ -213,6 +225,8 @@ export async function handMoreSteps(suite: Suite, browser: Browser, base: string
       assert(!/a few words/.test((await page.textContent(".walk-own-status")) ?? ""), "the ask for words stayed once words were typed");
       const over = await page.locator("#walk").evaluate((w) => ({ left: w.scrollLeft, over: w.scrollWidth - w.clientWidth, form: document.querySelector("#walk-own")!.getBoundingClientRect().right - innerWidth }));
       assert(over.left === 0 && over.over <= 0 && over.form <= 0, "the form runs off the screen: " + JSON.stringify(over));
+      // The box and each of its controls whole on the screen, left and right edges too (a phone is 390 px wide).
+      await wholeOnScreen(page, "#walk-own, #walk-own textarea, #walk-own button", "your own text");
       await bigEnough(page, "#walk", "your own text");
       await shot("hand-walk-own");
       await page.getByRole("button", { name: "Write it" }).click();

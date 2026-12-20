@@ -5,6 +5,7 @@ export default tutorial({
   title: "The course",
   summary: "Today's next thing, units, ideas from a gist to deep, problems with hints, and proofs checked with Lean.",
   device: "ipad",
+  tryIt: { href: "/course.html", label: "Open the course" },
   poster: 4,
   async setup(page, kit) {
     await kit.go("/course.html");

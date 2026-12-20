@@ -6,6 +6,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { checkPicture, CHECK_TEXT } from "../apps/lara-delat/src/reader-check.ts";
 import { createVoiceEngine } from "../apps/lara-rost/src/engine.ts";
 import { envWith, fakeFetch, fakeMacRunner, fixedClock } from "../apps/lara-rost/src/testing/fakes.ts";
 import { builtCourse, courseGraph } from "../apps/lara-server/src/course-fixture.ts";
@@ -61,6 +62,9 @@ function fakeTutor(): Model {
   };
 }
 
+/** The start of the reader self-check's picture (Settings › Models › Test), as it is sent: base64. */
+const CHECK_PNG = Buffer.from(checkPicture().png).toString("base64").slice(0, 120);
+
 /** OpenRouter as the fakes answer it: the reader reads the marked ink as the latex given; speech hears and fixes a name. */
 function fakeOpenRouter(readsAs: string): typeof globalThis.fetch {
   return (async (url: string | URL | Request, init?: RequestInit) => {
@@ -83,11 +87,14 @@ function fakeOpenRouter(readsAs: string): typeof globalThis.fetch {
       const answer = { text, changes: text === heard[1] ? [] : [{ from: "koshy schwarz", to: "Cauchy–Schwarz", why: "the page's name" }] };
       return Response.json({ model: "deepseek/deepseek-v4.1-flash", choices: [{ message: { role: "assistant", content: JSON.stringify(answer) } }], usage: { prompt_tokens: 420, completion_tokens: 30, total_tokens: 450, cost: 0.00002 } });
     }
-    // A claim typed in proof practice is read as Lean; anything else is ink, read as the latex the tutorial wrote.
-    const reading = words.includes("The claim, as typed:")
+    // A claim typed in proof practice is read as Lean; the self-check's picture as what it says; anything else is ink,
+    // read as the latex the tutorial wrote.
+    const reading = raw.includes(CHECK_PNG)
+      ? { kind: "text", text: CHECK_TEXT, latex: "", lean: "", nodes: [], edges: [], note: "", doubts: [] }
+      : words.includes("The claim, as typed:")
       ? { kind: "lean", text: "", latex: "\\forall x \\in \\mathbb{R},\\ x^2 \\ge 0", lean: "theorem claim (x : ℝ) : x ^ 2 ≥ 0", nodes: [], edges: [], note: "", doubts: [] }
       : { kind: "latex", text: "", latex: readsAs, lean: "", nodes: [], edges: [], note: "", doubts: [] };
-    return Response.json({ model: READ_MODEL, provider: "wafer", choices: [{ message: { role: "assistant", content: JSON.stringify(reading) } }], usage: { prompt_tokens: 900, completion_tokens: 40, cost: 0.0003 } });
+    return Response.json({ model: READ_MODEL, provider: "Wafer", choices: [{ message: { role: "assistant", content: JSON.stringify(reading) } }], usage: { prompt_tokens: 900, completion_tokens: 40, cost: 0.0003 } });
   }) as unknown as typeof globalThis.fetch;
 }
 

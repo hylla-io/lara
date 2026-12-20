@@ -8,6 +8,7 @@ import askAndExplain from "./ask-and-explain.ts";
 import course from "./course.ts";
 import explainers from "./explainers.ts";
 import firstPage from "./first-page.ts";
+import guidesAndPen from "./guides-and-pen.ts";
 import type { Tutorial } from "./format.ts";
 import insideRo from "./inside-ro.ts";
 import paperAndPages from "./paper-and-pages.ts";
@@ -28,6 +29,7 @@ const FILES: readonly (readonly [string, Tutorial])[] = [
   ["first-page.ts", firstPage],
   ["undo-and-fingers.ts", undoAndFingers],
   ["paper-and-pages.ts", paperAndPages],
+  ["guides-and-pen.ts", guidesAndPen],
   ["projects.ts", projects],
   ["agent-on-page.ts", agentOnPage],
   ["ask-and-explain.ts", askAndExplain],

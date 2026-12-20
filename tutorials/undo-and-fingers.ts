@@ -1,65 +1,112 @@
 import { tutorial } from "./format.ts";
 import { handwritten } from "./handwriting.ts";
-import { strokesShown } from "./seed.ts";
+import { seedStroke, strokesShown } from "./seed.ts";
 
 const PAGE = "undo-and-fingers";
+
+/** The line on the page before the tutorial starts (written earlier, not undone here). */
+const FIRST = handwritten("y = 2x", { x: 140, y: 150 }, 44).strokes;
+/** How many strokes the hold took back: three fingers held bring them all again. */
+let heldBack = 0;
+
+const viewOf = (kit: { page: { getAttribute(s: string, a: string): Promise<string | null> } }) => kit.page.getAttribute("#ink", "data-view");
+const turnOf = async (kit: { page: { getAttribute(s: string, a: string): Promise<string | null> } }) => Number((await kit.page.getAttribute("#sheet", "data-turn")) ?? "0");
 
 export default tutorial({
   id: "undo-and-fingers",
   title: "Undo, redo, fingers and Pencil",
-  summary: "Two fingers undo, three redo; only the Pencil writes, and two fingers move the page.",
+  summary: "The Pencil writes and fingers move the page; two fingers undo, three redo; pinch to zoom, twist to turn.",
   device: "ipad",
-  poster: 2,
+  poster: 7,
   async setup(page, kit) {
     await kit.go("/?page=" + PAGE);
+    for (const [i, s] of FIRST.entries()) await seedStroke(kit, PAGE, "first-" + i, s.map((p) => [p.x, p.y] as const));
+    await kit.go("/?page=" + PAGE);
     await page.locator("#ink").waitFor();
+    await kit.until("the first line on the page", async () => (await strokesShown(kit)) === FIRST.length);
   },
   steps: [
     {
-      say: "Write a few lines with your Pencil.",
+      say: "Fingers never draw. One finger moves the page.",
       do: async (_page, kit) => {
-        const lines = [handwritten("y = 2x", { x: 140, y: 150 }, 44), handwritten("y = x + 1", { x: 140, y: 240 }, 44), handwritten("x = 1", { x: 140, y: 330 }, 44)];
+        const view = await viewOf(kit);
+        const before = await strokesShown(kit);
+        await kit.fingers([[700, 560]], { move: [-60, -40], label: "One finger drags" });
+        await kit.until("the page moved", async () => (await viewOf(kit)) !== view);
+        kit.check((await strokesShown(kit)) === before, "a finger wrote on the page");
+      },
+    },
+    {
+      say: "The Pencil writes. While it writes, a hand resting on the glass is left alone.",
+      do: async (_page, kit) => {
+        const before = await strokesShown(kit);
+        const lines = [handwritten("y = x + 1", { x: 140, y: 240 }, 44), handwritten("x = 1", { x: 140, y: 330 }, 44)];
         for (const l of lines) await kit.write(l.strokes);
         // Every stroke, not just most: a count read while the last one lands would make the next step's sums wrong.
-        const all = lines.reduce((n, l) => n + l.strokes.length, 0);
+        const all = before + lines.reduce((n, l) => n + l.strokes.length, 0);
         await kit.until("every stroke on the page", async () => (await strokesShown(kit)) === all);
       },
     },
     {
-      say: "Made a mistake? Tap the screen with two fingers. The last stroke is undone.",
-      hold: 400,
-      do: async (_page, kit) => {
+      say: "Made a mistake? Tap with two fingers. The last stroke is undone, and a small word says so.",
+      hold: 300,
+      do: async (page, kit) => {
         const before = await strokesShown(kit);
         await kit.fingers([[620, 560], [700, 570]], { label: "Two-finger tap" });
         await kit.until("one stroke undone", async () => (await strokesShown(kit)) === before - 1);
+        // The word shows for a moment and goes by itself; it stays in the page, hidden, with what it said.
+        kit.check(((await page.textContent("#tap-toast")) ?? "") === "Undone", "no small Undone word: " + (await page.textContent("#tap-toast")));
+        await page.locator("#tap-toast").waitFor({ state: "hidden" });
       },
     },
     {
-      say: "Tap again to undo more. Tap with three fingers to bring it back.",
-      hold: 400,
-      do: async (_page, kit) => {
-        const before = await strokesShown(kit);
-        await kit.fingers([[620, 560], [700, 570]], { label: "Two-finger tap" });
-        await kit.until("undone again", async () => (await strokesShown(kit)) === before - 1);
-        await kit.fingers([[600, 560], [680, 575], [760, 565]], { label: "Three-finger tap" });
-        await kit.until("redone", async () => (await strokesShown(kit)) === before);
-      },
-    },
-    {
-      say: "Undo and Redo are in the menu too.",
+      say: "Hold two fingers down, and it keeps undoing, faster and faster, until you lift.",
+      hold: 300,
       do: async (page, kit) => {
-        const before = await strokesShown(kit);
-        await kit.menu();
-        await kit.tap("#undo");
-        await kit.until("undone from the menu", async () => (await strokesShown(kit)) === before - 1);
-        await kit.tap("#redo");
-        await kit.until("redone from the menu", async () => (await strokesShown(kit)) === before);
-        await kit.key("Escape");
-        await page.locator("#shell-menu").waitFor({ state: "hidden" });
+        const n = await strokesShown(kit);
+        // What was written here is taken back; the line from before stays.
+        heldBack = n - FIRST.length;
+        await kit.hold([[620, 560], [700, 570]], "every new stroke undone by the hold", async () => (await strokesShown(kit)) <= FIRST.length, { label: "Two fingers held" });
+        kit.check(((await page.textContent("#tap-toast")) ?? "") === "Undone " + heldBack, "the word is not Undone " + heldBack + ": " + (await page.textContent("#tap-toast")));
+        kit.check((await strokesShown(kit)) === FIRST.length, "the hold took back the line from before");
       },
     },
     {
-      say: "With a keyboard, Command Z undoes, and Shift Command Z redoes.",
+      say: "Three fingers bring it back: a tap for one stroke, a hold for many.",
+      hold: 300,
+      do: async (page, kit) => {
+        await kit.fingers([[600, 560], [680, 575], [760, 565]], { label: "Three-finger tap" });
+        await kit.until("one stroke back", async () => (await strokesShown(kit)) === FIRST.length + 1);
+        await kit.hold([[600, 560], [680, 575], [760, 565]], "every stroke back", async () => (await strokesShown(kit)) >= FIRST.length + heldBack, { label: "Three fingers held" });
+        kit.check(/^Redone \d+$/.test((await page.textContent("#tap-toast")) ?? ""), "no Redone count: " + (await page.textContent("#tap-toast")));
+      },
+    },
+    {
+      say: "Pinch with two fingers to zoom in or out.",
+      do: async (_page, kit) => {
+        const view = await viewOf(kit);
+        await kit.fingers([[160, 300], [460, 300]], { moves: [[70, 0], [-70, 0]], label: "Pinch" });
+        await kit.until("the page zoomed", async () => (await viewOf(kit)) !== view);
+      },
+    },
+    {
+      say: "Twist two fingers to turn the page, as you turn paper.",
+      hold: 300,
+      do: async (_page, kit) => {
+        await kit.fingers([[200, 440], [420, 440]], { moves: [[0, 0], [-30, 110]], label: "Twist" });
+        await kit.until("the page turned", async () => (await turnOf(kit)) !== 0);
+      },
+    },
+    {
+      say: "Tap Upright to stand it straight again.",
+      do: async (page, kit) => {
+        await kit.tap("#upright");
+        await kit.until("the page upright", async () => (await turnOf(kit)) === 0);
+        await page.locator("#upright").waitFor({ state: "hidden" });
+      },
+    },
+    {
+      say: "With a keyboard, Command Z undoes, and Shift Command Z redoes. The square brackets turn the page, and backslash stands it up.",
       do: async (page, kit) => {
         const before = await strokesShown(kit);
         await page.focus("#ink");
@@ -67,39 +114,23 @@ export default tutorial({
         await kit.until("undone by the keyboard", async () => (await strokesShown(kit)) === before - 1);
         await kit.key("Meta+Shift+z", "⇧ ⌘ Z");
         await kit.until("redone by the keyboard", async () => (await strokesShown(kit)) === before);
-        // The keyboard is put away: the page's focus ring would frame the next steps, which are about fingers.
+        await kit.key("]", "]");
+        await kit.until("turned by the key", async () => (await turnOf(kit)) !== 0);
+        await kit.key("\\", "\\");
+        await kit.until("upright by the key", async () => (await turnOf(kit)) === 0);
+        // The keyboard is put away: the page's focus ring would frame the next step.
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       },
     },
     {
-      say: "The Pencil writes. Fingers never write: two fingers drag the page.",
-      do: async (page, kit) => {
-        const view = await page.getAttribute("#ink", "data-view");
-        const before = await strokesShown(kit);
-        await kit.fingers([[600, 600], [690, 610]], { move: [-160, -120], label: "Two fingers drag" });
-        await kit.until("the page moved", async () => (await page.getAttribute("#ink", "data-view")) !== view);
-        kit.check((await strokesShown(kit)) === before, "a finger wrote on the page");
-      },
-    },
-    {
-      say: "A hand resting on the glass while you write is left alone. Only the Pencil makes ink.",
+      say: "To draw with a finger, open the menu, then More, then Pen and fingers. Finger draws stays off until you turn it on.",
       hold: 400,
       do: async (page, kit) => {
-        const before = await strokesShown(kit);
-        await kit.label("A palm on the glass");
-        await page.evaluate(() => {
-          const t = document.querySelector("#ink")!;
-          const o = t.getBoundingClientRect();
-          const ev = (type: string, id: number, kind: string, x: number, y: number, b: number) =>
-            t.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: id, pointerType: kind, isPrimary: true, button: 0, buttons: b, pressure: b ? 0.5 : 0, width: 12, height: 12, clientX: o.left + x, clientY: o.top + y }));
-          ev("pointerdown", 7001, "pen", 420, 520, 1);
-          ev("pointerdown", 7002, "touch", 520, 600, 1);
-          ev("pointerdown", 7003, "touch", 560, 640, 1);
-          ev("pointerup", 7002, "touch", 520, 600, 0);
-          ev("pointerup", 7003, "touch", 560, 640, 0);
-          ev("pointerup", 7001, "pen", 420, 520, 0);
-        });
-        await kit.until("nothing undone by the palm", async () => (await strokesShown(kit)) >= before);
+        await kit.menu();
+        if (!(await page.locator("#nb-more").evaluate((d) => (d as HTMLDetailsElement).open))) await kit.tap("#nb-more > summary");
+        await kit.tap("#settings > summary");
+        await kit.see("#finger-draws");
+        kit.check((await page.getAttribute("#finger-draws", "aria-checked")) === "false", "Finger draws is on");
       },
     },
   ],

@@ -32,6 +32,11 @@ export interface Kit {
    * (one still and one going round it: a twist). On the canvas, or on another surface: on.
    */
   fingers(points: readonly (readonly [number, number])[], options?: { readonly move?: readonly [number, number]; readonly moves?: readonly (readonly [number, number])[]; readonly label?: string; readonly on?: string }): Promise<void>;
+  /**
+   * Fingers that land together and stay still on the glass until a state comes (a hold), then lift together. On the
+   * canvas, or on another surface: on.
+   */
+  hold(points: readonly (readonly [number, number])[], what: string, done: () => Promise<boolean>, options?: { readonly label?: string; readonly on?: string }): Promise<void>;
   /** Drags a slider's thumb to a fraction of its width from the left (0 to 1), as a finger does. */
   slide(target: Target, fraction: number): Promise<void>;
   /** Waits until the target shows (and holds the text), then rings it so the eye goes there. */
@@ -176,9 +181,45 @@ const by = (i: number): [number, number] => a.moves?.[i] ?? [0, 0];
       });
     }
   }
+  if (a.moves && a.stepMs > 0) {
+    // The fingers come to rest before they lift, as a person's do: a drag that lifts while moving would fling the page on.
+    await wait(260);
+    a.points.forEach(([x, y], i) => fire("pointermove", a.ids + i, x + by(i)[0], y + by(i)[1], 1));
+    await wait(40);
+  }
   a.points.forEach(([x, y], i) => fire("pointerup", a.ids + i, x + by(i)[0], y + by(i)[1], 0));
   if (a.stepMs > 0) await wait(350);
   for (const m of marks) m.remove();
+}
+
+/** Runs in the page: touches that land on a surface and stay; their marks are kept until liftHeld. */
+function downHeld(a: { points: [number, number][]; ids: number; show: boolean; on: string }): void {
+  const target = document.querySelector(a.on);
+  if (!target) throw new Error("no " + a.on + " on this page");
+  const o = target.getBoundingClientRect();
+  const layer = document.getElementById("tut-layer");
+  if (a.show && layer) {
+    for (const [x, y] of a.points) {
+      const m = document.createElement("div");
+      m.className = "tut-held";
+      Object.assign(m.style, { position: "absolute", left: o.left + x - 22 + "px", top: o.top + y - 22 + "px", width: "44px", height: "44px", borderRadius: "50%", background: "rgba(24,24,27,.28)", border: "2px solid rgba(255,255,255,.95)" });
+      layer.append(m);
+    }
+  }
+  a.points.forEach(([x, y], i) =>
+    target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, composed: true, pointerId: a.ids + i, pointerType: "touch", isPrimary: i === 0, button: 0, buttons: 1, pressure: 0.5, width: 12, height: 12, clientX: o.left + x, clientY: o.top + y })),
+  );
+}
+
+/** Runs in the page: the held touches lift where they landed, and their marks go. */
+function liftHeld(a: { points: [number, number][]; ids: number; on: string }): void {
+  const target = document.querySelector(a.on);
+  if (!target) throw new Error("no " + a.on + " on this page");
+  const o = target.getBoundingClientRect();
+  a.points.forEach(([x, y], i) =>
+    target.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, composed: true, pointerId: a.ids + i, pointerType: "touch", isPrimary: i === 0, button: 0, buttons: 0, pressure: 0, width: 12, height: 12, clientX: o.left + x, clientY: o.top + y })),
+  );
+  for (const m of document.querySelectorAll(".tut-held")) m.remove();
 }
 
 export interface KitOptions {
@@ -288,6 +329,24 @@ export function createKit(page: Page, options: KitOptions): Kit {
       await page.evaluate(playFingers, arg);
       if (paced && options.label !== undefined) {
         await page.waitForTimeout(700);
+        await page.evaluate(showChip, null);
+      }
+    },
+    async hold(points, what, done, options = {}) {
+      await until("the palm window to pass", () => page.evaluate(() => performance.now() - ((window as unknown as { __tutPenUp?: number }).__tutPenUp ?? -1e9) > 700), 3000);
+      await layer();
+      if (paced && options.label !== undefined) await page.evaluate(showChip, options.label);
+      const arg = { points: points.map(([x, y]) => [x, y] as [number, number]), ids: (fingerIds += 10), show: paced, on: options.on ?? "#ink" };
+      await page.evaluate(downHeld, arg);
+      try {
+        await until(what, done);
+      } finally {
+        // A breath with the fingers still down, so the count can be read before they lift.
+        if (paced) await page.waitForTimeout(500);
+        await page.evaluate(liftHeld, arg);
+      }
+      if (paced && options.label !== undefined) {
+        await page.waitForTimeout(400);
         await page.evaluate(showChip, null);
       }
     },

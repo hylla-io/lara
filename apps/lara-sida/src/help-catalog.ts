@@ -68,38 +68,50 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "id": "undo-and-fingers",
     "number": 2,
     "title": "Undo, redo, fingers and Pencil",
-    "summary": "Two fingers undo, three redo; only the Pencil writes, and two fingers move the page.",
+    "summary": "The Pencil writes and fingers move the page; two fingers undo, three redo; pinch to zoom, twist to turn.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "ddd9ceca5b26d86a05d06fb056204ce5527cb10a1d16a73b61c82b57a70c0094",
+    "hash": "41396cfa2a5853399ccc3d22f6145fbf144cf21ab5e7df24afd9609ec671ad39",
     "steps": [
       {
-        "title": "Write a few lines with your Pencil",
-        "say": "Write a few lines with your Pencil."
-      },
-      {
-        "title": "Made a mistake",
-        "say": "Made a mistake? Tap the screen with two fingers. The last stroke is undone."
-      },
-      {
-        "title": "Tap again to undo more",
-        "say": "Tap again to undo more. Tap with three fingers to bring it back."
-      },
-      {
-        "title": "Undo and Redo are in the menu too",
-        "say": "Undo and Redo are in the menu too."
-      },
-      {
-        "title": "With a keyboard, Command Z undoes, and Shift Command Z…",
-        "say": "With a keyboard, Command Z undoes, and Shift Command Z redoes."
+        "title": "Fingers never draw",
+        "say": "Fingers never draw. One finger moves the page."
       },
       {
         "title": "The Pencil writes",
-        "say": "The Pencil writes. Fingers never write: two fingers drag the page."
+        "say": "The Pencil writes. While it writes, a hand resting on the glass is left alone."
       },
       {
-        "title": "A hand resting on the glass while you write is left alone",
-        "say": "A hand resting on the glass while you write is left alone. Only the Pencil makes ink."
+        "title": "Made a mistake",
+        "say": "Made a mistake? Tap with two fingers. The last stroke is undone, and a small word says so."
+      },
+      {
+        "title": "Hold two fingers down, and it keeps undoing, faster and…",
+        "say": "Hold two fingers down, and it keeps undoing, faster and faster, until you lift."
+      },
+      {
+        "title": "Three fingers bring it back: a tap for one stroke, a hold…",
+        "say": "Three fingers bring it back: a tap for one stroke, a hold for many."
+      },
+      {
+        "title": "Pinch with two fingers to zoom in or out",
+        "say": "Pinch with two fingers to zoom in or out."
+      },
+      {
+        "title": "Twist two fingers to turn the page, as you turn paper",
+        "say": "Twist two fingers to turn the page, as you turn paper."
+      },
+      {
+        "title": "Tap Upright to stand it straight again",
+        "say": "Tap Upright to stand it straight again."
+      },
+      {
+        "title": "With a keyboard, Command Z undoes, and Shift Command Z…",
+        "say": "With a keyboard, Command Z undoes, and Shift Command Z redoes. The square brackets turn the page, and backslash stands it up."
+      },
+      {
+        "title": "To draw with a finger, open the menu, then More, then Pen…",
+        "say": "To draw with a finger, open the menu, then More, then Pen and fingers. Finger draws stays off until you turn it on."
       }
     ]
   },
@@ -143,8 +155,47 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     ]
   },
   {
-    "id": "projects",
+    "id": "guides-and-pen",
     "number": 4,
+    "title": "Guides and your pen",
+    "summary": "Lines, a grid or dots for one part of the page, lines kept straight, and the pen's tip and width.",
+    "device": "ipad",
+    "rebuilding": false,
+    "hash": "2bb527365bc97448e148d939beb634acc964c0c6cc5c4de08b7d1c4f32994b64",
+    "steps": [
+      {
+        "title": "Want neat lines in one part of the page",
+        "say": "Want neat lines in one part of the page? Open the menu, tap Paper, then Guides for a part."
+      },
+      {
+        "title": "Drag a box with your Pencil",
+        "say": "Drag a box with your Pencil. The lines show only inside it."
+      },
+      {
+        "title": "Choose lines, a grid or dots",
+        "say": "Choose lines, a grid or dots. Wider and Closer change the spacing."
+      },
+      {
+        "title": "Turn on Keep my lines straight, and write",
+        "say": "Turn on Keep my lines straight, and write. When you pause, a line that leans settles onto its guide."
+      },
+      {
+        "title": "Tap Done",
+        "say": "Tap Done. The guides go, and only your writing stays."
+      },
+      {
+        "title": "Your pen is in the menu, under More, then Pen",
+        "say": "Your pen is in the menu, under More, then Pen. Choose its tip, its width, how much pressure counts, and how steady the line is."
+      },
+      {
+        "title": "A choice is saved for all your devices",
+        "say": "A choice is saved for all your devices. Only on this device keeps it here."
+      }
+    ]
+  },
+  {
+    "id": "projects",
+    "number": 5,
     "title": "Projects",
     "summary": "Keep pages together in projects, with a colour and an icon.",
     "device": "ipad",
@@ -179,7 +230,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "agent-on-page",
-    "number": 5,
+    "number": 6,
     "title": "The agent on the page",
     "summary": "Ask the agent to tidy a drawing or move things back; every change is in the history.",
     "device": "ipad",
@@ -218,7 +269,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "ask-and-explain",
-    "number": 6,
+    "number": 7,
     "title": "Ask and Explain",
     "summary": "Ask the tutor about a section, or have it made into a short explainer.",
     "device": "ipad",
@@ -257,7 +308,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "speech",
-    "number": 7,
+    "number": 8,
     "title": "Speech",
     "summary": "Talk instead of typing: the words land in the box, names from your page spelled right.",
     "device": "ipad",
@@ -296,7 +347,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "explainers",
-    "number": 8,
+    "number": 9,
     "title": "Explainers and listening",
     "summary": "Watch an explainer, add a voice at its price, and choose the voice.",
     "device": "ipad",
@@ -327,7 +378,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "course",
-    "number": 9,
+    "number": 10,
     "title": "The course",
     "summary": "Today's next thing, units, ideas from a gist to deep, problems with hints, and proofs checked with Lean.",
     "device": "ipad",
@@ -366,12 +417,12 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "settings",
-    "number": 10,
+    "number": 11,
     "title": "Settings: models, speech, costs",
     "summary": "Choose the model for each job, see each price, and what leaves this computer.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "a49420c419e0c697d56911b89f51155239e1fdd50b2469159eabc38bac341a51",
+    "hash": "b04581a36023b4cabbb11f101f0d097baca38b6935a1f274a70676be44b80c2e",
     "steps": [
       {
         "title": "Settings says what Lära uses, and what it spends",
@@ -394,6 +445,14 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Lära sends work only to providers from US and European companies. It refuses any other."
       },
       {
+        "title": "Let it think lets the model think before it answers",
+        "say": "Let it think lets the model think before it answers. Turned on, its price line says it is slower, and can cost more. Reading works best with it off."
+      },
+      {
+        "title": "Test reads a small picture through your choice",
+        "say": "Test reads a small picture through your choice. Each call is listed, with its time and its cost."
+      },
+      {
         "title": "Speech has its own list: each way to listen, with its price…",
         "say": "Speech has its own list: each way to listen, with its price for a minute."
       }
@@ -401,7 +460,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "inside-ro",
-    "number": 11,
+    "number": 12,
     "title": "Lära inside ro",
     "summary": "Add Lära to ro, the browser on your iPad or iPhone, and keep working with the Mac off.",
     "device": "ipad",
@@ -436,7 +495,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "train-your-hand",
-    "number": 12,
+    "number": 13,
     "title": "Train your hand",
     "summary": "Teach Lära your handwriting, so typed math can be shown in your own hand.",
     "device": "ipad",

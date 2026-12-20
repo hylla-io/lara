@@ -93,9 +93,9 @@ const videoState = (page: Page) => page.evaluate(() => {
 });
 const currentChapter = (page: Page) => page.evaluate(() => [...document.querySelectorAll("#tut-chapters .row")].findIndex((b) => b.getAttribute("aria-current") === "true"));
 
-export async function tutorialSteps(suite: Suite, browser: Browser, shots: string): Promise<void> {
+export async function tutorialSteps(suite: Suite, browser: Browser, shots: string, only: readonly string[] | null = null): Promise<void> {
   for (const l of TUTORIALS) {
-    if (l.tutorial.rebuilding === true) continue;
+    if (l.tutorial.rebuilding === true || (only !== null && !only.includes(l.tutorial.id))) continue;
     await suite.step("tutorial " + l.number + " (" + l.tutorial.title + "): every step runs on the real pages", async () => {
       let watch: { take(): string[] } | null = null;
       await playTutorial(browser, l.tutorial, { paced: false, onPage: (p) => void (watch = watchPage(p)) });
@@ -103,6 +103,7 @@ export async function tutorialSteps(suite: Suite, browser: Browser, shots: strin
     });
   }
 
+  if (only !== null) return;
   const server = await startServer();
   const media = await mkdtemp(join(tmpdir(), "lara-help-media-"));
   try {
@@ -301,4 +302,25 @@ export async function tutorialSteps(suite: Suite, browser: Browser, shots: strin
     await server.stop();
     await rm(media, { recursive: true, force: true });
   }
+}
+
+/** Run alone: bun src/tutorials.ts [--shots <folder>] [--only <id>[,<id>]] (with --only, just those tutorials' steps). */
+if (import.meta.main) {
+  const { webkit } = await import("playwright");
+  const { Suite } = await import("./harness.ts");
+  const argv = process.argv.slice(2);
+  const at = (name: string): string | null => (argv.indexOf(name) >= 0 ? (argv[argv.indexOf(name) + 1] ?? null) : null);
+  const shots = at("--shots") ?? (await mkdtemp(join(tmpdir(), "lara-browser-shots-")));
+  await mkdir(shots, { recursive: true });
+  const only = at("--only")?.split(",").filter((s) => s !== "") ?? null;
+  const browser = await webkit.launch({ headless: true });
+  const suite = new Suite();
+  try {
+    await tutorialSteps(suite, browser, shots, only);
+  } finally {
+    await browser.close();
+  }
+  console.log("screenshots: " + shots);
+  console.log(suite.outcomes.length - suite.failed.length + " passed, " + suite.failed.length + " failed");
+  process.exit(suite.failed.length === 0 ? 0 : 1);
 }

@@ -52,6 +52,26 @@ export default tutorial({
       },
     },
     {
+      say: "Let it think lets the model think before it answers. Turned on, its price line says it is slower, and can cost more. Reading works best with it off.",
+      hold: 300,
+      do: async (page, kit) => {
+        const sw = page.locator("#m-read-think");
+        await kit.tap(sw);
+        await kit.see("#m-read-price", "Thinking is on");
+        await kit.tap(page.locator("#m-read-think"));
+        await kit.until("thinking off again", async () => (await page.getAttribute("#m-read-think", "aria-checked")) === "false");
+      },
+    },
+    {
+      say: "Test reads a small picture through your choice. Each call is listed, with its time and its cost.",
+      hold: 900,
+      do: async (page, kit) => {
+        await kit.tap("#m-read-test");
+        await kit.see("#m-read-test-said", "The reader read the test picture right");
+        await kit.see("#m-read-test-steps");
+      },
+    },
+    {
       say: "Speech has its own list: each way to listen, with its price for a minute.",
       hold: 800,
       do: async (page, kit) => {

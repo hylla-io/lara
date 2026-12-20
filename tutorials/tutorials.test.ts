@@ -12,10 +12,10 @@ import { parseManifest, staleLines, type TutorialManifest } from "./manifest.ts"
 import { sentencesOf, wordsIn } from "./timing.ts";
 
 describe("the tutorials", () => {
-  test("twelve, in the order of the brief, ids unique", () => {
-    expect(TUTORIALS.length).toBe(12);
-    expect(new Set(TUTORIALS.map((l) => l.tutorial.id)).size).toBe(12);
-    expect(TUTORIALS.map((l) => l.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  test("thirteen, in the order of the brief, ids unique", () => {
+    expect(TUTORIALS.length).toBe(13);
+    expect(new Set(TUTORIALS.map((l) => l.tutorial.id)).size).toBe(13);
+    expect(TUTORIALS.map((l) => l.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
   });
   test("each file is named by its id", () => {
     for (const l of TUTORIALS) expect(l.file).toBe(l.tutorial.id + ".ts");

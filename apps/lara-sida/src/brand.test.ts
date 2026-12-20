@@ -69,6 +69,7 @@ test("the PNGs have their sizes; the touch icon, the square and the maskable ico
     ["icon-512.png", 512, 6],
     ["apple-touch-icon.png", 180, 2],
     ["icon-square-512.png", 512, 2],
+    ["icon-applet-512.png", 512, 2],
     ["icon-maskable-512.png", 512, 2],
   ];
   for (const [name, side, colorType] of want) {
@@ -91,4 +92,34 @@ test("the SVGs are the given drawings with no c2pa metadata; the square one has 
   const circles = (s: string) => s.match(/<circle [^>]*\/>/g);
   expect(circles(square)).toEqual(circles(icon));
   expect(circles(icon)?.length).toBe(12);
+});
+
+test("the small variant is the same drawing: 12 dots in the same grid places and colours, the same navy, a bigger grid and bigger dots", () => {
+  const read = (n: string) => readFileSync(join(BRAND, n), "utf8");
+  const dots = (s: string) =>
+    (s.match(/<circle [^>]*\/>/g) ?? []).map((c) => {
+      const a = (k: string) => Number(c.match(new RegExp(k + '="([0-9.]+)"'))![1]);
+      return { cx: a("cx"), cy: a("cy"), r: a("r"), fill: c.match(/fill="(#[0-9A-F]{6})"/)![1], opacity: a("opacity") };
+    });
+  const master = dots(read("icon.svg"));
+  const small = dots(read("icon-small.svg"));
+  expect(dots(read("icon-small-square.svg"))).toEqual(small);
+  expect(small.length).toBe(12);
+  // the same place in the grid: the order of x and y is the master's, and the lit dots are the same two, in the same colours
+  small.forEach((d, i) => {
+    expect(Math.sign(d.cx - 256)).toBe(Math.sign(master[i]!.cx - 256));
+    expect(Math.sign(d.cy - 256)).toBe(Math.sign(master[i]!.cy - 256));
+    expect(d.fill).toBe(master[i]!.fill);
+    expect(d.opacity === 1).toBe(master[i]!.opacity === 1);
+    expect(d.r).toBeGreaterThan(master[i]!.r);
+  });
+  const reach = Math.max(...small.map((d) => d.cx + d.r)) - Math.min(...small.map((d) => d.cx - d.r));
+  expect(reach / 512).toBeGreaterThan(0.65);
+  expect(reach / 512).toBeLessThan(0.8);
+  // at 24 px every lit dot is at least 2.5 px across, and a dim one stays visible
+  for (const d of small) expect(d.r * 2 * (24 / 512)).toBeGreaterThanOrEqual(d.opacity === 1 ? 2.5 : 2);
+  expect(Math.min(...small.map((d) => d.opacity))).toBeGreaterThanOrEqual(0.45);
+  expect(read("icon-small.svg")).toContain('<rect width="512" height="512" fill="#0F1C2E"/>');
+  expect(read("icon-small.svg")).toContain('<clipPath id="t"><rect width="512" height="512" rx="112"/></clipPath>');
+  expect(read("icon-small-square.svg")).not.toContain("clip");
 });

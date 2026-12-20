@@ -27,7 +27,8 @@ test("the pack holds the brand files with their types, the icon Zephium may show
   expect(plan.unchecked).toEqual([]);
   expect(Object.keys(JSON.parse(plan.manifestText))).toEqual(["v", "name", "version", "entry", "files"]);
   const byPath = new Map(plan.manifest.files.map((f) => [f.path, f]));
-  const icon = byPath.get("brand/icon-square-512.png");
+  expect(byPath.get("brand/icon-square-512.png")?.type).toBe("image/png");
+  const icon = byPath.get("brand/icon-applet-512.png");
   expect(icon?.type).toBe("image/png");
   expect(icon!.size).toBeLessThanOrEqual(256 * 1024);
   expect(byPath.get("brand/icon.svg")?.type).toBe("image/svg+xml");

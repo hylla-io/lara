@@ -26,5 +26,7 @@ test("sized sets the drawing's width and height and keeps its viewBox", () => {
 test("every render reads an SVG of the brand folder and writes a PNG that is there", () => {
   const files = readdirSync(BRAND_DIR);
   for (const r of RENDERS) expect({ out: r.out, from: files.includes(r.from), made: files.includes(r.out) }).toEqual({ out: r.out, from: true, made: true });
+  expect(RENDERS.find((r) => r.out === "favicon-32.png")?.from).toBe("icon-small.svg");
+  expect(RENDERS.find((r) => r.out === "icon-applet-512.png")).toEqual({ out: "icon-applet-512.png", from: "icon-small-square.svg", size: 512, scale: 1, opaque: true });
   expect(RENDERS.find((r) => r.out === "apple-touch-icon.png")).toEqual({ out: "apple-touch-icon.png", from: "icon-square.svg", size: 180, scale: 1, opaque: true });
 });

@@ -20,7 +20,7 @@ export const NAVY = "#0F1C2E";
 
 export interface Render {
   readonly out: string;
-  readonly from: "icon.svg" | "icon-square.svg";
+  readonly from: "icon.svg" | "icon-square.svg" | "icon-small.svg" | "icon-small-square.svg";
   readonly size: number;
   /** The share of the side the drawing takes, centred on the navy field (the maskable icon's safe zone). */
   readonly scale: number;
@@ -33,11 +33,12 @@ export interface Render {
  * drawing sits inside the central circle (radius 40% of the side) a platform may crop to.
  */
 export const RENDERS: readonly Render[] = [
-  { out: "favicon-32.png", from: "icon.svg", size: 32, scale: 1, opaque: false },
+  { out: "favicon-32.png", from: "icon-small.svg", size: 32, scale: 1, opaque: false },
   { out: "icon-192.png", from: "icon.svg", size: 192, scale: 1, opaque: false },
   { out: "icon-512.png", from: "icon.svg", size: 512, scale: 1, opaque: false },
   { out: "apple-touch-icon.png", from: "icon-square.svg", size: 180, scale: 1, opaque: true },
   { out: "icon-square-512.png", from: "icon-square.svg", size: 512, scale: 1, opaque: true },
+  { out: "icon-applet-512.png", from: "icon-small-square.svg", size: 512, scale: 1, opaque: true },
   { out: "icon-maskable-512.png", from: "icon-square.svg", size: 512, scale: 0.8, opaque: true },
 ];
 

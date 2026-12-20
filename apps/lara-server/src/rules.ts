@@ -23,7 +23,7 @@ export const USAGE = [
   "                             nothing is sent until search by meaning is switched on in Settings)",
   "         [--behind-https]   (an HTTPS proxy such as \"tailscale serve\" is in front of this http listener: for an --allow-host name",
   "                             the page's Origin must be https, and answers carry Strict-Transport-Security; needs --allow-host)",
-  "         [--applet-icon]   (the applet manifest names its icon, brand/icon-square-512.png; off: a Zephium that refuses",
+  "         [--applet-icon]   (the applet manifest names its icon, brand/icon-applet-512.png; off: a Zephium that refuses",
   "                             unknown manifest keys would stop refreshing the copy)",
   "       bun apps/lara-server/src/index.ts up [the flags above] [--no-math]",
   "         (also starts the math service from services/fundera with uv, on a free port, and stops it on exit)",

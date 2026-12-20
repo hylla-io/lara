@@ -47,8 +47,8 @@ export async function buildApplet(options: { statics: ReadonlyMap<string, Uint8A
   return { manifest: await buildManifest(list), files };
 }
 
-/** The applet's icon in its copy: the full-bleed square (Zephium rounds it), a PNG of 512 px, far under its 256 KiB cap. */
-export const APPLET_ICON_PATH = "brand/icon-square-512.png";
+/** The applet's icon in its copy: the full-bleed square of the small variant (Zephium rounds it; its grid is enlarged so it reads at 24 pt), a PNG of 512 px, far under its 256 KiB cap. */
+export const APPLET_ICON_PATH = "brand/icon-applet-512.png";
 
 /**
  * The manifest as sent at /applet/manifest.json. With icon false (the default), exactly lara-delat's

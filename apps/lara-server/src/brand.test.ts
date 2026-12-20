@@ -29,6 +29,9 @@ test("the brand files are served with their types, the page's security headers, 
       ["/brand/icon-512.png", "image/png"],
       ["/brand/icon-maskable-512.png", "image/png"],
       ["/brand/icon-square-512.png", "image/png"],
+      ["/brand/icon-applet-512.png", "image/png"],
+      ["/brand/icon-small.svg", "image/svg+xml"],
+      ["/brand/icon-small-square.svg", "image/svg+xml"],
       ["/brand/lara.webmanifest", "application/manifest+json"],
     ];
     for (const [path, type] of cases) {

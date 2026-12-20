@@ -171,6 +171,37 @@ export interface CachedNarrator extends Narrator {
   has(sentence: string): Promise<boolean>;
 }
 
+/** The distinct sentences, trimmed, in first-seen order: what the cache is keyed on. */
+export function uniqueSentences(sentences: readonly string[]): string[] {
+  return [...new Set(sentences.map((s) => s.trim()))];
+}
+
+export interface KeyState {
+  /** The environment variable the voice's provider needs; null when the voice needs none. */
+  readonly variable: string | null;
+  /** Whether it is set now. Only a yes or no: the value is never read here. */
+  readonly set: boolean;
+}
+
+/**
+ * Makes (or takes from the cache) every sentence. The key is demanded only when a sentence is missing from the cache:
+ * with none missing this succeeds with no key at all. With some missing and no key, nothing is called and the error names
+ * how many are missing.
+ */
+export async function narrateAll(narrator: CachedNarrator, sentences: readonly string[], key: KeyState): Promise<{ readonly missing: number }> {
+  const unique = uniqueSentences(sentences);
+  const missing: string[] = [];
+  for (const s of unique) if (!(await narrator.has(s))) missing.push(s);
+  if (missing.length > 0 && key.variable !== null && !key.set) {
+    throw new Error(
+      "narration: " + missing.length + " of " + unique.length + " sentences are not in the cache for this voice, and " + key.variable +
+        " is not set. Run bun run tutorials --voice " + narrator.voice + " --narrate-only first, in a shell where it is set.",
+    );
+  }
+  for (const s of unique) await narrator.speak(s);
+  return { missing: missing.length };
+}
+
 /** The inner narrator behind a folder of clips: <key>.json says the length and the file's ending. */
 export function cachedNarrator(inner: Narrator, dir: string, edges: CacheEdges = diskEdges): CachedNarrator {
   let hits = 0;

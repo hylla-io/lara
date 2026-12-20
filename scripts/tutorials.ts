@@ -7,6 +7,9 @@
  *   bun run tutorials --only first-page     some of them (ids, comma separated)
  *   bun run tutorials --voice openrouter:hexgrad/kokoro-82m:af_heart [--cap 0.25]
  *                                           real narration from lara-rost (a paid call per new sentence, within the cap)
+ *   bun run tutorials --voice <id> --narrate-only
+ *                                           only makes (or takes from the cache) the narration; no browser, no media. Needs the key
+ *                                           when a sentence is new. A later run with --voice needs no key once every sentence is cached.
  *   bun run tutorials --cost [--voice <id>] what the real narration would send and cost now; nothing is called
  *   bun run tutorials --text                only the Help page's text catalog (no browser)
  *   bun run tutorials --out <folder>        somewhere else (git's rule is left as it is)
@@ -24,11 +27,11 @@ import { hashOf, TUTORIALS, type Listed } from "../tutorials/all.ts";
 import { CATALOG_PATH, catalogText } from "../tutorials/catalog.ts";
 import { posterIndex, VIEWPORTS } from "../tutorials/format.ts";
 import { indexVtt, parseManifest, type ChapterEntry, type TutorialManifest } from "../tutorials/manifest.ts";
-import { cachedNarrator, type CachedNarrator, fakeNarrator, type Joined } from "../tutorials/narration.ts";
+import { cachedNarrator, type CachedNarrator, fakeNarrator, type Joined, narrateAll } from "../tutorials/narration.ts";
 import { CACHE_DIR, MEDIA_DIR, ROOT } from "../tutorials/paths.ts";
 import { playTutorial } from "../tutorials/play.ts";
 import type { Browser, Page } from "../tutorials/pw.ts";
-import { charactersSent, expectedUsd, OWNER_VOICE, rostNarrator } from "../tutorials/rost-voice.ts";
+import { charactersSent, expectedUsd, keyIsSet, keyVariableOf, OWNER_VOICE, rostNarrator } from "../tutorials/rost-voice.ts";
 import { captionCues, chapterTitle, clock, sentencesOf, toVtt } from "../tutorials/timing.ts";
 
 
@@ -43,6 +46,7 @@ interface Flags {
   readonly voice: string | null;
   readonly cap: number;
   readonly cost: boolean;
+  readonly narrateOnly: boolean;
   readonly text: boolean;
   readonly commit: boolean;
   readonly ffmpeg: boolean;
@@ -56,7 +60,7 @@ export function parseFlags(argv: readonly string[]): Flags {
     if (v === undefined || v.startsWith("--")) throw new Error(name + " needs a value");
     return v;
   };
-  const known = ["--only", "--out", "--voice", "--cap", "--cost", "--text", "--commit", "--no-ffmpeg"];
+  const known = ["--only", "--out", "--voice", "--cap", "--cost", "--narrate-only", "--text", "--commit", "--no-ffmpeg"];
   for (const a of argv) if (a.startsWith("--") && !known.includes(a)) throw new Error("unknown option " + a);
   const cap = Number(value("--cap") ?? "0.25");
   if (!(cap > 0 && cap <= 5)) throw new Error("--cap is dollars a day, above 0 and at most 5");
@@ -66,6 +70,7 @@ export function parseFlags(argv: readonly string[]): Flags {
     voice: value("--voice"),
     cap,
     cost: argv.includes("--cost"),
+    narrateOnly: argv.includes("--narrate-only"),
     text: argv.includes("--text"),
     commit: argv.includes("--commit"),
     ffmpeg: !argv.includes("--no-ffmpeg"),
@@ -216,10 +221,22 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   const chosen = TUTORIALS.filter((l) => l.tutorial.rebuilding !== true && (flags.only === null || flags.only.includes(l.tutorial.id)));
   if (flags.only !== null) for (const id of flags.only) if (!TUTORIALS.some((l) => l.tutorial.id === id)) throw new Error("no tutorial " + id);
-  await mkdir(flags.out, { recursive: true });
-  if (flags.out === MEDIA_DIR) await writeFile(GITIGNORE, flags.commit ? COMMITTED : IGNORED);
+  if (flags.narrateOnly && flags.voice === null) throw new Error("--narrate-only needs --voice");
   const inner = flags.voice === null ? fakeNarrator() : await rostNarrator(flags.voice, join(CACHE_DIR, "rost"), flags.cap);
   const narrator = cachedNarrator(inner, join(CACHE_DIR, "clips"));
+  // The key is read from the environment only when a sentence has to be made; a fully cached run needs none.
+  if (flags.voice !== null) {
+    const sentences = chosen.flatMap((l) => l.tutorial.steps.flatMap((s) => sentencesOf(s.say)));
+    const variable = keyVariableOf(flags.voice);
+    await narrateAll(narrator, sentences, { variable, set: keyIsSet(variable) });
+    if (flags.narrateOnly) {
+      const c = narrator.counts();
+      say("narration: " + c.made + " sentences made, " + c.hits + " from the cache, voice " + narrator.voice);
+      return 0;
+    }
+  }
+  await mkdir(flags.out, { recursive: true });
+  if (flags.out === MEDIA_DIR) await writeFile(GITIGNORE, flags.commit ? COMMITTED : IGNORED);
   const playwright = join(ROOT, "tests", "browser", "node_modules", "playwright", "index.mjs");
   const { webkit } = (await import(playwright)) as { webkit: { launch(o: { headless: boolean }): Promise<Browser> } };
   const browser = await webkit.launch({ headless: true });

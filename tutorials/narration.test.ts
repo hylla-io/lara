@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cachedNarrator, type CacheEdges, type Clip, fakeNarrator, joinWavs, narrationKey, type Narrator, readWav, silenceWav, wavMs } from "./narration.ts";
+import { cachedNarrator, narrateAll, type CacheEdges, type Clip, fakeNarrator, joinWavs, narrationKey, type Narrator, readWav, silenceWav, wavMs } from "./narration.ts";
 import { estimateMs } from "./timing.ts";
 
 describe("the fake narrator", () => {
@@ -67,5 +67,45 @@ describe("the cache", () => {
     for (const k of disk.files.keys()) if (k.endsWith(".json")) disk.files.set(k, new TextEncoder().encode("{"));
     await cachedNarrator(paid, "/c", disk).speak("One.");
     expect(paid.calls).toEqual(["One.", "One."]);
+  });
+});
+
+describe("narrateAll", () => {
+  const sentences = ["Tap Paper.", "Pick a colour.", "Tap Paper. "];
+  test("makes each distinct sentence once, with the key set", async () => {
+    const paid = counting();
+    const n = cachedNarrator(paid, "/c", memory());
+    expect(await narrateAll(n, sentences, { variable: "SOME_KEY", set: true })).toEqual({ missing: 2 });
+    expect(paid.calls).toEqual(["Tap Paper.", "Pick a colour."]);
+    expect(n.counts()).toEqual({ hits: 0, made: 2 });
+  });
+  test("with every sentence cached it needs no key and calls nothing", async () => {
+    const disk = memory();
+    await narrateAll(cachedNarrator(counting(), "/c", disk), sentences, { variable: "SOME_KEY", set: true });
+    const paid = counting();
+    const n = cachedNarrator(paid, "/c", disk);
+    expect(await narrateAll(n, sentences, { variable: "SOME_KEY", set: false })).toEqual({ missing: 0 });
+    expect(paid.calls).toEqual([]);
+    expect(n.counts()).toEqual({ hits: 2, made: 0 });
+  });
+  test("a sentence missing and no key: fails naming how many, calls nothing, points to --narrate-only", async () => {
+    const disk = memory();
+    await cachedNarrator(counting(), "/c", disk).speak("Tap Paper.");
+    const paid = counting();
+    const n = cachedNarrator(paid, "/c", disk);
+    let message = "";
+    try {
+      await narrateAll(n, sentences, { variable: "SOME_KEY", set: false });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain("1 of 2 sentences are not in the cache");
+    expect(message).toContain("SOME_KEY is not set");
+    expect(message).toContain("--narrate-only first");
+    expect(paid.calls).toEqual([]);
+  });
+  test("a voice that needs no key is never refused", async () => {
+    const n = cachedNarrator(counting(), "/c", memory());
+    expect(await narrateAll(n, sentences, { variable: null, set: true })).toEqual({ missing: 2 });
   });
 });

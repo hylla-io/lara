@@ -2,7 +2,7 @@
  * The real narration: lara-rost's own engine, so its catalog (only its voices are spoken), its daily spending cap and its
  * clip cache all hold. Made only when a person asks for a voice on the command line; never in a test.
  */
-import { PAID_MODELS, parseVoiceId } from "../apps/lara-rost/src/catalog.ts";
+import { KEY_VARS, PAID_MODELS, parseVoiceId } from "../apps/lara-rost/src/catalog.ts";
 import { bunFetch, bunRunner, processEnv, systemClock } from "../apps/lara-rost/src/edges.ts";
 import { createVoiceEngine } from "../apps/lara-rost/src/engine.ts";
 import { estimateUsd } from "../apps/lara-rost/src/prices.ts";
@@ -27,6 +27,17 @@ export function charactersSent(sentences: readonly string[]): number {
 export function expectedUsd(sentences: readonly string[], voiceId: string): number | null {
   const per = pricePerMillion(voiceId);
   return per === null ? null : estimateUsd(charactersSent(sentences), per);
+}
+
+/** The environment variable a voice's provider needs, or null for a voice that needs none (or one lara-rost does not know). */
+export function keyVariableOf(voiceId: string): string | null {
+  const parsed = parseVoiceId(voiceId);
+  return parsed === null || parsed.provider === "mac" ? null : KEY_VARS[parsed.provider];
+}
+
+/** Whether that variable is set in the environment now; the value is never read out. */
+export function keyIsSet(variable: string | null): boolean {
+  return variable === null || processEnv(variable) !== undefined;
 }
 
 export async function rostNarrator(voiceId: string, dir: string, capUsd: number): Promise<Narrator> {

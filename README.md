@@ -98,6 +98,9 @@ screen change that breaks a tutorial fails the suite.
 - `bun run tutorials --cost`: how many characters the real narration would send, and its price, before any call.
 - `bun run tutorials --voice openrouter:hexgrad/kokoro-82m:af_heart`: real narration from lara-rost, within its daily
   cap. Clips are cached by sentence in `tutorials/.cache`, so an unchanged sentence is never paid for again.
+- `bun run tutorials --voice <id> --narrate-only`: only the narration (no browser, no media); this is the one step that
+  needs `OPENROUTER_API_KEY`, and only when a sentence is new. A later `bun run tutorials --voice <id>` (the recording)
+  needs no key once every sentence is cached; if one is missing it stops, says how many, and points back here.
 - `bun run tutorials --text`: only the Help page's text (`apps/lara-sida/src/help-catalog.ts`).
 - By default the media are not kept in git; `--commit` lets them in (the media folder's `.gitignore` says which).
 

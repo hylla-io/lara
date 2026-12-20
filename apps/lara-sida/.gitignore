@@ -1,0 +1,3 @@
+# The tutorials' media, made by bun run tutorials (scripts/tutorials.ts); not kept in git.
+# bun run tutorials --commit rewrites this file to keep them.
+site/help/media/

@@ -1,0 +1,320 @@
+/**
+ * The kit a tutorial's steps act through. Recording (paced), it makes each action visible: a pointer dot that moves to
+ * a control before a tap and a ring round it, a pen dot that writes at a hand's speed, finger dots for a tap of two
+ * or three fingers, and a short label for a key. In the browser suite (not paced) the same calls act at once with no
+ * drawing, and every wait is for a state, never for time.
+ */
+import type { Locator, Page } from "./pw.ts";
+import { type Device, VIEWPORTS } from "./format.ts";
+import { evenly, type PenPoint } from "./handwriting.ts";
+
+export type Target = string | Locator;
+
+export interface Kit {
+  readonly page: Page;
+  /** The fixture server's address, such as http://127.0.0.1:52011. */
+  readonly base: string;
+  readonly device: Device;
+  /** True while recording: actions are shown and take a person's time. */
+  readonly paced: boolean;
+  /** Opens a path on the fixture server and waits until the page has settled. */
+  go(path: string): Promise<void>;
+  /** Moves the pointer dot to the target, rings it, then presses it. */
+  tap(target: Target): Promise<void>;
+  /** Taps a field, then types into it at a person's speed. */
+  type(target: Target, text: string): Promise<void>;
+  /** Presses a key, with a label naming it (Escape, Enter, ⌘Z). */
+  key(key: string, label?: string): Promise<void>;
+  /** Pen strokes on the canvas, in points from its top-left, written at a hand's speed. */
+  write(strokes: readonly (readonly PenPoint[])[]): Promise<void>;
+  /** Fingers that land together and lift together, or move together first (a drag). */
+  fingers(points: readonly (readonly [number, number])[], options?: { readonly move?: readonly [number, number]; readonly label?: string }): Promise<void>;
+  /** Waits until the target shows (and holds the text), then rings it so the eye goes there. */
+  see(target: Target, text?: string | RegExp): Promise<void>;
+  /** Waits for a state; fails with the words given when it does not come. */
+  until(what: string, test: () => Promise<boolean>, ms?: number): Promise<void>;
+  /** A short label at the bottom of the screen, for a gesture or a key that cannot be seen. */
+  label(text: string): Promise<void>;
+  /** The ≡ menu, opened by a tap. */
+  menu(): Promise<void>;
+  /** Fails the step with words when a condition is false. */
+  check(cond: unknown, message: string): void;
+}
+
+/** Runs in the page: puts the drawing layer in once per document; nothing in it takes a touch. */
+function ensureLayer(): void {
+  if (document.getElementById("tut-layer")) return;
+  const layer = document.createElement("div");
+  layer.id = "tut-layer";
+  layer.setAttribute("aria-hidden", "true");
+  Object.assign(layer.style, { position: "fixed", inset: "0", pointerEvents: "none", zIndex: "2147483647", overflow: "hidden" });
+  const dot = document.createElement("div");
+  dot.id = "tut-dot";
+  Object.assign(dot.style, { position: "absolute", left: "0", top: "0", width: "30px", height: "30px", margin: "-15px 0 0 -15px", borderRadius: "50%", background: "rgba(24,24,27,.32)", border: "2px solid rgba(255,255,255,.95)", boxShadow: "0 1px 6px rgba(0,0,0,.35)", opacity: "0", transition: "left .45s ease, top .45s ease, opacity .2s, transform .12s" });
+  const ring = document.createElement("div");
+  ring.id = "tut-ring";
+  Object.assign(ring.style, { position: "absolute", border: "3px solid #e8890c", borderRadius: "12px", opacity: "0", transition: "opacity .2s", boxShadow: "0 0 0 3px rgba(232,137,12,.25)" });
+  const chip = document.createElement("div");
+  chip.id = "tut-chip";
+  Object.assign(chip.style, { position: "absolute", left: "50%", bottom: "28px", transform: "translateX(-50%)", padding: "9px 16px", borderRadius: "20px", background: "rgba(17,17,19,.86)", color: "#fff", font: "600 17px/1.2 -apple-system, system-ui, sans-serif", opacity: "0", transition: "opacity .2s", whiteSpace: "nowrap" });
+  layer.append(ring, dot, chip);
+  document.body.append(layer);
+}
+
+/** Runs in the page: the dot to a point (shown), or hidden. */
+function moveDot(a: { x: number; y: number; size: number; show: boolean; jump: boolean }): void {
+  const dot = document.getElementById("tut-dot");
+  if (!dot) return;
+  if (a.jump) dot.style.transition = "opacity .2s, transform .12s";
+  dot.style.width = dot.style.height = a.size + "px";
+  dot.style.margin = -a.size / 2 + "px 0 0 " + -a.size / 2 + "px";
+  dot.style.left = a.x + "px";
+  dot.style.top = a.y + "px";
+  dot.style.background = "rgba(24,24,27,.32)";
+  dot.style.opacity = a.show ? "1" : "0";
+  if (a.jump) {
+    void dot.offsetWidth;
+    dot.style.transition = "left .45s ease, top .45s ease, opacity .2s, transform .12s";
+  }
+}
+
+function pressDot(down: boolean): void {
+  const dot = document.getElementById("tut-dot");
+  if (dot) dot.style.transform = down ? "scale(.7)" : "scale(1)";
+}
+
+function showRing(r: { x: number; y: number; w: number; h: number } | null): void {
+  const ring = document.getElementById("tut-ring");
+  if (!ring) return;
+  if (r === null) {
+    ring.style.opacity = "0";
+    return;
+  }
+  Object.assign(ring.style, { left: r.x - 5 + "px", top: r.y - 5 + "px", width: r.w + 4 + "px", height: r.h + 4 + "px", opacity: "1" });
+}
+
+function showChip(text: string | null): void {
+  const chip = document.getElementById("tut-chip");
+  if (!chip) return;
+  if (text !== null) chip.textContent = text;
+  chip.style.opacity = text === null ? "0" : "1";
+}
+
+/** Runs in the page: one pen stroke as Pointer Events on #ink, on the page's clock when stepMs is above 0; the pen dot follows. */
+async function playPen(a: { points: PenPoint[]; stepMs: number; pointerId: number; dot: boolean }): Promise<void> {
+  const target = document.querySelector("#ink");
+  if (!target) throw new Error("no #ink on this page");
+  const o = target.getBoundingClientRect();
+  const dot = document.getElementById("tut-dot");
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const fire = (type: string, p: PenPoint, buttons: number) => {
+    target.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true, cancelable: true, composed: true, pointerId: a.pointerId, pointerType: "pen", isPrimary: true,
+        button: type === "pointermove" ? -1 : 0, buttons, pressure: buttons === 0 ? 0 : p.pressure, tiltX: 20, tiltY: -10, width: 1, height: 1,
+        clientX: o.left + p.x, clientY: o.top + p.y,
+      }),
+    );
+    if (a.dot && dot) {
+      dot.style.left = o.left + p.x + "px";
+      dot.style.top = o.top + p.y + "px";
+    }
+  };
+  const [first, ...rest] = a.points;
+  if (!first) return;
+  if (a.dot && dot) {
+    dot.style.transition = "opacity .15s";
+    Object.assign(dot.style, { width: "12px", height: "12px", margin: "-6px 0 0 -6px", background: "rgba(24,24,27,.75)", opacity: "1" });
+  }
+  fire("pointerdown", first, 1);
+  for (const p of rest) {
+    if (a.stepMs > 0) await wait(a.stepMs);
+    fire("pointermove", p, 1);
+  }
+  fire("pointerup", rest[rest.length - 1] ?? first, 0);
+  (window as unknown as { __tutPenUp: number }).__tutPenUp = performance.now();
+}
+
+/** Runs in the page: touches on #ink that land together and lift together, or move together first. */
+async function playFingers(a: { points: [number, number][]; move: [number, number] | null; ids: number; stepMs: number; show: boolean }): Promise<void> {
+  const target = document.querySelector("#ink")!;
+  const o = target.getBoundingClientRect();
+  const layer = document.getElementById("tut-layer");
+  const marks: HTMLElement[] = [];
+  if (a.show && layer) {
+    for (const [x, y] of a.points) {
+      const m = document.createElement("div");
+      Object.assign(m.style, { position: "absolute", left: o.left + x - 22 + "px", top: o.top + y - 22 + "px", width: "44px", height: "44px", borderRadius: "50%", background: "rgba(24,24,27,.28)", border: "2px solid rgba(255,255,255,.95)", transition: "left .05s linear, top .05s linear" });
+      layer.append(m);
+      marks.push(m);
+    }
+  }
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const fire = (type: string, id: number, x: number, y: number, buttons: number) =>
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerId: id, pointerType: "touch", isPrimary: id === a.ids, button: type === "pointermove" ? -1 : 0, buttons, pressure: buttons ? 0.5 : 0, width: 12, height: 12, clientX: o.left + x, clientY: o.top + y }));
+  if (a.stepMs > 0) await wait(250);
+  a.points.forEach(([x, y], i) => fire("pointerdown", a.ids + i, x, y, 1));
+  const [mx, my] = a.move ?? [0, 0];
+  if (a.move) {
+    for (let k = 1; k <= 8; k++) {
+      if (a.stepMs > 0) await wait(a.stepMs);
+      a.points.forEach(([x, y], i) => {
+        fire("pointermove", a.ids + i, x + (mx * k) / 8, y + (my * k) / 8, 1);
+        const m = marks[i];
+        if (m) {
+          m.style.left = o.left + x + (mx * k) / 8 - 22 + "px";
+          m.style.top = o.top + y + (my * k) / 8 - 22 + "px";
+        }
+      });
+    }
+  }
+  a.points.forEach(([x, y], i) => fire("pointerup", a.ids + i, x + mx, y + my, 0));
+  if (a.stepMs > 0) await wait(350);
+  for (const m of marks) m.remove();
+}
+
+export interface KitOptions {
+  readonly base: string;
+  readonly device: Device;
+  readonly paced: boolean;
+}
+
+const SPEED = { penStepMs: 11, typeMs: 55, moveMs: 480, ringMs: 650, labelMs: 1300 };
+
+export function createKit(page: Page, options: KitOptions): Kit {
+  const { base, device, paced } = options;
+  let pointer = 3000;
+  let fingerIds = 90_000;
+  let at = { x: VIEWPORTS[device].width / 2, y: VIEWPORTS[device].height * 0.7 };
+  const loc = (t: Target): Locator => (typeof t === "string" ? page.locator(t).first() : t);
+  const layer = async () => {
+    if (paced) await page.evaluate(ensureLayer);
+  };
+  const until = async (what: string, test: () => Promise<boolean>, ms = 15_000): Promise<void> => {
+    const end = Date.now() + ms;
+    for (;;) {
+      if (await test()) return;
+      if (Date.now() > end) throw new Error("timed out waiting: " + what);
+      await Bun.sleep(50);
+    }
+  };
+  /** The dot glides to the middle of the target and the ring shows round it. */
+  const point = async (l: Locator): Promise<void> => {
+    if (!paced) return;
+    await l.scrollIntoViewIfNeeded();
+    const box = await l.boundingBox();
+    if (box === null) return;
+    await layer();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.evaluate(moveDot, { x: at.x, y: at.y, size: 30, show: true, jump: true });
+    await page.evaluate(moveDot, { x, y, size: 30, show: true, jump: false });
+    at = { x, y };
+    await page.waitForTimeout(SPEED.moveMs);
+    await page.evaluate(showRing, { x: box.x, y: box.y, w: box.width, h: box.height });
+    await page.evaluate(pressDot, true);
+    await page.waitForTimeout(160);
+  };
+  const release = async (): Promise<void> => {
+    if (!paced) return;
+    await page.evaluate(pressDot, false).catch(() => undefined);
+    await page.waitForTimeout(320);
+    await page.evaluate(showRing, null).catch(() => undefined);
+    await page.evaluate(moveDot, { x: at.x, y: at.y, size: 30, show: false, jump: true }).catch(() => undefined);
+  };
+  const kit: Kit = {
+    page,
+    base,
+    device,
+    paced,
+    async go(path) {
+      await page.goto(base + path);
+      await page.waitForLoadState("networkidle");
+      await layer();
+    },
+    async tap(target) {
+      const l = loc(target);
+      await l.waitFor({ state: "visible" });
+      await point(l);
+      await l.click();
+      await release();
+    },
+    async type(target, text) {
+      const l = loc(target);
+      await kit.tap(l);
+      // What a field holds already (a page's old name) is cleared first, as a person selects it and types over it.
+      if (paced) {
+        await l.fill("");
+        await l.pressSequentially(text, { delay: SPEED.typeMs });
+      }
+      else await l.fill(text);
+    },
+    async key(key, label) {
+      if (paced) {
+        await layer();
+        await page.evaluate(showChip, label ?? key);
+        await page.waitForTimeout(450);
+      }
+      await page.keyboard.press(key);
+      if (paced) {
+        await page.waitForTimeout(SPEED.labelMs - 450);
+        await page.evaluate(showChip, null).catch(() => undefined);
+      }
+    },
+    async write(strokes) {
+      await layer();
+      for (const s of strokes) {
+        const points = paced ? evenly(s) : [...s];
+        await page.evaluate(playPen, { points, stepMs: paced ? SPEED.penStepMs : 0, pointerId: pointer++, dot: paced });
+        if (paced) await page.waitForTimeout(70);
+      }
+      if (paced) await page.evaluate(moveDot, { x: at.x, y: at.y, size: 30, show: false, jump: true });
+    },
+    async fingers(points, options = {}) {
+      // A hand that lands within half a second of the Pencil is a palm: a deliberate tap comes after that.
+      await until("the palm window to pass", () => page.evaluate(() => performance.now() - ((window as unknown as { __tutPenUp?: number }).__tutPenUp ?? -1e9) > 700), 3000);
+      await layer();
+      if (paced && options.label !== undefined) await page.evaluate(showChip, options.label);
+      const arg: Parameters<typeof playFingers>[0] = { points: points.map(([x, y]) => [x, y] as [number, number]), move: options.move ? [options.move[0], options.move[1]] : null, ids: (fingerIds += 10), stepMs: paced ? 30 : 0, show: paced };
+      await page.evaluate(playFingers, arg);
+      if (paced && options.label !== undefined) {
+        await page.waitForTimeout(700);
+        await page.evaluate(showChip, null);
+      }
+    },
+    async see(target, text) {
+      const l = loc(target);
+      await l.waitFor({ state: "visible" });
+      if (text !== undefined) {
+        const wants = (s: string) => (typeof text === "string" ? s.includes(text) : text.test(s));
+        await until("the words " + String(text) + " in " + String(typeof target === "string" ? target : "the target"), async () => wants((await l.textContent().catch(() => "")) ?? ""));
+      }
+      if (paced) {
+        await l.scrollIntoViewIfNeeded();
+        const box = await l.boundingBox();
+        if (box !== null) {
+          await layer();
+          await page.evaluate(showRing, { x: box.x, y: box.y, w: box.width, h: box.height });
+          await page.waitForTimeout(SPEED.ringMs);
+          await page.evaluate(showRing, null);
+        }
+      }
+    },
+    until,
+    async label(text) {
+      if (!paced) return;
+      await layer();
+      await page.evaluate(showChip, text);
+      await page.waitForTimeout(SPEED.labelMs);
+      await page.evaluate(showChip, null);
+    },
+    async menu() {
+      if ((await page.getAttribute(".menu-btn", "aria-expanded")) !== "true") await kit.tap(".menu-btn");
+      await page.locator("#shell-menu").waitFor({ state: "visible" });
+    },
+    check(cond, message) {
+      if (!cond) throw new Error(message);
+    },
+  };
+  return kit;
+}

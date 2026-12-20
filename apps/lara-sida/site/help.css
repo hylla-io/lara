@@ -1,0 +1,21 @@
+/* The Help page: the list of tutorials and the player. Only what lara.css does not already have. */
+.help.watching{max-width:1240px}
+.help-thumb{flex:none;width:112px;height:78px;object-fit:cover;object-position:top left;border-radius:var(--r-s);border:1px solid var(--line);background:var(--sunk)}
+.help-row-end{flex:none;font-size:14px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.tut-stage{position:relative;margin:0;border:1px solid var(--line-2);border-radius:var(--r);overflow:hidden;background:var(--sunk)}
+.tut-stage video,.tut-stage img{display:block;width:100%;height:auto}
+.tut-cap{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);max-width:88%;margin:0;padding:7px 14px;border-radius:10px;background:rgba(10,10,12,.82);color:#fff;font-size:clamp(15px,1.7vw,19px);line-height:1.35;text-align:center;text-wrap:pretty}
+.tut-bar{display:flex;align-items:center;gap:14px;margin:14px 0 6px}
+.tut-bar .btn.primary{min-width:96px}
+.tut-bar input[type=range]{flex:1;min-width:0;min-height:44px;accent-color:var(--ink)}
+.tut-opts{display:flex;flex-wrap:wrap;gap:4px 28px;margin:0 0 26px}
+.tut-opts .set{gap:14px}
+.tut-chapters .row{min-height:48px}
+.tut-chapters .row[aria-current=true]{background:var(--sunk)}
+.tut-chapters .row[aria-current=true] b{color:var(--ink)}
+.tut-steps{list-style:none;margin:0 0 24px;padding:0;counter-reset:step}
+.tut-steps li{margin:0 0 26px}
+.tut-steps p{margin:0 0 10px;font-size:17px;line-height:1.5}
+.tut-steps p b{font-variant-numeric:tabular-nums;margin-right:6px}
+.tut-steps img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:var(--r-s)}
+@container app (max-width:599px){.tut-bar{flex-wrap:wrap}.tut-bar input[type=range]{flex-basis:100%;order:3}.help-thumb{width:84px;height:58px}}

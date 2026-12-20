@@ -228,6 +228,7 @@ async function main(): Promise<number> {
     await speechSteps(suite, browser, shots);
     // 19. Projects in the notebook's menu, and the Explainers list by project; last, as it moves pages out of Notes.
     await projectSteps(suite, browser, server.base, shots);
+    await (await import("./tutorials.ts")).tutorialSteps(suite, browser, shots);
   } finally {
     await browser.close();
     await server.stop();

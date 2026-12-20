@@ -22,7 +22,7 @@ import { type AgentClient, failed, type TurnAsk } from "./agent-client.ts";
 import { answersOf, type AgentState, type AgentTurn, type Box, conversation, inBox, markOf, markOp, modelWords, type Neat, QUICK_ASKS, type QuickAsk, REQUEST_MAX, shapePath, shownChanges, stepBackTurns, turnCostWords, type TurnReply } from "./agent-data.ts";
 import { canvasIcon } from "./canvas-icons.ts";
 import { announce, el } from "./dom.ts";
-import { inlineMathNodes } from "./math-inline.ts";
+import { fitDisplayMath, inlineMathNodes } from "./math-inline.ts";
 import { routeLine } from "./route-view.ts";
 import { routeApart } from "./route-words.ts";
 import { mountSpeechButton } from "./speech-button.ts";
@@ -96,6 +96,9 @@ export interface AgentPage {
    */
   pageTurn(action: { readonly do: "remove"; readonly items: readonly string[] } | { readonly do: "duplicate"; readonly items: readonly string[]; readonly dx: number; readonly dy: number }, words: string): Promise<boolean>;
 }
+
+/** What works with no model, said once in the sheet. */
+const RULE_LINE = "Tidy, Line these up and Make this a section work by rule, on the page: nothing is sent.";
 
 const LONG_PRESS_MS = 450;
 const SLOP_PX = 10;
@@ -306,14 +309,20 @@ export function createAgentPage(host: AgentHost): AgentPage {
     const s = state;
     void host.client().then((c) => {
       const model = routeApart(modelWords(s, c.device));
-      modelLine.textContent = model.head;
-      form.hidden = !s.on && c.device === null;
+      const off = !s.on && c.device === null;
+      // Off, the line says only that no model is set up, with the way to choose one; what still works by rule is said
+      // once, in the line under the quick asks.
+      modelLine.replaceChildren(model.head);
+      if (off) modelLine.append(" ", el("a", { class: "btn link", text: "Choose a model", attrs: { href: "/settings.html#models-sect" } }));
+      form.hidden = off;
       sendsLine.hidden = false;
-      sendsRoute.set(s.on || c.device !== null ? s.sends : "Tidy, Line these up and Make this a section work by rule, on the page: nothing is sent.", model.route);
+      sendsRoute.set(s.on || c.device !== null ? s.sends : RULE_LINE, model.route);
     });
     const talk = conversation(s.turns);
     thread.replaceChildren(...talk.flatMap((t, i) => turnNodes(t, i === talk.length - 1)));
     thread.hidden = talk.length === 0;
+    // A formula a little wider than the sheet is set to its width, once it is laid out.
+    requestAnimationFrame(() => fitDisplayMath(thread));
     // One line per event: a turn taken back is said by its undo line only (agent-data.ts shownChanges).
     historyList.replaceChildren(
       ...shownChanges(s.changes).map(({ row: c, index: i }) => {

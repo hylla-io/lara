@@ -30,13 +30,16 @@ test("what a turn cost, in plain words", () => {
   expect(turnCostWords({ by: "agent", cost: { usd: 0.0123, inputTokens: 1200, outputTokens: 300 } }, "list-price-subscription")).toBe("This turn cost about $0.01 at list price, on your subscription (1,500 tokens).");
   expect(turnCostWords({ by: "agent", cost: { inputTokens: 10, outputTokens: 5 } }, "reported")).toBe("Its cost was not reported (15 tokens).");
   expect(turnCostWords({ by: "agent" }, "reported")).toBe("Its cost was not reported.");
-  expect(turnCostWords({ by: "agent", cost: { usd: 0.001 } }, "reported")).toBe("This turn cost less than $0.01.");
+  expect(turnCostWords({ by: "agent", cost: { usd: 0.001 } }, "reported")).toBe("This turn cost under a cent.");
 });
 
 test("which model answers", () => {
   expect(modelWords({ on: true, who: "Claude Sonnet, through Claude Code" }, null)).toBe("Answers: Claude Sonnet, through Claude Code.");
   expect(modelWords({ on: false, reason: "No model." }, null)).toBe("No model.");
-  expect(modelWords({ on: false }, "qwen3")).toBe("Answers: qwen3, on this device (the Mac is off).");
+  expect(modelWords({ on: false }, "qwen3")).toBe("Answers: Qwen 3, on this device (the Mac is off).");
+  // Off: the reason's first sentence only, its "by rule" said once elsewhere in the sheet; an id reads as a name.
+  expect(modelWords({ on: false, reason: "No model is set up for the agent on your Mac. Tidy, Line these up and Make this a section still work, by rule." }, null)).toBe("No model is set up for the agent on your Mac.");
+  expect(modelWords({ on: true, who: "qwen/qwen3.8-27b, through OpenRouter" }, null)).toBe("Answers: Qwen 3.8 27B, through OpenRouter.");
 });
 
 test("the state and a turn's answer read from JSON; what does not read is left out", () => {

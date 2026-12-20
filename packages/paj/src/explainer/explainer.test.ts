@@ -212,3 +212,15 @@ test("a unit circle names its angle as the document does: its own name, else the
   expect(JSON.stringify(render(s, 1))).not.toContain("θ");
   expect(validateExplainer(doc({}, { scene: { kind: "unitCircle", angle: "\\frac{" } })).ok).toBe(false);
 });
+
+test("a step may carry its own short title, the chapter's name in the player; a long one is refused", () => {
+  const doc = (title: unknown) => ({ lara: "explainer", v: 1, title: "T", concepts: [], gist: "G.", steps: [{ title, idea: "From both sides they head for 6." }] });
+  const ok = validateExplainer(doc("Two sides close in"));
+  expect(ok.ok).toBe(true);
+  if (ok.ok) {
+    expect(ok.value.steps[0]!.title).toBe("Two sides close in");
+    expect(stepTitle(ok.value.steps[0]!)).toBe("Two sides close in");
+  }
+  expect(validateExplainer(doc("x".repeat(33))).ok).toBe(false);
+  expect(formatSpec()).toContain("title of a step");
+});

@@ -98,6 +98,7 @@ export async function explainerSteps(suite: Suite, browser: Browser, shots: stri
         await page.waitForURL(/\/paj\.html#make\?concept=c%2Flimit$/);
         await page.locator("#make-go", { hasText: "Make it" }).waitFor();
         assert(server.calls() === before, "a model was called before the person pressed Make it");
+        assert(!/this computer/.test(await page.locator("main:not([hidden])").innerText()), "the making says this computer on a tablet");
         assert(/one or two of today's 50 tutor questions/.test(await page.locator("#make-cost").innerText()), "the cost is not said before making");
         assert(/Of the idea: Limit/.test(await page.locator("#make-what").innerText()), "the making does not say what it explains");
         await noSideways(page, "the making");
@@ -122,11 +123,23 @@ export async function explainerSteps(suite: Suite, browser: Browser, shots: stri
         await page.getByRole("button", { name: "Pause" }).click();
         const said = ((await page.locator(".ev-line .ev-say").textContent()) ?? "").trim();
         assert(said !== "", "no voice line under the player");
+        // The voice's note is said once on a device: under the first explainer, not under every player after.
+        assert(!/this computer/.test(said), "the voice line says this computer: " + said);
         await noSideways(page, "watch");
         // Two stills to look at: the graph built, and the last step's number line.
         await page.getByLabel("Position in scene").fill("300");
         await shot("watch");
+        // The chips are chapters: short titles, never a cut sentence; the one shown is the step played.
+        const chips = (await page.locator(".paj-chips button").allInnerTexts()).map((c) => c.replace(/\s+/g, " ").trim());
+        assert(chips.length === FAKE_EXPLAINER.steps.length, "the chips: " + chips.join(" | "));
+        for (const c of chips) assert(c.length <= 36 && !/\b(the|a|an|of|is|for|to|as)$/i.test(c), "a chip reads as a cut sentence: " + c);
+        await page.getByRole("button", { name: "Play" }).focus();
+        await page.keyboard.press("End");
+        const current = page.locator('.paj-chips [aria-current="step"]');
+        await eventually("the last step current", async () => (await current.getAttribute("data-scene")) === String(FAKE_EXPLAINER.steps.length - 1));
         await page.getByLabel("Position in scene").fill("1000");
+        const box = await current.boundingBox();
+        assert(box !== null && box.x >= 0 && box.x + box.width <= viewport.width + 0.5, "the current chip is not in sight: " + JSON.stringify(box));
         await shot("watch-end");
         noErrors(watch, "watching");
       });
@@ -159,7 +172,8 @@ export async function explainerSteps(suite: Suite, browser: Browser, shots: stri
         await page.goto(base + "/course.html#/concept/c%2Flimit");
         const count = page.locator(".xr-count a");
         await count.waitFor();
-        assert((await count.textContent())?.trim() === "Explainers: " + (name === "ipad" ? 1 : 2), "the concept's count is wrong: " + (await count.textContent()));
+        // Made twice, alike: it is one explainer to read, counted and listed once.
+        assert((await count.textContent())?.trim() === "Explainers: 1", "the concept's count is wrong: " + (await count.textContent()));
         await count.click();
         await page.waitForURL(/\/paj\.html#concept=c%2Flimit$/);
         await page.locator("#list-h", { hasText: "Explainers of Limit" }).waitFor();
@@ -170,11 +184,14 @@ export async function explainerSteps(suite: Suite, browser: Browser, shots: stri
         assert(!(await page.locator("#examples").evaluate((d) => (d as HTMLDetailsElement).open)), "the examples are open on arrival");
         assert(!(await page.locator("#explainer-list a.row").first().isVisible()), "an example row shows before Examples is opened");
         await noSideways(page, "the list");
+        const titles = (await page.locator("#my-explainers a.row b").allInnerTexts()).map((t) => t.trim());
+        assert(new Set(titles).size === titles.length, "a row shows twice: " + titles.join(" | "));
         await shot("list");
         await page.locator("#my-explainers a.row").first().click();
         await page.locator(".paj-player svg").first().waitFor();
-        // Settled: the voice's line has answered (its request done), so leaving next cancels nothing.
-        await eventually("the voice line", async () => ((await page.locator(".ev-line .ev-say").textContent()) ?? "").trim() !== "");
+        // Settled: the voice's request is done (its note, said once on this device, is not said again), so leaving next cancels nothing.
+        await page.waitForLoadState("networkidle");
+        assert(await page.locator(".ev-line").isHidden(), "the voice's note is said again under a second player");
         noErrors(watch, "finding it");
       });
 
@@ -191,6 +208,12 @@ export async function explainerSteps(suite: Suite, browser: Browser, shots: stri
         await page.click("#ask");
         await page.locator(".msg.tutor .hint").first().waitFor();
         await noSideways(page, "the tutor");
+        // Asked again with the same answer: one exchange, and its pointer once.
+        const said = await page.locator(".msg").evaluateAll((ms) => ms.map((m) => (m.classList.contains("you") ? "Q " : "A ") + (m.textContent ?? "").replace(/\s+/g, " ").trim()));
+        const pairs = said.flatMap((s, i) => (s.startsWith("Q ") && said[i + 1]?.startsWith("A ") ? [s + " | " + said[i + 1]] : []));
+        assert(new Set(pairs).size === pairs.length, "an exchange shows twice: " + pairs.join(" || "));
+        const goes = await page.locator(".xr-under .goes").innerText();
+        assert(!/fake-|\/|_KEY|\$0\.0000/.test(goes), "the line names a raw id: " + goes);
         await shot("tutor-place");
         // Removing the place: the chip goes, and the talk shown is the one about nothing in particular.
         await page.click("#about-drop");
@@ -213,6 +236,8 @@ export async function explainerSteps(suite: Suite, browser: Browser, shots: stri
           await page.click(".menu-btn");
           await page.locator("#shell-menu button", { hasText: "Delete this explainer" }).click();
           await page.locator("#confirm").waitFor();
+          // Delete is destructive, not the screen's primary: red, and the only one.
+          assert((await page.locator("#confirm-yes.btn.danger").count()) === 1 && (await page.locator("#confirm .btn.primary").count()) === 0, "Delete is not styled as destructive");
           await shot("confirm");
           await page.click("#confirm-no");
           assert(await page.locator("#confirm").isHidden(), "Keep it did not close the confirm");

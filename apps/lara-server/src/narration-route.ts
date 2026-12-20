@@ -53,7 +53,7 @@ export const TYPICAL_SENTENCE_CHARS = 72;
 export const CLIP_BASE = "/api/narration/clip/";
 /** The developer's voice, used until another is chosen. */
 export const DEFAULT_VOICE = "openrouter:hexgrad/kokoro-82m:af_heart";
-export const NOT_SET_UP = "Voice is not set up on this computer yet.";
+export const NOT_SET_UP = "Voice is not set up on your Mac yet.";
 /** The recommended voices the chooser shows on open. */
 export const RECOMMENDED_SHOWN = 5;
 

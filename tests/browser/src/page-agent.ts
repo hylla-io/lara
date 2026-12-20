@@ -171,7 +171,8 @@ export async function pageAgentSteps(suite: Suite, browser: Browser, shots: stri
           assert((await page.locator("#overlay .neat-handle").count()) === 0, "a neat dot at rest on a page with no neat drawing");
           await summon(page);
           const model = (await page.textContent("#agent-model")) ?? "";
-          assert(model === "Answers: fake-agent.", "the model line: " + model);
+          // The model's human name, never its route id.
+          assert(model === "Answers: Fake Agent.", "the model line: " + model);
           const sends = (await page.textContent("#agent-sends")) ?? "";
           assert(sends.includes("no picture") && sends.includes("fake-agent"), "the sends line: " + sends);
           assert(await page.locator("#agent-q").evaluate((e) => document.activeElement === e || document.activeElement?.closest("#agent-sheet") !== null), "the focus did not move into the sheet");

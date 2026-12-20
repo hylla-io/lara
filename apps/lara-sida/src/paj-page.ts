@@ -12,6 +12,7 @@
  * are laid out for paj's compact frame, a taller stage with larger labels.
  */
 import { type MountedPlayer, mountPlayer, type Scene, spokenOf } from "@hylla-io/paj";
+import { TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
 import { demoScenes, demoScenesFor, type FrameKind } from "@hylla-io/paj/demo";
 import { explainerScene, explainerSteps } from "@hylla-io/paj/explainer";
 import { asConcept, asProblem, courseHref, routePath } from "./course-data.ts";
@@ -19,17 +20,18 @@ import { announce, el, getJson, must, ok, postJson, sendJson } from "./dom.ts";
 import {
   API_EXPLAINERS, API_EXPLAINERS_MAKE, asExplainerList, asKeptExplainer, EXPLAINER_VIEWS, type ExplainerView, type KeptExplainer, keptHash, listLede, MAKE_COST, makeBody, makeFailure, madeWords,
   type MakeAsk, MAKING, NONE_YET, type PajRoute, parsePajHash, type DeviceAskPlace, deviceExplainerId, deviceKeepBody, sendOutcome, waitingWords,
+  distinctExplainers,
 } from "./explainer-data.ts";
 import { API_EXPLAINER_NEW, narratedScene, narratedSteps, NEW_NOT_SET_UP, newVoiceLabel, type NewVoice, readNewVoice } from "./explainer-voice.ts";
 import { mountVoiceView } from "./explainer-voice-view.ts";
-import { explainerRows, explainerTrail, ideaChip, LIST_HASH, stepChipLabel } from "./explainer-list.ts";
+import { explainerRows, explainerTrail, LIST_HASH, stepChip, stepChipLabel } from "./explainer-list.ts";
 import { singleFrameScheduler } from "./frames.ts";
 import { pageNarrator, stageOptions } from "./paj-choice.ts";
-import { inlineMathNodes, plainTitle, setInlineText } from "./math-inline.ts";
-import { asCost, costWords } from "./tutor-data.ts";
+import { emSized, inlineMathNodes, inlineOnly, plainTitle, setInlineText } from "./math-inline.ts";
+import { asCost, costWords, humanWho } from "./tutor-data.ts";
 import { mathSvg } from "./math-view.ts";
 import { mountShell } from "./shell.ts";
-import { filterExplainers, loadProjects, madeFromTag } from "./explainer-projects.ts";
+import { explainerProject, filterExplainers, loadProjects, madeFromTag } from "./explainer-projects.ts";
 import { inApplet, needsMacWords } from "./transport.ts";
 import { appletParts } from "./applet-boot.ts";
 import { type DeviceHost, deviceModel, deviceState } from "./device-models.ts";
@@ -53,6 +55,7 @@ const makeWhat = must<HTMLElement>("#make-what");
 const makeActs = must<HTMLElement>("#make-acts");
 const makeGo = must<HTMLButtonElement>("#make-go");
 const makeCost = must<HTMLElement>("#make-cost");
+const makeNext = must<HTMLElement>("#make-next");
 const makeVoice = must<HTMLElement>("#make-voice");
 const makePick = must<HTMLElement>("#make-pick");
 const makeWait = must<HTMLElement>("#make-wait");
@@ -111,8 +114,9 @@ const chevron = (): SVGSVGElement => {
   svg.append(p);
   return svg;
 };
+// A row is one line of words: a formula in its title or gist stays in the line (inlineOnly), never a block that breaks it.
 const row = (href: string, title: string, gist: string, attrs: Record<string, string> = {}): HTMLLIElement =>
-  el("li", {}, [el("a", { class: "row", attrs: { href, ...attrs } }, [el("span", { class: "t" }, [setInlineText(el("b"), title), ...(gist ? [setInlineText(el("span"), gist)] : [])]), chevron()])]);
+  el("li", {}, [el("a", { class: "row", attrs: { href, ...attrs } }, [el("span", { class: "t" }, [setInlineText(el("b"), inlineOnly(title)), ...(gist ? [setInlineText(el("span"), inlineOnly(gist))] : [])]), chevron()])]);
 
 list.replaceChildren(...explainerRows(demoScenes).map((r) => row(r.href, r.title, r.gist, { "data-scene-link": String(r.index) })));
 
@@ -139,24 +143,37 @@ function closePlayer(): void {
   mounted = null;
 }
 
-/** A kept explainer's steps as written: each idea, and whether its stage is only a card of its words (no picture). */
-let stepIdeas: readonly { readonly idea: string; readonly wordsOnStage: boolean }[] | null = null;
+/** A kept explainer's steps as written: each idea, its own short title if it has one, and whether its stage is only a card of its words (no picture). */
+let stepIdeas: readonly { readonly idea: string; readonly title?: string; readonly wordsOnStage: boolean }[] | null = null;
 
-/** A step's chip: its number and up to three words of its idea, a formula drawn small; a demo's scenes keep their title. */
+/** A step's chip: its number and its short title (explainer-list.ts stepChip), a formula drawn at the chip's own size; a demo's scenes keep their title. */
 function chipOf(s: Scene, i: number): string | readonly Node[] {
-  const idea = stepIdeas?.[i]?.idea;
-  if (idea === undefined) return stepChipLabel(plainTitle(s.title), i);
-  const chip = ideaChip(idea, i);
-  const out: Node[] = [document.createTextNode(chip.number)];
+  const step = stepIdeas?.[i];
+  if (step === undefined) return stepChipLabel(plainTitle(s.title), i);
+  const chip = stepChip(step, i);
+  const out: Node[] = [document.createTextNode(chip.number + " ")];
   for (const p of chip.parts) {
-    out.push(document.createTextNode(" "));
     if (!p.math) out.push(document.createTextNode(p.text));
     else {
-      const svg = mathSvg({ latex: p.text, em: 13, inline: true });
-      out.push(svg === null ? document.createTextNode(p.text) : el("span", { class: "imath inl" }, [svg]));
+      const svg = mathSvg({ latex: p.text, em: 15, inline: true });
+      out.push(svg === null ? document.createTextNode(p.text) : el("span", { class: "imath inl" }, [emSized(svg, 15)]));
     }
   }
   return out;
+}
+
+/** A row that scrolls sideways fades at the side that has more, so a cut chip reads as "more this way". */
+function edgeFade(row: HTMLElement): void {
+  row.classList.add("fade-x");
+  const mark = (): void => {
+    const left = row.scrollLeft > 2;
+    const right = row.scrollLeft + row.clientWidth < row.scrollWidth - 2;
+    row.toggleAttribute("data-more-left", left);
+    row.toggleAttribute("data-more-right", right);
+  };
+  row.addEventListener("scroll", mark, { passive: true });
+  new ResizeObserver(mark).observe(row);
+  requestAnimationFrame(mark);
 }
 
 function mountScene(scene: Scene, play: boolean): void {
@@ -194,6 +211,8 @@ function mountScenes(scenes: readonly Scene[], scene: Scene, play: boolean): voi
     noteUnmade: false,
   });
   host.dataset["frame"] = scene.stage !== undefined && scene.stage.height > scene.stage.width ? "tall" : "wide";
+  const chipRow = host.querySelector<HTMLElement>(".paj-chips ol");
+  if (chipRow !== null) edgeFade(chipRow);
   // The chips are one row that scrolls sideways; paj moves the step shown into sight within that row only.
   mounted.player.subscribe((v) => {
     if (v.playing) voice.pauseSample();
@@ -277,7 +296,10 @@ async function showList(concept: string | null, moved: boolean, mine0: number): 
   const answer = await getJson(API_EXPLAINERS + (concept === null ? "" : "?concept=" + encodeURIComponent(concept)));
   if (mine0 !== shown) return;
   const got = answer.status === 200 ? asExplainerList(answer.body) : null;
-  const rows = got?.explainers ?? [];
+  // Two explainers alike (the same title and gist, made twice) are listed once, the newest; never two in different projects.
+  const projectsNow = concept === null && (got?.explainers.length ?? 0) > 1 ? await loadProjects() : null;
+  if (mine0 !== shown) return;
+  const rows = distinctExplainers(got?.explainers ?? [], (id) => (projectsNow === null ? "" : explainerProject(projectsNow, id)));
   // The ones still on this device show too, under the Mac's; with the Mac off they are the list.
   const here = concept === null ? (await deviceKept()).filter((d) => !rows.some((r) => r.id === d.id)) : [];
   if (mine0 !== shown) return;
@@ -286,7 +308,7 @@ async function showList(concept: string | null, moved: boolean, mine0: number): 
   mine.hidden = rows.length + here.length === 0;
   // Projects: the list narrowed to one under View, when its explainers are in two projects or more.
   if (concept === null && rows.length > 0) {
-    const projects = await loadProjects();
+    const projects = projectsNow ?? (await loadProjects());
     if (mine0 !== shown) return;
     filterExplainers(shell, mine, projects);
   }
@@ -339,7 +361,7 @@ function readNode(x: KeptExplainer): void {
       el("ul", { class: "xr-new" }, fresh.map((n) => el("li", {}, [el("b", { text: n.name }), ...(n.why !== undefined ? [el("span", { class: "muted", text: " · " + n.why })] : [])]))),
     );
   }
-  more.push(el("p", { class: "small muted xr-made", text: (x.question !== null ? "You asked: " + x.question + " · " : "") + "Made " + madeWords(x.madeAt, Date.now()) + " by " + x.model }));
+  more.push(el("p", { class: "small muted xr-made", text: (x.question !== null ? "You asked: " + x.question + " · " : "") + "Made " + madeWords(x.madeAt, Date.now()) + " by " + humanWho(x.model) }));
   readMore.replaceChildren(...more);
 }
 
@@ -403,7 +425,7 @@ async function showKept(id: string, as: ExplainerView, moved: boolean, mine0: nu
   // A device-made explainer has no voice on the Mac to keep; a kept one names itself so its voice stays with it.
   const makeNow = voiceAfterMake === id;
   voiceAfterMake = null;
-  stepIdeas = doc.doc.steps.map((s) => ({ idea: s.idea, wordsOnStage: s.scene === undefined }));
+  stepIdeas = doc.doc.steps.map((s) => ({ idea: s.idea, ...(s.title !== undefined ? { title: s.title } : {}), wordsOnStage: s.scene === undefined }));
   showStage(explainerScene(doc.doc, { frame: frameNow() }), moved, explainerSteps(doc.doc, { frame: frameNow() }), id.startsWith(DEVICE_EXPLAINER_PREFIX) ? {} : { explainer: id, makeNow });
   showMadeCost(id, stageCost);
 }
@@ -412,6 +434,8 @@ function askDelete(x: KeptExplainer): void {
   confirmWords.textContent = "Delete “" + plainTitle(x.doc.title) + "”? It cannot be undone.";
   confirmBox.hidden = false;
   confirmBox.dataset["id"] = x.id;
+  confirmBox.dataset["title"] = x.doc.title;
+  confirmBox.dataset["gist"] = x.doc.gist;
   confirmNo.focus();
 }
 
@@ -433,10 +457,24 @@ confirmYes.addEventListener("click", async () => {
     return;
   }
   kept.delete(id);
+  // Its twins (made again, alike, and listed as one) go with it: the row the person deleted does not come back.
+  await deleteTwins(id, confirmBox.dataset["title"] ?? "", confirmBox.dataset["gist"] ?? "");
   confirmBox.hidden = true;
   announce("Deleted.");
   location.hash = LIST_HASH;
 });
+
+/** Deletes the kept explainers alike to the one deleted (the same title and gist), which the list showed as one row. */
+async function deleteTwins(id: string, title: string, gist: string): Promise<void> {
+  if (id.startsWith(DEVICE_EXPLAINER_PREFIX) || title === "") return;
+  const answer = await getJson(API_EXPLAINERS);
+  const rows = answer.status === 200 ? (asExplainerList(answer.body)?.explainers ?? []) : [];
+  for (const r of rows) {
+    if (r.id === id || r.title.trim() !== title.trim() || r.gist.trim() !== gist.trim()) continue;
+    await sendJson("DELETE", API_EXPLAINERS + "/" + encodeURIComponent(r.id));
+    kept.delete(r.id);
+  }
+}
 
 // ---- making one ------------------------------------------------------------------------------------
 
@@ -604,6 +642,7 @@ async function showMake(ask: MakeAsk, moved: boolean, mine0: number): Promise<vo
   makeWait.hidden = true;
   makeActs.hidden = true;
   makeCost.hidden = true;
+  makeNext.hidden = true;
   makeVoice.hidden = true;
   makeChooser.hide();
   newVoice = null;
@@ -626,8 +665,10 @@ async function showMake(ask: MakeAsk, moved: boolean, mine0: number): Promise<vo
     makeCost.hidden = false;
   } else if (got === null || !got.on) {
     // Nothing can be made: one plain line, and no button that would do nothing.
-    makeCost.textContent = got === null ? needsMacWords("The tutor cannot be reached just now. Try again in a moment.") : (got.reason ?? "The tutor is not switched on on your Mac yet") + ".";
+    makeCost.textContent = got === null ? needsMacWords("The tutor cannot be reached just now. Try again in a moment.") : (got.reason ?? TUTOR_OFF) + ".";
     makeCost.hidden = false;
+    // The one way on: a tutor model to choose, when that is why.
+    makeNext.hidden = got === null || !(got.reason === null || got.reason.startsWith(TUTOR_OFF) || got.reason.startsWith(TUTOR_BROKEN));
   } else {
     makeCost.textContent = MAKE_COST;
     makeCost.hidden = false;
@@ -689,7 +730,7 @@ async function make(ask: MakeAsk, mine0: number): Promise<void> {
     if (mine0 === shown) void show(true);
     return;
   }
-  makeFailWords.textContent = answer.status === 200 && body?.on === false ? (body.reason ?? "The tutor is not switched on on your Mac yet") + "." : answer.status === null ? needsMacWords(makeFailure(null, null)) : makeFailure(answer.status, answer.body);
+  makeFailWords.textContent = answer.status === 200 && body?.on === false ? (body.reason ?? "The tutor is not switched on yet") + "." : answer.status === null ? needsMacWords(makeFailure(null, null)) : makeFailure(answer.status, answer.body);
   makeFail.hidden = false;
   makeGo.textContent = "Try again";
   makeActs.hidden = false;

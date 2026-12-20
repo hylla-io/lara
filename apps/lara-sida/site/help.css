@@ -6,10 +6,10 @@
 .tut-stage video,.tut-stage img{display:block;width:100%;height:auto}
 .tut-cap{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);max-width:88%;margin:0;padding:7px 14px;border-radius:10px;background:rgba(10,10,12,.82);color:#fff;font-size:clamp(15px,1.7vw,19px);line-height:1.35;text-align:center;text-wrap:pretty}
 .tut-bar{display:flex;align-items:center;gap:14px;margin:14px 0 6px}
-.tut-bar .btn.primary{min-width:96px}
+.tut-bar .play-btn{flex:none}
 .tut-bar input[type=range]{flex:1;min-width:0;min-height:44px;accent-color:var(--ink)}
 .tut-opts{display:flex;flex-wrap:wrap;gap:4px 28px;margin:0 0 26px}
-.tut-opts .set{gap:14px}
+.tut-opts .set{gap:14px;border-bottom:0}
 /* The captions switch: a 44 point target, its track drawn inside it (as the notebook's switches). */
 .tut-opts .switch{height:44px;margin:0;background:transparent}
 .tut-opts .switch:before{content:"";position:absolute;left:0;right:0;top:6px;height:32px;border-radius:16px;background:var(--line-2)}

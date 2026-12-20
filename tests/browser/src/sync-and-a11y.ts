@@ -208,13 +208,18 @@ export async function proofLeanSteps(suite: Suite, browser: Browser, shots: stri
           const box = page.getByLabel("Your claim");
           await box.waitFor();
           const check = page.locator('[data-act="check-lean"]');
-          assert(((await check.textContent()) ?? "").trim() === "Check with Lean", "the button says " + (await check.textContent()));
+          assert(((await check.textContent()) ?? "").trim() === "Check my claim", "the button says " + (await check.textContent()));
           assert((await page.locator(".work-note").count()) === 0, "the paper-only note shows beside the Lean box");
           await box.fill("for every real x, x^2 >= 0");
           await check.click();
-          const line = page.locator(".proof-answer .verdict");
+          const line = page.locator(".proof-answer .proof-result");
           await eventually("the verdict line", async () => ((await line.textContent()) ?? "") !== "", 10_000);
-          assert((await line.textContent()) === "Not checked by Lean: the math service is not ready.", "the line: " + (await line.textContent()));
+          // Plain words in the line; the checker's true reason waits behind Details, opened on request.
+          assert((await line.textContent()) === "Checking is not ready yet. Try again in a minute.", "the line: " + (await line.textContent()));
+          const fontOf = (sel: string) => page.locator(sel).evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+          assert((await fontOf(".proof-answer .proof-result")) <= 16.5, "the result line reads as a heading");
+          await page.locator(".proof-answer details.why > summary", { hasText: "Details" }).click();
+          await page.locator(".proof-answer details.why p", { hasText: "Not checked by Lean: the math service is not ready." }).waitFor();
           // The one thing it said is said once: no needs-the-Mac line in a plain browser.
           assert(!((await page.textContent("main")) ?? "").includes("This needs the Mac"), "the needs-the-Mac line shows in a browser");
           assert((await sideways(page)) === 0, "the page scrolls sideways");

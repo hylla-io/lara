@@ -125,7 +125,8 @@ export const STEP_TITLE_CHARS = 34;
  * "Try x sub n equals one over n."
  */
 export function stepTitle(step: ExplainerStep): string {
-  const words = textToSpeech(step.idea, { locale: "en", style: "teacher" }).replace(/\s+/g, " ").trim();
+  // A step's own short name, when the document gives one, is its title as it is.
+  const words = textToSpeech(step.title ?? step.idea, { locale: "en", style: "teacher" }).replace(/\s+/g, " ").trim();
   const first = words.split(/(?<=[.!?:])\s/)[0] ?? words;
   const short = first.length <= STEP_TITLE_CHARS ? first : first.slice(0, STEP_TITLE_CHARS + 1).replace(/\s+\S*$/, "") + "…";
   return short.replace(/[.:]$/, "");

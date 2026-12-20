@@ -1,12 +1,12 @@
 /**
  * The voice of the explainers the tutor makes, on a lara-server in this process with a fake tutor model and lara-rost's
  * fake speakers (nothing is paid, nothing leaves the Mac), at 1180x820 and 390x844:
- *  - the making view's one quiet line: "With voice: Heart · about $0.00x" as a switch (off on a fresh Mac,
+ *  - the making view's one quiet line: "With voice: Heart · under a cent" as a switch (off on a fresh Mac,
  *    remembered once turned), Change voice opening the chooser; made with it on, the narration is made with the
  *    explainer and the real price is said once;
  *  - an explainer with no voice says "No voice yet." under Play, Add voice beside it, all on screen without scrolling,
  *    and the progress of a making shows in the same place;
- *  - the step chips are one row that scrolls sideways, each a number and at most three words, the chip shown kept in
+ *  - the step chips are one row that scrolls sideways, each a number and a short title of four words at most, the chip shown kept in
  *    sight inside the row, and a step opened paused captions its first sentence;
  *  - a made voice stays with its explainer: when the explainer's words change, only the new sentence is made (under a
  *    cent, without asking) and the line says "Voice updated." once;
@@ -86,7 +86,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       await page.goto(server.base + "/paj.html#make?concept=c%2Flimit");
       await sw.waitFor();
       const label = ((await sw.textContent()) ?? "").trim();
-      assert(/^With voice: Heart · about \$0\.0\d{1,2}$/.test(label), "the switch says: " + label);
+      assert(/^With voice: Heart · (under a cent|about \$\d+\.\d\d)$/.test(label), "the switch says: " + label);
       assert((await sw.getAttribute("role")) === "switch", "the line is not a switch");
       assert((await sw.getAttribute("aria-checked")) === "false", "the voice is on before one was ever chosen or made");
       // Under the primary button, and the only primary action.
@@ -119,7 +119,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
 
     await suite.step("voice at creation " + name + ": made with the switch on, the narration is made with it and the real price is said once; nothing plays by itself", async () => {
       const id = await makeOne(page, server.base);
-      await eventually("the voice made, its price said", async () => /^Voice made for \$0\.\d+\.$/.test(await line(page)), 20_000);
+      await eventually("the voice made, its price said", async () => /^Voice made for (under a cent|\$\d+\.\d\d)\.$/.test(await line(page)), 20_000);
       assert(server.paidCalls() > 0, "the narration was never made");
       assert(!(await page.locator(".paj-play").getAttribute("aria-label"))?.includes("Pause"), "the explainer started playing by itself");
       await onScreen(page, [".paj-play", ".ev-line .ev-say"], name + " made with voice");
@@ -145,7 +145,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       assert(server.paidCalls() === paid, "a voice was made with the switch off");
       await onScreen(page, [".paj-play", ".ev-line .ev-say", ".ev-line .ev-add", ".ev-line .ev-more summary", ".paj-chips button[aria-current]"], name + " no voice yet");
       const add = ((await page.locator(".ev-line .ev-add").textContent()) ?? "").trim();
-      assert(/^Add voice: Heart, \$0\.\d+$/.test(add), "the button says: " + add);
+      assert(/^Add voice: Heart, (under a cent|\$\d+\.\d\d)$/.test(add), "the button says: " + add);
       // The line is right under the controls: nothing between Play and it.
       const play = await page.locator(".paj-controls").boundingBox();
       const said = await page.locator(".ev-line").boundingBox();
@@ -157,13 +157,13 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       await eventually("made", async () => {
         const w = await line(page);
         seenWords.add(w);
-        return /^Voice made for \$0\.\d+\.$/.test(w);
+        return /^Voice made for (under a cent|\$\d+\.\d\d)\.$/.test(w);
       }, 20_000);
       assert([...seenWords].some((w) => /^Making the voice(: \d+ of \d+)?\.?$/.test(w)), "no progress was shown in the line: " + [...seenWords].join(" | "));
       noErrors(watch, "no voice yet");
     });
 
-    await suite.step("step chips " + name + ": one row that scrolls sideways, a number and at most three words each; the chip shown stays in sight in its row; a step opened paused captions its first sentence", async () => {
+    await suite.step("step chips " + name + ": one row that scrolls sideways, a number and a short title each; the chip shown stays in sight in its row; a step opened paused captions its first sentence", async () => {
       const chips = page.locator(".paj-chips button");
       await eventually("five chips", async () => (await chips.count()) === 5);
       const geo = await page.evaluate(() => {
@@ -173,9 +173,11 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       });
       assert(new Set(geo.tops).size === 1, "the chips wrap to more than one row: " + JSON.stringify(geo.tops));
       assert(geo.wrap === "nowrap" && geo.overflow === "auto", "the chip row does not scroll sideways: " + geo.wrap + " " + geo.overflow);
-      for (const [i, t] of geo.texts.entries()) assert(new RegExp("^" + (i + 1) + "( \\S+){0,3}$").test(t), "chip " + (i + 1) + " says: " + t);
-      // The chips are the written ideas, not their spoken form.
-      assert(geo.texts.join(" | ") === "1 Watch the values | 2 From both sides | 3 Near the point | 4 So a limit | 5 Try it with", "the chips say: " + geo.texts.join(" | "));
+      for (const [i, t] of geo.texts.entries()) assert(new RegExp("^" + (i + 1) + "( \\S+){0,4}$").test(t), "chip " + (i + 1) + " says: " + t);
+      // The chips are the written ideas, not their spoken form: short titles that never end on a loose word ("So a
+      // limit is about the near…" is "Limit"); the last one's formula is drawn after its words.
+      assert(geo.texts.join(" | ") === "1 Watch the values | 2 From both sides | 3 Near the point | 4 Limit | 5 Try it with 3x", "the chips say: " + geo.texts.join(" | "));
+      assert((await chips.last().locator("svg").count()) === 1, "the last chip's formula is not drawn");
       await chips.last().click();
       await eventually("the last step shown", async () => (await page.locator('.paj-chips [aria-current="step"]').getAttribute("data-scene")) === "4");
       const inRow = await page.evaluate(() => {

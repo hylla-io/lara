@@ -44,8 +44,8 @@ test("the trail goes up to the list in the page; the scene is the last step and 
   expect(sceneOfHash(LIST_HASH, 5)).toBeNull();
 });
 
-import { ideaChip, stepChipLabel } from "./explainer-list.ts";
-test("a step chip is its number and at most three words", () => {
+import { CHIP_CHARS, stepChip, stepChipLabel } from "./explainer-list.ts";
+test("a demo scene's chip is its number and at most three words", () => {
   expect(stepChipLabel("Watch the values of two x as x comes close to 3", 0)).toBe("1 Watch the values");
   expect(stepChipLabel("From both sides…", 1)).toBe("2 From both sides");
   expect(stepChipLabel("Near the point, not at it", 2)).toBe("3 Near the point");
@@ -53,11 +53,28 @@ test("a step chip is its number and at most three words", () => {
   expect(stepChipLabel(" — ", 4)).toBe("5");
 });
 
-test("a step chip is the written idea: its number and three words at most, a formula one word kept to be drawn", () => {
-  const words = (idea: string, i: number) => { const c = ideaChip(idea, i); return [c.number, ...c.parts.map((p) => (p.math ? "$" + p.text + "$" : p.text))]; };
-  expect(words("Drop a perpendicular from $P$ to the line.", 1)).toEqual(["2", "Drop", "a", "perpendicular"]);
-  expect(words("$f'(x)$ is the slope of the tangent.", 0)).toEqual(["1", "$f'(x)$", "is", "the"]);
-  expect(words("When $P$ moves.", 2)).toEqual(["3", "When", "$P$", "moves"]);
-  expect(words("Why?", 3)).toEqual(["4", "Why"]);
-  expect(words(" — ", 4)).toEqual(["5"]);
+test("a step's chapter is a short title, never a cut sentence: its own title, else its idea's first clause without loose ends", () => {
+  const words = (idea: string, i: number, title?: string) => {
+    const c = stepChip(title === undefined ? { idea } : { idea, title }, i);
+    return c.number + " " + c.parts.map((p) => (p.math ? "$" + p.text + "$" : p.text)).join("");
+  };
+  const cases: [string, string][] = [
+    ["Watch the values of $2x$ as $x$ comes close to 3.", "1 Watch the values"],
+    ["By definition, the point's across-coordinate is $\\cos x$ and its up-coordinate is $\\sin x$.", "1 Point's across-coordinate is $\\cos x$"],
+    ["That limit is the derivative.", "1 Limit is the derivative"],
+    ["Example: for an odd $n$, the sum is even.", "1 Odd $n$"],
+    ["Turn by any angle $x$ around a circle of radius 1.", "1 Turn by any angle"],
+    ["Try $x_n = 1/n$. Take a big $n$.", "1 Try $x_n = 1/n$"],
+    ["From both sides they head for 6.", "1 From both sides"],
+    ["Near the point, not at it: that is all a limit asks.", "1 Near the point"],
+    ["Why?", "1 Why"],
+  ];
+  for (const [idea, want] of cases) expect([idea, words(idea, 0)]).toEqual([idea, want]);
+  expect(words("Anything at all here.", 2, "Two sides close in")).toBe("3 Two sides close in");
+  for (const [idea] of cases) {
+    const c = stepChip({ idea }, 0);
+    const text = c.parts.map((p) => p.text).join("");
+    expect(text.length).toBeLessThanOrEqual(CHIP_CHARS + 10);
+    expect(text).not.toMatch(/\b(the|a|an|of|is|for|to)$/i);
+  }
 });

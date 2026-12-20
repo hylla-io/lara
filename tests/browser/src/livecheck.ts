@@ -107,9 +107,16 @@ export async function liveCheckSteps(suite: Suite, browser: Browser, shots: stri
         const trigRow = page.locator('#my-explainers a[data-explainer="' + TRIG + '"]');
         assert((await trigRow.locator("b svg").count()) >= 1, "the title with maths is not drawn in its row");
         assert((await page.locator('#my-explainers a[data-explainer="' + CONTRAPOSITIVE + '"] span svg').count()) >= 2, "the gist's maths is not drawn in its row");
+        // A row is one line of words: its maths stays in the line, never a block that breaks the row.
+        assert((await page.locator("#my-explainers .bmath").count()) === 0, "a list row breaks on a display formula");
         await shot("list", true);
         await page.goto(base + "/paj.html#x/" + TRIG + "?view=read");
         await page.locator("#read-h svg").first().waitFor();
+        // The heading's maths is the heading's size, not a body-size picture in a large line.
+        const scale = await page.locator("#read-h svg").first().evaluate((s) => s.getBoundingClientRect().height / parseFloat(getComputedStyle(s.closest("h1")!).fontSize));
+        assert(scale > 0.8, "the heading's maths is drawn at " + scale.toFixed(2) + " of the heading's size");
+        // Focused by the page on arrival, the heading shows no ring: rings are for what a keyboard reaches.
+        assert((await page.locator("#read-h").evaluate((h) => getComputedStyle(h).outlineStyle)) === "none", "the heading the page focused shows a ring");
         const heading = await page.locator("#read-h").innerText();
         assert(!heading.includes("$") && !heading.includes("\\"), "the Read heading shows raw LaTeX: " + heading);
         const crumb = page.locator(".bar .crumbs [aria-current]");
@@ -137,6 +144,12 @@ export async function liveCheckSteps(suite: Suite, browser: Browser, shots: stri
         await page.locator(".paj-player svg").first().waitFor();
         const chips = page.locator(".paj-chips button");
         await eventually("eight step chips", async () => (await chips.count()) === 8);
+        // Chapters: short titles, never a cut sentence; a formula in a chip is the chip's size; the row fades where it has more.
+        for (const c of (await chips.allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())) assert(c.length <= 36 && !/\b(the|a|an|of|is|for|to|as|by)$/i.test(c), "a chip reads as a cut sentence: " + c);
+        const chipMath = await page.locator(".paj-chips button svg").evaluateAll((ss) => ss.map((s) => s.getBoundingClientRect().height / parseFloat(getComputedStyle(s.closest("button")!).fontSize)));
+        assert(chipMath.every((k) => k > 0.8), "a chip's maths is drawn small: " + chipMath.map((k) => k.toFixed(2)).join(", "));
+        const fade = await page.locator(".paj-chips ol").evaluate((o) => ({ over: o.scrollWidth > o.clientWidth + 2, right: o.hasAttribute("data-more-right"), cls: o.classList.contains("fade-x") }));
+        assert(fade.cls && fade.right === fade.over, "the chip row does not fade where it has more: " + JSON.stringify(fade));
         assert(await chips.first().isVisible(), "the step chips are hidden");
         assert(await page.getByRole("button", { name: "Next scene" }).isVisible(), "Next is hidden");
         assert(((await current.getAttribute("data-scene")) ?? "") === "0", "the first step is not the current one");
@@ -252,12 +265,20 @@ export async function liveCheckSteps(suite: Suite, browser: Browser, shots: stri
         await cost.waitFor();
         assert((await cost.innerText()).trim() === "This cost about $0.04 at list price, on your subscription.", "the cost line says " + (await cost.innerText()));
         assert((await page.locator(".msg.tutor .cost").count()) === 1, "the cost is said more than once");
+        // Said once on the page: under the answer just given, so not again as today's total under the box.
         const goes = await page.locator(".xr-under .goes").innerText();
-        assert(/Today: \d+ calls?, about \$\d\.\d\d at list price, on your subscription\./.test(goes), "today's total is not said: " + goes);
+        assert(!/Today:/.test(goes), "the cost is said twice: " + goes);
+        assert(!/fake-|\/|_KEY|\$0\.0000/.test(goes), "the line names a raw id: " + goes);
         await shot("tutor-cost");
         await page.reload();
         await page.locator(".msg.tutor").first().waitFor();
         assert((await page.locator(".msg.tutor .cost").count()) === 0, "the cost is said again after a reload");
+        // With no answer just given, the line says today's total.
+        const later = await page.locator(".xr-under .goes").innerText();
+        assert(/Today: \d+ calls?, about \$\d\.\d\d at list price, on your subscription\./.test(later), "today's total is not said: " + later);
+        // A question asked again with the same answer is one exchange.
+        const asks = (await page.locator(".msg.you").allInnerTexts()).map((t) => t.trim());
+        assert(new Set(asks).size === asks.length, "the same exchange shows twice: " + asks.join(" | "));
         noErrors(watch, "cost " + name);
       });
 

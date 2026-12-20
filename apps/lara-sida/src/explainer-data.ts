@@ -25,6 +25,21 @@ export interface ExplainerList {
   readonly explainers: readonly ExplainerSummary[];
 }
 
+/**
+ * The list as shown: explainers alike (the same title and gist: one made twice) are one row, the newest; the order
+ * is otherwise kept. Ones in different groups (groupOf: a project) are never one row: each is where it was kept.
+ */
+export function distinctExplainers<T extends Pick<ExplainerSummary, "id" | "title" | "gist" | "madeAt">>(rows: readonly T[], groupOf: (id: string) => string = () => ""): T[] {
+  const newest = new Map<string, T>();
+  const keyOf = (r: T): string => groupOf(r.id) + "\u0000" + r.title.trim() + "\u0000" + r.gist.trim();
+  for (const r of rows) {
+    const k = keyOf(r);
+    const had = newest.get(k);
+    if (had === undefined || r.madeAt > had.madeAt) newest.set(k, r);
+  }
+  return rows.filter((r) => newest.get(keyOf(r)) === r);
+}
+
 export interface KeptExplainer {
   readonly id: string;
   readonly madeAt: number;

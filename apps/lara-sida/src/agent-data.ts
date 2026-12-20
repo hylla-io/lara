@@ -5,6 +5,7 @@
  * page's undo history, so two fingers take back the whole turn and three fingers do it again.
  */
 import type { Op } from "lara-yta";
+import { humanWho } from "./tutor-data.ts";
 
 export const API_AGENT = "/api/agent";
 export const API_AGENT_TURN = "/api/agent/turn";
@@ -193,9 +194,9 @@ export function parseTurnReply(v: unknown): TurnReply | null {
 
 // ---- words ---------------------------------------------------------------------------------------
 
-/** Dollars as a person reads them: "$0.04", "less than $0.01". */
+/** Dollars as a person reads them: "$0.04", "under a cent"; never four decimals. */
 export function dollars(usd: number): string {
-  return usd < 0.005 ? "less than $0.01" : "$" + usd.toFixed(2);
+  return usd < 0.005 ? "under a cent" : "$" + usd.toFixed(2);
 }
 
 /** The quiet line after a turn: what it cost, as the model reported it; by rule, nothing. */
@@ -213,10 +214,14 @@ export function turnCostWords(t: { readonly model?: string; readonly cost?: Turn
 
 /** The sheet's model line: who answers. */
 export function modelWords(s: Pick<AgentState, "on" | "who" | "reason">, device: string | null): string {
-  if (device !== null) return "Answers: " + device + ", on this device (the Mac is off).";
-  if (!s.on) return s.reason ?? "No model is set up for the agent. Tidy works by rule.";
-  return "Answers: " + (s.who ?? "the agent's model on your Mac") + ".";
+  if (device !== null) return "Answers: " + humanWho(device) + ", on this device (the Mac is off).";
+  // Off: the first sentence only; what still works by rule is said once, under the quick asks.
+  if (!s.on) return firstSentence(s.reason ?? "No model is set up for the agent.");
+  return "Answers: " + (s.who === null || s.who === undefined ? "the agent's model on your Mac" : humanWho(s.who)) + ".";
 }
+
+/** A reason's first sentence: "No model is set up. Tidy works by rule." is "No model is set up." */
+export const firstSentence = (text: string): string => /^.*?[.!?](?=\s|$)/su.exec(text.trim())?.[0] ?? text.trim();
 
 /** The answers to tap for the agent's question: its choices when it offers some ("A or B?"), else Yes and No. */
 export function answersOf(question: string): string[] {

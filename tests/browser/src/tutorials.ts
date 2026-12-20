@@ -198,8 +198,8 @@ export async function tutorialSteps(suite: Suite, browser: Browser, shots: strin
             await eventually("the video's first frame", async () => (await videoState(page)).ready >= 1);
             assert(await page.locator("#tut-chapters .row").count() === made.chapters, "not one chapter a step");
             assert((await page.getAttribute("#tut-cc", "aria-checked")) === "true", "captions are not on at first");
-            assert((await page.locator(".tut-bar .btn.primary").count()) === 1, "not one primary action");
-            assert((await page.locator("#help-one .btn.primary:visible").count()) === 1, "not one primary action on the page");
+            assert((await page.locator(".tut-bar .play-btn").count()) === 1 && (await page.locator(".tut-bar .btn.primary").count()) === 0, "not one primary action: the round Play");
+            assert((await page.locator("#help-one .btn.primary:visible, #help-one .play-btn:visible").count()) === 1, "not one primary action on the page");
             await targets44(page, "#tut-play, #tut-pos, #tut-cc, #tut-speed button, #tut-chapters .row, #tut-to-read, #tut-try", "the player");
             assert(await page.locator("#tut-try").isVisible(), "no Try it under the player");
             await page.screenshot({ path: join(shots, name + "-" + scheme + "-help-watch.png") });
@@ -217,7 +217,7 @@ export async function tutorialSteps(suite: Suite, browser: Browser, shots: strin
               const s = await videoState(page);
               return s.paused && s.voicePaused;
             });
-            assert(((await page.textContent("#tut-play")) ?? "") === "Play", "the button does not say Play when paused");
+            assert(((await page.getAttribute("#tut-play", "aria-label")) ?? "") === "Play", "the button is not named Play when paused");
             // Captions off: none shows; on again.
             await page.click("#tut-cc");
             assert((await page.getAttribute("#tut-cc", "aria-checked")) === "false" && !(await page.locator("#tut-cap").isVisible()), "captions did not go off");

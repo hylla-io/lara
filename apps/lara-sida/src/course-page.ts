@@ -5,7 +5,7 @@
  * shell's "View" slot and remembered. Nothing on the page is a control that does nothing: the
  * tutor is asked whether it is on before any page offers to ask it.
  */
-import { type Screen, viewById, type ViewContext } from "./content-views.ts";
+import { buildingNext, type Screen, viewById, type ViewContext } from "./content-views.ts";
 import {
   API_TUTOR, asConcept, asCourse, asGame, asProblem, asTrack, COURSE_PAGE, failureWords, GAME_WORDS, hashView, hashWithView, parseRoute, parseView, type Route, routeHash, routePath,
   sentence, shownView, viewKeyOf, viewKind, viewLabel, type ViewId, viewsFor,
@@ -107,9 +107,9 @@ function notice(words: string, retry: boolean): Node[] {
 
 const failure = (a: Answer, what: string): Drawn => ({ nodes: notice(failureWords(a.status, what), a.status !== 404), trail: [HOME, { label: "Not found" }], title: "Course", screen: null });
 
-/** The calm page for a level the course cannot show yet: one sentence, nothing to press. */
+/** The calm page for a level the course cannot show yet: one sentence, and the one way on from it. */
 const calm = (reason: string | null): Drawn => ({
-  nodes: [el("div", { class: "head" }, [el("h1", { text: "Course", attrs: { tabindex: "-1" } }), el("p", { class: "lede", text: sentence(reason ?? "The course is still being built from your books") })])],
+  nodes: [el("div", { class: "head" }, [el("h1", { text: "Course", attrs: { tabindex: "-1" } }), el("p", { class: "lede", text: sentence(reason ?? "The course is still being built from your books") })]), buildingNext()],
   trail: [{ label: "Course" }],
   title: "Course",
   screen: null,

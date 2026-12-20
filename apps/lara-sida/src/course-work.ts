@@ -8,7 +8,7 @@ import type { AnswerReply, CourseBlock, GameBody, ProblemBody, SetSource } from 
 import { blocksView } from "./content-views.ts";
 import { API_COURSE_ANSWER, API_COURSE_HINT, answerInput, asAnswer, asHint, bookPlace, GAME_WORDS, hintsLeft, nextRoute, routeHash, sendFailure, tutorHref, verdictWords } from "./course-data.ts";
 import { el, postJson } from "./dom.ts";
-import { API_COURSE_LEAN, CHECK_WITH_LEAN, CLAIM_HINT, CLAIM_LABEL, claimLine, leanBody } from "./proof-lean.ts";
+import { API_COURSE_LEAN, CHECK_WITH_LEAN, CLAIM_HINT, CLAIM_LABEL, claimResult, leanBody } from "./proof-lean.ts";
 import { inApplet, macReachable, NEEDS_MAC, onMacChange } from "./transport.ts";
 
 export interface WorkContext {
@@ -23,8 +23,11 @@ const uid = (p: string): string => p + "-" + ++ids;
 
 const failed = sendFailure;
 
-/** The verdict line, and the way on after a right answer. */
-function verdictBox(): { box: HTMLElement; show(reply: AnswerReply | null, status: number | null): void } {
+/**
+ * The verdict line, and the way on after a right answer. After a right answer the way on is the one primary action:
+ * onRight is told, so the screen's Check steps down to a plain button.
+ */
+function verdictBox(onRight: () => void = () => undefined): { box: HTMLElement; show(reply: AnswerReply | null, status: number | null): void } {
   const line = el("p", { class: "verdict", attrs: { role: "status" } });
   const next = el("div", { class: "btns" });
   const box = el("div", { class: "sect verdict-box" }, [line, next]);
@@ -39,7 +42,10 @@ function verdictBox(): { box: HTMLElement; show(reply: AnswerReply | null, statu
       }
       line.className = "verdict " + (reply.verdict === "right" ? "ok" : reply.verdict === "wrong" ? "bad" : "");
       line.textContent = verdictWords(reply);
-      if (reply.verdict === "right" && reply.next) next.append(el("a", { class: "btn", text: "Next: " + reply.next.title, attrs: { href: routeHash(nextRoute(reply.next)) } }));
+      if (reply.verdict === "right" && reply.next) {
+        next.append(el("a", { class: "btn primary lg", text: "Next: " + reply.next.title, attrs: { href: routeHash(nextRoute(reply.next)) } }));
+        onRight();
+      }
     },
   };
 }
@@ -75,9 +81,16 @@ function hintsBox(body: (n: number) => Record<string, unknown>, count: number, c
 
 // ---- a problem set's text --------------------------------------------------------------------------
 
-/** The quiet line under a statement his copy likely damaged: its words, then "See the original." as the link to the source. */
-export const DAMAGED_WORDS = "This copy may have lost exponents or fractions.";
-export const DAMAGED_SEE = "See the original.";
+/** The line a statement his copy likely damaged leads with, then "See the original" as the way to the source. */
+export const DAMAGED_WORDS = "Your copy of this problem may have lost exponents or fractions.";
+export const DAMAGED_SEE = "See the original";
+/** The closed row that keeps his damaged copy's text, opened on request. */
+export const DAMAGED_COPY = "Your copy's text";
+
+/** The true reason behind a plain line: one closed "Details", opened on request. */
+export function whyDetails(text: string): HTMLDetailsElement {
+  return el("details", { class: "why" }, [el("summary", { text: "Details" }), el("p", { text })]);
+}
 
 /** A link's host for its words: "imo-official.org"; the address itself when it does not read. */
 function hostOf(link: string): string {
@@ -93,19 +106,23 @@ function hostOf(link: string): string {
  * course when the source may be shared, or, when the file is not on the Mac, its name and where
  * the text is. Then one quiet line: where it comes from, and where it is published.
  */
-export function setStatement(statement: readonly CourseBlock[], from: SetSource, name: string): HTMLElement[] {
+export function setStatement(statement: readonly CourseBlock[], from: SetSource): HTMLElement[] {
   const out: HTMLElement[] = [];
-  if (statement.length > 0) {
+  if (statement.length > 0 && from.damaged === true && from.link !== null) {
+    // His copy may have lost exponents or fractions: the broken text is not shown as the problem. The page leads with
+    // the way to the original; his copy's text waits in a closed row.
+    out.push(el("div", { class: "set-damaged damaged-first" }, [
+      el("p", { text: DAMAGED_WORDS }),
+      el("a", { class: "btn", text: DAMAGED_SEE, attrs: { href: from.link, target: "_blank", rel: "noopener noreferrer" } }),
+    ]));
+    out.push(el("details", { class: "more damaged-copy" }, [el("summary", { text: DAMAGED_COPY }), el("div", { class: "body" }, blocksView(statement))]));
+  } else if (statement.length > 0) {
     out.push(...blocksView(statement));
-    // His copy may have lost exponents or fractions: one quiet line, and the way to the original.
-    if (from.damaged === true) {
-      const warn = el("p", { class: "small muted set-damaged", text: DAMAGED_WORDS });
-      if (from.link !== null) warn.append(" ", el("a", { text: DAMAGED_SEE, attrs: { href: from.link, target: "_blank", rel: "noopener noreferrer" } }));
-      out.push(warn);
-    }
+    if (from.damaged === true) out.push(el("p", { class: "small muted set-damaged", text: DAMAGED_WORDS }));
   } else {
-    out.push(el("p", { text: name }));
-    out.push(el("p", { class: "muted", text: from.copy === "changed" ? "Your copy, " + from.file + ", no longer holds this problem." : "The text is in " + from.file + ", which is not on this Mac." }));
+    // Where the text should be is a file name: the reason, behind Details, not the line. The heading names the problem.
+    out.push(el("p", { class: "muted set-missing", text: from.copy === "changed" ? "Your copy no longer holds this problem." : "The text of this problem is not on your Mac." }));
+    out.push(whyDetails(from.copy === "changed" ? "Lära read it from " + from.file + ", which has changed since." : "Lära looks for it in " + from.file + "."));
   }
   const line = el("p", { class: "small muted set-from", text: (from.copy === "own" ? "From your own copy of " : "From ") + from.title });
   if (from.link !== null) line.append(" · ", el("a", { text: hostOf(from.link), attrs: { href: from.link, target: "_blank", rel: "noopener noreferrer" } }));
@@ -120,19 +137,26 @@ export function problemTail(title: string, unitTitle: string): string {
   return title.startsWith(unitTitle + " · ") ? title.slice(unitTitle.length + 3) : title;
 }
 
+/** A problem's heading: the trail's last step, said once more as the page's heading ("Problem 2", or "Problem"). */
+export function problemHeading(p: Pick<ProblemBody, "title" | "from" | "place">): string {
+  if (!p.from) return "Problem";
+  return p.place !== undefined ? problemTail(p.title, p.place.unitTitle) : p.title;
+}
+
 export function drawProblem(p: ProblemBody, ctx: WorkContext): Node[] {
   const titleId = uid("p");
-  // A set's problem is named by its place ("IMO 1976 · Problem 2"), said once: the place is the tab, with no "Problem" before it.
-  const tabs = el("div", { class: "tabs", attrs: { "aria-hidden": "true" } }, [el("span", { class: "on", text: (p.from ? p.title : "Problem") + (p.done ? " · done" : "") })]);
-  // A set problem's source is said once, under the statement; a book's problem names its book here.
-  if (!p.from && p.book) tabs.append(el("span", { text: p.book.section ? p.book.title + " · " + bookPlace(p.book.section.split(" / ").pop() ?? null) : p.book.title }));
-  const card = el("section", { class: "index problem-card", attrs: { "aria-labelledby": titleId } }, [
-    tabs,
-    el("h1", { class: "sr", text: p.from ? p.title : "Problem: " + p.title, attrs: { id: titleId, tabindex: "-1" } }),
-    el("div", { class: "q" }, p.from ? setStatement(p.statement, p.from, p.title) : blocksView(p.statement)),
+  // Where it is is said by the trail and this heading only; done is a mark beside it.
+  const heading = el("h1", { text: problemHeading(p), attrs: { id: titleId, tabindex: "-1" } });
+  const head = el("div", { class: "head problem-head" }, [heading, ...(p.done ? [el("span", { class: "mark ok", text: "done" })] : [])]);
+  // A set problem's source is said once, under the statement; a book's problem names its book there too.
+  const bookLine = !p.from && p.book ? [el("p", { class: "small muted problem-from", text: "From " + (p.book.section ? p.book.title + ", " + bookPlace(p.book.section.split(" / ").pop() ?? null) : p.book.title) })] : [];
+  const card = el("section", { class: "index problem-card plain", attrs: { "aria-labelledby": titleId } }, [
+    el("div", { class: "q" }, [...(p.from ? setStatement(p.statement, p.from) : blocksView(p.statement)), ...bookLine]),
   ]);
-  const out: Node[] = [card];
-  const verdict = verdictBox();
+  const out: Node[] = [head, card];
+  let checkButton: HTMLElement | null = null;
+  // After a right answer, Next is the one primary action: Check steps down.
+  const verdict = verdictBox(() => checkButton?.classList.remove("primary"));
   const kind = answerInput(p);
   const send = async (answer: unknown): Promise<void> => {
     const res = await postJson(API_COURSE_ANSWER, JSON.stringify({ problem: p.id, answer }));
@@ -147,6 +171,7 @@ export function drawProblem(p: ProblemBody, ctx: WorkContext): Node[] {
     out.push(el("p", { class: "muted sect work-note", text: "Work this one on paper or in your notebook. An answer like this is not checked here." }));
   } else {
     const check = el("button", { class: "btn primary lg", text: "Check", attrs: { type: "submit" } });
+    checkButton = check;
     const form = el("form", { class: "sect answer" });
     if (kind === "choice") {
       const name = uid("choice");
@@ -194,7 +219,7 @@ export function drawProblem(p: ProblemBody, ctx: WorkContext): Node[] {
 }
 
 /**
- * A problem whose answer is a proof: the learner's own words in a box, and beside it "Check with Lean", which turns a
+ * A problem whose answer is a proof: the learner's own words in a box, and beside it "Check my claim", which turns a
  * claim from them into a Lean statement and says what Lean found, in the four sentences a Lean section says. Lean runs
  * on the Mac: inside Zephium with the Mac away, the button says so and sends nothing.
  */
@@ -204,7 +229,9 @@ function proofForm(p: ProblemBody, ctx: WorkContext): HTMLElement {
   const box = el("textarea", { attrs: { id: boxId, name: "claim", rows: "3", autocomplete: "off", spellcheck: "false", maxlength: "2000", "aria-describedby": hintId } });
   const check = el("button", { class: "btn primary", text: CHECK_WITH_LEAN, attrs: { type: "submit", "data-act": "check-lean" } });
   const hint = el("p", { class: "small muted", text: CLAIM_HINT, attrs: { id: hintId } });
-  const line = el("p", { class: "verdict", attrs: { role: "status" } });
+  // The result in the body's own type: a plain line, and the checker's own words behind Details.
+  const line = el("p", { class: "proof-result", attrs: { role: "status" } });
+  const why = el("div", { class: "proof-why" });
   const away = (): boolean => inApplet() && macReachable() === false;
   const mark = (): void => {
     check.setAttribute("aria-disabled", String(away()));
@@ -212,7 +239,7 @@ function proofForm(p: ProblemBody, ctx: WorkContext): HTMLElement {
   };
   mark();
   onMacChange(mark);
-  const form = el("form", { class: "sect answer proof-answer" }, [el("label", { class: "sect-h", text: CLAIM_LABEL, attrs: { for: boxId } }), el("div", { class: "claim-row" }, [box, check]), hint, line]);
+  const form = el("form", { class: "sect answer proof-answer" }, [el("label", { class: "sect-h", text: CLAIM_LABEL, attrs: { for: boxId } }), el("div", { class: "claim-row" }, [box, check]), hint, line, why]);
   let busy = false;
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -223,6 +250,7 @@ function proofForm(p: ProblemBody, ctx: WorkContext): HTMLElement {
       return;
     }
     const text = box.value.trim();
+    why.replaceChildren();
     if (text === "") {
       line.textContent = "Write a claim first.";
       return;
@@ -234,8 +262,10 @@ function proofForm(p: ProblemBody, ctx: WorkContext): HTMLElement {
     busy = false;
     check.textContent = CHECK_WITH_LEAN;
     mark();
-    line.textContent = claimLine(res.status, res.body, NEEDS_MAC, away());
-    ctx.say(line.textContent);
+    const said = claimResult(res.status, res.body, NEEDS_MAC, away());
+    line.textContent = said.line;
+    why.replaceChildren(...(said.why === null ? [] : [whyDetails(said.why)]));
+    ctx.say(said.line);
   });
   return form;
 }
@@ -244,20 +274,25 @@ function proofForm(p: ProblemBody, ctx: WorkContext): HTMLElement {
 
 /** A game; another is the next game of its kind, offered once this one is answered. */
 export function drawGame(g: GameBody, ctx: WorkContext, another: string | null = null): Node[] {
-  const out: Node[] = [el("div", { class: "head" }, [el("p", { class: "eyebrow" }, [el("span", { class: "dot" }), "Game"]), el("h1", { text: GAME_WORDS[g.form], attrs: { tabindex: "-1" } })])];
-  const verdict = verdictBox();
+  // The trail says it is a game; the heading names it, once.
+  const out: Node[] = [el("div", { class: "head" }, [el("h1", { text: GAME_WORDS[g.form], attrs: { tabindex: "-1" } })])];
+  let checkB: HTMLElement | null = null;
+  const verdict = verdictBox(() => checkB?.classList.remove("primary"));
   const send = async (answer: unknown): Promise<void> => {
     const res = await postJson(API_COURSE_ANSWER, JSON.stringify({ game: g.id, answer }));
     const reply = res.status === 200 ? asAnswer(res.body) : null;
     verdict.show(reply, res.status);
     if (reply && reply.verdict !== "cannot-check" && another !== null) {
-      verdict.box.querySelector(".btns")!.append(el("a", { class: "btn", text: "Another one", attrs: { href: routeHash({ kind: "game", id: another }) } }));
+      // Answered: the next game is the one way on, so it is the primary action and Check steps down.
+      verdict.box.querySelector(".btns")!.append(el("a", { class: "btn primary lg", text: "Another one", attrs: { href: routeHash({ kind: "game", id: another }) } }));
+      checkB?.classList.remove("primary");
     }
     if (reply?.checked === "model") verdict.box.append(el("p", { class: "small muted", text: "The wrong step was named by the model, not proven." }));
     ctx.say(verdict.box.textContent ?? "");
   };
   const checkButton = (onCheck: () => void): HTMLElement => {
     const b = el("button", { class: "btn primary lg", text: "Check", attrs: { type: "button" } });
+    checkB = b;
     b.addEventListener("click", onCheck);
     return el("div", { class: "btns sect" }, [b]);
   };
@@ -304,8 +339,10 @@ export function drawGame(g: GameBody, ctx: WorkContext, another: string | null =
     case "daily-puzzle":
     case "olympiad-of-the-week": {
       // The problem's real statement, read as the problem page reads it; its name alone when the server sent none.
+      // The set's name is said once, in the source line under it; the card's heading is the problem's own name.
       if (g.statement !== undefined && g.from !== undefined) {
-        out.push(el("p", { class: "small muted sect", text: g.problem.title }), el("div", { class: "card q game-q" }, setStatement(g.statement, g.from, g.problem.title)));
+        const name = g.problem.title.startsWith(g.from.title + " · ") ? g.problem.title.slice(g.from.title.length + 3) : g.problem.title;
+        out.push(el("div", { class: "card q game-q" }, [el("h2", { text: name }), ...setStatement(g.statement, g.from)]));
       } else out.push(el("p", { class: "lede sect", text: g.problem.title }));
       out.push(el("div", { class: "btns sect" }, [el("a", { class: "btn primary lg", text: g.problem.done ? "Open it again" : "Open the problem", attrs: { href: routeHash({ kind: "problem", id: g.problem.id }) } })]));
       if (g.form === "olympiad-of-the-week") {

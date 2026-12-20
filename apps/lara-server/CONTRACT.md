@@ -940,7 +940,7 @@ whole and atomically; at most 8 MiB, else 507 `full`. The writes follow "Writes 
 - `GET /api/tutor[?concept=<id> | ?problem=<id> | ?unit=<id> | ?note=<page>[&section=<id>]]` → 200 `{ v: 1, on, reason, turns, today?, place? }`: whether the tutor can be asked, said
   before anything is asked, so a page shows no question box and no "Ask the tutor" while it is
   off. `reason` is `null` when on, else one plain sentence for a learner (never a setting's
-  name): off, `"The tutor is not switched on on your Mac yet"`; a tutor choice it cannot use,
+  name): off, `"The tutor is not switched on yet"`; a tutor choice it cannot use,
   `"The tutor cannot start on your Mac just now"` (the why goes to the server's log); course not
   built, `"The course is still being built from your books"`. `turns` is the kept
   conversation **of the place asked** (none named: the questions asked about nothing in particular), oldest first, at most 20: `[{ question, about: { concept } | { problem } | { unit } | { note: { page, section? } } | null,

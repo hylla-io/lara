@@ -33,6 +33,8 @@ export type ExplainerScene =
 export type SceneKind = ExplainerScene["kind"];
 
 export interface ExplainerStep {
+  /** The step's short name, its chapter in the player: one to four words ("Two sides close in"); derived from the idea when left out. */
+  readonly title?: string;
   /** One idea, in plain words; inline mathematics between dollar signs. */
   readonly idea: string;
   /** The step's formula, in LaTeX, shown under the idea. */
@@ -131,7 +133,7 @@ export const SCENE_EXAMPLES: Readonly<Record<SceneKind, ExplainerScene>> = {
 };
 
 const CONCEPT_ID = S.str(120);
-const STEP: Schema = S.obj({ idea: S.str(300), math: S.str(200), say: S.str(500), scene: S.obj({}, []) }, ["math", "say", "scene"]);
+const STEP: Schema = S.obj({ title: S.str(32), idea: S.str(300), math: S.str(200), say: S.str(500), scene: S.obj({}, []) }, ["title", "math", "say", "scene"]);
 const DOC: Schema = S.obj({
   lara: S.oneOf("explainer"),
   v: { t: "num", min: 1, max: 1, int: true },
@@ -207,7 +209,7 @@ export function validateExplainer(value: unknown): ExplainerResult {
     steps.slice(0, EXPLAINER_LIMITS.steps).forEach((s: unknown, i) => {
       if (!isRecord(s)) return;
       const path = "steps[" + i + "]";
-      for (const field of ["idea", "say"] as const) {
+      for (const field of ["title", "idea", "say"] as const) {
         const t = s[field];
         if (typeof t === "string" && badString(t) === null) {
           const bad = inlineMathIssue(t);
@@ -288,11 +290,12 @@ export function formatSpec(): string {
   const kinds = SCENE_KINDS.map((k) => "- " + k + ": " + SCENE_ABOUT[k] + ". Example: " + JSON.stringify(SCENE_EXAMPLES[k]));
   return [
     "Reply with one JSON object, the lara-explainer format, version 1:",
-    '{"lara":"explainer","v":1,"title":"...","concepts":["<course concept id>"],"gist":"...","steps":[{"idea":"...","math":"...","say":"...","scene":{...}}],"newIdeas":[{"name":"...","why":"..."}]}',
+    '{"lara":"explainer","v":1,"title":"...","concepts":["<course concept id>"],"gist":"...","steps":[{"title":"...","idea":"...","math":"...","say":"...","scene":{...}}],"newIdeas":[{"name":"...","why":"..."}]}',
     "Rules:",
     "- title at most 80 characters; gist one or two plain sentences, at most 280.",
     "- concepts: ids from the context only (at most " + EXPLAINER_LIMITS.concepts + "). An idea you use that has no id there goes in newIdeas (at most " + EXPLAINER_LIMITS.newIdeas + "); never invent an id.",
     "- steps: 1 to " + EXPLAINER_LIMITS.steps + ", in order, each one idea in plain words (idea, at most 300 characters); say nothing twice.",
+    "- title of a step: its chapter's short name, 1 to 4 plain words, at most 32 characters, as \"Two sides close in\"; never a cut sentence.",
     "- math: optional, one LaTeX formula for the step. Inline maths in idea and say goes between $ signs. Write one backslash, as \\\\frac in JSON.",
     "- say: optional, 1 to " + EXPLAINER_LIMITS.sentences + " sentences spoken while the step plays; the idea is spoken when it is left out. A graph, figure or nodes picture shows one part per sentence. Any other picture has its own beats (tangent, secant, area: 5; rewrite: one per line; numberLine: 1 + intervals + 1 if points; vectors: 4, 5 with scale; unitCircle: 3 or 4): one sentence per beat replaces its own words, else your first sentence opens it, your next ones replace its bare count of points, and it says the rest.",
     "- scene: optional, a picture of one of these kinds, with exactly these fields; nothing else is drawn:",

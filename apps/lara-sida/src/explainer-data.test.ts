@@ -100,3 +100,13 @@ test("made on a device with the Mac off: one calm line while they wait, a body t
   expect(a).toMatch(/^device-[0-9a-z]+-[0-9a-z]{4}$/);
   expect(a).not.toBe(b);
 });
+
+import { distinctExplainers } from "./explainer-data.ts";
+test("an explainer made twice is listed once, the newest; different ones keep their order", () => {
+  const r = (id: string, title: string, madeAt: number, gist = "Values head for a number.") => ({ id, title, gist, madeAt });
+  const rows = [r("b", "Why a limit", 2), r("a", "Why a limit", 1), r("c", "Chain rule", 3), r("d", "Why a limit", 0, "Another gist.")];
+  expect(distinctExplainers(rows).map((x) => x.id)).toEqual(["b", "c", "d"]);
+  expect(distinctExplainers([])).toEqual([]);
+  // Alike, but kept in two projects: both stay, each in its own.
+  expect(distinctExplainers(rows, (id) => (id === "a" ? "maths" : "notes")).map((x) => x.id)).toEqual(["b", "a", "c", "d"]);
+});

@@ -8,12 +8,13 @@ const voice = { id: "openrouter:hexgrad/kokoro-82m:af_heart", name: "Heart" };
 describe("explainer voice words", () => {
   test("prices read plainly", () => {
     expect(priceText(0)).toBe("free");
-    expect(priceText(0.0012)).toBe("$0.0012");
-    expect(priceText(0.001)).toBe("$0.001");
-    expect(priceText(0.00001)).toBe("$0.0001");
-    expect(priceText(0.5)).toBe("$0.5");
+    expect(priceText(0.0012)).toBe("under a cent");
+    expect(priceText(0.001)).toBe("under a cent");
+    expect(priceText(0.012)).toBe("$0.01");
+    expect(priceText(0.5)).toBe("$0.50");
     expect(priceText(1)).toBe("$1.00");
-    expect(addLabel("Heart", 0.0012)).toBe("Add voice: Heart, $0.0012");
+    expect(addLabel("Heart", 0.0012)).toBe("Add voice: Heart, under a cent");
+    for (const usd of [0.00001, 0.0012, 0.0099, 0.0123]) expect(priceText(usd)).not.toMatch(/\$0\.0\d\d/);
     expect(addLabel("Albert", 0)).toBe("Add voice: Albert, free");
     expect(voiceLine("Heart")).toBe("Voice: Heart");
   });
@@ -65,14 +66,12 @@ describe("explainer voice words", () => {
 
 describe("voice at creation, updates and the price after", () => {
   test("the price before making is said at a glance", () => {
-    expect(aboutPrice(0.0055)).toBe("about $0.006");
-    expect(aboutPrice(0.006)).toBe("about $0.006");
-    expect(aboutPrice(0.0123)).toBe("about $0.012");
+    expect(aboutPrice(0.0055)).toBe("under a cent");
+    expect(aboutPrice(0.0123)).toBe("about $0.01");
     expect(aboutPrice(0.02)).toBe("about $0.02");
     expect(aboutPrice(1)).toBe("about $1.00");
-    expect(aboutPrice(0.0004)).toBe("less than $0.001");
     expect(aboutPrice(0)).toBe("free");
-    expect(newVoiceLabel("Heart", 0.0055)).toBe("With voice: Heart · about $0.006");
+    expect(newVoiceLabel("Heart", 0.0055)).toBe("With voice: Heart · under a cent");
   });
 
   test("the new voice's answer is read, or refused", () => {
@@ -95,8 +94,8 @@ describe("voice at creation, updates and the price after", () => {
   test("the words of an update and of a voice just made", () => {
     expect(updatingWords({ state: "making", total: 24, progress: [1, 2, 3] })).toBe("Updating the voice: 3 of 24");
     expect(updatingWords({ state: "done", total: 24, progress: [] })).toBe(VOICE_UPDATED);
-    expect(updateLabel("Heart", 0.0123)).toBe("Update voice: Heart, $0.0123");
-    expect(voiceMadeWords(0.0052)).toBe("Voice made for $0.0052.");
+    expect(updateLabel("Heart", 0.0123)).toBe("Update voice: Heart, $0.01");
+    expect(voiceMadeWords(0.0052)).toBe("Voice made for under a cent.");
     expect(voiceMadeWords(0)).toBe("Voice made, at no cost.");
     expect(voiceMadeWords(undefined)).toBe("Voice made.");
   });

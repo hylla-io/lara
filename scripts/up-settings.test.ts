@@ -79,6 +79,7 @@ test("the command lines: the owner's two long commands, from the example", () =>
     "--max-usd-per-day", "1", "--data", "/repo/data",
     "--embed", "openrouter:google/gemini-embedding-2", "--embed-provider", "google-vertex", "--embed-provider", "google-ai-studio",
     "--embed-dimensions", "1536", "--embed-max-usd-per-day", "0.5",
+    "--speech-daily-seconds", "1800", "--speech-daily-usd", "0.5",
   ]);
   expect(c.voices).toEqual([
     "/bin/bun", "/repo/apps/lara-rost/src/serve.ts",
@@ -184,4 +185,16 @@ test("reader.fallbackModels: none by default; each becomes a --read-fallback-mod
   expect(flags.slice(at, at + 4)).toEqual(["--read-fallback-model", "vendor/b", "--read-fallback-model", "vendor/c"]);
   expect(refused('{"reader":{"kind":"claude-code","fallbackModels":["vendor/b"]}}')).toContain("fallbackModels");
   expect(refused('{"reader":{"fallbackModels":["not a model"]}}')).toContain("reader.fallbackModels");
+});
+
+test("speech: no cap by default; the example caps a day at 30 minutes and 50 cents, passed as two flags", () => {
+  expect(DEFAULT_SETTINGS.speech).toEqual({ dailySeconds: null, dailyUsd: null });
+  expect(buildCommands(DEFAULT_SETTINGS, where).server.some((a) => a.startsWith("--speech"))).toBe(false);
+  const example = parseSettings(readFileSync(join(import.meta.dir, "..", "lara.example.json"), "utf8"));
+  expect(example.speech).toEqual({ dailySeconds: 1800, dailyUsd: 0.5 });
+  expect(parseSettings('{"speech":{"dailyUsd":0.25}}').speech).toEqual({ dailySeconds: null, dailyUsd: 0.25 });
+  expect(() => parseSettings('{"speech":{"dailySeconds":0}}')).toThrow(SettingsError);
+  expect(() => parseSettings('{"speech":{"dailySeconds":1.5}}')).toThrow(SettingsError);
+  expect(() => parseSettings('{"speech":{"dailyUsd":-1}}')).toThrow(SettingsError);
+  expect(() => parseSettings('{"speech":{"minutes":3}}')).toThrow(SettingsError);
 });

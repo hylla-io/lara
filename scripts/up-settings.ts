@@ -39,6 +39,8 @@ export interface UpSettings {
    * Off by default: a Zephium build that refuses unknown manifest keys would stop refreshing the copy.
    */
   readonly applet: { readonly icon: boolean };
+  /** Speech to text's cap a day: seconds of audio sent to a listener, and dollars; null: no cap. */
+  readonly speech: { readonly dailySeconds: number | null; readonly dailyUsd: number | null };
 }
 
 export interface Embeddings {
@@ -78,6 +80,7 @@ export const DEFAULT_SETTINGS: UpSettings = {
   math: true,
   embeddings: DEFAULT_EMBEDDINGS,
   applet: { icon: false },
+  speech: { dailySeconds: null, dailyUsd: null },
 };
 
 /** Words that mark a field as a secret. Keys come from the shell's environment, never from this file. */
@@ -159,7 +162,7 @@ export function parseSettings(text: string, file = SETTINGS_FILE): UpSettings {
         "Remove it, set the key in your shell (for example: export OPENROUTER_API_KEY=...), and start again.",
     );
   }
-  const top = objectAt(raw, file, ["host", "behindHttps", "dataDir", "server", "voices", "reader", "tutor", "tutorProviders", "math", "embeddings", "applet"]);
+  const top = objectAt(raw, file, ["host", "behindHttps", "dataDir", "server", "voices", "reader", "tutor", "tutorProviders", "math", "embeddings", "applet", "speech"]);
   const d = DEFAULT_SETTINGS;
   let host: string | null = d.host;
   if (top.host !== undefined && top.host !== null) {
@@ -223,7 +226,15 @@ export function parseSettings(text: string, file = SETTINGS_FILE): UpSettings {
   if (embeddings.on && embeddings.providers.length === 0) throw new SettingsError('embeddings.providers must name the providers allowed to serve the model, such as ["google-vertex"]');
   const a = top.applet === undefined ? {} : objectAt(top.applet, "applet", ["icon"]);
   const applet = { icon: a.icon === undefined ? d.applet.icon : boolAt(a.icon, "applet.icon") };
-  return { host, behindHttps, dataDir, server, voices, reader, tutor, tutorProviders, math, embeddings, applet };
+  const sp = top.speech === undefined ? {} : objectAt(top.speech, "speech", ["dailySeconds", "dailyUsd"]);
+  if (sp.dailySeconds !== undefined && sp.dailySeconds !== null && !(typeof sp.dailySeconds === "number" && Number.isInteger(sp.dailySeconds) && sp.dailySeconds >= 1 && sp.dailySeconds <= 999999)) {
+    throw new SettingsError("speech.dailySeconds must be a whole number of seconds from 1, such as 1800");
+  }
+  const speech = {
+    dailySeconds: sp.dailySeconds === undefined || sp.dailySeconds === null ? d.speech.dailySeconds : (sp.dailySeconds as number),
+    dailyUsd: sp.dailyUsd === undefined || sp.dailyUsd === null ? d.speech.dailyUsd : dollarsAt(sp.dailyUsd, "speech.dailyUsd", 100),
+  };
+  return { host, behindHttps, dataDir, server, voices, reader, tutor, tutorProviders, math, embeddings, applet, speech };
 }
 
 export interface Commands {
@@ -251,6 +262,8 @@ export function buildCommands(settings: UpSettings, where: { readonly bun: strin
       ...(settings.voices.macVoices ? ["--mac-voices"] : []),
       ...embedFlags(settings.embeddings),
       ...(settings.applet.icon ? ["--applet-icon"] : []),
+      ...(settings.speech.dailySeconds !== null ? ["--speech-daily-seconds", String(settings.speech.dailySeconds)] : []),
+      ...(settings.speech.dailyUsd !== null ? ["--speech-daily-usd", String(settings.speech.dailyUsd)] : []),
     ],
     voices: [
       where.bun, join(where.root, "apps", "lara-rost", "src", "serve.ts"),

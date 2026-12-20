@@ -141,3 +141,15 @@ test("hostOf wants request: an https page in Zephium has appletHost with Pencil 
   expect(hostOf({ appletHost: h })).toBe(h);
   expect(NEEDS_MAC).toBe("This needs the Mac. It is not reachable right now.");
 });
+
+test("a form (a recording) goes as the body of fetch in a browser; the host carries text only, so there it is refused, never sent", async () => {
+  const fetched: { path: string; init?: RequestInit }[] = [];
+  const form = new FormData();
+  form.set("seconds", "3");
+  await createTransport(deps(null, fetched)).send("/api/speech/transcribe", { method: "POST", form });
+  expect(fetched).toEqual([{ path: "/api/speech/transcribe", init: { method: "POST", body: form } }]);
+  const { h, calls } = host(async () => ({ status: 200, body: "{}" }));
+  const res = await createTransport(deps(h)).send("/api/speech/transcribe", { method: "POST", form });
+  expect(res.status).toBe(400);
+  expect(calls).toEqual([]);
+});

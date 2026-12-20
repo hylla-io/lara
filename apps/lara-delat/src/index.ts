@@ -274,3 +274,7 @@ export {
   deviceResult, LEAN_NOTE_START, LINES_FORM, type ModelReading, READ_WORDS, BUSY_PROGRESS, busyWords, readFailureWords, type ReaderMessage, type ReaderModel, type ReaderPart, type ReaderReply, type Reading, readRegion, readTypedClaim, MAX_TYPED_CLAIM, TYPED_CLAIM_SYSTEM,
   type Want,
 } from "./reading.ts";
+export {
+  ALLOWED_OPENROUTER_PROVIDERS, FIXER_MODELS, type FixerModel, fixerModel, fixerRefusal, keyVariable, listenerRefusal, NOT_ALLOWED_WORDS, OWNER_SPEECH_DEFAULT, routedBody, SPEECH_CHAT_PROVIDERS,
+  SPEECH_HOSTS, SPEECH_LISTEN_PROVIDERS,
+} from "./speech.ts";

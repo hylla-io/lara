@@ -24,6 +24,7 @@
     "lara-yta": "workspace:*",
     "lara-larare": "workspace:*",
     "lara-bok": "workspace:*",
-    "lara-rost": "workspace:*"
+    "lara-rost": "workspace:*",
+    "tal": "workspace:*"
   }
 }

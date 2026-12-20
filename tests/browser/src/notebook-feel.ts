@@ -250,8 +250,13 @@ const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, h
 
 // ---- the lift changes no pixel --------------------------------------------------------------------
 
-/** Runs in the page: the paper and the live layer, composed, as RGBA. */
-function composed(): number[] {
+/**
+ * Runs in the page: the paper and the live layer, composed, as RGBA. Called with "keep", it keeps the picture in the
+ * page; called with "compare", it compares the picture now with the one kept, pixel by pixel, in the page (millions of
+ * numbers never cross to the test), and gives back the inked pixels of the kept one, how many differ by more than 1 in
+ * any channel, and where the first twelve are.
+ */
+function composed(mode: "keep" | "compare"): { inked: number; differ: number; where: string[] } {
   const paper = document.querySelector<HTMLCanvasElement>("#ink-paper")!;
   const live = document.querySelector<HTMLCanvasElement>("#ink-live")!;
   const c = document.createElement("canvas");
@@ -260,7 +265,26 @@ function composed(): number[] {
   const x = c.getContext("2d")!;
   x.drawImage(paper, 0, 0);
   x.drawImage(live, 0, 0);
-  return [...x.getImageData(0, 0, c.width, c.height).data];
+  const now = x.getImageData(0, 0, c.width, c.height).data;
+  const w = window as unknown as { __liftKept?: Uint8ClampedArray };
+  if (mode === "keep") {
+    w.__liftKept = now;
+    return { inked: 0, differ: 0, where: [] };
+  }
+  const last = w.__liftKept!;
+  const after = now;
+  const width = paper.width;
+  let differ = 0;
+  let inked = 0;
+  const where: string[] = [];
+  for (let i = 0; i < last.length; i += 4) {
+    if (last[i + 3]! > 0) inked++;
+    if (Math.abs(last[i]! - after[i]!) > 1 || Math.abs(last[i + 1]! - after[i + 1]!) > 1 || Math.abs(last[i + 2]! - after[i + 2]!) > 1 || Math.abs(last[i + 3]! - after[i + 3]!) > 1) {
+      differ++;
+      if (where.length < 12) where.push(((i / 4) % width) + "," + Math.floor(i / 4 / width) + " " + [...last.slice(i, i + 4)].join("/") + "→" + [...after.slice(i, i + 4)].join("/"));
+    }
+  }
+  return { inked, differ, where };
 }
 
 export async function liftSteps(suite: Suite, browser: Browser, shots: string): Promise<void> {
@@ -279,25 +303,14 @@ export async function liftSteps(suite: Suite, browser: Browser, shots: string): 
         const id = nextId++;
         // Down and every move, a frame after each; the pen stays down.
         await page.evaluate(onStage, { touches: [{ id, type: "pen" as const, points: pts }], frames: true, lift: false });
-        const last = await page.evaluate(composed);
+        await page.evaluate(composed, "keep" as const);
         await page.evaluate((a) => {
           const stage = document.querySelector("#main")!.getBoundingClientRect();
           document.querySelector("#ink")!.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: a.id, pointerType: "pen", isPrimary: true, button: 0, buttons: 0, pressure: 0, clientX: stage.left + a.x, clientY: stage.top + a.y }));
         }, { id, x: pts[pts.length - 1]!.x, y: pts[pts.length - 1]!.y });
         await eventually("the stroke kept", async () => (await strokeCount(page)) === before + 1);
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(undefined)))));
-        const after = await page.evaluate(composed);
-        let differ = 0;
-        let inked = 0;
-        const where: string[] = [];
-        const w = await page.evaluate(() => document.querySelector<HTMLCanvasElement>("#ink-paper")!.width);
-        for (let i = 0; i < last.length; i += 4) {
-          if (last[i + 3]! > 0) inked++;
-          if (Math.abs(last[i]! - after[i]!) > 1 || Math.abs(last[i + 1]! - after[i + 1]!) > 1 || Math.abs(last[i + 2]! - after[i + 2]!) > 1 || Math.abs(last[i + 3]! - after[i + 3]!) > 1) {
-            differ++;
-            if (where.length < 12) where.push(((i / 4) % w) + "," + Math.floor(i / 4 / w) + " " + last.slice(i, i + 4).join("/") + "→" + after.slice(i, i + 4).join("/"));
-          }
-        }
+        const { inked, differ, where } = await page.evaluate(composed, "compare" as const);
         if (differ > 0) console.log("lift differs at " + where.join("; "));
         assert(inked > 200, tool + ": the last frame drew no ink (" + inked + " pixels)");
         feelLog.push("lift (" + tool + "): " + differ + " of " + inked + " inked pixels changed at the lift");

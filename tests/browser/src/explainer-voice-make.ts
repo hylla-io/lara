@@ -20,7 +20,7 @@ import type { Model, Request } from "../../../packages/uttag/src/index.ts";
 import { builtCourse } from "../../../apps/lara-server/src/course-fixture.ts";
 import { FAKE_EXPLAINER } from "./explainers.ts";
 import { bigEnough, onScreen, startVoiceServer } from "./explainer-voice.ts";
-import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { assert, countRequests, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 
 /** A tutor that writes a new explainer each time: the same pictures, its own title and words, so no two share a voice. */
 function countingTutor(): Model {
@@ -224,6 +224,9 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
         };
         requestAnimationFrame(look);
       });
+      // The page asks for its voice on opening and, once the update is made, asks again: that last answer is waited for
+      // before the page is left, or leaving would cancel it.
+      const asks = countRequests(page, (r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/explainer-voice");
       await page.goto(server.base + "/paj.html#x/" + encodeURIComponent(silent));
       const seenWords = new Set<string>();
       await eventually("updated", async () => {
@@ -231,6 +234,8 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
         seenWords.add(w);
         return w === "Voice updated.";
       }, 20_000);
+      await eventually("the voice asked for again and answered", async () => asks.started() >= 2 && asks.inFlight() === 0);
+      asks.stop();
       assert(server.paidCalls() - paid === 1, "updating made " + (server.paidCalls() - paid) + " clips, not the one new sentence");
       assert(![...seenWords].includes("No voice yet."), "the made voice was dropped for a moment: " + [...seenWords].join(" | "));
       // From the first moment the line shows, it says what is happening: never blank, never another line first.
@@ -309,7 +314,11 @@ async function olderVoicePass(suite: Suite, browser: Browser, shots: string): Pr
       await open();
       await eventually("voiced again", async () => ["Voice: af_heart", "Voice updated."].includes(await line(page)), 20_000);
       assert(server.paidCalls() - before === 1, (server.paidCalls() - before) + " clips made, not the one changed sentence");
-      const kept = JSON.parse(await readFile(join(server.data, "explainers", OLD_ID + ".json"), "utf8")) as { voice?: { narration?: string; sentences?: string[] } };
+      // The page keeps the narration with its explainer when it asks for its voice again, after the line has changed:
+      // the record on the server is the state waited for.
+      const keptVoice = async () => (JSON.parse(await readFile(join(server.data, "explainers", OLD_ID + ".json"), "utf8")) as { voice?: { narration?: string; sentences?: string[] } }).voice;
+      await eventually("the narration kept with the explainer", async () => typeof (await keptVoice().catch(() => undefined))?.narration === "string");
+      const kept = { voice: await keptVoice() };
       assert(typeof kept.voice?.narration === "string" && JSON.stringify(kept.voice.sentences) === JSON.stringify(spoken), "the narration is not kept with it: " + JSON.stringify(kept.voice));
       await page.screenshot({ path: join(shots, "ipad-voice-older.png") });
       noErrors(watch, "older voice");

@@ -216,6 +216,8 @@ export async function readerRoomSteps(suite: Suite, browser: Browser, shots: str
           await page.screenshot({ path: join(shots, "models-" + name + "-" + theme + "-think-test.png") });
           await page.locator("#m-read-think").click();
           await eventually("thinking off again", async () => (await server.readJob()).think?.on === false);
+          // The page draws the row again when its own answer to the press arrives, after the server has saved it.
+          await eventually("the switch off", async () => (await page.locator("#m-read-think").getAttribute("aria-checked")) === "false");
           await row(page, "Reading your handwriting").scrollIntoViewIfNeeded();
           await still(page);
           await page.screenshot({ path: join(shots, "models-" + name + "-" + theme + "-think-off.png") });

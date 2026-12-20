@@ -148,7 +148,7 @@ answer holds are read from the file.
 - `GET /api/pages` → 200 `{ pages: PageSummary[], removed: RemovedPage[] }`, newest first. `PageSummary` is
   `{ id, title, created, updated, strokes }` (times in epoch ms, strokes = visible count); `RemovedPage` is a
   `PageSummary` with `removed`, when it was deleted (epoch ms), latest deleted first. The page shows the removed ones
-  of the last 30 days under ≡ › Pages › Recently deleted. The applet's own server answers the same (applet-api.ts).
+  of the last 30 days under Recently deleted, at the foot of the Library's projects (and under ≡ › More inside a note). The applet's own server answers the same (applet-api.ts).
 - `POST /api/pages`, body `{ title?: string }` → 200 `{ page: PageSummary }`; 400 `bad-request`; 507 `full`.
 - `POST /api/pages/<id>/rename`, body `{ title: string }` → 200 `{ page }`; 400 `bad-request`; 404 `not-found`.
 - `POST /api/pages/<id>/remove`, no body → 200 `{ ok: true }`; 404 `not-found`. Writes one `page.remove`
@@ -172,7 +172,7 @@ layers and agent turns; `canvas.view.set` is not one.
 
 **A removed page takes no writes from this server.** Every write the server makes for the page (`/api/ops`, strokes,
 regions, sections, text, a conversion, a rename, the agent) on a removed page is 409 `page-removed`, message "This page
-was deleted. Restore it first: ≡ › Pages › Recently deleted." The agent is refused before any model is asked.
+was deleted. Restore it first: Library › Recently deleted." The agent is refused before any model is asked.
 `/sync/push` is not refused: a device refuses such writes itself, and what it wrote unseen keeps the page.
 
 **Hides and shows** of a stroke: the last writer by (time, device, seq) decides, on the server (`GET /api/strokes`,

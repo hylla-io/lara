@@ -3,7 +3,7 @@ import { DEFAULT_PROJECT } from "parm";
 import type { SearchHit } from "./canvas-api.ts";
 import {
   ALL, changedWords, newNoteTitle, chosenWords, compareNotes, emptyWords, foundWords, gridMove, libraryHref, needsThumb, type Note, noteCounts, noteHref, noteName, notesOf, parseLibrary, parseViewPrefs, placeName, placeOf, searchNotes,
-  shelfList, shelfOf, sideProjects, stillShown, titleMatches, toggled, viewPrefsText, wordsOf,
+  continueOf, shelfList, shelfOf, sideProjects, stillShown, titleMatches, toggled, viewPrefsText, wordsOf,
 } from "./library-data.ts";
 import { parseProjects } from "./projects-data.ts";
 
@@ -177,4 +177,14 @@ test("the side list: Notes first, archived apart; a view names a live project or
   expect(placeOf("notes", null)).toBe("notes");
   expect(placeName(ALL, projects)).toBe("All notes");
   expect(placeName("math", projects)).toBe("Math");
+});
+
+test("Continue: the note last opened here while it is live, else the most recently changed one, else none", () => {
+  const n = (id: string, updated: number) => ({ id, title: id, created: 1, updated, strokes: 0 });
+  const notes = [n("a", 5), n("b", 9), n("c", 7)];
+  expect(continueOf(notes, "c")).toBe("c");
+  // The last one opened was deleted (it is not live): the newest instead, never the deleted one.
+  expect(continueOf(notes, "gone")).toBe("b");
+  expect(continueOf(notes, null)).toBe("b");
+  expect(continueOf([], "a")).toBeNull();
 });

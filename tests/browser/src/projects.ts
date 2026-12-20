@@ -1,12 +1,12 @@
 /**
- * Projects in the notebook's ≡ menu, on the suite's server, at iPad (1180x820) and phone (390x844), light and
- * dark: the chip under the page's name opens Projects; New project makes one and the menu goes into it; Move
- * this page… moves the page, with Undo; a project's ⋯ renames it, gives it a colour and an icon, archives it
- * and deletes it (Undo, and More › Recently deleted with Restore), and its pages are never deleted; the find
- * field narrows the list; New page lands in the project the menu is in, and Pages lists that project's pages.
- * Then the Explainers list narrowed to a project under View, and an explainer made from a page shows its
- * project as a quiet tag. Every check reads the server's answer, not only the screen. No console error,
- * nothing scrolls sideways, every control reached by the keyboard with a name.
+ * Projects, kept in the Library and named in the notebook, on the suite's server, at iPad (1180x820) and phone
+ * (390x844), light and dark: the chip under the page's name in ≡ leads to the note's project in the Library; New
+ * project there; the note moved into it with Undo, and the chip and the tutor's tag then name it; a project's
+ * options rename it and give it a colour and an icon; New page in a note lands in that note's project; archive and
+ * back; delete keeps the notes, with Undo, and the project waits under Recently deleted with Restore. Then the
+ * Explainers list narrowed to a project under View, and an explainer made from a page shows its project as a quiet
+ * tag. Every check reads the server's answer, not only the screen. No console error, nothing scrolls sideways, every
+ * control reached by the keyboard with a name.
  */
 
 import { shotsDir } from "./test-tmp.ts";
@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { checkKeyboard } from "./keyboard.ts";
-import { closeMenu, openMenu, openMore, PANEL } from "./notebook.ts";
+import { closeMenu, openMenu, PANEL } from "./notebook.ts";
 import { FAKE_EXPLAINER } from "./explainers.ts";
 import { startServer } from "./server.ts";
 import { Suite as Runner } from "./harness.ts";
@@ -84,25 +84,25 @@ async function still(page: Page): Promise<void> {
   await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
 }
 
-async function openProjects(page: Page): Promise<void> {
-  await openMenu(page);
-  await page.locator("#project-chip").waitFor({ state: "visible" });
-  if ((await page.getAttribute("#project-chip", "aria-expanded")) !== "true") await page.click("#project-chip");
-  await page.locator("#projects").waitFor({ state: "visible" });
+const READY = "html[data-library-ready]";
+
+/** The Library at an address, ready; a Library still drawing previews is left only once it is quiet. */
+async function openLibrary(page: Page, url: string): Promise<void> {
+  await libraryQuiet(page);
+  await page.goto(url);
+  await page.locator(READY).waitFor({ state: "attached" });
 }
 
-async function options(page: Page, id: string, act: string): Promise<void> {
-  const opts = '[data-act="project-options"][data-for="' + id + '"]';
-  if ((await page.getAttribute(opts, "aria-expanded")) !== "true") await page.click(opts);
-  await page.click("#project-acts-" + id + ' [data-act="' + act + '"]');
+/** A Library is left only once quiet: no preview being drawn or kept, none being fetched (their requests would be cancelled). */
+async function libraryQuiet(page: Page): Promise<void> {
+  await page.locator("html[data-library-drawing]").waitFor({ state: "detached" });
 }
 
-async function newProject(page: Page, name: string): Promise<void> {
-  await openProjects(page);
-  await page.click("#project-new");
-  await page.fill("#project-new-name", name);
-  await page.press("#project-new-name", "Enter");
-  await page.locator("#projects").waitFor({ state: "hidden" });
+/** A project's options in the Library's side column, as a right click (or a long press) opens them; then one of them. */
+async function projectOption(page: Page, id: string, act: string): Promise<void> {
+  await page.locator('#lib-side [data-place="' + id + '"]').click({ button: "right" });
+  await page.locator("#lib-menu:not([hidden])").waitFor();
+  await page.click('#lib-menu [data-act="' + act + '"]');
 }
 
 export async function projectSteps(suite: Suite, browser: Browser, base: string, shots: string): Promise<void> {
@@ -113,44 +113,53 @@ export async function projectSteps(suite: Suite, browser: Browser, base: string,
     let pg = "";
     const math = "Math " + name;
 
-    await suite.step("projects (" + name + "): the chip opens Projects; a new project; this page moved with Undo", async () => {
+    await suite.step("projects (" + name + "): the chip leads to the note's project in the Library; a new project; the note moved with Undo", async () => {
       pg = await madePage(page, base, "Projects " + name);
       await fresh(page, base, pg);
       await openMenu(page);
+      await page.locator("#project-chip").waitFor({ state: "visible" });
       assert(((await page.textContent("#project-chip")) ?? "").includes("Notes"), "the chip does not say Notes before any project");
-      await openProjects(page);
-      assert((await page.locator('#project-list [data-project="notes"]').count()) === 1, "Notes is not listed");
-      if ((await projects(page, base)).projects.length === 1) assert(!(await page.locator("#project-move").isVisible()), "Move this page… is offered with nowhere to move to");
+      assert((await page.getAttribute("#project-chip", "href")) === "/?project=notes&from=" + pg, "the chip leads to " + (await page.getAttribute("#project-chip", "href")));
+      await page.click("#project-chip");
+      await page.locator(READY).waitFor({ state: "attached" });
+      assert((await page.textContent("#lib-title")) === "Notes", "the chip opened " + (await page.textContent("#lib-title")));
+      await page.locator('.lib-tile[data-note="' + pg + '"]').waitFor();
+      await eventually("the focus on the note come from", async () => page.evaluate((id) => document.activeElement?.closest("[data-note]")?.getAttribute("data-note") === id, pg));
+      await page.locator("html[data-library-drawing]").waitFor({ state: "detached" });
       await still(page);
       await page.screenshot({ path: join(shots, name + "-projects-first.png") });
-      await page.click("#project-chip");
-      await newProject(page, "  " + math + "  ");
+      // New project, from the side column (the phone's first screen).
+      await openLibrary(page, base + "/");
+      await page.click("#lib-project-new");
+      await page.fill("#lib-project-name", "  " + math + "  ");
+      await page.press("#lib-project-name", "Enter");
+      await eventually("the new project in view", async () => (await page.textContent("#lib-title")) === math);
       const id = await idOf(page, base, math);
       assert(id !== undefined, "the new project is not on the server");
-      // The menu is now in the new project: Pages says it is empty; the chip still names this page's project.
-      await eventually("Pages is in the new project, empty", async () => ((await page.textContent("#pages > summary")) ?? "").includes(math) && ((await page.textContent("#page-list")) ?? "").includes("No pages in " + math));
-      assert(((await page.textContent("#project-chip")) ?? "").includes("Notes"), "the chip does not name this page's project");
-      // Move this page into it, then Undo, then again.
-      await openProjects(page);
-      await page.click("#project-move");
-      await page.locator('#project-list [data-project="' + id + '"]').waitFor();
-      assert((await page.locator('#project-list [data-project="notes"]').count()) === 0, "the page's own project is offered as a move");
+      // The note moved into it from its options, then Undo, then again.
+      await openLibrary(page, base + "/?project=notes");
+      const tile = page.locator('.lib-tile[data-note="' + pg + '"]');
+      await tile.locator(".lib-more").click();
+      await page.click('#lib-menu [data-act="move"]');
+      await page.locator('#lib-menu [data-act="move-to"][data-to="' + id + '"]').waitFor();
+      assert((await page.locator('#lib-menu [data-act="move-to"][data-to="notes"]').count()) === 0, "the note's own project is offered as a move");
       await still(page);
       await page.screenshot({ path: join(shots, name + "-projects-move.png") });
-      await page.click('#project-list [data-project="' + id + '"]');
-      await eventually("the page is in the project", async () => (await projects(page, base)).items["page:" + pg] === id);
-      await page.locator('[data-act="undo-project-move"]').waitFor({ state: "visible" });
-      await page.click('[data-act="undo-project-move"]');
+      await page.click('#lib-menu [data-act="move-to"][data-to="' + id + '"]');
+      await eventually("the note is in the project", async () => (await projects(page, base)).items["page:" + pg] === id);
+      await page.click('#lib-toast [data-act="undo-move"]');
       await eventually("Undo puts it back in Notes", async () => (await projects(page, base)).items["page:" + pg] === "notes");
-      await openProjects(page);
-      await page.click("#project-move");
-      await page.click('#project-list [data-project="' + id + '"]');
-      // The page has drawn the answer (its Undo note is up) before the menu is opened again.
-      await page.locator('[data-act="undo-project-move"]').waitFor({ state: "visible" });
+      await tile.waitFor();
+      await tile.locator(".lib-more").click();
+      await page.click('#lib-menu [data-act="move"]');
+      await page.click('#lib-menu [data-act="move-to"][data-to="' + id + '"]');
       await eventually("moved again", async () => (await projects(page, base)).items["page:" + pg] === id);
+      await tile.waitFor({ state: "detached" });
+      // In the note, the chip names its project, and a tutor talk about it shows it as a quiet tag.
+      await libraryQuiet(page);
+      await fresh(page, base, pg);
       await openMenu(page);
-      assert(((await page.textContent("#project-chip")) ?? "").includes(math), "the chip does not name the page's project");
-      // A tutor talk about this page is in its project: the sheet shows it as a quiet tag.
+      await eventually("the chip names the note's project", async () => ((await page.textContent("#project-chip")) ?? "").includes(math));
       await page.click("#agent-open");
       await page.locator("#note-tutor .nt-head .proj-tag").waitFor({ state: "visible" });
       assert(((await page.textContent("#note-tutor .nt-head .proj-tag")) ?? "").includes(math), "the tutor sheet does not name the page's project");
@@ -159,41 +168,34 @@ export async function projectSteps(suite: Suite, browser: Browser, base: string,
       noErrors(watch, "projects first " + name);
     });
 
-    await suite.step("projects (" + name + "): rename, colour, icon, find; New page lands in the project; Pages lists its pages", async () => {
+    await suite.step("projects (" + name + "): rename, colour and icon in the Library; New page in a note lands in its project", async () => {
       const id = (await idOf(page, base, math))!;
-      await openProjects(page);
-      await options(page, id, "project-colour");
-      await page.click('#project-acts-' + id + ' [data-colour-pick="blue"]');
+      await openLibrary(page, base + "/");
+      await projectOption(page, id, "project-colour");
+      await page.click('#lib-menu [data-colour-pick="blue"]');
       await eventually("blue on the server", async () => (await projects(page, base)).projects.find((p) => p.id === id)?.colour === "blue");
+      await page.locator('#lib-menu [data-act="project-icon"]').waitFor();
       await still(page);
       await page.screenshot({ path: join(shots, name + "-projects-colour.png") });
-      await page.click('#project-acts-' + id + ' [data-act="project-done"]');
-      await options(page, id, "project-icon");
-      await page.click('#project-acts-' + id + ' [data-icon-pick="calculator"]');
+      await page.click('#lib-menu [data-act="project-icon"]');
+      await page.click('#lib-menu [data-icon-pick="calculator"]');
       await eventually("the calculator icon on the server", async () => (await projects(page, base)).projects.find((p) => p.id === id)?.icon === "calculator");
-      await page.click('#project-acts-' + id + ' [data-act="project-done"]');
-      await options(page, id, "project-rename");
-      await page.fill('#project-acts-' + id + ' [data-act="project-name"]', "Matematik " + name);
-      await page.press('#project-acts-' + id + ' [data-act="project-name"]', "Enter");
+      await page.click('#lib-menu [data-act="project-rename"]');
+      await page.fill("#lib-project-rename", "Matematik " + name);
+      await page.press("#lib-project-rename", "Enter");
       await eventually("renamed on the server", async () => (await idOf(page, base, "Matematik " + name)) === id);
-      // The find field: accents and case do not matter.
-      await page.fill("#project-find", "MATEMATIK " + name.toUpperCase());
-      await eventually("found", async () => (await page.locator("#project-list [data-project]").count()) === 1 && (await page.locator('#project-list [data-project="' + id + '"]').count()) === 1);
-      await page.fill("#project-find", "zzz");
-      await eventually("nothing found, said", async () => (await page.locator("#project-none").isVisible()) && ((await page.textContent("#project-none")) ?? "").includes("No project"));
-      await page.fill("#project-find", "");
-      await page.locator("#project-chip").scrollIntoViewIfNeeded();
+      await page.locator('#lib-side [data-place="' + id + '"]', { hasText: "Matematik " + name }).waitFor();
       await still(page);
       await page.screenshot({ path: join(shots, name + "-projects-open.png") });
-      await checkKeyboard(page, "projects open " + name);
-      await noSideways(page, "projects open " + name);
-      // Into the project: Pages lists only its pages; New page lands in it.
-      await page.click('#project-list [data-project="' + id + '"]');
-      await eventually("Pages open with this page", async () => (await page.locator("#pages").evaluate((d: HTMLDetailsElement) => d.open)) && (await page.locator('#page-list a[href="?page=' + pg + '"]').count()) === 1);
-      assert((await page.locator('#page-list a[href="?page=p1"]').count()) === 0, "Pages lists a page of Notes inside the project");
-      await page.click("#page-new");
-      await page.waitForURL((u) => u.searchParams.get("page") !== pg);
+      await checkKeyboard(page, "library projects " + name);
+      await noSideways(page, "library projects " + name);
+      // New page, in a note of the project: it lands in the same project.
+      await libraryQuiet(page);
+      await fresh(page, base, pg);
+      await openMenu(page);
+      await Promise.all([page.waitForURL((u) => u.searchParams.get("page") !== null && u.searchParams.get("page") !== pg), page.click("#page-new")]);
       const made = new URL(page.url()).searchParams.get("page")!;
+      await page.locator("#ink").waitFor();
       await page.waitForLoadState("networkidle");
       await eventually("the new page is in the project", async () => (await projects(page, base)).items["page:" + made] === id);
       await openMenu(page);
@@ -204,50 +206,40 @@ export async function projectSteps(suite: Suite, browser: Browser, base: string,
       noErrors(watch, "projects edit " + name);
     });
 
-    await suite.step("projects (" + name + "): archive and back; delete keeps the pages, Undo, Recently deleted, Restore", async () => {
-      await fresh(page, base, pg);
+    await suite.step("projects (" + name + "): archive and back; delete keeps the notes, Undo, Recently deleted in the Library, Restore", async () => {
       const id = (await idOf(page, base, "Matematik " + name))!;
-      await openProjects(page);
-      await options(page, id, "project-archive");
+      await openLibrary(page, base + "/");
+      await projectOption(page, id, "project-archive");
       await eventually("archived on the server", async () => (await projects(page, base)).projects.find((p) => p.id === id)?.archived === true);
-      // The server's answer reaches the page a moment after the server keeps it: the list drops the row then.
-      await eventually("the list drops the archived project", async () => (await page.locator('#project-list [data-project="' + id + '"]').count()) === 0);
-      await page.click("#project-archived");
-      await options(page, id, "project-archive");
+      await page.locator("#lib-archived").waitFor({ state: "visible" });
+      if (!(await page.locator("#lib-archived").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#lib-archived > summary");
+      await projectOption(page, id, "project-archive");
       await eventually("back from the archive", async () => (await projects(page, base)).projects.find((p) => p.id === id)?.archived === undefined);
-      // The last archived one back: the list is the projects again, and Archived is gone.
-      await eventually("the list again", async () => (await page.locator('#project-list [data-project="' + id + '"]').count()) === 1 && !(await page.locator("#project-archived").isVisible()));
-      // Delete: the pages stay, in Notes; Undo brings the project back with them.
-      await openProjects(page);
-      await options(page, id, "project-delete");
-      await eventually("deleted, its page in Notes", async () => {
+      // Delete: the notes stay, in Notes; Undo brings the project back with them.
+      await projectOption(page, id, "project-delete");
+      await eventually("deleted, its note in Notes", async () => {
         const v = await projects(page, base);
         return v.removed.some((p) => p.id === id) && v.items["page:" + pg] === "notes";
       });
-      await page.locator('[data-act="undo-project-delete"]').waitFor({ state: "visible" });
+      await page.locator('#lib-toast [data-act="undo-project-delete"]').waitFor({ state: "visible" });
       await still(page);
       await page.screenshot({ path: join(shots, name + "-projects-deleted-undo.png") });
-      await page.click('[data-act="undo-project-delete"]');
-      await eventually("Undo restores it with its page", async () => (await projects(page, base)).items["page:" + pg] === id);
-      await openProjects(page);
-      await options(page, id, "project-delete");
+      await page.click('#lib-toast [data-act="undo-project-delete"]');
+      await eventually("Undo restores it with its note", async () => (await projects(page, base)).items["page:" + pg] === id);
+      await page.locator('#lib-side [data-place="' + id + '"]').waitFor();
+      await projectOption(page, id, "project-delete");
       await eventually("deleted again", async () => (await projects(page, base)).removed.some((p) => p.id === id));
-      // The page has its answer when its Undo note is up; that note closes the menu. Opening the menu before it
-      // would see the menu open, and then see it closed under it.
-      await page.locator('[data-act="undo-project-delete"]').waitFor({ state: "visible" });
-      await page.locator(PANEL).waitFor({ state: "hidden" });
-      await openMore(page);
-      await page.locator("#deleted-projects").waitFor({ state: "visible" });
-      await page.click("#deleted-projects > summary");
-      await page.locator('#deleted-projects [data-act="project-restore"]').first().waitFor({ state: "visible" });
+      // Recently deleted, quiet at the foot of the projects: the project with Restore.
+      await page.locator("#lib-deleted").waitFor({ state: "visible" });
+      await page.click("#lib-deleted");
+      const restore = page.locator('#lib-deleted-list [data-act="project-restore"][aria-label="Restore Matematik ' + name + '"]');
+      await restore.waitFor({ state: "visible" });
       await checkKeyboard(page, "recently deleted " + name);
       await still(page);
       await page.screenshot({ path: join(shots, name + "-projects-recently-deleted.png") });
-      await page.click('#deleted-projects [aria-label="Restore Matematik ' + name + '"]');
-      await eventually("restored from More", async () => (await projects(page, base)).items["page:" + pg] === id);
-      // The page has drawn the answer when the project has left Recently deleted; the next step leaves this page.
-      await page.locator('#deleted-projects [aria-label="Restore Matematik ' + name + '"]').waitFor({ state: "detached" });
-      await closeMenu(page);
+      await restore.click();
+      await eventually("restored from Recently deleted", async () => (await projects(page, base)).items["page:" + pg] === id);
+      await restore.waitFor({ state: "detached" });
       noErrors(watch, "projects delete " + name);
     });
 
@@ -291,26 +283,24 @@ export async function projectSteps(suite: Suite, browser: Browser, base: string,
     await ctx.close();
   }
 
-  // Dark, both sizes: the chip, Projects open with a coloured project, and its options.
+  // Dark, both sizes: a coloured project and its options in the Library.
   for (const [name, viewport] of SIZES) {
     const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2, colorScheme: "dark" });
     const page = await ctx.newPage();
     const watch = watchPage(page);
-    await suite.step("projects (" + name + ", dark): Projects open, a colour picked", async () => {
-      await fresh(page, base, "p1");
+    await suite.step("projects (" + name + ", dark): a project's colour and icon in the Library", async () => {
       const id = await ensureProject(page, base, "Matematik " + name);
-      await openProjects(page);
-      await options(page, id, "project-colour");
+      await openLibrary(page, base + "/");
+      await projectOption(page, id, "project-colour");
       // Blue, as the light step left it; set here, so this step stands alone.
-      await page.click('#project-acts-' + id + ' [data-colour-pick="blue"]');
-      await page.locator('#project-acts-' + id + ' [data-colour-pick="blue"][aria-pressed="true"]').waitFor();
+      await page.click('#lib-menu [data-colour-pick="blue"]');
+      await eventually("blue on the server", async () => (await projects(page, base)).projects.find((p) => p.id === id)?.colour === "blue");
+      await page.click('#lib-menu [data-act="project-icon"]');
+      await page.locator('#lib-menu [data-icon-pick="calculator"]').waitFor();
       await noSideways(page, "dark " + name);
       await still(page);
-      await page.screenshot({ path: join(shots, name + "-dark-projects-open.png") });
-      await page.click('#project-acts-' + id + ' [data-act="project-done"]');
-      await options(page, id, "project-icon");
-      await still(page);
       await page.screenshot({ path: join(shots, name + "-dark-projects-icon.png") });
+      await page.keyboard.press("Escape");
       noErrors(watch, "projects dark " + name);
     });
     await ctx.close();

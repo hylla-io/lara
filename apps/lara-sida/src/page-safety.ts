@@ -3,8 +3,8 @@
  *
  * - nextPageAfterDelete: where to go when the open page is deleted: the most recently changed page left, never one
  *   deleted or being deleted; none left, a fresh page is made.
- * - startPage: the page the notebook opens at with no ?page=: the one last opened on this device if it is live, else
- *   the most recently changed live page, else a new one. Never a removed page, never "p1" by default.
+ * - startPage: the page to continue: the one last opened on this device if it is live, else the most recently changed
+ *   live page, else a new one. Never a removed page. The Library's Continue tile (library-data.ts continueOf).
  * - Recently deleted: removed pages for 30 days, latest first (GET /api/pages gives { pages, removed }).
  * - Erased ink: a page's hides still standing, "2 strokes, 3 minutes ago".
  */
@@ -50,7 +50,7 @@ export function nextPageAfterDelete(pages: readonly PageInfo[], gone: ReadonlySe
   return left.length > 0 ? { open: left[0]!.id } : { make: true };
 }
 
-/** The page the notebook opens at (see the head of this file). asked: ?page=, kept even when removed (it then says so). */
+/** The page to continue (see the head of this file). asked: a page a link names, kept even when removed (it then says so). */
 export function startPage(o: { readonly asked: string | null; readonly live: readonly PageInfo[]; readonly lastOpened: string | null }): PageChoice {
   if (o.asked !== null && isPageId(o.asked)) return { open: o.asked };
   if (o.lastOpened !== null && o.live.some((p) => p.id === o.lastOpened)) return { open: o.lastOpened };
@@ -105,21 +105,4 @@ export function parseErased(value: unknown): ErasedInk[] {
 /** "2 strokes, 3 minutes ago". */
 export function erasedWords(g: ErasedInk, now: number): string {
   return (g.ids.length === 1 ? "1 stroke" : g.ids.length + " strokes") + ", " + agoWords(g.time, now);
-}
-
-/** What the start of the page does with a choice, apart from the page: the chooser's edges. */
-export interface StartDeps {
-  readonly asked: string | null;
-  readonly pages: () => Promise<{ live: PageInfo[] } | null>;
-  readonly lastOpened: () => Promise<string | null>;
-  readonly make: () => Promise<string | null>;
-}
-
-/** The page to open, asking for the pages and the kept one only when the link names none; null when nothing can be read or made. */
-export async function chooseStart(deps: StartDeps): Promise<string | null> {
-  if (deps.asked !== null && isPageId(deps.asked)) return deps.asked;
-  const [list, last] = await Promise.all([deps.pages(), deps.lastOpened()]);
-  if (list === null) return last;
-  const choice = startPage({ asked: null, live: list.live, lastOpened: last });
-  return "open" in choice ? choice.open : deps.make();
 }

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PageInfo } from "./api.ts";
-import { agoWords, chooseStart, deletedPageWords, erasedWords, nextPageAfterDelete, parseErased, parsePagesAnswer, recentlyDeletedPages, startPage } from "./page-safety.ts";
+import { agoWords, deletedPageWords, erasedWords, nextPageAfterDelete, parseErased, parsePagesAnswer, recentlyDeletedPages, startPage } from "./page-safety.ts";
 
 const page = (id: string, updated: number): PageInfo => ({ id, title: "", created: updated, updated, strokes: 0 });
 const DAY = 24 * 60 * 60 * 1000;
@@ -22,23 +22,6 @@ test("the start page: the link's, else the last opened if live, else the most re
   expect(startPage({ asked: null, live, lastOpened: "p1" })).toEqual({ open: "b" });
   expect(startPage({ asked: null, live: [], lastOpened: "p1" })).toEqual({ make: true });
   expect(startPage({ asked: "Bad Id!", live, lastOpened: null })).toEqual({ open: "b" });
-});
-
-test("chooseStart asks for nothing when the link names a page, makes one when none is live, and keeps the last when the list cannot be read", async () => {
-  let asked = 0;
-  const deps = (live: PageInfo[] | null, last: string | null) => ({
-    pages: async () => {
-      asked += 1;
-      return live === null ? null : { live };
-    },
-    lastOpened: async () => last,
-    make: async () => "fresh",
-  });
-  expect(await chooseStart({ asked: "x", ...deps([], null) })).toBe("x");
-  expect(asked).toBe(0);
-  expect(await chooseStart({ asked: null, ...deps([], "p1") })).toBe("fresh");
-  expect(await chooseStart({ asked: null, ...deps([page("q", 1)], "p1") })).toBe("q");
-  expect(await chooseStart({ asked: null, ...deps(null, "k") })).toBe("k");
 });
 
 test("GET /api/pages reads { pages, removed }; an older answer has none removed", () => {

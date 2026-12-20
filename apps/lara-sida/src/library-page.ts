@@ -7,33 +7,38 @@
  * screen and a project's notes the second.
  *
  * A note's ⋯ (or a long press, or a right click, or the context menu key) holds Rename, Move to
- * project…, Duplicate, Pin and Delete (with Undo, written only when Undo has passed). Select chooses
- * several to move or delete. A tile dragged onto a project moves it there. The keyboard reaches all
- * of it: arrows move in the grid, Enter opens, F2 renames, Delete deletes with Undo.
+ * project…, Duplicate, Pin and Delete. A delete is written at once (page.remove, as the notebook
+ * writes it) and Undo restores it (page.restore); a deleted note, and a deleted project, stays under
+ * "Recently deleted" at the foot of the side column for 30 days, with Restore. Select chooses several
+ * to move or delete. A tile dragged onto a project moves it there. The keyboard reaches all of it:
+ * arrows move in the grid, Enter opens, F2 renames, Delete deletes with Undo.
  *
  * Everything comes through the page's server calls (dom.ts), so inside ro the pages, projects and
  * previews come from the host's log with the Mac off (applet-api.ts). The pure parts are
  * library-data.ts; the previews library-thumbs.ts.
  */
 import { DEFAULT_PROJECT, type Project } from "parm";
-import { API_PAGES, parsePageList, parsePageReply, removePagePath, renameBody, renamePath } from "./api.ts";
-import { canvasPath, parseCanvas, parseSearch, searchPath } from "./canvas-api.ts";
+import { API_PAGES, parsePageReply, removePagePath, renameBody, renamePath } from "./api.ts";
+import { canvasPath, parseCanvas, parseSearch, parseSettings, searchPath } from "./canvas-api.ts";
+import { PAPER_KEY, parsePaper, SETTINGS_KEY } from "./canvas-prefs.ts";
+import { parseShowModes, SHOW_KEY, shownAs } from "./canvas-regions.ts";
+import { type DeletedPage, deletedPageWords, LAST_PAGE_KEY, parsePagesAnswer, recentlyDeletedPages, restorePagePath } from "./page-safety.ts";
 import { canvasColours, inkColour } from "./canvas-look.ts";
 import { canvasIcon } from "./canvas-icons.ts";
 import { deviceKeep } from "./device-keep.ts";
 import { type Answer, announce, el, getJson, ok, postJson, reducedMotion, sendJson } from "./dom.ts";
 import {
-  ALL, API_LIBRARY, API_LIBRARY_PIN, API_LIBRARY_THUMB, changedWords, chosenWords, duplicatePath, EMPTY_LIBRARY, emptyWords, type Found, foundWords, gridMove, LAST_NOTE_KEY, type Layout, LAYOUT_WORDS, type LibraryInfo,
-  libraryHref, needsThumb, type Note, noteCounts, noteHref, notesOf, notesWords, parseLibrary, parseViewPrefs, PLACE_KEY, placeName, placeOf, searchNotes, shelfList, shelfOf, sideProjects, type SortBy, SORT_WORDS,
+  ALL, API_LIBRARY, API_LIBRARY_PIN, API_LIBRARY_THUMB, changedWords, chosenWords, continueOf, duplicatePath, EMPTY_LIBRARY, emptyWords, type Found, foundWords, gridMove, type Layout, LAYOUT_WORDS, type LibraryInfo,
+  libraryHref, needsThumb, type Note, noteCounts, noteName, noteHref, notesOf, notesWords, parseLibrary, parseViewPrefs, PLACE_KEY, placeName, placeOf, searchNotes, shelfList, shelfOf, sideProjects, type SortBy, SORT_WORDS,
   stillShown, thumbPath, toggled, VIEW_KEY, type ViewPrefs, viewPrefsText,
 } from "./library-data.ts";
 import { makeThumb, type ThumbSnapshot } from "./library-thumbs.ts";
 import { newNoteTitle } from "./library-data.ts";
-import { paperBg, paperKey, parsePaperChoice } from "./paper.ts";
+import { PAPER_NEW_KEY, paperBg, paperForNew, paperKey, paperOf, parsePaperChoice } from "./paper.ts";
 import { colourPicker, iconPicker, projectWriteFailure } from "./projects-edit.ts";
 import {
-  API_PROJECTS, API_PROJECTS_ENTRY, archiveProject, bringBack, COLOUR_WORDS, colourProject, deleteProject, entryBody, ICON_WORDS, iconProject, makeProject, movePage, parseEntryReply, parseProjects, projectById,
-  type ProjectsState, renameProject, undoPageMove,
+  API_PROJECTS, API_PROJECTS_ENTRY, archiveProject, bringBack, COLOUR_WORDS, colourProject, deletedWords, deleteProject, entryBody, ICON_WORDS, iconProject, makeProject, movePage, parseEntryReply, parseProjects,
+  projectById, type ProjectsState, recentlyDeleted, renameProject, undoPageMove,
 } from "./projects-data.ts";
 import { projectIcon } from "./projects-view.ts";
 import { icon as placeIcon, shownPlaces } from "./shell.ts";
@@ -78,14 +83,16 @@ let loaded = false;
 let loadFailed: Answer | null = null;
 let place = ALL;
 let prefs: ViewPrefs = parseViewPrefs(deviceKeep.get(VIEW_KEY));
-let lastNote: string | null = deviceKeep.get(LAST_NOTE_KEY);
+let lastNote: string | null = deviceKeep.get(LAST_PAGE_KEY);
+/** Notes deleted in the last 30 days (GET /api/pages), for Recently deleted. */
+let removed: DeletedPage[] = [];
+/** Recently deleted is in view in place of a project's notes. */
+let binOpen = false;
 let selecting = false;
 let chosen = new Set<string>();
 let query = "";
 let found: Found[] | null = null;
 let foundNote = "";
-/** Notes deleted and waiting for Undo to pass: hidden now, written when the time is up. */
-let deleting: { ids: string[]; timer: ReturnType<typeof setTimeout> } | null = null;
 /** The note the keyboard is on (roving focus), by id. */
 let current: string | null = null;
 /** Phone: the second screen (a project's notes) is shown. */
@@ -111,6 +118,10 @@ const archivedList = el("ul", { class: "lib-projects", attrs: { "aria-label": "A
 const archivedCount = el("span", { class: "n" });
 const archived = el("details", { class: "lib-archived", attrs: { id: "lib-archived" } }, [el("summary", {}, [el("span", { text: "Archived" }), archivedCount]), archivedList]);
 archived.hidden = true;
+// Recently deleted: quiet, at the foot of the projects, shown only while something is there to restore.
+const binCount = el("span", { class: "n" });
+const binButton = el("button", { class: "lib-proj lib-bin-btn", attrs: { type: "button", id: "lib-deleted" } }, [el("span", { class: "t", text: "Recently deleted" }), binCount]);
+binButton.hidden = true;
 const goHead = el("h2", { class: "lib-go-h", text: "Go to", attrs: { id: "lib-go-h" } });
 const goList = el(
   "ul",
@@ -119,7 +130,7 @@ const goList = el(
     .filter((p) => p.id !== "notebook")
     .map((p) => el("li", { class: p.tone }, [el("a", { attrs: { href: p.href } }, [placeIcon(p.id, true), el("span", { text: p.label })])])),
 );
-const side = el("nav", { class: "lib-side", attrs: { id: "lib-side", "aria-labelledby": "lib-h" } }, [sideHead, projectsHead, projectList, newProjectButton, newProjectForm, archived, goHead, goList]);
+const side = el("nav", { class: "lib-side", attrs: { id: "lib-side", "aria-labelledby": "lib-h" } }, [sideHead, projectsHead, projectList, newProjectButton, newProjectForm, archived, binButton, goHead, goList]);
 
 // ---- the main area: heading, tools, the notes ----------------------------------------------------
 
@@ -141,7 +152,11 @@ retry.hidden = true;
 const grid = el("ul", { class: "lib-grid", attrs: { id: "lib-notes", "aria-labelledby": "lib-title", tabindex: "-1" } });
 const empty = el("p", { class: "lib-empty", attrs: { id: "lib-empty" } });
 empty.hidden = true;
-const main = el("main", { class: "lib-main", attrs: { id: "lib-main", "aria-labelledby": "lib-title" } }, [head, status, retry, grid, empty]);
+const binList = el("ul", { class: "lib-bin", attrs: { id: "lib-deleted-list", "aria-labelledby": "lib-title" } });
+const bin = el("section", { class: "lib-bin-box", attrs: { id: "lib-bin" } }, [el("p", { class: "small muted", text: "Deleted notes and projects stay here for 30 days. Restore puts one back." }), binList]);
+bin.hidden = true;
+const tools = head.querySelector<HTMLElement>(".lib-tools")!;
+const main = el("main", { class: "lib-main", attrs: { id: "lib-main", "aria-labelledby": "lib-title" } }, [head, status, retry, grid, empty, bin]);
 
 // ---- choosing several, the toast, the options ------------------------------------------------------
 
@@ -166,13 +181,18 @@ function say(words: string): void {
   status.textContent = words;
 }
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
-/** A short note at the bottom with its one action (Undo); it goes by itself after UNDO_MS. */
-function showToast(words: string, action: HTMLButtonElement | null, done?: () => void): void {
+/** How many times a menu has been opened: an answer that comes after another opening leaves that menu alone. */
+let menuOpens = 0;
+/**
+ * A short note at the bottom with its one action (Undo); it goes by itself after UNDO_MS. The action takes the focus,
+ * unless a menu was opened since the act began (an answer late on a slow link): that menu keeps it, and the note is said.
+ */
+function showToast(words: string, action: HTMLButtonElement | null, done?: () => void, openedAt: number = menuOpens): void {
   if (toastTimer !== null) clearTimeout(toastTimer);
   toastText.textContent = words;
   toast.replaceChildren(toastText, ...(action === null ? [] : [action]));
   toast.hidden = false;
-  if (action !== null) action.focus({ preventScroll: true });
+  if (action !== null && openedAt === menuOpens) action.focus({ preventScroll: true });
   else announce(words);
   toastTimer = setTimeout(() => {
     toastTimer = null;
@@ -189,9 +209,9 @@ function hideToast(): void {
 // ---- loading --------------------------------------------------------------------------------------
 
 async function load(): Promise<void> {
-  const [pagesAnswer, projectsAnswer, libraryAnswer] = await Promise.all([getJson(API_PAGES), getJson(API_PROJECTS), getJson(API_LIBRARY), deviceKeep.load(VIEW_KEY), deviceKeep.load(LAST_NOTE_KEY), deviceKeep.load(PLACE_KEY)]);
+  const [pagesAnswer, projectsAnswer, libraryAnswer] = await Promise.all([getJson(API_PAGES), getJson(API_PROJECTS), getJson(API_LIBRARY), deviceKeep.load(VIEW_KEY), deviceKeep.load(LAST_PAGE_KEY), deviceKeep.load(PLACE_KEY), deviceKeep.load(PAPER_NEW_KEY)]);
   prefs = parseViewPrefs(deviceKeep.get(VIEW_KEY));
-  lastNote = deviceKeep.get(LAST_NOTE_KEY);
+  lastNote = deviceKeep.get(LAST_PAGE_KEY);
   if (!ok(pagesAnswer)) {
     loadFailed = pagesAnswer;
     loaded = true;
@@ -200,8 +220,21 @@ async function load(): Promise<void> {
   loadFailed = null;
   projects = ok(projectsAnswer) ? parseProjects(projectsAnswer.body) : projects;
   library = ok(libraryAnswer) ? parseLibrary(libraryAnswer.body) : library;
-  pages = notesOf(parsePageList(pagesAnswer.body), projects, library);
+  tookPages(pagesAnswer.body);
   loaded = true;
+}
+
+/** GET /api/pages read: the live notes, and the deleted ones for Recently deleted. */
+function tookPages(body: unknown): void {
+  const got = parsePagesAnswer(body);
+  pages = notesOf(got.pages, projects, library);
+  removed = got.removed;
+}
+
+/** The pages again, after a delete or a restore. */
+async function reloadPages(): Promise<void> {
+  const answer = await getJson(API_PAGES);
+  if (ok(answer)) tookPages(answer.body);
 }
 
 /** The answers again (after a write elsewhere, or Try again), drawn at once. */
@@ -234,9 +267,9 @@ async function writeProject(w: ParmWrite | null): Promise<string | null> {
 
 // ---- where the Library is ---------------------------------------------------------------------------
 
-function readAddress(): { project: string | null; from: string | null } {
+function readAddress(): { project: string | null; from: string | null; deleted: boolean } {
   const q = new URLSearchParams(location.search);
-  return { project: q.get("project"), from: q.get("from") };
+  return { project: q.get("project"), from: q.get("from"), deleted: q.has("deleted") };
 }
 
 function setPlace(next: string, how: "push" | "replace" | "none" = "replace"): void {
@@ -252,11 +285,13 @@ function setPlace(next: string, how: "push" | "replace" | "none" = "replace"): v
 
 // ---- painting -------------------------------------------------------------------------------------
 
+/** The note Continue leads to: the one last opened here while it is live, else the newest (page-safety.ts startPage). */
+const nextNote = (): string | null => continueOf(pages, lastNote);
+
 function shownNotes(): Note[] {
-  const hidden = new Set(deleting?.ids ?? []);
-  const live = pages.filter((n) => !hidden.has(n.id));
-  if (found !== null) return found.map((f) => f.note).filter((n) => !hidden.has(n.id));
-  return shelfList(shelfOf(live, place, prefs.sort, lastNote));
+  if (binOpen) return [];
+  if (found !== null) return found.map((f) => f.note);
+  return shelfList(shelfOf(pages, place, prefs.sort, nextNote()));
 }
 
 function paint(): void {
@@ -271,16 +306,17 @@ function projectRow(p: Pick<Project, "id" | "name" | "icon" | "colour"> & { arch
     el("span", { class: "t", text: p.name }),
     el("span", { class: "n", text: String(n), attrs: { "aria-label": notesWords(n) } }),
   ]);
-  if (p.id === place && found === null) b.setAttribute("aria-current", "true");
+  if (p.id === place && found === null && !binOpen) b.setAttribute("aria-current", "true");
   b.addEventListener("click", () => openPlace(p.id));
   if (!isAll) b.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     openProjectMenu(p.id, b, { x: e.clientX, y: e.clientY });
   });
   if (!isAll) holdFor(b, (at) => openProjectMenu(p.id, b, at));
-  const li = el("li", { class: "lib-proj-row" + (p.id === place ? " here" : ""), attrs: { "data-drop": p.id } }, [b]);
+  const here = p.id === place && !binOpen;
+  const li = el("li", { class: "lib-proj-row" + (here ? " here" : ""), attrs: { "data-drop": p.id } }, [b]);
   // The project in view has its options at hand; the rest by a long press or a right click.
-  if (!isAll && p.id === place) {
+  if (!isAll && here) {
     const more = el("button", { class: "btn icon quiet lib-proj-more", attrs: { type: "button", "aria-label": "Options for " + p.name, "aria-haspopup": "menu", "data-act": "project-options" } }, [canvasIcon("more", true)]);
     more.addEventListener("click", () => openProjectMenu(p.id, more));
     li.append(more);
@@ -289,7 +325,7 @@ function projectRow(p: Pick<Project, "id" | "name" | "icon" | "colour"> & { arch
 }
 
 function paintSide(): void {
-  const counts = noteCounts(pages.filter((n) => !(deleting?.ids ?? []).includes(n.id)));
+  const counts = noteCounts(pages);
   const { live, archived: gone } = sideProjects(projects);
   const notes = live.length === 0 ? [{ id: DEFAULT_PROJECT, name: "Notes" }] : live;
   // "All notes" only once there is more than the one project.
@@ -298,17 +334,98 @@ function paintSide(): void {
   archived.hidden = gone.length === 0;
   archivedCount.textContent = String(gone.length);
   archivedList.replaceChildren(...gone.map((p) => projectRow(p, counts.get(p.id) ?? 0)));
+  const nBin = binItems().length;
+  binButton.hidden = nBin === 0 && !binOpen;
+  binCount.textContent = String(nBin);
+  binCount.setAttribute("aria-label", nBin === 1 ? "1 item" : nBin + " items");
+  if (binOpen) binButton.setAttribute("aria-current", "true");
+  else binButton.removeAttribute("aria-current");
 }
+
+// ---- Recently deleted: notes (page-safety.ts) and projects (projects-data.ts), 30 days, with Restore --------
+
+type BinItem = { readonly kind: "note"; readonly page: DeletedPage } | { readonly kind: "project"; readonly id: string; readonly name: string; readonly words: string };
+
+function binItems(): BinItem[] {
+  const now = Date.now();
+  const notes: BinItem[] = recentlyDeletedPages(removed, now).map((p) => ({ kind: "note", page: p }));
+  const gone: BinItem[] = projects === null ? [] : recentlyDeleted(projects, now).map((p) => ({ kind: "project", id: p.id, name: p.name, words: deletedWords(p, now) }));
+  return [...notes, ...gone];
+}
+
+function paintBin(): void {
+  const items = binItems();
+  const row = (name: string, words: string, act: string, run: (b: HTMLButtonElement) => void): HTMLLIElement => {
+    const back = el("button", { class: "btn", text: "Restore", attrs: { type: "button", "data-act": act, "aria-label": "Restore " + name } });
+    back.addEventListener("click", () => {
+      back.disabled = true;
+      run(back);
+    });
+    return el("li", { class: "lib-bin-row" }, [el("span", { class: "t" }, [el("b", { text: name }), el("span", { class: "small muted", text: words })]), back]);
+  };
+  const notes = items.filter((i): i is Extract<BinItem, { kind: "note" }> => i.kind === "note");
+  const gone = items.filter((i): i is Extract<BinItem, { kind: "project" }> => i.kind === "project");
+  const both = notes.length > 0 && gone.length > 0;
+  binList.replaceChildren(
+    ...(both ? [el("li", { class: "lib-bin-h", text: "Notes", attrs: { "aria-hidden": "true" } })] : []),
+    ...notes.map((i) => row(noteName(i.page.title), deletedPageWords(i.page, Date.now()), "note-restore", () => void restoreNote(i.page.id, noteName(i.page.title)))),
+    ...(both ? [el("li", { class: "lib-bin-h", text: "Projects", attrs: { "aria-hidden": "true" } })] : []),
+    ...gone.map((i) => row(i.name, i.words + ". Its notes are in Notes until then.", "project-restore", () => void restoreProject(i.id, i.name))),
+  );
+  if (items.length === 0) binList.append(el("li", { class: "lib-bin-none small muted", text: "Nothing deleted in the last 30 days." }));
+}
+
+async function restoreNote(id: string, name: string): Promise<void> {
+  const answer = await postJson(restorePagePath(id), "{}");
+  if (!ok(answer)) {
+    say(answer.status === 404 ? "That note is not in Recently deleted any more." : "The note was not restored. Try again.");
+    return void refresh();
+  }
+  await reloadPages();
+  paint();
+  announce(name + " is back.");
+  binList.querySelector<HTMLElement>("button")?.focus();
+}
+
+async function restoreProject(id: string, name: string): Promise<void> {
+  if (projects === null || (await writeProject(bringBack(projects, id))) === null) return void paint();
+  paint();
+  announce(name + " is back, with its notes.");
+  binList.querySelector<HTMLElement>("button")?.focus();
+}
+
+/** Opens Recently deleted in place of a project's notes. */
+function openBin(): void {
+  if (found !== null) {
+    searchInput.value = "";
+    found = null;
+  }
+  binOpen = true;
+  const phone = isPhone();
+  const href = "/?deleted=1";
+  if (phone && !inside) {
+    history.pushState({ lib: "deleted" }, "", href);
+    pushed = true;
+  } else history.replaceState(history.state, "", href);
+  inside = true;
+  paint();
+  title.focus({ preventScroll: true });
+  announce("Recently deleted: " + (binItems().length === 0 ? "nothing." : binItems().length + (binItems().length === 1 ? " item." : " items.")));
+}
+binButton.addEventListener("click", () => openBin());
 
 function paintMain(): void {
   const s = projects;
   const searching = found !== null;
   app.dataset.screen = isPhone() && !inside ? "projects" : "notes";
   backButton.hidden = !isPhone();
-  title.textContent = searching ? "Search" : placeName(place, s);
+  title.textContent = binOpen ? "Recently deleted" : searching ? "Search" : placeName(place, s);
+  tools.hidden = binOpen;
+  bin.hidden = !binOpen;
+  grid.hidden = binOpen;
   const shown = shownNotes();
   // An empty project says so once, below; the heading does not repeat it.
-  count.textContent = searching || shown.length === 0 ? "" : notesWords(shown.length);
+  count.textContent = searching || binOpen || shown.length === 0 ? "" : notesWords(shown.length);
   grid.dataset.layout = prefs.layout;
   grid.setAttribute("aria-label", (searching ? "Found" : placeName(place, s)) + ", " + notesWords(shown.length));
   selectButton.setAttribute("aria-pressed", String(selecting));
@@ -332,9 +449,15 @@ function paintMain(): void {
     return;
   }
   say(searching ? foundNote : "");
+  if (binOpen) {
+    paintBin();
+    empty.hidden = true;
+    return;
+  }
   const focusId = grid.contains(document.activeElement) ? ((document.activeElement as HTMLElement).closest<HTMLElement>("[data-note]")?.dataset.note ?? null) : null;
   const snippets = new Map((found ?? []).map((f) => [f.note.id, f.snippet] as const));
-  grid.replaceChildren(...shown.map((n, i) => tile(n, i === 0 && !searching && n.id === lastNote, snippets.get(n.id) ?? null)));
+  const next = nextNote();
+  grid.replaceChildren(...shown.map((n, i) => tile(n, i === 0 && !searching && n.id === next, snippets.get(n.id) ?? null)));
   if (current === null || !shown.some((n) => n.id === current)) current = shown[0]?.id ?? null;
   rove();
   empty.hidden = shown.length > 0 || searching;
@@ -349,19 +472,23 @@ function tile(n: Note, isNext: boolean, snippet: string | null): HTMLLIElement {
   const paper = n.thumb?.paper ?? "auto";
   const thumb = el("span", { class: "lib-thumb", attrs: { "data-paper": paper === "auto" ? "auto" : "own", "data-for": n.id } });
   if (paper !== "auto") thumb.style.setProperty("--tile-paper", paper);
-  const where = [...(n.pinned && snippet === null ? ["Pinned"] : []), snippet !== null ? snippet : changedWords(n.updated, Date.now())];
+  const where = [snippet !== null ? snippet : changedWords(n.updated, Date.now())];
   if ((place === ALL || found !== null) && projects !== null && projects.view.projects.length > 1) where.push(projectById(projects, n.project).name);
+  // A pinned note says so by a pin before the line, not a word, so a narrow tile keeps "Changed just now" whole.
+  const pinned = n.pinned && snippet === null;
   const cap = el("span", { class: "lib-cap" }, [
     ...(isNext ? [el("span", { class: "lib-next", text: "Continue" })] : []),
     el("b", { class: "lib-name", text: n.title }),
-    el("span", { class: "lib-when", text: where.join(" · ") }),
+    el("span", { class: "lib-when" }, [...(pinned ? [pinIcon()] : []), where.join(" · ")]),
   ]);
   const body = [thumb, cap];
   const open: HTMLElement = selecting
     ? el("button", { class: "lib-open", attrs: { type: "button", role: "checkbox", "aria-checked": String(chosen.has(n.id)) } }, body)
     : el("a", { class: "lib-open", attrs: { href: noteHref(n.id) } }, body);
   open.dataset.open = n.id;
-  if (isNext && !selecting) open.setAttribute("aria-label", "Continue: " + n.title + ". " + where.join(", "));
+  const said = (pinned ? "Pinned. " : "") + where.join(", ");
+  if (isNext && !selecting) open.setAttribute("aria-label", "Continue: " + n.title + ". " + said);
+  else if (pinned) open.setAttribute("aria-label", n.title + ". " + said);
   const more = el("button", { class: "btn icon quiet lib-more", attrs: { type: "button", "aria-label": "Options for " + n.title, "aria-haspopup": "menu", "data-act": "note-options" } }, [canvasIcon("more", true)]);
   more.addEventListener("click", () => openNoteMenu(n.id, more));
   const li = el("li", { class: "lib-tile" + (n.pinned ? " pinned" : "") + (isNext ? " next" : "") + (chosen.has(n.id) ? " chosen" : ""), attrs: { "data-note": n.id } }, [open, ...(selecting ? [] : [more])]);
@@ -377,9 +504,9 @@ function tile(n: Note, isNext: boolean, snippet: string | null): HTMLLIElement {
       e.preventDefault();
       return;
     }
-    // Opened from here: the next Library opens with Continue on it.
+    // Opened from here: the next Library opens with Continue on it (the notebook keeps it too, as it opens).
     lastNote = n.id;
-    void deviceKeep.set(LAST_NOTE_KEY, n.id);
+    void deviceKeep.set(LAST_PAGE_KEY, n.id);
   });
   open.addEventListener("focus", () => {
     if (current === n.id) return;
@@ -394,6 +521,19 @@ function tile(n: Note, isNext: boolean, snippet: string | null): HTMLLIElement {
   });
   if (!selecting) dragFrom(li, open, n, more);
   return li;
+}
+
+/** A small pin, drawn in the line's own colour; the tile's name says "Pinned". */
+function pinIcon(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "lib-pin");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M9 3h6l-1 6 3.5 3.5V14H13v6l-1 1.5L11 20v-6H6.5v-1.5L10 9z");
+  svg.append(path);
+  return svg;
 }
 
 /** One tile in the tab order (the one the keyboard is on), with its ⋯ after it. */
@@ -440,7 +580,7 @@ function tileKey(e: KeyboardEvent, n: Note): void {
     openNoteMenu(n.id, e.currentTarget as HTMLElement, undefined, "rename");
   } else if (e.key === "Delete" || e.key === "Backspace") {
     e.preventDefault();
-    deleteNotes([n.id]);
+    void deleteNotes([n.id]);
   } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
     e.preventDefault();
     openNoteMenu(n.id, e.currentTarget as HTMLElement);
@@ -452,6 +592,8 @@ function tileKey(e: KeyboardEvent, n: Note): void {
 let watcher: IntersectionObserver | null = null;
 const drawQueue: string[] = [];
 let drawing = 0;
+/** Kept previews being fetched and loaded. */
+let fetching = 0;
 /** Previews drawn here this visit, by note, as an address an image can show. */
 const drawn = new Map<string, string>();
 
@@ -476,10 +618,18 @@ async function showThumb(box: HTMLElement): Promise<void> {
   const n = pages.find((x) => x.id === id);
   if (n === undefined) return;
   const had = drawn.get(id);
-  if (had !== undefined) return put(box, had);
+  if (had !== undefined) {
+    put(box, had);
+    return;
+  }
   if (n.thumb !== null && !needsThumb(n)) {
-    const src = await mediaSrc(thumbPath(n.thumb.blob));
-    if (src !== null) return put(box, src);
+    fetching++;
+    busy();
+    const src = await mediaSrc(thumbPath(n.thumb.blob)).catch(() => null);
+    if (src !== null && put(box, src, true)) return;
+    fetching--;
+    busy();
+    if (src !== null) return;
   }
   // No preview yet (a note made before previews, or written on another device since): drawn here, from its ink.
   if (n.strokes === 0 && n.thumb === null) return;
@@ -487,12 +637,22 @@ async function showThumb(box: HTMLElement): Promise<void> {
   pump();
 }
 
-function put(box: HTMLElement, src: string): void {
-  if (box.querySelector("img")) return;
+/** Shows a preview in its tile; counted: the fetch it ends is done once the picture has loaded (or failed). Whether it was put. */
+function put(box: HTMLElement, src: string, counted = false): boolean {
+  if (box.querySelector("img")) return false;
   const img = el("img", { attrs: { alt: "", decoding: "async", draggable: "false" } });
   img.addEventListener("load", () => box.classList.add("shown"), { once: true });
+  if (counted) {
+    const done = (): void => {
+      fetching--;
+      busy();
+    };
+    img.addEventListener("load", done, { once: true });
+    img.addEventListener("error", done, { once: true });
+  }
   img.src = src;
   box.append(img);
+  return true;
 }
 
 function pump(): void {
@@ -504,8 +664,33 @@ function pump(): void {
       pump();
     });
   }
-  // Said on the page while previews are being drawn and kept, so a test can wait for the quiet.
-  document.documentElement.toggleAttribute("data-library-drawing", drawing > 0 || drawQueue.length > 0);
+  busy();
+}
+
+/** Said on the page while previews are being drawn, kept or fetched, so a test can wait for the quiet before it leaves. */
+function busy(): void {
+  document.documentElement.toggleAttribute("data-library-drawing", drawing > 0 || drawQueue.length > 0 || fetching > 0);
+}
+
+const localText = (key: string): string | null => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+const localJson = (key: string): unknown => {
+  try {
+    return JSON.parse(localText(key) ?? "null");
+  } catch {
+    return null;
+  }
+};
+
+/** A page's paper and its sections' show choices as the notebook on this device takes them (ink-page.ts paperOf, shownAs). */
+function pageLook(id: string): { paper: ReturnType<typeof paperOf>; shown: ReturnType<typeof parseShowModes> } {
+  const forNew = paperForNew(parsePaperChoice(deviceKeep.get(PAPER_NEW_KEY)), parseSettings(localJson(SETTINGS_KEY)).paper);
+  return { paper: paperOf(parsePaperChoice(localText(paperKey(id))), forNew, parsePaper(localText(PAPER_KEY))), shown: parseShowModes(localText(SHOW_KEY)) };
 }
 
 /** A note's preview drawn from its ink and sections, shown, and kept for every device. */
@@ -514,10 +699,10 @@ async function drawFromInk(id: string): Promise<void> {
   if (!ok(strokesAnswer)) return;
   const strokes = parseStrokeList(strokesAnswer.body).strokes;
   const regions = ok(canvasAnswer) ? (parseCanvas(canvasAnswer.body, id)?.regions ?? []) : [];
-  const own = parsePaperChoice(localStorage.getItem(paperKey(id)));
   const cs = getComputedStyle(document.documentElement);
   const colours = canvasColours((t) => cs.getPropertyValue(t));
-  const snap: ThumbSnapshot = { strokes, regions, paper: own === null ? null : paperBg(own.colour), ink: (c) => inkColour(c, colours) };
+  const look = pageLook(id);
+  const snap: ThumbSnapshot = { strokes, regions, paper: paperBg(look.paper.colour), pattern: look.paper.style, show: (r) => shownAs(r, look.shown[r.id]), ink: (c) => inkColour(c, colours) };
   const t = makeThumb(snap);
   if (t === null) return;
   const src = "data:image/png;base64," + t.png;
@@ -574,6 +759,7 @@ function item(label: string, act: string, run: () => void, extra: Readonly<Recor
 }
 
 function showMenu(nodes: Node[], label: string, anchor: HTMLElement, at?: { x: number; y: number }): void {
+  if (menu.hidden) menuOpens++;
   menu.replaceChildren(...nodes);
   menu.setAttribute("aria-label", label);
   menuReturn = menuReturn ?? anchor;
@@ -621,7 +807,7 @@ function openNoteMenu(id: string, anchor: HTMLElement, at?: { x: number; y: numb
       item(n.pinned ? "Unpin" : "Pin to the top", "pin", () => void pin(n, !n.pinned)),
       item("Delete", "delete", () => {
         closeMenu(false);
-        deleteNotes([n.id]);
+        void deleteNotes([n.id]);
       }, { class: "lib-item danger" }),
     ],
     "Options for " + n.title,
@@ -691,6 +877,7 @@ function moveMenu(ids: string[], anchor: HTMLElement, at?: { x: number; y: numbe
 
 async function moveNotes(ids: string[], to: string): Promise<void> {
   closeMenu(false);
+  const openedAt = menuOpens;
   if (projects === null) return;
   const moves: ParmWrite[] = [];
   for (const id of ids) {
@@ -713,7 +900,7 @@ async function moveNotes(ids: string[], to: string): Promise<void> {
       announce(moves.length === 1 ? "Moved back." : moves.length + " notes moved back.");
     })();
   });
-  showToast(moves.length === 1 ? "Moved " + (noteById(ids[0]!)?.title ?? "the note") + " to " + name + "." : "Moved " + moves.length + " notes to " + name + ".", undo);
+  showToast(moves.length === 1 ? "Moved " + (noteById(ids[0]!)?.title ?? "the note") + " to " + name + "." : "Moved " + moves.length + " notes to " + name + ".", undo, undefined, openedAt);
 }
 
 async function duplicate(n: Note): Promise<void> {
@@ -748,58 +935,46 @@ async function pin(n: Note, pinned: boolean): Promise<void> {
 
 // ---- delete, with Undo -----------------------------------------------------------------------------
 
-function deleteNotes(ids: string[]): void {
+/**
+ * Deletes notes at once, as the notebook does (page.remove, carrying what it has seen, so a write made unseen on
+ * another device keeps the note); Undo restores them (page.restore). They stay under Recently deleted for 30 days.
+ * Deleting the last note of a project leaves it empty: the Library makes no note in its place.
+ */
+async function deleteNotes(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
-  commitDelete();
   const shown = shownNotes();
-  const after = shown.find((n, i) => !ids.includes(n.id) && i >= shown.findIndex((x) => ids.includes(x.id)))?.id ?? shown.find((n) => !ids.includes(n.id))?.id ?? null;
-  deleting = { ids, timer: setTimeout(() => commitDelete(), UNDO_MS) };
+  const firstAt = Math.max(0, shown.findIndex((x) => ids.includes(x.id)));
+  const after = shown.slice(firstAt).find((n) => !ids.includes(n.id))?.id ?? shown.find((n) => !ids.includes(n.id))?.id ?? null;
+  const names = new Map(ids.map((id) => [id, noteById(id)?.title ?? "the note"] as const));
+  const openedAt = menuOpens;
+  const answers = await Promise.all(ids.map((id) => postJson(removePagePath(id), "{}")));
+  const done = ids.filter((_, i) => ok(answers[i]!));
+  if (done.length < ids.length) {
+    say(answers.some((a) => a.status === 404) ? "Lära on your Mac cannot delete notes yet." : answers.some((a) => a.status === null) ? "Lära on your Mac is not answering. Try again when it is back." : "A note was not deleted. Try again.");
+  }
+  if (done.length === 0) return;
   selecting = false;
   chosen = new Set();
+  pages = pages.filter((n) => !done.includes(n.id));
   current = after;
+  await reloadPages();
   paint();
-  const names = ids.map((id) => noteById(id)?.title ?? "");
   const undo = el("button", { class: "btn primary", text: "Undo", attrs: { type: "button", "data-act": "undo-delete" } });
   undo.addEventListener("click", () => {
-    const d = deleting;
-    if (d === null) return;
-    clearTimeout(d.timer);
-    deleting = null;
     hideToast();
-    paint();
-    focusTile(d.ids[0]!);
-    announce(d.ids.length === 1 ? names[0] + " is back." : d.ids.length + " notes are back.");
+    undo.disabled = true;
+    void (async () => {
+      const back = await Promise.all(done.map((id) => postJson(restorePagePath(id), "{}")));
+      if (back.some((a) => !ok(a))) say("A note was not brought back. It is under Recently deleted.");
+      await reloadPages();
+      paint();
+      const first = done.find((id, i) => ok(back[i]!));
+      if (first !== undefined) focusTile(first);
+      announce(done.length === 1 ? names.get(done[0]!) + " is back." : done.length + " notes are back.");
+    })();
   });
-  showToast(ids.length === 1 ? "Deleted " + names[0] + "." : "Deleted " + ids.length + " notes.", undo);
+  showToast(done.length === 1 ? "Deleted " + names.get(done[0]!) + "." : "Deleted " + done.length + " notes.", undo, undefined, openedAt);
 }
-
-/** Writes the delete that waited: its time is up, another delete came, or the Library is being left. */
-function commitDelete(goingAway = false): void {
-  const d = deleting;
-  if (d === null) return;
-  clearTimeout(d.timer);
-  deleting = null;
-  if (!goingAway) hideToast();
-  for (const id of d.ids) {
-    if (goingAway) {
-      void sendJson("POST", removePagePath(id), "{}");
-      continue;
-    }
-    void postJson(removePagePath(id), "{}").then((answer) => {
-      if (!ok(answer)) {
-        say(answer.status === 404 ? "Lära on your Mac cannot delete notes yet." : "A note was not deleted. Try again.");
-        return void refresh();
-      }
-    });
-  }
-  pages = pages.filter((n) => !d.ids.includes(n.id));
-  if (d.ids.includes(lastNote ?? "")) {
-    lastNote = null;
-    void deviceKeep.set(LAST_NOTE_KEY, null);
-  }
-  if (!goingAway) paint();
-}
-addEventListener("pagehide", () => commitDelete(true));
 
 // ---- projects' options ------------------------------------------------------------------------------
 
@@ -851,15 +1026,17 @@ function projectRename(p: Project, anchor: HTMLElement, at?: { x: number; y: num
 async function projectArchive(p: Project): Promise<void> {
   const to = p.archived !== true;
   closeMenu(false);
+  const openedAt = menuOpens;
   if (projects === null || (await writeProject(archiveProject(projects, p.id, to))) === null) return;
   if (to && place === p.id) setPlace(ALL);
   paint();
-  (projectList.querySelector<HTMLElement>('[aria-current="true"]') ?? title).focus();
+  if (openedAt === menuOpens) (projectList.querySelector<HTMLElement>('[aria-current="true"]') ?? title).focus();
   announce(to ? "Archived " + p.name + ". It is kept, under Archived." : p.name + " is back in the list.");
 }
 
 async function projectDelete(p: Project): Promise<void> {
   closeMenu(false);
+  const openedAt = menuOpens;
   if (projects === null || (await writeProject(deleteProject(projects, p.id))) === null) return;
   if (place === p.id) setPlace(ALL);
   paint();
@@ -873,7 +1050,7 @@ async function projectDelete(p: Project): Promise<void> {
       announce(p.name + " is back, with its notes.");
     });
   });
-  showToast("Deleted " + p.name + ". Its notes are in Notes.", undo);
+  showToast("Deleted " + p.name + ". Its notes are in Notes.", undo, undefined, openedAt);
 }
 
 // ---- New project, New note ------------------------------------------------------------------------
@@ -921,7 +1098,7 @@ newNote.addEventListener("click", async () => {
   // It lands in the project in view; if that write fails, it is in Notes and opens all the same.
   if (projects !== null && place !== ALL && place !== DEFAULT_PROJECT) await writeProject(movePage(projects, made.id, place));
   lastNote = made.id;
-  await deviceKeep.set(LAST_NOTE_KEY, made.id);
+  await deviceKeep.set(LAST_PAGE_KEY, made.id);
   location.assign(noteHref(made.id));
 });
 
@@ -961,7 +1138,7 @@ selectButton.addEventListener("click", () => {
   if (current !== null) focusTile(current);
   announce(selecting ? "Choose notes, then Move to or Delete." : "Done choosing.");
 });
-deleteChosen.addEventListener("click", () => deleteNotes([...chosen]));
+deleteChosen.addEventListener("click", () => void deleteNotes([...chosen]));
 moveChosen.addEventListener("click", () => {
   menuReturn = moveChosen;
   moveMenu([...chosen], moveChosen);
@@ -1020,6 +1197,7 @@ function openPlace(id: string): void {
     searchInput.value = "";
     found = null;
   }
+  binOpen = false;
   const phone = isPhone();
   setPlace(id, phone && !inside ? "push" : "replace");
   inside = true;
@@ -1031,14 +1209,16 @@ function openPlace(id: string): void {
 backButton.addEventListener("click", () => {
   if (pushed) return history.back();
   inside = false;
+  binOpen = false;
   history.replaceState(history.state, "", "/");
   paint();
   (projectList.querySelector<HTMLElement>('[aria-current="true"]') ?? projectList.querySelector<HTMLElement>("button"))?.focus();
 });
 addEventListener("popstate", () => {
-  const { project } = readAddress();
+  const { project, deleted } = readAddress();
   pushed = false;
-  inside = project !== null;
+  binOpen = deleted;
+  inside = project !== null || deleted;
   place = placeOf(project, projects);
   paint();
   if (!inside) (projectList.querySelector<HTMLElement>('[aria-current="true"]') ?? projectList.querySelector<HTMLElement>("button"))?.focus();
@@ -1190,8 +1370,12 @@ function dragFrom(li: HTMLElement, open: HTMLElement, n: Note, more: HTMLElement
 async function start(): Promise<void> {
   paint();
   await load();
-  const { project, from } = readAddress();
-  if (from !== null) {
+  const { project, from, deleted } = readAddress();
+  if (deleted) {
+    place = placeOf(deviceKeep.get(PLACE_KEY), projects);
+    binOpen = true;
+    inside = true;
+  } else if (from !== null) {
     // Back from a note: its project, with the focus on it.
     const n = pages.find((x) => x.id === from);
     place = n === undefined ? placeOf(deviceKeep.get(PLACE_KEY), projects) : n.project;

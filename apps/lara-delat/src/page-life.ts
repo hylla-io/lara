@@ -138,7 +138,7 @@ export function isPageRemoved(rows: readonly LifeRow[], removes: readonly Entry[
 }
 
 /** The refusal of a write on a removed page, in plain words; the server answers 409 "page-removed" with it. */
-export const PAGE_REMOVED_WORDS = "This page was deleted. Restore it first: ≡ › Pages › Recently deleted.";
+export const PAGE_REMOVED_WORDS = "This page was deleted. Restore it first: Library › Recently deleted.";
 
 export class PageRemovedError extends Error {
   override name = "PageRemovedError";

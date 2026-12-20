@@ -1,7 +1,7 @@
 /**
  * The notebook on the app shell, pressed control by control, at iPad and phone sizes: zen shows
- * only the ≡ button; every tool, colour and width in the panel; undo and redo; the pages row
- * (rename, cancel, a page link); "tools on the page" and every control of the pill; the closed
+ * only the ≡ button; every tool, colour and width in the panel; undo and redo; the page's name
+ * (rename, cancel); "tools on the page" and every control of the pill; the closed
  * "This page" row (clear, keep, convert all) and "Pen and paper" row (paper, each switch, each
  * select); the selection bar; the portal bar and Back; marking a section, which opens the convert
  * sheet (kinds by press and by arrow key, the refusal said when no reader is set, a picture kept
@@ -72,8 +72,8 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       noErrors(watch, "tools " + name);
     });
 
-    await suite.step("notebook menu (" + name + "): pages, the tool pill, and the two closed rows", async () => {
-      await openRow(page, "pages");
+    await suite.step("notebook menu (" + name + "): the page's name, the tool pill, and the two closed rows", async () => {
+      await openMenu(page);
       await page.click("#page-rename");
       await page.fill("#rename-input", "Menu " + name);
       await page.press("#rename-input", "Enter");

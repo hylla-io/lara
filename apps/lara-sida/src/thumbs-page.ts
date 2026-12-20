@@ -5,8 +5,7 @@
  * the page is being left goes with keepalive so it outlives the page. A send that fails forgets the
  * signature, so the next settle tries again.
  */
-import { deviceKeep } from "./device-keep.ts";
-import { API_LIBRARY_THUMB, LAST_NOTE_KEY } from "./library-data.ts";
+import { API_LIBRARY_THUMB } from "./library-data.ts";
 import { createThumbs, makeThumb, sigKey, type ThumbSnapshot, type Thumbs } from "./library-thumbs.ts";
 import { send } from "./transport.ts";
 
@@ -56,5 +55,4 @@ export const thumbnails: Thumbs = createThumbs({
       if (!kept && !leaving) local.set(sigKey(page), null);
     });
   },
-  remember: (page) => void deviceKeep.set(LAST_NOTE_KEY, page),
 });

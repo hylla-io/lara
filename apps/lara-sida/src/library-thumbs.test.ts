@@ -41,15 +41,13 @@ function setup() {
   const c = clock();
   const kept = new Map<string, string>();
   const made: [string, boolean, number][] = [];
-  const remembered: string[] = [];
   const thumbs = createThumbs({
     setTimer: c.setTimer,
     clearTimer: c.clearTimer,
     kept: { get: (k) => kept.get(k) ?? null, set: (k, v) => void kept.set(k, v) },
     make: (page, s, leaving) => void made.push([page, leaving, s.strokes.length]),
-    remember: (page) => void remembered.push(page),
   });
-  return { c, kept, made, remembered, thumbs };
+  return { c, kept, made, thumbs };
 }
 
 test("edits that settle draw one preview, SETTLE_MS after the last; the same page again draws nothing", () => {
@@ -68,7 +66,6 @@ test("edits that settle draw one preview, SETTLE_MS after the last; the same pag
   s.c.advance(SETTLE_MS);
   s.thumbs.pageLeft("p1", () => page);
   expect(s.made.length).toBe(1);
-  expect(s.remembered).toEqual(["p1"]);
 });
 
 test("leaving before the edits settled draws at once, for the leaving page; the timer is dropped", () => {
@@ -132,6 +129,7 @@ test("painting: the paper, each stroke not under a shown result in a colour that
     rect: (_x, _y, w, _h, c) => void calls.push("rect " + Math.round(w) + " " + c),
     path: (_d, c) => void calls.push("path " + c),
     text: (l, _x, _y, _s, c) => void calls.push("text " + l + " " + c),
+    marks: (l, d, c) => void calls.push("marks " + l.length + " " + d.length + " " + c),
   };
   const s = snap({
     strokes: [stroke("a", 100, 100), stroke("b", 400, 300, "#ffffff"), stroke("c", 120, 120)],
@@ -148,6 +146,45 @@ test("painting: the paper, each stroke not under a shown result in a colour that
   const ink: string[] = [];
   paintThumb({ ...s, regions: [region("r", ["a"], { state: "converted", show: "ink", result: { kind: "text", text: "hi" } })] }, thumbPlan(s), { ...painter, path: () => void ink.push("p"), text: () => void ink.push("t") });
   expect(ink).toEqual(["p", "p", "p"]);
+});
+
+test("the preview shows what the page shows: the ruling, this device's show choice, Both under the ink, a kept picture's ink", () => {
+  const calls: string[] = [];
+  const painter: Painter = {
+    view: () => undefined,
+    rect: () => undefined,
+    path: () => void calls.push("path"),
+    text: (l) => void calls.push("text " + l),
+    marks: (l, d, c) => void calls.push("marks " + (l.length > 0 ? "lines" : "") + (d.length > 0 ? "dots" : "") + " " + c),
+  };
+  const conv = region("r", ["a"], { state: "converted", result: { kind: "text", text: "hi" } });
+  // Lines on dark paper: pale rules, drawn before the ink.
+  const lined = snap({ regions: [], paper: "#26282e", pattern: "lines" });
+  paintThumb(lined, thumbPlan(lined), painter);
+  expect(calls[0]).toBe("marks lines rgba(255,255,255,.55)");
+  // Plain paper: no ruling.
+  calls.length = 0;
+  paintThumb(snap(), thumbPlan(snap()), painter);
+  expect(calls.some((c) => c.startsWith("marks"))).toBe(false);
+  // Kept as the result (the default): a's ink hidden, the words shown.
+  calls.length = 0;
+  paintThumb(snap({ regions: [conv] }), thumbPlan(snap()), painter);
+  expect(calls).toEqual(["path", "text hi"]);
+  // This device shows that section as ink: both strokes, no words.
+  calls.length = 0;
+  paintThumb(snap({ regions: [conv], show: () => "ink" }), thumbPlan(snap()), painter);
+  expect(calls).toEqual(["path", "path"]);
+  // Both: the ink and the words under it.
+  calls.length = 0;
+  paintThumb(snap({ regions: [conv], show: () => "both" }), thumbPlan(snap()), painter);
+  expect(calls).toEqual(["path", "path", "text hi"]);
+  // A kept picture: its ink is what the page shows.
+  calls.length = 0;
+  paintThumb(snap({ regions: [region("r", ["a"], { state: "converted", result: { kind: "image" } })] }), thumbPlan(snap()), painter);
+  expect(calls).toEqual(["path", "path"]);
+  // The signature changes with the ruling and with the show choice, so the preview is drawn again.
+  expect(thumbSignature(snap({ pattern: "grid" }))).not.toBe(thumbSignature(snap()));
+  expect(thumbSignature(snap({ regions: [conv], show: () => "ink" }))).not.toBe(thumbSignature(snap({ regions: [conv] })));
 });
 
 test("results as plain lines; LaTeX made readable", () => {

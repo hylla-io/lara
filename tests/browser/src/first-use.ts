@@ -12,8 +12,8 @@
  * - Two-finger tap undoes, three-finger tap redoes, with the Pencil in use, without moving the
  *   view; a two-finger drag still moves the page; the palm with the Pencil down undoes nothing.
  * - Paper on the menu's first level: black paper, ink shown light on it, "Use for new pages".
- * - Pages: the page's name heads the menu with "All saved"; New page; the list most recent first;
- *   a page's options rename it and delete it, with Undo.
+ * - Pages: the page's name heads the menu with "All saved"; New page; the Library, from the menu's first row,
+ *   lists them most recent first; a note's options there delete it, at once, with Undo, and Recently deleted keeps it.
  */
 import { tempDir } from "./test-tmp.ts";
 import { readFile, rm } from "node:fs/promises";
@@ -343,7 +343,7 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         noErrors(watch, "paper " + name);
       });
 
-      await suite.step("first use (" + name + "): the menu is headed by the page's name with All saved; New page; pages most recent first; rename and delete with Undo", async () => {
+      await suite.step("first use (" + name + "): the menu is headed by the page's name with All saved; New page; the Library most recent first; delete with Undo", async () => {
         await fresh(page, base, "pages-" + name);
         await draw(page, penLine([x0 + 20, 220], [x0 + 200, 230]));
         await eventually("a stroke", async () => (await count(page)) === 1);
@@ -363,33 +363,34 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         const made = new URL(page.url()).searchParams.get("page")!;
         await draw(page, penLine([x0 + 20, 220], [x0 + 200, 230]));
         await eventually("the new page holds a stroke", async () => (await count(page)) === 1);
-        await openRow(page, "pages");
-        await eventually("the list, most recent first", async () => ((await page.locator("#page-list .page-row b").first().textContent()) ?? "") !== "" && (await page.locator('#page-list .row[aria-current="page"]').count()) === 1);
-        const names = await page.locator("#page-list .page-row b").allTextContents();
-        assert(names.indexOf("Limits " + name) > 0 && (await page.locator("#page-list .page-row").first().locator('[aria-current="page"]').count()) === 1, "not most recent first: " + names.join(" | "));
-        // Options: rename and delete, with Undo.
-        const row = page.locator("#page-list .page-row", { hasText: "Limits " + name });
-        await row.locator('[data-act="page-options"]').click();
-        await row.locator('[data-act="page-delete"]').click();
-        await eventually("the page leaves the list", async () => (await page.locator("#page-list .page-row", { hasText: "Limits " + name }).count()) === 0);
-        assert(!(await page.locator(PANEL).isVisible()), "the menu stays over the Undo note");
-        await page.locator('#applet-note [data-act="undo-delete"]').waitFor();
-        assert(await page.locator('#applet-note [data-act="undo-delete"]').evaluate((b) => b === document.activeElement), "Undo does not have the focus");
+        // The Library, from ≡'s first row: this project's notes, the one open now first (Continue), then the newest.
+        await openMenu(page);
+        await page.click("#shell-library");
+        await page.locator("html[data-library-ready]").waitFor({ state: "attached" });
+        await eventually("the notes, most recent first", async () => (await page.locator(".lib-tile").count()) >= 2);
+        const order = await page.locator(".lib-tile").evaluateAll((ts) => ts.map((t) => t.getAttribute("data-note")));
+        const names = await page.locator(".lib-tile .lib-name").allTextContents();
+        assert(order[0] === made && names.indexOf("Limits " + name) === 1, "not Continue then the newest: " + names.join(" | "));
+        // Its options: delete, written at once, with Undo (which takes the focus).
+        const tile = page.locator(".lib-tile", { hasText: "Limits " + name });
+        await page.locator("html[data-library-drawing]").waitFor({ state: "detached" });
+        await tile.locator(".lib-more").click();
+        await page.click('#lib-menu [data-act="delete"]');
+        await tile.waitFor({ state: "detached" });
+        await eventually("deleted on the server at once", async () => !((await (await page.request.get(base + "/api/pages")).json()) as { pages: { title: string }[] }).pages.some((p) => p.title === "Limits " + name));
+        await page.locator('#lib-toast [data-act="undo-delete"]').waitFor();
+        assert(await page.locator('#lib-toast [data-act="undo-delete"]').evaluate((b) => b === document.activeElement), "Undo does not have the focus");
         await page.screenshot({ path: join(shots, name + "-first-delete-undo.png") });
-        await page.click('#applet-note [data-act="undo-delete"]');
-        await page.locator("#applet-note").waitFor({ state: "hidden" });
-        await openRow(page, "pages");
-        await page.locator("#page-list .page-row", { hasText: "Limits " + name }).waitFor();
-        // Deleted again, and the page left: the delete is written, and the server lists it no more.
-        await openRow(page, "pages");
-        await page.locator("#page-list .page-row", { hasText: "Limits " + name }).locator('[data-act="page-options"]').click();
-        await page.locator("#page-list .page-row", { hasText: "Limits " + name }).locator('[data-act="page-delete"]').click();
-        // The delete is written at once (no longer when the page is left): its answer takes the row away. A delete still
-        // in flight when the page is left is pages-safety.ts's step.
-        await page.locator("#page-list .page-row", { hasText: "Limits " + name }).waitFor({ state: "detached" });
-        await fresh(page, base, made);
-        await eventually("the server lists it no more", async () => !((await (await page.request.get(base + "/api/pages")).json()) as { pages: { title: string }[] }).pages.some((p) => p.title === "Limits " + name));
-        await closeMenu(page).catch(() => undefined);
+        await page.click('#lib-toast [data-act="undo-delete"]');
+        await tile.waitFor();
+        await eventually("back on the server", async () => ((await (await page.request.get(base + "/api/pages")).json()) as { pages: { title: string }[] }).pages.some((p) => p.title === "Limits " + name));
+        // Deleted again: under Recently deleted, at the foot of the projects (on a phone, the first screen: ‹ Projects).
+        await tile.locator(".lib-more").click();
+        await page.click('#lib-menu [data-act="delete"]');
+        await tile.waitFor({ state: "detached" });
+        if (!(await page.locator("#lib-side").isVisible())) await page.click("#lib-back");
+        await page.click("#lib-deleted");
+        await page.locator('#lib-deleted-list [aria-label="Restore Limits ' + name + '"]').waitFor();
         noErrors(watch, "pages " + name);
       });
       await ctx.close();

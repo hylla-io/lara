@@ -3,7 +3,10 @@
  * and dark: the root opens the Library and an old "/?page=" link still opens the note; New project, then New
  * note lands in it and opens the canvas; the ≡ menu's first row goes back to the Library at that project, where
  * the note's tile shows a preview drawn from its ink (read as pixels, not blank); Continue leads the next visit;
- * Rename, Pin, Duplicate, Move (with Undo), Delete (with Undo, and written once Undo has passed); Select moves
+ * Rename, Pin (a pin, not a word, so the line is whole), Duplicate, Move (with Undo), Delete (written at once as
+ * page.remove; Undo restores it; Recently deleted keeps it with Restore; the last note of a project leaves it
+ * empty; search finds live notes only); the ≡ menu inside a note leads to the Library and lists no pages; the
+ * preview shows what the page shows (the converted result, not its ink; the paper's colour and ruling); Select moves
  * several; a tile dragged onto a project moves it; search finds a note by its converted text and names its
  * project; the view (tiles or list) is kept; the keyboard alone opens, renames and moves through the grid; a
  * project's colour, archive and delete with Undo; the phone's two screens; and inside ro with the Mac off
@@ -18,8 +21,10 @@ import { HostState, hostPage } from "./applet-log.ts";
 import { assert, eventually, noErrors, Suite as Runner, type Suite, watchPage } from "./harness.ts";
 import { checkKeyboard } from "./keyboard.ts";
 import { draw, openMenu } from "./notebook.ts";
+import { ensureProject } from "./projects.ts";
 import { startServer } from "./server.ts";
 import { penLine } from "./strokes.ts";
+import { paperBg } from "../../../apps/lara-sida/src/paper.ts";
 
 const IPAD = { width: 1180, height: 820 };
 const PHONE = { width: 390, height: 844 };
@@ -41,6 +46,7 @@ const json = async <T>(page: Page, url: string): Promise<T> => (await (await pag
 const pagesOf = (page: Page, base: string) => json<Pages>(page, base + "/api/pages");
 const projectsOf = (page: Page, base: string) => json<Projects>(page, base + "/api/projects");
 const libraryOf = (page: Page, base: string) => json<Library>(page, base + "/api/library");
+const removedOf = async (page: Page, base: string) => (await json<{ removed?: { id: string }[] }>(page, base + "/api/pages")).removed ?? [];
 const tile = (page: Page, id: string) => page.locator('.lib-tile[data-note="' + id + '"]');
 const noSideways = async (page: Page, where: string): Promise<void> => {
   const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
@@ -56,7 +62,7 @@ async function made(page: Page, base: string, title: string): Promise<string> {
 
 /** The Library opened at an address, ready. */
 async function openLibrary(page: Page, url: string): Promise<void> {
-  // Leaving a Library that is still drawing previews would cancel their requests: wait for the quiet.
+  // Leaving a Library that is still drawing previews, or fetching kept ones, would cancel their requests: wait for the quiet.
   await page.locator("html[data-library-drawing]").waitFor({ state: "detached" });
   await page.goto(url);
   await page.locator(READY).waitFor({ state: "attached" });
@@ -123,14 +129,53 @@ function pngPixels(png: Uint8Array): { width: number; height: number; rgba: Uint
  * nothing, which would make the check itself flaky.
  */
 async function inkPixels(page: Page, id: string): Promise<number> {
-  const src = await page.locator('.lib-tile[data-note="' + id + '"] .lib-thumb img').evaluate((i: HTMLImageElement) => i.src);
-  const bytes = src.startsWith("data:") ? new Uint8Array(Buffer.from(src.slice(src.indexOf(",") + 1), "base64")) : new Uint8Array(await (await page.request.get(src)).body());
-  const { rgba: px } = pngPixels(bytes);
+  const px = await thumbPixels(page, id);
   assert(px[3] === 255, "the preview's paper is not opaque");
   const [r0, g0, b0] = [px[0]!, px[1]!, px[2]!];
   let n = 0;
   for (let i = 0; i < px.length; i += 4) if (Math.abs(px[i]! - r0) + Math.abs(px[i + 1]! - g0) + Math.abs(px[i + 2]! - b0) > 90) n++;
   return n;
+}
+
+/** A tile's preview as RGBA, fetched and decoded here. */
+async function thumbPixels(page: Page, id: string): Promise<Uint8Array> {
+  const src = await page.locator('.lib-tile[data-note="' + id + '"] .lib-thumb img').evaluate((i: HTMLImageElement) => i.src);
+  const bytes = src.startsWith("data:") ? new Uint8Array(Buffer.from(src.slice(src.indexOf(",") + 1), "base64")) : new Uint8Array(await (await page.request.get(src)).body());
+  return pngPixels(bytes).rgba;
+}
+
+/** What a preview shows, counted: red ink, dark words, and faint ruling (a pixel a little off the paper). */
+function previewCounts(px: Uint8Array): { paper: string; red: number; dark: number; faint: number } {
+  const hex = (i: number) => "#" + [px[i]!, px[i + 1]!, px[i + 2]!].map((n) => n.toString(16).padStart(2, "0")).join("");
+  const [r0, g0, b0] = [px[0]!, px[1]!, px[2]!];
+  let red = 0;
+  let dark = 0;
+  let faint = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    const [r, g, b] = [px[i]!, px[i + 1]!, px[i + 2]!];
+    if (r > 150 && g < 90 && b < 90) red++;
+    else if (r + g + b < 200) dark++;
+    else {
+      const d = Math.abs(r - r0) + Math.abs(g - g0) + Math.abs(b - b0);
+      if (d >= 4 && d < 60) faint++;
+    }
+  }
+  return { paper: hex(0), red, dark, faint };
+}
+
+/** A note with one red stroke under a section converted to words, on cream paper with lines (kept on this device). */
+async function convertedNote(page: Page, base: string, title: string): Promise<string> {
+  const id = await made(page, base, title);
+  const xy: number[] = [];
+  for (let k = 0; k <= 20; k++) xy.push(80 + k * 16, 130 + (k % 2) * 6);
+  const stroke = await page.request.post(base + "/api/strokes?page=" + id, { data: { v: 1, id: "red-" + id, tool: "pen", color: "#d02020", baseWidth: 4, seed: 7, device: "pencil", xy, t: xy.filter((_, i) => i % 2 === 0).map((_, i) => i * 8), p: xy.filter((_, i) => i % 2 === 0).map(() => 0.6) } });
+  assert(stroke.ok(), "the stroke was not stored: " + stroke.status());
+  const put = await page.request.put(base + "/api/canvas/region", { data: { page: id, region: { id: "sec-" + id, rect: { x: 60, y: 100, w: 380, h: 70 }, strokeIds: ["red-" + id] } } });
+  assert(put.ok(), "the section was not made: " + put.status());
+  const res = await page.request.post(base + "/api/canvas/region/sec-" + id + "/result", { data: { page: id, result: { kind: "text", text: "Converted words" } } });
+  assert(res.ok(), "the result was not set: " + res.status());
+  await page.evaluate((key) => localStorage.setItem(key, JSON.stringify({ colour: "cream", style: "lines" })), "lara-paper:" + id);
+  return id;
 }
 
 /** A screenshot once every shown preview has faded fully in (a picture taken mid-fade shows grey ink). */
@@ -225,6 +270,12 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
     await eventually("pinned on the server", async () => (await libraryOf(page, base)).pins.includes(other));
     const order = await page.locator(".lib-tile").evaluateAll((ts) => ts.map((t) => t.getAttribute("data-note")));
     assert(order[0] === note && order[1] === other, "Continue then the pinned note do not lead: " + order.join(","));
+    // Pinned is a pin before the line, not a word: "Changed just now" stays whole on a narrow tile; the name says it.
+    await tile(page, other).locator(".lib-when .lib-pin").waitFor();
+    const when = tile(page, other).locator(".lib-when");
+    assert(!((await when.textContent()) ?? "").includes("Pinned"), "the line says Pinned: " + (await when.textContent()));
+    assert(await when.evaluate((e) => e.scrollWidth <= e.clientWidth), "the pinned tile's line is cut: " + (await when.textContent()));
+    assert(((await tile(page, other).locator(".lib-open").getAttribute("aria-label")) ?? "").includes("Pinned"), "the pinned tile's name does not say Pinned");
     await optionsOf(page, note);
     await page.click('#lib-menu [data-act="duplicate"]');
     await eventually("a copy on the server, in Math", async () => {
@@ -235,7 +286,7 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
     noErrors(watch, "rename, pin, duplicate");
   });
 
-  await suite.step("library: Move to project with Undo; Delete with Undo, then written once Undo has passed", async () => {
+  await suite.step("library: Move to project with Undo; Delete written at once, Undo restores it", async () => {
     await openLibrary(page, base + "/?project=" + math);
     const copy = (await pagesOf(page, base)).pages.find((p) => p.title === "Derivator copy")!.id;
     await optionsOf(page, copy);
@@ -250,15 +301,57 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
     await page.click('#lib-menu [data-act="delete"]');
     await tile(page, copy).waitFor({ state: "detached" });
     await shot("ipad-light-library-undo");
+    // Written at once: the server lists it as deleted while Undo still stands.
+    await eventually("deleted on the server at once", async () => (await removedOf(page, base)).some((p) => p.id === copy));
     await page.click('#lib-toast [data-act="undo-delete"]');
     await tile(page, copy).waitFor();
-    assert((await pagesOf(page, base)).pages.some((p) => p.id === copy), "Undo did not keep the note");
+    await eventually("Undo restored it on the server", async () => (await pagesOf(page, base)).pages.some((p) => p.id === copy));
     await tile(page, copy).locator(".lib-open").focus();
     await page.keyboard.press("Delete");
     await tile(page, copy).waitFor({ state: "detached" });
-    await page.locator("#lib-toast").waitFor({ state: "hidden", timeout: 15_000 });
-    await eventually("deleted on the server once Undo passed", async () => !(await pagesOf(page, base)).pages.some((p) => p.id === copy));
+    await eventually("deleted on the server", async () => !(await pagesOf(page, base)).pages.some((p) => p.id === copy));
     noErrors(watch, "move and delete");
+  });
+
+  await suite.step("library: Recently deleted at the foot of the projects; Restore; the last note of a project may go; search finds live notes only", async () => {
+    // A project with one note: deleting it leaves the project empty, with no note made in its place.
+    const solo = await made(page, base, "Only note");
+    const soloProject = await ensureProject(page, base, "Solo", solo);
+    await openLibrary(page, base + "/?project=" + soloProject);
+    await tile(page, solo).waitFor();
+    const live = (await pagesOf(page, base)).pages.length;
+    await optionsOf(page, solo);
+    await page.click('#lib-menu [data-act="delete"]');
+    await tile(page, solo).waitFor({ state: "detached" });
+    await eventually("the empty project says so", async () => ((await page.textContent("#lib-empty")) ?? "") === "No notes in Solo yet. New note starts one here.");
+    assert((await pagesOf(page, base)).pages.length === live - 1, "a note was made in the deleted one's place");
+    assert(new URL(page.url()).searchParams.get("page") === null, "deleting the last note opened a canvas");
+    // Search finds the live notes only: the deleted one is not found by its name.
+    await page.fill("#lib-search", "only note");
+    await eventually("searched", async () => ((await page.textContent("#lib-said")) ?? "").includes("No note"));
+    assert((await tile(page, solo).count()) === 0, "search found a deleted note");
+    await page.fill("#lib-search", "");
+    await page.locator("#lib-search").press("Enter");
+    // Recently deleted: quiet at the foot of the projects, with the note and Restore.
+    assert(await page.locator("#lib-deleted").isVisible(), "Recently deleted is not offered");
+    await page.click("#lib-deleted");
+    await eventually("its title", async () => (await page.textContent("#lib-title")) === "Recently deleted");
+    assert(new URL(page.url()).searchParams.has("deleted"), "the address does not keep Recently deleted: " + page.url());
+    assert(!(await page.locator("#lib-new-note").isVisible()), "New note shows over Recently deleted");
+    const restore = page.locator('#lib-deleted-list [data-act="note-restore"][aria-label="Restore Only note"]');
+    await restore.waitFor();
+    await checkKeyboard(page, "recently deleted");
+    await shot("ipad-light-library-deleted");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
+    await page.screenshot({ path: join(shots, "ipad-dark-library-deleted.png") });
+    await page.emulateMedia({ colorScheme: "light" });
+    await restore.click();
+    await eventually("restored on the server", async () => (await pagesOf(page, base)).pages.some((p) => p.id === solo));
+    await restore.waitFor({ state: "detached" });
+    await page.click('#lib-side [data-place="' + soloProject + '"]');
+    await tile(page, solo).waitFor();
+    noErrors(watch, "recently deleted");
   });
 
   await suite.step("library: Select chooses several and moves them; a tile dragged onto a project moves it", async () => {
@@ -310,6 +403,37 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
     await page.locator("#lib-search").press("Enter");
     await eventually("the project again", async () => (await page.textContent("#lib-title")) === "Calculus");
     noErrors(watch, "search");
+  });
+
+  await suite.step("library: a preview shows what the page shows: the converted words, not the ink under them, on its paper and ruling", async () => {
+    const cream = paperBg("cream")!.toLowerCase();
+    // Drawn by the Library, for a note that has no preview yet.
+    const a = await convertedNote(page, base, "Converted A");
+    await openLibrary(page, base + "/?project=notes");
+    await tile(page, a).locator(".lib-thumb.shown img").waitFor();
+    const byLibrary = previewCounts(await thumbPixels(page, a));
+    assert(byLibrary.paper === cream, "the Library's preview is not on cream paper: " + byLibrary.paper);
+    assert(byLibrary.red === 0, "the Library's preview shows the ink under the converted words: " + byLibrary.red + " red pixels");
+    assert(byLibrary.dark > 30, "the Library's preview does not show the converted words: " + byLibrary.dark);
+    assert(byLibrary.faint > 400, "the Library's preview has no ruling: " + byLibrary.faint);
+    // Drawn by the notebook as the page is left.
+    const b = await convertedNote(page, base, "Converted B");
+    await page.locator("html[data-library-drawing]").waitFor({ state: "detached" });
+    await page.goto(base + "/?page=" + b);
+    await page.locator("#ink").waitFor();
+    await page.locator('[data-plate="sec-' + b + '"]').waitFor();
+    await page.waitForLoadState("networkidle");
+    await openLibrary(page, base + "/?project=notes");
+    await eventually("the notebook's preview kept", async () => (await libraryOf(page, base)).thumbs[b] !== undefined, 10_000);
+    await openLibrary(page, base + "/?project=notes");
+    await tile(page, b).locator(".lib-thumb.shown img").waitFor();
+    const byNotebook = previewCounts(await thumbPixels(page, b));
+    assert(byNotebook.paper === cream, "the notebook's preview is not on cream paper: " + byNotebook.paper);
+    assert(byNotebook.red === 0, "the notebook's preview shows the ink under the converted words: " + byNotebook.red + " red pixels");
+    assert(byNotebook.dark > 30, "the notebook's preview does not show the converted words: " + byNotebook.dark);
+    assert(byNotebook.faint > 400, "the notebook's preview has no ruling: " + byNotebook.faint);
+    await shot("ipad-light-library-previews");
+    noErrors(watch, "previews as the page shows");
   });
 
   await suite.step("library: the view (list or tiles) is kept on this device", async () => {

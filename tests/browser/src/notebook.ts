@@ -148,10 +148,10 @@ export async function openMore(page: Page): Promise<void> {
   if (!(await page.locator("#nb-more").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#nb-more > summary");
 }
 
-/** Opens one of the panel's closed rows (pages and paper on the first level; page-more and settings inside More). */
+/** Opens one of the panel's closed rows (paper on the first level; page-more, settings, deleted-pages and erased-ink inside More). */
 export async function openRow(page: Page, id: string): Promise<void> {
   await openMenu(page);
-  if (id !== "pages" && id !== "paper") await openMore(page);
+  if (id !== "paper") await openMore(page);
   if (!(await page.locator("#" + id).evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#" + id + " > summary");
 }
 
@@ -355,13 +355,13 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
   });
 
   await suite.step("a new page is made from the panel and renamed", async () => {
-    await openRow(page, "pages");
+    await openMenu(page);
     // The link names the page open now (the start page writes it in): the new page is another.
     const was = new URL(page.url()).searchParams.get("page");
     await Promise.all([page.waitForURL((u) => u.searchParams.get("page") !== null && u.searchParams.get("page") !== was), page.click("#page-new")]);
     await page.waitForLoadState("networkidle");
     await page.locator("#ink").waitFor();
-    await openRow(page, "pages");
+    await openMenu(page);
     await page.click("#page-rename");
     await page.fill("#rename-input", "Algebra practice");
     await page.press("#rename-input", "Enter");

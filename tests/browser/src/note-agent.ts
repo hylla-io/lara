@@ -1,8 +1,8 @@
 /**
  * The notebook's agent and its menu, at iPad (1180x820) and phone (390x844) sizes, on their own lara-server in this
  * process with a fake tutor model and a fake embedder (no model is called, nothing leaves the Mac):
- * - The ≡ menu shows only what is used daily (Pages, Mark to convert, Undo, Paper, Agent; search and Settings
- *   are the shell's), the rest behind one closed More.
+ * - The ≡ menu shows only what is used daily (‹ Library first, the page's name and project, then New page, Mark to
+ *   convert, Undo, Paper, Agent; search and Settings are the shell's), the rest behind one closed More.
  * - "Agent" with nothing selected opens on Explain (the tutor) beside the page, with the calm line and
  *   no box; nothing of it is on the canvas at rest.
  * - A converted section's card More has "Ask about this" and "Explain this to me". Asking opens the side sheet with
@@ -148,7 +148,10 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         const shown = await page.locator(PANEL + " .menu-tools > .nb-rows > li").evaluateAll((ls) =>
           ls.flatMap((li) => [...li.querySelectorAll<HTMLElement>(":scope > button, :scope > .btns > button, :scope > details > summary > .t > b")].map((e) => e.textContent?.trim() ?? "")),
         );
-        assert(JSON.stringify(shown) === JSON.stringify(["New page", "Pages", "Mark to convert", "Undo", "Redo", "Paper", "Agent", "More"]), "the daily items: " + JSON.stringify(shown));
+        assert(JSON.stringify(shown) === JSON.stringify(["New page", "Mark to convert", "Undo", "Redo", "Paper", "Agent", "More"]), "the daily items: " + JSON.stringify(shown));
+        // Pages and projects are the Library's: the menu leads there first, and lists neither.
+        assert((await page.locator(PANEL + " > *:not([hidden])").first().getAttribute("id")) === "shell-library", "‹ Library is not the menu's first row");
+        assert((await page.locator(PANEL + " #page-list, " + PANEL + " #projects, " + PANEL + " #pages").count()) === 0, "the menu still lists pages or projects");
         // Every first-level item is an icon and a word, at least 44 points tall.
         const rows = await page.locator(PANEL + " .menu-tools > .nb-rows > li").evaluateAll((ls) =>
           ls.flatMap((li) => [...li.querySelectorAll<HTMLElement>(":scope > button, :scope > .btns > button, :scope > details > summary")].map((e) => ({ icon: e.querySelector("svg") !== null, h: e.getBoundingClientRect().height, t: e.textContent?.trim() ?? "" }))),

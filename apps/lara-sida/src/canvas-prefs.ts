@@ -8,6 +8,8 @@ export const PAPERS = ["plain", "dots", "lines", "grid"] as const;
 export type Paper = (typeof PAPERS)[number];
 export const PAPER_NAMES: Readonly<Record<Paper, string>> = { plain: "Plain", dots: "Dots", lines: "Lines", grid: "Grid" };
 export const PAPER_KEY = "lara-canvas-paper";
+/** Where the notebook keeps the settings it last read (GET /api/settings), so the next open, and the Library's previews, have them at once. */
+export const SETTINGS_KEY = "lara-canvas-settings";
 /** The ink colour and line width picked in the menu (canvas-look.ts INK_CHOICES, WIDTH_CHOICES), by id. */
 export const INK_KEY = "lara-canvas-ink";
 export const WIDTH_KEY = "lara-canvas-width";

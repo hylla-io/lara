@@ -119,10 +119,10 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "id": "paper-and-pages",
     "number": 3,
     "title": "Paper and pages",
-    "summary": "Choose the paper, make a new page, name it, and find your pages.",
+    "summary": "Choose the paper, make a new page, name it, and find it again in the Library.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "79c3d853354ab944654f47fdeb94aee6e293c0e7d3635e09e85fa9ef262f65e7",
+    "hash": "7128db73836af64d9e7c5d2a16296c870568474f9a138b88d20205cbd8d66444",
     "steps": [
       {
         "title": "Each page has its own paper",
@@ -149,8 +149,12 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Give it a name. Tap its name at the top of the menu, type, and press Return."
       },
       {
-        "title": "Pages lists them all, the newest first",
-        "say": "Pages lists them all, the newest first. Tap one to go back to it."
+        "title": "Your pages are in the Library, with a picture of each",
+        "say": "Your pages are in the Library, with a picture of each. Tap Library at the top of the menu."
+      },
+      {
+        "title": "Tap a page to go back to it",
+        "say": "Tap a page to go back to it."
       }
     ]
   },
@@ -197,22 +201,26 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "id": "projects",
     "number": 5,
     "title": "Projects",
-    "summary": "Keep pages together in projects, with a colour and an icon.",
+    "summary": "Keep notes together in projects, in the Library, with a colour and an icon.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "3e8fb78b4df1dc41c0dff043eca43dbcbb039b9ba4cbcb42a7ef05c4c0ec3c55",
+    "hash": "84cd50a7a1bb2c860fa8e1d1db5b7a15948e4ca085e4d8a440dcc9f6826f3400",
     "steps": [
       {
-        "title": "Projects keep pages together, like folders",
-        "say": "Projects keep pages together, like folders. Open the menu. The chip at the top names this page's project."
+        "title": "Projects keep notes together, like folders",
+        "say": "Projects keep notes together, like folders. Open the menu. The chip under the page's name is its project."
       },
       {
-        "title": "Tap it to see your projects",
-        "say": "Tap it to see your projects. Tap New project, and give it a name."
+        "title": "Tap it",
+        "say": "Tap it. The Library opens at that project, with this note in it."
       },
       {
-        "title": "Now move this page into it",
-        "say": "Now move this page into it. Tap Move this page, then pick the project."
+        "title": "Tap New project, and give it a name",
+        "say": "Tap New project, and give it a name."
+      },
+      {
+        "title": "Now move the note into it",
+        "say": "Now move the note into it. Go back to Notes, tap the note's more button, then Move to project."
       },
       {
         "title": "A note offers Undo, in case you change your mind",
@@ -223,8 +231,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Give a project a colour and an icon, so you know it at a glance."
       },
       {
-        "title": "Tap a project to open it",
-        "say": "Tap a project to open it. Pages then lists only its pages, and a new page lands in it."
+        "title": "A project shows its notes",
+        "say": "A project shows its notes. New note starts one in it, and opens it."
       }
     ]
   },

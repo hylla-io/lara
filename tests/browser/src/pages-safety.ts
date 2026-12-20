@@ -1,10 +1,13 @@
 /**
  * Deleting pages safely, on a server of its own (so deleting every page touches no other step):
- * - Delete p1, then the page that opened, inside the Undo time: you land on a live page, never on one deleted.
+ * - Delete p1 from ≡ › More › This page, then the page that opened, inside the Undo time: you land on a live page,
+ *   never on one deleted.
  * - Delete every page: one fresh page is open, and it can be deleted too.
- * - A deleted page opened by its link says so, with Restore, and the pen writes nothing; Restore lets it write again.
- * - A new page, drawn on, then My hand, then Notebook: you land on that page; inside ro (a fake appletHost) a page
- *   deleted, then My hand, then Notebook: its ink is not shown, and nothing is written on it.
+ * - A deleted page opened by its link says so, with Restore and a way back to the Library, and the pen writes nothing;
+ *   Restore lets it write again.
+ * - A new page, drawn on, then My hand, then Library: Continue is that page; inside ro (a fake appletHost) a page
+ *   deleted, then My hand, then Library: Continue is a live page, the deleted one is not listed, and nothing is
+ *   written on it.
  * - Erased ink: ink undone can be brought back after the page was left.
  * Screenshots: the banner and the menu's Recently deleted and Erased ink, 1180x820 and 390x844, light and dark.
  */
@@ -13,6 +16,8 @@ import type { Browser, Page } from "playwright";
 import { HostState, hostPage } from "./applet-log.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { closeMenu, draw, openMenu, openRow, PANEL } from "./notebook.ts";
+
+const LIBRARY_READY = "html[data-library-ready]";
 import { startServer } from "./server.ts";
 import { penLine } from "./strokes.ts";
 
@@ -57,14 +62,20 @@ async function makePage(page: Page, base: string, title: string): Promise<string
   return ((await res.json()) as { page: { id: string } }).page.id;
 }
 
-/** Deletes the page named so from ≡ › Pages; resolves once the delete is written (the page leaves the list or the page changes). */
-async function deleteFromMenu(page: Page, title: string): Promise<void> {
-  await openRow(page, "pages");
-  const row = page.locator("#page-list .page-row", { hasText: title });
-  await row.locator('[data-act="page-options"]').click();
-  const before = page.url();
-  await row.locator('[data-act="page-delete"]').click();
-  await eventually("the delete of " + title + " is done", async () => page.url() !== before || (await page.locator("#page-list .page-row", { hasText: title }).count()) === 0);
+/** Deletes the open page from ≡ › More › This page; resolves once another page has opened in its place. */
+async function deleteHere(page: Page): Promise<void> {
+  const was = pageOf(page);
+  await openRow(page, "page-more");
+  await Promise.all([page.waitForURL((u) => u.searchParams.get("page") !== null && u.searchParams.get("page") !== was), page.click("#page-delete-here")]);
+  await page.locator("#ink").waitFor();
+}
+
+/** From My hand, the menu's Library: the Library opens, ready. */
+async function libraryFromHand(page: Page, base: string): Promise<void> {
+  await page.goto(base + "/hand.html");
+  await page.click(".menu-btn");
+  await Promise.all([page.waitForURL((u) => u.pathname === "/" && u.searchParams.get("page") === null), page.locator(PANEL + " a", { hasText: "Library" }).first().click()]);
+  await page.locator(LIBRARY_READY).waitFor({ state: "attached" });
 }
 
 export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: string): Promise<void> {
@@ -75,8 +86,6 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
     const page = await ctx.newPage();
     const watch = watchPage(page);
     let first = "";
-    /** The title of the one page left after the first step. */
-    let older = "";
 
     await suite.step("pages: delete p1, then the page that opened, inside the Undo time: you land on a live page", async () => {
       await open(page, base + "/?page=p1");
@@ -84,40 +93,34 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
       await eventually("p1 holds a stroke", async () => (await stored(page, base, "p1")) === 1);
       const titles = new Map([[await makePage(page, base, "Older"), "Older"], [await makePage(page, base, "Newer"), "Newer"]]);
       await open(page, base + "/?page=p1");
-      await deleteFromMenu(page, "Page 1");
+      await deleteHere(page);
       // The open page deleted: another page opens, with Undo for the delete.
-      await page.waitForURL((u) => titles.has(u.searchParams.get("page") ?? ""));
+      assert(titles.has(pageOf(page) ?? ""), "landed on " + pageOf(page));
       await page.locator('#applet-note [data-act="undo-delete"]').waitFor();
       const landed = pageOf(page)!;
       // Inside the Undo time, the page now open is deleted too: the next is neither of the two.
-      await deleteFromMenu(page, titles.get(landed)!);
-      await page.waitForURL((u) => titles.has(u.searchParams.get("page") ?? "") && u.searchParams.get("page") !== landed);
-      await page.locator("#ink").waitFor();
+      await deleteHere(page);
+      assert(titles.has(pageOf(page) ?? "") && pageOf(page) !== landed, "landed on " + pageOf(page));
       const left = pageOf(page)!;
       assert(await page.locator("#page-gone").isHidden(), "landed on a page that says it was deleted");
       const l = await listed(page, base);
       assert(l.pages.map((p) => p.id).join() === left, "live pages: " + l.pages.map((p) => p.id).join());
       assert(l.removed.map((p) => p.id).sort().join() === ["p1", landed].sort().join(), "removed: " + l.removed.map((p) => p.id).join());
-      older = titles.get(left)!;
       noErrors(watch, "delete two inside the Undo time");
     });
 
     await suite.step("pages: delete every page: one fresh page is open, and it can be deleted too", async () => {
-      await deleteFromMenu(page, older);
-      await page.waitForURL((u) => u.searchParams.get("page") !== null && !["p1"].includes(u.searchParams.get("page")!));
-      await page.locator("#ink").waitFor();
+      await deleteHere(page);
       first = pageOf(page)!;
+      assert(first !== "p1", "landed on the deleted p1");
       let l = await listed(page, base);
       assert(l.pages.length === 1 && l.pages[0]!.id === first && l.pages[0]!.strokes === 0, "not one fresh page: " + JSON.stringify(l.pages));
       assert((await drawnCount(page)) === 0, "the fresh page shows ink");
-      await openRow(page, "pages");
-      const row = page.locator("#page-list .page-row").first();
-      await row.locator('[data-act="page-options"]').click();
-      await row.locator('[data-act="page-delete"]').waitFor();
+      await openRow(page, "page-more");
+      await page.locator("#page-delete-here").scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(shots, "pages-last-page-deletable.png") });
-      await row.locator('[data-act="page-delete"]').click();
-      await page.waitForURL((u) => u.searchParams.get("page") !== first);
-      await page.locator("#ink").waitFor();
+      await closeMenu(page);
+      await deleteHere(page);
       l = await listed(page, base);
       assert(l.pages.length === 1 && l.pages[0]!.id === pageOf(page), "after deleting the fresh page: " + JSON.stringify(l.pages));
       noErrors(watch, "delete every page");
@@ -127,6 +130,8 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
       await open(page, base + "/?page=p1");
       await page.locator("#page-gone").waitFor({ state: "visible" });
       assert(((await page.textContent("#page-gone")) ?? "").includes("This page was deleted."), "the banner's words");
+      // A way back to the Library, at this page's project.
+      assert((await page.getAttribute('#page-gone [data-act="page-gone-library"]', "href")) === "/?from=p1", "the banner's Library link: " + (await page.getAttribute('#page-gone [data-act="page-gone-library"]', "href")));
       // Its ink is shown, kept; the pen adds nothing.
       await eventually("p1's ink is shown", async () => (await drawnCount(page)) === 1);
       await draw(page, penLine([120, 420], [460, 440]));
@@ -134,11 +139,10 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
       await page.waitForLoadState("networkidle");
       assert((await drawnCount(page)) === 1, "the pen drew on a deleted page");
       assert((await stored(page, base, "p1")) === 1, "a stroke reached the server on a deleted page");
-      // Its row is not listed as a live page; it is under Recently deleted.
-      await openRow(page, "pages");
-      assert((await page.locator("#page-list .page-row", { hasText: "Page 1" }).count()) === 0, "the deleted page is listed as live");
-      await page.click("#deleted-pages > summary");
+      // It is under ≡ › More › Recently deleted.
+      await openRow(page, "deleted-pages");
       await page.locator('#deleted-pages-list [data-act="page-restore"]').first().waitFor();
+      assert((await page.locator('#deleted-pages-list [aria-label="Restore Page 1"]').count()) === 1, "Page 1 is not under Recently deleted");
       await closeMenu(page);
       for (const [name, viewport] of [["ipad", IPAD], ["phone", PHONE]] as const) {
         for (const scheme of ["light", "dark"] as const) {
@@ -146,8 +150,7 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
           await page.emulateMedia({ colorScheme: scheme });
           await still(page);
           await page.screenshot({ path: join(shots, "pages-deleted-banner-" + name + "-" + scheme + ".png") });
-          await openRow(page, "pages");
-          if (!(await page.locator("#deleted-pages").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#deleted-pages > summary");
+          await openRow(page, "deleted-pages");
           await page.locator("#deleted-pages-list").scrollIntoViewIfNeeded();
           await still(page);
           await page.screenshot({ path: join(shots, "pages-recently-deleted-" + name + "-" + scheme + ".png") });
@@ -167,20 +170,20 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
       noErrors(watch, "a deleted page by its link");
     });
 
-    await suite.step("pages: a new page, drawn on, then My hand, then Notebook: you land on that page", async () => {
+    await suite.step("pages: a new page, drawn on, then My hand, then Library: Continue is that page, and opens it", async () => {
       await openMenu(page);
       await Promise.all([page.waitForURL((u) => u.searchParams.get("page") !== "p1"), page.click("#page-new")]);
       await page.locator("#ink").waitFor();
       const made = pageOf(page)!;
       await draw(page, penLine([100, 300], [420, 320]));
       await eventually("the new page holds a stroke", async () => (await stored(page, base, made)) === 1);
-      await page.goto(base + "/hand.html");
-      await page.click(".menu-btn");
-      await Promise.all([page.waitForURL((u) => u.pathname === "/"), page.locator(PANEL + " a", { hasText: "Notebook" }).first().click()]);
+      await libraryFromHand(page, base);
+      assert((await page.locator(".lib-tile.next").getAttribute("data-note")) === made, "Continue is not the new page: " + (await page.locator(".lib-tile.next").getAttribute("data-note")));
+      await page.locator("html[data-library-drawing]").waitFor({ state: "detached" });
+      await Promise.all([page.waitForURL((u) => u.searchParams.get("page") === made), page.click(".lib-tile.next .lib-open")]);
       await page.locator("#ink").waitFor();
-      await eventually("the notebook opens at the new page", async () => pageOf(page) === made);
       await eventually("its stroke is shown", async () => (await drawnCount(page)) === 1);
-      noErrors(watch, "back to the notebook");
+      noErrors(watch, "back to the page by Continue");
     });
 
     await suite.step("pages: Erased ink brings back ink undone, after the page was left", async () => {
@@ -222,13 +225,12 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
     await suite.step("pages: a delete still in flight when the page is left is written all the same", async () => {
       const here = pageOf(page)!;
       const away = await makePage(page, base, "Leave at once");
-      await open(page, base + "/?page=" + here);
-      await openRow(page, "pages");
-      const row = page.locator("#page-list .page-row", { hasText: "Leave at once" });
-      await row.locator('[data-act="page-options"]').click();
-      await row.locator('[data-act="page-delete"]').click();
+      await open(page, base + "/?page=" + away);
+      await openRow(page, "page-more");
+      await page.click("#page-delete-here");
       // Left at once, without waiting for the answer.
       await page.goto(base + "/hand.html");
+      assert(here !== away, "the same page twice");
       await eventually("the server holds the delete", async () => (await listed(page, base)).removed.some((p) => p.id === away));
       // The request sent with keepalive outlives the page; the browser reports it as cancelled for the page that went.
       const seen = watch.take().filter((l) => !/^request failed: POST \S+\/api\/pages\/[a-z0-9-]+\/remove cancelled$/.test(l));
@@ -236,7 +238,7 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
     });
     await ctx.close();
 
-    await suite.step("pages inside ro: a page deleted, My hand, Notebook: its ink is not shown and nothing is written on it", async () => {
+    await suite.step("pages inside ro: a page deleted, My hand, Library: Continue is a live page, and nothing is written on the deleted one", async () => {
       const state = new HostState();
       const { page: p, close } = await hostPage(browser, base, state, { viewport: IPAD });
       const w = watchPage(p);
@@ -251,15 +253,16 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
       const second = pageOf(p)!;
       await open(p, base + "/?page=ro-one");
       await eventually("its two strokes", async () => (await drawnCount(p)) === 2);
-      await deleteFromMenu(p, "ro-one");
-      await p.waitForURL((u) => u.searchParams.get("page") === second);
-      // As if the deleted page were the last opened here (its pagehide came last): it is still not opened.
+      await deleteHere(p);
+      assert(pageOf(p) === second, "after the delete, opened " + pageOf(p));
+      // As if the deleted page were the last opened here (its pagehide came last): Continue is still a live page.
       state.kv.set("lara-last-page", JSON.stringify("ro-one"));
-      await p.goto(base + "/hand.html");
-      await p.click(".menu-btn");
-      await Promise.all([p.waitForURL((u) => u.pathname === "/"), p.locator(PANEL + " a", { hasText: "Notebook" }).first().click()]);
+      await libraryFromHand(p, base);
+      assert((await p.locator(".lib-tile.next").getAttribute("data-note")) === second, "Continue is " + (await p.locator(".lib-tile.next").getAttribute("data-note")));
+      assert((await p.locator('.lib-tile[data-note="ro-one"]').count()) === 0, "the deleted page is a tile");
+      await p.locator("html[data-library-drawing]").waitFor({ state: "detached" });
+      await Promise.all([p.waitForURL((u) => u.searchParams.get("page") === second), p.click(".lib-tile.next .lib-open")]);
       await p.locator("#ink").waitFor();
-      await eventually("the notebook opens at a live page", async () => pageOf(p) === second);
       assert((await drawnCount(p)) === 0, "the deleted page's ink is shown");
       // By its link, the deleted page takes no ink inside ro either.
       await open(p, base + "/?page=ro-one");

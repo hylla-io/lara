@@ -12,24 +12,15 @@ async function projectId(kit: Kit): Promise<string> {
   return p.id;
 }
 
-async function openProjects(kit: Kit): Promise<void> {
-  await kit.menu();
-  if ((await kit.page.getAttribute("#project-chip", "aria-expanded")) !== "true") await kit.tap("#project-chip");
-  await kit.page.locator("#projects").waitFor({ state: "visible" });
-}
-
-async function projectOptions(kit: Kit, id: string, act: string): Promise<void> {
-  const opts = '[data-act="project-options"][data-for="' + id + '"]';
-  if ((await kit.page.getAttribute(opts, "aria-expanded")) !== "true") await kit.tap(opts);
-  await kit.tap("#project-acts-" + id + ' [data-act="' + act + '"]');
-}
+/** The Library drawn and its answers read. */
+const libraryReady = (kit: Kit): Promise<void> => kit.page.locator("html[data-library-ready]").waitFor({ state: "attached" });
 
 let pageId = "";
 
 export default tutorial({
   id: "projects",
   title: "Projects",
-  summary: "Keep pages together in projects, with a colour and an icon.",
+  summary: "Keep notes together in projects, in the Library, with a colour and an icon.",
   device: "ipad",
   poster: 5,
   async setup(page, kit) {
@@ -41,37 +32,46 @@ export default tutorial({
   },
   steps: [
     {
-      say: "Projects keep pages together, like folders. Open the menu. The chip at the top names this page's project.",
+      say: "Projects keep notes together, like folders. Open the menu. The chip under the page's name is its project.",
       do: async (_page, kit) => {
         await kit.menu();
         await kit.see("#project-chip", "Notes");
       },
     },
     {
-      say: "Tap it to see your projects. Tap New project, and give it a name.",
+      say: "Tap it. The Library opens at that project, with this note in it.",
       do: async (page, kit) => {
-        await openProjects(kit);
-        await kit.tap("#project-new");
-        await kit.type("#project-new-name", NAME);
+        await kit.tap("#project-chip");
+        await libraryReady(kit);
+        await kit.see('.lib-tile[data-note="' + pageId + '"]');
+        await page.locator("html[data-library-drawing]").waitFor({ state: "detached" });
+      },
+    },
+    {
+      say: "Tap New project, and give it a name.",
+      do: async (page, kit) => {
+        await kit.tap("#lib-project-new");
+        await kit.type("#lib-project-name", NAME);
         await kit.key("Enter", "Return");
-        await page.locator("#projects").waitFor({ state: "hidden" });
+        await kit.until("the new project in view", async () => (await page.textContent("#lib-title")) === NAME);
         await projectId(kit);
       },
     },
     {
-      say: "Now move this page into it. Tap Move this page, then pick the project.",
+      say: "Now move the note into it. Go back to Notes, tap the note's more button, then Move to project.",
       do: async (page, kit) => {
         const id = await projectId(kit);
-        await openProjects(kit);
-        await kit.tap("#project-move");
-        await kit.tap('#project-list [data-project="' + id + '"]');
-        await kit.until("the page is in the project", async () => ((await (await page.request.get(kit.base + "/api/projects")).json()) as { items: Record<string, string> }).items["page:" + pageId] === id);
+        await kit.tap('#lib-projects [data-place="notes"]');
+        await kit.tap('.lib-tile[data-note="' + pageId + '"] .lib-more');
+        await kit.tap('#lib-menu [data-act="move"]');
+        await kit.tap('#lib-menu [data-act="move-to"][data-to="' + id + '"]');
+        await kit.until("the note is in the project", async () => ((await (await page.request.get(kit.base + "/api/projects")).json()) as { items: Record<string, string> }).items["page:" + pageId] === id);
       },
     },
     {
       say: "A note offers Undo, in case you change your mind.",
       do: async (_page, kit) => {
-        await kit.see('[data-act="undo-project-move"]');
+        await kit.see('#lib-toast [data-act="undo-move"]');
       },
     },
     {
@@ -79,26 +79,29 @@ export default tutorial({
       hold: 500,
       do: async (page, kit) => {
         const id = await projectId(kit);
-        await openProjects(kit);
-        await projectOptions(kit, id, "project-colour");
-        await kit.tap("#project-acts-" + id + ' [data-colour-pick="blue"]');
-        await kit.tap("#project-acts-" + id + ' [data-act="project-done"]');
-        await projectOptions(kit, id, "project-icon");
-        await kit.tap("#project-acts-" + id + ' [data-icon-pick="calculator"]');
-        await kit.tap("#project-acts-" + id + ' [data-act="project-done"]');
+        await kit.tap('#lib-projects [data-place="' + id + '"]');
+        await kit.tap('.lib-proj-row.here [data-act="project-options"]');
+        await kit.tap('#lib-menu [data-act="project-colour"]');
+        await kit.tap('#lib-menu [data-colour-pick="blue"]');
+        await kit.tap('#lib-menu [data-act="project-icon"]');
+        await kit.tap('#lib-menu [data-icon-pick="calculator"]');
         await kit.until("the colour and icon kept", async () => {
           const p = ((await (await page.request.get(kit.base + "/api/projects")).json()) as { projects: { id: string; colour?: string; icon?: string }[] }).projects.find((x) => x.id === id);
           return p?.colour === "blue" && p.icon === "calculator";
         });
+        await kit.key("Escape");
       },
     },
     {
-      say: "Tap a project to open it. Pages then lists only its pages, and a new page lands in it.",
+      say: "A project shows its notes. New note starts one in it, and opens it.",
       do: async (page, kit) => {
-        const id = await projectId(kit);
-        await kit.tap('#project-list [data-project="' + id + '"]');
-        await kit.until("Pages open in the project", async () => (await page.locator("#pages").evaluate((d) => (d as HTMLDetailsElement).open)) && (await page.locator('#page-list a[href="?page=' + pageId + '"]').count()) === 1);
-        await kit.see("#pages > summary", NAME);
+        await kit.see('.lib-tile[data-note="' + pageId + '"]');
+        const was = page.url();
+        await kit.tap("#lib-new-note");
+        await page.waitForURL((u) => u.toString() !== was && u.searchParams.get("page") !== null);
+        await page.locator("#ink").waitFor();
+        await kit.menu();
+        await kit.see("#project-chip", NAME);
       },
     },
   ],

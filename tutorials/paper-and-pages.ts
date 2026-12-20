@@ -5,7 +5,7 @@ import { madePage, strokesShown } from "./seed.ts";
 export default tutorial({
   id: "paper-and-pages",
   title: "Paper and pages",
-  summary: "Choose the paper, make a new page, name it, and find your pages.",
+  summary: "Choose the paper, make a new page, name it, and find it again in the Library.",
   device: "ipad",
   poster: 2,
   async setup(page, kit) {
@@ -71,15 +71,21 @@ export default tutorial({
       },
     },
     {
-      say: "Pages lists them all, the newest first. Tap one to go back to it.",
+      say: "Your pages are in the Library, with a picture of each. Tap Library at the top of the menu.",
       do: async (page, kit) => {
         await kit.menu();
-        await kit.tap("#pages > summary");
-        const row = page.locator("#page-list .page-row", { hasText: "Limits" });
-        await kit.see(row);
+        await kit.tap("#shell-library");
+        await page.locator("html[data-library-ready]").waitFor({ state: "attached" });
+        await kit.see(page.locator(".lib-tile", { hasText: "Limits" }));
+        await page.locator("html[data-library-drawing]").waitFor({ state: "detached" });
+      },
+    },
+    {
+      say: "Tap a page to go back to it.",
+      do: async (page, kit) => {
         const was = page.url();
-        await kit.tap(row.locator("a").first());
-        await page.waitForURL((u) => u.toString() !== was);
+        await kit.tap(page.locator(".lib-tile", { hasText: "Limits" }).locator(".lib-open"));
+        await page.waitForURL((u) => u.toString() !== was && u.searchParams.get("page") !== null);
         await page.locator("#ink").waitFor();
       },
     },

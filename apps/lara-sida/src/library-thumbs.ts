@@ -14,7 +14,9 @@
  */
 import { type Stroke, strokePath } from "linje";
 import type { Region, RegionResult } from "./canvas-api.ts";
-import { shownInk } from "./paper.ts";
+import { type Paper, paperMarks } from "./canvas-prefs.ts";
+import { resultPlace, shownAs, type ShowMode } from "./canvas-regions.ts";
+import { ruleOn, shownInk } from "./paper.ts";
 
 export const THUMB_WIDTH = 480;
 export const THUMB_HEIGHT = 360;
@@ -39,7 +41,18 @@ export interface ThumbSnapshot {
   readonly paper: string | null;
   /** A stored stroke colour to the colour the page paints it in. */
   readonly ink: (stored: string) => string;
+  /** The paper's ruling, as the page draws it under the ink; plain when left out. */
+  readonly pattern?: Paper;
+  /** How each section shows on this device (canvas-regions.ts shownAs); its own kept choice when left out. */
+  readonly show?: (r: Region) => ShowMode;
 }
+
+/** The ruling's colour on white paper: the page's --rule (canvas-look.ts). */
+export const THUMB_RULE = "rgba(27,26,24,.10)";
+/** The ruling is drawn faint, as the page draws it. */
+const RULE_ALPHA = 0.22;
+
+const modeOf = (s: ThumbSnapshot, r: Region): ShowMode => s.show?.(r) ?? shownAs(r, undefined);
 
 /** A short signature of what the preview shows: the strokes (count, and each one's first point and size), the sections' states and the paper. */
 export function thumbSignature(s: ThumbSnapshot): string {
@@ -49,8 +62,8 @@ export function thumbSignature(s: ThumbSnapshot): string {
     h = (h * 31 + st.samples.length + Math.round((p?.x ?? 0) * 10) * 7 + Math.round((p?.y ?? 0) * 10) * 13) % 2_147_483_647;
   }
   let r = 0;
-  for (const g of s.regions) r = (r * 31 + g.changed + (g.state === "converted" ? 1 : 0) + (g.show === "ink" ? 2 : 0)) % 2_147_483_647;
-  return s.strokes.length + "." + h + "." + s.regions.length + "." + r + "." + (s.paper ?? "auto");
+  for (const g of s.regions) r = (r * 31 + g.changed + (g.state === "converted" ? 1 : 0) + ["ink", "result", "both", "hand"].indexOf(modeOf(s, g)) * 2) % 2_147_483_647;
+  return s.strokes.length + "." + h + "." + s.regions.length + "." + r + "." + (s.paper ?? "auto") + "." + (s.pattern ?? "plain");
 }
 
 export const isEmpty = (s: ThumbSnapshot): boolean => s.strokes.length === 0 && s.regions.length === 0;
@@ -64,6 +77,8 @@ export interface Painter {
   rect(x: number, y: number, w: number, h: number, colour: string): void;
   path(d: string, colour: string, alpha: number): void;
   text(line: string, x: number, y: number, size: number, colour: string, maxWidth: number): void;
+  /** The paper's ruling: lines [x1, y1, x2, y2] and dots [x, y], faint, about one image pixel wide. */
+  marks(lines: readonly (readonly [number, number, number, number])[], dots: readonly (readonly [number, number])[], colour: string, alpha: number): void;
 }
 
 export interface ThumbPlan {
@@ -136,16 +151,29 @@ export function readableLatex(latex: string): string {
   return t.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
 }
 
-/** Whether a section shows its result in place of its ink. */
-const showsResult = (r: Region): boolean => r.state === "converted" && r.result !== undefined && r.result.kind !== "image" && r.show !== "ink" && r.show !== "both";
+/**
+ * Where a section's result shows on the page, by the page's own rule (canvas-regions.ts resultPlace): over its ink
+ * (the ink hidden), beside it (just under it, the ink kept), or not at all. A kept picture is its ink drawn again, so
+ * the preview draws that ink as it is.
+ */
+function placeOf(s: ThumbSnapshot, r: Region): "over" | "beside" | null {
+  if (r.result === undefined || r.result.kind === "image") return null;
+  return resultPlace(r, modeOf(s, r));
+}
 
-/** Draws the preview: the paper, the ink not under a shown result, and each shown result's words in its place. */
+/** Draws the preview: the paper and its ruling, the ink not under a shown result, and each shown result's words in its place. */
 export function paintThumb(s: ThumbSnapshot, plan: ThumbPlan, painter: Painter): void {
   painter.view(1, 0, 0);
   painter.rect(0, 0, plan.width, plan.height, plan.background);
   painter.view(plan.scale, plan.x, plan.y);
+  if (s.pattern !== undefined && s.pattern !== "plain") {
+    const seen = { minX: plan.x, minY: plan.y, maxX: plan.x + plan.width / plan.scale, maxY: plan.y + plan.height / plan.scale };
+    const m = paperMarks(s.pattern, seen, plan.scale);
+    painter.marks(m.lines, m.dots, ruleOn(plan.background, THUMB_RULE), RULE_ALPHA);
+  }
   const covered = new Set<string>();
-  const results = s.regions.filter(showsResult);
+  const results = s.regions.filter((r) => placeOf(s, r) === "over");
+  const beside = s.regions.filter((r) => placeOf(s, r) === "beside");
   for (const r of results) for (const id of r.strokeIds) covered.add(id);
   const bottom = plan.y + plan.height / plan.scale;
   const colours = new Map<string, string>();
@@ -164,6 +192,13 @@ export function paintThumb(s: ThumbSnapshot, plan: ThumbPlan, painter: Painter):
     const lines = resultLines(r.result!);
     const size = Math.max(12, Math.min(34, r.rect.h / Math.max(1, lines.length) / 1.3));
     lines.forEach((l, i) => painter.text(l, r.rect.x + 6, r.rect.y + size * (1.1 + i * 1.3), size, words, Math.max(10, r.rect.w - 12)));
+  }
+  // "Both": the ink stays and the result shows just under it, as the page sets it.
+  for (const r of beside) {
+    const lines = resultLines(r.result!);
+    const size = Math.max(12, Math.min(34, r.rect.h / Math.max(1, lines.length) / 1.3));
+    const top = r.rect.y + r.rect.h + 8;
+    lines.forEach((l, i) => painter.text(l, r.rect.x + 6, top + size * (1.1 + i * 1.3), size, words, Math.max(10, r.rect.w - 12)));
   }
 }
 
@@ -194,6 +229,24 @@ export function canvasPainter(g: CanvasRenderingContext2D): Painter {
       g.lineJoin = "round";
       g.lineCap = "round";
       g.stroke(p);
+    },
+    marks: (lines, dots, colour, alpha) => {
+      g.globalAlpha = alpha;
+      g.strokeStyle = g.fillStyle = colour;
+      g.lineWidth = 1.5 / scale;
+      g.beginPath();
+      for (const [x1, y1, x2, y2] of lines) {
+        g.moveTo(x1, y1);
+        g.lineTo(x2, y2);
+      }
+      g.stroke();
+      g.beginPath();
+      const r = 1.6 / scale;
+      for (const [x, y] of dots) {
+        g.moveTo(x + r, y);
+        g.arc(x, y, r, 0, 2 * Math.PI);
+      }
+      g.fill();
     },
     text: (line, x, y, size, colour, maxWidth) => {
       g.globalAlpha = 1;
@@ -242,8 +295,6 @@ export interface ThumbsDeps {
   readonly kept: { get(key: string): string | null; set(key: string, value: string): void };
   /** Draws and sends the preview; leaving: the page is going, so it is sent so as to outlive it. */
   readonly make: (page: string, s: ThumbSnapshot, leaving: boolean) => void;
-  /** The note opened last on this device, for the Library's Continue. */
-  readonly remember: (page: string) => void;
 }
 
 export interface Thumbs {
@@ -257,7 +308,6 @@ export function createThumbs(deps: ThumbsDeps): Thumbs {
   let timer: unknown = null;
   /** Pages this visit has seen hold something: an empty page is drawn only after it was emptied, never while it loads. */
   const seen = new Set<string>();
-  const remembered = new Set<string>();
   const stop = (): void => {
     if (timer !== null) deps.clearTimer(timer);
     timer = null;
@@ -273,14 +323,8 @@ export function createThumbs(deps: ThumbsDeps): Thumbs {
     deps.kept.set(sigKey(page), sig);
     deps.make(page, s, leaving);
   };
-  const remember = (page: string): void => {
-    if (remembered.has(page)) return;
-    remembered.add(page);
-    deps.remember(page);
-  };
   return {
     settled(page, snapshot) {
-      remember(page);
       if (due(page, snapshot()) === null) return stop();
       stop();
       timer = deps.setTimer(() => {
@@ -291,7 +335,6 @@ export function createThumbs(deps: ThumbsDeps): Thumbs {
       }, SETTLE_MS);
     },
     pageLeft(page, snapshot) {
-      remember(page);
       stop();
       const s = snapshot();
       const sig = due(page, s);

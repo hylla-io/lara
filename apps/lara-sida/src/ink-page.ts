@@ -17,7 +17,7 @@ import {
   type Inertia, type Jump, type Op, jumpAt, leave, type MakeSurface, NO_GESTURE, type PanSample, panBy, planJump, rasterise, type Rect, startInertia, stepInertia,
   strokeBox, toCanvas, toScreen, union, type View, visibleRect, zoomAbout,
 } from "lara-yta";
-import { API_CONFIG, API_PAGES, pageLabel, type PageInfo, parsePageList, parsePageReply, removePagePath, renameBody, renamePath } from "./api.ts";
+import { API_CONFIG, API_PAGES, pageLabel, type PageInfo, parsePageReply, removePagePath, renameBody, renamePath } from "./api.ts";
 import { isDark, PAPER_COLOURS, PAPER_NEW_KEY, paperBg, type PaperChoice, paperForNew, paperKey, paperOf, parsePaperChoice, parseRgb, ruleOn, shownInk } from "./paper.ts";
 import {
   API_CANVAS_PORTAL, API_CANVAS_REGION, API_SETTINGS, blobPath, type CanvasSupport, canvasPath, convertBody, convertFailure, convertPath, errorCode,
@@ -73,7 +73,7 @@ import { handBox, reasonAsk, stepsList, textBlockContent } from "./canvas-extra-
 import { parseOpenness, readerName } from "./settings-data.ts";
 import { CORNER_KEY, mountShell } from "./shell.ts";
 import { createNoteTutor } from "./note-tutor.ts";
-import { createProjectsMenu } from "./projects-menu.ts";
+import { createNoteProject } from "./note-project.ts";
 import { deviceKeep } from "./device-keep.ts";
 import { installFingerHint } from "./finger-hint.ts";
 import { FINGER_HINT_KEY, fingerStyle, FRAME_BAND_PX, insideAny, isPhoneSized, type KeepOutRect, nearOutline, touchEnvOf } from "./touch-rules.ts";
@@ -84,7 +84,7 @@ import { micIcon, mountSpeechButton, type SpeechButton } from "./speech-button.t
 import { EXPLAINERS_PAGE, explainersCount, keptHash, makeHref } from "./explainer-data.ts";
 import { AS_READ_KEY, DEFAULT_HAND_CHOICE, forgetAsRead, HAND_CHOICE_KEY, parseAsRead, parseHandChoices, rememberAsRead } from "./canvas-hand.ts";
 import {
-  clearQuestion, FINGER_KEY, fingerDraws, INK_KEY, ONE_FINGER_PAN_KEY, PAPER_KEY, paperMarks, paperStep, parseFinger, parseOneFingerPan, parsePaper, parsePenInUse, PEN_IN_USE_KEY, touchPenSeen, WIDTH_KEY,
+  clearQuestion, FINGER_KEY, fingerDraws, INK_KEY, ONE_FINGER_PAN_KEY, PAPER_KEY, paperMarks, paperStep, parseFinger, parseOneFingerPan, parsePaper, parsePenInUse, PEN_IN_USE_KEY, SETTINGS_KEY, touchPenSeen, WIDTH_KEY,
 } from "./canvas-prefs.ts";
 import { canCheckSteps, type CanvasSteps, canvasStepsFailure, checkStepsBody, checkStepsPath, keptSteps, readCheckReply, stepsSummary } from "./canvas-steps.ts";
 import { backToInk, replaceOp, smoothed } from "./canvas-stroke-tools.ts";
@@ -105,20 +105,26 @@ import { foldCapsFromInk } from "./hand-caps.ts";
 import { writingOffer } from "./writing-offer.ts";
 import { penWords } from "./pen-profile.ts";
 import { corners as guideCorners, moveRigid, partOf, type Rigid, startingPitch } from "./notebook-guides.ts";
-// Deleting pages safely: the start page, Recently deleted, Erased ink, the deleted page's banner (one block, for the merge).
-import { startPageId } from "./page-start.ts";
+// Deleting pages safely: Recently deleted, Erased ink, the deleted page's banner (one block, for the merge).
 import { LAST_PAGE_KEY, nextPageAfterDelete, parsePagesAnswer, restorePagePath } from "./page-safety.ts";
+import { libraryHref, newNoteTitle } from "./library-data.ts";
 import { mountPageSafety } from "./page-safety-view.ts";
 // The Library's preview of this page (thumbs-page.ts; one block, for the merge).
 import { type ThumbSnapshot, thumbnails } from "./thumbs-page.ts";
 
 const params = new URLSearchParams(location.search);
-// The page to open (page-start.ts): the link's, else the one last opened on this device if live, else the most
-// recently changed live page, else a new one. Never a deleted page, never "p1" by default.
-const page = await startPageId(params);
+// The page the link names (open-page.ts opens the notebook only for one). A link naming none, or no page, is the
+// Library's: Lära's home, with Continue on the page last opened. Nothing here runs on for it.
+const asked = params.get("page");
+if (asked === null || !isPageId(asked)) {
+  location.replace(libraryHref());
+  await new Promise<never>(() => undefined);
+}
+const page: string = asked!;
+/** This page is being deleted from here: nothing more is drawn for its preview (the server refuses one for a deleted page). */
+let deletedHere = false;
 /** Where an older version of this page kept unsent changes; read once, then moved to the device store. */
 const queueKey = "lara-unsent:" + page;
-const SETTINGS_KEY = "lara-canvas-settings";
 const PEN_SEEN_KEY = "lara-pen-seen";
 const BACK_KEY = "lara-portal-back";
 const MEASURES_KEY = "lara-measures";
@@ -188,7 +194,7 @@ function openNoteTutor(sectionId: string | null): void {
   tutorMode.set("explain");
   // A talk about this page is in its project: a quiet tag beside the place chip.
   noteTutor.element.querySelector(".nt-head .proj-tag")?.remove();
-  const projectTagNode = projectsMenu.pageTag();
+  const projectTagNode = noteProject.pageTag();
   if (projectTagNode !== null) noteTutor.element.querySelector(".nt-head .nt-place")?.after(projectTagNode);
   const r = sectionId === null ? undefined : regions.get(sectionId);
   const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : menuButton;
@@ -4097,11 +4103,10 @@ function pickInk(id: string): void {
   announce(inkPick.label + " ink.");
 }
 
-// The ≡ menu's first level, under the page's name and the "All saved" line (the shell's top slot):
-// the search (the shell's), then New page, Pages, Mark to convert, Undo and Redo, Paper, Ask about
-// this page, and one closed More. Each is an icon and a word, 44 points high.
-const pageList = el("ul", { class: "rows page-list", attrs: { id: "page-list", "aria-label": "Pages, most recent first" } });
-const pagesNote = el("span", { class: "muted small" });
+// The ≡ menu's first level: "‹ Library" (the shell's), the page's name with its project's chip and the "All saved"
+// line (the shell's top slot), the search (the shell's), then New page, Mark to convert, Undo and Redo, Paper, Agent
+// and one closed More. Pages and projects are the Library's, not repeated here. Each row is an icon and a word, 44
+// points high.
 const newPage = el("button", { class: "btn", attrs: { type: "button", id: "page-new" } }, [canvasIcon("plus", true), "New page"]);
 // The page's name heads the menu; pressing it renames the page.
 const pageName = el("span", { class: "page-name-t" });
@@ -4113,31 +4118,9 @@ const renameForm = el("form", { class: "field rename", attrs: { id: "rename-form
   el("button", { class: "btn quiet", text: "Cancel", attrs: { type: "button", id: "rename-cancel" } }),
 ]);
 renameForm.hidden = true;
-// Under the page's name, its project as a chip that opens Projects (projects-menu.ts).
-const projectsMenu = createProjectsMenu({
-  page,
-  pageName: () => pageLabel(current()),
-  get: getJson,
-  post: postJson,
-  announce,
-  say,
-  note: (words, actions, closeMenu = true) => {
-    if (closeMenu && shell.isOpen) shell.close();
-    showAppletNote(words, actions);
-  },
-  menuOpens: () => shell.opens,
-  hideNote: () => hideAppletNote(),
-  changed: () => paintPages(),
-  showPages: () => {
-    pagesMore.open = true;
-  },
-  now: () => Date.now(),
-});
-const pageHead = el("div", { class: "page-head" }, [renameButton, renameForm, projectsMenu.chip, projectsMenu.view]);
-const pagesMore = el("details", { class: "more", attrs: { id: "pages" } }, [
-  el("summary", {}, [canvasIcon("pages"), el("span", { class: "t" }, [el("b", { text: "Pages" }), pagesNote])]),
-  el("div", { class: "body" }, [pageList]),
-]);
+// Under the page's name, its project as a quiet chip that leads to that project in the Library (note-project.ts).
+const noteProject = createNoteProject({ page, get: getJson, post: postJson });
+const pageHead = el("div", { class: "page-head" }, [renameButton, renameForm, noteProject.chip]);
 
 const toolsSwitch = setRow("Tools on the page", "Off is zen: only this button", (t, n) => switchButton("tools-switch", t, n));
 
@@ -4145,6 +4128,8 @@ const canvasNote = el("p", { class: "small muted", attrs: { id: "canvas-note" } 
 canvasNote.hidden = true;
 const convertViewButton = el("button", { class: "btn", text: "Convert everything in view", attrs: { type: "button", id: "convert-view" } });
 const clearButton = el("button", { class: "btn quiet", text: "Clear this page", attrs: { type: "button", id: "clear-page", "aria-expanded": "false", "aria-controls": "clear-ask" } });
+// Deletes this page at once, with Undo (deletePage); it stays under Recently deleted for 30 days.
+const deleteHereButton = el("button", { class: "btn quiet danger", text: "Delete this page", attrs: { type: "button", id: "page-delete-here" } });
 const clearQuestionLine = el("p", { attrs: { id: "clear-question" } });
 const clearAsk = el("div", { class: "note bad clear-ask", attrs: { id: "clear-ask", role: "group", "aria-labelledby": "clear-question" } }, [
   el("div", {}, [
@@ -4162,8 +4147,8 @@ const portalSection = el("section", { class: "portals", attrs: { "aria-labelledb
 ]);
 portalSection.hidden = true;
 const pageMore = el("details", { class: "more", attrs: { id: "page-more" } }, [
-  el("summary", {}, ["This page ", el("span", { class: "muted small", text: "convert all, portals, clear" })]),
-  el("div", { class: "body" }, [canvasNote, el("div", { class: "btns" }, [convertViewButton, clearButton]), clearAsk, portalSection]),
+  el("summary", {}, ["This page ", el("span", { class: "muted small", text: "convert all, portals, clear, delete" })]),
+  el("div", { class: "body" }, [canvasNote, el("div", { class: "btns" }, [convertViewButton, clearButton, deleteHereButton]), clearAsk, portalSection]),
 ]);
 
 // Paper, on the first level: this page's colour and ruling, and "Use for new pages".
@@ -4267,7 +4252,7 @@ const notebookMore = el("details", { class: "more", attrs: { id: "nb-more" } }, 
     toolGrid,
     swatches,
     editRow,
-    el("ul", { class: "rows nb-rows" }, [el("li", {}, [toolsSwitch.row]), el("li", {}, [pageMore]), el("li", {}, [settingsMore]), el("li", {}, [projectsMenu.deleted])]),
+    el("ul", { class: "rows nb-rows" }, [el("li", {}, [toolsSwitch.row]), el("li", {}, [pageMore]), el("li", {}, [settingsMore])]),
   ]),
 ]);
 shell.top([pageHead]);
@@ -4275,7 +4260,6 @@ shell.tools(
   [
     el("ul", { class: "rows nb-rows first" }, [
       el("li", {}, [newPage]),
-      el("li", {}, [pagesMore]),
       el("li", {}, [toolButton("section", false)]),
       el("li", {}, [el("div", { class: "btns undo-row" }, [undoRedo("undo", false), undoRedo("redo", false)])]),
       el("li", {}, [paperMore]),
@@ -4564,8 +4548,9 @@ const DELETE_UNDO_MS = 8000;
 /** A delete of the open page, carried to the page opened next so its Undo stands there: { id, title, until }. */
 const UNDO_DELETE_KEY = "lara-undo-delete";
 
-/** Recently deleted (in Pages), Erased ink (in More) and the deleted page's banner (page-safety-view.ts). */
+/** Recently deleted and Erased ink (in More) and the deleted page's banner, with its way back to the Library (page-safety-view.ts). */
 const pageSafety = mountPageSafety({
+  library: libraryHref({ from: page }),
   page,
   get: getJson,
   post: postJson,
@@ -4576,23 +4561,16 @@ const pageSafety = mountPageSafety({
   pull: () => pullInk(),
 });
 appletNote.after(pageSafety.banner);
-pagesMore.querySelector(".body")?.append(pageSafety.deleted);
-notebookMore.querySelector(".nb-rows")?.append(el("li", {}, [pageSafety.erased]));
+notebookMore.querySelector(".nb-rows")?.append(el("li", {}, [pageSafety.deleted]), el("li", {}, [pageSafety.erased]));
 /** A deleted page takes no ink: its pen and finger strokes are refused before they start. */
 function pageGoneNow(): boolean {
   return pageSafety.gone;
 }
-// The page opened last on this device is where the notebook opens next (page-start.ts).
+// The page opened last on this device: the Library's Continue (library-data.ts continueOf).
 void deviceKeep.set(LAST_PAGE_KEY, page);
 
-/** The pages, most recent first: a name each, sparse; its options (⋯, or a long press on the name) rename or delete it. */
+/** The page's name where it shows (the menu's head, the tab), and portals named by the pages they lead to. */
 function paintPages(): void {
-  const kept = pages;
-  // The Pages row lists the pages of the project the menu is in (projects-menu.ts).
-  const shown = kept.filter((p) => projectsMenu.holds(p.id)).sort((a, b) => b.updated - a.updated || b.created - a.created);
-  pageList.replaceChildren(...shown.map((p) => pageRow(p, kept.length)));
-  if (shown.length === 0) pageList.append(el("li", { class: "small muted page-none", text: "No pages in " + projectsMenu.currentName() + " yet. New page puts one here." }));
-  pagesNote.textContent = projectsMenu.pagesWords(shown.length);
   pageName.textContent = pageLabel(current());
   renameButton.setAttribute("aria-label", "This page: " + pageLabel(current()) + ". Rename");
   document.title = "Lära: " + pageLabel(current());
@@ -4604,72 +4582,6 @@ function paintPages(): void {
     if (p) c.setAttribute("aria-label", portalWords(p));
   }
   renderPortalList();
-}
-
-/** One page in the list: its name opens it; its options rename it or delete it (with Undo). The last page can be deleted too: a fresh one is made. */
-function pageRow(p: PageInfo, count: number): HTMLElement {
-  const label = pageLabel(p);
-  const a = el("a", { class: "row", attrs: { href: "?page=" + encodeURIComponent(p.id) } }, [el("span", { class: "t" }, [el("b", { text: label })])]);
-  if (p.id === page) a.setAttribute("aria-current", "page");
-  const actsId = "page-acts-" + p.id;
-  const opts = el("button", { class: "btn icon quiet", attrs: { type: "button", "aria-label": "Options for " + label, "aria-expanded": "false", "aria-controls": actsId, "data-act": "page-options" } }, [canvasIcon("more", true)]);
-  const rename = el("button", { class: "btn quiet", text: "Rename", attrs: { type: "button", "data-act": "page-rename-row" } });
-  const remove = el("button", { class: "btn quiet danger", text: "Delete", attrs: { type: "button", "data-act": "page-delete" } });
-  const acts = el("div", { class: "btns page-acts", attrs: { id: actsId, "data-count": String(count) } }, [rename, remove]);
-  acts.hidden = true;
-  const li = el("li", { class: "page-row" }, [el("div", { class: "page-line" }, [a, opts]), acts]);
-  const toggle = (open: boolean): void => {
-    acts.hidden = !open;
-    opts.setAttribute("aria-expanded", String(open));
-  };
-  opts.addEventListener("click", () => toggle(opts.getAttribute("aria-expanded") !== "true"));
-  // A long press on the name opens its options instead of the page (as a swipe would on a phone list).
-  let press: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | null = null;
-  let pressed = false;
-  a.addEventListener("pointerdown", (e) => {
-    pressed = false;
-    press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
-      pressed = true;
-      toggle(true);
-      rename.focus();
-    }, 500) };
-  });
-  const endPress = (): void => {
-    if (press) clearTimeout(press.timer);
-    press = null;
-  };
-  a.addEventListener("pointermove", (e) => {
-    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) endPress();
-  });
-  a.addEventListener("pointerup", endPress);
-  a.addEventListener("pointercancel", endPress);
-  a.addEventListener("contextmenu", (e) => e.preventDefault());
-  a.addEventListener("click", (e) => {
-    if (!pressed) return;
-    e.preventDefault();
-    pressed = false;
-  });
-  rename.addEventListener("click", () => {
-    const input = el("input", { attrs: { type: "text", maxlength: "200", autocomplete: "off", "aria-label": "New name for " + label } });
-    input.value = p.title;
-    const form = el("form", { class: "field rename" }, [input, el("button", { class: "btn primary", text: "Save", attrs: { type: "submit" } }), el("button", { class: "btn quiet", text: "Cancel", attrs: { type: "button" } })]);
-    form.querySelector<HTMLButtonElement>('button[type="button"]')!.addEventListener("click", () => paintPages());
-    form.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      paintPages();
-    });
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      void renamePage(p.id, input.value);
-    });
-    acts.replaceChildren(form);
-    input.focus();
-    input.select();
-  });
-  remove.addEventListener("click", () => void deletePage(p));
-  return li;
 }
 
 async function renamePage(id: string, title: string): Promise<boolean> {
@@ -4691,11 +4603,13 @@ async function renamePage(id: string, title: string): Promise<boolean> {
  * (page-safety.ts); none left, a fresh page is made there. Its Undo stands on the page opened next.
  */
 async function deletePage(p: PageInfo): Promise<void> {
+  if (p.id === page) deletedHere = true;
   // keepalive: a delete in flight when the person leaves is still sent (inside ro it is the device's own log).
   const answer = await fetchForSync(removePagePath(p.id), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", keepalive: true })
     .then((res) => ({ status: res.status as number | null, body: null as unknown }))
     .catch(() => ({ status: null, body: null }));
   if (!ok(answer)) {
+    deletedHere = false;
     say(answer.status === 404 ? "Lära on your Mac cannot delete pages yet." : "The page was not deleted. Try again.");
     return;
   }
@@ -4707,12 +4621,12 @@ async function deletePage(p: PageInfo): Promise<void> {
     offerUndoDelete({ id: p.id, title: pageLabel(p), until }, false);
     return;
   }
-  const next = nextPageAfterDelete(pages.filter((x) => projectsMenu.holds(x.id)), new Set([p.id]));
+  const next = nextPageAfterDelete(pages.filter((x) => noteProject.holds(x.id)), new Set([p.id]));
   let open = "open" in next ? next.open : null;
   if (open === null) {
-    const made = await postJson(API_PAGES, "{}");
+    const made = await postJson(API_PAGES, JSON.stringify({ title: newNoteTitle(new Date()) }));
     const fresh = ok(made) ? parsePageReply(made.body) : undefined;
-    if (fresh) await projectsMenu.placeNewPage(fresh.id);
+    if (fresh) await noteProject.placeNewPage(fresh.id);
     open = fresh?.id ?? null;
   }
   sessionSet(UNDO_DELETE_KEY, JSON.stringify({ id: p.id, title: pageLabel(p), until }));
@@ -4736,7 +4650,7 @@ function offerUndoDelete(d: { readonly id: string; readonly title: string; reado
     const answer = await postJson(restorePagePath(d.id), "{}");
     hideAppletNote();
     if (!ok(answer)) {
-      say("The page was not brought back. It is in ≡ › Pages › Recently deleted.");
+      say("The page was not brought back. It is under Recently deleted in the Library.");
       return;
     }
     announce(d.title + " is back.");
@@ -4772,14 +4686,16 @@ async function loadPages(): Promise<void> {
 
 newPage.addEventListener("click", async () => {
   newPage.disabled = true;
-  const answer = await postJson(API_PAGES, "{}");
+  const answer = await postJson(API_PAGES, JSON.stringify({ title: newNoteTitle(new Date()) }));
   const made = ok(answer) ? parsePageReply(answer.body) : undefined;
-  // A new page lands in the project the menu is in; if that write fails, the page is in Notes and opens all the same.
-  if (made) await projectsMenu.placeNewPage(made.id);
+  // A new page lands in this page's project, named as the Library names a new note; if the move fails, it is in Notes and opens all the same.
+  if (made) await noteProject.placeNewPage(made.id);
   newPage.disabled = false;
   if (made) return location.assign("?page=" + encodeURIComponent(made.id));
   say(answer.status === 404 ? "Lära on your Mac cannot make new pages yet." : "The new page was not made. Try again.");
 });
+
+deleteHereButton.addEventListener("click", () => void deletePage(current()));
 
 renameButton.addEventListener("click", () => {
   renameForm.hidden = false;
@@ -4903,11 +4819,11 @@ function keepNow(): void {
       // One job that throws leaves the others to run; the keeper counts its own failures.
     }
   }
-  thumbnails.settled(page, thumbSnapshot);
+  if (!pageGoneNow() && !deletedHere) thumbnails.settled(page, thumbSnapshot);
 }
 
 /** What the Library's preview of this page shows: the ink, the sections and the paper (library-thumbs.ts draws it). */
-const thumbSnapshot = (): ThumbSnapshot => ({ strokes: board.strokes.all(), regions: [...regions.values()], paper: paperBg(paperChoice.colour), ink: (c) => inkColour(c, colours) });
+const thumbSnapshot = (): ThumbSnapshot => ({ strokes: board.strokes.all(), regions: [...regions.values()], paper: paperBg(paperChoice.colour), pattern: paperKind, show: showOf, ink: (c) => inkColour(c, colours) });
 
 /** The page goes away, or out of sight: what idle time has not done is started now, and the unsent leave once more. */
 function leavePage(): void {
@@ -4919,7 +4835,8 @@ function leavePage(): void {
     keepView();
   }
   keeper.leave();
-  thumbnails.pageLeft(page, thumbSnapshot);
+  // A deleted page has no preview: the Library lists it no more (the server refuses one).
+  if (!pageGoneNow() && !deletedHere) thumbnails.pageLeft(page, thumbSnapshot);
 }
 
 let syncSaid = "";
@@ -5323,7 +5240,7 @@ if (appletParts() !== null) {
   addEventListener("applet-sync", (e) => {
     const d = (e as CustomEvent<AppletStatus>).detail;
     if (device instanceof LogInk) device.noteStatus(d);
-    if ((d?.pulled ?? 0) > 0) void pullInk().then(() => Promise.all([refreshCanvas(), loadPages(), projectsMenu.load()]));
+    if ((d?.pulled ?? 0) > 0) void pullInk().then(() => Promise.all([refreshCanvas(), loadPages(), noteProject.load()]));
     sayFirstOpen(d ?? null);
     showSync();
   });
@@ -5350,7 +5267,7 @@ async function start(): Promise<void> {
     penSeen = penSeen || deviceKeep.get(PEN_SEEN_KEY) === "1";
     paintMoreSettings();
   });
-  const [settingsAnswer, canvasAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(canvasPath(page)), pullInk(), loadPages(), loadReader(), projectsMenu.load(), deviceKeep.load(PAPER_NEW_KEY)]);
+  const [settingsAnswer, canvasAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(canvasPath(page)), pullInk(), loadPages(), loadReader(), noteProject.load(), deviceKeep.load(PAPER_NEW_KEY)]);
   if (ok(settingsAnswer)) {
     settingsOnServer = true;
     settings = parseSettings(settingsAnswer.body);

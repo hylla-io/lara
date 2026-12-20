@@ -1,7 +1,8 @@
 /**
  * The notebook's safety nets for pages, as DOM (the data is page-safety.ts):
  *
- * - "Recently deleted", inside ≡ › Pages: pages deleted in the last 30 days, each with Restore. Hidden while none is.
+ * - "Recently deleted", inside ≡ › More: pages deleted in the last 30 days, each with Restore. Hidden while none is.
+ *   (The Library lists the same under its own Recently deleted.)
  * - "Erased ink", inside ≡ › More: this page's ink hidden by undo or the eraser, by time ("2 strokes, 3 minutes ago"),
  *   each with Bring back. Read when opened.
  * - The deleted page's banner: a page opened by its link after it was deleted says so, with Restore, and takes no ink.
@@ -14,6 +15,8 @@ import { type DeletedPage, deletedPageWords, erasedPath, erasedWords, parseErase
 
 export interface PageSafetyDeps {
   readonly page: string;
+  /** The way back to the Library from the deleted page's banner. */
+  readonly library: string;
   readonly get: (path: string) => Promise<Answer>;
   readonly post: (path: string, body: string) => Promise<Answer>;
   readonly announce: (words: string) => void;
@@ -26,7 +29,7 @@ export interface PageSafetyDeps {
 }
 
 export interface PageSafety {
-  /** Recently deleted, for the Pages row's body. */
+  /** Recently deleted, for More. */
   readonly deleted: HTMLDetailsElement;
   /** Erased ink, for More. */
   readonly erased: HTMLDetailsElement;
@@ -54,7 +57,7 @@ export function mountPageSafety(deps: PageSafetyDeps): PageSafety {
   const restoreHere = el("button", { class: "btn primary", text: "Restore", attrs: { type: "button", "data-act": "page-restore-here" } });
   const banner = el("section", { class: "page-gone", attrs: { id: "page-gone", role: "region", "aria-labelledby": "page-gone-h" } }, [
     el("div", { class: "t" }, [el("b", { text: "This page was deleted.", attrs: { id: "page-gone-h" } }), el("span", { class: "small muted", text: "Its ink is kept. Restore it to write here." })]),
-    restoreHere,
+    el("div", { class: "btns" }, [restoreHere, el("a", { class: "btn quiet", text: "Library", attrs: { href: deps.library, "data-act": "page-gone-library" } })]),
   ]);
   banner.hidden = true;
   let gone = false;

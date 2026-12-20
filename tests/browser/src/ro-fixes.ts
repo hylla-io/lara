@@ -24,7 +24,7 @@ import { HostState, hostPage as logHostPage } from "./applet-log.ts";
 import { startModelsServer } from "./models.ts";
 import { fakeAgent } from "./page-agent.ts";
 import { ensureProject } from "./projects.ts";
-import { closeMenu, openMenu, PANEL } from "./notebook.ts";
+import { openMenu, PANEL } from "./notebook.ts";
 import { startServer } from "./server.ts";
 import { roughTriangle, strokeJson } from "../../../apps/lara-delat/src/agent-fixture.ts";
 
@@ -442,19 +442,15 @@ export async function roFixesSteps(suite: Suite, browser: Browser, base: string,
   }
 
   // ---- Projects: a late delete answer leaves the menu opened since alone ----
-  await suite.step("projects: a delete answered late (a slow link) does not close the menu opened again since", async () => {
+  await suite.step("projects: a delete answered late (a slow link) does not close the Library's menu opened again since", async () => {
     const ctx = await browser.newContext({ viewport: IPAD, hasTouch: true, deviceScaleFactor: 2 });
     const page = await ctx.newPage();
     const watch = watchPage(page);
     const a = await ensureProject(page, base, "Slow A");
     const b = await ensureProject(page, base, "Slow B");
-    await page.goto(base + "/?page=ro-slow");
-    await page.locator("#ink").waitFor();
-    await openMenu(page);
-    await page.locator("#project-chip").waitFor({ state: "visible" });
-    await page.click("#project-chip");
-    await page.locator("#projects").waitFor({ state: "visible" });
-    // The delete's answer is held until the menu has been closed and opened again.
+    await page.goto(base + "/");
+    await page.locator("html[data-library-ready]").waitFor({ state: "attached" });
+    // The delete's answer is held until another project's options have been opened.
     let release: (() => Promise<void>) | null = null;
     let heldNow: () => void = () => undefined;
     const held = new Promise<void>((resolve) => (heldNow = resolve));
@@ -462,25 +458,23 @@ export async function roFixesSteps(suite: Suite, browser: Browser, base: string,
       release = () => route.continue();
       heldNow();
     });
-    await page.click('[data-act="project-options"][data-for="' + a + '"]');
-    await page.click("#project-acts-" + a + ' [data-act="project-delete"]');
+    await page.locator('#lib-side [data-place="' + a + '"]').click({ button: "right" });
+    await page.click('#lib-menu [data-act="project-delete"]');
     await held;
-    await closeMenu(page);
-    await openMenu(page);
-    if ((await page.getAttribute("#project-chip", "aria-expanded")) !== "true") await page.click("#project-chip");
-    await page.click('[data-act="project-options"][data-for="' + b + '"]');
-    await page.locator("#project-acts-" + b).waitFor({ state: "visible" });
-    const focusBefore = await page.evaluate(() => document.activeElement?.getAttribute("data-for") ?? document.activeElement?.id ?? "");
+    await page.locator('#lib-side [data-place="' + b + '"]').click({ button: "right" });
+    await page.locator('#lib-menu:not([hidden]) [data-act="project-rename"]').waitFor();
+    const focusBefore = await page.evaluate(() => document.activeElement?.getAttribute("data-act") ?? document.activeElement?.id ?? "");
     await release!();
     await page.unroute("**/api/projects/entry");
     // The late answer: the project is gone from the list and Undo is offered, but the menu opened since stays.
-    await eventually("the delete answered", async () => (await page.locator('[data-act="project-options"][data-for="' + a + '"]').count()) === 0, 10000);
-    await page.locator('[data-act="undo-project-delete"]').waitFor({ state: "attached" });
-    assert(await page.locator(PANEL).isVisible(), "the late answer closed the menu opened since");
-    assert(await page.locator("#project-acts-" + b).isVisible(), "the late answer closed the other project's options");
-    const focusAfter = await page.evaluate(() => document.activeElement?.getAttribute("data-for") ?? document.activeElement?.id ?? "");
+    await eventually("the delete answered", async () => (await page.locator('#lib-side [data-place="' + a + '"]').count()) === 0, 10000);
+    await page.locator('#lib-toast [data-act="undo-project-delete"]').waitFor({ state: "attached" });
+    assert(await page.locator("#lib-menu").isVisible(), "the late answer closed the menu opened since");
+    assert(((await page.getAttribute("#lib-menu", "aria-label")) ?? "").includes("Slow B"), "the menu is not Slow B's any more");
+    const focusAfter = await page.evaluate(() => document.activeElement?.getAttribute("data-act") ?? document.activeElement?.id ?? "");
     assert(focusAfter === focusBefore, "the late answer took the focus: " + focusBefore + " -> " + focusAfter);
     await page.screenshot({ path: join(shots, "ro-projects-late-delete.png") });
+    await page.keyboard.press("Escape");
     noErrors(watch, "late delete");
     await ctx.close();
   });

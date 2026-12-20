@@ -7,6 +7,7 @@
 import { DEFAULT_PROJECT, type Project } from "parm";
 import type { PageInfo } from "./api.ts";
 import type { SearchHit } from "./canvas-api.ts";
+import { startPage } from "./page-safety.ts";
 import { projectById, projectOfKey, type ProjectsState } from "./projects-data.ts";
 
 export const API_LIBRARY = "/api/library";
@@ -40,8 +41,6 @@ export interface ViewPrefs {
 export const VIEW_KEY = "lara-library-view";
 /** The project the Library showed last on this device. */
 export const PLACE_KEY = "lara-library-project";
-/** The note opened last on this device: the Library's first tile continues it. */
-export const LAST_NOTE_KEY = "lara-last-note";
 export const DEFAULT_VIEW: ViewPrefs = { layout: "tiles", sort: "changed" };
 export const SORT_WORDS: Readonly<Record<SortBy, string>> = { changed: "Last changed", created: "Date made", name: "Name" };
 export const LAYOUT_WORDS: Readonly<Record<Layout, string>> = { tiles: "Tiles", list: "List" };
@@ -147,6 +146,15 @@ export interface Shelf {
   readonly next: Note | null;
   /** The rest: pinned ones first (each group in the chosen order). */
   readonly rest: readonly Note[];
+}
+
+/**
+ * The note to continue, by the notebook's start rule (page-safety.ts startPage): the one last opened on this device
+ * while it is live, else the most recently changed live note; none when there is no note.
+ */
+export function continueOf(notes: readonly Pick<Note, "id" | "title" | "created" | "updated" | "strokes">[], last: string | null): string | null {
+  const choice = startPage({ asked: null, live: notes, lastOpened: last });
+  return "open" in choice ? choice.open : null;
 }
 
 /** The notes of a view in the order shown: Continue, then pinned, then the others, each note once. */

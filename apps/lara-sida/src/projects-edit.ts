@@ -1,7 +1,6 @@
 /**
- * The pieces of a project's options that the notebook's menu (projects-menu.ts) and the Library
- * (library-page.ts) both show: the colour swatches, the icon choices, and what a refused write says.
- * One place, so the two never differ.
+ * The pieces of a project's options the Library (library-page.ts) shows: the colour swatches, the
+ * icon choices, and what a refused write says.
  */
 import { COLOURS, type Colour, type Icon, ICONS, type Project } from "parm";
 import type { Answer } from "./dom.ts";

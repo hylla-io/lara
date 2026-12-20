@@ -89,7 +89,7 @@ describe("the engine", () => {
     const v = viewFromEntries(log.entries, "p1");
     expect(v.regions[0]!.rect.x).toBe(710);
     expect(v.strokes.map((s) => s.id)).not.toContain("w1");
-    expect(foldChanges(log.entries, "p1").at(-1)!.text).toBe("you moved section 1 right 120");
+    expect(foldChanges(log.entries, "p1").at(-1)!.text).toBe("you moved section 1 to the right");
     await undoTurn(log, "p1", "td1");
     const w = viewFromEntries(log.entries, "p1");
     expect(w.regions[0]!.rect.x).toBe(590);

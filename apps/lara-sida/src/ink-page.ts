@@ -29,12 +29,12 @@ import {
   parseCanvas, parsePortalReply, parseRegionReply, parseSettings, type Portal, portalBody, portalDeletePath, type Region, regionBody, regionDeletePath, type RegionResult,
   resultPath, type ResultVersion, type Settings, settingsBody, type SettingsPatch, supportFor, type Want, withSettingsPatch,
 } from "./canvas-api.ts";
-import { appletParts, isUnreachable, syncRound, SYNC_FIRST_MS, type AppletStatus } from "./applet-boot.ts";
+import { appletParts, syncRound, SYNC_FIRST_MS, type AppletStatus } from "./applet-boot.ts";
 import { addLeanWaiting, convertOnDevice, LEAN_WAITING_KEY, readLeanWaiting } from "./device-convert.ts";
 import { type DeviceHost, deviceModel, deviceState } from "./device-models.ts";
 import { CHOOSE_CONNECTION_LINE, NO_CONNECTION_LINE } from "./device-settings.ts";
 import { DeviceInk, syncMark } from "./canvas-device.ts";
-import { appletSyncWords, LogInk, type PageInk } from "./log-ink.ts";
+import { appletSyncWords, firstOpenWords, LogInk, type PageInk } from "./log-ink.ts";
 import { inApplet, macReachable, mediaSrc, NEEDS_MAC, onMacChange, send, type SendInit } from "./transport.ts";
 import { InkKeeper } from "./canvas-keeper.ts";
 import { DirtyTiles } from "./canvas-tiles.ts";
@@ -83,7 +83,10 @@ import { deviceKeep } from "./device-keep.ts";
 import { installFingerHint } from "./finger-hint.ts";
 import { FINGER_HINT_KEY, fingerStyle, FRAME_BAND_PX, insideAny, isPhoneSized, type KeepOutRect, nearOutline, touchEnvOf } from "./touch-rules.ts";
 import { watchHostOverlays } from "./host-overlays.ts";
+import { boxAround, duplicateMove } from "./duplicate-place.ts";
 import { readByWords } from "./read-by.ts";
+import { routeApart } from "./route-words.ts";
+import { routeDetails } from "./route-view.ts";
 import { noteExplainers, pageNote, sectionNote } from "./note-ask.ts";
 import { micIcon, mountSpeechButton, type SpeechButton } from "./speech-button.ts";
 import { EXPLAINERS_PAGE, explainersCount, keptHash, makeHref } from "./explainer-data.ts";
@@ -1817,7 +1820,9 @@ function fillRegionMenu(id: string): void {
       closeRegionMenu(true);
       void convert(r.id, pick.want);
     });
-    parts.push(list, go, el("p", { class: "goes", text: goesLine(pick.want, reader), attrs: { id: "region-menu-goes" } }));
+    // Where the picture goes, high: the model; OpenRouter and the companies behind a closed "Where it goes".
+    const goes = routeApart(goesLine(pick.want, reader));
+    parts.push(list, go, el("p", { class: "goes", text: goes.head, attrs: { id: "region-menu-goes" } }), ...(goes.route !== null ? [routeDetails(goes.route)] : []));
   }
   const remove =
     n === 0
@@ -1980,7 +1985,8 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
     primary.classList.add("primary");
   }
   const sum = steps ? stepsSummary(steps.check) : res.kind === "lean" && res.lean ? leanWords(res.lean, res.note) : "";
-  if (primary || sum) card.append(el("div", { class: "result-foot" }, [el("span", { class: "k", text: sum }), ...(primary ? [primary] : [])]));
+  // No summary, no empty line beside the action.
+  if (primary || sum) card.append(el("div", { class: "result-foot" }, [...(sum ? [el("span", { class: "k", text: sum })] : []), ...(primary ? [primary] : [])]));
 
   // More, closed: the source, a second action, and who checked.
   const extra: HTMLElement[] = [];
@@ -2002,13 +2008,21 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
     extra.push(row);
   }
   const who: string[] = [];
-  // The model that read it, as the reader named it (a fallback model when the first was busy), else the reader set up now.
-  if (r.strokeIds.length > 0 && res.kind !== "image" && (r.model !== undefined || reader?.ready)) who.push(r.model !== undefined ? readByWords(r.model, r.via, r.cost) : "Read by " + (reader?.ready ? reader.name : "") + ".");
+  // The model that read it, as the reader named it (a fallback model when the first was busy), else the reader set up now;
+  // who served it behind a closed "Where it goes".
+  let route: string | null = null;
+  if (r.strokeIds.length > 0 && res.kind !== "image" && (r.model !== undefined || reader?.ready)) {
+    const now = routeApart("Read by " + (reader?.ready ? reader.name : "") + ".");
+    const read = r.model !== undefined ? readByWords(r.model, r.via, r.cost) : { line: now.head, route: now.route };
+    who.push(read.line);
+    route = read.route;
+  }
   if (steps) who.push("Steps checked by the math service on your Mac. It says only whether each line follows.");
   if (res.kind === "image") who.push("Kept on your Mac as a picture; no model read it.");
   const settled = res.kind === "lean" && res.lean ? leanTruthBy(res.lean) : null;
   if (settled !== null) who.push(settled);
   if (who.length > 0) extra.push(el("p", { class: "small muted", text: who.join(" ") }));
+  if (route !== null) extra.push(routeDetails(route));
   // A Lean note that the summary already says is not said again.
   if (res.note && !(res.kind === "lean" && res.lean && leanReason(res.note) !== null)) extra.push(el("p", { class: "small muted", text: res.note }));
   // Shown another way than plain (in the person's hand): one line that the text is unchanged, and the way back.
@@ -2157,7 +2171,7 @@ function openEditor(r: Region, card: HTMLElement, value: string, doubt: number |
     form.append(row);
   }
   const typed = isTextBlock(r);
-  if (typed && input instanceof HTMLTextAreaElement) form.append(el("div", { class: "row" }, [highlightButton(input)]), el("p", { class: "note", text: "Math goes between dollar signs, as $x^2$." }));
+  if (typed && input instanceof HTMLTextAreaElement) form.append(el("div", { class: "row" }, [highlightButton(input)]), el("p", { class: "note", text: TYPED_MATH_NOTE }));
   // A typed block takes speech too: the words land at the caret.
   let mic: SpeechButton | null = null;
   // Asked once, beside the editor: it never stops the save, and no answer sends no reason.
@@ -2325,6 +2339,9 @@ function closeNewText(focusCanvas: boolean): void {
   if (focusCanvas) canvasEl.focus();
 }
 
+/** Under a text box: how typed math is written, with what it becomes. */
+const TYPED_MATH_NOTE = "To type math, put it between dollar signs: $x^2$ becomes x².";
+
 function openTextAt(at: { x: number; y: number }): SpeechButton | undefined {
   if (!canKeepSections()) return void say("Text blocks need a newer Lära on your Mac.");
   closeNewText(false);
@@ -2338,7 +2355,7 @@ function openTextAt(at: { x: number; y: number }): SpeechButton | undefined {
     el("label", { text: "Text", attrs: { for: "new-text" } }),
     input,
     row,
-    el("p", { class: "note", text: "Math goes between dollar signs, as $x^2$." }),
+    el("p", { class: "note", text: TYPED_MATH_NOTE }),
   ]);
   const mic = mountSpeechButton(input, { before: highlight, after: row, context: pageText });
   cancel.addEventListener("click", () => closeNewText(true));
@@ -3123,10 +3140,17 @@ must<HTMLButtonElement>("#select-duplicate").addEventListener("click", () => {
   if (selSections.size === 0 || movingTurn || agentUi === null) return;
   const words = "Duplicated " + selectionWords(selSections.size, selected.size).replace(/ selected$/u, "") + ". Undo takes the copy away.";
   const before = new Set(regions.keys());
-  // The copy just below and to the right, by the same few points on the screen at any zoom.
-  const d = Math.round((24 / view.scale) * 100) / 100;
+  // The copy clear of the original: below it by its own height and a gap of a few points on the screen at any zoom,
+  // else to its right, and in view (duplicate-place.ts).
+  const what = boxAround([...selSections].flatMap((id) => (regions.has(id) ? [regions.get(id)!.rect] : [])));
+  if (what === null) return;
+  const seen = visibleRect(view, size());
+  // The select bar along the bottom covers the paper under it: the copy stays above it.
+  const bar = must<HTMLElement>("#select-bar").getBoundingClientRect().height;
+  const under = bar > 0 ? (bar + 16) / view.scale : 0;
+  const { dx, dy } = duplicateMove(what, { x: seen.minX, y: seen.minY, w: seen.maxX - seen.minX, h: Math.max(0, seen.maxY - seen.minY - under) }, 24 / view.scale);
   movingTurn = true;
-  void agentUi.pageTurn({ do: "duplicate", items: selectionRefs(), dx: d, dy: d }, words).then((kept) => {
+  void agentUi.pageTurn({ do: "duplicate", items: selectionRefs(), dx, dy }, words).then((kept) => {
     movingTurn = false;
     // The copies are the selection now: a drag moves them off the originals.
     if (kept) setSelection([], [...regions.keys()].filter((id) => !before.has(id)));
@@ -3756,7 +3780,9 @@ function keptOut(e: PointerEvent): boolean {
   return box !== null && nearOutline(toCanvas(view, local(e)), guideCorners(box), FRAME_BAND_PX / view.scale);
 }
 let tapNoteTimer: ReturnType<typeof setTimeout> | null = null;
-/** "Undone" or "Redone" for 600 ms, small at the top; a screen reader hears it from announce. */
+/** How long the chip shows; canvas.css's fade is as long. */
+const TAP_NOTE_MS = 1600;
+/** "Undone" or "Redone" for a second and a half, long enough to read, a quiet chip at the top; a screen reader hears it from announce. */
 function tapToast(words: string): void {
   tapNote.textContent = words;
   tapNote.hidden = false;
@@ -3768,7 +3794,7 @@ function tapToast(words: string): void {
   tapNoteTimer = setTimeout(() => {
     tapNote.hidden = true;
     tapNote.classList.remove("show");
-  }, 600);
+  }, TAP_NOTE_MS);
 }
 
 canvasEl.addEventListener("pointerdown", (e) => {
@@ -5735,18 +5761,19 @@ function initialView(state: { view?: { x: number; y: number; zoom: number } } | 
 
 /**
  * Inside Zephium, the first open: until a sync round has pulled the notebook, the page says it is
- * coming; with the Mac away and nothing pulled, the one calm line. Nothing is moved from Safari:
- * the Mac's log already holds what Safari wrote, and the first pull brings it.
+ * coming. With the Mac away nothing is said: the notebook works here, and an action that needs the
+ * Mac says so itself (log-ink.ts firstOpenWords). Nothing is moved from Safari: the Mac's log
+ * already holds what Safari wrote, and the first pull brings it.
  */
 function sayFirstOpen(s: AppletStatus | null): void {
   const applet = appletParts();
   if (applet === null) return;
-  const empty = applet.board.entries().length === 0;
-  if (!empty || (s !== null && s.lastSync !== null && s.lastError === null)) {
+  const words = firstOpenWords(applet.board.entries().length === 0, s);
+  if (words === null) {
     if (offered === null) hideAppletNote();
     return;
   }
-  showAppletNote(s !== null && isUnreachable(s.lastError) ? NEEDS_MAC : "Getting your notebook from the Mac.");
+  showAppletNote(words);
 }
 
 if (appletParts() !== null) {

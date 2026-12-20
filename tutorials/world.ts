@@ -9,10 +9,9 @@ import { dirname, join } from "node:path";
 import { checkPicture, CHECK_TEXT } from "../apps/lara-delat/src/reader-check.ts";
 import { createVoiceEngine } from "../apps/lara-rost/src/engine.ts";
 import { envWith, fakeFetch, fakeMacRunner, fixedClock } from "../apps/lara-rost/src/testing/fakes.ts";
-import { builtCourse, courseGraph } from "../apps/lara-server/src/course-fixture.ts";
+import { tutorialCourse } from "./course-world.ts";
 import { startServer as startLara } from "../apps/lara-server/src/index.ts";
 import type { Model, Request } from "../packages/uttag/src/index.ts";
-import { FAKE_EXPLAINER } from "../tests/browser/src/explainers.ts";
 import { fakeAgent } from "../tests/browser/src/page-agent.ts";
 import { FAKE_MIC } from "../tests/browser/src/speech.ts";
 import { silentMp3 } from "../tests/browser/src/voices.ts";
@@ -43,21 +42,50 @@ const READ_MODEL = "qwen/qwen3.8-27b";
 const MATH_URL = "http://127.0.0.1:9";
 const IPAD_UA = "Mozilla/5.0 (iPad; CPU OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Mobile/15E148 Safari/604.1";
 
+/**
+ * The name the tutor and the agent go by on screen: what a person would see with a real model chosen. Only the name:
+ * the transport behind it is the fake below, so nothing is called and nothing is paid.
+ */
+export const SHOWN_MODEL = "Claude Sonnet 5.5";
+
+/** The explainer the fake tutor makes, about the section the tutorial "Ask and Explain" asks about. */
+export const TUTORIAL_EXPLAINER = {
+  lara: "explainer", v: 1, title: "Why x squared is an even function", concepts: ["c/function"],
+  gist: "Squaring forgets the sign, so x and −x give the same value.",
+  steps: [
+    { idea: "Here is the graph of $x^2$.", say: "Here is the graph of x squared.", scene: { kind: "graph", x: [-3, 3], curves: [{ fn: "x^2", label: "f" }], points: [{ x: -2, label: "A" }, { x: 2, label: "B" }] } },
+    { idea: "At $x = 2$ and at $x = -2$ it gives 4.", math: "(-2)^2 = 2^2 = 4", say: "At two, and at minus two, it gives four." },
+    { idea: "Squaring forgets the sign, so each side of the graph mirrors the other.", math: "(-x)^2 = x^2", say: "Squaring forgets the sign. So each side mirrors the other." },
+  ],
+  newIdeas: [{ name: "Odd function", why: "the other mirror: f(−x) = −f(x)" }],
+};
+
 const textOf = (r: Request): string => (r.system ?? "") + "\n" + r.messages.map((m) => m.parts.map((p) => (p.type === "text" ? p.text : "")).join("")).join("\n");
 
 /** The tutor: an explainer when asked for one; for a problem a hint first and the answer when asked plainly; else a short answer. */
 function fakeTutor(): Model {
   return {
-    id: "fake-tutor",
+    id: SHOWN_MODEL,
     async complete(request: Request) {
       const asked = request.messages.at(-1)?.parts.map((p) => (p.type === "text" ? p.text : "")).join("") ?? "";
       const all = textOf(request);
       let json: unknown;
-      if (request.tag?.startsWith("explainer")) json = FAKE_EXPLAINER;
-      else if (all.includes("Find the limit") && !asked.endsWith("Please show me the answer.")) json = { blocks: [{ kind: "hint", level: 1, text: "Look for two numbers whose product is $6$." }, { kind: "concept", conceptId: "c/limit", text: "Limit" }] };
-      else if (asked.endsWith("Please show me the answer.")) json = { blocks: [{ kind: "answer", text: "Factor it: $(x - 2)(x - 3) = 0$, so $x = 2$ or $x = 3$." }] };
-      else json = { blocks: [{ kind: "text", text: "Even means $f(-x) = f(x)$. Try $x = 2$ and $x = -2$: both give $4$." }] };
-      return { text: JSON.stringify(json), json, usage: { inputTokens: 900, outputTokens: 80, costUsd: 0.0021 }, model: "fake-tutor" };
+      if (request.tag?.startsWith("explainer")) json = TUTORIAL_EXPLAINER;
+      else if (all.includes("Find the limit") && !asked.endsWith("Please show me the answer.")) json = { blocks: [{ kind: "hint", level: 1, text: "Try $x = 2.9$, then $x = 2.99$. What does $2x$ come close to?" }, { kind: "concept", conceptId: "c/limit", text: "Limit" }] };
+      else if (asked.endsWith("Please show me the answer.")) json = { blocks: [{ kind: "answer", text: "As $x$ comes close to $3$, $2x$ comes close to $2 \\cdot 3 = 6$." }] };
+      else json = { blocks: [{ kind: "text", text: "Even means $f(-x) = f(x)$. Squaring forgets the sign: $(-2)^2 = 2^2 = 4$." }] };
+      return { text: JSON.stringify(json), json, usage: { inputTokens: 900, outputTokens: 80, costUsd: 0.0021 }, model: SHOWN_MODEL };
+    },
+  };
+}
+
+/** The browser suite's fake agent, under the name a person would see. */
+function shownAgent(): Model {
+  const inner = fakeAgent();
+  return {
+    id: SHOWN_MODEL,
+    async complete(request: Request) {
+      return { ...(await inner.complete(request)), model: SHOWN_MODEL };
     },
   };
 }
@@ -134,17 +162,15 @@ export const MAC_OFF_HOST = String.raw`(() => {
 
 export async function startWorld(needs: WorldNeeds = {}): Promise<World> {
   const data = await mkdtemp(join(tmpdir(), "lara-tutorial-"));
-  const files = builtCourse().files;
-  const graph = courseGraph();
-  graph.problems = [...graph.problems, { id: "p/proof-1", statement: [{ kind: "text", text: "Show that the square of every real number is at least zero." }], concepts: ["c/limit"], difficulty: 2, answer: { kind: "proof", value: [{ kind: "text", text: "Cases on the sign." }], check: { method: "person" } }, hints: [], solution: [] } as never];
-  files.set("course-graph.json", JSON.stringify(graph, null, 2) + "\n");
-  for (const [name, text] of files) {
+  for (const [name, text] of tutorialCourse()) {
     const path = join(data, "course", name);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, text);
   }
   // A key that is only a name: the fakes never check it, and nothing reaches a network.
-  const env = envWith({ OPENROUTER_API_KEY: "tutorial-placeholder-not-a-key", FUNDERA_URL: MATH_URL, FUNDERA_SECRET: "tutorial-placeholder-not-a-secret" });
+  // The tutor's choice, as a person makes it in Settings, so its row shows a model and its price; the fake above still
+  // answers, since a tutor given in the options is the one used, and nothing is called.
+  const env = envWith({ OPENROUTER_API_KEY: "tutorial-placeholder-not-a-key", FUNDERA_URL: MATH_URL, FUNDERA_SECRET: "tutorial-placeholder-not-a-secret", LARA_TUTOR: "anthropic:claude-sonnet-5-5", ANTHROPIC_API_KEY: "tutorial-placeholder-not-a-key" });
   const mp3 = silentMp3(77);
   const voiceEngine = await createVoiceEngine({ run: fakeMacRunner({ seconds: 2 }), fetch: fakeFetch(() => new Response(mp3, { status: 200, headers: { "content-type": "audio/mpeg" } })), env, clock: fixedClock, dir: join(data, "rost"), runId: "tutorial", capUsd: 1 });
   const running = await startLara({
@@ -160,7 +186,7 @@ export async function startWorld(needs: WorldNeeds = {}): Promise<World> {
     readModel: READ_MODEL,
     providers: ["wafer", "sail-research", "together"],
     tutorModel: fakeTutor(),
-    agentModel: fakeAgent(),
+    agentModel: shownAgent(),
     voiceEngine,
     speechHarness: false,
   });

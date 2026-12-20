@@ -7,7 +7,7 @@
 /** The owner's speaking pace for the silent fake narration: about 165 words a minute. */
 export const WORDS_PER_MINUTE = 165;
 
-/** A short quiet after each step's narration, so one sentence never runs into the next step's first. */
+/** A short quiet after each step's last sentence, so one chapter never runs into the next. */
 export const STEP_GAP_MS = 600;
 
 /** The shortest a sentence is held, however few its words. */
@@ -33,23 +33,85 @@ export function sentencesOf(say: string): string[] {
     .filter((s) => s !== "");
 }
 
-export interface Pace {
-  /** How long to wait after the step's actions, so the narration ends and the quiet after it passes. */
-  readonly waitMs: number;
-  /** The whole step: its actions and the wait. */
-  readonly slotMs: number;
+/** An action starts this long after its sentence starts: the words are heard first, then the hand moves. */
+export const LEAD_MS = 300;
+
+/** A short breath between two sentences of one step. */
+export const BEAT_GAP_MS = 250;
+
+/** When an action ends after its sentence, its result is held this long before the next sentence starts. */
+export const SETTLE_MS = 450;
+
+export interface BeatPace {
+  /** When the action starts, from the beat's start. */
+  readonly actionAtMs: number;
+  /** When the beat's caption ends: its sentence's end, or the action's settled state when that comes later. */
+  readonly cueEndMs: number;
+  /** When the next beat may start. */
+  readonly endMs: number;
 }
 
 /**
- * A step lasts at least its narration and the gap after it, and its actions at least as long as they take; a hold
- * the script asks for comes on top, to let a result be seen.
+ * One beat's timeline, from its start: the sentence starts at 0, its action LEAD_MS later. The beat lasts its sentence
+ * and the gap after it; an action that takes longer holds the sentence's caption until it has settled, and the next
+ * sentence waits SETTLE_MS more, so the result is seen before it is talked past. A hold comes on top.
  */
-export function paceStep(o: { readonly narrationMs: number; readonly actionMs: number; readonly holdMs?: number; readonly gapMs?: number }): Pace {
-  const gap = o.gapMs ?? STEP_GAP_MS;
+export function paceBeat(o: { readonly audioMs: number; readonly actionMs: number | null; readonly holdMs?: number | undefined; readonly gapMs?: number | undefined; readonly leadMs?: number; readonly settleMs?: number }): BeatPace {
+  const audio = Math.max(0, o.audioMs);
+  const gap = Math.max(0, o.gapMs ?? BEAT_GAP_MS);
   const hold = Math.max(0, o.holdMs ?? 0);
-  const action = Math.max(0, o.actionMs);
-  const waitMs = Math.max(0, o.narrationMs + gap - action) + hold;
-  return { waitMs, slotMs: action + waitMs };
+  const lead = o.actionMs === null ? 0 : Math.max(0, o.leadMs ?? LEAD_MS);
+  const actionEnd = o.actionMs === null ? 0 : lead + Math.max(0, o.actionMs);
+  const late = actionEnd > audio;
+  const cueEndMs = Math.max(audio, actionEnd);
+  const endMs = Math.max(audio + gap, late ? actionEnd + Math.max(0, o.settleMs ?? SETTLE_MS) : 0) + hold;
+  return { actionAtMs: lead, cueEndMs, endMs };
+}
+
+/** The clock a beat is played on: the page's when recording, a fake one in the tests. */
+export interface BeatClock {
+  now(): number;
+  sleep(ms: number): Promise<void>;
+}
+
+export interface BeatRun extends Span {
+  /** When the beat's caption ends (see paceBeat), on the clock. */
+  readonly cueEndMs: number;
+}
+
+/**
+ * Plays one beat. Paced: the sentence starts now (its audio is placed here in the video), the action LEAD_MS later, and
+ * the beat ends as paceBeat says. Not paced (the browser suite): the action runs at once and nothing waits for time.
+ * afterAct runs when the action has settled, before the wait: the step's still is taken there.
+ */
+export async function runBeat(o: {
+  readonly paced: boolean;
+  readonly clock: BeatClock;
+  readonly audioMs: number;
+  readonly act?: () => Promise<void>;
+  readonly afterAct?: () => Promise<void>;
+  readonly holdMs?: number;
+  readonly gapMs?: number;
+}): Promise<BeatRun> {
+  const start = o.clock.now();
+  if (!o.paced) {
+    if (o.act) await o.act();
+    if (o.afterAct) await o.afterAct();
+    const end = o.clock.now();
+    return { startMs: start, endMs: end, cueEndMs: end };
+  }
+  let actionMs: number | null = null;
+  if (o.act) {
+    await o.clock.sleep(LEAD_MS);
+    const at = o.clock.now();
+    await o.act();
+    actionMs = o.clock.now() - at;
+  }
+  if (o.afterAct) await o.afterAct();
+  const pace = paceBeat({ audioMs: o.audioMs, actionMs, holdMs: o.holdMs, gapMs: o.gapMs });
+  const rest = start + pace.endMs - o.clock.now();
+  if (rest > 0) await o.clock.sleep(rest);
+  return { startMs: start, endMs: o.clock.now(), cueEndMs: start + pace.cueEndMs };
 }
 
 export interface Span {
@@ -57,31 +119,38 @@ export interface Span {
   readonly endMs: number;
 }
 
-/** One step as it went in the recording: when it started and ended, and its sentences' lengths in its narration. */
-export interface StepTiming extends Span {
-  readonly say: string;
-  /** Each sentence's length in the step's narration audio, in order; the narration starts with the step. */
-  readonly sentenceMs: readonly number[];
-}
-
 export interface Cue extends Span {
   readonly text: string;
 }
 
-/** Captions: each sentence from where it starts in its step's narration, to its end. */
-export function captionCues(steps: readonly StepTiming[]): Cue[] {
-  const out: Cue[] = [];
-  for (const s of steps) {
-    const sentences = sentencesOf(s.say);
-    if (sentences.length !== s.sentenceMs.length) throw new Error("tutorials: a step has " + sentences.length + " sentences and " + s.sentenceMs.length + " lengths");
-    let at = s.startMs;
-    sentences.forEach((text, i) => {
-      const end = Math.min(at + s.sentenceMs[i]!, s.endMs);
-      out.push({ startMs: at, endMs: Math.max(end, at + 1), text });
-      at = end;
-    });
+/** Captions: one a beat, from where its sentence starts to where its caption ends, never past the next beat's start. */
+export function captionCues(beats: readonly { readonly say: string; readonly startMs: number; readonly cueEndMs: number }[]): Cue[] {
+  return beats.map((b, i) => {
+    const next = beats[i + 1]?.startMs ?? Infinity;
+    const end = Math.min(b.cueEndMs, next);
+    return { startMs: b.startMs, endMs: Math.max(end, b.startMs + 1), text: b.say.trim() };
+  });
+}
+
+/** The sync mark's colour in one video frame: the first beat's (0), the second's (1), or neither (no mark, or a still). */
+export function syncColourOf(r: number, g: number, b: number): 0 | 1 | null {
+  if (r > 150 && g < 110 && b < 110) return 0;
+  if (b > 150 && r < 110 && g < 110) return 1;
+  return null;
+}
+
+/**
+ * Where each beat starts in the video, in seconds: the frame where the sync mark first takes the next beat's colour.
+ * Beats alternate the two colours, so the mark coming back in the same colour (a new page drawn mid-beat) is not a
+ * new beat. Null when fewer beats are found than were played: the caller then keeps the clock's times.
+ */
+export function beatStartsFromMarks(frames: readonly { readonly t: number; readonly colour: 0 | 1 | null }[], beats: number): number[] | null {
+  const out: number[] = [];
+  for (const f of frames) {
+    if (out.length === beats) break;
+    if (f.colour === out.length % 2) out.push(f.t);
   }
-  return out;
+  return out.length === beats ? out : null;
 }
 
 /** A chapter's name: the step's first sentence, without its end mark, cut at a word near 60 characters. */

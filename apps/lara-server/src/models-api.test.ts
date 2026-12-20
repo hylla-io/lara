@@ -108,6 +108,10 @@ describe("the models view", () => {
   test("the voice's price is lara-rost's, marked unverified", () => {
     expect(job(view, "voice").price).toEqual({ kind: "list", words: "$4 per million characters", checked: "2026-12-18", unverified: true });
   });
+
+  test("the voice is shown by its name; its id stays the row's model", () => {
+    expect(job(view, "voice")).toMatchObject({ model: "openrouter:hexgrad/kokoro-82m:af_heart", name: "Heart" });
+  });
 });
 
 describe("a change is checked strictly", () => {

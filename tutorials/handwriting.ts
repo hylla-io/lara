@@ -2,7 +2,7 @@
  * Handwriting for tutorials: a formula written in Lära's built-in hand (handstil, laid out by kvot), as pen strokes in
  * screen points ready to play. The same latex and seed always give the same strokes.
  */
-import { BUILTIN_HAND } from "../packages/handstil/src/index.ts";
+import { BUILTIN_HAND, write } from "../packages/handstil/src/index.ts";
 import { mathInHand } from "../apps/lara-sida/src/hand-math.ts";
 
 export interface PenPoint {
@@ -17,6 +17,15 @@ export function handwritten(latex: string, at: { readonly x: number; readonly y:
   if (m.missing.length > 0) throw new Error("tutorials: the built-in hand has no " + m.missing.join(", "));
   const strokes = m.strokes.map((s) => s.samples.map((p) => ({ x: at.x + p.x, y: at.y + p.y, pressure: Math.min(0.9, Math.max(0.2, p.pressure ?? 0.5)) })));
   return { strokes: strokes.filter((s) => s.length > 0), width: m.width, height: m.height };
+}
+
+/** Words in Lära's built-in hand, the first line's baseline at (x, baseline), letters xHeight points tall. */
+export function handwrittenText(text: string, at: { readonly x: number; readonly baseline: number }, xHeight = 18, seed = 5): { strokes: PenPoint[][]; width: number } {
+  const w = write(text, BUILTIN_HAND, { seed, x: at.x, y: at.baseline, size: xHeight / BUILTIN_HAND.metrics.xHeight, settings: { jitterScale: 0.4 } });
+  if (w.missing.length > 0) throw new Error("tutorials: the built-in hand has no " + w.missing.join(", "));
+  const strokes = w.strokes.map((s) => s.samples.map((p) => ({ x: p.x, y: p.y, pressure: Math.min(0.9, Math.max(0.2, p.pressure ?? 0.5)) }))).filter((s) => s.length > 0);
+  const xs = strokes.flat().map((p) => p.x);
+  return { strokes, width: xs.length === 0 ? 0 : Math.max(...xs) - at.x };
 }
 
 /** A straight line in n steps, pressure rising then falling. */

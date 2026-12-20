@@ -449,7 +449,7 @@ let newVoice: NewVoice | null = null;
 // The making view's chooser: the same one as under the player, opened alone, priced for a typical explainer.
 const makeChooser = mountVoiceView({ root: makePick, get: getJson, post: postJson, unlock: () => undefined, pausePlayer: () => undefined, useNarration: () => undefined, sampleAudio });
 
-/** The one quiet line under Make it: a switch "With voice: af_heart · about $0.006" and Change voice; or why not. */
+/** The one quiet line under Make it: a switch "With voice: Heart · about $0.006" and Change voice; or why not. */
 function renderNewVoice(): void {
   makeVoice.hidden = newVoice === null;
   if (newVoice === null) return;

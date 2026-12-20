@@ -206,9 +206,20 @@ export async function pageAgentSteps(suite: Suite, browser: Browser, shots: stri
             await fingers(page, two);
             await eventually("two fingers take the tidy back", async () => (await neatPaths(page)) === 0);
             await eventually("the ink drawn again", async () => (await paperInk(page, tri.x + 60, tri.y)) > 100);
+            // Taken back: the tidy's one row in the conversation says so.
+            await summon(page);
+            await eventually("the tidy's row says it is taken back", async () => ((await page.locator("#agent-thread .agent-cost").last().textContent()) ?? "").endsWith(" Taken back."));
+            await page.click("#agent-sheet [data-act='close-agent']");
             await fingers(page, [[520, 640], [580, 650], [640, 645]]);
             await eventually("three fingers do it again", async () => (await neatPaths(page)) === 1);
             await eventually("the ink covered again", async () => (await paperInk(page, tri.x + 60, tri.y)) < 40);
+            // Done again: still one row for the tidy, applied, with the cost of its one call; no second row with no cost.
+            await summon(page);
+            await eventually("one row for the tidy done again", async () => !((await page.locator("#agent-thread .agent-cost").last().textContent()) ?? "").includes("Taken back"));
+            const rowsNow = await page.locator("#agent-thread .msg.tutor .agent-cost").allTextContents();
+            assert(rowsNow.length === 1 && rowsNow[0]!.startsWith("This turn cost about $0.01") && rowsNow[0]!.includes("1,920 tokens"), "the conversation after done again: " + JSON.stringify(rowsNow));
+            await page.screenshot({ path: join(shots, name + "-" + scheme + "-agent-done-again.png") });
+            await page.click("#agent-sheet [data-act='close-agent']");
             // The dot shows the ink with one tap, the neat drawing with the next.
             const dot = page.locator("#overlay .neat-handle");
             assert((await dot.getAttribute("aria-label")) === "Neat drawing: show my ink", "the dot's name");
@@ -252,7 +263,7 @@ export async function pageAgentSteps(suite: Suite, browser: Browser, shots: stri
             await page.click("#agent-history-open");
             await page.locator("#agent-history").waitFor({ state: "visible" });
             const rows = await page.locator("#agent-history li > span").allTextContents();
-            for (const want of ["You undid: agent tidied the triangle", "Agent did again: tidied the triangle", "You moved section 1 right 120", "Agent moved section 1 left 120"]) assert(rows.includes(want), "the history lacks " + JSON.stringify(want) + ": " + JSON.stringify(rows));
+            for (const want of ["You undid: agent tidied the triangle", "Agent did again: tidied the triangle", "You moved section 1 to the right", "Agent moved section 1 to the left"]) assert(rows.includes(want), "the history lacks " + JSON.stringify(want) + ": " + JSON.stringify(rows));
             // One line per event: a turn taken back is said by its undo line, not also by its own line marked taken back.
             assert(!rows.some((r) => r.endsWith("(taken back)")), "a taken-back turn is said twice: " + JSON.stringify(rows));
             // The tidy taken back is said once, by its undo line, before it was done again.
@@ -260,10 +271,10 @@ export async function pageAgentSteps(suite: Suite, browser: Browser, shots: stri
             assert(undid > 0 && rows[undid - 1] !== "Agent tidied the triangle", "the tidy taken back still has its own line: " + JSON.stringify(rows));
             await page.screenshot({ path: join(shots, "ipad-light-agent-history.png") });
             const x0 = await regionX(page, base, pg, sid);
-            await page.locator("#agent-history li", { hasText: "You moved section 1 right 120" }).getByRole("button", { name: /Go back to before/ }).click();
+            await page.locator("#agent-history li", { hasText: "You moved section 1 to the right" }).getByRole("button", { name: /Go back to before/ }).click();
             await eventually("back to before the drag", async () => {
               const t = await page.locator("#agent-history li > span").allTextContents();
-              return t.includes("You undid: moved section 1 right 120") && t.includes("You undid: agent moved section 1 left 120") && !t.includes("You moved section 1 right 120");
+              return t.includes("You undid: moved section 1 to the right") && t.includes("You undid: agent moved section 1 to the left") && !t.includes("You moved section 1 to the right");
             });
             assert(Math.abs((await regionX(page, base, pg, sid)) - x0) < 0.5, "the section moved when both its moves were taken back");
             noErrors(watch, "history");

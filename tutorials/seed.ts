@@ -29,18 +29,20 @@ export async function seedStroke(kit: Kit, page: string, id: string, points: rea
   if (!r.ok()) throw new Error("the stroke was not stored: " + r.status());
 }
 
-/** A section with its ink, converted to text: what a reading leaves. */
-export async function seedTextSection(kit: Kit, page: string, id: string, rect: Region["rect"], text: string, ink: readonly (readonly [number, number])[] = []): Promise<void> {
+/** A section with its ink (strokes, as handwriting.ts writes them), converted: to text, or to LaTeX. What a reading leaves. */
+export async function seedTextSection(kit: Kit, page: string, id: string, rect: Region["rect"], result: string | { readonly latex: string }, ink: readonly (readonly { readonly x: number; readonly y: number }[])[] = []): Promise<void> {
   const strokeIds: string[] = [];
-  if (ink.length > 0) {
-    await seedStroke(kit, page, "ink-" + id, ink);
-    strokeIds.push("ink-" + id);
+  for (const [i, s] of ink.entries()) {
+    const sid = "ink-" + id + "-" + i;
+    await seedStroke(kit, page, sid, s.map((p) => [p.x, p.y] as const));
+    strokeIds.push(sid);
   }
   const put = await kit.page.request.put(kit.base + "/api/canvas/region", { data: { page, region: { id, rect, strokeIds } } });
   if (!put.ok()) throw new Error("the section was not made: " + put.status());
-  if (text !== "") {
-    const res = await kit.page.request.post(kit.base + "/api/canvas/region/" + id + "/result", { data: { page, result: { kind: "text", text } } });
-    if (!res.ok()) throw new Error("the section's text was not kept: " + res.status());
+  const kept = typeof result === "string" ? (result === "" ? null : { kind: "text", text: result }) : { kind: "latex", latex: result.latex };
+  if (kept !== null) {
+    const res = await kit.page.request.post(kit.base + "/api/canvas/region/" + id + "/result", { data: { page, result: kept } });
+    if (!res.ok()) throw new Error("the section's result was not kept: " + res.status());
   }
 }
 
@@ -71,6 +73,12 @@ export async function pickTool(kit: Kit, tool: string): Promise<void> {
   const sel = '#shell-menu [data-tool="' + tool + '"]';
   if (!(await kit.page.locator(sel).isVisible())) await moreOpen(kit);
   await kit.tap(sel);
-  if (await kit.page.locator("#shell-menu").isVisible()) await kit.key("Escape");
+  if (await kit.page.locator("#shell-menu").isVisible()) await putAway(kit);
   await kit.page.locator("#shell-menu").waitFor({ state: "hidden" });
+}
+
+/** Puts a menu or a pop-over away, as a tap outside it does: no key chip on the film, and no focus ring left behind. */
+export async function putAway(kit: Kit): Promise<void> {
+  await kit.page.keyboard.press("Escape");
+  await kit.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 }

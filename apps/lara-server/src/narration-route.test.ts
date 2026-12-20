@@ -88,7 +88,7 @@ describe("narration route", () => {
     const t = await setup({});
     const { status, body } = await t.call(API_EXPLAINER_VOICE, { sentences: SENTENCES });
     expect(status).toBe(200);
-    expect(body).toEqual({ setUp: false, voice: { id: DEFAULT_VOICE, name: "af_heart" }, message: NOT_SET_UP });
+    expect(body).toEqual({ setUp: false, voice: { id: DEFAULT_VOICE, name: "Heart" }, message: NOT_SET_UP });
     expect(t.run.calls).toHaveLength(0);
     expect(t.fetch.requests).toHaveLength(0);
     expect(t.engines()).toBe(0);
@@ -99,7 +99,7 @@ describe("narration route", () => {
     const t = await setup();
     const { body } = await t.call(API_EXPLAINER_VOICE, { sentences: SENTENCES });
     expect(body.setUp).toBe(true);
-    expect(body.voice).toEqual({ id: DEFAULT_VOICE, name: "af_heart" });
+    expect(body.voice).toEqual({ id: DEFAULT_VOICE, name: "Heart" });
     expect(body.narration).toBe(null);
     expect(body.estimateUsd).toBeGreaterThan(0);
     expect(body.estimateUsd).toBeLessThan(0.01);
@@ -135,6 +135,9 @@ describe("narration route", () => {
     const { body } = await t.call(API_EXPLAINER_VOICES, { sentences: SENTENCES });
     expect(body.chosen).toBe(DEFAULT_VOICE);
     expect(body.rows[0].voice).toBe(DEFAULT_VOICE);
+    // Each row is shown by the voice's name; the id stays in voice.
+    expect(body.rows[0].name).toBe("Heart");
+    expect(body.rows.some((r: { name: string }) => r.name.includes("_"))).toBe(false);
     expect(body.rows[0].sceneUsd).toBeGreaterThan(0);
     expect(body.rows[0].sampleUsd).toBeGreaterThan(0);
     const ids = body.rows.map((r: { voice: string }) => r.voice);
@@ -154,12 +157,12 @@ describe("narration route", () => {
     const t = await setup();
     await makeIt(t);
     const chosen = await t.call(API_EXPLAINER_CHOOSE, { voice: EMMA });
-    expect(chosen.body).toEqual({ voice: { id: EMMA, name: "bf_emma" } });
+    expect(chosen.body).toEqual({ voice: { id: EMMA, name: "Emma" } });
     const kept = JSON.parse(await readFile(join(t.dir, "voice.json"), "utf8"));
     expect(kept.voice).toBe(EMMA);
     expect(kept.speed).toBe(1);
     const { body } = await t.call(API_EXPLAINER_VOICE, { sentences: SENTENCES });
-    expect(body.voice.name).toBe("bf_emma");
+    expect(body.voice.name).toBe("Emma");
     expect(body.narration).toBe(null);
     // Back to af_heart: its narration is there again.
     await t.call(API_EXPLAINER_CHOOSE, { voice: DEFAULT_VOICE });
@@ -414,7 +417,7 @@ describe("the voice for a new explainer", () => {
   test("off until a voice was ever chosen or made; the switch is remembered either way; the price is about a typical one", async () => {
     const t = await setup();
     const first = await t.call(API_EXPLAINER_NEW, {});
-    expect(first.body).toMatchObject({ setUp: true, voice: { id: DEFAULT_VOICE, name: "af_heart" }, on: false });
+    expect(first.body).toMatchObject({ setUp: true, voice: { id: DEFAULT_VOICE, name: "Heart" }, on: false });
     expect(first.body.aboutUsd).toBeGreaterThan(0.003);
     expect(first.body.aboutUsd).toBeLessThan(0.01);
     expect(first.body.sentences).toHaveLength(TYPICAL_SENTENCES);
@@ -426,7 +429,7 @@ describe("the voice for a new explainer", () => {
     // Choosing another voice keeps the switch as it was.
     await t.call(API_EXPLAINER_CHOOSE, { voice: EMMA });
     const after = await t.call(API_EXPLAINER_NEW, {});
-    expect(after.body).toMatchObject({ on: false, voice: { name: "bf_emma" } });
+    expect(after.body).toMatchObject({ on: false, voice: { name: "Emma" } });
     expect((await t.call(API_EXPLAINER_NEW, { on: true })).body.on).toBe(true);
     expect((await t.call(API_EXPLAINER_NEW, { on: "yes" })).status).toBe(400);
   });
@@ -440,7 +443,7 @@ describe("the voice for a new explainer", () => {
   test("without the key it says voice is not set up, and nothing is sent", async () => {
     const t = await setup({});
     const r = await t.call(API_EXPLAINER_NEW, {});
-    expect(r.body).toEqual({ setUp: false, voice: { id: DEFAULT_VOICE, name: "af_heart" }, message: NOT_SET_UP });
+    expect(r.body).toEqual({ setUp: false, voice: { id: DEFAULT_VOICE, name: "Heart" }, message: NOT_SET_UP });
     expect(t.fetch.requests).toHaveLength(0);
   });
 });

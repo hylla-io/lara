@@ -80,8 +80,8 @@ function strokeEvents(kind: Ev["kind"], from: readonly [number, number], to: rea
   return out;
 }
 
-async function freshPage(browser: Browser, base: string, viewport: { width: number; height: number }, pg: string, opts: { scheme?: "light" | "dark"; fingerDraws?: boolean } = {}) {
-  const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2, colorScheme: opts.scheme ?? "light" });
+async function freshPage(browser: Browser, base: string, viewport: { width: number; height: number }, pg: string, opts: { scheme?: "light" | "dark"; fingerDraws?: boolean; reduced?: boolean } = {}) {
+  const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2, colorScheme: opts.scheme ?? "light", ...(opts.reduced === true ? { reducedMotion: "reduce" as const } : {}) });
   if (opts.fingerDraws) await ctx.addInitScript(() => localStorage.setItem("lara-finger-draws", "on"));
   const page = await ctx.newPage();
   const watch = watchPage(page);
@@ -349,18 +349,42 @@ export async function touchTapSteps(suite: Suite, browser: Browser, shots: strin
         await close();
       });
 
-      for (const scheme of ["light", "dark"] as const) {
-        await suite.step("touch (" + name + ", " + scheme + "): the Undone word is small, at the top, and the Pencil line calm", async () => {
-          const { page, watch, close } = await freshPage(browser, base, viewport, "t8-" + name + "-" + scheme, { scheme });
+      for (const [scheme, reduced] of [["light", false], ["dark", false], ["light", true]] as const) {
+        const tag = scheme + (reduced ? ", reduced motion" : "");
+        await suite.step("touch (" + name + ", " + tag + "): the Undone word is a quiet chip at the top, readable, gone after a second and a half", async () => {
+          const { page, watch, close } = await freshPage(browser, base, viewport, "t8-" + name + "-" + scheme + (reduced ? "-still" : ""), { scheme, reduced });
           await draw(page, penLine([x0, 200], [x0 + 200, 210]));
           await eventually("one stroke", async () => (await count(page)) === 1);
           await pastPalmWindow(page);
           await page.evaluate(fire, tapEvents([[x0 + 40, 500], [x0 + 120, 510]]));
+          const shownAt = Date.now();
           const box = (await page.locator("#tap-toast").boundingBox())!;
-          assert(box.y < 80 && box.height <= 32, "the word is not small at the top: " + JSON.stringify(box));
+          assert(box.y < 80 && box.height <= 36, "the word is not small at the top: " + JSON.stringify(box));
           assert(Math.abs(box.x + box.width / 2 - viewport.width / 2) < 4, "the word is not centred: " + JSON.stringify(box));
+          // Readable: 13 points or more, 4.5:1 against its own ground; a status word, never a button, hidden from a screen reader (announce says it).
+          const look = await page.locator("#tap-toast").evaluate((e) => {
+            const s = getComputedStyle(e);
+            const rgb = (c: string): number[] => (c.match(/[\d.]+/g) ?? []).map(Number);
+            const lum = (c: number[]): number => {
+              const [r, g, b] = c.slice(0, 3).map((v) => {
+                const x = v / 255;
+                return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+              }) as [number, number, number];
+              return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            };
+            const fg = lum(rgb(s.color));
+            const bg = lum(rgb(s.backgroundColor));
+            return { px: parseFloat(s.fontSize), ratio: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05), alpha: rgb(s.backgroundColor)[3] ?? 1, tag: e.tagName, role: e.getAttribute("role"), hidden: e.getAttribute("aria-hidden"), animation: s.animationName };
+          });
+          assert(look.px >= 13, "the word is under 13 points: " + JSON.stringify(look));
+          assert(look.alpha === 1 && look.ratio >= 4.5, "the word is under 4.5:1 on its own ground: " + JSON.stringify(look));
+          assert(look.tag === "P" && look.role === null && look.hidden === "true", "the word is not a quiet status word: " + JSON.stringify(look));
+          assert(reduced ? look.animation === "none" : look.animation !== "none", "the fade " + (reduced ? "runs with reduced motion" : "is missing") + ": " + look.animation);
           await eventually("the word fully in", async () => (await page.locator("#tap-toast").evaluate((e) => getComputedStyle(e).opacity)) === "1", 2000);
-          await page.screenshot({ path: join(shots, name + "-" + scheme + "-touch-undone-word.png") });
+          await page.screenshot({ path: join(shots, name + "-" + scheme + (reduced ? "-still" : "") + "-touch-undone-word.png") });
+          await page.locator("#tap-toast").waitFor({ state: "hidden", timeout: 3000 });
+          const gone = Date.now() - shownAt;
+          assert(gone >= 1300 && gone <= 2600, "the word did not stay a second and a half: " + gone + " ms");
           noErrors(watch, "t8 " + name);
           await close();
         });

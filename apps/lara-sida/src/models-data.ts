@@ -8,6 +8,20 @@ import { thinkWords } from "lara-delat";
 import { dollars, modelWords, providerWords } from "./settings-data.ts";
 
 export const API_MODELS = "/api/models";
+
+/**
+ * The line in Models when the Mac gave no rows. Inside ro with the Mac off (it could not be reached), that is no
+ * fault: the rows below are the models this device uses. A Mac that answered badly is said so.
+ */
+export function modelsFailedWords(macOff: boolean): string {
+  return macOff ? "The Mac is off. These are the models this device uses." : "Lära on your Mac did not say which models it uses. Reload to try again.";
+}
+
+/** The title of a model this device uses with the Mac off: in its job's row of Models, or named by its job outside one. */
+export function awayModelWords(job: "read" | "tutor", inRow: boolean): string {
+  if (inRow) return "On this device when the Mac is off";
+  return job === "read" ? "Reading" : "Tutor and explainers";
+}
 /** "Let it think" on, straight to Anthropic or OpenAI: the words the Mac sends for it (lara-server models-api.ts). */
 const DIRECT_THINK_WORDS = "Thinking is on: slower, and its thinking is paid as output tokens.";
 

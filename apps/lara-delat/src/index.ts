@@ -327,7 +327,7 @@ export {
   type AgentTurnFields, GROUP_ID, KIND_AGENT_TURN, KIND_CANVAS_NEAT_REMOVE, KIND_CANVAS_NEAT_SET, NEAT_LIMITS, NEAT_SHOWS, type NeatLabel, type NeatLayer, type NeatShape, type NeatShow, readNeatLayer, type TurnCost, TURN_ID, type TurnProblem,
 } from "./agent-kinds.ts";
 export {
-  type CanvasNeat, type ChangeLine, changesForModel, coveredInk, describeActions, directionWords, drawingName, foldChanges, foldNeat, foldTurns, MODEL_RULE, MODEL_YOU, type Names, namesOf, type TurnBy, turnBy, type TurnRecordView,
+  type CanvasNeat, type ChangeLine, changesForModel, coveredInk, describeActions, directionWords, distanceWords, drawingName, foldChanges, foldNeat, foldTurns, MODEL_RULE, MODEL_YOU, type Names, namesOf, type TurnBy, turnBy, type TurnRecordView,
 } from "./agent.ts";
 export {
   act, type ActOptions, agentStateView, CHANGES_SHOWN, outcomeView, TURNS_SHOWN, type AgentLog, type AgentModel, askModel, type AskResult, historyOf, messageText, newTurnId, QUICK, type Quick, quickActions, readView as readAgentView, redoTurn, runTurn, type Selection, selectionRefs, setNeatShow, type TurnInput, type TurnOutcome, undoTurn, type UndoOutcome, viewFromEntries,

@@ -5,7 +5,7 @@
  */
 import { API_CONFIG } from "./api.ts";
 import { getJson, must, ok, sendJson } from "./dom.ts";
-import { mathRow, meaningFacts, parseOpenness, type Row, setupLines, spendFacts } from "./settings-data.ts";
+import { mathRow, meaningFacts, modelWords, parseOpenness, type Row, setupLines, spendFacts } from "./settings-data.ts";
 
 /** The switch for search by meaning (CONTRACT.md, "Search"). */
 const API_SEARCH_MEANING = "/api/search/meaning";
@@ -20,6 +20,7 @@ import { inApplet } from "./transport.ts";
 import { mountZephiumPair } from "./zephium-pair.ts";
 import { mountSpeechSettings } from "./speech-settings.ts";
 import { mountModels } from "./models-view.ts";
+import { awayModelWords } from "./models-data.ts";
 import { mountDeviceCheck } from "./device-check.ts";
 import { mountStorage } from "./storage-view.ts";
 import { MEASURES_KEY, parsePenInUse, PEN_IN_USE_KEY } from "./canvas-prefs.ts";
@@ -145,6 +146,13 @@ const awayUsed = must<HTMLElement>("#away-used");
 const awaySpend = must<HTMLElement>("#away-spend");
 const awaySaid = must<HTMLElement>("#away-said");
 
+/** Models could not be read because the Mac is off (inside ro): its rows are this device's models. */
+let macOffModels = false;
+/** The Mac off and no connection, so no model on this device either: Models has nothing true to say, and When the Mac is off says why. */
+function paintModelsAway(): void {
+  if (macOffModels) must<HTMLElement>("#models-sect").hidden = awayReadBox.hidden && awayTutorBox.hidden;
+}
+
 /** The section, drawn from kv and the host's connections; a browser has neither, and the section stays hidden. */
 async function loadAway(): Promise<void> {
   const applet = appletParts();
@@ -158,6 +166,7 @@ async function loadAway(): Promise<void> {
     awaySet.hidden = true;
     awayReadBox.hidden = true;
     awayTutorBox.hidden = true;
+    paintModelsAway();
     return;
   }
   awayNone.hidden = true;
@@ -165,6 +174,7 @@ async function loadAway(): Promise<void> {
   // The models used with the Mac off are in the reading and tutor rows of Models, beside the Mac's.
   awayReadBox.hidden = false;
   awayTutorBox.hidden = false;
+  paintModelsAway();
   const chosen = state.kind === "ready" ? state.connection : null;
   awayConns.replaceChildren(
     ...state.list.map((c) => {
@@ -196,8 +206,9 @@ async function drawUsage(host: DeviceHost, cap: number, connection: string | nul
 /** The models kept for use with the Mac off (not what is being typed): each row's disclosure says its own when closed. */
 const awayKept = { read: "", tutor: "" };
 function paintAwayNow(): void {
-  must<HTMLElement>("#away-read-now").textContent = awayKept.read === "" ? "" : "· " + awayKept.read;
-  must<HTMLElement>("#away-tutor-now").textContent = awayKept.tutor === "" ? "" : "· " + awayKept.tutor;
+  // The model's name as a person reads it (Qwen 3.6 27B); its id stays in the field below.
+  must<HTMLElement>("#away-read-now").textContent = awayKept.read === "" ? "" : "· " + modelWords(awayKept.read);
+  must<HTMLElement>("#away-tutor-now").textContent = awayKept.tutor === "" ? "" : "· " + modelWords(awayKept.tutor);
 }
 
 async function saveAway(key: string, value: string | number, said: string, where: HTMLElement = awaySaid): Promise<void> {
@@ -298,14 +309,20 @@ mountZephiumPair();
 // (The models used with the Mac off only inside ro, where there is a device to use them.)
 const onDevice = appletParts() !== null && inApplet();
 const ROW_PARTS: Readonly<Record<string, readonly string[]>> = onDevice ? { meaning: ["#meaning-sect"], read: ["#away-read-d"], tutor: ["#away-tutor-d"] } : { meaning: ["#meaning-sect"] };
-void mountModels(must<HTMLElement>("#models-sect"), must<HTMLElement>("#models-list"), must<HTMLElement>("#models-failed"), (job) => (ROW_PARTS[job] ?? []).map((s) => must<HTMLElement>(s)))
+void mountModels(must<HTMLElement>("#models-sect"), must<HTMLElement>("#models-list"), must<HTMLElement>("#models-failed"), (job) => (ROW_PARTS[job] ?? []).map((s) => must<HTMLElement>(s)), onDevice)
   .load()
-  .then(() => {
-    // The Mac not answering, Models has no rows: the models used with the Mac off stay in reach, in When the Mac is off.
+  .then((drawn) => {
     if (!onDevice) return;
     const holder = must<HTMLElement>("#row-parts");
-    for (const s of ["#away-read-d", "#away-tutor-d"]) {
-      const part = must<HTMLElement>(s);
-      if (part.parentElement === holder) must<HTMLElement>("#away-models").append(part);
+    // The Mac off: Models says so, and lists this device's models under it. A Mac that answered without rows: they stay
+    // in reach, in When the Mac is off. Out of a job's row, each is named by its job.
+    const to = must<HTMLElement>(drawn === "mac-off" ? "#models-away" : "#away-models");
+    for (const job of ["read", "tutor"] as const) {
+      const part = must<HTMLElement>("#away-" + job + "-d");
+      const inRow = part.parentElement !== holder;
+      if (!inRow) to.append(part);
+      must<HTMLElement>("#away-" + job + "-what").textContent = awayModelWords(job, inRow);
     }
+    macOffModels = drawn === "mac-off";
+    paintModelsAway();
   });

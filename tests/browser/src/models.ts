@@ -194,6 +194,9 @@ export async function modelsSteps(suite: Suite, browser: Browser, shots: string)
           await row(page, "The voice of explainers").locator(":scope > details > summary").click();
           const voice = (await row(page, "The voice of explainers").locator(".body").textContent()) ?? "";
           assert(voice.includes("$4 per million characters · reported 2026-12-18, unverified") && voice.includes("You choose the voice when you play an explainer."), "the voice row: " + voice);
+          // The voice is named as a person reads it, never by its id.
+          const voiceSummary = (await row(page, "The voice of explainers").locator(":scope > details > summary").textContent()) ?? "";
+          assert(voiceSummary.includes("Heart") && !voiceSummary.includes("af_heart") && !voiceSummary.includes("kokoro"), "the voice row's summary: " + voiceSummary);
           noErrors(watch, "models at rest " + size + " " + theme);
         });
       }

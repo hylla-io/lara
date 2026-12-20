@@ -1,7 +1,7 @@
 /**
  * The voice of the explainers the tutor makes, on a lara-server in this process with a fake tutor model and lara-rost's
  * fake speakers (nothing is paid, nothing leaves the Mac), at 1180x820 and 390x844:
- *  - the making view's one quiet line: "With voice: af_heart · about $0.00x" as a switch (off on a fresh Mac,
+ *  - the making view's one quiet line: "With voice: Heart · about $0.00x" as a switch (off on a fresh Mac,
  *    remembered once turned), Change voice opening the chooser; made with it on, the narration is made with the
  *    explainer and the real price is said once;
  *  - an explainer with no voice says "No voice yet." under Play, Add voice beside it, all on screen without scrolling,
@@ -86,7 +86,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       await page.goto(server.base + "/paj.html#make?concept=c%2Flimit");
       await sw.waitFor();
       const label = ((await sw.textContent()) ?? "").trim();
-      assert(/^With voice: af_heart · about \$0\.0\d{1,2}$/.test(label), "the switch says: " + label);
+      assert(/^With voice: Heart · about \$0\.0\d{1,2}$/.test(label), "the switch says: " + label);
       assert((await sw.getAttribute("role")) === "switch", "the line is not a switch");
       assert((await sw.getAttribute("aria-checked")) === "false", "the voice is on before one was ever chosen or made");
       // Under the primary button, and the only primary action.
@@ -127,7 +127,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       // Once: opened again, the line names the voice.
       await page.goto(server.base + "/paj.html");
       await page.goto(server.base + "/paj.html#x/" + encodeURIComponent(id));
-      await eventually("the voice named", async () => (await line(page)) === "Voice: af_heart");
+      await eventually("the voice named", async () => (await line(page)) === "Voice: Heart");
       const kept = JSON.parse(await readFile(join(server.data, "explainers", id + ".json"), "utf8")) as { voice?: { narration?: string; voice?: string; sentences?: unknown[] } };
       assert(typeof kept.voice?.narration === "string" && kept.voice.voice === "openrouter:hexgrad/kokoro-82m:af_heart" && (kept.voice.sentences?.length ?? 0) > 3, "the narration is not kept with its explainer: " + JSON.stringify(kept.voice));
       noErrors(watch, "made with voice");
@@ -145,7 +145,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       assert(server.paidCalls() === paid, "a voice was made with the switch off");
       await onScreen(page, [".paj-play", ".ev-line .ev-say", ".ev-line .ev-add", ".ev-line .ev-more summary", ".paj-chips button[aria-current]"], name + " no voice yet");
       const add = ((await page.locator(".ev-line .ev-add").textContent()) ?? "").trim();
-      assert(/^Add voice: af_heart, \$0\.\d+$/.test(add), "the button says: " + add);
+      assert(/^Add voice: Heart, \$0\.\d+$/.test(add), "the button says: " + add);
       // The line is right under the controls: nothing between Play and it.
       const play = await page.locator(".paj-controls").boundingBox();
       const said = await page.locator(".ev-line").boundingBox();
@@ -244,7 +244,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       await shot("updated");
       await page.goto(server.base + "/paj.html");
       await page.goto(server.base + "/paj.html#x/" + encodeURIComponent(silent));
-      await eventually("named again, said once", async () => (await line(page)) === "Voice: af_heart");
+      await eventually("named again, said once", async () => (await line(page)) === "Voice: Heart");
       noErrors(watch, "voice updated");
     });
   } finally {
@@ -312,7 +312,7 @@ async function olderVoicePass(suite: Suite, browser: Browser, shots: string): Pr
       assert(madeOlder === "done", "the older narration was not made: " + madeOlder);
       const before = server.paidCalls();
       await open();
-      await eventually("voiced again", async () => ["Voice: af_heart", "Voice updated."].includes(await line(page)), 20_000);
+      await eventually("voiced again", async () => ["Voice: Heart", "Voice updated."].includes(await line(page)), 20_000);
       assert(server.paidCalls() - before === 1, (server.paidCalls() - before) + " clips made, not the one changed sentence");
       // The page keeps the narration with its explainer when it asks for its voice again, after the line has changed:
       // the record on the server is the state waited for.

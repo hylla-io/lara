@@ -355,7 +355,7 @@ export function historyOf(turns: readonly TurnRecordView[], names: Parameters<ty
     .filter((t) => t.by === "agent")
     .slice(-last)
     .map((t) => {
-      const did = describeActions(t.actions ?? [], names);
+      const did = describeActions(t.actions ?? [], names, true);
       return { request: t.request ?? "", ...(t.say !== undefined ? { say: t.say } : {}), ...(t.ask !== undefined ? { ask: t.ask } : {}), ...(did !== "" ? { did } : {}), ...(t.state === "undone" ? { undone: true } : {}) };
     });
 }
@@ -487,6 +487,8 @@ export function agentStateView(entries: readonly LoggedEntry[], page: string): {
       ...(t.redoOf !== undefined ? { redoOf: t.redoOf } : {}),
       redoable: t.state === "undone" && t.actions !== undefined && !redone.has(t.turn),
     }));
-  return { turns, changes: foldChanges(entries, page, namesOf(entries, page)).slice(-CHANGES_SHOWN), neat: foldNeat(entries, page) };
+  // The sheet shows the words a person says; the distances are for the agent only.
+  const changes = foldChanges(entries, page, namesOf(entries, page)).slice(-CHANGES_SHOWN).map(({ exact: _exact, ...line }) => line);
+  return { turns, changes, neat: foldNeat(entries, page) };
 }
 

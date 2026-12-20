@@ -377,7 +377,7 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
     toastTimer = setTimeout(() => {
       toastEl.hidden = true;
       toastEl.classList.remove("show");
-    }, 600);
+    }, 1600);
   }
 
   /**

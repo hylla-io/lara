@@ -25,14 +25,14 @@ import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 
 import { join } from "node:path";
 import { hashOf, TUTORIALS, type Listed } from "../tutorials/all.ts";
 import { CATALOG_PATH, catalogText } from "../tutorials/catalog.ts";
-import { posterIndex, VIEWPORTS } from "../tutorials/format.ts";
+import { posterIndex, sayOf, VIEWPORTS } from "../tutorials/format.ts";
 import { indexVtt, parseManifest, type ChapterEntry, type TutorialManifest } from "../tutorials/manifest.ts";
-import { cachedNarrator, type CachedNarrator, fakeNarrator, type Joined, narrateAll } from "../tutorials/narration.ts";
+import { cachedNarrator, type CachedNarrator, type Clip, fakeNarrator, narrateAll, placeWavs } from "../tutorials/narration.ts";
 import { CACHE_DIR, MEDIA_DIR, ROOT } from "../tutorials/paths.ts";
-import { playTutorial } from "../tutorials/play.ts";
+import { type Played, playTutorial } from "../tutorials/play.ts";
 import type { Browser, Page } from "../tutorials/pw.ts";
 import { charactersSent, expectedUsd, keyIsSet, keyVariableOf, OWNER_VOICE, rostNarrator } from "../tutorials/rost-voice.ts";
-import { captionCues, chapterTitle, clock, sentencesOf, toVtt } from "../tutorials/timing.ts";
+import { type BeatRun, beatStartsFromMarks, captionCues, chapterTitle, clock, type Span, syncColourOf, toVtt } from "../tutorials/timing.ts";
 
 
 /** lara-sida's .gitignore: it holds the one rule that keeps the media out of git, or, after --commit, lets them in. */
@@ -87,7 +87,7 @@ async function writeCatalog(): Promise<void> {
 /** What the real narration would send now: every sentence not yet in the cache for that voice. */
 async function cost(voice: string): Promise<void> {
   const narrator = cachedNarrator({ voice, speak: async () => { throw new Error("no call in --cost"); }, join: async () => { throw new Error("no call in --cost"); } }, join(CACHE_DIR, "clips"));
-  const all = TUTORIALS.filter((l) => l.tutorial.rebuilding !== true).flatMap((l) => l.tutorial.steps.flatMap((s) => sentencesOf(s.say)));
+  const all = TUTORIALS.filter((l) => l.tutorial.rebuilding !== true).flatMap((l) => l.tutorial.steps.flatMap((s) => s.beats.map((b) => b.say)));
   const unique = [...new Set(all.map((s) => s.trim()))];
   const missing: string[] = [];
   for (const s of unique) if (!(await narrator.has(s))) missing.push(s);
@@ -110,17 +110,82 @@ async function run(argv: readonly string[]): Promise<number> {
   return code;
 }
 
+/** The sync mark's corner (kit.ts): read for the beats' times, then painted out of the made video. */
+const MARK = { x: 3, y: 3, size: 6, cover: "delogo=x=1:y=1:w=12:h=12" };
+
+/**
+ * The sync mark in every frame of the recording, with the frame's time: its corner, averaged to one pixel, as raw RGB,
+ * and each frame's time from showinfo. Null when ffmpeg cannot read it.
+ */
+async function syncFrames(ffmpeg: string, video: string): Promise<{ t: number; colour: 0 | 1 | null }[] | null> {
+  const cmd = Bun.spawn([ffmpeg, "-hide_banner", "-i", video, "-vf", "crop=" + MARK.size + ":" + MARK.size + ":" + MARK.x + ":" + MARK.y + ",scale=1:1:flags=area,showinfo", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { stdout: "pipe", stderr: "pipe" });
+  const [raw, err] = await Promise.all([new Response(cmd.stdout).arrayBuffer(), new Response(cmd.stderr).text()]);
+  if ((await cmd.exited) !== 0) return null;
+  const px = new Uint8Array(raw);
+  const times = [...err.matchAll(/pts_time:\s*([0-9.]+)/g)].map((m) => Number(m[1]));
+  if (times.length * 3 !== px.length) return null;
+  return times.map((t, i) => ({ t, colour: syncColourOf(px[i * 3]!, px[i * 3 + 1]!, px[i * 3 + 2]!) }));
+}
+
 /** H.264 at a low frame rate: a screen of a UI changes little, so this is small and plays on every iPad. */
 async function toMp4(ffmpeg: string, from: string, to: string, trimMs: number, narration: readonly { file: string; atMs: number }[]): Promise<boolean> {
   const args = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", (trimMs / 1000).toFixed(3), "-i", from];
   for (const n of narration) args.push("-i", n.file);
+  const video = "[0:v]" + MARK.cover + "[vout]";
   if (narration.length > 0) {
     const parts = narration.map((n, i) => "[" + (i + 1) + ":a]adelay=" + Math.max(0, Math.round(n.atMs)) + ":all=1[a" + i + "]");
     const mix = narration.map((_, i) => "[a" + i + "]").join("") + "amix=inputs=" + narration.length + ":normalize=0:dropout_transition=0[aout]";
-    args.push("-filter_complex", [...parts, mix].join(";"), "-map", "0:v", "-map", "[aout]", "-c:a", "aac", "-b:a", "64k", "-ac", "1");
-  } else args.push("-an");
+    args.push("-filter_complex", [video, ...parts, mix].join(";"), "-map", "[vout]", "-map", "[aout]", "-c:a", "aac", "-b:a", "64k", "-ac", "1");
+  } else args.push("-filter_complex", video, "-map", "[vout]", "-an");
   args.push("-r", "12", "-c:v", "libx264", "-preset", "slow", "-crf", "31", "-tune", "stillimage", "-pix_fmt", "yuv420p", "-movflags", "+faststart", to);
   return (await run(args)) === 0;
+}
+
+/**
+ * A step's narration as one file: each sentence's clip at its beat's start, quiet between, as the video shows it.
+ * WAV is placed here; any other format through ffmpeg.
+ */
+async function stepAudio(ffmpeg: string | null, work: string, name: string, parts: readonly { clip: Clip; atMs: number }[]): Promise<{ file: string; ms: number }> {
+  if (parts.every((p) => p.clip.ext === "wav")) {
+    const placed = placeWavs(parts.map((p) => ({ audio: p.clip.audio, atMs: p.atMs })));
+    await writeFile(join(work, name + ".wav"), placed.audio);
+    return { file: name + ".wav", ms: placed.ms };
+  }
+  if (ffmpeg === null) throw new Error("a voiced recording needs ffmpeg to place each sentence at its beat");
+  const ext = parts[0]!.clip.ext;
+  const inputs: string[] = [];
+  for (const [k, p] of parts.entries()) {
+    const f = join(work, "." + name + "-" + k + "." + p.clip.ext);
+    await writeFile(f, p.clip.audio);
+    inputs.push("-i", f);
+  }
+  const delays = parts.map((p, k) => "[" + k + ":a]adelay=" + Math.max(0, Math.round(p.atMs)) + ":all=1[a" + k + "]");
+  const mix = parts.map((_, k) => "[a" + k + "]").join("") + "amix=inputs=" + parts.length + ":normalize=0:dropout_transition=0[aout]";
+  const out = join(work, name + "." + ext);
+  const ok = (await run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error", ...inputs, "-filter_complex", [...delays, mix].join(";"), "-map", "[aout]", "-ac", "1", out])) === 0;
+  for (let k = 0; k < parts.length; k++) await rm(join(work, "." + name + "-" + k + "." + parts[k]!.clip.ext), { force: true });
+  if (!ok) throw new Error("ffmpeg could not place the narration of " + name);
+  const last = parts.at(-1)!;
+  return { file: name + "." + ext, ms: Math.round(last.atMs + last.clip.ms) };
+}
+
+/** Each beat's start, caption end and end, and each step's span, on the video's own time where its sync mark says so. */
+async function videoTimes(ffmpeg: string | null, played: Played): Promise<{ fromVideo: boolean; spans: Span[]; beats: BeatRun[][] }> {
+  const flat = played.beats.flat();
+  const frames = ffmpeg === null || played.videoPath === null ? null : await syncFrames(ffmpeg, played.videoPath);
+  const starts = frames === null ? null : beatStartsFromMarks(frames, flat.length);
+  if (starts === null) return { fromVideo: false, spans: [...played.spans], beats: played.beats.map((b) => [...b]) };
+  const at = starts.map((s) => Math.round(s * 1000));
+  let k = 0;
+  const beats = played.beats.map((runs) =>
+    runs.map((r) => {
+      const i = k++;
+      const start = at[i]!;
+      const end = i + 1 < at.length ? at[i + 1]! : start + (r.endMs - r.startMs);
+      return { startMs: start, cueEndMs: Math.min(end, start + (r.cueEndMs - r.startMs)), endMs: end };
+    }),
+  );
+  return { fromVideo: true, spans: beats.map((b) => ({ startMs: b[0]!.startMs, endMs: b.at(-1)!.endMs })), beats };
 }
 
 async function record(browser: Browser, l: Listed, narrator: CachedNarrator, flags: Flags): Promise<TutorialManifest> {
@@ -128,21 +193,18 @@ async function record(browser: Browser, l: Listed, narrator: CachedNarrator, fla
   const work = join(flags.out, "." + t.id + ".making");
   await rm(work, { recursive: true, force: true });
   await mkdir(join(work, "video"), { recursive: true });
-  // The narration first: each step's length is known before the step is played.
-  const steps: { joined: Joined; file: string }[] = [];
-  for (const [i, step] of t.steps.entries()) {
-    const clips = [];
-    for (const s of sentencesOf(step.say)) clips.push(await narrator.speak(s));
-    const joined = await narrator.join(clips);
-    const file = "say-" + String(i + 1).padStart(2, "0") + "." + joined.ext;
-    await writeFile(join(work, file), joined.audio);
-    steps.push({ joined, file });
+  // The narration first: each sentence's length is known before its beat is played.
+  const clips: Clip[][] = [];
+  for (const step of t.steps) {
+    const said: Clip[] = [];
+    for (const b of step.beats) said.push(await narrator.speak(b.say));
+    clips.push(said);
   }
   const stills: string[] = [];
   const played = await playTutorial(browser, t, {
     paced: true,
     videoDir: join(work, "video"),
-    narrationMs: steps.map((s) => s.joined.ms),
+    sentenceMs: clips.map((c) => c.map((x) => x.ms)),
     afterStep: async (i: number, page: Page) => {
       const name = "still-" + String(i + 1).padStart(2, "0") + ".jpg";
       await page.screenshot({ path: join(work, name), type: "jpeg", quality: 62 });
@@ -151,14 +213,25 @@ async function record(browser: Browser, l: Listed, narrator: CachedNarrator, fla
   });
   if (played.videoPath === null) throw new Error(t.id + ": no video was recorded");
   await copyFile(join(work, stills[posterIndex(t)]!), join(work, "poster.jpg"));
-  // With ffmpeg: H.264, cut to just before the first step, the real narration inside it. Without: Playwright's WebM as it is.
   const ffmpeg = flags.ffmpeg ? ffmpegPath() : null;
+  // The video's own times for each beat, from its sync mark: the browser's recording can drop frames (a new page
+  // loading), so the clock's times drift from the picture. Without ffmpeg, or with a mark not found, the clock's.
+  const timed = await videoTimes(ffmpeg, played);
+  if (!timed.fromVideo) say("note " + t.id + ": the sync mark was not found in every beat; captions follow the clock");
+  const timeline = { spans: timed.spans, beats: timed.beats };
+  // Each step's narration, its sentences where their beats started.
+  const audio: { file: string; ms: number }[] = [];
+  for (const [i, runs] of timeline.beats.entries()) {
+    const from = timeline.spans[i]!.startMs;
+    audio.push(await stepAudio(ffmpeg, work, "say-" + String(i + 1).padStart(2, "0"), runs.map((r, j) => ({ clip: clips[i]![j]!, atMs: r.startMs - from }))));
+  }
+  // With ffmpeg: H.264, cut to just before the first step, the real narration inside it. Without: Playwright's WebM as it is.
   let trimMs = 0;
   let video: TutorialManifest["video"];
   const withVoice = narrator.voice !== "fake";
   if (ffmpeg !== null) {
-    trimMs = Math.max(0, (played.spans[0]?.startMs ?? 0) - 400);
-    const narration = withVoice ? played.spans.map((s, i) => ({ file: join(work, steps[i]!.file), atMs: s.startMs - trimMs })) : [];
+    trimMs = Math.max(0, (timeline.spans[0]?.startMs ?? 0) - 400);
+    const narration = withVoice ? timeline.spans.map((sp, i) => ({ file: join(work, audio[i]!.file), atMs: sp.startMs - trimMs })) : [];
     const ok = await toMp4(ffmpeg, played.videoPath, join(work, "video.mp4"), trimMs, narration);
     if (!ok) throw new Error(t.id + ": ffmpeg failed; run with --no-ffmpeg to keep the WebM");
     video = { src: "video.mp4", type: "video/mp4", bytes: (await stat(join(work, "video.mp4"))).size, withNarration: withVoice };
@@ -167,9 +240,9 @@ async function record(browser: Browser, l: Listed, narrator: CachedNarrator, fla
     video = { src: "video.webm", type: "video/webm", bytes: (await stat(join(work, "video.webm"))).size, withNarration: false };
   }
   await rm(join(work, "video"), { recursive: true, force: true });
-  const spans = played.spans.map((s) => ({ startMs: s.startMs - trimMs, endMs: s.endMs - trimMs }));
-  const chapters: ChapterEntry[] = t.steps.map((s, i) => ({ title: chapterTitle(s.say), say: s.say, startMs: spans[i]!.startMs, endMs: spans[i]!.endMs, still: stills[i]!, audio: steps[i]!.file, audioMs: steps[i]!.joined.ms }));
-  const cues = captionCues(t.steps.map((s, i) => ({ say: s.say, startMs: spans[i]!.startMs, endMs: spans[i]!.endMs, sentenceMs: steps[i]!.joined.partMs })));
+  const spans = timeline.spans.map((sp) => ({ startMs: sp.startMs - trimMs, endMs: sp.endMs - trimMs }));
+  const chapters: ChapterEntry[] = t.steps.map((st, i) => ({ title: chapterTitle(sayOf(st)), say: sayOf(st), startMs: spans[i]!.startMs, endMs: spans[i]!.endMs, still: stills[i]!, audio: audio[i]!.file, audioMs: audio[i]!.ms }));
+  const cues = captionCues(t.steps.flatMap((st, i) => st.beats.map((b, j) => ({ say: b.say, startMs: timeline.beats[i]![j]!.startMs - trimMs, cueEndMs: timeline.beats[i]![j]!.cueEndMs - trimMs }))));
   await writeFile(join(work, "captions.vtt"), toVtt(cues));
   const { width, height } = VIEWPORTS[t.device];
   const manifest = parseManifest({
@@ -226,7 +299,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   const narrator = cachedNarrator(inner, join(CACHE_DIR, "clips"));
   // The key is read from the environment only when a sentence has to be made; a fully cached run needs none.
   if (flags.voice !== null) {
-    const sentences = chosen.flatMap((l) => l.tutorial.steps.flatMap((s) => sentencesOf(s.say)));
+    const sentences = chosen.flatMap((l) => l.tutorial.steps.flatMap((s) => s.beats.map((b) => b.say)));
     const variable = keyVariableOf(flags.voice);
     await narrateAll(narrator, sentences, { variable, set: keyIsSet(variable) });
     if (flags.narrateOnly) {

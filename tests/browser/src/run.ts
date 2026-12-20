@@ -71,6 +71,7 @@ import { roFixesSteps } from "./ro-fixes.ts";
 import { readerRoomSteps } from "./reader-room.ts";
 import { pagesSafetySteps } from "./pages-safety.ts";
 import { sectionObjectSteps } from "./section-objects.ts";
+import { textSizeSteps } from "./text-size.ts";
 
 const unit = (name: string, run: (c: UnitContext) => Promise<void>): Unit => ({ name, file: name.split(":")[0]!, run });
 
@@ -169,6 +170,8 @@ export const UNITS: readonly Unit[] = [
   unit("pages-safety", (c) => pagesSafetySteps(c.suite, c.browser, c.shots)),
   // A converted section is one object, and only what is meant to show is drawn.
   unit("section-objects", (c) => sectionObjectSteps(c.suite, c.browser, c.shots)),
+  // Text big enough to read on the iPad: the notebook, the Library, Settings and My hand.
+  unit("text-size", (c) => textSizeSteps(c.suite, c.browser, c.shots)),
 ];
 
 const TIMINGS = join(import.meta.dir, "..", "timings.json");

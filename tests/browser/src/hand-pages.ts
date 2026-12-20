@@ -77,6 +77,8 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       await noSideways(page, "hand start");
       await bigEnough(page, "hand start");
       await shot("hand-start");
+      // Plain Lära on the start: handstil is named only over the one letter open.
+      assert(!(await page.locator("#start").innerText()).includes("handstil"), "the start names handstil");
       await checkKeyboard(page, "hand start " + name);
       for (const [href, heading] of [["#hand", "Your hand"], ["#try", "Try it"], ["#pen", "Pen and tip"]] as const) {
         await page.click('#start a.row[href="' + href + '"]');
@@ -157,10 +159,14 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       await noSideways(page, "your hand");
       await bigEnough(page, "your hand");
       await shot("hand-hand");
+      // handstil is named once, on the letter's page; Your hand says plain Lära.
+      assert(!(await page.locator("body").innerText()).includes("handstil"), "Your hand names handstil");
       letter = (await page.locator(".glyph-chip").first().textContent()) ?? "";
       await page.locator(".glyph-chip").first().click();
       await eventually("the letter", async () => (await h1()) === "Your " + letter);
       assert((await page.textContent("#place-eyebrow")) === "The shape Lära (handstil) fitted", "the eyebrow: " + (await page.textContent("#place-eyebrow")));
+      const named = (await page.locator("body").innerText()).split("handstil").length - 1;
+      assert(named === 1, "the letter's page names handstil " + named + " times");
       assert((await page.locator(".glyph-fig .glyph-fit").count()) > 0 && (await page.locator(".glyph-fig .glyph-sample").count()) > 0, "the writings or the fitted shape are not drawn");
       // One writing is covered by its own fit: the words never promise a grey line that cannot show.
       const writings = Number(/(\d+) writings/.exec((await page.locator(".glyph-fig").getAttribute("aria-label")) ?? "")?.[1] ?? 1);

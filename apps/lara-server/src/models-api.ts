@@ -15,7 +15,8 @@ import { ALLOWED_PROVIDERS, PROVIDER_COMPANIES, providerRefusal, STRIPPED_MODELS
 import { fixerOf, type FixerId, listenerOf, LISTENERS, type SpeechSettings } from "tal";
 import { fixerModel } from "lara-delat";
 import { type ChatChoice as ChatChoiceLike, CLAUDE_TUTOR_MODEL, type Effective, effectiveModels, type StartModels } from "./live-models.ts";
-import { chatPrice, embedPrice, FIXERS, fixPrice, listenPrice, PRICE_NOT_KNOWN, type PriceView, voicePrice } from "./model-prices.ts";
+import { voiceLabel } from "lara-rost";
+import { chatPrice, embedPrice, fixerChatPrice, FIXERS, fixPrice, listenPrice, PRICE_NOT_KNOWN, type PriceView, voicePrice } from "./model-prices.ts";
 import type { JobSpend } from "./model-spend.ts";
 import type { ModelsStore } from "./models-store.ts";
 import { keptSettings } from "./speech-route.ts";
@@ -290,7 +291,7 @@ export function modelsView(input: ViewInput): ModelsView {
     where: fixId === "harness" ? ROUTE_WORDS["claude-code"]! : fixId === "chat" ? ROUTE_WORDS.openrouter! : "No second call",
     model: fixId === "chat" ? (chatFixer?.id ?? speech.fixerModel ?? null) : fixId,
     name: fixId === "chat" ? (chatFixer?.name ?? speech.fixerModel ?? "A chat model") : fixer.name,
-    price: fixId === "chat" ? (chatFixer?.price !== undefined ? chatPrice("openrouter", chatFixer.id) : PRICE_NOT_KNOWN) : fixPrice(fixId),
+    price: fixId === "chat" ? fixerChatPrice(chatFixer) : fixPrice(fixId),
     sends: fixId === "chat" ? "What was heard goes to " + companiesOf(chatFixer?.providers ?? ALLOWED_PROVIDERS.chat) + ", through OpenRouter, to be fixed." : fixer.sendsTo,
     spend: spendOf("fix"),
     spendKind: fixId === "harness" ? "list-price-subscription" : "reported",
@@ -310,6 +311,7 @@ export function modelsView(input: ViewInput): ModelsView {
     route: null,
     where: v === null ? "None chosen yet" : voiceProvider === "mac" ? "On your Mac" : voiceProvider === "openai" ? ROUTE_WORDS.openai! : "On your Mac, through OpenRouter",
     model: v,
+    ...(v === null ? {} : { name: voiceLabel(v) }),
     price: v === null ? PRICE_NOT_KNOWN : voicePrice(v),
     sends: v === null || voiceProvider === "mac" ? "Nothing is sent: voices are chosen when you play an explainer." : "An explainer's words go to " + (voiceProvider === "openai" ? "OpenAI" : "OpenRouter") + " to be spoken. You choose the voice when you play an explainer.",
     spend: spendOf("voice"),

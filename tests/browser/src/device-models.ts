@@ -39,6 +39,8 @@ class HostState {
   usage = { tokensToday: 0, requestsToday: 0, tokenCap: 2000000, requestCap: 2000 };
   /** Set: connections.request rejects with these words, as over a daily cap, and sends nothing. */
   refusal: string | null = null;
+  /** Set: the Mac answers GET /api/models with this, badly; every other request still finds the Mac off. */
+  macModels: { status: number; body: string } | null = null;
   status() {
     return { name: "lara", server: "https://mac.tail1.ts.net", pendingEntries: this.entries.filter((e) => e.mine && !e.sent).length, refusedEntries: 0, pendingBlobs: 0, lastSync: null, lastError: UNREACHABLE, cursor: "", syncing: false };
   }
@@ -163,6 +165,7 @@ async function hostPage(browser: Browser, state: HostState, viewport: { width: n
         case "status":
           return { value: state.status() };
         case "request":
+          if (state.macModels !== null && String(a.path).startsWith("/api/models")) return { value: { status: state.macModels.status, headers: { "content-type": "application/json" }, body: state.macModels.body } };
           // The Mac is off.
           return { error: UNREACHABLE };
         case "connList":
@@ -306,6 +309,18 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       await page.locator("#away-conns input").first().waitFor();
       await page.check("#away-conn-work");
       await eventually("the choice is kept in kv", async () => state.kv.get("lara.device.connection") === JSON.stringify("work"));
+      // The Mac off is no fault: Models says so, and lists this device's models under it, each named by its job, once.
+      await eventually("the Mac-off line in Models", async () => (await page.isVisible("#models-failed")) && ((await page.textContent("#models-failed")) ?? "") === "The Mac is off. These are the models this device uses.");
+      await eventually("this device's models under it", async () => (await page.locator("#models-away > #away-read-d").count()) === 1 && (await page.locator("#models-away > #away-tutor-d").count()) === 1);
+      const titles = [await page.textContent("#away-read-what"), await page.textContent("#away-tutor-what")];
+      assert(JSON.stringify(titles) === JSON.stringify(["Reading", "Tutor and explainers"]), "the device's models are titled " + JSON.stringify(titles));
+      // Each is named as a person reads it, never by its id (the id stays in the field inside).
+      for (const now of ["#away-read-now", "#away-tutor-now"]) {
+        const said = (await page.textContent(now)) ?? "";
+        assert(said === "" || !said.includes("/"), now + " names a model by its id: " + said);
+      }
+      await page.locator("#models-sect").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(shots, name + "-device-settings-models.png") });
       // The models used with the Mac off are in the reading and tutor rows of Models (or here, when Models cannot show).
       const openAway = async (d: string): Promise<void> => {
         await page.locator(d).waitFor({ state: "attached" });
@@ -318,7 +333,8 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       await page.fill("#away-read", "google/gemini-3-flash");
       await page.press("#away-read", "Tab");
       await eventually("the reading model is kept in kv", async () => state.kv.get("lara.device.readModel") === JSON.stringify("google/gemini-3-flash"));
-      assert(((await page.textContent("#away-read-d > summary")) ?? "").includes("google/gemini-3-flash"), "the row's summary does not say the model used with the Mac off");
+      // Named as a person reads it; the id stays in the field.
+      assert(((await page.textContent("#away-read-d > summary")) ?? "").includes("Gemini 3 Flash"), "the row's summary does not say the model used with the Mac off: " + (await page.textContent("#away-read-d > summary")));
       await openAway("#away-tutor-d");
       await page.fill("#away-tutor", "not a model");
       await page.press("#away-tutor", "Tab");
@@ -333,10 +349,17 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       assert(((await page.textContent('label[for="away-cap"]')) ?? "").includes("Lära's own limit"), "the cap is not named as Lära's");
       await page.locator("#away-sect").scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(shots, name + "-device-settings.png") });
-      // Settings with no connection: the calm line.
+      // The Mac answers, but badly: that is said, and the device's models stay in reach under When the Mac is off.
+      state.macModels = { status: 500, body: JSON.stringify({ error: "store", message: "the models could not be read" }) };
+      await page.reload();
+      await eventually("the bad answer said", async () => (await page.isVisible("#models-failed")) && ((await page.textContent("#models-failed")) ?? "") === "Lära on your Mac did not say which models it uses. Reload to try again.");
+      await eventually("the device's models in When the Mac is off", async () => (await page.locator("#away-models > #away-read-d").count()) === 1 && (await page.locator("#away-models > #away-tutor-d").count()) === 1);
+      state.macModels = null;
+      // Settings with no connection: the calm line, and Models, with nothing true to list, is not shown.
       state.connections = [];
       await page.reload();
       await eventually("the calm line on Settings", async () => ((await page.textContent("#away-none")) ?? "").includes(NO_CONNECTION_LINE));
+      await eventually("Models hidden with no model on the Mac or here", async () => page.locator("#models-sect").isHidden());
       // What failed on purpose (the Mac away) is not an error of the page.
       noErrors(watch, name + " device settings");
       await close();

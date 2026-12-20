@@ -70,6 +70,31 @@ test("stepping back takes back that turn and every later one still applied, newe
   expect(conversation([{ turn: "a", state: "applied", by: "you", say: [], problems: [], redoable: false }, { turn: "b", state: "applied", by: "agent", request: "hi", say: [], problems: [], redoable: false }]).map((t) => t.turn)).toEqual(["b"]);
 });
 
+test("a turn taken back and done again is one row in the conversation, with its one call's cost and its state now", () => {
+  const tidy = { turn: "t1", state: "undone" as const, by: "agent" as const, model: "fake-agent", cost: { usd: 0.0123, inputTokens: 1800, outputTokens: 120 }, request: "Tidy this", say: ["Done."], problems: [], redoable: false };
+  // Done again: a fresh turn, the same request, no call and so no cost.
+  const again = { turn: "t2", state: "applied" as const, by: "agent" as const, model: "fake-agent", request: "Tidy this", say: ["Done."], problems: [], redoable: false, redoOf: "t1" };
+  const ask = { turn: "t3", state: "applied" as const, by: "agent" as const, request: "Make it nicer", say: [], problems: [], redoable: false, cost: { usd: 0.01 } };
+  const rows = conversation([tidy, again, ask]);
+  expect(rows.map((t) => [t.turn, t.state, t.request])).toEqual([["t2", "applied", "Tidy this"], ["t3", "applied", "Make it nicer"]]);
+  expect(turnCostWords(rows[0]!, "reported")).toBe("This turn cost about $0.01 (1,920 tokens).");
+  // Taken back again: still one row, now taken back, and it can be done again.
+  const backAgain = conversation([tidy, { ...again, state: "undone", redoable: true }]);
+  expect(backAgain.map((t) => [t.turn, t.state, t.redoable])).toEqual([["t2", "undone", true]]);
+  // Done a third time: the chain is followed to its first turn.
+  expect(conversation([tidy, { ...again, state: "undone" }, { ...again, turn: "t4", redoOf: "t2" }]).map((t) => [t.turn, t.state])).toEqual([["t4", "applied"]]);
+  // Only taken back: one row, as it is.
+  expect(conversation([tidy]).map((t) => [t.turn, t.state])).toEqual([["t1", "undone"]]);
+  // The first turn is no longer listed: the turn done again stands alone, and says it made no call.
+  const alone = conversation([again]);
+  expect(alone.map((t) => t.turn)).toEqual(["t2"]);
+  expect(turnCostWords(alone[0]!, "reported")).toBe("Done again, with no new call: no cost.");
+  // A call made and no cost reported is still said so.
+  expect(turnCostWords({ by: "agent" }, "reported")).toBe("Its cost was not reported.");
+  // redoOf is read from the state.
+  expect(parseAgentState({ on: true, turns: [{ turn: "t2", state: "applied", by: "agent", redoOf: "t1" }] })!.turns[0]!.redoOf).toBe("t1");
+});
+
 test("a turn's mark is known on the way back and forth through the undo history", () => {
   const op = markOp("t9");
   expect(markOf(op)).toBe("t9");

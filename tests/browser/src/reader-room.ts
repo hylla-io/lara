@@ -148,7 +148,7 @@ export async function readerRoomSteps(suite: Suite, browser: Browser, shots: str
         const card = page.locator("#card-" + r.id);
         await card.locator("details.more > summary").click();
         const more = (await card.locator("details.more").textContent()) ?? "";
-        assert(more.includes("Read by " + READ_MODEL + " via Wafer · " + dollars(0.0019 + 0.00016) + "."), "the chain's cost on the card: " + more);
+        assert(more.includes("Read by " + READ_MODEL + " · " + dollars(0.0019 + 0.00016) + ".") && more.includes("Served by Wafer."), "the chain's cost on the card: " + more);
         await page.screenshot({ path: join(shots, name + "-reader-room-converted.png") });
         noErrors(watch, "room good " + name);
       });

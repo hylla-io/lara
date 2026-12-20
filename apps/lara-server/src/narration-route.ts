@@ -35,6 +35,7 @@ import {
   SAMPLE_TEXT,
   spokenText,
   type VoiceEngine,
+  voiceLabel,
   writeChoice,
 } from "lara-rost";
 
@@ -224,7 +225,8 @@ export function priceWords(usd: number): string {
   return "$" + (fixed.endsWith(".") ? fixed + "00" : fixed);
 }
 
-const nameOf = (voice: string): string => parseVoiceId(voice)?.voice ?? voice;
+/** A voice's name as a person reads it ("Heart"); its id stays in the answer's id and data attributes. */
+const nameOf = (voice: string): string => voiceLabel(voice);
 
 /** The handler: a Response for every path isNarrationPath names. */
 export function createNarrationRoute(deps: NarrationRouteDeps): (request: Request) => Promise<Response> {
@@ -454,7 +456,7 @@ export function createNarrationRoute(deps: NarrationRouteDeps): (request: Reques
     const usable = scene.rows.filter((r) => r.available && keyPresent(r.voice));
     const rows: VoiceRow[] = [...usable.filter((r) => r.voice === chosen), ...usable.filter((r) => r.voice !== chosen)].map((r) => ({
       voice: r.voice,
-      name: r.voiceName,
+      name: nameOf(r.voice),
       // The price first, so a narrow screen never cuts it.
       about: priceWords(r.estimateUsd) + " · " + languageWords(r.language) + " · " + (r.provider === "mac" ? "this Mac" : r.modelLabel.split(",")[0]!),
       filter: filterKeys(r.provider, r.language, recommended.has(r.voice)),

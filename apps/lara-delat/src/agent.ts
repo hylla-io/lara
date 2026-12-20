@@ -6,7 +6,7 @@
  * - foldTurns: each agent turn's record as first applied (what it said and asked, its cost, its
  *   undo plan and actions), with its last state (applied or undone).
  * - foldChanges: the page's change history, newest last, in plain words and by whom ("you moved
- *   section 2 right 120", "agent tidied the triangle", "you converted section 3 to LaTeX"), built
+ *   section 2 to the right", "agent tidied the triangle", "you converted section 3 to LaTeX"), built
  *   from the entries people write and the agent's turns. The entries of a turn (meta.group
  *   "turn-<id>" and "turn-<id>-undo") are said once, by the turn's record.
  * - changesForModel: the newest of those lines that fit a budget in characters, with the refs the
@@ -113,11 +113,19 @@ export interface Names {
 
 const r0 = (n: number): number => Math.round(Math.abs(n));
 
-/** "right 120", "left 40 and down 12"; "" for no move. */
-export function directionWords(dx: number, dy: number): string {
+/** How far a thing moved, for the agent, which acts by numbers: "right 120", "left 40 and down 12"; "" for no move. */
+export function distanceWords(dx: number, dy: number): string {
   const parts: string[] = [];
   if (r0(dx) > 0) parts.push((dx > 0 ? "right " : "left ") + r0(dx));
   if (r0(dy) > 0) parts.push((dy > 0 ? "down " : "up ") + r0(dy));
+  return parts.join(" and ");
+}
+
+/** Which way a thing moved, in words a person says: "to the right", "up and to the left"; "" for no move. No pixel counts. */
+export function directionWords(dx: number, dy: number): string {
+  const parts: string[] = [];
+  if (r0(dy) > 0) parts.push(dy > 0 ? "down" : "up");
+  if (r0(dx) > 0) parts.push(dx > 0 ? "to the right" : "to the left");
   return parts.join(" and ");
 }
 
@@ -158,14 +166,17 @@ const refName = (ref: unknown, names: Names): string => {
 
 const listWords = (items: readonly unknown[], names: Names): string => (items.length === 1 ? refName(items[0], names) : items.length + " things");
 
-/** What a turn did, in a few plain words: "tidied the triangle in section 2 and moved section 1 right 40". */
-export function describeActions(actions: readonly { readonly [key: string]: Json }[], names: Names): string {
+/**
+ * What a turn did, in a few plain words: "tidied the triangle in section 2 and moved section 1 to the right". exact:
+ * moves say how far, for the agent ("moved section 1 right 40").
+ */
+export function describeActions(actions: readonly { readonly [key: string]: Json }[], names: Names, exact = false): string {
   const did: string[] = [];
   for (const a of actions) {
     switch (a.do) {
       case "move": {
         const items = Array.isArray(a.items) ? a.items : [];
-        did.push("moved " + listWords(items, names) + " " + directionWords(Number(a.dx) || 0, Number(a.dy) || 0));
+        did.push("moved " + listWords(items, names) + " " + (exact ? distanceWords : directionWords)(Number(a.dx) || 0, Number(a.dy) || 0));
         break;
       }
       case "resize":
@@ -236,8 +247,10 @@ function actionRefs(actions: readonly { readonly [key: string]: Json }[]): strin
 /** One line of a page's change history. */
 export interface ChangeLine {
   readonly by: "you" | "agent";
-  /** Plain words, with who first: "you moved section 2 right 120". */
+  /** Plain words, with who first: "you moved section 2 to the right". */
   readonly text: string;
+  /** The same line with its distances, for the agent, when they differ: "you moved section 2 right 120". */
+  readonly exact?: string;
   /** The refs it names, for the agent ("section:r2"). */
   readonly refs: readonly string[];
   /** A turn's line: the turn, and whether it is still applied (it can be taken back) or undone. */
@@ -280,7 +293,8 @@ export function foldChanges(entries: readonly LoggedEntry[], page: string, names
     lines.push(line);
     run = null;
   };
-  const you = (text: string, time: number, refs: readonly string[] = []): void => push({ by: "you", text: "you " + text, refs, time });
+  const you = (text: string, time: number, refs: readonly string[] = [], exact?: string): void =>
+    push({ by: "you", text: "you " + text, ...(exact !== undefined && exact !== text ? { exact: "you " + exact } : {}), refs, time });
   const counted = (sort: "wrote" | "erased" | "shown", n: number, time: number): void => {
     if (run !== null && run.sort === sort) {
       run.n += n;
@@ -302,16 +316,18 @@ export function foldChanges(entries: readonly LoggedEntry[], page: string, names
       const t = turns.get(c.turn);
       if (t === undefined) continue;
       if (c.state === "applied") {
-        const did = describeActions(t.actions ?? [], names) || (t.say !== undefined || t.ask !== undefined ? "answered" : "changed nothing");
+        const none = t.say !== undefined || t.ask !== undefined ? "answered" : "changed nothing";
         const who = t.by === "agent" ? "agent" : "you";
-        const text = (t.redoOf !== undefined ? who + " did again: " : who + " ") + did + (t.by === "rule" ? " (by rule)" : "");
+        const said = (did: string): string => (t.redoOf !== undefined ? who + " did again: " : who + " ") + (did || none) + (t.by === "rule" ? " (by rule)" : "");
+        const text = said(describeActions(t.actions ?? [], names));
+        const exact = said(describeActions(t.actions ?? [], names, true));
         turnLine.set(c.turn, lines.length);
-        push({ by: who === "agent" ? "agent" : "you", text, refs: actionRefs(t.actions ?? []), turn: c.turn, state: t.state, time });
+        push({ by: who === "agent" ? "agent" : "you", text, ...(exact !== text ? { exact } : {}), refs: actionRefs(t.actions ?? []), turn: c.turn, state: t.state, time });
       } else {
         const at = turnLine.get(c.turn);
         const before = at === undefined ? undefined : lines[at];
         if (before !== undefined && at !== undefined) lines[at] = { ...before, state: "undone" };
-        if (before !== undefined) you("undid: " + before.text.replace(/^you /, ""), time, before.refs);
+        if (before !== undefined) you("undid: " + before.text.replace(/^you /, ""), time, before.refs, before.exact === undefined ? undefined : "undid: " + before.exact.replace(/^you /, ""));
       }
       continue;
     }
@@ -348,7 +364,7 @@ export function foldChanges(entries: readonly LoggedEntry[], page: string, names
           if (c.region.strokeIds.length === 0) you("added a text box", time, ["text:" + id]);
           else you("marked " + names.section(id), time, ref);
         } else if (old.w !== now.w || old.h !== now.h) you("resized " + names.section(id), time, ref);
-        else if (old.x !== now.x || old.y !== now.y) you("moved " + names.section(id) + " " + directionWords(now.x - old.x, now.y - old.y), time, ref);
+        else if (old.x !== now.x || old.y !== now.y) you("moved " + names.section(id) + " " + directionWords(now.x - old.x, now.y - old.y), time, ref, "moved " + names.section(id) + " " + distanceWords(now.x - old.x, now.y - old.y));
         break;
       }
       case "canvas.region.state":
@@ -378,13 +394,13 @@ export function foldChanges(entries: readonly LoggedEntry[], page: string, names
   return lines;
 }
 
-/** The newest lines that fit the budget, oldest first, each with its refs: what the agent is told of the page's past. */
+/** The newest lines that fit the budget, oldest first, each with its refs and distances: what the agent is told of the page's past. */
 export function changesForModel(lines: readonly ChangeLine[], budget = 1200): string[] {
   const out: string[] = [];
   let used = 0;
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i]!;
-    const text = "- " + l.text + (l.state === "undone" ? " (undone)" : "") + (l.refs.length > 0 ? " [" + l.refs.slice(0, 6).join(", ") + "]" : "");
+    const text = "- " + (l.exact ?? l.text) + (l.state === "undone" ? " (undone)" : "") + (l.refs.length > 0 ? " [" + l.refs.slice(0, 6).join(", ") + "]" : "");
     if (used + text.length + 1 > budget) break;
     out.unshift(text);
     used += text.length + 1;

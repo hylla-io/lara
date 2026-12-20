@@ -3,7 +3,7 @@ import { demoScenes } from "@hylla-io/paj/demo";
 import { sentencesOf } from "@hylla-io/paj";
 import { aboutPrice, newVoiceLabel, readNewVoice, updateLabel, updatingWords, voiceMadeWords, VOICE_UPDATED, addLabel, CLIP_BASE, MAKE_FAILED, narratedScene, NO_ANSWER, priceText, progressWords, readJob, readList, readState, refusalWords, shownUnder, voiceLine } from "./explainer-voice.ts";
 
-const voice = { id: "openrouter:hexgrad/kokoro-82m:af_heart", name: "af_heart" };
+const voice = { id: "openrouter:hexgrad/kokoro-82m:af_heart", name: "Heart" };
 
 describe("explainer voice words", () => {
   test("prices read plainly", () => {
@@ -13,9 +13,9 @@ describe("explainer voice words", () => {
     expect(priceText(0.00001)).toBe("$0.0001");
     expect(priceText(0.5)).toBe("$0.5");
     expect(priceText(1)).toBe("$1.00");
-    expect(addLabel("af_heart", 0.0012)).toBe("Add voice: af_heart, $0.0012");
+    expect(addLabel("Heart", 0.0012)).toBe("Add voice: Heart, $0.0012");
     expect(addLabel("Albert", 0)).toBe("Add voice: Albert, free");
-    expect(voiceLine("af_heart")).toBe("Voice: af_heart");
+    expect(voiceLine("Heart")).toBe("Voice: Heart");
   });
 
   test("progress and refusals in plain words", () => {
@@ -36,7 +36,7 @@ describe("explainer voice words", () => {
     expect(readState({ setUp: true, voice, narration: { id: 3 }, estimateUsd: 0, where: "w" })).toBe(null);
     expect(readState({ setUp: true, voice })).toBe(null);
     expect(readState(null)).toBe(null);
-    const list = readList({ chosen: voice.id, sampleText: "Hi.", rows: [{ voice: voice.id, name: "af_heart", about: "a", filter: "en-us rec", sceneUsd: 0.001, sampleUsd: 0.0001 }, { bad: 1 }], chips: [{ key: "rec", label: "Recommended", count: 2 }] });
+    const list = readList({ chosen: voice.id, sampleText: "Hi.", rows: [{ voice: voice.id, name: "Heart", about: "a", filter: "en-us rec", sceneUsd: 0.001, sampleUsd: 0.0001 }, { bad: 1 }], chips: [{ key: "rec", label: "Recommended", count: 2 }] });
     expect(list?.rows).toHaveLength(1);
     expect(list?.chips).toHaveLength(1);
     expect(readList({})).toBe(null);
@@ -72,19 +72,19 @@ describe("voice at creation, updates and the price after", () => {
     expect(aboutPrice(1)).toBe("about $1.00");
     expect(aboutPrice(0.0004)).toBe("less than $0.001");
     expect(aboutPrice(0)).toBe("free");
-    expect(newVoiceLabel("af_heart", 0.0055)).toBe("With voice: af_heart · about $0.006");
+    expect(newVoiceLabel("Heart", 0.0055)).toBe("With voice: Heart · about $0.006");
   });
 
   test("the new voice's answer is read, or refused", () => {
-    expect(readNewVoice({ setUp: true, voice: { id: "v", name: "af_heart" }, on: true, aboutUsd: 0.005, where: "w", sentences: ["A."] })).toEqual({ setUp: true, voice: { id: "v", name: "af_heart" }, on: true, aboutUsd: 0.005, where: "w", sentences: ["A."] });
-    expect(readNewVoice({ setUp: true, voice: { id: "v", name: "af_heart" }, on: true, aboutUsd: 0.005, where: "w" })).toBe(null);
-    expect(readNewVoice({ setUp: false, voice: { id: "v", name: "af_heart" }, message: "m" })).toEqual({ setUp: false, voice: { id: "v", name: "af_heart" }, message: "m" });
-    expect(readNewVoice({ setUp: true, voice: { id: "v", name: "af_heart" }, on: "yes", aboutUsd: 0.005, where: "w" })).toBe(null);
+    expect(readNewVoice({ setUp: true, voice: { id: "v", name: "Heart" }, on: true, aboutUsd: 0.005, where: "w", sentences: ["A."] })).toEqual({ setUp: true, voice: { id: "v", name: "Heart" }, on: true, aboutUsd: 0.005, where: "w", sentences: ["A."] });
+    expect(readNewVoice({ setUp: true, voice: { id: "v", name: "Heart" }, on: true, aboutUsd: 0.005, where: "w" })).toBe(null);
+    expect(readNewVoice({ setUp: false, voice: { id: "v", name: "Heart" }, message: "m" })).toEqual({ setUp: false, voice: { id: "v", name: "Heart" }, message: "m" });
+    expect(readNewVoice({ setUp: true, voice: { id: "v", name: "Heart" }, on: "yes", aboutUsd: 0.005, where: "w" })).toBe(null);
     expect(readNewVoice(null)).toBe(null);
   });
 
   test("a state that is being updated, or older, is read; the job's real price comes from its receipt", () => {
-    const base = { setUp: true, voice: { id: "v", name: "af_heart" }, narration: null, estimateUsd: 0.001, where: "w" };
+    const base = { setUp: true, voice: { id: "v", name: "Heart" }, narration: null, estimateUsd: 0.001, where: "w" };
     expect(readState({ ...base, updating: { id: "n-1", total: 19 } })).toMatchObject({ updating: { id: "n-1", total: 19 } });
     expect(readState({ ...base, older: true })).toMatchObject({ older: true });
     expect(readState(base)).not.toHaveProperty("updating");
@@ -95,7 +95,7 @@ describe("voice at creation, updates and the price after", () => {
   test("the words of an update and of a voice just made", () => {
     expect(updatingWords({ state: "making", total: 24, progress: [1, 2, 3] })).toBe("Updating the voice: 3 of 24");
     expect(updatingWords({ state: "done", total: 24, progress: [] })).toBe(VOICE_UPDATED);
-    expect(updateLabel("af_heart", 0.0123)).toBe("Update voice: af_heart, $0.0123");
+    expect(updateLabel("Heart", 0.0123)).toBe("Update voice: Heart, $0.0123");
     expect(voiceMadeWords(0.0052)).toBe("Voice made for $0.0052.");
     expect(voiceMadeWords(0)).toBe("Voice made, at no cost.");
     expect(voiceMadeWords(undefined)).toBe("Voice made.");

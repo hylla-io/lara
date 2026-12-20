@@ -149,7 +149,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
   try {
     await suite.step("explainer voice " + name + ": under Play, \"No voice yet.\" with one button and its price; More says where the captions go", async () => {
       await page.goto(server.base + "/paj.html#scene-1");
-      await eventually("the Add voice button", async () => /^Add voice: af_heart, \$0\.\d+$/.test((await seen(page)).add ?? ""));
+      await eventually("the Add voice button", async () => /^Add voice: Heart, \$0\.\d+$/.test((await seen(page)).add ?? ""));
       assert((await seen(page)).line === "No voice yet.", "the line says: " + (await seen(page)).line);
       await onScreen(page, [".paj-play", ".ev-line .ev-say", ".ev-line .ev-add", ".ev-line .ev-more summary"], name + " no voice yet");
       assert(!(await page.locator(".ev-line .ev-more").evaluate((d) => (d as HTMLDetailsElement).open)), "More is open at first");
@@ -188,7 +188,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
     await suite.step("explainer voice " + name + ": a new visit finds the voice made; Play plays it", async () => {
       await page.goto(server.base + "/paj.html");
       await page.goto(server.base + "/paj.html#scene-1");
-      await eventually("the made line", async () => (await seen(page)).line === "Voice: af_heart");
+      await eventually("the made line", async () => (await seen(page)).line === "Voice: Heart");
       const calls = server.paidCalls();
       assert((await seen(page)).add === null, "Add voice is offered again");
       await page.click(".paj-play");
@@ -229,7 +229,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
         return s !== null && !s.paused && s.src.includes("/api/narration/clip/");
       });
       assert((await seen(page)).scrollTop === y, "the sample press scrolled the page");
-      assert(((await page.locator("#voice .ev-np b").textContent()) ?? "") === "bf_emma", "the small player names another voice");
+      assert(((await page.locator("#voice .ev-np b").textContent()) ?? "") === "Emma", "the small player names another voice");
       assert(await emma.evaluate((r) => r.classList.contains("on")), "the row is not marked as playing");
       await page.click("#voice .ev-np button");
       await eventually("the sample paused", async () => (await seen(page)).sample?.paused === true);
@@ -242,9 +242,9 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       noErrors(watch, "chooser");
     });
 
-    await suite.step("explainer voice " + name + ": Choose changes the voice the line offers; af_heart again plays its made voice", async () => {
+    await suite.step("explainer voice " + name + ": Choose changes the voice the line offers; Heart again plays its made voice", async () => {
       await page.locator('#voice .voice[data-voice="openrouter:hexgrad/kokoro-82m:bf_emma"] button[data-action="choose"]').click();
-      await eventually("bf_emma offered", async () => /^Add voice: bf_emma, \$0\.\d+$/.test((await seen(page)).add ?? ""));
+      await eventually("bf_emma offered", async () => /^Add voice: Emma, \$0\.\d+$/.test((await seen(page)).add ?? ""));
       assert(await page.locator("#voice .ev-pick").isHidden(), "the chooser stayed open");
       assert((await seen(page)).sample?.paused === true, "the sample plays on after Choose");
       await page.click(".ev-line .ev-change");
@@ -252,7 +252,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
       assert((await page.locator("#voice .ev-pin .voice").getAttribute("data-voice")) === "openrouter:hexgrad/kokoro-82m:bf_emma", "bf_emma is not first");
       await page.click('#voice .ev-chips .chip[data-key="all"]');
       await page.locator('#voice .voice[data-voice="openrouter:hexgrad/kokoro-82m:af_heart"] button[data-action="choose"]').click();
-      await eventually("af_heart made again", async () => (await seen(page)).line === "Voice: af_heart");
+      await eventually("af_heart made again", async () => (await seen(page)).line === "Voice: Heart");
       // The Change voice link closes the chooser too.
       await page.click(".ev-line .ev-change");
       await page.locator("#voice .ev-pin .voice").first().waitFor();

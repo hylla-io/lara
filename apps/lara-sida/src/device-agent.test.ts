@@ -86,7 +86,7 @@ test("a turn on the device: the connection's model, one repair round, Lära's pr
   expect(last.kind).toBe("agent.turn");
   expect((last.payload as { meta: unknown }).meta).toEqual({ group: "turn-" + out.turn, seen: "c9" });
   const state = await agent.state("p1");
-  expect(failed(state) ? null : state.changes.at(-1)!.text).toBe("agent moved section 1 right 40");
+  expect(failed(state) ? null : state.changes.at(-1)!.text).toBe("agent moved section 1 to the right");
   expect(agent.device).toBe("qwen3.8-27b");
 });
 

@@ -9,7 +9,7 @@
 import { el, getJson, ok, sendJson } from "./dom.ts";
 import { deviceKeep } from "./device-keep.ts";
 import {
-  API_MODELS, CHANGE_IN, type Choice, choiceOf, fallbacksChoice, isTypedModelId, type JobView, LOCAL_KEY, modelChoice, modelName, moveProvider, parseModels, priceOf, priceWords, providerName,
+  API_MODELS, CHANGE_IN, modelsFailedWords, type Choice, choiceOf, fallbacksChoice, isTypedModelId, type JobView, LOCAL_KEY, modelChoice, modelName, moveProvider, parseModels, priceOf, priceWords, providerName,
   providersChoice, readLocal, routeChoice, savedWords, spendWords, summaryWords, toggleProvider, withLocal,
   thinkChoice,
 } from "./models-data.ts";
@@ -39,8 +39,16 @@ function keepLocal(all: Record<string, Choice>): Promise<boolean> {
 /**
  * Mounts the section into its list; hidden until the Mac answers. extra gives a job's row what Settings keeps beside the
  * model (search by meaning's switch; the model this device uses with the Mac off), so each thing is said in one row.
+ * onDevice: inside ro, where no answer at all means the Mac is off, and the device has models of its own.
+ * load says what it drew: the rows, the Mac off, or a Mac that answered badly.
  */
-export function mountModels(section: HTMLElement, list: HTMLElement, failed: HTMLElement, extra: (job: string) => readonly HTMLElement[] = () => []): { load(): Promise<void> } {
+export function mountModels(
+  section: HTMLElement,
+  list: HTMLElement,
+  failed: HTMLElement,
+  extra: (job: string) => readonly HTMLElement[] = () => [],
+  onDevice = false,
+): { load(): Promise<"rows" | "mac-off" | "failed"> } {
   let jobs: JobView[] = [];
   /** The last words said under each job, and what it offers next. */
   const said = new Map<string, { words: string; offer: "only-here" | null; before: Choice | null }>();
@@ -296,15 +304,18 @@ export function mountModels(section: HTMLElement, list: HTMLElement, failed: HTM
     async load() {
       const [answer] = await Promise.all([getJson(API_MODELS), deviceKeep.load(LOCAL_KEY)]);
       if (answer.status !== 200) {
+        const macOff = onDevice && answer.status === null;
+        failed.textContent = modelsFailedWords(macOff);
         failed.hidden = false;
         list.replaceChildren();
         section.hidden = false;
-        return;
+        return macOff ? "mac-off" : "failed";
       }
       failed.hidden = true;
       jobs = parseModels(answer.body);
       list.replaceChildren(...jobs.map(row));
       section.hidden = jobs.length === 0;
+      return "rows";
     },
   };
 }

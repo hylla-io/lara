@@ -378,9 +378,18 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           const both = await regions(page, base, pg);
           const copy = both.find((x) => x.id !== r.id)!;
           assert(copy.state === "converted" && copy.result?.kind === "image", "the copy is not a converted picture: " + JSON.stringify(copy));
-          assert(Math.abs(copy.rect.x - r.rect.x - 24) < 0.5 && Math.abs(copy.rect.y - r.rect.y - 24) < 0.5, "the copy is not just below and right: " + JSON.stringify([r.rect, copy.rect]));
+          // Clear of the original, never on it: below it by its own height and a gap, or to its right; and in view.
+          const dx = copy.rect.x - r.rect.x;
+          const dy = copy.rect.y - r.rect.y;
+          const below = Math.abs(dx) < 0.5 && dy >= r.rect.h + 4 && dy <= r.rect.h + 60;
+          const right = Math.abs(dy) < 0.5 && dx >= r.rect.w + 4 && dx <= r.rect.w + 60;
+          assert(below || right, "the copy is not clear of the original, below or to the right: " + JSON.stringify([r.rect, copy.rect]));
           assert(copy.strokeIds.length === r.strokeIds.length && copy.strokeIds.every((s) => !r.strokeIds.includes(s)), "the copy's ink is not its own");
           await eventually("the copy is selected, its picture drawn", async () => (await page.textContent("#select-count")) === "1 section selected" && (await page.locator('#overlay [data-plate="' + copy.id + '"]').count()) === 1);
+          const plates = await Promise.all([r.id, copy.id].map(async (x) => (await page.locator('#overlay [data-plate="' + x + '"]').boundingBox())!));
+          const [a, b] = plates as [NonNullable<(typeof plates)[0]>, NonNullable<(typeof plates)[0]>];
+          assert(!(a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height), "the copy's picture lies on the original's: " + JSON.stringify(plates));
+          await onScreen(page, '#overlay [data-plate="' + copy.id + '"]', "the copy");
           await page.screenshot({ path: join(shots, tag + "-objects-duplicated.png") });
           await page.click("#select-done");
           await page.focus("#ink");

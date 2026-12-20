@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { draw } from "./notebook.ts";
 import { penLine } from "./strokes.ts";
+import { MAC_OFF_HOST } from "../../../tutorials/world.ts";
 
 const UNREACHABLE = "the applet's server cannot be reached; check that Tailscale is on";
 const ANSWER_HEADERS = ["content-type", "location", "content-disposition"];
@@ -36,7 +37,10 @@ export class HostState {
   blobs = new Map<string, string>();
   reachable = true;
   lastSync: number | null = null;
+  /** How often the page asked for the status or a round. */
+  statusAsked = 0;
   status() {
+    this.statusAsked += 1;
     return {
       name: "lara",
       server: "https://mac.tail1.ts.net",
@@ -202,10 +206,25 @@ export async function appletLogSteps(suite: Suite, browser: Browser, base: strin
     state.reachable = false;
     const { page, close, raw } = await hostPage(browser, base, state);
     const watch = watchPage(page);
+    // Every line the page shows over the paper, as it shows it.
+    await page.addInitScript(() => {
+      const said: string[] = [];
+      (window as unknown as { __said: string[] }).__said = said;
+      addEventListener("DOMContentLoaded", () => {
+        new MutationObserver(() => {
+          for (const e of document.querySelectorAll<HTMLElement>("#applet-note, #message")) if (!e.hidden && (e.textContent ?? "") !== "") said.push(e.textContent ?? "");
+        }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+      });
+    });
     await page.goto(base + "/?page=applet-b");
     await page.locator("#ink").waitFor();
-    // Nothing pulled and the Mac away: the one calm line, not a spinner.
-    await eventually("the needs-the-Mac line on first open", async () => ((await page.textContent("#applet-note")) ?? "").includes("This needs the Mac."));
+    // Nothing pulled and the Mac away: the notebook works here, so opening it says nothing of the Mac (only an action
+    // that needs the Mac does); the line that the notebook is coming goes once the host says the Mac is away.
+    await eventually("the host asked how the Mac is", async () => state.statusAsked > 0);
+    await eventually("the page's first reads answered", async () => (await page.getAttribute("html", "data-page-loading")) === null);
+    await eventually("no line over the paper on first open", async () => await page.locator("#applet-note").isHidden());
+    const said = await page.evaluate(() => (window as unknown as { __said: string[] }).__said);
+    assert(!said.some((s) => s.includes("This needs the Mac")), "opening the notebook said it needs the Mac: " + JSON.stringify(said));
     await draw(page, penLine([100, 300], [420, 320]));
     await draw(page, penLine([100, 400], [420, 420]));
     await eventually("two strokes on the page", async () => (await drawnCount(page)) === 2);
@@ -213,6 +232,8 @@ export async function appletLogSteps(suite: Suite, browser: Browser, base: strin
     await page.click(".menu-btn");
     await page.locator("#shell-menu").waitFor({ state: "visible" });
     await eventually("the menu says the changes wait for the Mac", async () => (await syncText(page)).includes("2 changes wait for the mac"));
+    const saidSince = await page.evaluate(() => (window as unknown as { __said: string[] }).__said);
+    assert(!saidSince.some((s) => s.includes("This needs the Mac")), "writing with the Mac away said it needs the Mac: " + JSON.stringify(saidSince));
     await page.screenshot({ path: join(shots, "applet-log-mac-away.png") });
     await page.keyboard.press("Escape");
     assert(raw.length === 0, "the page reached /api/ without the host: " + raw.join(", "));
@@ -226,5 +247,39 @@ export async function appletLogSteps(suite: Suite, browser: Browser, base: strin
     await page.keyboard.press("Escape");
     noErrors(watch, "Mac away");
     await close();
+  });
+
+  await suite.step("inside ro with the Mac off (the tutorials' host): opening a notebook page says nothing of the Mac; the notebook works", async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, deviceScaleFactor: 2 });
+    await ctx.addInitScript(MAC_OFF_HOST);
+    await ctx.addInitScript(() => {
+      const said: string[] = [];
+      (window as unknown as { __said: string[] }).__said = said;
+      addEventListener("DOMContentLoaded", () => {
+        new MutationObserver(() => {
+          for (const e of document.querySelectorAll<HTMLElement>("#applet-note, #message")) if (!e.hidden && (e.textContent ?? "") !== "") said.push(e.textContent ?? "");
+        }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+      });
+    });
+    const page = await ctx.newPage();
+    const watch = watchPage(page);
+    try {
+      await page.goto(base + "/?page=mac-off&in-ro");
+      await page.locator("#ink").waitFor();
+      await eventually("the page's first reads answered", async () => (await page.getAttribute("html", "data-page-loading")) === null);
+      await draw(page, penLine([100, 300], [420, 320]));
+      await eventually("the stroke drawn", async () => (await drawnCount(page)) === 1);
+      // A round after the stroke: the host's status says the Mac is away by now.
+      await page.evaluate(() => (window as unknown as { appletHost: { sync: { now(): Promise<unknown> } } }).appletHost.sync.now());
+      await eventually("the page's reads answered again", async () => (await page.getAttribute("html", "data-page-loading")) === null);
+      const said = await page.evaluate(() => (window as unknown as { __said: string[] }).__said);
+      assert(!said.some((s) => s.includes("This needs the Mac")), "opening the notebook with the Mac off said it needs the Mac: " + JSON.stringify(said));
+      assert(await page.locator("#applet-note").isHidden(), "a line over the paper: " + (await page.textContent("#applet-note")));
+      await page.screenshot({ path: join(shots, "applet-log-mac-off-open.png") });
+      // What failed on purpose (the Mac away) is not an error of the page.
+      watch.take();
+    } finally {
+      await ctx.close();
+    }
   });
 }

@@ -75,6 +75,16 @@ export function embedPrice(route: string, model: string, start: { readonly route
   return { kind: "unknown", words: "Price not known here: " + (route === "openai" ? "OpenAI's" : "OpenRouter's") + " page for the model lists it" };
 }
 
+/**
+ * A chat model's price to fix what was heard, from lara-delat's FIXER_MODELS: its own figure when it has one, else not
+ * known. A fixer runs through OpenRouter, so chatPrice never has a figure for it.
+ */
+export function fixerChatPrice(m: { readonly price?: { readonly inputPerMTokUsd: number; readonly outputPerMTokUsd: number } } | undefined): PriceView {
+  const p = m?.price;
+  if (p === undefined) return PRICE_NOT_KNOWN;
+  return { kind: "list", words: priceDollars(p.inputPerMTokUsd) + " in, " + priceDollars(p.outputPerMTokUsd) + " out per million tokens" };
+}
+
 /** A listener's price from packages/tal's catalog. */
 export function listenPrice(id: string): PriceView {
   const l = LISTENERS.find((x) => x.id === id);

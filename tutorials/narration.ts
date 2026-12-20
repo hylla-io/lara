@@ -115,6 +115,30 @@ export function joinWavs(parts: readonly Uint8Array[]): Joined {
   return { audio, ext: "wav", ms: wavMs(audio), partMs };
 }
 
+/**
+ * Clips placed at their offsets in one WAV, quiet between and before: a step's sentences where their beats started.
+ * Every clip must share one format; a clip placed before the last one ends overlaps nothing (it starts after it).
+ */
+export function placeWavs(parts: readonly { readonly audio: Uint8Array; readonly atMs: number }[]): Joined {
+  if (parts.length === 0) throw new Error("tutorials: nothing to place");
+  const infos = parts.map((p) => readWav(p.audio));
+  const f = infos[0]!;
+  if (infos.some((w) => w.rate !== f.rate || w.bits !== f.bits || w.channels !== f.channels)) throw new Error("tutorials: WAV parts in different formats");
+  const block = (f.bits / 8) * f.channels;
+  const bytesAt = (ms: number) => Math.max(0, Math.round((ms * f.rate) / 1000)) * block;
+  let end = 0;
+  const at: number[] = [];
+  infos.forEach((w, i) => {
+    const from = Math.max(bytesAt(parts[i]!.atMs), end);
+    at.push(from);
+    end = from + w.data.length;
+  });
+  const pcm = new Uint8Array(end).fill(f.bits === 8 ? 0x80 : 0);
+  infos.forEach((w, i) => pcm.set(w.data, at[i]!));
+  const audio = wavBytes(pcm, f.rate, f.bits as 8 | 16, f.channels);
+  return { audio, ext: "wav", ms: wavMs(audio), partMs: parts.map((p) => wavMs(p.audio)) };
+}
+
 // ---- the fake ------------------------------------------------------------------------------------
 
 /** Silence as long as the sentence would take at the pace: what the recorder uses unless a voice is asked for. */

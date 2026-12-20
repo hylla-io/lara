@@ -70,8 +70,8 @@ html.walk-open,html.walk-open body{overflow:hidden}
 .walk-panel .walk-range label{grid-area:l;font-size:14px}
 .walk-panel .walk-range input{grid-area:r}
 .walk-panel .walk-range .num{grid-area:n;text-align:right}
-.walk-toast{position:absolute;z-index:3;left:50%;top:calc(var(--sat) + 8px);margin:0;transform:translateX(-50%);padding:2px 10px;border-radius:999px;background:color-mix(in srgb,var(--bg) 82%,transparent);color:var(--ink-2);font-weight:500;font-size:13px;pointer-events:none}
-.walk-toast.show{animation:walk-fade .6s ease-out both}
+.walk-toast{position:absolute;z-index:3;left:50%;top:calc(var(--sat) + 8px);margin:0;transform:translateX(-50%);padding:4px 14px;border-radius:999px;background:var(--surface);border:1px solid var(--line-2);box-shadow:var(--shadow);color:var(--ink);font-weight:550;font-size:15px;line-height:1.4;white-space:nowrap;pointer-events:none}
+.walk-toast.show{animation:walk-fade 1.6s ease-out both}
 @keyframes walk-fade{0%{opacity:0}15%{opacity:1}70%{opacity:1}100%{opacity:0}}
 .walk-eraser-ring{fill:color-mix(in srgb,var(--ink) 6%,transparent);stroke:var(--ink-2);stroke-width:1.25;vector-effect:non-scaling-stroke}
 .walk-stage[data-tool=eraser]{cursor:cell}

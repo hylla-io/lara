@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { changeOf, readChange } from "./kinds.ts";
 import type { Entry, Json } from "./entry.ts";
 import type { LoggedEntry } from "./conflicts.ts";
-import { changesForModel, coveredInk, describeActions, directionWords, drawingName, foldChanges, foldNeat, foldTurns } from "./agent.ts";
+import { changesForModel, coveredInk, describeActions, directionWords, distanceWords, drawingName, foldChanges, foldNeat, foldTurns } from "./agent.ts";
 import { ContractError } from "./entry.ts";
 
 const layer = (id: string, more: Record<string, Json> = {}): Record<string, Json> => ({
@@ -111,7 +111,7 @@ describe("the change history", () => {
       "you wrote 2 strokes",
       "you marked section 1",
       "you marked section 2",
-      "you moved section 1 right 120",
+      "you moved section 1 to the right",
       "you converted section 2 to LaTeX",
       "you moved a stroke",
       "you erased a stroke",
@@ -124,15 +124,39 @@ describe("the change history", () => {
     expect(told.at(-1)).toBe("- you undid: agent tidied the triangle in section 1 [section:r1]");
     expect(told.join("\n").length).toBeLessThanOrEqual(200);
     expect(changesForModel(lines, 10)).toEqual([]);
+    // The agent is told how far: it acts by numbers ("put it back").
+    expect(lines[3]!.exact).toBe("you moved section 1 right 120");
+    expect(changesForModel(lines, 2000)).toContain("- you moved section 1 right 120 [section:r1]");
+  });
+
+  test("a move is said in words a person says; the agent's lines keep the distance, taken back too", () => {
+    const entries = [
+      logged("stroke.add", { page: "p1", stroke: stroke("a") }),
+      logged("canvas.region.set", region("r1", 0)),
+      logged("agent.turn", { page: "p1", turn: "t1", state: "applied", model: "claude", request: "move it", undo: { turn: "t1", page: "p1", steps: [], intents: [] }, actions: [{ do: "move", items: ["section:r1"], dx: -160, dy: 40 }] }),
+      logged("agent.turn", { page: "p1", turn: "t1", state: "undone", meta: { group: "turn-t1-undo" } }),
+    ];
+    const lines = foldChanges(entries, "p1");
+    expect(lines.slice(-2).map((l) => l.text)).toEqual(["agent moved section 1 down and to the left", "you undid: agent moved section 1 down and to the left"]);
+    for (const l of lines) expect(l.text).not.toMatch(/\d{2,}/);
+    expect(changesForModel(lines, 2000).slice(-2)).toEqual(["- agent moved section 1 left 160 and down 40 (undone) [section:r1]", "- you undid: agent moved section 1 left 160 and down 40 [section:r1]"]);
   });
 
   test("words", () => {
-    expect(directionWords(120, 0)).toBe("right 120");
-    expect(directionWords(-4.4, -30)).toBe("left 4 and up 30");
+    expect(directionWords(120, 0)).toBe("to the right");
+    expect(directionWords(-120, 0)).toBe("to the left");
+    expect(directionWords(0, -40)).toBe("up");
+    expect(directionWords(0.3, 60)).toBe("down");
+    expect(directionWords(-4.4, -30)).toBe("up and to the left");
+    expect(directionWords(0.2, -0.4)).toBe("");
+    // Words a person says: never a count of pixels.
+    expect(directionWords(160, 0)).not.toMatch(/\d/);
     expect(drawingName([{ k: "ellipse", cx: 0, cy: 0, rx: 10, ry: 10.5, rotation: 0 }])).toBe("circle");
     expect(drawingName([{ k: "polyline", points: [[0, 0], [1, 0], [1, 1], [0, 1]], closed: true }])).toBe("four-sided shape");
     expect(drawingName([{ k: "line", a: [0, 0], b: [1, 1] }, { k: "line", a: [0, 0], b: [1, 1] }])).toBe("drawing of 2 shapes");
     const names = { section: (id: string) => (id === "r2" ? "section 2" : "a section") };
-    expect(describeActions([{ do: "move", items: ["section:r2"], dx: 0, dy: -40 }, { do: "convert", target: "section:r2", as: "latex" }, { do: "say", text: "x" }], names)).toBe("moved section 2 up 40 and converted section 2 to LaTeX");
+    expect(describeActions([{ do: "move", items: ["section:r2"], dx: 0, dy: -40 }, { do: "convert", target: "section:r2", as: "latex" }, { do: "say", text: "x" }], names)).toBe("moved section 2 up and converted section 2 to LaTeX");
+    expect(describeActions([{ do: "move", items: ["section:r2"], dx: 0, dy: -40 }], names, true)).toBe("moved section 2 up 40");
+    expect(distanceWords(-4.4, -30)).toBe("left 4 and up 30");
   });
 });

@@ -148,6 +148,20 @@ export function parseVoiceId(id: string): ParsedVoiceId | null {
   return { provider, model: rest.slice(0, last), voice: rest.slice(last + 1) };
 }
 
+/**
+ * A voice's name as a person reads it, from its id: Kokoro's ids are <accent><gender>_<name>, so
+ * "openrouter:hexgrad/kokoro-82m:af_heart" is "Heart"; other ids are words ("uncle_fu" is "Uncle Fu",
+ * "marin" is "Marin"). The Mac's own voices keep the names the Mac gives them. The id itself stays in data and logs.
+ */
+export function voiceLabel(id: string): string {
+  const parsed = parseVoiceId(id);
+  if (parsed === null) return id;
+  if (parsed.provider === "mac") return parsed.voice;
+  const kokoro = /^[a-z][fm]_(.+)$/.exec(parsed.voice);
+  const words = (parsed.model.includes("kokoro") && kokoro !== null ? kokoro[1]! : parsed.voice).split("_").filter((w) => w !== "");
+  return words.length === 0 ? parsed.voice : words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+}
+
 /** English first, then the rest, each by name; the Mac has many voices in other languages. */
 function macOrder(a: MacVoice, b: MacVoice): number {
   const ae = a.locale.startsWith("en_") ? 0 : 1;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { captionCues, chapterTitle, clock, contentHash, estimateMs, MIN_SENTENCE_MS, paceStep, parseVtt, sentencesOf, STEP_GAP_MS, toVtt, vttTime, wordsIn } from "./timing.ts";
+import { BEAT_GAP_MS, type BeatClock, beatStartsFromMarks, captionCues, syncColourOf, chapterTitle, clock, contentHash, estimateMs, LEAD_MS, MIN_SENTENCE_MS, paceBeat, parseVtt, runBeat, sentencesOf, SETTLE_MS, STEP_GAP_MS, toVtt, vttTime, wordsIn } from "./timing.ts";
 
 describe("pacing", () => {
   test("a narration is estimated at 165 words a minute", () => {
@@ -10,15 +10,83 @@ describe("pacing", () => {
     expect(estimateMs("Right.")).toBe(MIN_SENTENCE_MS);
     expect(() => estimateMs("a", 0)).toThrow();
   });
-  test("a step lasts its narration and the gap after it, when its actions are quicker", () => {
-    expect(paceStep({ narrationMs: 4000, actionMs: 1000 })).toEqual({ waitMs: 3000 + STEP_GAP_MS, slotMs: 4000 + STEP_GAP_MS });
+});
+
+/** A clock that only moves when slept on, or when an action says it took time: no real time passes. */
+function fakeClock(): BeatClock & { slept: number[]; advance(ms: number): void } {
+  let t = 0;
+  const slept: number[] = [];
+  return {
+    slept,
+    now: () => t,
+    sleep: async (ms) => {
+      slept.push(ms);
+      t += ms;
+    },
+    advance: (ms) => void (t += ms),
+  };
+}
+
+describe("beats: each action at its own sentence", () => {
+  test("an action quicker than its sentence: it starts just after the sentence starts, and the sentence is heard out", () => {
+    expect(paceBeat({ audioMs: 2000, actionMs: 600 })).toEqual({ actionAtMs: LEAD_MS, cueEndMs: 2000, endMs: 2000 + BEAT_GAP_MS });
   });
-  test("a step whose actions take longer than its narration waits only for a hold", () => {
-    expect(paceStep({ narrationMs: 2000, actionMs: 5000, gapMs: 600 })).toEqual({ waitMs: 0, slotMs: 5000 });
-    expect(paceStep({ narrationMs: 2000, actionMs: 5000, holdMs: 800 })).toEqual({ waitMs: 800, slotMs: 5800 });
+  test("an action slower than its sentence holds the caption until it has settled, and the next sentence waits for it", () => {
+    expect(paceBeat({ audioMs: 1000, actionMs: 3000 })).toEqual({ actionAtMs: LEAD_MS, cueEndMs: LEAD_MS + 3000, endMs: LEAD_MS + 3000 + SETTLE_MS });
   });
-  test("the hold comes on top of the narration", () => {
-    expect(paceStep({ narrationMs: 3000, actionMs: 0, holdMs: 500, gapMs: 0 })).toEqual({ waitMs: 3500, slotMs: 3500 });
+  test("a sentence with no action starts nothing, and a hold comes on top", () => {
+    expect(paceBeat({ audioMs: 1500, actionMs: null, holdMs: 400, gapMs: 600 })).toEqual({ actionAtMs: 0, cueEndMs: 1500, endMs: 2500 });
+  });
+  test("a step of three beats: the second sentence starts only once the first action is done", async () => {
+    const clock = fakeClock();
+    const seen: string[] = [];
+    const act = (name: string, ms: number) => async () => {
+      seen.push(name + "@" + clock.now());
+      clock.advance(ms);
+    };
+    const a = await runBeat({ paced: true, clock, audioMs: 1000, act: act("tap", 2500) });
+    const b = await runBeat({ paced: true, clock, audioMs: 1800 });
+    const c = await runBeat({ paced: true, clock, audioMs: 900, act: act("write", 200), gapMs: STEP_GAP_MS });
+    // The tap starts 0.3 s into its sentence; it outlasts the sentence, so the caption is held and the next waits.
+    expect(seen[0]).toBe("tap@" + LEAD_MS);
+    expect(a).toEqual({ startMs: 0, cueEndMs: LEAD_MS + 2500, endMs: LEAD_MS + 2500 + SETTLE_MS });
+    expect(b).toEqual({ startMs: a.endMs, cueEndMs: a.endMs + 1800, endMs: a.endMs + 1800 + BEAT_GAP_MS });
+    expect(seen[1]).toBe("write@" + (b.endMs + LEAD_MS));
+    expect(c).toEqual({ startMs: b.endMs, cueEndMs: b.endMs + 900, endMs: b.endMs + 900 + STEP_GAP_MS });
+    const cues = captionCues([{ say: "Tap it.", ...a }, { say: "It opens.", ...b }, { say: "Write.", ...c }]);
+    expect(cues.map((q) => [q.startMs, q.endMs])).toEqual([[a.startMs, a.cueEndMs], [b.startMs, b.cueEndMs], [c.startMs, c.cueEndMs]]);
+  });
+  test("not paced (the browser suite): the action runs at once and nothing waits for time", async () => {
+    const clock = fakeClock();
+    let ran = 0;
+    let after = 0;
+    const r = await runBeat({ paced: false, clock, audioMs: 5000, holdMs: 900, act: async () => void ran++, afterAct: async () => void after++ });
+    expect([ran, after, clock.slept]).toEqual([1, 1, []]);
+    expect(r).toEqual({ startMs: 0, endMs: 0, cueEndMs: 0 });
+  });
+  test("the still is taken when the action has settled, before the wait", async () => {
+    const clock = fakeClock();
+    const at: number[] = [];
+    await runBeat({ paced: true, clock, audioMs: 3000, act: async () => clock.advance(500), afterAct: async () => void at.push(clock.now()) });
+    expect(at).toEqual([LEAD_MS + 500]);
+    expect(clock.now()).toBe(3000 + BEAT_GAP_MS);
+  });
+});
+
+describe("the sync mark: each beat's start, found in the video", () => {
+  test("its two colours, as a video encoder leaves them, and anything else is neither", () => {
+    expect([syncColourOf(226, 24, 31), syncColourOf(18, 25, 228), syncColourOf(250, 250, 245), syncColourOf(120, 60, 120)]).toEqual([0, 1, null, null]);
+  });
+  test("a beat starts where the mark first takes its colour; the same colour again, after a new page, is not a beat", () => {
+    const frames = [
+      { t: 0, colour: null }, { t: 0.04, colour: null }, { t: 0.4, colour: 0 }, { t: 1.2, colour: 0 },
+      // A new page mid-beat: the mark is gone, then back in the same colour.
+      { t: 1.6, colour: null }, { t: 2.9, colour: 0 },
+      { t: 3.3, colour: 1 }, { t: 3.34, colour: null }, { t: 5.0, colour: 0 }, { t: 6.0, colour: 1 },
+    ] as const;
+    expect(beatStartsFromMarks(frames, 3)).toEqual([0.4, 3.3, 5.0]);
+    expect(beatStartsFromMarks(frames, 4)).toEqual([0.4, 3.3, 5.0, 6.0]);
+    expect(beatStartsFromMarks(frames, 5)).toBe(null);
   });
 });
 
@@ -27,19 +95,17 @@ describe("captions", () => {
     expect(sentencesOf("Tap it. Then draw!  Is it there? yes")).toEqual(["Tap it.", "Then draw!", "Is it there?", "yes"]);
     expect(sentencesOf("  ")).toEqual([]);
   });
-  test("each sentence shows from where it starts in its step's narration, within the step", () => {
+  test("one caption a beat, held to its caption's end but never past the next beat's start", () => {
     const cues = captionCues([
-      { say: "One. Two.", startMs: 1000, endMs: 5000, sentenceMs: [1200, 900] },
-      { say: "Three.", startMs: 5000, endMs: 6000, sentenceMs: [1500] },
+      { say: "One.", startMs: 1000, cueEndMs: 2200 },
+      { say: "Two.", startMs: 2000, cueEndMs: 3100 },
+      { say: "Three. ", startMs: 5000, cueEndMs: 5000 },
     ]);
     expect(cues).toEqual([
-      { startMs: 1000, endMs: 2200, text: "One." },
-      { startMs: 2200, endMs: 3100, text: "Two." },
-      { startMs: 5000, endMs: 6000, text: "Three." },
+      { startMs: 1000, endMs: 2000, text: "One." },
+      { startMs: 2000, endMs: 3100, text: "Two." },
+      { startMs: 5000, endMs: 5001, text: "Three." },
     ]);
-  });
-  test("a step's lengths must match its sentences", () => {
-    expect(() => captionCues([{ say: "One. Two.", startMs: 0, endMs: 1, sentenceMs: [1] }])).toThrow();
   });
   test("WebVTT times and files, written and read back", () => {
     expect(vttTime(3_723_004)).toBe("01:02:03.004");

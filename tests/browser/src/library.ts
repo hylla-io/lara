@@ -354,6 +354,23 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
     noErrors(watch, "recently deleted");
   });
 
+  await suite.step("library: a note restored from Recently deleted puts away the delete's Undo note", async () => {
+    const gone = await made(page, base, "Brought back");
+    await openLibrary(page, base + "/?project=notes");
+    await tile(page, gone).waitFor();
+    await optionsOf(page, gone);
+    await page.click('#lib-menu [data-act="delete"]');
+    await tile(page, gone).waitFor({ state: "detached" });
+    await page.locator("#lib-toast").waitFor({ state: "visible" });
+    await page.click("#lib-deleted");
+    const restore = page.locator('#lib-deleted-list [data-act="note-restore"][aria-label="Restore Brought back"]');
+    await restore.click();
+    await eventually("restored on the server", async () => (await pagesOf(page, base)).pages.some((p) => p.id === gone));
+    // Its Undo would delete nothing now: the note says the wrong thing, so it goes.
+    await page.locator("#lib-toast").waitFor({ state: "hidden", timeout: 1000 });
+    noErrors(watch, "restore puts the toast away");
+  });
+
   await suite.step("library: Select chooses several and moves them; a tile dragged onto a project moves it", async () => {
     const a = await made(page, base, "Vectors");
     const b = await made(page, base, "Matrices");

@@ -23,6 +23,8 @@ import { answersOf, type AgentState, type AgentTurn, type Box, conversation, inB
 import { canvasIcon } from "./canvas-icons.ts";
 import { announce, el } from "./dom.ts";
 import { inlineMathNodes } from "./math-inline.ts";
+import { routeLine } from "./route-view.ts";
+import { routeApart } from "./route-words.ts";
 import { mountSpeechButton } from "./speech-button.ts";
 
 /** What the page gives the agent: its parts, its view, its selection, and a way to read the page again. */
@@ -107,6 +109,8 @@ export function createAgentPage(host: AgentHost): AgentPage {
   const head = el("div", { class: "nt-head" }, [el("h2", { text: "Agent", attrs: { id: "agent-h" } })]);
   const modelLine = el("p", { class: "small agent-model", attrs: { id: "agent-model" } });
   const sendsLine = el("p", { class: "small muted goes", attrs: { id: "agent-sends" } });
+  // Where the words go, said once: the model in the lines, OpenRouter and the companies behind a closed "Where it goes".
+  const sendsRoute = routeLine(sendsLine);
   const lede = el("p", { class: "nt-lede", attrs: { role: "status", id: "agent-lede" } });
   const thread = el("ol", { class: "thread nt-thread", attrs: { "aria-label": "Conversation with the agent", id: "agent-thread" } });
   const quick = el("div", { class: "btns agent-quick", attrs: { role: "group", "aria-label": "Quick asks, on what you selected" } });
@@ -131,7 +135,7 @@ export function createAgentPage(host: AgentHost): AgentPage {
     historyList,
   ]);
   historyView.hidden = true;
-  const sheet = el("aside", { class: "note-tutor p-tutor agent-sheet", attrs: { id: "agent-sheet", "aria-labelledby": "agent-h" } }, [head, modelLine, lede, thread, quick, form, sendsLine, historyView]);
+  const sheet = el("aside", { class: "note-tutor p-tutor agent-sheet", attrs: { id: "agent-sheet", "aria-labelledby": "agent-h" } }, [head, modelLine, lede, thread, quick, form, sendsLine, sendsRoute.details, historyView]);
   sheet.hidden = true;
   host.app.append(sheet);
   // Talk to the agent: the words land in the box; the page's converted text helps spell its names.
@@ -301,10 +305,11 @@ export function createAgentPage(host: AgentHost): AgentPage {
     if (state === null) return;
     const s = state;
     void host.client().then((c) => {
-      modelLine.textContent = modelWords(s, c.device);
-      sendsLine.textContent = s.on || c.device !== null ? s.sends : "Tidy, Line these up and Make this a section work by rule, on the page: nothing is sent.";
+      const model = routeApart(modelWords(s, c.device));
+      modelLine.textContent = model.head;
       form.hidden = !s.on && c.device === null;
       sendsLine.hidden = false;
+      sendsRoute.set(s.on || c.device !== null ? s.sends : "Tidy, Line these up and Make this a section work by rule, on the page: nothing is sent.", model.route);
     });
     const talk = conversation(s.turns);
     thread.replaceChildren(...talk.flatMap((t, i) => turnNodes(t, i === talk.length - 1)));

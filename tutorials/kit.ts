@@ -38,6 +38,11 @@ export interface Kit {
    */
   hold(points: readonly (readonly [number, number])[], what: string, done: () => Promise<boolean>, options?: { readonly label?: string; readonly on?: string }): Promise<void>;
   /**
+   * A resting hand: a broad touch lands at a point on the canvas (or on another surface: on) and stays while during
+   * runs (the Pencil writing), then lifts. Recording, it shows as a broad mark with a label.
+   */
+  palm(at: readonly [number, number], during: () => Promise<void>, options?: { readonly label?: string; readonly on?: string }): Promise<void>;
+  /**
    * A finger presses a control and drags it by some points (dx, dy) from its middle, as a size is dragged or the tools
    * are moved by their grip. Recording, it rests at the end before it lifts, so what the drag shows (a size) is seen.
    */
@@ -49,6 +54,8 @@ export interface Kit {
    * where its handle sits), the frame and its one handle appear, then the handle is tapped.
    */
   openHandle(handle: string): Promise<void>;
+  /** The first half of openHandle: a finger taps the section, and its frame and handle appear. */
+  showHandle(handle: string): Promise<void>;
   /** Waits until the target shows (and holds the text), then rings it so the eye goes there. */
   see(target: Target, text?: string | RegExp): Promise<void>;
   /** Waits for a state; fails with the words given when it does not come. */
@@ -59,10 +66,22 @@ export interface Kit {
   menu(): Promise<void>;
   /** Fails the step with words when a condition is false. */
   check(cond: unknown, message: string): void;
+  /** Recording: the ring, the dot and the label go, as a new sentence starts or a still is taken. */
+  rest(): Promise<void>;
+  /** Recording: the sync mark takes the colour of beat n (counted over the whole tutorial). */
+  mark(n: number): Promise<void>;
 }
 
-/** Runs in the page: puts the drawing layer in once per document; nothing in it takes a touch. */
-function ensureLayer(): void {
+/** The two colours of the sync mark, by beat: the recorder finds each beat's start in the video by its change. */
+export const SYNC_COLOURS = ["rgb(230, 20, 20)", "rgb(20, 20, 230)"] as const;
+
+/** Runs in the page: puts the drawing layer in once per document; nothing in it takes a touch. The sync mark shows the beat's colour. */
+function ensureLayer(sync: string | null): void {
+  const old = document.getElementById("tut-sync");
+  if (old) {
+    old.style.background = sync ?? "transparent";
+    return;
+  }
   if (document.getElementById("tut-layer")) return;
   const layer = document.createElement("div");
   layer.id = "tut-layer";
@@ -77,7 +96,11 @@ function ensureLayer(): void {
   const chip = document.createElement("div");
   chip.id = "tut-chip";
   Object.assign(chip.style, { position: "absolute", left: "50%", bottom: "28px", transform: "translateX(-50%)", padding: "9px 16px", borderRadius: "20px", background: "rgba(17,17,19,.86)", color: "#fff", font: "600 17px/1.2 -apple-system, system-ui, sans-serif", opacity: "0", transition: "opacity .2s", whiteSpace: "nowrap" });
-  layer.append(ring, dot, chip);
+  // The sync mark: a small square in the top-left corner, one colour a beat, painted out of the made video (scripts/tutorials.ts).
+  const mark = document.createElement("div");
+  mark.id = "tut-sync";
+  Object.assign(mark.style, { position: "absolute", left: "2px", top: "2px", width: "8px", height: "8px", background: sync ?? "transparent" });
+  layer.append(ring, dot, chip, mark);
   document.body.append(layer);
 }
 
@@ -232,7 +255,7 @@ async function playDrag(e: Element, a: { by: [number, number]; id: number; stepM
 }
 
 /** Runs in the page: touches that land on a surface and stay; their marks are kept until liftHeld. */
-function downHeld(a: { points: [number, number][]; ids: number; show: boolean; on: string }): void {
+function downHeld(a: { points: [number, number][]; ids: number; show: boolean; on: string; size?: number }): void {
   const target = document.querySelector(a.on);
   if (!target) throw new Error("no " + a.on + " on this page");
   const o = target.getBoundingClientRect();
@@ -241,12 +264,14 @@ function downHeld(a: { points: [number, number][]; ids: number; show: boolean; o
     for (const [x, y] of a.points) {
       const m = document.createElement("div");
       m.className = "tut-held";
-      Object.assign(m.style, { position: "absolute", left: o.left + x - 22 + "px", top: o.top + y - 22 + "px", width: "44px", height: "44px", borderRadius: "50%", background: "rgba(24,24,27,.28)", border: "2px solid rgba(255,255,255,.95)" });
+      const s = a.size ?? 44;
+      Object.assign(m.style, { position: "absolute", left: o.left + x - s / 2 + "px", top: o.top + y - (s * 0.7) / 2 + "px", width: s + "px", height: (a.size === undefined ? s : s * 0.7) + "px", borderRadius: "50%", background: "rgba(24,24,27,.28)", border: "2px solid rgba(255,255,255,.95)" });
       layer.append(m);
     }
   }
+  const w = a.size === undefined ? 12 : a.size / 2;
   a.points.forEach(([x, y], i) =>
-    target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, composed: true, pointerId: a.ids + i, pointerType: "touch", isPrimary: i === 0, button: 0, buttons: 1, pressure: 0.5, width: 12, height: 12, clientX: o.left + x, clientY: o.top + y })),
+    target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, composed: true, pointerId: a.ids + i, pointerType: "touch", isPrimary: i === 0, button: 0, buttons: 1, pressure: 0.5, width: w, height: w, clientX: o.left + x, clientY: o.top + y })),
   );
 }
 
@@ -267,7 +292,7 @@ export interface KitOptions {
   readonly paced: boolean;
 }
 
-const SPEED = { penStepMs: 11, typeMs: 55, moveMs: 480, ringMs: 650, labelMs: 1300 };
+const SPEED = { penStepMs: 11, typeMs: 55, moveMs: 380, ringMs: 650, labelMs: 1300 };
 
 export function createKit(page: Page, options: KitOptions): Kit {
   const { base, device, paced } = options;
@@ -275,8 +300,10 @@ export function createKit(page: Page, options: KitOptions): Kit {
   let fingerIds = 90_000;
   let at = { x: VIEWPORTS[device].width / 2, y: VIEWPORTS[device].height * 0.7 };
   const loc = (t: Target): Locator => (typeof t === "string" ? page.locator(t).first() : t);
+  /** The sync mark's colour now: kept here, so a new document shows it too. */
+  let sync: string | null = null;
   const layer = async () => {
-    if (paced) await page.evaluate(ensureLayer);
+    if (paced) await page.evaluate(ensureLayer, sync);
   };
   const until = async (what: string, test: () => Promise<boolean>, ms = 15_000): Promise<void> => {
     const end = Date.now() + ms;
@@ -295,19 +322,25 @@ export function createKit(page: Page, options: KitOptions): Kit {
     await layer();
     const x = box.x + box.width / 2;
     const y = box.y + box.height / 2;
+    // The dot comes in from close by: a glide from the far side of the screen would cross other controls, and read as
+    // if one of them were chosen.
+    if (Math.hypot(at.x - x, at.y - y) > 60) at = { x: Math.min(VIEWPORTS[device].width - 20, x + 26), y: Math.min(VIEWPORTS[device].height - 20, y + 34) };
     await page.evaluate(moveDot, { x: at.x, y: at.y, size: 30, show: true, jump: true });
     await page.evaluate(moveDot, { x, y, size: 30, show: true, jump: false });
     at = { x, y };
     await page.waitForTimeout(SPEED.moveMs);
     await page.evaluate(showRing, { x: box.x, y: box.y, w: box.width, h: box.height });
+    await page.waitForTimeout(220);
     await page.evaluate(pressDot, true);
-    await page.waitForTimeout(160);
+    await page.waitForTimeout(120);
+    // The ring goes at the press: a tap that closes a menu or moves the page would leave it round nothing.
+    await page.evaluate(showRing, null);
   };
+  /** The dot lifts where it pressed, and fades. */
   const release = async (): Promise<void> => {
     if (!paced) return;
     await page.evaluate(pressDot, false).catch(() => undefined);
-    await page.waitForTimeout(320);
-    await page.evaluate(showRing, null).catch(() => undefined);
+    await page.waitForTimeout(180);
     await page.evaluate(moveDot, { x: at.x, y: at.y, size: 30, show: false, jump: true }).catch(() => undefined);
   };
   const kit: Kit = {
@@ -372,6 +405,10 @@ export function createKit(page: Page, options: KitOptions): Kit {
       }
     },
     async openHandle(handle) {
+      await kit.showHandle(handle);
+      await kit.tap(page.locator(handle).first());
+    },
+    async showHandle(handle) {
       const h = page.locator(handle).first();
       await h.waitFor({ state: "attached" });
       if (await h.evaluate((e) => e.classList.contains("rest"))) {
@@ -383,7 +420,6 @@ export function createKit(page: Page, options: KitOptions): Kit {
         await kit.fingers([at0]);
         await until("the section's handle to appear", () => h.evaluate((e) => !e.classList.contains("rest")), 3000);
       }
-      await kit.tap(h);
     },
     async hold(points, what, done, options = {}) {
       await until("the palm window to pass", () => page.evaluate(() => performance.now() - ((window as unknown as { __tutPenUp?: number }).__tutPenUp ?? -1e9) > 700), 3000);
@@ -402,6 +438,21 @@ export function createKit(page: Page, options: KitOptions): Kit {
         await page.waitForTimeout(400);
         await page.evaluate(showChip, null);
       }
+    },
+    async palm(at0, during, options = {}) {
+      await layer();
+      if (paced && options.label !== undefined) await page.evaluate(showChip, options.label);
+      const arg = { points: [[at0[0], at0[1]] as [number, number]], ids: (fingerIds += 10), show: paced, on: options.on ?? "#ink", size: 110 };
+      await page.evaluate(downHeld, arg);
+      // Paced, the hand is seen resting before the pen comes, and stays a moment after it lifts.
+      if (paced) await page.waitForTimeout(500);
+      try {
+        await during();
+      } finally {
+        if (paced) await page.waitForTimeout(1200);
+        await page.evaluate(liftHeld, arg);
+      }
+      if (paced && options.label !== undefined) await page.evaluate(showChip, null);
     },
     async drag(target, by, options = {}) {
       const l = loc(target);
@@ -435,8 +486,10 @@ export function createKit(page: Page, options: KitOptions): Kit {
         await page.evaluate(moveDot, { x: x0, y, size: 30, show: true, jump: false });
         await page.waitForTimeout(SPEED.moveMs);
         await page.evaluate(showRing, { x: box.x, y: box.y, w: box.width, h: box.height });
+        await page.waitForTimeout(260);
         await page.evaluate(pressDot, true);
-        await page.waitForTimeout(160);
+        await page.waitForTimeout(140);
+        await page.evaluate(showRing, null);
       }
       // The thumb is moved in steps, an input event each, then one change when it is let go, as a drag gives. (WebKit
       // headless does not keep a mouse drag on a range: the change it fires carries the old value.)
@@ -472,8 +525,8 @@ export function createKit(page: Page, options: KitOptions): Kit {
         if (box !== null) {
           await layer();
           await page.evaluate(showRing, { x: box.x, y: box.y, w: box.width, h: box.height });
+          // The ring stays while its sentence is said: the next beat, or the next action, takes it away.
           await page.waitForTimeout(SPEED.ringMs);
-          await page.evaluate(showRing, null);
         }
       }
     },
@@ -491,6 +544,20 @@ export function createKit(page: Page, options: KitOptions): Kit {
     },
     check(cond, message) {
       if (!cond) throw new Error(message);
+    },
+    async mark(n) {
+      if (!paced) return;
+      sync = SYNC_COLOURS[n % 2]!;
+      await page.evaluate(ensureLayer, sync).catch(() => undefined);
+    },
+    async rest() {
+      if (!paced) return;
+      await page.evaluate(() => {
+        for (const id of ["tut-ring", "tut-dot", "tut-chip"]) {
+          const e = document.getElementById(id);
+          if (e) e.style.opacity = "0";
+        }
+      }).catch(() => undefined);
     },
   };
   return kit;

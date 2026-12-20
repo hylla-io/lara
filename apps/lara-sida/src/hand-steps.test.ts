@@ -37,14 +37,14 @@ test("the figure's words never promise a grey line that cannot show: one writing
   expect(figureKeyWords(1)).not.toContain("grey");
   expect(figureKeyWords(1)).toContain("one writing");
   expect(figureKeyWords(0)).not.toContain("grey");
-  expect(figureKeyWords(3)).toBe("Thin grey lines are your 3 writings; the dark line is the shape Lära (handstil) fitted.");
+  expect(figureKeyWords(3)).toBe("Thin grey lines are your 3 writings; the dark line is the shape Lära fitted.");
 });
 
-test("the fitted shape is credited one way everywhere: Lära (handstil)", () => {
-  expect(FITTED_BY).toBe("Lära (handstil)");
+test("handstil is named once, over the one letter open; every other credit says plain Lära", () => {
   expect(FITTED_SHAPE).toBe("The shape Lära (handstil) fitted");
+  expect(FITTED_BY).toBe("Lära");
   for (const n of [0, 1, 3]) {
-    expect(figureKeyWords(n)).toContain(FITTED_BY);
-    expect(figureKeyWords(n).replace(FITTED_BY, "")).not.toContain("handstil");
+    expect(figureKeyWords(n)).toContain("Lära");
+    expect(figureKeyWords(n)).not.toContain("handstil");
   }
 });

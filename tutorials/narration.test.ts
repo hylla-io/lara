@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cachedNarrator, narrateAll, type CacheEdges, type Clip, fakeNarrator, joinWavs, narrationKey, type Narrator, readWav, silenceWav, wavMs } from "./narration.ts";
+import { cachedNarrator, narrateAll, type CacheEdges, type Clip, fakeNarrator, joinWavs, narrationKey, type Narrator, placeWavs, readWav, silenceWav, wavBytes, wavMs } from "./narration.ts";
 import { estimateMs } from "./timing.ts";
 
 describe("the fake narrator", () => {
@@ -17,6 +17,16 @@ describe("the fake narrator", () => {
     const j = await n.join([await n.speak("One two three four five six."), await n.speak("Seven.")]);
     expect(j.partMs.length).toBe(2);
     expect(Math.abs(j.ms - (j.partMs[0]! + j.partMs[1]!))).toBeLessThanOrEqual(1);
+  });
+  test("places each sentence where its beat started, quiet between, never two at once", () => {
+    const tone = (ms: number) => wavBytes(new Uint8Array(ms * 8).fill(0x90));
+    const p = placeWavs([{ audio: tone(500), atMs: 0 }, { audio: tone(250), atMs: 2000 }, { audio: tone(100), atMs: 2100 }]);
+    expect(p.partMs).toEqual([500, 250, 100]);
+    const d = readWav(p.audio).data;
+    // The first sentence, then quiet until 2 s, then the second; the third would start inside it, so it follows it.
+    expect([d[0], d[500 * 8], d[1999 * 8], d[2000 * 8], d[2249 * 8], d[2250 * 8], d[2349 * 8]]).toEqual([0x90, 0x80, 0x80, 0x90, 0x90, 0x90, 0x90]);
+    expect(p.ms).toBe(2350);
+    expect(() => placeWavs([{ audio: silenceWav(100, 8000), atMs: 0 }, { audio: silenceWav(100, 16000), atMs: 500 }])).toThrow();
   });
   test("WAV parts in different formats are not joined", () => {
     expect(() => joinWavs([silenceWav(100, 8000), silenceWav(100, 16000)])).toThrow();

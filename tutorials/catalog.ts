@@ -5,11 +5,12 @@
  */
 import { join } from "node:path";
 import { hashOf, type Listed } from "./all.ts";
-import { chapterTitle, estimateMs, sentencesOf, STEP_GAP_MS } from "./timing.ts";
+import { sayOf, type Step } from "./format.ts";
+import { BEAT_GAP_MS, chapterTitle, estimateMs, STEP_GAP_MS } from "./timing.ts";
 
 /** About how long a tutorial plays, from its narration at the owner's pace: the list shows it before any video is made. */
-export function estimatedMs(steps: readonly { readonly say: string; readonly hold?: number }[]): number {
-  return steps.reduce((ms, s) => ms + sentencesOf(s.say).reduce((n, x) => n + estimateMs(x), 0) + STEP_GAP_MS + (s.hold ?? 0), 0);
+export function estimatedMs(steps: readonly Step[]): number {
+  return steps.reduce((ms, s) => ms + s.beats.reduce((n, b) => n + estimateMs(b.say) + BEAT_GAP_MS + (b.hold ?? 0), 0) - BEAT_GAP_MS + STEP_GAP_MS, 0);
 }
 
 export const CATALOG_PATH = join(import.meta.dir, "..", "apps", "lara-sida", "src", "help-catalog.ts");
@@ -26,7 +27,7 @@ export async function catalogText(list: readonly Listed[]): Promise<string> {
       hash: await hashOf(l),
       estimateMs: estimatedMs(l.tutorial.steps),
       tryIt: l.tutorial.tryIt ?? null,
-      steps: l.tutorial.steps.map((s) => ({ title: chapterTitle(s.say), say: s.say })),
+      steps: l.tutorial.steps.map((s) => ({ title: chapterTitle(sayOf(s)), say: sayOf(s) })),
     })),
   );
   return [

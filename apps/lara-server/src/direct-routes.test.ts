@@ -8,7 +8,7 @@ import { ModelError, memoryLedger, type LedgerEntry, type Model, withLimits } fr
 import type { StartModels } from "./live-models.ts";
 import { effectiveModels, thinking } from "./live-models.ts";
 import { DIRECT_MODELS, directModel, listCost, thinkable, withListPrice } from "./direct-models.ts";
-import { chatPrice } from "./model-prices.ts";
+import { chatPrice, fixerChatPrice } from "./model-prices.ts";
 import { ledgerSpent, sumSince } from "./model-spend.ts";
 import { type JobView, modelsView, patchRefusal, type Reach } from "./models-api.ts";
 import { reachOf } from "./models-setup.ts";
@@ -209,6 +209,12 @@ describe("prices and the spend cap", () => {
     expect(chatPrice("anthropic", "claude-unlisted")).toEqual({ kind: "unknown", words: "Price not known" });
     expect(chatPrice("openai", "text-embedding-3-small")).toEqual({ kind: "unknown", words: "Price not known" });
     expect(chatPrice("openrouter", "qwen/qwen3.8-27b")).toEqual({ kind: "unknown", words: "Price not known" });
+  });
+
+  test("a fixer's own price is shown; it was dropped before, as chatPrice has none for OpenRouter", () => {
+    expect(fixerChatPrice({ price: { inputPerMTokUsd: 0.1, outputPerMTokUsd: 0.4 } })).toEqual({ kind: "list", words: "$0.1 in, $0.4 out per million tokens" });
+    expect(fixerChatPrice({})).toEqual({ kind: "unknown", words: "Price not known" });
+    expect(fixerChatPrice(undefined)).toEqual({ kind: "unknown", words: "Price not known" });
   });
 
   test("the list price takes the higher tier when a prompt passes it", () => {

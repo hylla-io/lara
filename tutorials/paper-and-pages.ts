@@ -1,11 +1,13 @@
 import { tutorial } from "./format.ts";
 import { handwritten, loop } from "./handwriting.ts";
-import { madePage, strokesShown } from "./seed.ts";
+import { madePage, strokesShown, putAway } from "./seed.ts";
 
 /** The page this tutorial writes on (made in setup). */
 let PAGE = "";
 /** The strokes on the page before the guides: only what is written on the guides is measured. */
 let before = new Set<string>();
+/** The leaning line as it was written: its lean and its strokes. */
+let row: { slope: number; ids: Set<string>; n: number } | null = null;
 
 const strokeIds = async (kit: { page: { request: { get(u: string): Promise<{ json(): Promise<unknown> }> } }; base: string }): Promise<Set<string>> =>
   new Set(((await (await kit.page.request.get(kit.base + "/api/strokes?page=" + PAGE)).json()) as { strokes: { id: string }[] }).strokes.map((s) => s.id));
@@ -53,104 +55,176 @@ export default tutorial({
   },
   steps: [
     {
-      say: "Each page has its own paper. Open the menu and tap Paper.",
-      do: async (page, kit) => {
-        await kit.menu();
-        await kit.tap("#paper > summary");
-        await page.locator('[data-paper-colour="cream"]').waitFor({ state: "visible" });
-      },
+      beats: [
+        { say: "Each page has its own paper." },
+        {
+          say: "Open the menu and tap Paper.",
+          do: async (page, kit) => {
+            await kit.menu();
+            await kit.tap("#paper > summary");
+            await page.locator('[data-paper-colour="cream"]').waitFor({ state: "visible" });
+            await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
+          },
+        },
+      ],
     },
     {
-      say: "Pick a colour and a ruling. Here, cream paper with a grid.",
-      hold: 500,
-      do: async (page, kit) => {
-        await kit.tap('[data-paper-colour="cream"]');
-        await kit.tap('[data-paper="grid"]');
-        kit.check((await page.getAttribute('[data-paper-colour="cream"]', "aria-pressed")) === "true", "cream is not marked");
-      },
+      beats: [
+        {
+          say: "Pick a colour and a ruling.",
+          do: async (_page, kit) => {
+            await kit.see("#paper .body");
+          },
+        },
+        {
+          say: "Here, cream paper with a grid.",
+          hold: 500,
+          do: async (page, kit) => {
+            await kit.tap('[data-paper-colour="cream"]');
+            await kit.tap('[data-paper="grid"]');
+            kit.check((await page.getAttribute('[data-paper-colour="cream"]', "aria-pressed")) === "true", "cream is not marked");
+          },
+        },
+      ],
     },
     {
-      say: "Tap Use for new pages, and every new page starts on this paper.",
-      do: async (page, kit) => {
-        await kit.tap("#paper-for-new");
-        await kit.see("#paper-said", "New pages start on this paper");
-        await kit.key("Escape");
-        await page.locator("#shell-menu").waitFor({ state: "hidden" });
-      },
+      beats: [
+        {
+          say: "Tap Use for new pages, and every new page starts on this paper.",
+          do: async (page, kit) => {
+            await kit.tap("#paper-for-new");
+            await kit.see("#paper-said", "New pages start on this paper");
+          },
+        },
+      ],
     },
     {
-      say: "Want guides on one part only? Tap Select, and draw a loop round an empty part. Then tap Guides.",
-      do: async (page, kit) => {
-        before = await strokeIds(kit);
-        await kit.tap('#toolpill [data-tool="select"]');
-        await kit.write([loop(200, 250, 680, 260)]);
-        await kit.see("#select-bar");
-        await kit.tap("#select-guides");
-        await page.locator(".guide-box").waitFor();
-        await kit.see(".guide-box");
-      },
+      beats: [
+        {
+          say: "Want guides on one part only?",
+          do: async (page, kit) => {
+            await putAway(kit);
+            await page.locator("#shell-menu").waitFor({ state: "hidden" });
+          },
+        },
+        {
+          say: "Tap Select, and draw a loop round an empty part.",
+          do: async (_page, kit) => {
+            before = await strokeIds(kit);
+            await kit.tap('#toolpill [data-tool="select"]');
+            await kit.write([loop(200, 250, 680, 260)]);
+            await kit.see("#select-bar");
+          },
+        },
+        {
+          say: "Then tap Guides.",
+          do: async (page, kit) => {
+            await kit.tap("#select-guides");
+            await page.locator(".guide-box").waitFor();
+            await kit.see(".guide-box");
+          },
+        },
+      ],
     },
     {
-      say: "Choose lines, a grid or dots. Wider and Closer change the spacing.",
-      hold: 300,
-      do: async (page, kit) => {
-        const bar = page.locator(".guide-bar");
-        await kit.tap(bar.getByRole("button", { name: "Dots", exact: true }));
-        await kit.tap(bar.getByRole("button", { name: "Lines", exact: true }));
-        kit.check((await bar.getByRole("button", { name: "Lines", exact: true }).getAttribute("aria-pressed")) === "true", "Lines is not pressed");
-        const p0 = await page.textContent(".guide-pitch");
-        await kit.tap('[data-guide="wider"]');
-        await kit.until("the spacing wider", async () => (await page.textContent(".guide-pitch")) !== p0);
-      },
+      beats: [
+        {
+          say: "Choose lines, a grid or dots.",
+          do: async (page, kit) => {
+            const bar = page.locator(".guide-bar");
+            await kit.tap(bar.getByRole("button", { name: "Dots", exact: true }));
+            await kit.tap(bar.getByRole("button", { name: "Lines", exact: true }));
+            kit.check((await bar.getByRole("button", { name: "Lines", exact: true }).getAttribute("aria-pressed")) === "true", "Lines is not pressed");
+          },
+        },
+        {
+          say: "Wider and Closer change the spacing.",
+          hold: 300,
+          do: async (page, kit) => {
+            const p0 = await page.textContent(".guide-pitch");
+            await kit.tap('[data-guide="wider"]');
+            await kit.until("the spacing wider", async () => (await page.textContent(".guide-pitch")) !== p0);
+          },
+        },
+      ],
     },
     {
-      say: "Turn on Keep my lines straight. Tap the Pen, and write. When you pause, a line that leans settles onto its guide.",
-      hold: 600,
-      do: async (page, kit) => {
-        await kit.tap("#guides-straight");
-        kit.check((await page.getAttribute("#guides-straight", "aria-checked")) === "true", "Keep my lines straight is off");
-        await kit.tap('#toolpill [data-tool="pen"]');
-        const shown = await strokesShown(kit);
-        const strokes = leaning("a + b = c", { x: 280, y: 340 }, 5);
-        await kit.write(strokes);
-        await kit.until("the line on the page", async () => (await strokesShown(kit)) === shown + strokes.length);
-        const mine = async (): Promise<Set<string>> => new Set([...(await strokeIds(kit))].filter((id) => !before.has(id)));
-        let row: Awaited<ReturnType<typeof leanOf>> | null = null;
-        await kit.until("the line stored", async () => (row = await leanOf(kit, await mine())).n === strokes.length);
-        const leant = row!.slope;
-        kit.check(leant > 0.05, "the line was not written leaning: " + leant.toFixed(3));
-        await kit.until("the line settled on its guide", async () => Math.abs((await leanOf(kit, row!.ids)).slope) < leant / 3, 10_000);
-      },
+      beats: [
+        {
+          say: "Turn on Keep my lines straight.",
+          do: async (page, kit) => {
+            await kit.tap("#guides-straight");
+            kit.check((await page.getAttribute("#guides-straight", "aria-checked")) === "true", "Keep my lines straight is off");
+          },
+        },
+        {
+          say: "Tap the Pen, and write a line that leans.",
+          do: async (_page, kit) => {
+            await kit.tap('#toolpill [data-tool="pen"]');
+            const shown = await strokesShown(kit);
+            const strokes = leaning("a + b = c + d", { x: 280, y: 330 }, 9);
+            await kit.write(strokes);
+            await kit.until("the line on the page", async () => (await strokesShown(kit)) === shown + strokes.length);
+            const mine = async (): Promise<Set<string>> => new Set([...(await strokeIds(kit))].filter((id) => !before.has(id)));
+            await kit.until("the line stored", async () => (row = await leanOf(kit, await mine())).n === strokes.length);
+            kit.check(row!.slope > 0.08, "the line was not written leaning: " + row!.slope.toFixed(3));
+          },
+        },
+        {
+          say: "When you pause, it settles onto its guide.",
+          hold: 600,
+          do: async (_page, kit) => {
+            const leant = row!.slope;
+            await kit.until("the line settled on its guide", async () => Math.abs((await leanOf(kit, row!.ids)).slope) < leant / 3, 10_000);
+          },
+        },
+      ],
     },
     {
-      say: "Tap Done. The guides go, and only your writing stays.",
-      do: async (page, kit) => {
-        const n = await strokesShown(kit);
-        await kit.tap("#guides-done");
-        await page.locator(".guide-box").waitFor({ state: "hidden" });
-        kit.check((await strokesShown(kit)) === n, "Done took ink away");
-      },
+      beats: [
+        {
+          say: "Tap Done.",
+          do: async (page, kit) => {
+            const n = await strokesShown(kit);
+            await kit.tap("#guides-done");
+            await page.locator(".guide-box").waitFor({ state: "hidden" });
+            kit.check((await strokesShown(kit)) === n, "Done took ink away");
+          },
+        },
+        { say: "The guides go, and only your writing stays.", hold: 300 },
+      ],
     },
     {
-      say: "A new page is one tap away. Open the menu, and tap New page.",
-      do: async (page, kit) => {
-        const was = page.url();
-        await kit.menu();
-        await kit.tap("#page-new");
-        await page.waitForURL((u) => u.toString() !== was);
-        await page.waitForLoadState("networkidle");
-        await page.locator("#ink").waitFor();
-      },
+      beats: [
+        { say: "A new page is one tap away." },
+        {
+          say: "Open the menu, and tap New page.",
+          do: async (page, kit) => {
+            const was = page.url();
+            await kit.menu();
+            await kit.tap("#page-new");
+            await page.waitForURL((u) => u.toString() !== was);
+            await page.waitForLoadState("networkidle");
+            await page.locator("#ink").waitFor();
+          },
+        },
+      ],
     },
     {
-      say: "Give it a name. Tap its name at the top of the menu, type, and press Return.",
-      do: async (page, kit) => {
-        await kit.menu();
-        await kit.tap("#page-rename");
-        await kit.type("#rename-input", "Derivatives");
-        await kit.key("Enter", "Return");
-        await kit.until("the new name", async () => (await page.title()) === "Lära: Derivatives");
-      },
+      beats: [
+        { say: "Give it a name." },
+        {
+          say: "Tap its name at the top of the menu, type, and press Return.",
+          hold: 300,
+          do: async (page, kit) => {
+            await kit.menu();
+            await kit.tap("#page-rename");
+            await kit.type("#rename-input", "Integrals");
+            await kit.key("Enter", "Return");
+            await kit.until("the new name", async () => (await page.title()) === "Lära: Integrals");
+          },
+        },
+      ],
     },
   ],
 });

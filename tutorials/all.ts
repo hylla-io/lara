@@ -8,7 +8,7 @@ import askAndExplain from "./ask-and-explain.ts";
 import course from "./course.ts";
 import explainers from "./explainers.ts";
 import firstPage from "./first-page.ts";
-import type { Tutorial } from "./format.ts";
+import { sayOf, type Tutorial } from "./format.ts";
 import insideRo from "./inside-ro.ts";
 import library from "./library.ts";
 import paperAndPages from "./paper-and-pages.ts";
@@ -20,6 +20,7 @@ import { contentHash } from "./timing.ts";
 import toolPanel from "./tool-panel.ts";
 import trainYourHand from "./train-your-hand.ts";
 import undoAndFingers from "./undo-and-fingers.ts";
+import yourHand from "./your-hand.ts";
 
 export interface Listed {
   readonly number: number;
@@ -41,6 +42,7 @@ const FILES: readonly (readonly [string, Tutorial])[] = [
   ["explainers.ts", explainers],
   ["course.ts", course],
   ["train-your-hand.ts", trainYourHand],
+  ["your-hand.ts", yourHand],
   ["settings.ts", settings],
   ["storage.ts", storage],
   ["inside-ro.ts", insideRo],
@@ -53,5 +55,5 @@ export const TUTORIALS_DIR = import.meta.dir;
 /** The hash of a tutorial as its file stands now. */
 export async function hashOf(l: Listed): Promise<string> {
   const text = await Bun.file(join(TUTORIALS_DIR, l.file)).text();
-  return contentHash(text, l.tutorial.steps.map((s) => s.say));
+  return contentHash(text, l.tutorial.steps.map(sayOf));
 }

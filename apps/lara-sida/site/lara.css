@@ -178,7 +178,7 @@ h3{font-size:16px;margin:0 0 6px}
 .btn:disabled,.btn[aria-disabled=true]{opacity:.45;cursor:default}
 .btns{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .btns.end{justify-content:flex-end}
-.goes{display:block;margin-top:8px;font-size:13.5px;color:var(--ink-3)}
+.goes{display:block;margin-top:8px;font-size:14px;color:var(--ink-3)}
 /* the depth switch (option 1): one of a few, used for One line | Short | Deep, Ink | Result | Both */
 .seg{display:inline-flex;padding:3px;gap:2px;border-radius:14px;background:var(--sunk);border:1px solid var(--line);max-width:100%;overflow-x:auto}
 .seg button{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border:0;border-radius:11px;background:none;color:var(--ink-3);font-size:14.5px;font-weight:560;white-space:nowrap}
@@ -944,8 +944,8 @@ span.bmath{display:block}
 .tool-panel .tip[aria-pressed=true]>.i.sm{visibility:visible}
 .tool-panel .tip:focus-visible,.size-slider:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .size-field{display:flex;flex-direction:column;align-items:center;gap:var(--space-1)}
-.size-label{font-size:13px;font-weight:560;color:var(--ink-2)}
-.size-value{min-width:3.5em;font-size:13px;text-align:center;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.size-label{font-size:14px;font-weight:560;color:var(--ink-2)}
+.size-value{min-width:3.5em;font-size:14px;text-align:center;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .size-slider{position:relative;flex:1;width:44px;min-height:160px;border-radius:22px;touch-action:none;cursor:ns-resize}
 .size-track{position:absolute;left:50%;top:14px;bottom:14px;width:6px;transform:translateX(-50%);border-radius:3px;background:var(--line-2);overflow:hidden}
 .size-fill{position:absolute;left:0;right:0;bottom:0;height:calc(var(--f,0) * 100%);background:var(--accent)}

@@ -189,7 +189,10 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         await openCard(page, r.id);
         const card = page.locator("#card-" + r.id);
         await card.locator("details.more > summary").click();
-        assert(((await card.locator("details.more").textContent()) ?? "").includes("Read by " + READ_MODEL + " via wafer · $0.0001."), "More does not say the model, who served it and what it cost: " + (await card.locator("details.more").textContent()));
+        const moreSays = (await card.locator("details.more").textContent()) ?? "";
+        assert(moreSays.includes("Read by " + READ_MODEL + " · $0.0001."), "More does not say the model and what it cost: " + moreSays);
+        // Who served it, behind a closed "Where it goes".
+        assert(((await card.locator("details.more details.route").textContent()) ?? "").includes("Served by Wafer."), "Where it goes does not say who served it: " + moreSays);
         await page.screenshot({ path: join(shots, name + "-first-card.png") });
         await card.locator('[data-act="show-ink"]').click();
         await plate.waitFor({ state: "detached" });

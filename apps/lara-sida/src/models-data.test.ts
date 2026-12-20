@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   base64url, CHANGE_IN, choiceOf, deviceModelsHeaders, deviceModelsPath, fallbacksChoice, isTypedModelId, type JobView, modelChoice, modelName, moveProvider, parseModels, priceWords, providersChoice, readLocal, routeChoice, savedWords, spendWords,
-  summaryWords, toggleProvider, withLocal,
+  summaryWords, toggleProvider, withLocal, modelsFailedWords, awayModelWords,
 } from "./models-data.ts";
 
 const READ = {
@@ -167,5 +167,19 @@ describe("straight to Anthropic or OpenAI", () => {
     expect(withLocal(withRoute, { route: "anthropic", model: "claude-opus-5-5" }).think).toBeNull();
     expect(withLocal(withRoute, { route: "anthropic", model: "claude-haiku-5-5", think: true }).think).toEqual({ on: true, words: "Thinking is on: slower, and its thinking is paid as output tokens." });
     expect(withLocal(withRoute, { route: "anthropic", model: "claude-haiku-5-5" })).toMatchObject({ name: "Claude Haiku 5.5", where: "On your Mac, straight to Anthropic", sends: "Your writing goes as a picture to Anthropic.", providers: null });
+  });
+});
+
+describe("Models with no rows from the Mac, and this device's own models", () => {
+  test("the Mac off inside ro is no fault: the line says so and leads to this device's models; a bad answer is still said", () => {
+    expect(modelsFailedWords(true)).toBe("The Mac is off. These are the models this device uses.");
+    expect(modelsFailedWords(false)).toBe("Lära on your Mac did not say which models it uses. Reload to try again.");
+  });
+
+  test("each of this device's models is named by its job out of a row, and never twice the same", () => {
+    expect([awayModelWords("read", false), awayModelWords("tutor", false)]).toEqual(["Reading", "Tutor and explainers"]);
+    // In its job's row the row names the job.
+    expect(awayModelWords("read", true)).toBe("On this device when the Mac is off");
+    expect(awayModelWords("tutor", true)).toBe(awayModelWords("read", true));
   });
 });

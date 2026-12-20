@@ -66,7 +66,7 @@ test("a model turn: the page and its history go in, an invalid reply is repaired
   expect(turns.map((t) => [t.turn, t.by])).toEqual([["t1", "you"], ["t2", "agent"]]);
   expect(turns[1]!.cost!.usd).toBe(0.008);
   const changes = (state.changes as { text: string }[]).map((c) => c.text);
-  expect(changes.slice(-2)).toEqual(["you moved section 1 right 120", "agent moved section 1 down 60"]);
+  expect(changes.slice(-2)).toEqual(["you moved section 1 to the right", "agent moved section 1 down"]);
 });
 
 test("undo and redo of a turn by rule: tidy with no model lays a neat layer; undo removes it; redo lays it again", async () => {

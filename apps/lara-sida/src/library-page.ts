@@ -382,6 +382,8 @@ async function restoreNote(id: string, name: string): Promise<void> {
     return void refresh();
   }
   await reloadPages();
+  // A delete's Undo would undo nothing now: its note goes.
+  hideToast();
   paint();
   announce(name + " is back.");
   binList.querySelector<HTMLElement>("button")?.focus();
@@ -389,6 +391,7 @@ async function restoreNote(id: string, name: string): Promise<void> {
 
 async function restoreProject(id: string, name: string): Promise<void> {
   if (projects === null || (await writeProject(bringBack(projects, id))) === null) return void paint();
+  hideToast();
   paint();
   announce(name + " is back, with its notes.");
   binList.querySelector<HTMLElement>("button")?.focus();

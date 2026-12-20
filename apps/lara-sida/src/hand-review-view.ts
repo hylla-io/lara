@@ -1,5 +1,5 @@
 /**
- * "Your hand": every shape Lära (handstil) fitted from the person's writing, and one letter opened to
+ * "Your hand": every shape Lära fitted from the person's writing, and one letter opened to
  * tweak it. The letter's page shows the person's writings under the fitted shape ("The shape Lära
  * (handstil) fitted"), and the tools: rub out part of it and draw that part again, write it again,
  * three plain sliders (lean, roundness, size), Undo, and "Tell the agent" (words become bounded

@@ -52,6 +52,8 @@ export interface AgentTurn {
   readonly ask?: string;
   readonly problems: readonly { readonly path: string; readonly reason: string }[];
   readonly redoable: boolean;
+  /** A turn done again (a three-finger tap): the turn it did again. It made no call of its own. */
+  readonly redoOf?: string;
 }
 
 export interface ChangeRow {
@@ -152,6 +154,7 @@ export function parseAgentState(v: unknown): AgentState | null {
       ...(str(t.ask) !== undefined ? { ask: str(t.ask)! } : {}),
       problems: problems(t.problems),
       redoable: t.redoable === true,
+      ...(str(t.redoOf) !== undefined ? { redoOf: str(t.redoOf)! } : {}),
     } satisfies AgentTurn];
   });
   const changes: ChangeRow[] = (Array.isArray(v.changes) ? v.changes : []).filter(isObj).flatMap((c) =>
@@ -196,10 +199,12 @@ export function dollars(usd: number): string {
 }
 
 /** The quiet line after a turn: what it cost, as the model reported it; by rule, nothing. */
-export function turnCostWords(t: { readonly model?: string; readonly cost?: TurnCost; readonly by?: string }, kind: CostKind): string {
+export function turnCostWords(t: { readonly model?: string; readonly cost?: TurnCost; readonly by?: string; readonly redoOf?: string }, kind: CostKind): string {
   if (t.by === "rule" || t.model === "rule") return "Done by rule, with no model: no cost.";
   if (t.by === "you" || t.model === "you") return "Done on the page: no cost.";
   const c = t.cost;
+  // Done again from what the turn kept: no model was asked, so there is no cost to report.
+  if (c === undefined && t.redoOf !== undefined) return "Done again, with no new call: no cost.";
   if (c === undefined) return "Its cost was not reported.";
   const tokens = c.inputTokens !== undefined && c.outputTokens !== undefined ? " (" + (c.inputTokens + c.outputTokens).toLocaleString("en") + " tokens)" : "";
   if (c.usd === undefined) return "Its cost was not reported" + tokens + ".";
@@ -251,8 +256,28 @@ export function stepBackTurns(rows: readonly ChangeRow[], index: number): string
   return out;
 }
 
-/** The conversation: turns asked in words or by a quick ask (a drag by hand is in the history only). */
-export const conversation = (turns: readonly AgentTurn[]): AgentTurn[] => turns.filter((t) => t.request !== undefined && t.request !== "");
+/**
+ * The conversation: turns asked in words or by a quick ask (a drag by hand is in the history only). A turn taken back
+ * and done again is one row: the first turn's words and cost (the one call made), with the id and state of the last
+ * turn that did it again, so the row says what is true now.
+ */
+export function conversation(turns: readonly AgentTurn[]): AgentTurn[] {
+  const byId = new Map(turns.map((t) => [t.turn, t]));
+  /** The first turn of a chain of turns done again; a chain whose first turn is no longer listed starts at its oldest listed one. */
+  const firstOf = (t: AgentTurn): AgentTurn => {
+    let at = t;
+    for (let hops = 0; at.redoOf !== undefined && byId.has(at.redoOf) && hops < turns.length; hops++) at = byId.get(at.redoOf)!;
+    return at;
+  };
+  const last = new Map<string, AgentTurn>();
+  for (const t of turns) last.set(firstOf(t).turn, t);
+  return turns.flatMap((t) => {
+    if (t.request === undefined || t.request === "") return [];
+    if (firstOf(t) !== t) return [];
+    const now = last.get(t.turn) ?? t;
+    return [now === t ? t : { ...t, turn: now.turn, state: now.state, redoable: now.redoable }];
+  });
+}
 
 // ---- undo marks ----------------------------------------------------------------------------------
 

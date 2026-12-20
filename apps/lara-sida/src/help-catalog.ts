@@ -32,8 +32,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Start a note, write with the Pencil, and turn it into typed math.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "80d35da91f98609afac0b7ce84d9093ec9d59bc083f430f0bca2a8922d57ad3a",
-    "estimateMs": 38027,
+    "hash": "cfd0966429e24adfcc2f5a6ead26230788bd9306aac4389b626173c96ffcb352",
+    "estimateMs": 40740,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -57,11 +57,11 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Lära asks what it should become",
-        "say": "Lära asks what it should become. LaTeX is chosen, for math. Tap Convert to LaTeX."
+        "say": "Lära asks what it should become. LaTeX is chosen, for math."
       },
       {
-        "title": "A model reads a picture of your writing",
-        "say": "A model reads a picture of your writing. The typed math now stands where your ink was. Your ink is kept under it."
+        "title": "Tap Convert to LaTeX, and a model reads a picture of your…",
+        "say": "Tap Convert to LaTeX, and a model reads a picture of your writing. The typed math now stands where your ink was. Your ink is kept under it."
       }
     ]
   },
@@ -72,8 +72,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Pen and eraser sizes by dragging, Select and its bar, and moving the tools.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "4ed795a8e8be448bc6343dddde9e2403feec09ef94ec14ce988c0a8461ffe337",
-    "estimateMs": 58146,
+    "hash": "f162bbc95207f3ffd772cf06a960ffc70eb7e287f14b303e2b3f56f1b41b5956",
+    "estimateMs": 69050,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -97,15 +97,15 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Tap Eraser again to drag its size",
-        "say": "Tap Eraser again to drag its size. Whole strokes takes a stroke at one touch."
+        "say": "Tap Eraser again to drag its size. Choose Whole strokes. Now one touch takes a whole stroke."
       },
       {
-        "title": "Undo, on the tools, brings the line back whole",
-        "say": "Undo, on the tools, brings the line back whole."
+        "title": "Undo, on the tools, brings the piece back",
+        "say": "Undo, on the tools, brings the piece back. Undo once more, and the line is whole again."
       },
       {
         "title": "Select takes a part of the page",
-        "say": "Select takes a part of the page. Draw a loop round it. The bar beside it offers what you can do with it."
+        "say": "Select takes a part of the page. Draw a loop round it. The bar beside it offers what you can do with it. Its cross puts it away."
       },
       {
         "title": "Drag the grip to put the tools where your hand likes them",
@@ -124,8 +124,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "The Pencil writes, fingers move the page; two fingers undo, three redo; pinch to zoom, twist to turn.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "7e3f213c5deeee43443985815382c39dceca9cf090030d7b0454bf0b16c30989",
-    "estimateMs": 58874,
+    "hash": "8bbfd08a705be667b1c85922633c25fe3d0e2f3504ae53e713979ce2883468be",
+    "estimateMs": 63496,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -141,7 +141,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Made a mistake",
-        "say": "Made a mistake? Tap with two fingers. The last stroke is undone, and a small word says so."
+        "say": "Made a mistake? Tap with two fingers, and the last stroke is undone. Each tap takes one more, and a small word at the top says so."
       },
       {
         "title": "Hold two fingers down, and it keeps undoing, faster and…",
@@ -157,11 +157,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Twist two fingers to turn the page, as you turn paper",
-        "say": "Twist two fingers to turn the page, as you turn paper."
-      },
-      {
-        "title": "Tap Upright to stand it straight again",
-        "say": "Tap Upright to stand it straight again."
+        "say": "Twist two fingers to turn the page, as you turn paper. Tap Upright to stand it straight again."
       },
       {
         "title": "With a keyboard, Command Z undoes, and Shift Command Z…",
@@ -180,8 +176,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Projects and notes: move, pin, search, delete, and restore from Recently deleted.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "f4e1559b5a508c3556dad5e989c69034655e9d1b4f03023fa3830b29a335472f",
-    "estimateMs": 47954,
+    "hash": "8a94bca19e11f5c1046000c4116c21d930d786fd7db4b8ea2a19fa3fd69c01eb",
+    "estimateMs": 50013,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -217,7 +213,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Deleted notes wait 30 days in Recently deleted",
-        "say": "Deleted notes wait 30 days in Recently deleted. Tap Restore, and the note is back in its project."
+        "say": "Deleted notes wait 30 days in Recently deleted. Tap Restore. The note is back in its project."
       }
     ]
   },
@@ -228,8 +224,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Choose the paper, put guides on one part, and make and name a new page.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "6e898c89f74f0f796a17e98c101fc934f5910b55a252aadc2132e19b36c1c428",
-    "estimateMs": 54609,
+    "hash": "ceaed2ca0a616816e0f59532f594fed69e7f7025dbaddca35565bc03db260499",
+    "estimateMs": 58073,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -257,7 +253,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Turn on Keep my lines straight",
-        "say": "Turn on Keep my lines straight. Tap the Pen, and write. When you pause, a line that leans settles onto its guide."
+        "say": "Turn on Keep my lines straight. Tap the Pen, and write a line that leans. When you pause, it settles onto its guide."
       },
       {
         "title": "Tap Done",
@@ -280,8 +276,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "What you converted: open it, see your ink, move it, convert it again, copy or delete it.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "b8c83d086585dd868ffb89875ae1c78dd4c6d205b8d5bf085fdd75b511e06b0a",
-    "estimateMs": 40508,
+    "hash": "73441572f6c3891ad304738f5e0bc8cabd9bab4d99802fc2ef0d2813042d7d3f",
+    "estimateMs": 44788,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -309,11 +305,11 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "The bar offers Convert again, to read it another way",
-        "say": "The bar offers Convert again, to read it another way. Duplicate makes a copy."
+        "say": "The bar offers Convert again, to read it another way. Duplicate makes a copy, just below it."
       },
       {
-        "title": "Delete takes it away",
-        "say": "Delete takes it away. Undo, on the tools, brings it back."
+        "title": "Delete takes the copy away, at once",
+        "say": "Delete takes the copy away, at once. Undo, on the tools, brings it back."
       }
     ]
   },
@@ -324,8 +320,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Ask the agent to tidy a drawing or move things back; every change is in the history.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "45fd14da1ae75fc5f4b62c4b8ebd271995f4b2ee9b804b95a2608fe6d88aa9d1",
-    "estimateMs": 53309,
+    "hash": "d51404659b800db4cd6f3218a6fd15215e1087b3c032ee713ba556ba1e4f7e5f",
+    "estimateMs": 59254,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -344,8 +340,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Tap Tidy this. A neat drawing is laid over your ink. Your ink stays under it. The turn's cost is said after."
       },
       {
-        "title": "Two fingers take the tidy back",
-        "say": "Two fingers take the tidy back. Three fingers do it again."
+        "title": "Close the sheet to see the page",
+        "say": "Close the sheet to see the page. Two fingers take the tidy back. Three fingers do it again."
       },
       {
         "title": "Now move a section by hand",
@@ -368,8 +364,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Ask the tutor about a section, or have it made into a short explainer.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "9e8a1d0922d077a5294f332b892065180d987457e275d334ed0493899413c2d9",
-    "estimateMs": 45318,
+    "hash": "6ebda03e74f1ee863177a1279efbe83c5b2ed9d7391c97ed32887f468e14f928",
+    "estimateMs": 48763,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -377,7 +373,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "steps": [
       {
         "title": "This section was converted to text",
-        "say": "This section was converted to text. Tap the section. A small handle appears. Tap it."
+        "say": "This section was converted to text. Tap the section, and a small handle appears. Tap the handle."
       },
       {
         "title": "Open More, then tap Ask about this",
@@ -392,16 +388,16 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Type your question, and press Return. The answer comes beside your page."
       },
       {
-        "title": "Explain this to me makes a short animated explainer of the…",
-        "say": "Explain this to me makes a short animated explainer of the same section."
+        "title": "Explain this, under More, makes a short animated explainer…",
+        "say": "Explain this, under More, makes a short animated explainer of the same section."
       },
       {
         "title": "First it says what it is about, and what it costs",
         "say": "First it says what it is about, and what it costs. Nothing is sent until you tap Make it."
       },
       {
-        "title": "Tap Make it",
-        "say": "Tap Make it. The explainer plays here, with captions you can read at your own pace."
+        "title": "Tap Make it, and then Play",
+        "say": "Tap Make it, and then Play. The explainer plays here, with captions you can read at your own pace."
       }
     ]
   },
@@ -412,8 +408,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Talk instead of typing: the words land in the box, names from your page spelled right.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "a1cf0823e4017f025158826ec2eefa30883db1821697484e7850109389c1a366",
-    "estimateMs": 42202,
+    "hash": "582ddefc33b497272352dc9c18723c35afe89ad8d1c0d2d4085b999a64537afd",
+    "estimateMs": 47938,
     "tryIt": {
       "href": "/settings.html#speech-sect",
       "label": "Open Speech in Settings"
@@ -441,7 +437,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Dictate here, in the menu's More, puts a text box on the…",
-        "say": "Dictate here, in the menu's More, puts a text box on the page and listens."
+        "say": "Dictate here, in the menu's More, puts a text box on the page and listens. Stop it, and Save keeps the text on the page."
       },
       {
         "title": "In Settings, Speech lists each way to listen, each with its…",
@@ -456,8 +452,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Watch an explainer, add a voice at its price, and choose the voice.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "0831290acf969e3e630afc5472588c84d4088eae6a42bf36d929bd8aa12f6f06",
-    "estimateMs": 30065,
+    "hash": "48281dce71bc0702f9c61eccf55bf46852c5c1c011faf7cf633b6fed97f84c6b",
+    "estimateMs": 30755,
     "tryIt": {
       "href": "/paj.html",
       "label": "Open Explainers"
@@ -473,15 +469,11 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Tap Add voice",
-        "say": "Tap Add voice. The voice is made, and what it cost is said once."
+        "say": "Tap Add voice. The voice is made, and it reads the explainer aloud. The captions move with the voice. Tap Pause any time."
       },
       {
-        "title": "Now it is read aloud, and the captions move with the voice",
-        "say": "Now it is read aloud, and the captions move with the voice."
-      },
-      {
-        "title": "Tap Pause any time",
-        "say": "Tap Pause any time. Change voice lets you hear samples, and pick another."
+        "title": "What it cost is said once, in the same line",
+        "say": "What it cost is said once, in the same line. Change voice lets you hear samples, and pick another."
       }
     ]
   },
@@ -492,16 +484,16 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Today's next thing, units, ideas from a gist to deep, problems with hints, and proofs checked with Lean.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "6d63af94c9d835185f88047b6b8269cf048460a71934e2abd2cb89f8f5f822e3",
-    "estimateMs": 46710,
+    "hash": "6611572766a71e411a4811bed3b122badd8f855b8d727e4b940735d808a0c4da",
+    "estimateMs": 52078,
     "tryIt": {
       "href": "/course.html",
       "label": "Open the course"
     },
     "steps": [
       {
-        "title": "The course opens on today: the one next thing to learn, and…",
-        "say": "The course opens on today: the one next thing to learn, and one button to start it."
+        "title": "The course opens on today: the one next thing to learn",
+        "say": "The course opens on today: the one next thing to learn. One button starts it."
       },
       {
         "title": "A track holds units",
@@ -509,19 +501,19 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "An idea starts with its gist, in one line",
-        "say": "An idea starts with its gist, in one line. Short and Deep add more, only when you ask."
+        "say": "An idea starts with its gist, in one line. Short adds a little more. Deep adds the rest, only when you ask."
       },
       {
         "title": "A problem checks your answer",
-        "say": "A problem checks your answer. Not yet? A hint comes, one at a time."
+        "say": "A problem checks your answer. When it is not right yet, a hint comes, one at a time."
       },
       {
-        "title": "Try again",
-        "say": "Try again. Right."
+        "title": "Still stuck, ask the tutor about the problem",
+        "say": "Still stuck, ask the tutor about the problem. It gives a hint first, not the answer."
       },
       {
-        "title": "Stuck",
-        "say": "Stuck? Ask the tutor about the problem. It gives a hint first, not the answer."
+        "title": "Back on the problem, try again",
+        "say": "Back on the problem, try again. Right."
       },
       {
         "title": "Proof practice: write your claim, and tap Check with Lean",
@@ -533,11 +525,11 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "id": "train-your-hand",
     "number": 12,
     "title": "Train your hand",
-    "summary": "Teach Lära your handwriting, so typed math can be shown in your own hand.",
+    "summary": "Teach Lära your handwriting, word by word, so typed math can be shown in your own hand.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "9db7c901208d1bc395bf6377c072d009536a3cac41af54eb2c9e283a1ede34ed",
-    "estimateMs": 112158,
+    "hash": "23df1d6b3ee7d0a6e344f15e0827c4932079c0663e4d400694f06ae00fadceaf",
+    "estimateMs": 80424,
     "tryIt": {
       "href": "/hand.html",
       "label": "Open My hand"
@@ -549,7 +541,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Lära starts with the right hand and ordinary letters",
-        "say": "Lära starts with the right hand and ordinary letters. Change them any time under Your hand, in Settings for your hand."
+        "say": "Lära starts with the right hand and ordinary letters. Change them any time under Your hand."
       },
       {
         "title": "Tap Start training",
@@ -557,19 +549,19 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Fingers move this page as they move a note",
-        "say": "Fingers move this page as they move a note. One finger pans, a pinch zooms, and two fingers turn it."
+        "say": "Fingers move this page as they move a note. One finger pans, and a pinch zooms. Two fingers turn it. Upright puts it straight again."
       },
       {
         "title": "Write the word with your Pencil, as you always do",
-        "say": "Write the word with your Pencil, as you always do. On a turned page your letters are kept upright."
+        "say": "Write the word with your Pencil, as you always do."
       },
       {
         "title": "Tap Next",
-        "say": "Tap Next. Lära takes in each letter, and asks for the next word. Upright puts the page straight again."
+        "say": "Tap Next. Lära takes in each letter, and asks for the next word."
       },
       {
-        "title": "Made a slip",
-        "say": "Made a slip? Tap Eraser, and rub it out. Undo brings it back."
+        "title": "Write the next word",
+        "say": "Write the next word. Made a slip? Tap Eraser, and rub it out. Undo brings it back."
       },
       {
         "title": "The Pen, tapped once more, opens its tips here too",
@@ -582,6 +574,26 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       {
         "title": "Stop whenever you like",
         "say": "Stop whenever you like. The cross under Next stops here, and shows your hand, built from what you wrote."
+      }
+    ]
+  },
+  {
+    "id": "your-hand",
+    "number": 13,
+    "title": "Your hand, letter by letter",
+    "summary": "See each letter Lära fitted from your writing, change its shape, fix one part, and try your hand.",
+    "device": "ipad",
+    "rebuilding": false,
+    "hash": "42ae71963f0a510505723f2733594d949f804ef37699745ff8febda036c11a87",
+    "estimateMs": 36369,
+    "tryIt": {
+      "href": "/hand.html#hand",
+      "label": "Open Your hand"
+    },
+    "steps": [
+      {
+        "title": "Your hand shows each letter Lära fitted from your writing",
+        "say": "Your hand shows each letter Lära fitted from your writing."
       },
       {
         "title": "Tap a letter to open it",
@@ -603,13 +615,13 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "settings",
-    "number": 13,
+    "number": 14,
     "title": "Settings: models and costs",
     "summary": "Choose the model for each job, see each price, and what leaves this computer.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "db4cd6626438d7e165c4f46219571636f55d7e3d65feaa7100c61ac12f7da57f",
-    "estimateMs": 58709,
+    "hash": "276a35babcbf392439d7d2da345970708d0918fa5c906e3799dccf734b1ad8be",
+    "estimateMs": 52550,
     "tryIt": {
       "href": "/settings.html#models-sect",
       "label": "Open Models in Settings"
@@ -621,19 +633,19 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Under Models, you choose the model for each job",
-        "say": "Under Models, you choose the model for each job. Each one shows its price, and today's spend."
+        "say": "Under Models, you choose the model for each job. Open the tutor, and it shows its price."
       },
       {
-        "title": "Open a job to see where it runs",
-        "say": "Open a job to see where it runs. One plain line says what is sent, and where."
+        "title": "Reading, too, says where it runs",
+        "say": "Reading, too, says where it runs. One plain line says what is sent, and where."
+      },
+      {
+        "title": "Lära sends work only to the US and European companies…",
+        "say": "Lära sends work only to the US and European companies listed here."
       },
       {
         "title": "Change a choice, and it is saved for all your devices",
         "say": "Change a choice, and it is saved for all your devices. Only on this device keeps it here."
-      },
-      {
-        "title": "Lära sends work only to providers from US and European…",
-        "say": "Lära sends work only to providers from US and European companies. It refuses any other. Anthropic and OpenAI appear here too, once their keys are set on the Mac."
       },
       {
         "title": "Let it think lets the model think before it answers",
@@ -647,13 +659,13 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "storage",
-    "number": 14,
+    "number": 15,
     "title": "Storage and kept ink",
     "summary": "What Lära keeps on your Mac, how much, for how long, and how to bring ink back.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "2f5e26e6c1663635aec9c2e625208ab8ed3356836bcc0d4be9a3593315636683",
-    "estimateMs": 45871,
+    "hash": "fb116133346ece3f1177c419fbcbdf8129599f36de85674e275ce98597de6840",
+    "estimateMs": 50680,
     "tryIt": {
       "href": "/settings.html#storage-sect",
       "label": "Open Storage in Settings"
@@ -673,7 +685,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "You choose how long it is kept, too",
-        "say": "You choose how long it is kept, too. Do not keep it removes it once converted. A shorter time asks first, and says what it would remove."
+        "say": "You choose how long it is kept, too. Do not keep it removes it once converted. A shorter time asks first, and says what it would remove. Here, Keep it leaves everything as it was."
       },
       {
         "title": "Ink you undo or rub out is kept for 30 days",
@@ -687,13 +699,13 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
   },
   {
     "id": "inside-ro",
-    "number": 15,
+    "number": 16,
     "title": "Lära inside ro",
     "summary": "Add Lära to ro, the browser on your iPad or iPhone, and keep working with the Mac off.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "9f4871aff96162c7a75b5148e790358b375591efdc957e5b945be480ae7cb622",
-    "estimateMs": 49963,
+    "hash": "3b6a0a104a1eb8446091ab9cba38655c7e704994b1d0d590f552e54a257ae043",
+    "estimateMs": 51463,
     "tryIt": {
       "href": "/settings.html#zephium-sect",
       "label": "Open Settings"

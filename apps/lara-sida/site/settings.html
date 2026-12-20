@@ -61,7 +61,7 @@
       <p class="small muted" id="meaning-said" role="status"></p>
     </div>
     <details class="more m-away" id="away-read-d" hidden>
-      <summary>On this device when the Mac is off <span class="muted small" id="away-read-now"></span></summary>
+      <summary><span id="away-read-what">On this device when the Mac is off</span> <span class="muted small" id="away-read-now"></span></summary>
       <div class="body">
         <div class="set">
           <label class="t" for="away-read"><b>Model that reads handwriting</b><span>An OpenRouter model id. Asked of the same providers as on the Mac, in order.</span></label>
@@ -72,7 +72,7 @@
       </div>
     </details>
     <details class="more m-away" id="away-tutor-d" hidden>
-      <summary>On this device when the Mac is off <span class="muted small" id="away-tutor-now"></span></summary>
+      <summary><span id="away-tutor-what">On this device when the Mac is off</span> <span class="muted small" id="away-tutor-now"></span></summary>
       <div class="body">
         <div class="set">
           <label class="t" for="away-tutor"><b>Model for the tutor and explainers</b><span>An OpenRouter model id.</span></label>
@@ -88,6 +88,8 @@
     <p class="small muted">You choose the model for each job. Prices are list prices; spend is what the calls cost.</p>
     <p class="small" id="models-failed" role="status" hidden>Lära on your Mac did not say which models it uses. Reload to try again.</p>
     <ul id="models-list"></ul>
+    <!-- The Mac off inside ro: the models this device uses, under the line that says so (settings-page.ts). -->
+    <div id="models-away"></div>
   </section>
 
   <section class="sect" id="away-sect" aria-labelledby="away-h" hidden>
@@ -99,7 +101,7 @@
         <legend class="sect-h">Connection</legend>
         <ul class="options" id="away-conns"></ul>
       </fieldset>
-      <!-- The models used with the Mac off, when Models cannot show its rows (the Mac not answering). -->
+      <!-- The models used with the Mac off, when the Mac answered without its rows. -->
       <div id="away-models"></div>
       <div class="set">
         <label class="t" for="away-cap"><b>Lära's own limit: tokens a day</b><span>Lära counts each answer's tokens and stops at this number. 0 sends nothing. ro keeps its own count and cap too.</span></label>

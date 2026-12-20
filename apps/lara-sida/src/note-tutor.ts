@@ -11,6 +11,7 @@ import { canvasIcon } from "./canvas-icons.ts";
 import { announce, el, getJson, postJson } from "./dom.ts";
 import { inlineMathNodes } from "./math-inline.ts";
 import { type NoteRead, noteAskBody, noteStatePath, noteWhyNot, placeWords, readWho, sendsLine } from "./note-ask.ts";
+import { routeLine } from "./route-view.ts";
 import { needsMacWords } from "./transport.ts";
 import { mountSpeechButton } from "./speech-button.ts";
 import { pieceNode, type ReplyNames } from "./tutor-blocks.ts";
@@ -52,7 +53,9 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
   const convert = el("button", { class: "btn primary", text: "Convert this section", attrs: { type: "button", "data-act": "convert-section" } });
   const convertRow = el("div", { class: "btns nt-convert" }, [convert]);
   const form = el("form", { class: "field nt-form", attrs: { id: "note-form", "aria-describedby": "note-goes" } }, [box, ask]);
-  const sheet = el("aside", { class: "note-tutor p-tutor", attrs: { id: "note-tutor", "aria-labelledby": "note-tutor-h" } }, [head, lede, convertRow, thread, form, goes]);
+  // Where the text goes: the model in the line, OpenRouter and the companies behind a closed "Where it goes".
+  const goesRoute = routeLine(goes);
+  const sheet = el("aside", { class: "note-tutor p-tutor", attrs: { id: "note-tutor", "aria-labelledby": "note-tutor-h" } }, [head, lede, convertRow, thread, form, goes, goesRoute.details]);
   sheet.hidden = true;
   root.append(sheet);
 
@@ -96,8 +99,8 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
     lede.hidden = shown === null;
     convertRow.hidden = !(at.read.kind === "unconverted" && section && at.convert !== undefined && why === null);
     form.hidden = !on || cannot !== null;
-    goes.textContent = sendsLine(section, who);
     goes.hidden = form.hidden;
+    goesRoute.set(sendsLine(section, who));
   };
 
   const load = async (): Promise<void> => {

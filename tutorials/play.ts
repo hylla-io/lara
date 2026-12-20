@@ -1,21 +1,21 @@
 /**
  * Plays one tutorial in a browser: its own world, its own context at the tutorial's device size, its setup, then each
- * step. Recording (paced), each step lasts at least its narration (paceStep), the screen is kept at the end of each
- * step as a still, and Playwright records the video. In the suite (not paced) the steps run as fast as the page lets
- * them, and a failure names the step.
+ * step's beats. Recording (paced), each beat's action starts just after its sentence and the next sentence waits for it
+ * (runBeat), the screen is kept at the end of each step as a still, and Playwright records the video. In the suite (not
+ * paced) the beats run as fast as the page lets them, and a failure names the step and the beat.
  */
 import type { Browser, Page } from "./pw.ts";
-import { type Tutorial, VIEWPORTS } from "./format.ts";
+import { sayOf, type Tutorial, VIEWPORTS } from "./format.ts";
 import { createKit } from "./kit.ts";
-import { paceStep, sentencesOf, type Span } from "./timing.ts";
+import { type BeatClock, type BeatRun, BEAT_GAP_MS, runBeat, sentencesOf, type Span, STEP_GAP_MS } from "./timing.ts";
 import { startWorld } from "./world.ts";
 
 export interface PlayOptions {
   readonly paced: boolean;
   /** Record the video into this folder (paced runs only). */
   readonly videoDir?: string;
-  /** Each step's narration length, in order; recording waits for it. */
-  readonly narrationMs?: readonly number[];
+  /** Each beat's sentence length, by step then beat; recording waits for it. */
+  readonly sentenceMs?: readonly (readonly number[])[];
   /** Called at the end of each step's actions, before its wait: the still is taken here. */
   readonly afterStep?: (index: number, page: Page) => Promise<void>;
   readonly colorScheme?: "light" | "dark";
@@ -26,6 +26,8 @@ export interface PlayOptions {
 export interface Played {
   /** Each step's start and end, from the video's first frame. */
   readonly spans: readonly Span[];
+  /** Each beat's start, caption end and end, by step, from the video's first frame. */
+  readonly beats: readonly (readonly BeatRun[])[];
   readonly videoPath: string | null;
 }
 
@@ -33,7 +35,8 @@ export class StepError extends Error {}
 
 /** "step 3 (Tap Convert)": a failure's place, in the tutorial's own words. */
 export function stepName(t: Tutorial, i: number): string {
-  const first = sentencesOf(t.steps[i]?.say ?? "")[0] ?? "";
+  const step = t.steps[i];
+  const first = sentencesOf(step === undefined ? "" : sayOf(step))[0] ?? "";
   return "step " + (i + 1) + " (" + (first.length > 50 ? first.slice(0, 50) + "…" : first) + ")";
 }
 
@@ -46,6 +49,30 @@ async function settleLayer(): Promise<void> {
     return target !== null && layer.contains(target);
   });
   await Promise.all(fades.map((a) => a.finished.catch(() => undefined)));
+}
+
+/** Runs in the page: hides what the drawing layer shows at once, and says which were shown. */
+function hideLayer(): string[] {
+  const shown: string[] = [];
+  for (const id of ["tut-ring", "tut-dot", "tut-chip", "tut-sync"]) {
+    const e = document.getElementById(id);
+    if (e === null || e.style.opacity === "0" || (e.style.opacity === "" && id !== "tut-sync")) continue;
+    shown.push(id);
+    e.style.transition = "none";
+    e.style.opacity = "0";
+  }
+  return shown;
+}
+
+/** Runs in the page: shows again what hideLayer hid, without a fade. */
+function showLayer(ids: string[]): void {
+  for (const id of ids) {
+    const e = document.getElementById(id);
+    if (e === null) continue;
+    e.style.opacity = "1";
+    void e.offsetWidth;
+    e.style.transition = id === "tut-dot" ? "left .45s ease, top .45s ease, opacity .2s, transform .12s" : "opacity .2s";
+  }
 }
 
 export async function playTutorial(browser: Browser, t: Tutorial, options: PlayOptions): Promise<Played> {
@@ -74,30 +101,51 @@ export async function playTutorial(browser: Browser, t: Tutorial, options: PlayO
       }
     }
     const spans: Span[] = [];
+    const beats: BeatRun[][] = [];
+    const clock: BeatClock = { now: () => Date.now() - t0, sleep: (ms) => page.waitForTimeout(ms) };
+    let serial = 0;
     for (const [i, step] of t.steps.entries()) {
-      const start = Date.now();
-      try {
-        await step.do(page, kit);
-      } catch (e) {
-        throw new StepError(stepName(t, i) + ": " + (e instanceof Error ? e.message : String(e)));
+      const runs: BeatRun[] = [];
+      for (const [j, beat] of step.beats.entries()) {
+        const last = j === step.beats.length - 1;
+        const act = beat.do;
+        // A new sentence starts clean: a ring from the last one would mark what is no longer being said.
+        await kit.rest();
+        await kit.mark(serial++);
+        try {
+          runs.push(
+            await runBeat({
+              paced: options.paced,
+              clock,
+              audioMs: options.sentenceMs?.[i]?.[j] ?? 0,
+              ...(act === undefined ? {} : { act: () => act(page, kit) }),
+              ...(last && options.afterStep
+                ? {
+                    afterAct: async () => {
+                      // A still shows the step's end: the ring and the dot fade out first (their transitions are what is awaited).
+                      // A still shows the step's end without the drawing layer; a ring that marks the sentence comes back after.
+                      const shown = options.paced ? await page.evaluate(hideLayer).catch(() => []) : [];
+                      if (options.paced) await page.evaluate(settleLayer).catch(() => undefined);
+                      await options.afterStep!(i, page);
+                      if (shown.length > 0) await page.evaluate(showLayer, shown).catch(() => undefined);
+                    },
+                  }
+                : {}),
+              holdMs: beat.hold ?? 0,
+              gapMs: last ? STEP_GAP_MS : BEAT_GAP_MS,
+            }),
+          );
+        } catch (e) {
+          throw new StepError(stepName(t, i) + (step.beats.length > 1 ? " beat " + (j + 1) : "") + ": " + (e instanceof Error ? e.message : String(e)));
+        }
       }
-      const actionMs = Date.now() - start;
-      if (options.afterStep) {
-        // A still shows the step's end: the ring and the dot fade out first (their transitions are what is awaited).
-        if (options.paced) await page.evaluate(settleLayer).catch(() => undefined);
-        await options.afterStep(i, page);
-      }
-      if (options.paced) {
-        const pace = paceStep({ narrationMs: options.narrationMs?.[i] ?? 0, actionMs, holdMs: step.hold ?? 0 });
-        const rest = start + pace.slotMs - Date.now();
-        if (rest > 0) await page.waitForTimeout(rest);
-      }
-      spans.push({ startMs: start - t0, endMs: Date.now() - t0 });
+      beats.push(runs);
+      spans.push({ startMs: runs[0]!.startMs, endMs: runs.at(-1)!.endMs });
     }
     if (recording) await page.waitForTimeout(700);
     const video = page.video();
     await ctx.close();
-    return { spans, videoPath: video === null ? null : await video.path() };
+    return { spans, beats, videoPath: video === null ? null : await video.path() };
   } finally {
     await ctx.close().catch(() => undefined);
     await world.stop();

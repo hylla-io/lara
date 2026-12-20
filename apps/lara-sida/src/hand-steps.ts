@@ -72,11 +72,14 @@ export function startOffer(o: { readonly done: number; readonly total: number; r
 /** The words for the walk's progress, for a screen reader: "3 of 34". */
 export const progressWords = (done: number, total: number): string => Math.min(done + 1, total) + " of " + total;
 
-/** Who fitted a shape from the person's writing, named one way wherever a fitted shape is credited. */
-export const FITTED_BY = "Lära (handstil)";
+/** Who fitted a shape from the person's writing, wherever a fitted shape is credited: plain Lära. */
+export const FITTED_BY = "Lära";
 
-/** "The shape Lära (handstil) fitted": the eyebrow over one letter. */
-export const FITTED_SHAPE = "The shape " + FITTED_BY + " fitted";
+/**
+ * "The shape Lära (handstil) fitted": the eyebrow over one letter, where the fitted shape is first shown. The one place
+ * handstil is named; every other screen says Lära.
+ */
+export const FITTED_SHAPE = "The shape Lära (handstil) fitted";
 
 /**
  * The words under one letter's figure. With one writing the fitted shape is that writing, so the

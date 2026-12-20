@@ -20,7 +20,7 @@ export { cacheKey, CLIP_LOCK_STALE_MS, createClipCache } from "./cache.ts";
 export type { CachedClip, ClipCache, ClipCacheOptions } from "./cache.ts";
 export { acquireLock, withLock } from "./lock.ts";
 export type { LockOptions } from "./lock.ts";
-export { buildCatalog, EXPLAINER_CHARS, KEY_VARS, OPENAI_SHUTDOWN_NOTE, PAID_MODELS, parseVoiceId, recommendedVoices, voiceId } from "./catalog.ts";
+export { buildCatalog, EXPLAINER_CHARS, KEY_VARS, OPENAI_SHUTDOWN_NOTE, PAID_MODELS, parseVoiceId, recommendedVoices, voiceId, voiceLabel } from "./catalog.ts";
 export type { ProviderId, Recommended, VoiceGroup, VoiceInfo } from "./catalog.ts";
 export { createVoiceEngine, UnknownVoiceError } from "./engine.ts";
 export type { EngineOptions, SpeakOptions, VoiceEngine } from "./engine.ts";

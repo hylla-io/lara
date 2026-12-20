@@ -1,7 +1,7 @@
 /**
  * The voice of an explainer's player: one quiet line placed inside the player, right under Play (MountOptions.slot), so
  * it is on screen whenever Play is. With no narration made for the scene in the chosen voice it says "No voice yet."
- * beside one button, "Add voice: af_heart, $0.0012", and a closed More that says where the captions go; pressing it
+ * beside one button, "Add voice: Heart, $0.0012", and a closed More that says where the captions go; pressing it
  * makes the narration (progress in the same place, "Making the voice: 7 of 19"), then the player plays with the
  * voice and the line says once what it cost. With one made it says which voice. A voice made for an earlier version
  * of the explainer is brought up to date by the server when the new sentences cost under a cent ("Updating the

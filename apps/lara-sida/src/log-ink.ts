@@ -70,6 +70,17 @@ export function appletSyncWords(s: AppletStatus | null, writing = 0): { state: "
   return { state: s !== null && isUnreachable(s.lastError) ? "offline" : "saving", text: changes(waiting) + " for the Mac" };
 }
 
+/**
+ * The line on a first open inside ro while nothing is pulled: "Getting your notebook from the Mac." while a round may
+ * bring it; nothing once a round has run, once the notebook holds something, or once the Mac is known away: the
+ * notebook works on this device, so only an action that needs the Mac (Convert) says so.
+ */
+export function firstOpenWords(empty: boolean, s: AppletStatus | null): string | null {
+  if (!empty || (s !== null && s.lastSync !== null && s.lastError === null)) return null;
+  if (s !== null && isUnreachable(s.lastError)) return null;
+  return "Getting your notebook from the Mac.";
+}
+
 export interface LogInkOptions {
   readonly page: string;
   readonly board: LogBoard;

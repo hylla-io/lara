@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { Stroke } from "linje";
 import type { Json, LoggedEntry } from "lara-delat";
 import type { LogBoard } from "./log-board.ts";
-import { appletSyncWords, LogInk } from "./log-ink.ts";
+import { appletSyncWords, firstOpenWords, LogInk } from "./log-ink.ts";
 import { pencilAction, parsePencilDetail } from "./pencil.ts";
 
 const status = (o: Partial<{ pendingEntries: number; refusedEntries: number; lastError: string | null; lastSync: number | null }>) => ({ pendingEntries: 0, refusedEntries: 0, lastError: null, lastSync: 1, ...o });
@@ -15,6 +15,20 @@ test("the sync words inside Zephium say what waits for the Mac, in plain words",
   // Changes being written to the host count too.
   expect(appletSyncWords(status({}), 2).text).toBe("2 changes wait for the Mac");
   expect(appletSyncWords(status({ pendingEntries: 4, refusedEntries: 1 }))).toEqual({ state: "offline", text: "the Mac refused 1 change; it stays on this device; 3 changes wait for the Mac" });
+});
+
+test("a first open inside ro says the notebook is coming, never that it needs the Mac: it works on this device", () => {
+  const away = "the applet's server cannot be reached; check that Tailscale is on";
+  // Nothing pulled, no round yet: it is coming.
+  expect(firstOpenWords(true, null)).toBe("Getting your notebook from the Mac.");
+  expect(firstOpenWords(true, status({ lastSync: null }))).toBe("Getting your notebook from the Mac.");
+  // The Mac away: nothing on open; an action that needs the Mac says so itself.
+  expect(firstOpenWords(true, status({ lastSync: null, lastError: away }))).toBeNull();
+  expect(firstOpenWords(true, status({ lastSync: 5, lastError: away }))).toBeNull();
+  // A round has run, or the notebook holds something: nothing.
+  expect(firstOpenWords(true, status({ lastSync: 5 }))).toBeNull();
+  expect(firstOpenWords(false, null)).toBeNull();
+  expect(firstOpenWords(false, status({ lastSync: null, lastError: away }))).toBeNull();
 });
 
 test("a Pencil tap or squeeze maps to the canvas's actions once; hover is not read", () => {

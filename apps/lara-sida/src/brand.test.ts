@@ -23,7 +23,7 @@ test("every page links the icon, its PNG fallback, the touch icon, the web app m
   for (const page of PAGES) {
     const head = read(page).split("</head>")[0]!;
     const tags = [
-      '<link rel="icon" type="image/svg+xml" href="/brand/icon.svg">',
+      '<link rel="icon" type="image/svg+xml" href="/brand/icon-small.svg">',
       '<link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png">',
       '<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">',
       '<link rel="manifest" href="/brand/lara.webmanifest">',

@@ -13,12 +13,18 @@
 import { createLiveOutline, outlineCommands, polygonChange, type Sample, type Stroke, type StrokePath, strokePath } from "linje";
 import { createCaptureCore, type PenEvent, type PointerPoint, type PointerRecord } from "linje/pen";
 import {
-  Board, centreOn, clampView, EMPTY_TRAIL, type Finger, fingerDown, fingerMove, fingerUp, fitRect, goBack, HOME,
+  Board, centreOn, clampView, EMPTY_TRAIL, type Finger, fingerDown, fingerMove, fingerUp, fitRect, goBack, HOME, invert,
   type Inertia, type Jump, type Op, jumpAt, leave, type MakeSurface, NO_GESTURE, type PanSample, panBy, planJump, rasterise, type Rect, startInertia, stepInertia,
   strokeBox, toCanvas, toScreen, union, type View, visibleRect, zoomAbout,
 } from "lara-yta";
 import { API_CONFIG, API_PAGES, pageLabel, type PageInfo, parsePageList, parsePageReply, removePagePath, renameBody, renamePath } from "./api.ts";
 import { isDark, PAPER_COLOURS, PAPER_NEW_KEY, paperBg, type PaperChoice, paperForNew, paperKey, paperOf, parsePaperChoice, ruleOn, shownInk } from "./paper.ts";
+import { ruleColour } from "./paper-rule.ts";
+import { afterDelete } from "./page-delete.ts";
+import { cutStroke, sweep } from "./erase-precise.ts";
+import { besideSelection } from "./float-place.ts";
+import { eraserPopBody, mountPop, penPopBody } from "./pill-pops.ts";
+import { eraserModeOf, eraserSizeOf, type EraserMode } from "./tool-sizes.ts";
 import {
   API_CANVAS_PORTAL, API_CANVAS_REGION, API_SETTINGS, blobPath, type CanvasSupport, canvasPath, convertBody, convertFailure, convertPath, errorCode,
   parseCanvas, parsePortalReply, parseRegionReply, parseSettings, type Portal, portalBody, portalDeletePath, type Region, regionBody, regionDeletePath, type RegionResult,
@@ -297,12 +303,15 @@ function readColours(): void {
   // The paper's colour: the page's own, or the app's paper (--paper, else --bg) when it follows light and dark.
   paperShown = paperBg(paperChoice.colour) ?? (cs.getPropertyValue("--paper").trim() || cs.getPropertyValue("--bg").trim() || "#ffffff");
   colours = paperBg(paperChoice.colour) === null ? read : { ...read, rule: ruleOn(paperShown, read.rule) };
+  ruling = ruleColour(paperShown);
   inkShown.clear();
   redraw();
 }
 
 /** The colour shown on this paper: the stored colour, mapped for contrast on a paper it does not stand out on (paper.ts, shownInk). */
 let paperShown = "#ffffff";
+/** The paper's lines, grid or dots: one solid, calm colour for this paper (paper-rule.ts). */
+let ruling = ruleColour(paperShown);
 const inkShown = new Map<string, string>();
 function shown(stroke: string): string {
   let c = inkShown.get(stroke);
@@ -635,13 +644,28 @@ function paintRuling(c: CanvasRenderingContext2D, px: number, r: Rect = visibleR
   if (paperKind === "plain") return;
   const marks = paperMarks(paperKind, r, view.scale, step);
   c.save();
-  c.globalAlpha = 0.22;
-  c.strokeStyle = c.fillStyle = colours.rule;
-  c.lineWidth = px;
+  // Solid, in the colour measured for this paper: no transparency on top of it to wash it out.
+  c.globalAlpha = 1;
+  c.strokeStyle = c.fillStyle = ruling;
+  // A line one screen pixel wide, its edges on the device's pixels, so it is crisp, not a blur of half its colour.
+  const t = c.getTransform();
+  const device = Math.max(1, Math.round(t.a * px));
+  c.lineWidth = device / t.a;
+  const half = device / 2;
+  const snapX = (x: number): number => (Math.round(x * t.a + t.e - half) + half - t.e) / t.a;
+  const snapY = (y: number): number => (Math.round(y * t.d + t.f - half) + half - t.f) / t.d;
   c.beginPath();
   for (const [x1, y1, x2, y2] of marks.lines) {
-    c.moveTo(x1, y1);
-    c.lineTo(x2, y2);
+    if (x1 === x2) {
+      c.moveTo(snapX(x1), y1);
+      c.lineTo(snapX(x2), y2);
+    } else if (y1 === y2) {
+      c.moveTo(x1, snapY(y1));
+      c.lineTo(x2, snapY(y2));
+    } else {
+      c.moveTo(x1, y1);
+      c.lineTo(x2, y2);
+    }
   }
   c.stroke();
   c.beginPath();
@@ -839,7 +863,8 @@ function drawMarks(): void {
     c.strokeRect(box.x + (dragOffset?.dx ?? 0), box.y + (dragOffset?.dy ?? 0), box.w, box.h);
     c.setLineDash([]);
   }
-  if (hoverAt) {
+  drawEraserRing(c, px);
+  if (hoverAt && tool !== "eraser") {
     c.fillStyle = colours.muted;
     c.globalAlpha = 0.5;
     c.beginPath();
@@ -911,6 +936,7 @@ function frame(now: number): void {
     overlayDirty = false;
     placeOverlay();
     agentUi?.place();
+    placeSelectBar();
   }
   if (labelDirty) {
     labelDirty = false;
@@ -2634,8 +2660,11 @@ const selectCount = must<HTMLElement>("#select-count");
 const selectSmooth = must<HTMLButtonElement>("#select-smooth");
 const selectBack = must<HTMLButtonElement>("#select-back");
 
+/** A box dragged with Select over nothing: it offers Type here and Guides (selectArea, below). */
+let selectArea: { x: number; y: number; w: number; h: number } | null = null;
+
 function selectionBox(): { x: number; y: number; w: number; h: number } | undefined {
-  if (selected.size === 0) return undefined;
+  if (selected.size === 0) return selectArea ?? undefined;
   return strokesBox([...selected].map((id) => board.strokes.get(id)).filter((s): s is Stroke => s !== undefined), 6);
 }
 
@@ -2643,6 +2672,7 @@ function setSelection(ids: readonly string[]): void {
   const had = selected.size;
   selected = new Set(ids.filter((id) => board.strokes.has(id)));
   const n = selected.size;
+  selectArea = null;
   selectBar.hidden = n === 0;
   selectCount.textContent = n + (n === 1 ? " stroke selected" : " strokes selected");
   // One stroke: it can be smoothed, and one that was cleaned up or smoothed can go back to the ink as written.
@@ -2652,6 +2682,7 @@ function setSelection(ids: readonly string[]): void {
   if (n !== had) announce(n === 0 ? "Selection cleared." : selectCount.textContent + ". Drag inside the box, or use the arrow keys, to move.");
   // The selection is drawn on the marks layer only; the paper does not change.
   redrawMarks();
+  paintSelectBar();
 }
 
 function moveSelection(dx: number, dy: number): void {
@@ -2726,13 +2757,16 @@ function commitInk(stroke: Stroke, original: Stroke | undefined): void {
 }
 
 function eraseAt(points: readonly { x: number; y: number }[]): void {
-  const radius = 10 / view.scale;
+  // The eraser's own size, dragged in its panel (tool-sizes.ts), on the glass at this zoom.
+  const radius = eraserSizeOf(writingNow) / 2 / view.scale;
+  const precise = eraserModeOf(writingNow) === "precise";
   // Read once per drag: walking every section's strokes on every move grew with the page.
   const hidden = (eraseHidden ??= hiddenInk());
-  for (const p of points) {
+  for (const p of eraseTrail(points, radius)) {
     const hits = board.strokes.hit(p, radius).filter((id) => !hidden.has(id));
     if (hits.length === 0) continue;
-    const op = board.removal(hits);
+    const op = precise ? preciseErase(hits, p, radius) : board.removal(hits);
+    if (op === null) continue;
     board.apply(op);
     eraseOps.push(op);
   }
@@ -2789,6 +2823,7 @@ function onPen(events: readonly PenEvent[]): void {
         if (kind === "erase") {
           eraseOps = [];
           eraseHidden = null;
+          eraseLast = null;
           eraseAt(ev.stroke.samples);
         }
         break;
@@ -2842,8 +2877,8 @@ function onPen(events: readonly PenEvent[]): void {
         if (hold?.pointerId === ev.pointerId) hold = null;
         liveDirty = true;
         if (l?.kind === "erase" && eraseOps.length > 0) {
-          // A cancelled eraser drag gives back what it took.
-          board.apply({ kind: "batch", ops: [...eraseOps].reverse().map((op) => (op.kind === "remove" ? { kind: "add", strokes: op.strokes } : op)) });
+          // A cancelled eraser drag gives back what it took (a precise one, the strokes it cut too).
+          board.apply(invert({ kind: "batch", ops: eraseOps }));
           eraseOps = [];
         }
         if (l?.kind === "erase") eraseHidden = null;
@@ -2911,6 +2946,8 @@ function finish(l: Live, stroke: Stroke, original: Stroke | undefined): void {
       const box = strokesBox([stroke]);
       const near = box ? board.strokes.inRect({ minX: box.x - 20, minY: box.y - 20, maxX: box.x + box.w + 20, maxY: box.y + box.h + 20 }) : [];
       setSelection(lassoSelect({ strokes: near, path: pts, tapArea: 64 / (view.scale * view.scale), tapRadius: 12 / view.scale }));
+      // Over nothing, a box large enough is kept: it offers Type here and Guides.
+      if (selected.size === 0 && box && Math.min(box.w, box.h) * view.scale >= 24) setSelectArea(box);
       return;
     }
     case "move": {
@@ -3956,17 +3993,11 @@ function paintPaper(): void {
   paperForNewButton.setAttribute("aria-disabled", String(same));
 }
 
-// The pill on the page: the tools used while writing, the ink colour, undo and redo.
+// The pill on the page: Pen, Eraser and Select, then Undo and Redo; a tap on the Pen or the Eraser
+// again opens its panel (tip, width, colour; size), and the grip moves the pill (pill-pops.ts, below).
 const pill = must<HTMLElement>("#toolpill");
-const pillInk = el("button", { class: "tool", attrs: { type: "button", "data-ink-cycle": "" } }, [el("span", { class: "ink-dot" })]);
-pillInk.addEventListener("click", () => {
-  const at = INK_CHOICES.findIndex((c) => c.id === inkPick.id);
-  pickInk(INK_CHOICES[(at + 1) % INK_CHOICES.length]!.id);
-});
 pill.append(
-  ...(["pen", "pencil", "eraser", "select"] as const).map((t) => toolButton(t, true)),
-  el("span", { class: "sep", attrs: { "aria-hidden": "true" } }),
-  pillInk,
+  ...(["pen", "eraser", "select"] as const).map((t) => toolButton(t, true)),
   el("span", { class: "sep", attrs: { "aria-hidden": "true" } }),
   undoRedo("undo", true),
   undoRedo("redo", true),
@@ -3977,13 +4008,12 @@ toolButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tool]")];
 function paintPicks(): void {
   for (const b of document.querySelectorAll<HTMLElement>("[data-ink]")) if (b.tagName === "BUTTON") b.setAttribute("aria-pressed", String(b.dataset.ink === inkPick.id));
   for (const b of document.querySelectorAll<HTMLElement>("[data-width]")) b.setAttribute("aria-pressed", String(b.dataset.width === widthPick.id));
-  const next = INK_CHOICES[(INK_CHOICES.findIndex((c) => c.id === inkPick.id) + 1) % INK_CHOICES.length]!;
-  pillInk.setAttribute("aria-label", "Ink colour: " + inkPick.label + ". Press for " + next.label.toLowerCase());
-  pillInk.firstElementChild?.setAttribute("data-ink", inkPick.id);
 }
 
 /** Zen (only the button) or the tools on the page too; kept by the server with the other settings. */
-let pageTools = settings.chrome.mode === "standard";
+/** Set once the person turns the tools on the page on or off here: from then on their choice stands. */
+const PILL_CHOSEN_KEY = "lara-toolpill-chosen";
+let pageTools = settings.chrome.mode === "standard" || pillByDefault();
 function applyMode(): void {
   pill.hidden = !pageTools;
   must<HTMLElement>("#app").classList.toggle("pill-on", pageTools);
@@ -3991,6 +4021,7 @@ function applyMode(): void {
 }
 must<HTMLButtonElement>("#tools-switch").addEventListener("click", () => {
   pageTools = !pageTools;
+  localSet(PILL_CHOSEN_KEY, "yes");
   applyMode();
   void saveSettings({ chrome: { mode: pageTools ? "standard" : "zen", corner: settings.chrome.corner } });
   announce(pageTools ? "The tools are on the page." : "Zen: only the menu button is on the page.");
@@ -4191,7 +4222,7 @@ function paintPages(): void {
   const kept = pages.filter((p) => p.id !== deleting?.id);
   // The Pages row lists the pages of the project the menu is in (projects-menu.ts).
   const shown = kept.filter((p) => projectsMenu.holds(p.id)).sort((a, b) => b.updated - a.updated || b.created - a.created);
-  pageList.replaceChildren(...shown.map((p) => pageRow(p, kept.length)));
+  pageList.replaceChildren(...shown.map((p) => pageRow(p)));
   if (shown.length === 0) pageList.append(el("li", { class: "small muted page-none", text: "No pages in " + projectsMenu.currentName() + " yet. New page puts one here." }));
   pagesNote.textContent = projectsMenu.pagesWords(shown.length);
   pageName.textContent = pageLabel(current());
@@ -4207,8 +4238,8 @@ function paintPages(): void {
   renderPortalList();
 }
 
-/** One page in the list: its name opens it; its options rename it or delete it (with Undo). The last page cannot be deleted. */
-function pageRow(p: PageInfo, count: number): HTMLElement {
+/** One page in the list: its name opens it; its options rename it or delete it (with Undo). A project's last page, deleted, leaves a fresh one (page-delete.ts). */
+function pageRow(p: PageInfo): HTMLElement {
   const label = pageLabel(p);
   const a = el("a", { class: "row", attrs: { href: "?page=" + encodeURIComponent(p.id) } }, [el("span", { class: "t" }, [el("b", { text: label })])]);
   if (p.id === page) a.setAttribute("aria-current", "page");
@@ -4216,7 +4247,7 @@ function pageRow(p: PageInfo, count: number): HTMLElement {
   const opts = el("button", { class: "btn icon quiet", attrs: { type: "button", "aria-label": "Options for " + label, "aria-expanded": "false", "aria-controls": actsId, "data-act": "page-options" } }, [canvasIcon("more", true)]);
   const rename = el("button", { class: "btn quiet", text: "Rename", attrs: { type: "button", "data-act": "page-rename-row" } });
   const remove = el("button", { class: "btn quiet danger", text: "Delete", attrs: { type: "button", "data-act": "page-delete" } });
-  const acts = el("div", { class: "btns page-acts", attrs: { id: actsId } }, count > 1 ? [rename, remove] : [rename]);
+  const acts = el("div", { class: "btns page-acts", attrs: { id: actsId } }, [rename, remove]);
   acts.hidden = true;
   const li = el("li", { class: "page-row" }, [el("div", { class: "page-line" }, [a, opts]), acts]);
   const toggle = (open: boolean): void => {
@@ -4314,20 +4345,31 @@ function commitDelete(goingAway = false): void {
   clearTimeout(d.timer);
   deleting = null;
   hideAppletNote();
+  const before = pages;
   pages = pages.filter((x) => x.id !== d.id);
   if (goingAway) {
     // The page is going: the delete leaves with keepalive, so the browser still sends it; its answer is never read.
     void fetchForSync(removePagePath(d.id), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", keepalive: true }).catch(() => undefined);
     return;
   }
-  const leaving = d.id === page;
-  void postJson(removePagePath(d.id), "{}").then((answer) => {
-    if (!ok(answer)) say(answer.status === 404 ? "Lära on your Mac cannot delete pages yet." : "The page was not deleted. Try again.");
-    else if (leaving) {
-      const next = [...pages].sort((a, b) => b.updated - a.updated)[0];
-      if (next) location.assign("?page=" + encodeURIComponent(next.id));
+  // A project is never left with no page: its last one, deleted, leaves a fresh one (page-delete.ts).
+  const after = afterDelete(d.id, before, page, (id) => projectsMenu.holds(id));
+  void (async () => {
+    let fresh: string | null = null;
+    if (after.kind === "fresh") {
+      const made = await postJson(API_PAGES, "{}");
+      const info = ok(made) ? parsePageReply(made.body) : undefined;
+      if (!info) return say("The page was not deleted: a fresh page could not be made. Try again.");
+      await projectsMenu.placeNewPage(info.id);
+      pages = [info, ...pages];
+      fresh = info.id;
     }
-  });
+    const answer = await postJson(removePagePath(d.id), "{}");
+    if (!ok(answer)) return say(answer.status === 404 ? "Lära on your Mac cannot delete pages yet." : "The page was not deleted. Try again.");
+    if (after.kind === "open") location.assign("?page=" + encodeURIComponent(after.id));
+    else if (after.kind === "fresh" && after.open && fresh !== null) location.assign("?page=" + encodeURIComponent(fresh));
+    else paintPages();
+  })();
   paintPages();
 }
 addEventListener("pagehide", () => commitDelete(true));
@@ -4846,6 +4888,293 @@ guidesButton.addEventListener("click", (e) => {
 });
 paperMore.querySelector(".body")?.append(el("div", { class: "btns guides-row" }, [guidesButton, el("span", { class: "small muted", text: "Lines, a grid or dots in one box, gone when you are done. Never part of the page." })]));
 
+
+// ---- the tool pill's panels, the sizes, the precise eraser, the selection's bar (one block, for the merge) ----
+
+/**
+ * On a tablet the tools are on the page from the start, until the person turns them off: a touch
+ * screen at least 600 points on its short side, and no choice made here yet.
+ */
+function pillByDefault(): boolean {
+  if (localGet(PILL_CHOSEN_KEY) !== null) return false;
+  const short = Math.min(globalThis.screen?.width ?? innerWidth, globalThis.screen?.height ?? innerHeight, Math.max(innerWidth, innerHeight));
+  const touch = (navigator.maxTouchPoints ?? 0) > 0 || (globalThis.matchMedia?.("(any-pointer: coarse)").matches ?? false);
+  return touch && short >= 600;
+}
+
+/** The size being dragged, shown for real at the middle of the screen (size-slider.ts). */
+const sizePreview = el("div", { class: "size-preview", attrs: { "aria-hidden": "true" } });
+sizePreview.hidden = true;
+must<HTMLElement>("#main").append(sizePreview);
+function showSize(diameter: number | null, kind: "pen" | "eraser"): void {
+  sizePreview.hidden = diameter === null;
+  if (diameter === null) return;
+  sizePreview.dataset.kind = kind;
+  sizePreview.style.width = sizePreview.style.height = diameter.toFixed(1) + "px";
+}
+
+/** The eraser's size while its slider moves, before it is kept. */
+let eraserLive: number | null = null;
+const penOffer = writingOffer(writingStore, () => writingChanged());
+const eraserOffer = writingOffer(writingStore, () => writingChanged());
+
+/** Keeps a change to how the person writes, and says what it did in the panel it came from. */
+function keepWriting(next: Writing, said: { said(s: WritingSaid): void }): void {
+  writingNow = next;
+  void writingStore.set(next).then((s: WritingSaid) => {
+    said.said(s);
+    writingNow = writingStore.now();
+    penNow = writingNow.pen;
+    penWordsEl.textContent = penWords(penNow);
+  });
+}
+
+const penPopBodyEl = penPopBody({
+  pen: () => penNow,
+  setPen(p, done) {
+    penNow = p;
+    penWordsEl.textContent = penWords(p);
+    if (tool !== "pen") setTool("pen", false);
+    if (done) keepWriting({ ...writingStore.now(), pen: p, toolSizes: { eraser: eraserSizeOf(writingNow), pen: p.width } }, penOffer);
+  },
+  inks: INK_CHOICES,
+  ink: () => inkPick.id,
+  pickInk,
+  // The pen's line on the glass: its width times the width chosen in the menu.
+  preview: (v) => showSize(v === null ? null : v * widthPick.factor, "pen"),
+  said: penOffer.element,
+});
+const eraserPopBodyEl = eraserPopBody({
+  size: () => eraserLive ?? eraserSizeOf(writingNow),
+  setSize(v, done) {
+    eraserLive = done ? null : v;
+    redrawMarks();
+    if (done) keepWriting({ ...writingStore.now(), toolSizes: { eraser: v, pen: writingNow.toolSizes?.pen ?? penNow.width } }, eraserOffer);
+  },
+  mode: () => eraserModeOf(writingNow),
+  setMode(m: EraserMode) {
+    keepWriting({ ...writingStore.now(), eraser: m }, eraserOffer);
+    announce(m === "precise" ? "The eraser rubs out only where it passes." : "The eraser takes each stroke it touches.");
+  },
+  preview: (v) => showSize(v, "eraser"),
+  said: eraserOffer.element,
+});
+const app = must<HTMLElement>("#app");
+const penPop = mountPop("pen-pop", "Pen", penPopBodyEl.element, pill, app, () => {
+  eraserPop.close(false);
+  penPopBodyEl.paint();
+});
+const eraserPop = mountPop("eraser-pop", "Eraser", eraserPopBodyEl.element, pill, app, () => {
+  penPop.close(false);
+  eraserPopBodyEl.paint();
+});
+const pillAgainHint = el("p", { class: "sr", text: "Press again for its tip, width and colour, or its size.", attrs: { id: "pill-again" } });
+pill.append(pillAgainHint);
+for (const [t, pop] of [["pen", "pen-pop"], ["eraser", "eraser-pop"]] as const) {
+  const b = pill.querySelector<HTMLButtonElement>('[data-tool="' + t + '"]');
+  b?.setAttribute("aria-haspopup", "dialog");
+  b?.setAttribute("aria-expanded", "false");
+  b?.setAttribute("aria-controls", pop);
+  b?.setAttribute("aria-describedby", "pill-again");
+}
+// A tap on the tool already in hand opens its panel; a tap on another tool closes any panel.
+pill.addEventListener(
+  "click",
+  (e) => {
+    const b = (e.target as Element).closest<HTMLElement>("[data-tool]");
+    if (!b) return;
+    const t = b.dataset.tool;
+    const pop = t === "pen" ? penPop : t === "eraser" ? eraserPop : null;
+    if (pop && tool === t) {
+      e.stopPropagation();
+      if (pop.isOpen) pop.close(true);
+      else pop.open(b);
+      return;
+    }
+    penPop.close(false);
+    eraserPop.close(false);
+  },
+  true,
+);
+
+// The grip moves the pill anywhere on the page; where it was put is kept on this device.
+const PILL_AT_KEY = "lara-toolpill-at";
+const grip = el("button", { class: "tool pill-grip", attrs: { type: "button", "aria-label": "Move the tools", "aria-describedby": "pill-grip-help" } }, [canvasIcon("grip")]);
+pill.prepend(grip, el("p", { class: "sr", text: "Drag, or use the arrow keys, to move the tools.", attrs: { id: "pill-grip-help" } }));
+function placePill(at: { x: number; y: number } | null, keep: boolean): void {
+  if (at === null) {
+    for (const k of ["left", "top", "right", "bottom", "transform"] as const) pill.style[k] = "";
+    delete pill.dataset.placed;
+  } else {
+    const a = app.getBoundingClientRect();
+    const x = Math.max(4, Math.min(a.width - pill.offsetWidth - 4, at.x));
+    const y = Math.max(4, Math.min(a.height - pill.offsetHeight - 4, at.y));
+    Object.assign(pill.style, { left: x + "px", top: y + "px", right: "auto", bottom: "auto", transform: "none" });
+    pill.dataset.placed = "";
+    if (keep) localSet(PILL_AT_KEY, JSON.stringify({ fx: x / Math.max(1, a.width), fy: y / Math.max(1, a.height) }));
+  }
+  penPop.close(false);
+  eraserPop.close(false);
+}
+function keptPillAt(): { x: number; y: number } | null {
+  try {
+    const v = JSON.parse(localGet(PILL_AT_KEY) ?? "null") as { fx?: unknown; fy?: unknown } | null;
+    if (!v || typeof v.fx !== "number" || typeof v.fy !== "number") return null;
+    const a = app.getBoundingClientRect();
+    return { x: v.fx * a.width, y: v.fy * a.height };
+  } catch {
+    return null;
+  }
+}
+let gripDrag: { id: number; dx: number; dy: number } | null = null;
+grip.addEventListener("pointerdown", (e) => {
+  const r = pill.getBoundingClientRect();
+  gripDrag = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
+  try {
+    grip.setPointerCapture(e.pointerId);
+  } catch {
+    // Gone already: its up ends the drag.
+  }
+  e.preventDefault();
+});
+grip.addEventListener("pointermove", (e) => {
+  if (gripDrag?.id !== e.pointerId) return;
+  const a = app.getBoundingClientRect();
+  placePill({ x: e.clientX - a.left - gripDrag.dx, y: e.clientY - a.top - gripDrag.dy }, false);
+});
+const gripUp = (e: PointerEvent): void => {
+  if (gripDrag?.id !== e.pointerId) return;
+  gripDrag = null;
+  if (pill.dataset.placed !== undefined) {
+    const a = app.getBoundingClientRect();
+    const r = pill.getBoundingClientRect();
+    placePill({ x: r.left - a.left, y: r.top - a.top }, true);
+    announce("The tools are moved.");
+  }
+};
+grip.addEventListener("pointerup", gripUp);
+grip.addEventListener("pointercancel", gripUp);
+grip.addEventListener("keydown", (e) => {
+  const d = { ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24] }[e.key];
+  if (!d) return;
+  e.preventDefault();
+  const a = app.getBoundingClientRect();
+  const r = pill.getBoundingClientRect();
+  placePill({ x: r.left - a.left + d[0]!, y: r.top - a.top + d[1]! }, true);
+});
+placePill(keptPillAt(), false);
+addEventListener("resize", () => {
+  if (pill.dataset.placed !== undefined) placePill(keptPillAt(), false);
+});
+
+// ---- the eraser: its size and its ring, and the precise way that cuts strokes (erase-precise.ts) ----
+
+/** Where the eraser was last, during a drag, so its path between readings is erased too. */
+let eraseLast: { x: number; y: number } | null = null;
+function eraseTrail(points: readonly { x: number; y: number }[], radius: number): { x: number; y: number }[] {
+  const out = sweep(eraseLast, points, Math.max(radius / 2, 0.5 / view.scale));
+  eraseLast = out.at(-1) ?? eraseLast;
+  return out;
+}
+
+/** The strokes under the eraser at one point, cut there: one Board operation, or null when none was touched. */
+function preciseErase(ids: readonly string[], at: { x: number; y: number }, radius: number): Op | null {
+  const ops: Op[] = [];
+  for (const id of ids) {
+    const s = board.strokes.get(id);
+    if (!s) continue;
+    const pieces = cutStroke(s, at, radius, randomId);
+    if (pieces === null) continue;
+    ops.push({ kind: "batch", ops: [{ kind: "remove", strokes: placedStrokes(board, [id]) }, ...(pieces.length > 0 ? [{ kind: "add" as const, strokes: pieces.map((stroke) => ({ stroke })) }] : [])] });
+  }
+  return ops.length === 0 ? null : { kind: "batch", ops };
+}
+
+/** The eraser's ring at its real size: where the pen hovers, and where it erases. */
+function drawEraserRing(c: CanvasRenderingContext2D, px: number): void {
+  if (tool !== "eraser") return;
+  const erasing = [...live.values()].some((l) => l.kind === "erase");
+  const at = erasing ? eraseLast : hoverAt;
+  if (!at) return;
+  const r = (eraserLive ?? eraserSizeOf(writingNow)) / 2 / view.scale;
+  c.save();
+  c.lineWidth = 1.5 * px;
+  c.strokeStyle = colours.muted;
+  c.globalAlpha = 0.85;
+  c.beginPath();
+  c.arc(at.x, at.y, r, 0, 2 * Math.PI);
+  c.stroke();
+  c.restore();
+}
+
+// ---- the selection's bar, at the selection: Convert…, Type here, Guides, Agent, Delete and ✕ ----
+
+/** A box over nothing: kept, drawn, and offered Type here and Guides. */
+function setSelectArea(box: { x: number; y: number; w: number; h: number }): void {
+  selectArea = box;
+  paintSelectBar();
+  redrawMarks();
+  announce("A box over nothing. Type here or Guides.");
+}
+
+/** Which of the bar's buttons show: an empty box offers Type here and Guides only. */
+function paintSelectBar(): void {
+  const bar = must<HTMLElement>("#select-bar");
+  const empty = selected.size === 0 && selectArea !== null;
+  bar.hidden = selected.size === 0 && !empty;
+  bar.toggleAttribute("data-empty", empty);
+  for (const id of ["#select-section", "#select-agent", "#select-delete"]) must<HTMLElement>(id).hidden = empty;
+  if (empty) must<HTMLElement>("#select-count").textContent = "Empty box";
+  placeSelectBar();
+}
+
+/** The bar beside the selection on the screen (under it, else over it), the page's turn counted. */
+function placeSelectBar(): void {
+  const bar = must<HTMLElement>("#select-bar");
+  const box = selectionBox();
+  if (bar.hidden || !box) return;
+  const stage = sheet.stage();
+  const s = sheet.sheet();
+  const corners = [[box.x, box.y], [box.x + box.w, box.y], [box.x, box.y + box.h], [box.x + box.w, box.y + box.h]].map(([x, y]) => sheetToStage(toScreen(view, { x: x!, y: y! }), s, stage));
+  const xs = corners.map((p) => p.x);
+  const ys = corners.map((p) => p.y);
+  const sel = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  // The stage's place inside what the bar is placed in.
+  const main = must<HTMLElement>("#main").getBoundingClientRect();
+  // The bar never covers the tools on the page: the room beside the pill is the room it has.
+  let area = { x: 0, y: 0, w: stage.width, h: stage.height };
+  if (!pill.hidden) {
+    const p = pill.getBoundingClientRect();
+    const px = p.left - main.left;
+    const py = p.top - main.top;
+    if (p.height > p.width) {
+      if (px + p.width / 2 < stage.width / 2) area = { ...area, x: px + p.width, w: stage.width - px - p.width };
+      else area = { ...area, w: px };
+    } else if (py + p.height / 2 > stage.height / 2) area = { ...area, h: py };
+    else area = { ...area, y: py + p.height, h: stage.height - py - p.height };
+  }
+  const at = besideSelection({ w: bar.offsetWidth, h: bar.offsetHeight }, sel, area);
+  const parent = (bar.offsetParent ?? document.body).getBoundingClientRect();
+  Object.assign(bar.style, { left: Math.round(at.x + main.left - parent.left) + "px", top: Math.round(at.y + main.top - parent.top) + "px", bottom: "auto", transform: "none" });
+}
+
+must<HTMLButtonElement>("#select-type").addEventListener("click", () => {
+  const box = selectionBox();
+  if (!box) return;
+  setSelection([]);
+  openTextAt({ x: box.x, y: box.y });
+});
+must<HTMLButtonElement>("#select-guides").addEventListener("click", () => {
+  const box = selectionBox();
+  if (!box) return;
+  setSelection([]);
+  void guides.openOver({ x: box.x, y: box.y }, { x: box.x + box.w, y: box.y + box.h });
+});
+must<HTMLButtonElement>("#select-agent").addEventListener("click", () => {
+  // The selection stays: the agent acts on it.
+  showAgent(defaultAgentMode(true), false);
+});
+
 // The canvas's help says how to turn the page by keys.
 document.getElementById("canvas-help")?.append(" Two fingers twisting turn the page; [ and ] turn it by keys, and backslash stands it upright.");
 
@@ -4922,7 +5251,7 @@ async function start(): Promise<void> {
     localSet(SETTINGS_KEY, JSON.stringify(settings));
     // The pen and all caps another device may have changed.
     writingChanged();
-    pageTools = settings.chrome.mode === "standard";
+    pageTools = settings.chrome.mode === "standard" || pillByDefault();
     applyMode();
   }
   // A page with no paper of its own takes the paper for new pages: this device's own (inside ro, just read from the

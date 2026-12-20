@@ -73,3 +73,19 @@ describe("the writing setting", () => {
     expect(store.now().allCaps).toBe(true);
   });
 });
+
+describe("tool sizes in the writing setting", () => {
+  test("kept, read back in range, and sent to the Mac with the rest", () => {
+    const w = parseWriting({ pen: { tip: "pen" }, allCaps: false, toolSizes: { eraser: 400, pen: 2 }, eraser: "stroke" });
+    expect(w.toolSizes).toEqual({ eraser: 120, pen: 2 });
+    expect(w.eraser).toBe("stroke");
+    expect(writingPart(w)).toEqual({ pen: w.pen, allCaps: false, toolSizes: { eraser: 120, pen: 2 }, eraser: "stroke" });
+    expect(parseWriting(JSON.stringify(writingPart(w)))).toEqual(w);
+  });
+  test("a setting from before has none, and gains none", () => {
+    const w = parseWriting({ pen: { tip: "pencil" }, allCaps: true, eraser: "giant" });
+    expect("toolSizes" in w).toBe(false);
+    expect("eraser" in w).toBe(false);
+    expect(Object.keys(writingPart(w)).sort()).toEqual(["allCaps", "pen"]);
+  });
+});

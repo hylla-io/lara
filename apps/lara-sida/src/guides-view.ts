@@ -40,6 +40,8 @@ export interface GuidesView {
   ask(): void;
   /** Places a box at the middle of the view (the keyboard's way). */
   placeAtCentre(): Promise<void>;
+  /** Places a box over these two corners (a selection's "Guides"); false when it is too small. */
+  openOver(a: Point, b: Point): Promise<boolean>;
   readonly asking: boolean;
   readonly box: GuideBox | null;
   /** Draws the guides and the box being dragged out, in page units, on the marks layer. */
@@ -413,6 +415,17 @@ export function mountGuides(host: GuidesHost): GuidesView {
       c.restore();
     },
     place,
+    async openOver(a, b) {
+      const made = boxFromDrag(a, b, await host.startPitch());
+      if (made === null) {
+        host.say("That box is too small for guides.");
+        return false;
+      }
+      stopAsking();
+      open(made);
+      host.say("Guides placed: " + pitchWords(made) + ". Write inside the box; Done takes the guides away.");
+      return true;
+    },
     inkWritten(stroke) {
       if (!box || !box.straighten || stroke.shape !== undefined || stroke.samples.length === 0) return;
       const xs = stroke.samples.map((q) => q.x);

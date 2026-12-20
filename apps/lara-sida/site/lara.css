@@ -924,3 +924,6 @@ span.bmath{display:block}
 .m-check .btn[aria-disabled=true]{opacity:.6}
 .m-steps{margin:8px 0 0;padding:0;list-style:none}
 .m-steps li{padding:8px 0;border-bottom:1px solid var(--line)}
+
+/* ============ the spacing scale: every gap is one of these (the notebook's panel follows it; tests/browser notebook-tools.ts) ============ */
+:root{--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--row-h:48px}

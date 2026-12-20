@@ -10,10 +10,15 @@
  */
 import { ALL_CAPS_KEY } from "./hand-caps.ts";
 import { DEFAULT_PEN, parsePenProfile, PEN_PROFILE_KEY, type PenProfile } from "./pen-profile.ts";
+import { type EraserMode, parseEraserMode, parseToolSizes, type ToolSizes } from "./tool-sizes.ts";
 
 export interface Writing {
   readonly pen: PenProfile;
   readonly allCaps: boolean;
+  /** The eraser's and the pen's sizes in points, once one was dragged (tool-sizes.ts). */
+  readonly toolSizes?: ToolSizes;
+  /** The eraser's way, once one was chosen (tool-sizes.ts; precise unless chosen). */
+  readonly eraser?: EraserMode;
 }
 
 export const DEFAULT_WRITING: Writing = { pen: DEFAULT_PEN, allCaps: false };
@@ -34,12 +39,14 @@ export function parseWriting(value: unknown): Writing {
   }
   if (typeof v !== "object" || v === null || Array.isArray(v)) return DEFAULT_WRITING;
   const o = v as Record<string, unknown>;
-  return { pen: parsePenProfile(o.pen), allCaps: o.allCaps === true };
+  const toolSizes = parseToolSizes(o.toolSizes);
+  const eraser = parseEraserMode(o.eraser);
+  return { pen: parsePenProfile(o.pen), allCaps: o.allCaps === true, ...(toolSizes ? { toolSizes } : {}), ...(eraser ? { eraser } : {}) };
 }
 
 /** The setting as the Mac keeps it: a small JSON object. */
-export function writingPart(w: Writing): { pen: PenProfile; allCaps: boolean } {
-  return { pen: { ...w.pen }, allCaps: w.allCaps };
+export function writingPart(w: Writing): { pen: PenProfile; allCaps: boolean; toolSizes?: ToolSizes; eraser?: EraserMode } {
+  return { pen: { ...w.pen }, allCaps: w.allCaps, ...(w.toolSizes ? { toolSizes: { ...w.toolSizes } } : {}), ...(w.eraser ? { eraser: w.eraser } : {}) };
 }
 
 export interface LocalStore {

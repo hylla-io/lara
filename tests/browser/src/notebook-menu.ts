@@ -82,21 +82,26 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       await page.click("#rename-cancel");
       assert(!(await page.locator("#rename-form").isVisible()), "Cancel left the rename form open");
       await page.screenshot({ path: join(shots, name + "-notebook-menu.png") });
-      // Tools on the page: the pill shows, and each of its controls works.
-      await openMore(page);
-      await page.click("#tools-switch");
+      // Tools on the page: on a tablet they start there; on a phone the switch puts them there. Each control works.
       await closeMenu(page);
+      if (!(await page.locator("#toolpill").isVisible())) {
+        await openMore(page);
+        await page.click("#tools-switch");
+        await closeMenu(page);
+      }
       await page.locator("#toolpill").waitFor({ state: "visible" });
-      for (const t of ["pencil", "eraser", "select", "pen"]) {
+      for (const t of ["eraser", "select", "pen"]) {
         await page.click('#toolpill [data-tool="' + t + '"]');
         assert(await pressed(page, '#toolpill [data-tool="' + t + '"]'), "the pill did not pick " + t);
       }
-      const ink = await page.getAttribute("#toolpill [data-ink-cycle]", "aria-label");
-      await page.click("#toolpill [data-ink-cycle]");
-      assert((await page.getAttribute("#toolpill [data-ink-cycle]", "aria-label")) !== ink, "the pill's colour did not change");
-      await page.click("#toolpill [data-ink-cycle]");
-      await page.click("#toolpill [data-ink-cycle]");
-      await page.click("#toolpill [data-ink-cycle]");
+      // The Pen again: its panel, where the colour is.
+      await page.click('#toolpill [data-tool="pen"]');
+      await page.locator("#pen-pop").waitFor();
+      await page.click('#pen-pop [data-pop-ink="red"]');
+      assert(await pressed(page, '#pen-pop [data-pop-ink="red"]'), "the pen's panel did not pick red");
+      await page.click('#pen-pop [data-pop-ink="ink"]');
+      await page.keyboard.press("Escape");
+      await page.locator("#pen-pop").waitFor({ state: "hidden" });
       await page.click('#toolpill [aria-label="Undo"]');
       await eventually("pill undo", async () => (await count(page)) === 3);
       await page.click('#toolpill [aria-label="Redo"]');

@@ -136,10 +136,16 @@ function visibleChrome(): string[] {
 const THREE = [penLine([60, 180], [260, 190]), penLine([60, 260], [260, 280]), penLine([60, 340], [260, 330])];
 
 export async function notebookSteps(suite: Suite, page: Page, base: string, watch: { take(): string[] }): Promise<void> {
-  await suite.step("notebook opens as a whole-screen canvas; zen shows nothing but the menu button", async () => {
+  await suite.step("notebook opens as a whole-screen canvas; on a tablet with the tools on the page, turned off, zen shows nothing but the menu button", async () => {
     await page.goto(base + "/");
     await page.waitForLoadState("networkidle");
     await page.locator("#ink").waitFor();
+    // A touch screen this size is a tablet: the tools start on the page.
+    const first = await page.evaluate(visibleChrome);
+    assert(first.some((s) => s.includes("menu-btn")) && first.some((s) => s.includes("toolpill")), "a tablet does not start with the tools on the page: " + first.join(", "));
+    await openMore(page);
+    await page.click("#tools-switch");
+    await closeMenu(page);
     const seen = await page.evaluate(visibleChrome);
     assert(seen.length === 1 && seen[0]!.includes("menu-btn"), "visible besides the canvas: " + seen.join(", "));
     const box = await page.locator("#ink").boundingBox();
@@ -299,7 +305,7 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
     noErrors(watch, "slow letter");
   });
 
-  await suite.step("the eraser takes the stroke it crosses, and undo gives it back", async () => {
+  await suite.step("the eraser rubs out where it passes: the stroke it crosses is cut in two, and undo gives it back", async () => {
     const pageId = currentPage(page);
     // A stroke of its own: the strokes above are under their kept picture, hidden, and the eraser leaves hidden ink alone.
     const was = await storedCount(page, base, pageId);
@@ -308,7 +314,8 @@ export async function notebookSteps(suite: Suite, page: Page, base: string, watc
     const before = was + 1;
     await chooseTool(page, "eraser");
     await draw(page, await onScreen(page, penLine([620, 230], [620, 300])));
-    await eventually("one stroke fewer", async () => (await storedCount(page, base, pageId)) === before - 1);
+    // The precise eraser (the first way): the crossed stroke gives way to its two ends.
+    await eventually("the stroke cut in two", async () => (await storedCount(page, base, pageId)) === before + 1);
     await page.focus("#ink");
     await page.keyboard.press("Control+z");
     await eventually("the stroke is back", async () => (await storedCount(page, base, pageId)) === before);

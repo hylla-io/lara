@@ -51,6 +51,7 @@ import { brandSteps } from "./brand.ts";
 import { speechSteps } from "./speech.ts";
 import { projectSteps } from "./projects.ts";
 import { feelSteps } from "./notebook-feel.ts";
+import { toolSteps } from "./notebook-tools.ts";
 import { roFixesSteps } from "./ro-fixes.ts";
 import { readerRoomSteps } from "./reader-room.ts";
 
@@ -237,6 +238,9 @@ async function main(): Promise<number> {
     // 20. The notebook writes like training, turns, and takes temporary guides, each on its own server:
     // frame time on 2,000 strokes, the lift, ≡ › More › Pen, the turned page, guides, all caps read.
     await feelSteps(suite, browser, shots);
+    // 20b. The notebook's tools as met on the iPad, each on its own server: the paper's lines, grid and dots on every
+    // paper; the last page deleted; the panel's one spacing; the pill, its panels and sizes, the precise eraser, the selection's bar.
+    await toolSteps(suite, browser, shots);
     // 20. The host renamed to ro, and the iPad's rough spots: this device's own choices in ro's kv and in the path, the
     // .seg contrast, the agent's heading, History view and a formula's full stop, Models' open row, a late delete.
     await roFixesSteps(suite, browser, server.base, shots);

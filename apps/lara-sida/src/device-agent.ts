@@ -8,6 +8,8 @@
  */
 import {
   act,
+  foldSettings,
+  type ModelChoices,
   type AgentLog,
   type AgentModel,
   agentStateView,
@@ -20,7 +22,7 @@ import {
   setNeatShow,
   undoTurn,
 } from "lara-delat";
-import { connectionTransport, type ConnectionHost, isModelError, type Model, ModelError, openAiChat, type StreamEvents, withDayTokens } from "uttag/core";
+import { connectionTransport, type ConnectionHost, isAllowedProvider, isModelError, type Model, ModelError, openAiChat, type StreamEvents, withDayTokens } from "uttag/core";
 import { type AgentClient, type Failed, httpAgentClient } from "./agent-client.ts";
 import { appletParts } from "./applet-boot.ts";
 import { type DeviceHost, deviceState } from "./device-models.ts";
@@ -63,15 +65,32 @@ export function allowedOnly(model: Model, providers: readonly string[] = READ_PR
     ...(model.id !== undefined ? { id: model.id } : {}),
     async complete(request) {
       const r = await model.complete(request);
-      const used = [...(r.providers ?? []), ...(r.provider !== undefined ? [r.provider] : [])].map((p) => p.toLowerCase());
-      const bad = used.find((p) => !providers.some((ok) => p === ok || p.startsWith(ok)));
+      // Compared by slug (uttag's isAllowedProvider): OpenRouter's replies say "Wafer" or "Sail Research", the list "wafer", "sail-research".
+      const used = [...(r.providers ?? []), ...(r.provider !== undefined ? [r.provider] : [])];
+      const bad = used.find((p) => !isAllowedProvider(p, "chat", providers));
       if (bad !== undefined) throw new ModelError({ kind: "refused-by-limits", message: "Lära does not send to the provider " + bad });
       return r;
     },
   };
 }
 
+/**
+ * The agent's model on this device with the Mac off: the person's choice for "The agent on the page" (synced in the
+ * log's settings, Settings › Models) when it is an OpenRouter model, which the device's connection can reach; else
+ * the device's tutor model. Claude Code and "the tutor's choice" are the Mac's, so the device's tutor model stands in.
+ */
+export function deviceAgentChoice(models: ModelChoices | undefined, tutorModel: string): { readonly model: string; readonly providers: readonly string[] } {
+  const a = models?.agent;
+  if (a?.route === "openrouter" && a.model !== undefined) {
+    const providers = (a.providers ?? []).filter((p) => isAllowedProvider(p, "chat"));
+    return { model: a.model, providers: providers.length > 0 ? providers : READ_PROVIDERS };
+  }
+  return { model: tutorModel, providers: READ_PROVIDERS };
+}
+
 export interface DeviceAgentModelOptions {
+  /** The model and providers to use (deviceAgentChoice); left out: the device's tutor model, Lära's providers. */
+  readonly choice?: { readonly model: string; readonly providers: readonly string[] };
   readonly host: { readonly kv: { get(key: string): Promise<unknown>; set(key: string, value: never): Promise<void> }; readonly connections: ConnectionHost };
   readonly events: StreamEvents;
   readonly connection: string;
@@ -82,9 +101,11 @@ export interface DeviceAgentModelOptions {
 /** The agent's model on this device: the tutor's model choice, whole answers, Lära's providers only, behind the soft daily cap. */
 export function deviceAgentModel(o: DeviceAgentModelOptions): Model {
   const transport = connectionTransport({ host: o.host.connections, events: o.events, connection: o.connection });
-  const chat = openAiChat({ transport, model: o.settings.tutorModel, providerOrder: READ_PROVIDERS, headers: { "x-title": APP_TITLE } });
+  const choice = o.choice ?? { model: o.settings.tutorModel, providers: READ_PROVIDERS };
+  // openRouter: the order is checked against Lära's allowed list before anything is sent (uttag allowed-providers.ts).
+  const chat = openAiChat({ transport, model: choice.model, providerOrder: choice.providers, headers: { "x-title": APP_TITLE }, openRouter: true });
   const now = o.now ?? (() => Date.now());
-  return withDayTokens(allowedOnly(chat), {
+  return withDayTokens(allowedOnly(chat, choice.providers), {
     read: async () => readUsage(await o.host.kv.get(KV_USAGE).catch(() => null)),
     write: (count) => o.host.kv.set(KV_USAGE, count as never),
     cap: () => o.settings.capTokens,
@@ -151,6 +172,7 @@ export async function pickAgentClient(): Promise<AgentClient> {
   if (!inApplet() || macReachable() !== false || applet === null) return httpAgentClient;
   const host = applet.host as unknown as DeviceHost;
   const s = await deviceState(host);
-  const model = s.kind === "ready" && host.connections !== undefined ? deviceAgentModel({ host: { kv: host.kv, connections: host.connections }, events: globalThis, connection: s.connection, settings: s.settings }) : null;
-  return deviceAgentClient({ board: applet.board, model, who: s.kind === "ready" ? s.settings.tutorModel : "this device" });
+  const choice = s.kind === "ready" ? deviceAgentChoice(foldSettings(applet.board.entries()).models, s.settings.tutorModel) : null;
+  const model = s.kind === "ready" && choice !== null && host.connections !== undefined ? deviceAgentModel({ host: { kv: host.kv, connections: host.connections }, events: globalThis, connection: s.connection, settings: s.settings, choice }) : null;
+  return deviceAgentClient({ board: applet.board, model, who: choice !== null ? choice.model : "this device" });
 }

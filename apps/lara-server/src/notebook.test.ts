@@ -37,7 +37,7 @@ async function setup(options: { env?: Record<string, string>; content?: string; 
     ...(options.spawn ? { spawn: options.spawn } : {}),
     env: (n) => env[n],
     readModel: options.readModel === undefined ? "vendor/reader-1" : options.readModel,
-    providers: ["google-vertex"],
+    providers: ["wafer"],
     maxUsdPerDay: options.maxUsdPerDay ?? 1,
     estimateUsdPerCall: 0.05,
     ledger,
@@ -104,7 +104,7 @@ test("config with a key but no model: not ready, no model invented", async () =>
 test("a reading is made, stored and listed; the key goes only in the model call", async () => {
   const s = await setup();
   const c = await s.get("/api/config");
-  expect(c.body.reader).toEqual({ ready: true, kind: "openrouter", model: "vendor/reader-1", providers: ["google-vertex"] });
+  expect(c.body.reader).toEqual({ ready: true, kind: "openrouter", model: "vendor/reader-1", providers: ["wafer"] });
   expect(JSON.stringify(c.body)).not.toContain(KEY);
   const r = await s.post("/api/read", READ);
   expect(r.status).toBe(200);
@@ -112,7 +112,7 @@ test("a reading is made, stored and listed; the key goes only in the model call"
   expect(made.reading.blocks[0]!.latex).toBe("2+z=4");
   expect(s.openRouter.sent[0]!.url).toBe("https://openrouter.ai/api/v1/chat/completions");
   expect(s.openRouter.sent[0]!.auth).toBe("Bearer " + KEY);
-  expect(s.openRouter.sent[0]!.body.provider).toEqual({ only: ["google-vertex"], allow_fallbacks: false });
+  expect(s.openRouter.sent[0]!.body.provider).toEqual({ only: ["wafer"], allow_fallbacks: false });
   const list = await s.get("/api/readings?page=p1");
   expect(list.body.readings).toEqual([{ id: made.id, page: "p1", strokeIds: ["s1", "s2"], box: READ.box, reading: made.reading, time: Date.UTC(2026, 5, 1, 12) }]);
   expect((await s.get("/api/config")).body.limits).toEqual({ maxUsdPerDay: 1, spentUsdToday: 0.001 });

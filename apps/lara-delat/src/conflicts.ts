@@ -8,6 +8,7 @@
  */
 import { changeOf, targetsOf } from "./kinds.ts";
 import { cursorPosition, type Entry } from "./entry.ts";
+import { isProjectKind, projectTargets } from "./projects.ts";
 
 export interface LoggedEntry {
   readonly entry: Entry;
@@ -38,6 +39,7 @@ export function hasSeen(a: LoggedEntry, b: LoggedEntry): boolean {
 
 /** Targets of an entry; an unknown kind or a payload that cannot be read touches nothing. */
 export function entryTargets(entry: Entry): string[] {
+  if (isProjectKind(entry.kind)) return projectTargets(entry);
   try {
     const change = changeOf(entry);
     return change === null ? [] : targetsOf(change);

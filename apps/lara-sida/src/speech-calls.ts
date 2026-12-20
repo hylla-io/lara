@@ -19,6 +19,7 @@ import {
   type PageTerms,
   type PriceModel,
   runFix,
+  type SpeechSettings,
   type TranscribeResult,
   toBase64,
   transcribe,
@@ -47,6 +48,8 @@ export interface MacDeps {
   /** Inside Zephium: JSON with the audio as base64. */
   readonly inApplet: boolean;
   readonly terms: () => PageTerms;
+  /** This device's own settings ("Only on this device"), sent with each call; null or left out: the Mac's. */
+  readonly own?: () => SpeechSettings | null;
 }
 
 export const MAC_AWAY = "Lära on your Mac is not answering. Try again, or use Apple dictation.";
@@ -76,19 +79,22 @@ export function macCalls(deps: MacDeps): SpeechCalls {
   return {
     async transcribe(clip) {
       const terms = deps.terms().keyterms;
+      const own = deps.own?.() ?? null;
       if (deps.inApplet) {
-        const json = JSON.stringify({ audio: toBase64(clip.bytes), mediaType: clip.mediaType, seconds: clip.seconds, ...(terms.length > 0 ? { terms } : {}) });
+        const json = JSON.stringify({ audio: toBase64(clip.bytes), mediaType: clip.mediaType, seconds: clip.seconds, ...(terms.length > 0 ? { terms } : {}), ...(own !== null ? { settings: own } : {}) });
         return readTranscribed(await deps.post(API_SPEECH_TRANSCRIBE, { json }));
       }
       const form = new FormData();
       form.set("file", new Blob([clip.bytes as Uint8Array<ArrayBuffer>], { type: clip.mediaType }), "speech");
       form.set("seconds", String(clip.seconds));
       if (terms.length > 0) form.set("terms", JSON.stringify(terms));
+      if (own !== null) form.set("settings", JSON.stringify(own));
       return readTranscribed(await deps.post(API_SPEECH_TRANSCRIBE, { form }));
     },
     async fix(raw) {
       const terms = deps.terms().keyterms;
-      return readFixed(await deps.post(API_SPEECH_FIX, { json: JSON.stringify({ raw, ...(terms.length > 0 ? { terms } : {}) }) }), raw);
+      const own = deps.own?.() ?? null;
+      return readFixed(await deps.post(API_SPEECH_FIX, { json: JSON.stringify({ raw, ...(terms.length > 0 ? { terms } : {}), ...(own !== null ? { settings: own } : {}) }) }), raw);
     },
   };
 }

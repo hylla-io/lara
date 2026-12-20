@@ -43,6 +43,7 @@ import {
 import { claudeCode, fetchTransport, type LedgerEntry, type Model, openAiCompatible } from "uttag";
 import { FIXER_MODELS, fixerModel, fixerRefusal, keyVariable, listenerRefusal, OWNER_SPEECH_DEFAULT, routedBody, SPEECH_LISTEN_PROVIDERS } from "lara-delat";
 import { privateTextFile, type TextFile } from "./files.ts";
+import type { LoggedSetting } from "./models-store.ts";
 import { localDay } from "./reader.ts";
 
 export const API_SPEECH = "/api/speech";
@@ -79,6 +80,43 @@ export interface SpeechRouteDeps {
   readonly harness: boolean;
   /** The model that fixes; tests give a fake. Left out: OpenRouter for a chat model, Claude Code for the harness. */
   readonly fixModel?: (choice: FixChoice) => Model;
+  /**
+   * The shared log: a kept change is also a settings.set with a speech part, so every device sees it (and uses it with
+   * the Mac off); the log's newest speech part that passes is used over the file. Left out: the file only.
+   */
+  readonly synced?: { readonly entries: () => Promise<readonly LoggedSetting[]>; readonly append: (settings: SpeechSettings) => Promise<unknown> };
+}
+
+/** The log's newest speech part that reads and passes Lära's rule; null when none (or the newest forgets it). */
+export function loggedSpeech(entries: readonly LoggedSetting[]): SpeechSettings | null {
+  let out: SpeechSettings | null = null;
+  for (const { entry } of entries) {
+    if (entry.kind !== "settings.set") continue;
+    const p = entry.payload as { patch?: { speech?: unknown } } | null;
+    if (p?.patch === undefined || !("speech" in p.patch) || p.patch.speech === undefined) continue;
+    if (p.patch.speech === null) {
+      out = null;
+      continue;
+    }
+    const checked = settingsProblems(p.patch.speech);
+    if (checked.settings !== null) out = checked.settings;
+  }
+  return out;
+}
+
+/** A device's own settings sent with one call ("Only on this device"): used for that call when they pass; else null. */
+export function ownSettings(v: unknown): SpeechSettings | null {
+  if (v === undefined || v === null) return null;
+  let raw: unknown = v;
+  if (typeof v === "string") {
+    if (v.length > MAX_SPEECH_JSON) return null;
+    try {
+      raw = JSON.parse(v);
+    } catch {
+      return null;
+    }
+  }
+  return settingsProblems(raw).settings;
 }
 
 const json = (status: number, value: unknown): Response => new Response(JSON.stringify(value), { status, headers: { "Cache-Control": "no-store", "Content-Type": "application/json" } });
@@ -99,6 +137,12 @@ export function keptSettings(text: string | null): SpeechSettings {
   if (!fallback.ok) throw new Error("the owner's speech default does not read: " + fallback.reasons.join(" "));
   return fallback.settings;
 }
+
+/** Settings › Speech as kept in the data folder (speech.json), or the owner's default: for Settings › Models. */
+export const speechSettingsOf =
+  (dataDir: string, entries?: () => Promise<readonly LoggedSetting[]>) =>
+  async (): Promise<SpeechSettings> =>
+    (entries !== undefined ? loggedSpeech(await entries().catch(() => [])) : null) ?? keptSettings(await privateTextFile(join(dataDir, "speech.json")).read().catch(() => null));
 
 /** Why settings may not be kept: tal's reasons, then Lära's provider rule. Empty when they may. */
 export function settingsProblems(raw: unknown): { readonly settings: SpeechSettings | null; readonly reasons: readonly string[] } {
@@ -179,6 +223,8 @@ interface Upload {
   readonly mediaType: string;
   readonly seconds: number;
   readonly terms: readonly string[];
+  /** This device's own settings for this call, when it keeps them (ownSettings). */
+  readonly own: SpeechSettings | null;
 }
 
 function base64Bytes(s: string): Uint8Array | null {
@@ -202,6 +248,7 @@ async function readUpload(request: Request): Promise<Upload | Response> {
   let mediaType = "";
   let seconds: unknown;
   let terms: unknown;
+  let own: SpeechSettings | null = null;
   if (multipart) {
     let form: FormData;
     try {
@@ -214,6 +261,7 @@ async function readUpload(request: Request): Promise<Upload | Response> {
     bytes = new Uint8Array(await file.arrayBuffer());
     mediaType = file.type;
     seconds = Number(form.get("seconds"));
+    own = ownSettings(form.get("settings"));
     const t = form.get("terms");
     try {
       terms = typeof t === "string" ? JSON.parse(t) : undefined;
@@ -233,13 +281,14 @@ async function readUpload(request: Request): Promise<Upload | Response> {
     mediaType = v.mediaType;
     seconds = v.seconds;
     terms = v.terms;
+    own = ownSettings(v.settings);
   }
   if (bytes.length === 0) return refuse(400, "bad-request", "the recording is empty");
   if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0 || seconds > 3600) return refuse(400, "bad-request", "seconds must be the recording's length");
   const read = readTerms(terms);
   if (read === null) return refuse(400, "bad-request", "terms must be at most " + MAX_TERMS + " short strings");
   if (mediaType.length > 100) return refuse(400, "bad-request", "the media type is too long");
-  return { bytes, mediaType, seconds, terms: read };
+  return { bytes, mediaType, seconds, terms: read, own };
 }
 
 /** The handler: a Response for every path isSpeechPath names. */
@@ -248,7 +297,8 @@ export function createSpeechRoute(deps: SpeechRouteDeps): (request: Request) => 
   const turns = fileLedger(join(deps.dataDir, "ledger-speech.jsonl"));
   const calls = fileLedger(join(deps.dataDir, "ledger-speech-calls.jsonl"));
   let writing: Promise<unknown> = Promise.resolve();
-  const settings = async (): Promise<SpeechSettings> => keptSettings(await settingsFile.read().catch(() => null));
+  // The log's newest (another device's change arrives there), else the file, else the owner's default.
+  const settings = async (): Promise<SpeechSettings> => (deps.synced !== undefined ? loggedSpeech(await deps.synced.entries().catch(() => [])) : null) ?? keptSettings(await settingsFile.read().catch(() => null));
   const entries = async (): Promise<SpeechLedgerEntry[]> => (await turns.read()).filter(isEntry);
   const keyOf = (keyName: string): string => {
     const name = keyVariable(keyName);
@@ -307,13 +357,20 @@ export function createSpeechRoute(deps: SpeechRouteDeps): (request: Request) => 
     const write = writing.then(() => settingsFile.write(JSON.stringify(checked.settings, null, 2) + "\n"));
     writing = write.catch(() => undefined);
     await write;
+    if (deps.synced !== undefined) {
+      try {
+        await deps.synced.append(checked.settings);
+      } catch (e) {
+        deps.log("lara-server: speech settings were kept on the Mac but not shared: " + (e as Error).message);
+      }
+    }
     return json(200, { settings: checked.settings });
   };
 
   const listen = async (request: Request): Promise<Response> => {
     const upload = await readUpload(request);
     if (upload instanceof Response) return upload;
-    const s = await settings();
+    const s = upload.own ?? (await settings());
     const spec: ListenerSpec = listenerOf(s);
     const ep = spec.endpoint;
     const fail = (kind: SpeechErrorKind, words: string): Response => json(200, { ok: false, error: { kind, words } } satisfies TranscribeResult);
@@ -387,7 +444,7 @@ export function createSpeechRoute(deps: SpeechRouteDeps): (request: Request) => 
     if (typeof raw !== "string" || raw.trim() === "" || raw.length > MAX_FIX_CHARS) return refuse(400, "bad-request", "raw must be the text to fix, at most " + MAX_FIX_CHARS + " characters");
     const terms = readTerms(body.terms);
     if (terms === null) return refuse(400, "bad-request", "terms must be at most " + MAX_TERMS + " short strings");
-    const s = await settings();
+    const s = ownSettings(body.settings) ?? (await settings());
     const kept = (reason: string): Response => json(200, { text: raw, changes: [], result: "failed", reason, cost: { usd: 0, kind: "free" } } satisfies FixOutcome);
     let choice: FixChoice;
     if (s.fixer === "harness") {

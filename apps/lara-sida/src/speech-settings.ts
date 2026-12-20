@@ -9,8 +9,8 @@ import { APPLE_DICTATION, fixerAvailability, fixerOf, type FixerSpec, type Liste
 import { fixerModel, type FixerModel, SPEECH_CHAT_PROVIDERS } from "lara-delat";
 import { el, ok, sendJson } from "./dom.ts";
 import { providerWords } from "./settings-data.ts";
-import { canRecord, speechSetup } from "./speech-button.ts";
-import { API_SPEECH_SETTINGS, fixerPriceWords, hourLine, priceWords, speechEnv, type SpeechWire, todayWords } from "./speech-data.ts";
+import { canRecord, keepOwnSpeech, ownSpeech, speechSetup } from "./speech-button.ts";
+import { API_SPEECH_SETTINGS, fixerPriceWords, hourLine, priceWords, speechEnv, type SpeechWire, todayWords, withSpeechSettings } from "./speech-data.ts";
 import { appletParts } from "./applet-boot.ts";
 import { connectionsOf, type DeviceHost } from "./device-models.ts";
 import { inApplet } from "./transport.ts";
@@ -38,7 +38,10 @@ export function deviceLine(scope: { readonly isSecureContext?: boolean; readonly
 export function mountSpeechSettings(sect: HTMLElement): void {
   const body = el("div", { attrs: { id: "speech-body" } });
   const said = el("p", { class: "small muted", attrs: { id: "speech-said", role: "status" } });
-  sect.append(body, said);
+  // One quiet offer under what was said: keep the last change on this device only, or share this device's own.
+  const offer = el("button", { class: "btn quiet", attrs: { type: "button", id: "speech-offer" } });
+  offer.hidden = true;
+  sect.append(body, said, offer);
   sect.hidden = false;
   if (document.getElementById("speech-settings-style") === null) {
     // The page-text switch is 44 px tall to press, its track drawn 32 px as every switch here.
@@ -60,7 +63,50 @@ export function mountSpeechSettings(sect: HTMLElement): void {
     to.click();
   });
   let wire: SpeechWire | null = null;
+  /** The Mac's own (shared) settings, under this device's own when it keeps them. */
+  let shared: SpeechSettings | null = null;
   let mac = false;
+  /** The shared settings before the last change, for "Only on this device" to put back on the other devices. */
+  let before: SpeechSettings | null = null;
+  const offering = (kind: "only-here" | "everywhere" | null): void => {
+    offer.hidden = kind === null;
+    if (kind !== null) {
+      offer.textContent = kind === "only-here" ? "Only on this device" : "Use everywhere";
+      offer.dataset.offer = kind;
+    }
+  };
+  const putShared = async (next: SpeechSettings): Promise<string | null> => {
+    const answer = await sendJson("PUT", API_SPEECH_SETTINGS, JSON.stringify({ settings: next }));
+    if (ok(answer)) return null;
+    const message = (answer.body as { message?: unknown } | null)?.message;
+    return answer.status === null ? "Lära on your Mac is not answering, so this was not kept." : typeof message === "string" ? message : "That was not kept. Try again.";
+  };
+  offer.addEventListener("click", () => {
+    void (async () => {
+      if (offer.dataset.offer === "only-here") {
+        const mine = now();
+        const failed = before === null ? null : await putShared(before);
+        if (failed !== null) {
+          said.textContent = failed;
+          return offering(null);
+        }
+        const kept = keepOwnSpeech(mine);
+        await load(true);
+        said.textContent = kept ? "Kept on this device only. Your other devices keep the settings before." : "This device could not keep it. Try again.";
+        return offering(kept ? "everywhere" : null);
+      }
+      const mine = ownSpeech();
+      const failed = mine === null ? null : await putShared(mine);
+      if (failed !== null) {
+        said.textContent = failed;
+        return offering(null);
+      }
+      keepOwnSpeech(null);
+      offering(null);
+      await load(true);
+      said.textContent = "Saved for all your devices.";
+    })();
+  });
 
   const radio = (group: string, value: string, checked: boolean, title: string, lines: readonly string[], onPick: () => void): HTMLLIElement => {
     const id = group + "-" + value.replace(/[^a-z0-9]+/gi, "-");
@@ -72,13 +118,22 @@ export function mountSpeechSettings(sect: HTMLElement): void {
   };
 
   const save = async (next: SpeechSettings, words: string): Promise<void> => {
-    const answer = await sendJson("PUT", API_SPEECH_SETTINGS, JSON.stringify({ settings: next }));
-    if (!ok(answer)) {
-      const message = (answer.body as { message?: unknown } | null)?.message;
-      said.textContent = answer.status === null ? "Lära on your Mac is not answering, so this was not kept." : typeof message === "string" ? message : "That was not kept. Try again.";
+    // This device keeps its own: the change stays here.
+    if (ownSpeech() !== null) {
+      const kept = keepOwnSpeech(next);
+      await load(false);
+      said.textContent = kept ? words + " On this device only." : "This device could not keep it. Try again.";
+      return offering("everywhere");
+    }
+    before = shared;
+    const failed = await putShared(next);
+    if (failed !== null) {
+      said.textContent = failed;
+      offering(null);
       return draw();
     }
     said.textContent = words;
+    offering("only-here");
     await load(true);
   };
 
@@ -194,7 +249,14 @@ export function mountSpeechSettings(sect: HTMLElement): void {
   let deviceConns: { name: string; host: string }[] = [];
   const load = async (fresh = false): Promise<void> => {
     const s = await speechSetup(fresh);
-    wire = s.wire;
+    shared = s.wire?.settings ?? null;
+    // This device's own settings, when it keeps them, are what it shows and uses.
+    const own = ownSpeech();
+    wire = s.wire === null ? null : withSpeechSettings(s.wire, own);
+    if (own !== null && offer.hidden) {
+      said.textContent = "This device keeps its own speech settings.";
+      offering("everywhere");
+    }
     mac = s.mac;
     if (inApplet()) {
       const c = connectionsOf((appletParts()?.host ?? null) as unknown as DeviceHost | null);

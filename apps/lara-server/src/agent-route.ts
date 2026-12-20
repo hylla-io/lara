@@ -65,7 +65,7 @@ export interface AgentRouteDeps {
   readonly log: Pick<ChangeLog, "entriesOfPage" | "appendLocal">;
   /** null: no model; quick asks still work by rule. */
   readonly model: AgentModel | null;
-  readonly offReason?: string;
+  readonly offReason?: string | undefined;
   /** The model in words ("Claude Sonnet, through Claude Code"), for the sheet's line; null when not known. */
   readonly who: string | null;
   /** What a cost number is: a provider's charge, or Claude Code's list price on his subscription. */

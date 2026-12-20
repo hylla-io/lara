@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Model, Request as ModelRequest } from "uttag";
-import { API_SPEECH, API_SPEECH_FIX, API_SPEECH_SETTINGS, API_SPEECH_TRANSCRIBE, createSpeechRoute, type FixChoice, isSpeechPath, keptSettings, MAX_TRANSCRIBE_BODY, promptOf, readTerms, settingsProblems, type SpeechRouteDeps, todayTotals } from "./speech-route.ts";
+import { API_SPEECH, API_SPEECH_FIX, API_SPEECH_SETTINGS, API_SPEECH_TRANSCRIBE, createSpeechRoute, type FixChoice, isSpeechPath, keptSettings, loggedSpeech, MAX_TRANSCRIBE_BODY, ownSettings, promptOf, readTerms, settingsProblems, type SpeechRouteDeps, todayTotals } from "./speech-route.ts";
 
 const BASE = "http://127.0.0.1";
 const AUDIO = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 77, 52, 65, 32]);
@@ -51,6 +51,7 @@ function route(over: Partial<SpeechRouteDeps> & { replies?: { status: number; bo
     cap: over.cap ?? {},
     harness: over.harness ?? false,
     ...(over.fixModel !== undefined ? { fixModel: over.fixModel } : {}),
+    ...(over.synced !== undefined ? { synced: over.synced } : {}),
   });
   return { handle, sent: up.sent, lines };
 }
@@ -65,6 +66,53 @@ const form = (fields: { seconds?: string; terms?: string; bytes?: Uint8Array<Arr
 const jsonReq = (path: string, method: string, body: unknown): globalThis.Request =>
   new globalThis.Request(BASE + path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const ok = (text: string, cost = 0.00003) => ({ status: 200, body: { text, usage: { seconds: 4, cost, input_tokens: 0, output_tokens: 9, total_tokens: 9 } } });
+
+describe("speech settings are shared, and a device may keep its own", () => {
+  const set = (time: number, speech: unknown) => ({ entry: { kind: "settings.set", time, payload: { patch: { speech } } } });
+  const apple = { v: 1, listener: "apple-dictation", fixer: "none", sendContext: false, maxSeconds: 60, mode: "tap-to-toggle" };
+
+  test("the log's newest speech part that passes wins; one outside the rule is passed over; null forgets", () => {
+    const owner = keptSettings(null);
+    expect(loggedSpeech([])).toBeNull();
+    expect(loggedSpeech([set(1, owner), set(2, apple)])).toMatchObject({ listener: "apple-dictation" });
+    expect(loggedSpeech([set(1, apple), set(2, { ...apple, listener: "custom", custom: { base: "https://elsewhere.example/v1" } })])).toMatchObject({ listener: "apple-dictation" });
+    expect(loggedSpeech([set(1, apple), set(2, null)])).toBeNull();
+    expect(loggedSpeech([{ entry: { kind: "settings.set", time: 3, payload: { patch: { ink: { level: "full" } } } } }])).toBeNull();
+  });
+
+  test("a call's own settings are used only when they pass", () => {
+    expect(ownSettings(undefined)).toBeNull();
+    expect(ownSettings(JSON.stringify(apple))).toMatchObject({ listener: "apple-dictation" });
+    expect(ownSettings(apple)).toMatchObject({ listener: "apple-dictation" });
+    expect(ownSettings("{not json")).toBeNull();
+    expect(ownSettings({ ...apple, fixer: "chat", fixerModel: "elsewhere/model" })).toBeNull();
+  });
+
+  test("a kept change goes to the log too, and GET reads the log's newest over the file", async () => {
+    const logged: { entry: { kind: string; time: number; payload: unknown } }[] = [];
+    const synced = { entries: async () => logged, append: async (s: unknown) => void logged.push(set(logged.length + 1, s)) };
+    const { handle } = route({ synced });
+    const put = await handle(jsonReq(API_SPEECH_SETTINGS, "PUT", { settings: apple }));
+    expect(put.status).toBe(200);
+    expect(logged).toHaveLength(1);
+    // Another device's change arrives by the log: it is what the Mac now uses.
+    logged.push(set(9, { ...apple, maxSeconds: 30 }));
+    const got = await (await handle(new globalThis.Request(BASE + API_SPEECH))).json();
+    expect(got.settings).toMatchObject({ listener: "apple-dictation", maxSeconds: 30 });
+  });
+
+  test("a recording with this device's own settings uses them for that call", async () => {
+    const { handle, sent } = route({ replies: [ok("hej")] });
+    const f = new FormData();
+    f.set("file", new File([AUDIO], "speech.m4a", { type: "audio/mp4" }));
+    f.set("seconds", "4");
+    f.set("settings", JSON.stringify(apple));
+    const body = await (await handle(new globalThis.Request(BASE + API_SPEECH_TRANSCRIBE, { method: "POST", body: f }))).json();
+    // Apple dictation takes no recording: the shared listener (OpenRouter) was not used.
+    expect(body).toMatchObject({ ok: false, error: { kind: "refused" } });
+    expect(sent).toHaveLength(0);
+  });
+});
 
 describe("the speech route", () => {
   test("its paths", () => {

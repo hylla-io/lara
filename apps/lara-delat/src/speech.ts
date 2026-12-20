@@ -9,7 +9,11 @@
  * All are US or European companies.
  */
 
-/** OpenRouter's routing names Lära allows at all (embeddings use the Google two; speech never does). */
+/**
+ * OpenRouter's routing names Lära allows at all (embeddings use the Google two; speech never does). uttag's
+ * allowed-providers.ts is the one list; lara-delat does not depend on uttag, so this copy is held equal to it by
+ * lara-sida's provider-lists.test.ts.
+ */
 export const ALLOWED_OPENROUTER_PROVIDERS: readonly string[] = ["wafer", "sail-research", "together", "google-vertex", "google-ai-studio"];
 /** The providers a speech fixer's chat model may run on, in this order and no other. */
 export const SPEECH_CHAT_PROVIDERS: readonly string[] = ["wafer", "sail-research", "together"];

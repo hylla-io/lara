@@ -137,7 +137,7 @@ export async function speechSteps(suite: Suite, browser: Browser, shots: string)
           await seedPage(page, base, pg);
           await open(page, base, "/?page=" + pg);
           await openMenu(page);
-          await page.click("#ask-page");
+          await page.click("#agent-open");
           await page.locator("#note-form").waitFor({ state: "visible" });
           const mic = page.locator('#note-form [data-speech="mic"]');
           assert((await mic.getAttribute("aria-label")) === "Start talking", "the mic's name: " + (await mic.getAttribute("aria-label")));
@@ -217,7 +217,7 @@ export async function speechSteps(suite: Suite, browser: Browser, shots: string)
         await seedPage(page, base, pg);
         await open(page, base, "/?page=" + pg);
         await openMenu(page);
-        await page.click("#ask-page");
+        await page.click("#agent-open");
         await page.locator("#note-form").waitFor({ state: "visible" });
         const before = server.outside.length;
         await page.click('#note-form [data-speech="mic"]');
@@ -288,6 +288,22 @@ export async function speechSteps(suite: Suite, browser: Browser, shots: string)
             assert(await page.evaluate(() => (document.getElementById("speech-more") as HTMLDetailsElement).open), "More closed after a change inside it");
             await page.selectOption("#speech-lang", "");
             await eventually("the language found again", async () => ((await page.textContent("#speech-said")) ?? "") === "The listener finds the language itself.");
+            // Only on this device: the last change stays here, and the Mac (every other device) goes back to the one before.
+            await page.click('label[for="speech-listener-apple-dictation"]');
+            await eventually("kept for all", async () => ((await page.textContent("#speech-said")) ?? "") === "Apple dictation listens from now on.");
+            await page.locator("#speech-offer", { hasText: "Only on this device" }).click();
+            await eventually("kept here only", async () => ((await page.textContent("#speech-said")) ?? "").startsWith("Kept on this device only."));
+            const macNow = (await (await page.request.get(base + "/api/speech")).json()) as { settings: { listener: string } };
+            assert(macNow.settings.listener === "whisper-large-v3@openrouter", "the Mac's listener did not go back: " + macNow.settings.listener);
+            assert(await page.isChecked("#speech-listener-apple-dictation"), "this device does not show its own listener");
+            await page.locator("#speech-offer", { hasText: "Use everywhere" }).waitFor();
+            await page.screenshot({ path: join(shots, name + "-" + scheme + "-settings-speech-this-device.png") });
+            await page.click("#speech-offer");
+            await eventually("shared again", async () => ((await page.textContent("#speech-said")) ?? "") === "Saved for all your devices.");
+            const shared = (await (await page.request.get(base + "/api/speech")).json()) as { settings: { listener: string } };
+            assert(shared.settings.listener === "apple-dictation", "Use everywhere did not share it: " + shared.settings.listener);
+            await page.click('label[for="speech-listener-whisper-large-v3-openrouter"]');
+            await eventually("the owner's again", async () => ((await page.textContent("#speech-said")) ?? "").startsWith("Whisper large v3"));
           }
           assert((await sideways(page)) === 0, "Settings scrolls sideways");
           noErrors(watch, "settings " + name + " " + scheme);

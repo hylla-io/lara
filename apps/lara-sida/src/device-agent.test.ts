@@ -3,7 +3,17 @@ import { foldNeat, foldTurns, type Json, type LoggedEntry, readChange } from "la
 import { roughTriangle, strokeJson } from "../../lara-delat/src/agent-fixture.ts";
 import { DEFAULT_CAP_TOKENS, KV_USAGE } from "./device-settings.ts";
 import { failed } from "./agent-client.ts";
-import { allowedOnly, deviceAgentClient, deviceAgentModel } from "./device-agent.ts";
+import { allowedOnly, deviceAgentChoice, deviceAgentClient, deviceAgentModel } from "./device-agent.ts";
+
+test("with the Mac off, the agent uses the person's synced OpenRouter choice for it, else the device's tutor model", () => {
+  const order = ["wafer", "sail-research", "together"];
+  expect(deviceAgentChoice(undefined, "vendor/tutor")).toEqual({ model: "vendor/tutor", providers: order });
+  expect(deviceAgentChoice({ agent: { route: "same-as-tutor" } }, "vendor/tutor")).toEqual({ model: "vendor/tutor", providers: order });
+  expect(deviceAgentChoice({ agent: { route: "claude-code", model: "opus" } }, "vendor/tutor")).toEqual({ model: "vendor/tutor", providers: order });
+  expect(deviceAgentChoice({ agent: { route: "openrouter", model: "vendor/agent", providers: ["together"] } }, "vendor/tutor")).toEqual({ model: "vendor/agent", providers: ["together"] });
+  // A provider outside Lära's list is never used, even when it came by sync.
+  expect(deviceAgentChoice({ agent: { route: "openrouter", model: "vendor/agent", providers: ["deepinfra"] } }, "vendor/tutor")).toEqual({ model: "vendor/agent", providers: order });
+});
 
 /** The host's log in memory, checked as sync checks it. */
 function fakeBoard() {
@@ -109,4 +119,10 @@ test("an answer from a provider Lära does not use is refused", async () => {
   expect(failed(out) && out.error).toContain("does not use");
   const ok = allowedOnly({ async complete() { return { text: "", usage: { inputTokens: 0, outputTokens: 0 }, model: "m", provider: "Together" }; } });
   expect((await ok.complete({ messages: [] })).provider).toBe("Together");
+});
+
+test("a reply naming an allowed provider as a person reads it (\"Sail Research\") is kept; a look-alike is refused", async () => {
+  const said = (provider: string) => allowedOnly({ async complete() { return { text: "", usage: { inputTokens: 0, outputTokens: 0 }, model: "m", provider }; } });
+  for (const name of ["Wafer", "Sail Research", "sail-research", "TOGETHER"]) expect((await said(name).complete({ messages: [] })).provider).toBe(name);
+  for (const name of ["Sail", "DeepInfra", "Togetherish"]) expect(await said(name).complete({ messages: [] }).then(() => "kept", () => "refused")).toBe("refused");
 });

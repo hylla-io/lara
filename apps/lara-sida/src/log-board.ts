@@ -9,7 +9,7 @@
  * Entries this page appended are known by id, so reading them again later adds nothing.
  */
 import { strokeFromJson } from "linje";
-import { ContractError, type Entry, foldCanvas, isChangeKind, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, pageOfEntry, payloadBytes, readChange, titleHeads } from "lara-delat";
+import { checkProjectPayload, ContractError, type Entry, foldCanvas, isChangeKind, isProjectKind, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, pageOfEntry, payloadBytes, readChange, titleHeads } from "lara-delat";
 
 /** Where the kept cursor lives in the host's kv. */
 export const BOARD_CURSOR_KEY = "lara.board.cursor";
@@ -65,6 +65,15 @@ export class PayloadError extends Error {
  * reader, the 256 KB bound, and a stroke read by linje. Throws PayloadError.
  */
 export function checkPayload(kind: string, payload: Json): void {
+  // A project entry (pärm) is checked by pärm's own reader, as the server's checkEntry does.
+  if (isProjectKind(kind)) {
+    try {
+      checkProjectPayload(kind, payload);
+    } catch (e) {
+      throw new PayloadError((e as Error).message);
+    }
+    return;
+  }
   if (!isChangeKind(kind)) throw new PayloadError("not a kind Lära writes: " + kind);
   try {
     const change = readChange(kind, payload);

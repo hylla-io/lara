@@ -19,10 +19,11 @@
  */
 import type { Op } from "lara-yta";
 import { type AgentClient, failed, type TurnAsk } from "./agent-client.ts";
-import { answersOf, type AgentState, type AgentTurn, type Box, conversation, inBox, markOf, markOp, modelWords, type Neat, QUICK_ASKS, type QuickAsk, REQUEST_MAX, shapePath, stepBackTurns, turnCostWords, type TurnReply } from "./agent-data.ts";
+import { answersOf, type AgentState, type AgentTurn, type Box, conversation, inBox, markOf, markOp, modelWords, type Neat, QUICK_ASKS, type QuickAsk, REQUEST_MAX, shapePath, shownChanges, stepBackTurns, turnCostWords, type TurnReply } from "./agent-data.ts";
 import { canvasIcon } from "./canvas-icons.ts";
 import { announce, el } from "./dom.ts";
 import { inlineMathNodes } from "./math-inline.ts";
+import { mountSpeechButton } from "./speech-button.ts";
 
 /** What the page gives the agent: its parts, its view, its selection, and a way to read the page again. */
 export interface AgentHost {
@@ -52,12 +53,18 @@ export interface AgentHost {
   takePointer(id: number): void;
   /** The Mac's routes, or this device's engine when the Mac is off. */
   client(): Promise<AgentClient>;
+  /** The page's converted text, which helps the microphone spell its names; none when left out. */
+  pageText?(): string;
 }
 
 export interface AgentPage {
   open(opener: HTMLElement | null): void;
   close(): void;
   readonly isOpen: boolean;
+  /** The sheet itself, for the page to put the Do · Explain switch in. */
+  readonly element: HTMLElement;
+  /** Something on the page is picked or lassoed, for the agent to act on. */
+  hasSelection(): boolean;
   /** Strokes a neat drawing stands in for: the page does not draw them. */
   covered(): ReadonlySet<string>;
   /** The view moved: the neat layer and the dots follow. */
@@ -101,6 +108,8 @@ export function createAgentPage(host: AgentHost): AgentPage {
   const sheet = el("aside", { class: "note-tutor p-tutor agent-sheet", attrs: { id: "agent-sheet", "aria-labelledby": "agent-h" } }, [head, modelLine, lede, thread, quick, form, sendsLine, history]);
   sheet.hidden = true;
   host.app.append(sheet);
+  // Talk to the agent: the words land in the box; the page's converted text helps spell its names.
+  mountSpeechButton(box, { before: sendButton, after: form, context: () => host.pageText?.() ?? "" });
 
   // ---- the neat layer and the grab ---------------------------------------------------------------
   const layer = el("div", { class: "neat-layer", attrs: { "aria-hidden": "true", id: "neat-layer" } });
@@ -267,9 +276,10 @@ export function createAgentPage(host: AgentHost): AgentPage {
     const talk = conversation(s.turns);
     thread.replaceChildren(...talk.flatMap((t, i) => turnNodes(t, i === talk.length - 1)));
     thread.hidden = talk.length === 0;
+    // One line per event: a turn taken back is said by its undo line only (agent-data.ts shownChanges).
     historyList.replaceChildren(
-      ...s.changes.map((c, i) => {
-        const words = cap(c.text) + (c.state === "undone" ? " (taken back)" : "");
+      ...shownChanges(s.changes).map(({ row: c, index: i }) => {
+        const words = cap(c.text);
         const row = el("li", { class: "agent-change" + (c.by === "agent" ? " by-agent" : "") }, [el("span", { text: words })]);
         if (c.turn !== undefined && c.state === "applied") {
           const back = el("button", { class: "btn quiet", text: "Go back to here", attrs: { type: "button", "aria-label": "Go back to before: " + words } });
@@ -611,6 +621,8 @@ export function createAgentPage(host: AgentHost): AgentPage {
     get isOpen() {
       return !sheet.hidden;
     },
+    element: sheet,
+    hasSelection: () => picked !== null || host.selectedStrokes().length > 0,
     covered,
     place,
     replay(op, dir) {

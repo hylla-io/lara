@@ -300,6 +300,14 @@ body.notebook .app { background: var(--page-paper, var(--paper)); }
 #overlay > .agent-corner:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); border-radius: 8px; }
 #overlay > .agent-ghost[hidden], #overlay > .agent-pick[hidden], #overlay > .agent-corner[hidden] { display: none; }
 .agent-sheet .agent-model { margin: 0; color: var(--ink-2); }
+/* the paper's "Use for new pages" said, and its one quiet offer (ink-page.ts) */
+#paper .paper-said { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#paper .paper-said p { margin: 0; }
+#paper .paper-said p:empty, #paper .paper-said [hidden] { display: none; }
+/* Do · Explain (agent-mode.ts): one quiet switch at the top of both sheets */
+.note-tutor .agent-mode { flex: none; align-self: flex-start; }
+/* the agent's close sits at the right, as the tutor's does */
+.agent-sheet .nt-head h2 { margin-right: auto; }
 .agent-sheet .goes { margin: 0; }
 .agent-sheet .agent-quick { flex: none; flex-wrap: wrap; gap: 8px; }
 .agent-sheet .agent-quick .btn, .agent-sheet .agent-answers .btn, .agent-sheet .agent-history .btn { min-height: 44px; }
@@ -312,3 +320,34 @@ body.notebook .app { background: var(--page-paper, var(--paper)); }
 .agent-sheet .agent-history { margin: 0; padding: 0; list-style: none; }
 .agent-sheet .agent-history li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; border-top: 1px solid var(--line); }
 .agent-sheet .agent-history li span { min-width: 0; }
+
+/* ---- projects in the menu (projects-menu.ts): the chip under the page's name, and Projects opened from it ---- */
+.proj-chip { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; min-height: 44px; padding: 0 10px 0 8px; border: 1px solid var(--line-2); border-radius: 22px; background: var(--surface); color: var(--ink); font: inherit; font-size: 15px; cursor: pointer; max-width: 100%; }
+.proj-chip[hidden] { display: none; }
+.proj-chip .proj-chip-i { display: inline-flex; }
+.proj-chip .proj-chip-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.proj-chip .proj-chip-go { color: var(--ink-3); font-size: 20px; line-height: 1; display: inline-block; transition: transform .15s var(--ease); }
+.proj-chip[aria-expanded="true"] .proj-chip-go { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .proj-chip .proj-chip-go { transition: none; } }
+.proj-view { display: flex; flex-direction: column; gap: 8px; padding: 6px 0 10px; }
+.proj-view[hidden] { display: none; }
+.proj-view .sect-h { margin: 4px 0 0; }
+.proj-find { align-items: center; padding: 0 6px 0 12px; }
+.proj-find .i { color: var(--ink-3); flex: none; }
+.proj-row .proj-line { display: flex; align-items: center; gap: 4px; }
+.proj-row .proj-line .row { flex: 1; min-width: 0; min-height: 52px; }
+.proj-row .proj-line .row[aria-current="true"] .t b::after { content: " ✓"; color: var(--ink-3); font-weight: 500; }
+.proj-row .proj-acts { padding: 0 0 8px 12px; flex-wrap: wrap; }
+.proj-row .proj-acts .field { flex: 1 1 100%; }
+.proj-swatches, .proj-icons { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 100%; }
+.proj-sw, .proj-ic { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid transparent; border-radius: 12px; background: none; color: var(--ink); cursor: pointer; padding: 0; }
+.proj-sw[aria-pressed="true"], .proj-ic[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.proj-sw i { width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--proj, transparent); }
+.proj-sw i[data-colour="none"] { background: linear-gradient(135deg, var(--surface) 45%, var(--ink-3) 45%, var(--ink-3) 55%, var(--surface) 55%); }
+/* the swatches' shades are the project colours' own (lara.css .proj-i) */
+.proj-empty[hidden], .proj-btns [hidden], .proj-new[hidden] { display: none; }
+.page-list .page-none { padding: 12px 6px; border-bottom: 0; }
+#deleted-projects[hidden] { display: none; }
+#deleted-projects .row .btn { flex: none; }
+.note-tutor .nt-head .chip:has(+ .proj-tag) { margin-right: 0; }
+.note-tutor .nt-head .proj-tag { margin-right: auto; }

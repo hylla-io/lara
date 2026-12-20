@@ -77,6 +77,7 @@ import { createCourse, createCourseApi, courseReader, nodeCourseFiles } from "./
 import { localStatementsGraph } from "./set-text.ts";
 import { createTutorRoute, larareTutorMaker, TUTOR_MAX_CALLS_PER_DAY, tutorSessionFile, tutorWhoWords, type UnitPlace } from "./tutor-route.ts";
 import { createExplainersRoute, explainerSearchDocs, explainerVoiceStore, nodeExplainerFiles } from "./explainers.ts";
+import { createProjectsRoute, knownItems, tutorTalks } from "./projects.ts";
 import { tutorChoice, tutorModel } from "lara-larare";
 import { ENV_KEYS, type Model } from "uttag";
 import { TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
@@ -84,7 +85,12 @@ import { handleSync, hasSignature, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps, ve
 import { createNarrationRoute, isNarrationPath } from "./narration-route.ts";
 import { createPairRoute, isPairPath, type PairCall, replayLastSeen } from "./pair-route.ts";
 import { bunFetch, bunRunner, createVoiceEngine, type VoiceEngine } from "lara-rost";
-import { createSpeechRoute, type FixChoice, isSpeechPath } from "./speech-route.ts";
+import { createSpeechRoute, type FixChoice, isSpeechPath, speechSettingsOf } from "./speech-route.ts";
+import { KIND_SETTINGS_SET, type SpeechPart } from "lara-delat";
+import { createModelsStore, MODELS_FILE } from "./models-store.ts";
+import { type ChatChoice, type Effective, effectiveModels, liveModel, liveReader, recent, tutorVars } from "./live-models.ts";
+import { createModelsApi } from "./models-api.ts";
+import { chosenVoice, ledgerSpend, reachOf, startModelsOf, withMeaningChoice } from "./models-setup.ts";
 
 export {
   cacheControl,
@@ -528,7 +534,8 @@ async function route(ctx: Context, incoming: Request, door: Door): Promise<Respo
   if (isApiPath(path)) {
     let response: Response;
     try {
-      response = await handleApi(ctx.api, request, { path, host, secure });
+      // A device that keeps its own model choices has its calls made with them (models-api.ts, "around").
+      response = await (ctx.api.models?.around(request, () => handleApi(ctx.api, request, { path, host, secure })) ?? handleApi(ctx.api, request, { path, host, secure }));
     } catch (e) {
       ctx.options.log("lara-server: " + (e as Error).name + " on " + path);
       response = json(500, { error: "server", message: "server error" });
@@ -579,14 +586,22 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   await pages.ensureFirst();
   const ledger = todayLedger({ ledger: jsonlLedger({ path: join(options.dataDir, "ledger.jsonl") }), now });
   const maxUsdPerDay = options.maxUsdPerDay ?? DEFAULT_MAX_USD_PER_DAY;
-  const reader =
-    options.reader ??
+  // The person's model choices (models-store.ts) over the flags and LARA_TUTOR, job by job (live-models.ts).
+  const modelsStore = createModelsStore({
+    file: privateTextFile(join(options.dataDir, MODELS_FILE)),
+    settingsEntries: () => stores.log.select((row) => row.kind === KIND_SETTINGS_SET),
+    appendToLog: (patch) => canvas.patchSettings({ models: patch }),
+    now,
+  });
+  const startModels = startModelsOf(options, env);
+  let models: Effective = effectiveModels(startModels, await modelsStore.get().catch(() => ({})));
+  const buildReader = (r: Effective["read"]): Reader =>
     makeReader({
-      kind: options.readerKind ?? "openrouter",
+      kind: r.route,
       env,
-      readModel: options.readModel ?? null,
-      ...(options.readFallbackModels !== undefined ? { fallbackModels: options.readFallbackModels } : {}),
-      providers: options.providers ?? [],
+      readModel: r.model,
+      fallbackModels: r.fallbacks,
+      providers: r.providers,
       maxUsdPerDay,
       estimateUsdPerCall: options.estimateUsdPerCall ?? DEFAULT_ESTIMATE_USD_PER_CALL,
       ledger,
@@ -594,6 +609,15 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       onLedgerError: () => log("lara-server: the ledger could not be written"),
       fetch: netFetch,
     });
+  // The choices of the device whose request is answered, when it keeps its own (models-api.ts, "around"); set below.
+  let deviceModels: () => Effective | null = () => null;
+  const readerFor = recent((r: Effective["read"]) => buildReader(r));
+  // A new reading choice is used from the next call: the routes hold this live reader.
+  const liveRead = liveReader(options.reader ?? buildReader(models.read), () => {
+    const d = deviceModels();
+    return d === null || options.reader !== undefined ? null : readerFor(d.read);
+  });
+  const reader = liveRead.reader;
   log("lara-server: reader " + (reader.ready ? "ready, " + (reader.kind ?? "openrouter") + ", model " + reader.modelName + ((reader.fallbackModels ?? []).length > 0 ? ", then " + reader.fallbackModels!.join(", ") : "") : "not ready: " + reader.why));
   const readings = createReadingStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
   const sections = createSectionStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
@@ -616,7 +640,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const math = mathDoor({ url: mathUrl, env, fetch: (u, init) => netFetch(u, init), timeout: (ms) => AbortSignal.timeout(ms), now });
   const converter = createConverter({
     canvas,
-    model: reader.ready ? reader.model : null,
+    model: () => (reader.ready ? reader.model : null),
     math,
     log,
     onConverted: () => search.changed(),
@@ -624,7 +648,8 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   });
   const failed = await converter.recover();
   if (failed > 0) log("lara-server: " + failed + " conversions were cut off by the last stop; marked failed");
-  const embedSettings = options.embedSettings ?? null;
+  // A saved choice of search by meaning's model is taken here, at the start: its index is kept per model.
+  const embedSettings = withMeaningChoice(options.embedSettings ?? null, models.meaning);
   const switchFile = meaningSwitch(privateTextFile(join(options.dataDir, "search", "switch.json")));
   const courseBuilt = courseReader(nodeCourseFiles(join(options.dataDir, "course")));
   const concepts = async (): Promise<ConceptDoc[]> =>
@@ -712,14 +737,23 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   let tutorCost: CostMeter | undefined = options.tutorCost;
   // The tutor's model in words, for the notebook's "Sends the text of this section to …" line.
   let tutorWho: string | null = options.tutorModel?.id ?? null;
-  if (options.tutorModel === undefined && (env("LARA_TUTOR") ?? "").trim() !== "") {
+  // The tutor's model is the saved choice over LARA_TUTOR (live-models.ts); with neither, it is off.
+  let tutorCostKind: CostMeter["kind"] = "reported";
+  if (options.tutorModel === undefined && models.tutor !== null) {
     try {
-      const vars: Record<string, string | undefined> = { LARA_TUTOR: env("LARA_TUTOR"), LARA_TUTOR_PROVIDERS: env("LARA_TUTOR_PROVIDERS") };
+      const vars: Record<string, string | undefined> = { ...tutorVars(models.tutor) };
       for (const k of ENV_KEYS) vars[k] = env(k);
       const choice = tutorChoice(vars);
       tutorWho = tutorWhoWords(choice);
       // Claude Code runs on his subscription (safe-mode isolation) and reports a list price; OpenRouter reports its charge.
-      tutorCost = { kind: "kind" in choice && choice.kind === "claude-code" ? "list-price-subscription" : "reported", entries: () => tutorLedger.entries(), now };
+      tutorCostKind = "kind" in choice && choice.kind === "claude-code" ? "list-price-subscription" : "reported";
+      tutorCost = {
+        get kind() {
+          return tutorCostKind;
+        },
+        entries: () => tutorLedger.entries(),
+        now,
+      };
       tutorAt = tutorModel(vars, {
         ledger: tutorLedger,
         now,
@@ -733,6 +767,39 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     }
   }
   log("lara-server: tutor " + (tutorAt !== null ? "on" : "off"));
+  // A new choice of the tutor's or the explainers' model is used from the next call; on or off is set at the start.
+  const tutorOnAtStart = options.tutorModel === undefined && tutorAt !== null;
+  const makeTutor = (c: ChatChoice): Model => {
+    const vars: Record<string, string | undefined> = { ...tutorVars(c) };
+    for (const k of ENV_KEYS) vars[k] = env(k);
+    return tutorModel(vars, { ledger: tutorLedger, now, maxCalls: TUTOR_MAX_CALLS_PER_DAY, onLedgerError: () => log("lara-server: the tutor ledger could not be written") });
+  };
+  const tutorFor = recent((c: ChatChoice): Model | null => {
+    try {
+      return makeTutor(c);
+    } catch (e) {
+      log("lara-server: a device's own tutor model is off, so the shared one answers: " + (e as Error).message);
+      return null;
+    }
+  });
+  const deviceTutor = (): Model | null => {
+    const d = deviceModels();
+    return tutorOnAtStart && d?.tutor ? tutorFor(d.tutor) : null;
+  };
+  const liveTutor = liveModel(tutorAt, deviceTutor);
+  let explainerAt: Model | null = tutorAt;
+  if (tutorOnAtStart && models.explainer !== "same-as-tutor") {
+    try {
+      explainerAt = makeTutor(models.explainer);
+    } catch (e) {
+      log("lara-server: the explainers' own model is off, so they use the tutor's: " + (e as Error).message);
+    }
+  }
+  const liveExplainer = liveModel(explainerAt, () => {
+    const d = deviceModels();
+    if (!tutorOnAtStart || d === null) return null;
+    return d.explainer === "same-as-tutor" ? deviceTutor() : tutorFor(d.explainer);
+  });
   // A unit of the course by id, for the tutor and its explainers: its title, concepts and problems.
   const unitById = async (id: string): Promise<UnitPlace | null> => {
     for (const t of (await course.built()).tracks ?? []) for (const u of t.units) if (u.id === id) return { id: u.id, title: u.title, concepts: u.concepts, problems: u.problems };
@@ -742,20 +809,24 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const localGraph = localStatementsGraph();
   const tutorGraph = async () => localGraph(await course.built());
   const tutor = createTutorRoute({
-    make: tutorAt === null ? null : larareTutorMaker({ model: tutorAt, dataDir: options.dataDir, now }),
+    make: tutorAt === null ? null : larareTutorMaker({ model: liveTutor.model, dataDir: options.dataDir, now }),
     offReason: tutorOff,
     graph: tutorGraph,
     strengths: () => course.strengths(),
     unit: unitById,
     sessionFile: tutorSessionFile(options.dataDir),
-    who: tutorWho,
+    // Read at each request, so a new choice is named at once.
+    get who() {
+      const d = deviceModels()?.tutor;
+      return tutorOnAtStart && d ? tutorWhoWords(d.route === "claude-code" ? { kind: "claude-code", model: d.model } : { kind: "openrouter", model: d.model, providers: d.providers }) : tutorWho;
+    },
     log,
     ...(tutorCost !== undefined ? { cost: tutorCost } : {}),
   });
   // Explainers go through the tutor's own model, so its ledger and its daily cap count them too.
   const explainers = createExplainersRoute({
     files: nodeExplainerFiles(join(options.dataDir, "explainers")),
-    model: tutorAt,
+    model: tutorAt === null ? null : liveExplainer.model,
     offReason: tutorOff,
     graph: tutorGraph,
     unit: unitById,
@@ -766,37 +837,112 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     ...(tutorCost !== undefined ? { cost: tutorCost } : {}),
   });
   explainerDocs = async () => explainerSearchDocs(await explainers.records());
-  // The agent on a page: the tutor's harness (LARA_AGENT, else LARA_TUTOR's choice), with its own ledger and daily cap.
+  // The agent on a page: the person's choice for it (Settings › Models, "The agent on the page"), else LARA_AGENT, else
+  // the tutor's; its own ledger and daily cap. A new choice is used from the next turn; a device that keeps its own is
+  // answered by its own (models-api.ts, "around").
   const agentLedger = todayLedger({ ledger: jsonlLedger({ path: join(options.dataDir, "ledger-agent.jsonl") }), now });
-  let agentAt: Model | null = options.agentModel ?? null;
-  let agentWho: string | null = options.agentModel?.id ?? null;
-  let agentKind: "reported" | "list-price-subscription" = "reported";
-  let agentOff: string | undefined;
-  const agentPick = (env("LARA_AGENT") ?? "").trim() !== "" ? env("LARA_AGENT") : env("LARA_TUTOR");
-  if (options.agentModel === undefined && (agentPick ?? "").trim() !== "") {
+  const makeAgent = (c: ChatChoice): Model => {
+    const vars: Record<string, string | undefined> = { ...tutorVars(c) };
+    for (const k of ENV_KEYS) vars[k] = env(k);
+    return tutorModel(vars, { ledger: agentLedger, now, maxCalls: AGENT_MAX_CALLS_PER_DAY, onLedgerError: () => log("lara-server: the agent ledger could not be written") });
+  };
+  const agentChoiceOf = (m: Effective): ChatChoice | null => (m.agent === "same-as-tutor" ? m.tutor : m.agent);
+  const chatWho = (c: ChatChoice): string | null => tutorWhoWords(c.route === "claude-code" ? { kind: "claude-code", model: c.model } : { kind: "openrouter", model: c.model, providers: c.providers });
+  const AGENT_COULD_NOT_START = "The agent's model on your Mac could not start. Tidy, Line these up and Make this a section still work, by rule.";
+  /** The shared agent: its model, its words and what a cost number is; set again when the choice changes. */
+  let agentNow: { model: Model | null; who: string | null; kind: "reported" | "list-price-subscription"; off?: string } = { model: null, who: null, kind: "reported" };
+  const setAgent = (c: ChatChoice | null): void => {
+    if (options.agentModel !== undefined) {
+      agentNow = { model: options.agentModel, who: options.agentModel?.id ?? null, kind: "reported" };
+      return;
+    }
+    if (c === null) {
+      agentNow = { model: null, who: null, kind: "reported" };
+      return;
+    }
     try {
-      const vars: Record<string, string | undefined> = { LARA_TUTOR: agentPick, LARA_TUTOR_PROVIDERS: env("LARA_AGENT_PROVIDERS") ?? env("LARA_TUTOR_PROVIDERS") };
-      for (const k of ENV_KEYS) vars[k] = env(k);
-      const choice = tutorChoice(vars);
-      agentWho = tutorWhoWords(choice);
-      agentKind = "kind" in choice && choice.kind === "claude-code" ? "list-price-subscription" : "reported";
-      agentAt = tutorModel(vars, { ledger: agentLedger, now, maxCalls: AGENT_MAX_CALLS_PER_DAY, onLedgerError: () => log("lara-server: the agent ledger could not be written") });
+      agentNow = { model: makeAgent(c), who: chatWho(c), kind: c.route === "claude-code" ? "list-price-subscription" : "reported" };
     } catch (e) {
-      agentOff = "The agent's model on your Mac could not start. Tidy, Line these up and Make this a section still work, by rule.";
+      agentNow = { model: null, who: null, kind: "reported", off: AGENT_COULD_NOT_START };
       log("lara-server: the agent is off: " + (e as Error).message);
     }
-  }
-  log("lara-server: agent " + (agentAt !== null ? "on" : "off"));
+  };
+  setAgent(agentChoiceOf(models));
+  const agentFor = recent((c: ChatChoice): Model | null => {
+    try {
+      return makeAgent(c);
+    } catch (e) {
+      log("lara-server: a device's own agent model is off, so the shared one answers: " + (e as Error).message);
+      return null;
+    }
+  });
+  /** The agent for this request: the device's own choice when it keeps one, else the shared one. */
+  const agentHere = (): { model: Model | null; who: string | null; kind: "reported" | "list-price-subscription"; off?: string } => {
+    const d = deviceModels();
+    const c = d === null || options.agentModel !== undefined ? null : agentChoiceOf(d);
+    const m = c === null ? null : agentFor(c);
+    return c === null || m === null ? agentNow : { model: m, who: chatWho(c), kind: c.route === "claude-code" ? "list-price-subscription" : "reported" };
+  };
+  log("lara-server: agent " + (agentNow.model !== null ? "on" : "off"));
+  // Read at each request (agent-route.ts reads its deps per call), so a new choice answers at once.
   const agent = createAgentRoute({
     log: stores.log,
-    model: agentAt,
-    ...(agentOff !== undefined ? { offReason: agentOff } : {}),
-    who: agentWho,
-    costKind: agentKind,
-    today: () => todayCost({ kind: agentKind, entries: () => agentLedger.entries(), now }),
+    get model() {
+      return agentHere().model;
+    },
+    get offReason() {
+      return agentHere().off;
+    },
+    get who() {
+      return agentHere().who;
+    },
+    get costKind() {
+      return agentHere().kind;
+    },
+    today: () => todayCost({ kind: agentHere().kind, entries: () => agentLedger.entries(), now }),
     now,
     newId: () => crypto.randomUUID(),
     note: log,
+  });
+  // GET and PUT /api/models: a saved choice is used from the next call (search by meaning: from the next start).
+  const modelsApi = createModelsApi({
+    store: modelsStore,
+    start: startModels,
+    reach: () => reachOf(env),
+    spend: ledgerSpend(options.dataDir, now),
+    voice: chosenVoice(options.dataDir),
+    speech: speechSettingsOf(options.dataDir, () => stores.log.select((row) => row.kind === KIND_SETTINGS_SET)),
+    tutorLive: tutorOnAtStart || options.tutorModel !== undefined,
+    applied: (next) => {
+      models = next;
+      if (options.reader === undefined) liveRead.set(buildReader(next.read));
+      setAgent(agentChoiceOf(next));
+      if (!tutorOnAtStart || next.tutor === null) return;
+      const t = makeTutor(next.tutor);
+      liveTutor.set(t);
+      liveExplainer.set(next.explainer === "same-as-tutor" ? t : makeTutor(next.explainer));
+      tutorWho = tutorWhoWords(next.tutor.route === "claude-code" ? { kind: "claude-code", model: next.tutor.model } : { kind: "openrouter", model: next.tutor.model, providers: next.tutor.providers });
+      tutorCostKind = next.tutor.route === "claude-code" ? "list-price-subscription" : "reported";
+    },
+    log,
+  });
+  deviceModels = () => modelsApi.device();
+  // Projects (pärm): folded from the change log; counted over the pages, the explainers' places and the tutor talks.
+  const projects = createProjectsRoute({
+    log: stores.log,
+    known: async () => {
+      const [pageList, records, saved, built] = await Promise.all([pages.list(), explainers.records(), tutorSessionFile(options.dataDir).read(), courseBuilt()]);
+      let session: unknown;
+      try {
+        session = saved === null ? undefined : JSON.parse(saved);
+      } catch {
+        session = undefined;
+      }
+      const placeOf = (r: (typeof records)[number]) => (r.for.place !== null && "note" in r.for.place ? r.for.place.note.page : null);
+      return knownItems(pageList, records.map((r) => ({ id: r.id, page: placeOf(r) })), tutorTalks(session, built.tracks ?? []));
+    },
+    now,
+    newId: () => crypto.randomUUID(),
   });
   const floor = await openReplayFloor({ files: privateTextFile(join(options.dataDir, "replay.json")) });
   const listeners: ReturnType<typeof Bun.serve>[] = [];
@@ -820,6 +966,8 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       tutor,
       explainers,
       agent,
+      models: modelsApi,
+      projects,
       hand: createHandApi({
         store: createHandStore({
           handFile: privateTextFile(join(options.dataDir, "hand.json")),
@@ -893,6 +1041,8 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       cap: options.speechCap ?? {},
       harness: options.speechHarness ?? Bun.which("claude") !== null,
       ...(options.speechFixModel !== undefined ? { fixModel: options.speechFixModel } : {}),
+      // Kept settings are shared through the log as a settings.set speech part (CONTRACT.md, "Speech").
+      synced: { entries: () => stores.log.select((row) => row.kind === KIND_SETTINGS_SET), append: (s) => canvas.patchSettings({ speech: s as unknown as SpeechPart }) },
     }),
   };
 

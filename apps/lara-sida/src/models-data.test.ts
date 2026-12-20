@@ -1,0 +1,122 @@
+import { describe, expect, test } from "bun:test";
+import {
+  CHANGE_IN, choiceOf, deviceModelsHeaders, fallbacksChoice, isTypedModelId, type JobView, modelChoice, modelName, moveProvider, parseModels, priceWords, providersChoice, readLocal, routeChoice, savedWords, spendWords,
+  summaryWords, toggleProvider, withLocal,
+} from "./models-data.ts";
+
+const READ = {
+  job: "read",
+  title: "Reading your handwriting",
+  routes: [
+    { route: "openrouter", words: "On your Mac, through OpenRouter", options: [{ model: "qwen/qwen3.8-27b", price: { kind: "unknown", words: "Price not known" } }, { model: "vendor/b", price: { kind: "unknown", words: "Price not known" } }], other: true },
+    { route: "claude-code", words: "On your Mac, through Claude Code", options: [{ model: "haiku", price: { kind: "subscription", words: "On your Claude subscription" } }], other: false, sends: "Your writing goes as a picture to Anthropic, through Claude Code on your Mac." },
+  ],
+  route: "openrouter",
+  where: "On your Mac, through OpenRouter",
+  model: "qwen/qwen3.8-27b",
+  price: { kind: "unknown", words: "Price not known" },
+  sends: "Your writing goes as a picture to Wafer, Sail Research or Together, through OpenRouter.",
+  fallbacks: [],
+  providers: ["wafer", "together"],
+  allowedProviders: ["wafer", "sail-research", "together"],
+  spend: { today: { usd: 0.0002, calls: 1, unknownCalls: 0, subscriptionCalls: 0 }, month: { usd: 0.0123, calls: 40, unknownCalls: 2, subscriptionCalls: 0 } },
+  spendKind: "reported",
+  saved: false,
+  applies: "now",
+  editable: true,
+};
+
+const read = (): JobView => parseModels({ v: 1, jobs: [READ] })[0]!;
+
+describe("the models view as the page reads it", () => {
+  test("a job reads; what does not read is dropped or takes a safe default", () => {
+    const j = read();
+    expect([j.job, j.model, j.providers, j.routes.length, j.price.kind, j.saved]).toEqual(["read", "qwen/qwen3.8-27b", ["wafer", "together"], 2, "unknown", false]);
+    expect(parseModels({ jobs: [{ job: "x" }, 3, null] })).toEqual([]);
+    expect(parseModels("nope")).toEqual([]);
+    const odd = parseModels({ jobs: [{ ...READ, price: { kind: "made-up", words: 5 }, spendKind: "x", applies: "later" }] })[0]!;
+    expect([odd.price, odd.spendKind, odd.applies]).toEqual([{ kind: "unknown", words: "Price not known", checked: null, unverified: false }, "reported", "now"]);
+  });
+
+  test("a row chosen in Speech links there; any other place named is not read", () => {
+    expect(read().changeIn).toBeNull();
+    const listen = parseModels({ jobs: [{ ...READ, job: "listen", editable: false, routes: [], changeIn: "speech" }] })[0]!;
+    expect([listen.changeIn, listen.editable]).toEqual(["speech", false]);
+    expect(CHANGE_IN.speech).toEqual({ href: "#speech-sect", words: "Change in Speech" });
+    expect(parseModels({ jobs: [{ ...READ, changeIn: "elsewhere" }] })[0]!.changeIn).toBeNull();
+  });
+
+  test("words: the summary, the price with its day, and spend today and this month", () => {
+    const j = read();
+    expect(summaryWords(j)).toBe("Qwen 3.8 27B · On your Mac, through OpenRouter");
+    expect(spendWords(j)).toBe("Today $0.0002 · this month $0.01 + 2 not reported");
+    expect(spendWords({ spend: { today: { usd: null, calls: 0, unknownCalls: 0, subscriptionCalls: 0 }, month: { usd: 0.4, calls: 3, unknownCalls: 0, subscriptionCalls: 3 } } })).toBe("Today nothing yet · this month $0.40 (list price; on your subscription)");
+    expect(spendWords({ spend: { today: { usd: 0.1, calls: 2, unknownCalls: 0, subscriptionCalls: 1 }, month: { usd: 0.1, calls: 2, unknownCalls: 0, subscriptionCalls: 1 } } })).toBe("Today $0.10 · this month $0.10 (partly list price, on your subscription)");
+    expect(spendWords({ spend: null })).toBeNull();
+    expect(priceWords({ kind: "list", words: "$0.0045 a minute", checked: "2026-12-20", unverified: false })).toBe("$0.0045 a minute · checked 2026-12-20");
+    expect(priceWords({ kind: "list", words: "$4 per million characters", checked: "2026-12-18", unverified: true })).toBe("$4 per million characters · reported 2026-12-18, unverified");
+    expect(priceWords({ kind: "unknown", words: "Price not known", checked: null, unverified: false })).toBe("Price not known");
+    expect([modelName("haiku"), modelName("apple-dictation", "Apple dictation"), modelName("google/gemini-embedding-2")]).toEqual(["Haiku", "Apple dictation", "Gemini Embedding 2"]);
+  });
+
+  test("a change is the whole choice, so the server sees the route with the model", () => {
+    const j = read();
+    expect(choiceOf(j)).toEqual({ route: "openrouter", model: "qwen/qwen3.8-27b", fallbacks: [], providers: ["wafer", "together"] });
+    expect(modelChoice(j, "vendor/b")).toEqual({ route: "openrouter", model: "vendor/b", fallbacks: [], providers: ["wafer", "together"] });
+    expect(routeChoice(j, "claude-code")).toEqual({ route: "claude-code", model: "haiku" });
+    expect(routeChoice(j, "openrouter")).toEqual({ route: "openrouter", model: "qwen/qwen3.8-27b", providers: ["wafer", "sail-research", "together"] });
+    expect(providersChoice(j, ["together"]).providers).toEqual(["together"]);
+    expect(fallbacksChoice(j, ["vendor/b"]).fallbacks).toEqual(["vendor/b"]);
+  });
+
+  test("the provider order moves within the allowed list and is never empty", () => {
+    expect(moveProvider(["a", "b", "c"], "b", -1)).toEqual(["b", "a", "c"]);
+    expect(moveProvider(["a", "b", "c"], "c", 1)).toEqual(["a", "b", "c"]);
+    expect(toggleProvider(["wafer"], ["wafer", "together"], "wafer")).toEqual(["wafer"]);
+    expect(toggleProvider(["wafer"], ["wafer", "together"], "together")).toEqual(["wafer", "together"]);
+    expect(toggleProvider(["wafer"], ["wafer", "together"], "deepinfra")).toEqual(["wafer"]);
+  });
+
+  test.each([
+    ["qwen/qwen3.8-27b", true],
+    ["vendor/model:free", true],
+    ["noslash", false],
+    ["a b/c", false],
+    ["x/" + "y".repeat(200), false],
+  ])("isTypedModelId(%p) is %p", (v, want) => expect(isTypedModelId(v)).toBe(want));
+
+  test("after a save, a change used at the next start says so", () => {
+    expect(savedWords(read())).toBe("Saved for all your devices.");
+    expect(savedWords({ ...read(), applies: "next-start" })).toBe("Saved for all your devices. Lära on your Mac uses it from its next start.");
+  });
+});
+
+describe("choices kept on this device only", () => {
+  test("they read back, and what does not read is dropped", () => {
+    expect(readLocal(JSON.stringify({ read: { route: "claude-code", model: "haiku" }, tutor: 4 }))).toEqual({ read: { route: "claude-code", model: "haiku" } });
+    expect(readLocal("not json")).toEqual({});
+    expect(readLocal(null)).toEqual({});
+  });
+
+  test("this device's choices go with its requests to the Mac's /api/, never search by meaning's, never to /api/models", () => {
+    const raw = JSON.stringify({ read: { route: "claude-code", model: "haiku" }, meaning: { route: "openrouter", model: "x/y" } });
+    expect(deviceModelsHeaders("/api/canvas/region/a/convert", () => raw)).toEqual({ "x-lara-models": JSON.stringify({ read: { route: "claude-code", model: "haiku" } }) });
+    expect(deviceModelsHeaders("/api/models", () => raw)).toBeNull();
+    expect(deviceModelsHeaders("/settings.html", () => raw)).toBeNull();
+    expect(deviceModelsHeaders("/api/read", () => null)).toBeNull();
+    expect(deviceModelsHeaders("/api/read", () => JSON.stringify({ meaning: { model: "x/y" } }))).toBeNull();
+    expect(
+      deviceModelsHeaders("/api/read", () => {
+        throw new Error("storage refused");
+      }),
+    ).toBeNull();
+  });
+
+  test("this device's choice is shown over the shared one, with the price the server offered for it", () => {
+    const j = withLocal(read(), { route: "claude-code", model: "haiku" });
+    expect([j.route, j.model, j.where, j.price.words, j.providers]).toEqual(["claude-code", "haiku", "On your Mac, through Claude Code", "On your Claude subscription", null]);
+    // What is sent where follows this device's choice, never the shared one's.
+    expect(j.sends).toBe("Your writing goes as a picture to Anthropic, through Claude Code on your Mac.");
+    expect(withLocal(read(), undefined)).toEqual(read());
+  });
+});

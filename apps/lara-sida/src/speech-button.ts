@@ -20,7 +20,9 @@ import { appletParts } from "./applet-boot.ts";
 import { connectionsOf, type DeviceHost, keptSettings } from "./device-models.ts";
 import { inApplet, macReachable, send } from "./transport.ts";
 import { type Answer, deviceCalls, macCalls, type SpeechCalls, type SpeechConnections } from "./speech-calls.ts";
-import { API_SPEECH, contextTerms, type DeviceConnection, insertAt, planSpeech, readSpeechWire, SPEECH_CACHE_KEY, type SpeechPlan, speechEnv, type SpeechWire, type Where } from "./speech-data.ts";
+import { API_SPEECH, checkedSpeech, contextTerms, type DeviceConnection, insertAt, planSpeech, readSpeechWire, SPEECH_CACHE_KEY, SPEECH_OWN_KEY, type SpeechPlan, speechEnv, type SpeechWire, type Where, withSpeechSettings } from "./speech-data.ts";
+import { foldSettings, type LoggedEntry } from "lara-delat";
+import type { SpeechSettings } from "tal";
 import { createTurns, type Turns } from "./speech-turn.ts";
 
 export interface SpeechButtonOptions {
@@ -71,9 +73,43 @@ export function speechSetup(fresh = false): Promise<{ wire: SpeechWire | null; m
       }
       return { wire, mac: true };
     }
-    return { wire: readCache(), mac: false };
+    // The Mac is off: its last answer, with the settings the log holds now (a change made on another device).
+    const cached = readCache();
+    return { wire: cached === null ? null : withSpeechSettings(cached, loggedSpeech()), mac: false };
   });
   return setup;
+}
+
+/** Settings › Speech as the log holds them (inside Zephium, with the Mac off), when they pass Lära's rule; else null. */
+function loggedSpeech(): SpeechSettings | null {
+  const board = appletParts()?.board as { entries?: () => readonly LoggedEntry[] } | undefined;
+  if (board?.entries === undefined) return null;
+  try {
+    return checkedSpeech(foldSettings(board.entries()).speech);
+  } catch {
+    return null;
+  }
+}
+
+/** This device's own speech settings ("Only on this device"), when it keeps them and they pass; else null. */
+export function ownSpeech(): SpeechSettings | null {
+  try {
+    const text = globalThis.localStorage?.getItem(SPEECH_OWN_KEY);
+    return text ? checkedSpeech(JSON.parse(text)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps (or with null, forgets) this device's own speech settings; false when the device could not keep them. */
+export function keepOwnSpeech(settings: SpeechSettings | null): boolean {
+  try {
+    if (settings === null) globalThis.localStorage?.removeItem(SPEECH_OWN_KEY);
+    else globalThis.localStorage?.setItem(SPEECH_OWN_KEY, JSON.stringify(settings));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** This device's connections in Zephium (names and hosts), or none in a browser. */
@@ -229,7 +265,8 @@ export function mountSpeechButton(field: HTMLTextAreaElement | HTMLInputElement,
 
   const refresh = async (fresh = false): Promise<void> => {
     const s = await speechSetup(fresh);
-    wire = s.wire;
+    // This device's own settings, when it keeps them, over the shared ones; they go with each call to the Mac.
+    wire = s.wire === null ? null : withSpeechSettings(s.wire, ownSpeech());
     mac = s.mac && macReachable() !== false;
     where = { macReachable: mac, deviceConnections: inApplet() ? await deviceConnections() : [], audioCapture: canRecord() };
     const host = appletParts()?.host as unknown as DeviceHost | undefined;
@@ -258,6 +295,7 @@ export function mountSpeechButton(field: HTMLTextAreaElement | HTMLInputElement,
       },
       inApplet: inApplet(),
       terms: () => terms,
+      own: ownSpeech,
     });
     if (!viaDevice) return mc;
     const host = appletParts()?.host as unknown as (DeviceHost & { connections?: SpeechConnections }) | undefined;

@@ -19,6 +19,7 @@ import { el } from "./dom.ts";
 import { inApplet } from "./transport.ts";
 import { mountZephiumPair } from "./zephium-pair.ts";
 import { mountSpeechSettings } from "./speech-settings.ts";
+import { mountModels } from "./models-view.ts";
 
 const shell = mountShell({ place: "settings" });
 
@@ -222,3 +223,7 @@ mountSpeechSettings(must<HTMLElement>("#speech-sect"));
 // ---- Zephium: pairing from this page (zephium-pair.ts) ----------------------------------------------
 
 mountZephiumPair();
+
+// ---- Models: the person's choice for each job (models-view.ts) --------------------------------------
+
+void mountModels(must<HTMLElement>("#models-sect"), must<HTMLElement>("#models-list"), must<HTMLElement>("#models-failed")).load();

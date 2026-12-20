@@ -1,9 +1,9 @@
 /**
  * The notebook's agent and its menu, at iPad (1180x820) and phone (390x844) sizes, on their own lara-server in this
  * process with a fake tutor model and a fake embedder (no model is called, nothing leaves the Mac):
- * - The ≡ menu shows only what is used daily (Pages, Mark to convert, Undo, Ask about this page; search and Settings
+ * - The ≡ menu shows only what is used daily (Pages, Mark to convert, Undo, Paper, Agent; search and Settings
  *   are the shell's), the rest behind one closed More.
- * - "Ask about this page" on a page with no converted section opens the tutor beside the page with the calm line and
+ * - "Agent" with nothing selected opens on Explain (the tutor) beside the page, with the calm line and
  *   no box; nothing of it is on the canvas at rest.
  * - A converted section's card More has "Ask about this" and "Explain this to me". Asking opens the side sheet with
  *   the place chip and the sends line naming the model; only the section's text reaches the model (no picture); on the
@@ -147,7 +147,7 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         const shown = await page.locator(PANEL + " .menu-tools > .nb-rows > li").evaluateAll((ls) =>
           ls.flatMap((li) => [...li.querySelectorAll<HTMLElement>(":scope > button, :scope > .btns > button, :scope > details > summary > .t > b")].map((e) => e.textContent?.trim() ?? "")),
         );
-        assert(JSON.stringify(shown) === JSON.stringify(["New page", "Pages", "Mark to convert", "Undo", "Redo", "Paper", "Ask about this page", "Agent", "More"]), "the daily items: " + JSON.stringify(shown));
+        assert(JSON.stringify(shown) === JSON.stringify(["New page", "Pages", "Mark to convert", "Undo", "Redo", "Paper", "Agent", "More"]), "the daily items: " + JSON.stringify(shown));
         // Every first-level item is an icon and a word, at least 44 points tall.
         const rows = await page.locator(PANEL + " .menu-tools > .nb-rows > li").evaluateAll((ls) =>
           ls.flatMap((li) => [...li.querySelectorAll<HTMLElement>(":scope > button, :scope > .btns > button, :scope > details > summary")].map((e) => ({ icon: e.querySelector("svg") !== null, h: e.getBoundingClientRect().height, t: e.textContent?.trim() ?? "" }))),
@@ -167,15 +167,26 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         noErrors(watch, "menu " + name);
       });
 
-      await suite.step("note agent (" + name + "): Ask about this page with nothing converted says so calmly, with no box", async () => {
+      await suite.step("note agent (" + name + "): Agent with nothing selected explains; nothing converted is said calmly, with no box; the switch goes to Do and back", async () => {
         await openMenu(page);
-        await page.click("#ask-page");
+        await page.click("#agent-open");
         await page.locator("#note-tutor").waitFor({ state: "visible" });
         assert(!(await page.locator(PANEL).isVisible()), "the menu stayed open over the tutor");
         assert((await page.textContent("#note-tutor .nt-place")) === "This page", "the chip does not say This page");
         await eventually("the calm line", async () => ((await page.textContent("#note-tutor .nt-lede")) ?? "") === "Convert a section of this page first, so the tutor can read it.");
         assert(!(await page.locator("#note-form").isVisible()), "a box shows with nothing to send");
         await page.screenshot({ path: join(shots, name + "-agent-unconverted.png") });
+        // One entry, two ways: Explain is marked; Do shows the page agent's sheet in the same place, the focus on the switch.
+        assert((await page.getAttribute("#tutor-mode-explain", "aria-pressed")) === "true", "Explain is not marked");
+        await page.click("#tutor-mode-do");
+        await page.locator("#agent-sheet").waitFor({ state: "visible" });
+        assert(!(await page.locator("#note-tutor").isVisible()), "the tutor stayed open beside the agent");
+        await eventually("the focus on Do", async () => page.evaluate(() => document.activeElement?.id === "agent-mode-do"));
+        await page.screenshot({ path: join(shots, name + "-agent-do.png") });
+        await page.click("#agent-mode-explain");
+        await page.locator("#note-tutor").waitFor({ state: "visible" });
+        assert(!(await page.locator("#agent-sheet").isVisible()), "the agent stayed open beside the tutor");
+        await eventually("the focus on Explain", async () => page.evaluate(() => document.activeElement?.id === "tutor-mode-explain"));
         await page.keyboard.press("Escape");
         await page.locator("#note-tutor").waitFor({ state: "hidden" });
         assert(await page.evaluate((sel) => document.activeElement === document.querySelector(sel), MENU), "the focus did not go back to the menu button");
@@ -222,7 +233,7 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         await eventually("the kept turns", async () => (await page.locator("#note-tutor .msg").count()) === 2);
         await page.click('#note-tutor [data-act="close-tutor"]');
         await openMenu(page);
-        await page.click("#ask-page");
+        await page.click("#agent-open");
         await page.locator("#note-form").waitFor({ state: "visible" });
         assert((await page.locator("#note-tutor .msg").count()) === 0, "the page shows the section's conversation");
         assert((await page.textContent("#note-goes")) === "Sends the text of this page to fake-tutor.", "page sends line");

@@ -134,7 +134,7 @@ export function leanTruth(v: unknown): LeanTruth | null {
 }
 
 /** model: the model that read it, as the provider named it (a fallback model when the first was refused). */
-export type Outcome = { readonly ok: true; readonly result: RegionResult; readonly model?: string } | { readonly ok: false; readonly error: string };
+export type Outcome = { readonly ok: true; readonly result: RegionResult; readonly model?: string; readonly via?: string; readonly cost?: number } | { readonly ok: false; readonly error: string };
 
 /** Reads one picture as the wanted kind. Never throws; a failure is a plain message for the person. */
 export async function convertPicture(input: { model: Model | null; math: MathDoor; want: Want; base64: string; signal?: AbortSignal; onRetry?: (next: number) => void }): Promise<Outcome> {
@@ -144,7 +144,8 @@ export async function convertPicture(input: { model: Model | null; math: MathDoo
   const read = await readRegion({ model: input.model, want, base64: input.base64, ...(input.signal ? { signal: input.signal } : {}), ...(input.onRetry ? { onRetry: input.onRetry } : {}) });
   if (!read.ok) return { ok: false, error: read.error };
   const reading = read.reading;
-  const by = read.model !== "" ? { model: read.model } : {};
+  // Who read it, who served it and what it cost, for the card's "Read by … via … · $…" line.
+  const by = { ...(read.model !== "" ? { model: read.model } : {}), ...(read.provider !== undefined ? { via: read.provider.slice(0, 64) } : {}), ...(read.costUsd !== undefined && read.costUsd <= 10 ? { cost: read.costUsd } : {}) };
   if (reading.result.kind !== "lean") return { ok: true, result: reading.result, ...by };
   const step = await leanStep(input.math, reading.statement, reading.result.latex ?? "");
   const note = [reading.result.note, step.note].filter((n): n is string => n !== undefined).join(" ").slice(0, 2000);
@@ -203,8 +204,8 @@ export interface Converter {
 
 export interface ConverterDeps {
   readonly canvas: CanvasStore;
-  /** The reader's model; null when no reader is set up. */
-  readonly model: Model | null;
+  /** The reader's model; null when no reader is set up. Or the current one, read at each conversion (a choice changed in Settings, live-models.ts). */
+  readonly model: Model | null | (() => Model | null);
   readonly math: MathDoor;
   readonly log: (line: string) => void;
   /** Told after a region is converted, so search can index its text. */
@@ -231,6 +232,7 @@ export function createConverter(deps: ConverterDeps): Converter {
   const timeoutMs = deps.timeoutMs ?? DEFAULT_CONVERT_TIMEOUT_MS;
   const atOnce = Math.max(1, deps.atOnce ?? MAX_CONVERSIONS_AT_ONCE);
   const timers = deps.timers ?? globalTimers;
+  const modelNow = (): Model | null => (typeof deps.model === "function" ? deps.model() : deps.model);
 
   // A small queue: at most atOnce model calls; a job that waits stays "converting".
   let busy = 0;
@@ -262,7 +264,7 @@ export function createConverter(deps: ConverterDeps): Converter {
     try {
       // A busy service is tried again (reader.ts): the region says so while it waits, and stays converting.
       const onRetry = (): void => void busyLine(job.page, job.id);
-      return await Promise.race([convertPicture({ model: deps.model, math: deps.math, want: job.want, base64: job.base64, signal: controller.signal, onRetry }), late]);
+      return await Promise.race([convertPicture({ model: modelNow(), math: deps.math, want: job.want, base64: job.base64, signal: controller.signal, onRetry }), late]);
     } finally {
       timers.clear(handle);
       freeSlot();
@@ -287,7 +289,10 @@ export function createConverter(deps: ConverterDeps): Converter {
     if (outcome.ok) {
       const settings = await deps.canvas.settings();
       try {
-        const model = outcome.model !== undefined && outcome.result.kind !== "image" ? { model: outcome.model.slice(0, 200) } : {};
+        const model =
+          outcome.result.kind !== "image"
+            ? { ...(outcome.model !== undefined ? { model: outcome.model.slice(0, 200) } : {}), ...(outcome.via !== undefined ? { via: outcome.via } : {}), ...(outcome.cost !== undefined ? { cost: outcome.cost } : {}) }
+            : {};
         await deps.canvas.setState(page, id, { state: "converted", result: outcome.result, by: "reader", ...model }, { hideStrokes: settings.ink.keep === "drop-after-convert" });
       } catch (e) {
         if (!(e instanceof CanvasInputError)) throw e;
@@ -307,7 +312,7 @@ export function createConverter(deps: ConverterDeps): Converter {
     release: (page, id) => void running.delete(key(page, id)),
     async run(job) {
       try {
-        const outcome = job.want === "image" ? await convertPicture({ model: deps.model, math: deps.math, want: "image", base64: job.base64 }) : await timed(job);
+        const outcome = job.want === "image" ? await convertPicture({ model: modelNow(), math: deps.math, want: "image", base64: job.base64 }) : await timed(job);
         await finish(job.page, job.id, outcome);
       } catch (e) {
         deps.log("lara-server: a conversion stopped (" + (e as Error).name + ")");

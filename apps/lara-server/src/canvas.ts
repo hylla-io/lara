@@ -71,6 +71,9 @@ export interface StateChange {
   readonly by?: "reader" | "person";
   /** With by "reader": the model that read it. */
   readonly model?: string;
+  /** With by "reader": who served the reading, and what it cost in US dollars, when it said. */
+  readonly via?: string;
+  readonly cost?: number;
 }
 
 export interface CanvasStore {

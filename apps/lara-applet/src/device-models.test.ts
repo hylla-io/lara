@@ -134,7 +134,8 @@ describe("the tutor and explainers on the device", () => {
     const sent = s.ep.seen[0]!;
     expect(sent.body.stream).toBe(true);
     expect(sent.body.stream_options).toEqual({ include_usage: true });
-    expect("provider" in sent.body).toBe(false);
+    // The tutor goes only to the allowed providers, in the reader's order (uttag's allowed-providers.ts).
+    expect(sent.body.provider).toEqual({ order: ["wafer", "sail-research", "together"], allow_fallbacks: false });
     const user = JSON.stringify(sent.body.messages);
     expect(user).toContain("Not available to you this time");
     expect(user).toContain("the concept \\\"Slope\\\" (id c/slope)");

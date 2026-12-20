@@ -44,6 +44,14 @@ export function parsePaperChoice(text: string | null): PaperChoice | null {
   }
 }
 
+/**
+ * The paper new pages start on: this device's own choice ("Only on this device"), else the one synced for every
+ * device (settings' paper, "Use for new pages"), else none.
+ */
+export function paperForNew(local: PaperChoice | null, synced: PaperChoice | undefined): PaperChoice | null {
+  return local ?? synced ?? null;
+}
+
 /** A page's paper: its own choice, else the choice for new pages, else the app's colour with the older one-for-all ruling. */
 export function paperOf(own: PaperChoice | null, forNew: PaperChoice | null, olderStyle: Paper): PaperChoice {
   return own ?? forNew ?? { colour: "auto", style: olderStyle };

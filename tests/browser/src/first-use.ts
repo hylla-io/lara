@@ -38,7 +38,7 @@ function fakeOpenRouter() {
     if (!String(url).endsWith("/chat/completions")) throw new Error("no network in the browser test");
     calls += 1;
     if (mode === "busy") return new Response(JSON.stringify({ error: { message: READ_MODEL + " is temporarily rate-limited upstream", code: 429, metadata: { provider_name: "Wafer" } } }), { status: 429, headers: { "retry-after": "1", "content-type": "application/json" } });
-    return new Response(JSON.stringify({ model: READ_MODEL, choices: [{ message: { role: "assistant", content: JSON.stringify(empty) } }], usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 } }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ model: READ_MODEL, provider: "wafer", choices: [{ message: { role: "assistant", content: JSON.stringify(empty) } }], usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 } }), { status: 200, headers: { "content-type": "application/json" } });
   }) as unknown as typeof globalThis.fetch;
   return { fetch, set: (m: "busy" | "ok") => void (mode = m), calls: () => calls };
 }
@@ -177,11 +177,11 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         assert((await plate.evaluate((e) => getComputedStyle(e).pointerEvents)) === "none", "the result takes the pen's pointer");
         assert((await page.locator("#overlay .result:not([hidden])").count()) === 0, "a card opened by itself");
         await page.screenshot({ path: join(shots, name + "-first-in-place.png") });
-        // One small handle opens the card: Show my ink, kept on the server for every device; More names the model.
+        // One small handle opens the card: Show my ink, kept on the server for every device; More names the model, who served it and what it cost.
         await openCard(page, r.id);
         const card = page.locator("#card-" + r.id);
         await card.locator("details.more > summary").click();
-        assert(((await card.locator("details.more").textContent()) ?? "").includes("Read by " + READ_MODEL + "."), "More does not name the model");
+        assert(((await card.locator("details.more").textContent()) ?? "").includes("Read by " + READ_MODEL + " via wafer · $0.0001."), "More does not say the model, who served it and what it cost: " + (await card.locator("details.more").textContent()));
         await page.screenshot({ path: join(shots, name + "-first-card.png") });
         await card.locator('[data-act="show-ink"]').click();
         await plate.waitFor({ state: "detached" });
@@ -287,6 +287,15 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         assert((await page.getAttribute('[data-paper-colour="black"]', "aria-pressed")) === "true", "black is not marked");
         await page.click("#paper-for-new");
         assert(((await page.textContent("#paper-for-new")) ?? "") === "New pages use this paper", "Use for new pages did not take");
+        // Saved for every device, said in one line, with the one quiet offer to keep it here only.
+        await eventually("the paper saved for all", async () => ((await page.textContent("#paper-said")) ?? "") === "New pages start on this paper, on all your devices.");
+        assert(((await page.textContent("#paper-offer")) ?? "") === "Only on this device" && (await page.locator("#paper-offer").isVisible()), "no Only on this device offer");
+        // Only on this device: kept here, and the Mac (every other device) goes back to no paper for new pages.
+        await page.click("#paper-offer");
+        await eventually("kept here only", async () => ((await page.textContent("#paper-said")) ?? "").startsWith("Kept on this device only."));
+        const shared = (await (await page.request.get(base + "/api/settings")).json()) as { paper?: unknown };
+        assert(shared.paper === undefined, "the shared paper did not go back: " + JSON.stringify(shared.paper));
+        assert(((await page.textContent("#paper-for-new")) ?? "") === "New pages use this paper", "this device lost its paper for new pages");
         await page.screenshot({ path: join(shots, name + "-first-paper-menu.png") });
         await closeMenu(page);
         assert((await page.locator("#main").evaluate((e) => getComputedStyle(e).backgroundColor)) === "rgb(0, 0, 0)", "the paper is not black");

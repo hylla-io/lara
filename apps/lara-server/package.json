@@ -16,6 +16,7 @@
     "linje": "workspace:*",
     "lara-sida": "workspace:*",
     "lara-delat": "workspace:*",
+    "parm": "workspace:*",
     "blicka": "workspace:*",
     "uttag": "workspace:*",
     "kvot": "workspace:*",

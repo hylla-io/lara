@@ -150,6 +150,24 @@ describe("through the Mac", () => {
     expect(JSON.parse(sent)).toEqual({ audio: "AQIDBAU=", mediaType: "audio/mp4", seconds: 3 });
   });
 
+  test("this device's own settings go with each call, in the body (so they pass through Zephium too)", async () => {
+    const own = { v: 1, listener: "apple-dictation", fixer: "none", sendContext: false, maxSeconds: 60, mode: "tap-to-toggle" } as never;
+    const bodies: unknown[] = [];
+    const reply = { status: 200, body: { ok: true, text: "hi", seconds: 3, cost: { usd: 0, kind: "free" } } };
+    const inZephium = macCalls({ post: async (_p, b) => (bodies.push(JSON.parse((b as { json: string }).json)), reply), inApplet: true, terms: () => ({ terms: [], prompt: "", keyterms: [] }), own: () => own });
+    await inZephium.transcribe(CLIP, signal);
+    await inZephium.fix("hej", signal);
+    expect((bodies[0] as { settings: unknown }).settings).toEqual(own);
+    expect((bodies[1] as { settings: unknown }).settings).toEqual(own);
+    let form: FormData | null = null;
+    const inBrowser = macCalls({ post: async (_p, b) => ((form = (b as { form: FormData }).form), reply), inApplet: false, terms: () => TERMS, own: () => own });
+    await inBrowser.transcribe(CLIP, signal);
+    expect(JSON.parse((form as unknown as FormData).get("settings") as string)).toEqual(own);
+    const shared = macCalls({ post: async (_p, b) => ((form = (b as { form: FormData }).form), reply), inApplet: false, terms: () => TERMS, own: () => null });
+    await shared.transcribe(CLIP, signal);
+    expect((form as unknown as FormData).get("settings")).toBeNull();
+  });
+
   test("the Mac's answers read; no answer, a refusal and a damaged body in plain words", () => {
     expect(readTranscribed({ status: null, body: null })).toEqual({ ok: false, error: { kind: "unreachable", words: MAC_AWAY } });
     expect(readTranscribed({ status: 200, body: { ok: false, error: { kind: "no-key", words: "No key." } } })).toEqual({ ok: false, error: { kind: "no-key", words: "No key." } });

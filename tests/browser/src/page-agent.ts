@@ -103,7 +103,15 @@ async function fresh(page: Page, base: string, pg: string): Promise<void> {
 async function summon(page: Page): Promise<void> {
   await openMenu(page);
   await page.click(PANEL + " #agent-open");
+  // One Agent in the menu: with nothing selected it opens on Explain (the tutor); the switch at the top goes to Do.
+  await page.locator("#agent-sheet:visible, #note-tutor:visible").first().waitFor();
+  if (await page.locator("#note-tutor").isVisible()) {
+    assert((await page.getAttribute("#tutor-mode-explain", "aria-pressed")) === "true", "Explain is not marked with nothing selected");
+    await page.click("#tutor-mode-do");
+  }
   await page.locator("#agent-sheet").waitFor({ state: "visible" });
+  assert(!(await page.locator("#note-tutor").isVisible()), "the tutor's sheet stayed open beside the agent's");
+  assert((await page.getAttribute("#agent-mode-do", "aria-pressed")) === "true", "Do is not marked in the agent's sheet");
   await eventually("the model line", async () => ((await page.textContent("#agent-model")) ?? "") !== "");
 }
 
@@ -241,13 +249,18 @@ export async function pageAgentSteps(suite: Suite, browser: Browser, shots: stri
           await suite.step("page agent (ipad): the History lists what changed and by whom; Go back to here takes back every later turn", async () => {
             await page.click("#agent-history > summary");
             const rows = await page.locator("#agent-history li > span").allTextContents();
-            for (const want of ["Agent tidied the triangle (taken back)", "Agent did again: tidied the triangle", "You moved section 1 right 120", "Agent moved section 1 left 120"]) assert(rows.includes(want), "the history lacks " + JSON.stringify(want) + ": " + JSON.stringify(rows));
+            for (const want of ["You undid: agent tidied the triangle", "Agent did again: tidied the triangle", "You moved section 1 right 120", "Agent moved section 1 left 120"]) assert(rows.includes(want), "the history lacks " + JSON.stringify(want) + ": " + JSON.stringify(rows));
+            // One line per event: a turn taken back is said by its undo line, not also by its own line marked taken back.
+            assert(!rows.some((r) => r.endsWith("(taken back)")), "a taken-back turn is said twice: " + JSON.stringify(rows));
+            // The tidy taken back is said once, by its undo line, before it was done again.
+            const undid = rows.indexOf("You undid: agent tidied the triangle");
+            assert(undid > 0 && rows[undid - 1] !== "Agent tidied the triangle", "the tidy taken back still has its own line: " + JSON.stringify(rows));
             await page.screenshot({ path: join(shots, "ipad-light-agent-history.png") });
             const x0 = await regionX(page, base, pg, sid);
             await page.locator("#agent-history li", { hasText: "You moved section 1 right 120" }).getByRole("button", { name: /Go back to before/ }).click();
             await eventually("back to before the drag", async () => {
               const t = await page.locator("#agent-history li > span").allTextContents();
-              return t.includes("You moved section 1 right 120 (taken back)") && t.includes("Agent moved section 1 left 120 (taken back)");
+              return t.includes("You undid: moved section 1 right 120") && t.includes("You undid: agent moved section 1 left 120") && !t.includes("You moved section 1 right 120");
             });
             assert(Math.abs((await regionX(page, base, pg, sid)) - x0) < 0.5, "the section moved when both its moves were taken back");
             noErrors(watch, "history");

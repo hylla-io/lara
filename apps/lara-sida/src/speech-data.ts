@@ -25,7 +25,7 @@ import {
   type SpeechTotals,
   turnCost,
 } from "tal";
-import { type FixerModel, fixerModel, listenerRefusal } from "lara-delat";
+import { type FixerModel, fixerModel, fixerRefusal, listenerRefusal } from "lara-delat";
 
 export const API_SPEECH = "/api/speech";
 export const API_SPEECH_SETTINGS = "/api/speech/settings";
@@ -33,6 +33,31 @@ export const API_SPEECH_TRANSCRIBE = "/api/speech/transcribe";
 export const API_SPEECH_FIX = "/api/speech/fix";
 /** Where the Mac's last answer is kept on this device, for when the Mac is off. */
 export const SPEECH_CACHE_KEY = "lara.speech";
+/** This device's own speech settings ("Only on this device"), sent with each of its calls; absent: the shared ones. */
+export const SPEECH_OWN_KEY = "lara.speech.thisDevice";
+
+/**
+ * Speech settings that read (tal) and keep Lära's provider rule: a listener on an allowed host, a chat fixer from the
+ * list. Null for anything else, so a copy kept on a device or synced in the log is never used past the rule.
+ */
+export function checkedSpeech(v: unknown): SpeechSettings | null {
+  // Read here by shape, as readSpeechWire reads the Mac's (tal's readSettings would bring tal's catalog, with its
+  // addresses, into the page); the Mac checks them with tal again at each call. A custom listener is never taken.
+  if (!isObj(v) || v.custom !== undefined) return null;
+  if (typeof v.listener !== "string" || v.listener.length > 100 || typeof v.sendContext !== "boolean" || typeof v.maxSeconds !== "number" || !Number.isFinite(v.maxSeconds) || v.maxSeconds <= 0 || v.maxSeconds > 3600) return null;
+  if (v.mode !== "push-to-talk" && v.mode !== "tap-to-toggle") return null;
+  if (v.fixer !== "none" && v.fixer !== "keywords" && v.fixer !== "harness" && v.fixer !== "chat") return null;
+  if (v.fixer === "chat" ? fixerRefusal(typeof v.fixerModel === "string" ? v.fixerModel : undefined) !== null : v.fixerModel !== undefined) return null;
+  if (v.language !== undefined && (typeof v.language !== "string" || !/^[a-z]{2,3}$/u.test(v.language))) return null;
+  return v as unknown as SpeechSettings;
+}
+
+/** The Mac's answer with other settings (this device's own, or the log's with the Mac off): the listener follows them. */
+export function withSpeechSettings(wire: SpeechWire, settings: SpeechSettings | null): SpeechWire {
+  if (settings === null) return wire;
+  const listener = wire.listeners.find((l) => l.id === settings.listener) ?? APPLE_DICTATION;
+  return { ...wire, settings: { ...settings, listener: listener.id }, listener };
+}
 
 /** What the Mac says at GET /api/speech. */
 export interface SpeechWire {

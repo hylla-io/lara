@@ -8,6 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "ordna": "workspace:*"
+    "ordna": "workspace:*",
+    "parm": "workspace:*"
   }
 }

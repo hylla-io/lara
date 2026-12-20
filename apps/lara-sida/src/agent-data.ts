@@ -233,6 +233,15 @@ export const QUICK_ASKS = [
 export type QuickAsk = (typeof QUICK_ASKS)[number]["quick"];
 
 /** The turns to take back to step back to a history row: that row's turn and every later one still applied, newest first. */
+/**
+ * The History as the sheet shows it: one line per event. A turn taken back is said once, by its undo line
+ * ("you undid: agent tidied the triangle"), so the turn's own line, marked undone, is left out. Each row keeps its
+ * index in the full list, which "Go back to here" counts from.
+ */
+export function shownChanges(rows: readonly ChangeRow[]): { readonly row: ChangeRow; readonly index: number }[] {
+  return rows.flatMap((row, index) => (row.state === "undone" ? [] : [{ row, index }]));
+}
+
 export function stepBackTurns(rows: readonly ChangeRow[], index: number): string[] {
   const out: string[] = [];
   for (let i = rows.length - 1; i >= index; i--) {

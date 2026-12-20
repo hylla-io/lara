@@ -12,6 +12,9 @@ export {
   CONNECTION_HEADERS, type ConnectionHost, connectionTransport, type ConnectionTransportOptions, hostError, STREAM_CANCELLED, STREAM_EVENT, type StreamEvents,
 } from "./connection-transport.ts";
 export { DAY_CAP_MESSAGE, type DayCount, type DayTokensOptions, tokensToday, withDayTokens } from "./day-tokens.ts";
+export {
+  ALLOWED_PROVIDERS, checkedProviders, isAllowedProvider, isOpenRouterUrl, OPENROUTER_HOST, PROVIDER_COMPANIES, type ProviderPurpose, providerNotAllowed, providerRefusal, providerSlug,
+} from "./allowed-providers.ts";
 export { CLAUDE_IMAGE_TYPES, claudeCode, type ClaudeCodeIsolation, type ClaudeCodeOptions } from "./claude-code.ts";
 export {
   claudeCodeStripped, type ClaudeCodeStrippedOptions, LOADING_FLAGS, STRIPPED_EXTRA_ARGS, STRIPPED_MODELS, strippedArgFaults, strippedArgs,

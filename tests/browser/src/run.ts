@@ -44,9 +44,11 @@ import { noteAgentSteps } from "./note-agent.ts";
 import { pageAgentSteps } from "./page-agent.ts";
 import { firstUseSteps } from "./first-use.ts";
 import { zephiumPairSteps } from "./zephium-pair.ts";
+import { modelsSteps } from "./models.ts";
 import { a11yLog, a11ySteps, proofLeanSteps, syncConflictSteps } from "./sync-and-a11y.ts";
 import { brandSteps } from "./brand.ts";
 import { speechSteps } from "./speech.ts";
+import { projectSteps } from "./projects.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -212,6 +214,7 @@ async function main(): Promise<number> {
     await firstUseSteps(suite, browser, shots);
     // 13. Settings › Zephium on its own server with an https name: pairing from the page, the code, Paired devices, and inside Zephium.
     await zephiumPairSteps(suite, browser, shots);
+    await modelsSteps(suite, browser, shots);
     // 14. Two devices: a conflict kept and chosen; why a section looks as it does; a device's explainers sent once the Mac is back.
     await syncConflictSteps(suite, browser, server.base, shots);
     // 15. Proof practice: Check with Lean beside the claim, on its own server.
@@ -223,6 +226,8 @@ async function main(): Promise<number> {
     await brandSteps(suite, browser, server.base);
     // 18. Speech to text on its own server with a fake microphone and a fake OpenRouter: the tutor's box, a text box, cancel, no microphone, Settings › Speech.
     await speechSteps(suite, browser, shots);
+    // 19. Projects in the notebook's menu, and the Explainers list by project; last, as it moves pages out of Notes.
+    await projectSteps(suite, browser, server.base, shots);
   } finally {
     await browser.close();
     await server.stop();

@@ -1,6 +1,21 @@
 import { expect, test } from "bun:test";
 import { invert } from "lara-yta";
-import { answersOf, conversation, markOf, markOp, modelWords, parseAgentState, parseTurnReply, shapePath, stepBackTurns, turnCostWords } from "./agent-data.ts";
+import { answersOf, conversation, markOf, markOp, modelWords, parseAgentState, parseTurnReply, shapePath, shownChanges, stepBackTurns, turnCostWords } from "./agent-data.ts";
+
+test("the History shows one line per event: a turn taken back is said by its undo line only", () => {
+  const rows = [
+    { by: "you" as const, text: "you wrote 2 strokes" },
+    { by: "agent" as const, text: "agent tidied the triangle", turn: "t1", state: "undone" as const },
+    { by: "you" as const, text: "you undid: agent tidied the triangle" },
+    { by: "agent" as const, text: "agent did again: tidied the triangle", turn: "t2", state: "applied" as const },
+  ];
+  const shown = shownChanges(rows);
+  expect(shown.map((s) => s.row.text)).toEqual(["you wrote 2 strokes", "you undid: agent tidied the triangle", "agent did again: tidied the triangle"]);
+  // The index stays the row's place in the full list, for Go back to here.
+  expect(shown.map((s) => s.index)).toEqual([0, 2, 3]);
+  expect(stepBackTurns(rows, shown[2]!.index)).toEqual(["t2"]);
+  expect(shownChanges([])).toEqual([]);
+});
 
 test("the agent's question gives its choices to tap, else Yes and No", () => {
   expect(answersOf("Should I tidy the drawing or line up the sections?")).toEqual(["Tidy the drawing", "Line up the sections"]);

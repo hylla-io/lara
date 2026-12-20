@@ -1,6 +1,8 @@
 # Projects over HTTP: a proposal
 
-Not wired. This is the shape pärm proposes for lara-server and the page, in the style of
+Wired since: apps/lara-server/CONTRACT.md, "Projects", is the contract now (it adds `items` and `from`
+to the answer, every known item's project and the page an explainer or tutor talk was made from).
+This was the shape pärm proposed for lara-server and the page, in the style of
 `apps/lara-server/CONTRACT.md`: JSON bodies, errors as `{ error, message }`, Host, Origin and the
 content type checked before a write reaches the route, as for every other write.
 

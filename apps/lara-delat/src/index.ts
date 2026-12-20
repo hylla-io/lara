@@ -173,6 +173,11 @@ export {
   readRegionResult,
   readRegionShape,
   readSettingsPatch,
+  PAPER_COLOUR_IDS,
+  PAPER_STYLES,
+  type PaperDefault,
+  MAX_SPEECH_PART,
+  type SpeechPart,
   readStrokeIds,
   readView,
   REGION_STATES,
@@ -289,3 +294,10 @@ export {
   ALLOWED_OPENROUTER_PROVIDERS, FIXER_MODELS, type FixerModel, fixerModel, fixerRefusal, keyVariable, listenerRefusal, NOT_ALLOWED_WORDS, OWNER_SPEECH_DEFAULT, routedBody, SPEECH_CHAT_PROVIDERS,
   SPEECH_HOSTS, SPEECH_LISTEN_PROVIDERS,
 } from "./speech.ts";
+// Projects (pärm) in the shared log.
+export { checkProjectPayload, foldProjects, isProjectKind, type ProjectCountsView, type ProjectItem, projectItems, projectOfItem, projectsReply, projectTargets } from "./projects.ts";
+// The person's model choices, synced as the "models" part of settings.set (models.ts).
+export {
+  applyModelsPatch, isChoiceModelId, isModelJob, isModelRoute, isProviderSlug, type JobChoice, MAX_FALLBACKS, MAX_MODEL_ID, MAX_PROVIDERS, type ModelChoices, MODEL_JOBS, MODEL_ROUTES,
+  type ModelJob, type ModelRoute, type ModelsPatch, readJobChoice, readModelChoices, readModelsPatch,
+} from "./models.ts";

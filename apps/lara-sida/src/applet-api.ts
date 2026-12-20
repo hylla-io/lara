@@ -41,6 +41,7 @@ import {
   type Section,
 } from "lara-delat";
 import { type LogBoard, PayloadError } from "./log-board.ts";
+import { answerProjects, isProjectsRoute } from "./applet-projects.ts";
 
 /** The blob part of appletHost. */
 export interface ApiBlobs {
@@ -114,6 +115,7 @@ export function isLocalRoute(method: string, path: string): boolean {
   if (RENAME.test(p) || PAGE_REMOVE.test(p)) return m === "POST";
   if (p.startsWith("/api/sections/")) return m === "POST" || m === "DELETE";
   if (p.startsWith("/api/blob/")) return m === "GET";
+  if (isProjectsRoute(m, p)) return true;
   return false;
 }
 
@@ -294,6 +296,9 @@ export function createLocalApi(deps: LocalApiDeps): LocalApi {
       }
       if (!isLocalRoute(method, path)) return null;
       return guarded(async () => {
+        // Projects (pärm): folded from the host log, written as pärm entries (applet-projects.ts).
+        const projects = await answerProjects({ entries, append: (kind, payload) => board.append(kind, payload), cursor: () => "local." + board.cursor }, method, path, raw);
+        if (projects !== null) return projects;
         if (method === "GET") {
           if (path.startsWith("/api/blob/")) return blob(path);
           if (path === "/api/settings") return json(200, foldSettings(await entries()));

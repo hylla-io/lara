@@ -868,3 +868,42 @@ span.bmath{display:block}
 .mk-pick .ev-pick .chip{background:var(--surface);border-color:var(--line-2);color:var(--ink)}
 .mk-pick .ev-pick .chip[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--surface)}
 .mk-pick .ev-pick .voice.on{background:var(--sunk)}
+
+/* ---- projects (pärm): a project's icon in its colour, and the quiet tag explainers and tutor talks show it with ----
+   Shades are for graphics (3:1 or more on the surface in each theme); a project's name is always in the ink. */
+.proj-i{--proj:var(--ink-3);color:var(--proj)}
+.proj-i[data-colour=grey]{--proj:#5f6670}.proj-i[data-colour=red]{--proj:#c0392b}.proj-i[data-colour=orange]{--proj:#b85400}.proj-i[data-colour=yellow]{--proj:#8a6a00}
+.proj-i[data-colour=green]{--proj:#2e7d32}.proj-i[data-colour=teal]{--proj:#00796b}.proj-i[data-colour=blue]{--proj:#1f5fbf}.proj-i[data-colour=purple]{--proj:#7b3fb8}.proj-i[data-colour=pink]{--proj:#b8326e}
+:root[data-theme=dark] .proj-i[data-colour=grey]{--proj:#a7aebb}:root[data-theme=dark] .proj-i[data-colour=red]{--proj:#ff8a7a}:root[data-theme=dark] .proj-i[data-colour=orange]{--proj:#f2a463}:root[data-theme=dark] .proj-i[data-colour=yellow]{--proj:#f0cf6a}
+:root[data-theme=dark] .proj-i[data-colour=green]{--proj:#73d394}:root[data-theme=dark] .proj-i[data-colour=teal]{--proj:#55cbbd}:root[data-theme=dark] .proj-i[data-colour=blue]{--proj:#8fb0ff}:root[data-theme=dark] .proj-i[data-colour=purple]{--proj:#c7a6ff}:root[data-theme=dark] .proj-i[data-colour=pink]{--proj:#ff93c2}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme=light]) .proj-i[data-colour=grey]{--proj:#a7aebb}:root:not([data-theme=light]) .proj-i[data-colour=red]{--proj:#ff8a7a}:root:not([data-theme=light]) .proj-i[data-colour=orange]{--proj:#f2a463}:root:not([data-theme=light]) .proj-i[data-colour=yellow]{--proj:#f0cf6a}
+  :root:not([data-theme=light]) .proj-i[data-colour=green]{--proj:#73d394}:root:not([data-theme=light]) .proj-i[data-colour=teal]{--proj:#55cbbd}:root:not([data-theme=light]) .proj-i[data-colour=blue]{--proj:#8fb0ff}:root:not([data-theme=light]) .proj-i[data-colour=purple]{--proj:#c7a6ff}:root:not([data-theme=light]) .proj-i[data-colour=pink]{--proj:#ff93c2}
+}
+.proj-tag{display:inline-flex;align-items:center;gap:6px;padding:2px 10px 2px 8px;border:1px solid var(--line-2);border-radius:999px;font-size:13.5px;color:var(--ink-2);background:var(--surface);vertical-align:middle;max-width:100%}
+.proj-tag .i{width:16px;height:16px;flex:none}
+.proj-vh{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.xr-proj{margin:10px 0 0}
+/* Settings › Models (models-view.ts) */
+#models-list{list-style:none;margin:0;padding:0}
+#models-list .more>summary .t{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;padding:6px 0}
+#models-list .more>summary .t b{font-weight:580}
+#models-list .more>summary .t span{font-weight:400}
+#models-list .m-label{display:block}
+#models-list .select-wrap{width:100%}
+#models-list .select{width:100%}
+#models-list .m-other{margin-top:8px}
+#models-list .m-other label{display:block;margin:0 0 6px}
+#models-list .m-line{display:flex;gap:8px;align-items:center}
+#models-list .m-line .field{flex:1;min-width:0}
+#models-list .m-list{list-style:none;margin:0 0 8px;padding:0}
+#models-list .m-item{display:flex;align-items:center;gap:6px;min-height:48px;border-bottom:1px solid var(--line)}
+#models-list .m-item .t{flex:1;min-width:0}
+#models-list .m-icon{min-width:44px;padding:0}
+#models-list .m-said{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
+#models-list .m-said p{margin:0}
+#models-list .m-said p:empty{display:none}
+#models-list .btns{display:flex;flex-wrap:wrap;gap:6px}
+#models-list .select-wrap{position:relative;display:inline-flex;max-width:100%}
+#models-list .select-wrap::after{content:"";position:absolute;right:14px;top:50%;width:8px;height:8px;margin-top:-6px;border-right:2px solid var(--ink-3);border-bottom:2px solid var(--ink-3);transform:rotate(45deg);pointer-events:none}
+#models-list .select{-webkit-appearance:none;appearance:none;min-height:44px;padding:0 38px 0 12px;border:1px solid var(--line-2);border-radius:12px;background:var(--surface);color:var(--ink);font:inherit;font-size:15px}

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { APPLE_DICTATION, fixerOf, LISTENERS } from "tal";
 import { FIXER_MODELS, OWNER_SPEECH_DEFAULT } from "lara-delat";
-import { contextTerms, estimateLine, goesLine, dictatedPart, hourLine, insertAt, NO_MICROPHONE, planSpeech, priceWords, readSpeechWire, speechEnv, type SpeechWire, todayWords } from "./speech-data.ts";
+import { checkedSpeech, contextTerms, estimateLine, goesLine, dictatedPart, hourLine, insertAt, NO_MICROPHONE, planSpeech, priceWords, readSpeechWire, speechEnv, type SpeechWire, todayWords, withSpeechSettings } from "./speech-data.ts";
 
 const WHISPER = LISTENERS.find((l) => l.id === "whisper-large-v3@openrouter")!;
 const GPT = LISTENERS.find((l) => l.id === "gpt-transcribe@openai")!;
@@ -26,6 +26,24 @@ function macAnswer(over: Record<string, unknown> = {}): unknown {
 }
 const wire = (over: Record<string, unknown> = {}): SpeechWire => readSpeechWire(macAnswer(over))!;
 const here = { macReachable: true, deviceConnections: [], audioCapture: true };
+
+describe("settings from elsewhere: this device's own, or the log's with the Mac off", () => {
+  const apple = { v: 1, listener: "apple-dictation", fixer: "none", sendContext: false, maxSeconds: 60, mode: "tap-to-toggle" };
+  test("only settings that read and keep Lära's rule are used", () => {
+    expect(checkedSpeech(apple)).toMatchObject({ listener: "apple-dictation" });
+    expect(checkedSpeech(OWNER_SPEECH_DEFAULT)).toMatchObject({ fixer: "chat" });
+    expect(checkedSpeech({ ...OWNER_SPEECH_DEFAULT, fixerModel: "elsewhere/model" })).toBeNull();
+    expect(checkedSpeech({ listener: 3 })).toBeNull();
+    expect(checkedSpeech(undefined)).toBeNull();
+  });
+  test("the listener follows the settings; none keeps the Mac's", () => {
+    const w = wire();
+    expect(withSpeechSettings(w, null)).toBe(w);
+    const mine = withSpeechSettings(w, checkedSpeech(apple));
+    expect([mine.settings.listener, mine.listener.id, mine.settings.maxSeconds]).toEqual(["apple-dictation", "apple-dictation", 60]);
+    expect(mine.listeners).toBe(w.listeners);
+  });
+});
 
 describe("the Mac's answer", () => {
   test("reads, with Apple dictation first and a listener outside the provider rule left out", () => {

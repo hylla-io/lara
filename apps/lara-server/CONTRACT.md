@@ -400,7 +400,7 @@ The contract the page builder and this server hold to, word for word as it was g
 THE CANVAS CONTRACT both the server builder and the page builder hold to (the server builder writes it into apps/lara-server/CONTRACT.md word for word and may only ADD to it; all bodies JSON; errors { error, message }; every write needs the page's Origin and Content-Type application/json):
 - A canvas is a page id. Strokes stay as today (POST /api/strokes with linje stroke JSON v1 or v2, GET /api/strokes?page=); the page sends strokes already thinned.
 - GET /api/canvas?page=<id> -> { page, regions: Region[], portals: Portal[], view?: { x, y, zoom } }.
-- Region = { id, page, rect: { x, y, w, h } (canvas units), lasso?: [x, y][] , title?: string, state: "ink" | "converting" | "converted" | "failed", strokeIds: string[], image?: { blob: string (key), width, height }, result?: { kind: "text" | "latex" | "lean" | "graph" | "image", text?: string, latex?: string, lean?: { statement: string, checked: "yes" | "no" | "not-run", by?: string, errors?: string[] }, graph?: { nodes: [{ id, label }], edges: [{ from, to, label? }] }, note?: string, doubts?: [{ text, alternatives?: string[] }] }, error?: string, by?: "reader" | "person" (who made the converted result; kept by a later check, gone when the region goes back to ink), show?: "result" | "ink" | "both" | "hand" (how the person shows it, on every device; with none the result stands in place of the ink), progress?: string (only while converting: one line for the person, as "The reading service is busy. Trying again…"), model?: string (the model that read it, a fallback model when the first was busy), created, changed }.
+- Region = { id, page, rect: { x, y, w, h } (canvas units), lasso?: [x, y][] , title?: string, state: "ink" | "converting" | "converted" | "failed", strokeIds: string[], image?: { blob: string (key), width, height }, result?: { kind: "text" | "latex" | "lean" | "graph" | "image", text?: string, latex?: string, lean?: { statement: string, checked: "yes" | "no" | "not-run", by?: string, errors?: string[] }, graph?: { nodes: [{ id, label }], edges: [{ from, to, label? }] }, note?: string, doubts?: [{ text, alternatives?: string[] }] }, error?: string, by?: "reader" | "person" (who made the converted result; kept by a later check, gone when the region goes back to ink), show?: "result" | "ink" | "both" | "hand" (how the person shows it, on every device; with none the result stands in place of the ink), progress?: string (only while converting: one line for the person, as "The reading service is busy. Trying again…"), model?: string (the model that read it, a fallback model when the first was busy), via?: string (who served that reading, as the provider named it), cost?: number (what the reading cost in US dollars, the repair round counted, only when every call reported it), created, changed }.
 - PUT /api/canvas/region { page, region: { id, rect, lasso?, title?, strokeIds, show? } } -> { region } (create or change shape; state untouched; a PUT without show keeps the show kept before). DELETE /api/canvas/region/<id>?page= -> { ok: true }.
 - POST /api/canvas/region/<id>/convert { page, want: "text" | "latex" | "lean" | "graph" | "image" | "auto", png: string (base64 of a PNG, at most 6 MiB decoded), width, height } -> 202 { region } with state "converting"; the server stores the PNG as a blob, asks the reader model with that picture, and sets state "converted" with result, or "failed" with error; the page polls GET /api/canvas?page=. "image" keeps the PNG as the result with no model call. "lean" first reads LaTeX then asks the math service for a checked statement when it is ready, else checked "not-run". 503 { error: "no-reader" } when no reader is configured.
 - POST /api/canvas/region/<id>/result { page, result } -> { region } (the person corrects the result by hand).
@@ -569,8 +569,12 @@ result changed during the check (nothing is kept then). The check holds the regi
 so a conversion asked for meanwhile is 409 `busy`.
 
 **Settings.** `PUT /api/settings` with `{ patch: { ink?: { keep?, level? }, chrome?: { mode?,
-corner? } } }`, at least one setting; each given replaces that one. 400 `bad-request` otherwise.
-`ink.level` and `chrome` are kept for the page; the server acts on `ink.keep` only.
+corner? }, models?, paper?, speech? } }`, at least one setting; each given replaces that one. 400 `bad-request` otherwise.
+`ink.level` and `chrome` are kept for the page; the server acts on `ink.keep` only. `models` is "Models" below.
+`paper` is the paper new pages start on, for every device: `{ colour: "auto" | "white" | "cream" | "grey" | "dark" |
+"black", style: "plain" | "dots" | "lines" | "grid" }`, or null to forget it; a device that keeps its own ("Only on
+this device") keeps it in its own storage and never sends it. `speech` is Settings › Speech, whole (tal's settings
+shape, a JSON object of at most 4096 characters), or null; the Mac writes it when they are kept ("Speech").
 "Removes a region's strokes" is a `stroke.hide` of the region's `strokeIds` in the same write as
 the converted state, for a result from the reader or by hand: the strokes leave the page and
 sync, but the change log is append-only, so their bytes stay in `data/log/changes.jsonl`.
@@ -581,7 +585,7 @@ with drop-after-convert is two: the state and the hide), so the canvas syncs lik
 kinds (lara-delat, each payload `v: 1` with optional `meta.seen`):
 - `canvas.region.set`: `{ v, page, region: { id, rect, lasso?, title?, strokeIds } }`, target `region:<page>/<id>`;
 - `canvas.region.remove`: `{ v, page, region: <id> }`, the same target;
-- `canvas.region.state`: `{ v, page, region: <id>, state, want?, image?, result?, error?, by?: "reader" | "person", base? }`,
+- `canvas.region.state`: `{ v, page, region: <id>, state, want?, image?, result?, error?, by?: "reader" | "person", model?, via?, cost?, base? }` (model, via and cost only with by "reader"; via 1 to 64 characters, cost 0 to 10 US dollars),
   the same target; `converting` carries `image`, `converted` `result`, `failed` `error`, and no
   state carries a field of another (`ink` carries none); `base` (with `converted` only, at most 16 entry ids)
   names the results this one replaces, the ones its writer had seen;
@@ -1078,8 +1082,11 @@ same `data/devices.json` (pair-route.ts). The answer holds the device's secret: 
 
 The agent acts on a notebook page at once; each turn is one change group (`meta.group` `turn-<id>`) ending in an
 `agent.turn` record that holds its undo plan, so one undo takes the whole turn back. Source: `src/agent-route.ts`,
-logic in `lara-delat` (`agent-engine.ts`, folds in `agent.ts`) over `ordna`. The model is `LARA_AGENT` (else
-`LARA_TUTOR`'s choice), at most `AGENT_MAX_CALLS_PER_DAY` calls a day, written to `data/ledger-agent.jsonl`.
+logic in `lara-delat` (`agent-engine.ts`, folds in `agent.ts`) over `ordna`. The model is the person's choice for
+`agent` in "Models" (the tutor's choice by default), else `LARA_AGENT`, else the tutor's; a new choice answers the next
+turn, and a device's own (`x-lara-models`) answers its requests. At most `AGENT_MAX_CALLS_PER_DAY` calls a day, written
+to `data/ledger-agent.jsonl`. Inside Zephium with the Mac off, the device's agent uses the synced `agent` choice when it
+is an OpenRouter model, else the device's tutor model, on Lära's providers only.
 
 | Route | Body | Answer |
 | --- | --- | --- |
@@ -1107,7 +1114,12 @@ Refusals of the request itself are `{ error, message }`; a provider's failure is
   `macKeys` the names of the keys set on this Mac (never a value), `harness` whether Claude Code is on this Mac,
   `today` `{ turns, seconds, usd, unknownCostTurns }` from the ledger for the local day, and the day's cap.
 - `PUT /api/speech/settings` (JSON, at most 64 KiB) → 200 `{ settings }`; 400 with plain reasons for a bad value or
-  a provider the rule refuses.
+  a provider the rule refuses. Kept settings are written to `<data>/speech.json` and appended to the log as a
+  `settings.set` with a `speech` part, so every device sees them (and uses them with the Mac off); the log's newest
+  `speech` part that passes the rule is used over the file.
+- A device that keeps its own settings ("Only on this device") sends them with each call as `settings` (a JSON field
+  of the transcribe form, or a key of the JSON body of transcribe and fix), so they pass through Zephium's bridge too.
+  They are checked as a PUT is; settings that do not pass are ignored and the Mac's are used.
 - `POST /api/speech/transcribe`: `multipart/form-data` (`file` the recording, `seconds`, `terms` a JSON list) or
   JSON `{ audio (base64), mediaType, seconds, terms? }` (Zephium's applet bridge carries only strings); at most 26 MB,
   else 413 `too-large`; other types 415. `terms` are at most 50 strings of at most 50 characters, sent only when
@@ -1128,3 +1140,110 @@ Refusals of the request itself are `{ error, message }`; a provider's failure is
 - The ledgers: `<data>/ledger-speech.jsonl` one line a call (when, route, listener or fixer, seconds, usd; never the
   words or the recording), and `<data>/ledger-speech-calls.jsonl` in uttag's shape (tags `speech-listen`,
   `speech-fix`).
+
+## Projects
+
+Projects (the package `parm`, "pärm") are what goes together: all the mathematics in one, personal
+notes in another. Their entries are ordinary entries of the change log, kinds `parm.project.set`,
+`parm.project.remove`, `parm.item.move` and `parm.pin.set` (packages/parm/README.md has the
+payloads). A device inside Zephium appends them to its host log and they arrive by `/sync/push`,
+where pärm's `readParm` checks each one (a payload it does not read refuses the push, as a bad
+stroke does). No store of its own and no migration: a log with no pärm entry is one project,
+Notes (id `notes`), holding every page. Removing a project never removes a page: while it is
+removed, its pages show in Notes; a restore brings back every one not moved since.
+
+### GET /api/projects
+
+→ 200
+
+```jsonc
+{
+  "v": 1,
+  "projects": [Project, ...],          // live, in order; Notes always there; archived ones flagged "archived": true
+  "removed": [RemovedProject, ...],    // latest first; "removed" is when (epoch ms); the page keeps them 30 days under "Recently deleted"
+  "placed": { "page:p1": "math" },     // only the items some move placed
+  "pins": { "math": ["calculus"] },    // course tracks pinned to a project
+  "counts": { "notes": { "page": 3, "explainer": 1, "tutor-talk": 2, "course-track": 0 }, ... },  // every live project
+  "items": { "page:p1": "math", "explainer:<id>": "math", "tutor-talk:note:p1": "math", ... },   // every known item's project
+  "from": { "explainer:<id>": "p1", "tutor-talk:note:p1": "p1" },  // the page an explainer or tutor talk was made from
+  "heads": { "parm.project:math/name": ["<entry id>"], ... },       // the base a write names
+  "conflicts": [ParmConflict, ...],
+  "overLimit": false,
+  "cursor": "<log cursor>"             // the log position this view was folded at
+}
+```
+
+The items counted are the pages (the change log), the kept explainers (one made at a note follows
+that note's page) and the tutor talks (one per place a question was asked at, named by the place's
+key: `note:<page>[/<section>]`, `concept:<id>`, `problem:<id>`, `unit:<id>`, or `anywhere`). A talk
+at a note follows its page; a talk with no page is in the first project that pins its course
+track, else in Notes. A move of the item itself wins over all of these.
+
+### POST /api/projects/entry
+
+Body `{ "v": 1, "kind": "parm.…", "payload": { … } }`, at most 16 KB (413 beyond).
+
+- 400 `bad-request`: not JSON, or not that shape.
+- 400 `bad-entry`: pärm's `readParm` refuses the payload; the message is its words.
+- 409 `refused`: pärm's `admit` refuses it against the log as it is ("A new project needs a name.",
+  "There are 200 projects already. Delete or merge one first.", "That project was deleted. Restore
+  it first.", "That project does not exist.", "That project is not deleted.").
+- 200 `{ "v": 1, "id": "<entry id>", "view": <as GET> }`: appended as device `mac-page` with the next
+  seq, and `meta.seen` set to the cursor the view was folded at (any `meta` sent is replaced), so a
+  write made apart from another device's stays a conflict, not lost.
+
+The page builds every write with pärm's builders (`newProject`, `setProject`, `removeProject`,
+`restoreProject`, `moveItem`, `undoMove`), which fill in the base from the view; it makes a new
+project's id itself (ten letters a-z), so a device can make one with the Mac away. Inside Zephium
+both paths are answered from the host log (lara-sida `applet-projects.ts`), with the pages only
+counted (the explainers and tutor talks are the Mac's).
+
+## Models
+
+The person's choice of model for each job: `GET /api/models` and `PUT /api/models` (lara-server
+`models-api.ts`, `models-store.ts`, `live-models.ts`; shapes in lara-delat `models.ts`).
+
+- `GET /api/models` → 200 `{ v: 1, jobs: [ … ] }`, one job each, in this order: `read` (reading
+  handwriting), `tutor`, `explainer`, `agent` (the agent on the page; `same-as-tutor` by default),
+  `meaning` (search by meaning), `listen`, `fix` (fixing what was heard), `voice` (shown only,
+  `editable: false`: it is chosen where an explainer is played). `listen` and `fix` are shown only
+  (`editable: false`, `changeIn: "speech"`): they are Settings › Speech's real choice (the log's, else
+  data/speech.json, else the owner's default), with its price and spend; the page links to Speech. Each job:
+  `{ job, title, route, where, model, name?, price, sends, fallbacks?, providers?, allowedProviders?,
+  spend, spendKind, saved, applies, editable, changeIn?, routes: [ { route, words, options: [ { model, name?,
+  price, sends? } ], other, sends? } ] }`.
+  - `routes` are the ones this Mac can reach (OpenRouter and OpenAI by their key's name being set,
+    never its value); `other: true` lets any OpenAI-compatible id be typed.
+  - `price` is `{ kind: "list" | "subscription" | "free" | "unknown", words, checked?, unverified? }`,
+    only from the tables already in the repository (packages/tal's listener catalog, lara-rost's voice
+    prices); Claude Code is `subscription`; every other model is `"Price not known"`.
+  - `spend` is `{ today, month }`, each `{ usd | null, calls, unknownCalls }`, the costs the calls
+    reported in data/ledger.jsonl, ledger-tutor.jsonl (explainers by tag), ledger-agent.jsonl,
+    ledger-embed.jsonl, ledger-speech-calls.jsonl (tags `speech-listen`, `speech-fix`) and
+    rost/ledger.jsonl. Refused calls are left out.
+  - `applies`: `"now"` (used from the next call) or `"next-start"` (search by meaning, which keeps one
+    index per model; the tutor and explainers when the tutor was off at the start).
+- `PUT /api/models` `{ patch: { <job>: { route?, model?, fallbacks?, providers? } | null } }` (a job
+  given is replaced whole; null forgets it and the job is as the Mac was started) → 200 with the
+  view as GET. 400 `bad-request` when the shape does not read, a route is not the job's or not
+  reachable here, a model is not an id of its route (Claude Code: `sonnet`, `opus`, `haiku` for
+  reading, `opus` for the tutor and the agent), or it names `listen` or `fix` (chosen in Settings › Speech). 400
+  `provider-not-allowed` when a provider is outside Lära's fixed list (uttag
+  `allowed-providers.ts`: chat to `wafer`, `sail-research`, `together`; embeddings to
+  `google-vertex`, `google-ai-studio`), with the reason in plain words. Nothing is saved then.
+- A saved patch is written to data/models.json (whole, atomically, mode 0600; model ids and provider
+  slugs only, never a key) and appended to the log as a `settings.set` whose patch has a `models`
+  part, so every device sees it; a newer `models` change arriving through sync wins over the file.
+  The choice over how the Mac was started is part by part: the saved choice, else the flags,
+  lara.local.json and LARA_TUTOR.
+- A device that keeps a choice for itself sends it with each /api/ request as the header
+  `x-lara-models` (a models patch as JSON, at most 4096 bytes; search by meaning is never per device).
+  It is checked as strictly as a PUT and, when it passes, that request's reading, tutor, explainer and
+  agent calls use it; one that does not pass is ignored. Zephium's bridge carries no such header, so only a
+  browser sends it.
+- At the call itself, uttag refuses any OpenRouter provider outside the list (`provider-not-allowed`,
+  nothing sent) and keeps a call that names none to the allowed ones. Provider names compare by slug,
+  whatever their case (`isAllowedProvider`: "Sail Research", "sail-research" and "SAIL_RESEARCH" are one
+  provider), so a reply that names an allowed provider as a person reads it is never refused.
+  lara-delat's speech lists (`speech.ts`) are a copy held equal to uttag's by lara-sida's
+  `provider-lists.test.ts` (lara-delat does not depend on uttag).

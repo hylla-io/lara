@@ -69,10 +69,10 @@ export default tutorial({
       },
     },
     {
-      say: "Your ink is kept. Tap the small dot to open the section's card. Show my ink brings your writing back.",
+      say: "Your ink is kept. Tap the section. A small handle appears. Tap it to open the card. Show my ink brings your writing back.",
       do: async (page, kit) => {
         const r = (await regions(kit))[0]!;
-        await kit.tap('#overlay .handle[aria-controls="card-' + r.id + '"]');
+        await kit.openHandle('#overlay .handle[aria-controls="card-' + r.id + '"]');
         await kit.tap("#card-" + r.id + ' [data-act="show-ink"]');
         await page.locator('#overlay [data-plate="' + r.id + '"]').waitFor({ state: "detached" });
         await kit.until("the ink shown, kept on the Mac", async () => (await regions(kit))[0]?.show === "ink");

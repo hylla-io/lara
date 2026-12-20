@@ -19,6 +19,7 @@ import { type ExplainersRoute, explainersMethods, isExplainersPath } from "./exp
 import { agentMethods, type AgentRoute, isAgentPath } from "./agent-route.ts";
 import { isModelsPath, type ModelsApi, modelsMethods } from "./models-api.ts";
 import { API_PROJECTS_ENTRY, isProjectsPath, MAX_PROJECT_BODY, projectsMethods, type ProjectsRoute } from "./projects.ts";
+import { isLibraryPath, libraryMethods, type LibraryRoute, MAX_LIBRARY_BODY } from "./library.ts";
 
 /** A stroke of 100,000 samples is about 3 MB as JSON; a picture to read is at most about 6 MB. */
 export const MAX_BODY = 8 * 1024 * 1024;
@@ -48,6 +49,8 @@ export interface ApiDeps {
   readonly models?: ModelsApi;
   /** Projects (CONTRACT.md, "Projects"); absent in a server built before them. */
   readonly projects?: ProjectsRoute;
+  /** The Library (CONTRACT.md, "Library"): previews, pins and a page's copy; absent in a server built before it. */
+  readonly library?: LibraryRoute;
   /** Told after a write that changed searchable text (sections, readings), so search can index it. */
   readonly textChanged?: () => void;
   readonly log: (line: string) => void;
@@ -56,7 +59,7 @@ export interface ApiDeps {
 const isStrokePath = (path: string): boolean => path === API_STROKES || path.startsWith(API_STROKES + "/");
 
 export function isApiPath(path: string): boolean {
-  return isStrokePath(path) || path === API_OPS || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || isSectionsPath(path) || isCanvasPath(path) || path === API_EXPORT || isCoursePath(path) || isTutorPath(path) || isExplainersPath(path) || isAgentPath(path) || isProjectsPath(path) || isModelsPath(path);
+  return isStrokePath(path) || path === API_OPS || isNotebookPath(path) || isStudyPath(path) || isHandPath(path) || isSectionsPath(path) || isCanvasPath(path) || path === API_EXPORT || isCoursePath(path) || isTutorPath(path) || isExplainersPath(path) || isAgentPath(path) || isProjectsPath(path) || isModelsPath(path) || isLibraryPath(path);
 }
 
 const json = (status: number, value: unknown): Response =>
@@ -68,6 +71,7 @@ export function bodyLimit(path: string): number {
   if (isConvertPath(path)) return MAX_CONVERT_BODY;
   if (path === API_OPS) return MAX_OPS_BODY;
   if (path === API_PROJECTS_ENTRY) return MAX_PROJECT_BODY;
+  if (isLibraryPath(path)) return MAX_LIBRARY_BODY;
   return path === API_HAND || path === API_HAND_ADVISE || path === API_HAND_TWEAK ? MAX_HAND_BODY : MAX_BODY;
 }
 
@@ -85,6 +89,7 @@ function methodsOf(path: string): readonly string[] {
   if (isAgentPath(path)) return agentMethods(path);
   if (isExplainersPath(path)) return explainersMethods(path);
   if (isProjectsPath(path)) return projectsMethods(path);
+  if (isLibraryPath(path)) return libraryMethods(path);
   if (isCoursePath(path)) return courseMethods(path);
   if (isSectionsPath(path)) return sectionMethods(path);
   if (isCanvasPath(path)) return canvasMethods(path);
@@ -118,6 +123,7 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
         (await deps.agent?.get(path, query)) ??
         (await deps.explainers?.get(path, query)) ??
         (await deps.projects?.get(path)) ??
+        (await deps.library?.get(path)) ??
         (await deps.study.get(path)) ??
         (await deps.hand.get(path)) ??
         (await deps.sections.get(path, query)) ??
@@ -166,7 +172,7 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
     if (length > limit) return tooLarge(limit);
     const body = await request.text();
     if (body.length > limit) return tooLarge(limit);
-    if (request.method === "PUT") return (await deps.models?.put(path, body)) ?? (await deps.study.put(path, body)) ?? (await deps.hand.put(path, body)) ?? (await deps.sections.put(path, body)) ?? (await deps.canvas?.put(path, body)) ?? refuse(404, "not-found", "not found");
+    if (request.method === "PUT") return (await deps.library?.put(path, body)) ?? (await deps.models?.put(path, body)) ?? (await deps.study.put(path, body)) ?? (await deps.hand.put(path, body)) ?? (await deps.sections.put(path, body)) ?? (await deps.canvas?.put(path, body)) ?? refuse(404, "not-found", "not found");
     if (path === API_STROKES) {
       // With "never-store" the page keeps its ink in memory only; the server keeps none.
       if (deps.canvas !== undefined && !(await deps.canvas.inkStored())) return refuse(409, "ink-not-stored", "the settings say ink is never stored on the server");
@@ -182,6 +188,7 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
       (await deps.agent?.post(path, body)) ??
       (await deps.explainers?.post(path, body)) ??
       (await deps.projects?.post(path, body)) ??
+      (await deps.library?.post(path, body)) ??
       (await deps.study.post(path, body)) ??
       (await deps.hand.post(path, body)) ??
       (await deps.sections.post(path, body)) ??

@@ -104,6 +104,8 @@ import { foldCapsFromInk } from "./hand-caps.ts";
 import { writingOffer } from "./writing-offer.ts";
 import { penWords } from "./pen-profile.ts";
 import { corners as guideCorners, moveRigid, partOf, type Rigid, startingPitch } from "./notebook-guides.ts";
+// The Library's preview of this page (thumbs-page.ts; one block, for the merge).
+import { type ThumbSnapshot, thumbnails } from "./thumbs-page.ts";
 
 const params = new URLSearchParams(location.search);
 const asked = params.get("page") ?? "p1";
@@ -4473,7 +4475,11 @@ function keepNow(): void {
       // One job that throws leaves the others to run; the keeper counts its own failures.
     }
   }
+  thumbnails.settled(page, thumbSnapshot);
 }
+
+/** What the Library's preview of this page shows: the ink, the sections and the paper (library-thumbs.ts draws it). */
+const thumbSnapshot = (): ThumbSnapshot => ({ strokes: board.strokes.all(), regions: [...regions.values()], paper: paperBg(paperChoice.colour), ink: (c) => inkColour(c, colours) });
 
 /** The page goes away, or out of sight: what idle time has not done is started now, and the unsent leave once more. */
 function leavePage(): void {
@@ -4485,6 +4491,7 @@ function leavePage(): void {
     keepView();
   }
   keeper.leave();
+  thumbnails.pageLeft(page, thumbSnapshot);
 }
 
 let syncSaid = "";

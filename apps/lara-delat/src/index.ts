@@ -306,3 +306,8 @@ export {
   applyModelsPatch, isChoiceModelId, isModelJob, isModelRoute, isProviderSlug, type JobChoice, MAX_FALLBACKS, MAX_MODEL_ID, MAX_PROVIDERS, type ModelChoices, MODEL_JOBS, MODEL_ROUTES,
   type ModelJob, type ModelRoute, type ModelsPatch, readJobChoice, readModelChoices, readModelsPatch,
 } from "./models.ts";
+// The Library (library.ts): a page's preview and pin in the shared log, and a page's copy.
+export {
+  checkLibraryPayload, duplicatePlan, foldLibrary, isLibraryKind, KIND_LIBRARY_PIN, KIND_LIBRARY_THUMB, LIBRARY_KINDS, type LibraryChange, libraryReply, type LibraryThumb, type LibraryView, MAX_THUMB_BYTES,
+  MAX_THUMB_SIDE, type PlannedEntry, readLibrary,
+} from "./library.ts";

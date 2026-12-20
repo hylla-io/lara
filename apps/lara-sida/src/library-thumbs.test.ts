@@ -1,0 +1,162 @@
+import { expect, test } from "bun:test";
+import type { Stroke } from "linje";
+import type { Region } from "./canvas-api.ts";
+import { base64Bytes, createThumbs, MIN_WORLD, type Painter, paintThumb, readableLatex, resultLines, SETTLE_MS, sigKey, type ThumbSnapshot, thumbPlan, thumbSignature } from "./library-thumbs.ts";
+
+const stroke = (id: string, x: number, y: number, color = "currentColor"): Stroke => ({
+  meta: { id, tool: "pen", color, baseWidth: 2.6, seed: 3, device: "pencil" },
+  samples: Array.from({ length: 12 }, (_, i) => ({ x: x + i * 4, y: y + Math.sin(i), t: i * 8, pressure: 0.5 })),
+});
+const region = (id: string, strokeIds: string[], o: Partial<Region> = {}): Region => ({ id, page: "p1", rect: { x: 100, y: 100, w: 300, h: 80 }, state: "ink", strokeIds, created: 1, changed: 1, ...o });
+const snap = (o: Partial<ThumbSnapshot> = {}): ThumbSnapshot => ({ strokes: [stroke("a", 100, 100), stroke("b", 400, 300)], regions: [], paper: null, ink: (c) => (c === "currentColor" ? "#1d2a4a" : c), ...o });
+
+/** A fake clock: timers run when the test says the time has come. */
+function clock() {
+  let now = 0;
+  let next = 1;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  return {
+    setTimer: (fn: () => void, ms: number) => {
+      const id = next++;
+      timers.set(id, { at: now + ms, fn });
+      return id;
+    },
+    clearTimer: (id: unknown) => void timers.delete(id as number),
+    advance(ms: number) {
+      now += ms;
+      for (const [id, t] of [...timers]) {
+        if (t.at <= now) {
+          timers.delete(id);
+          t.fn();
+        }
+      }
+    },
+    get pending() {
+      return timers.size;
+    },
+  };
+}
+
+function setup() {
+  const c = clock();
+  const kept = new Map<string, string>();
+  const made: [string, boolean, number][] = [];
+  const remembered: string[] = [];
+  const thumbs = createThumbs({
+    setTimer: c.setTimer,
+    clearTimer: c.clearTimer,
+    kept: { get: (k) => kept.get(k) ?? null, set: (k, v) => void kept.set(k, v) },
+    make: (page, s, leaving) => void made.push([page, leaving, s.strokes.length]),
+    remember: (page) => void remembered.push(page),
+  });
+  return { c, kept, made, remembered, thumbs };
+}
+
+test("edits that settle draw one preview, SETTLE_MS after the last; the same page again draws nothing", () => {
+  const s = setup();
+  let page = snap();
+  s.thumbs.settled("p1", () => page);
+  s.c.advance(SETTLE_MS - 1);
+  page = snap({ strokes: [...page.strokes, stroke("c", 50, 500)] });
+  s.thumbs.settled("p1", () => page);
+  s.c.advance(SETTLE_MS - 1);
+  expect(s.made).toEqual([]);
+  s.c.advance(1);
+  expect(s.made).toEqual([["p1", false, 3]]);
+  expect(s.kept.get(sigKey("p1"))).toBe(thumbSignature(page));
+  s.thumbs.settled("p1", () => page);
+  s.c.advance(SETTLE_MS);
+  s.thumbs.pageLeft("p1", () => page);
+  expect(s.made.length).toBe(1);
+  expect(s.remembered).toEqual(["p1"]);
+});
+
+test("leaving before the edits settled draws at once, for the leaving page; the timer is dropped", () => {
+  const s = setup();
+  const page = snap();
+  s.thumbs.settled("p1", () => page);
+  s.thumbs.pageLeft("p1", () => page);
+  expect(s.made).toEqual([["p1", true, 2]]);
+  expect(s.c.pending).toBe(0);
+});
+
+test("a page still loading (empty) is never drawn over its preview; one emptied by hand is", () => {
+  const s = setup();
+  s.kept.set(sigKey("p1"), "an older drawing");
+  const empty = snap({ strokes: [] });
+  s.thumbs.settled("p1", () => empty);
+  s.thumbs.pageLeft("p1", () => empty);
+  s.c.advance(SETTLE_MS);
+  expect(s.made).toEqual([]);
+  const full = snap();
+  s.thumbs.settled("p1", () => full);
+  s.c.advance(SETTLE_MS);
+  s.thumbs.pageLeft("p1", () => empty);
+  expect(s.made.map((m) => m[2])).toEqual([2, 0]);
+});
+
+test("a page whose signature this device drew before is not drawn again on a new visit", () => {
+  const s = setup();
+  const page = snap();
+  s.kept.set(sigKey("p1"), thumbSignature(page));
+  s.thumbs.settled("p1", () => page);
+  s.c.advance(SETTLE_MS);
+  s.thumbs.pageLeft("p1", () => page);
+  expect(s.made).toEqual([]);
+});
+
+test("the signature changes with the ink, the sections and the paper, not with nothing", () => {
+  const a = snap();
+  expect(thumbSignature(a)).toBe(thumbSignature(snap()));
+  expect(thumbSignature(a)).not.toBe(thumbSignature(snap({ paper: "#26282e" })));
+  expect(thumbSignature(a)).not.toBe(thumbSignature(snap({ strokes: [stroke("a", 101, 100), stroke("b", 400, 300)] })));
+  expect(thumbSignature(a)).not.toBe(thumbSignature(snap({ regions: [region("r", ["a"], { state: "converted", changed: 9 })] })));
+});
+
+test("the plan looks at the top of the ink at its width, never narrower than MIN_WORLD; auto paper is drawn on white", () => {
+  const p = thumbPlan(snap());
+  expect(p.x).toBe(100 - 24);
+  expect(p.y).toBeLessThan(100);
+  expect(p.scale).toBeCloseTo(480 / MIN_WORLD);
+  expect([p.background, p.paper]).toEqual(["#ffffff", "auto"]);
+  const wide = thumbPlan(snap({ strokes: [stroke("a", 0, 0), stroke("b", 3000, 0)], paper: "#26282E" }));
+  expect(wide.scale).toBeCloseTo(480 / (3044 + 48));
+  expect([wide.background, wide.paper]).toEqual(["#26282e", "#26282e"]);
+  expect(thumbPlan(snap({ strokes: [] })).x).toBe(-24);
+});
+
+test("painting: the paper, each stroke not under a shown result in a colour that stands out, then the result's words in place", () => {
+  const calls: string[] = [];
+  const painter: Painter = {
+    view: (k) => void calls.push("view " + k.toFixed(3)),
+    rect: (_x, _y, w, _h, c) => void calls.push("rect " + Math.round(w) + " " + c),
+    path: (_d, c) => void calls.push("path " + c),
+    text: (l, _x, _y, _s, c) => void calls.push("text " + l + " " + c),
+  };
+  const s = snap({
+    strokes: [stroke("a", 100, 100), stroke("b", 400, 300, "#ffffff"), stroke("c", 120, 120)],
+    regions: [region("r", ["a", "c"], { state: "converted", result: { kind: "latex", latex: "x^{2}+\\frac{1}{2}=y" } })],
+    paper: null,
+  });
+  paintThumb(s, thumbPlan(s), painter);
+  expect(calls[0]).toBe("view 1.000");
+  expect(calls[1]).toBe("rect 480 #ffffff");
+  // b is white ink: on white paper it is shown dark enough to see.
+  expect(calls.filter((c) => c.startsWith("path"))).toEqual(["path #000000"]);
+  expect(calls.slice(-2)).toEqual(["rect 300 #ffffff", "text x²+1/2=y #1d2a4a"]);
+  // Shown as ink: the strokes are drawn and the words are not.
+  const ink: string[] = [];
+  paintThumb({ ...s, regions: [region("r", ["a"], { state: "converted", show: "ink", result: { kind: "text", text: "hi" } })] }, thumbPlan(s), { ...painter, path: () => void ink.push("p"), text: () => void ink.push("t") });
+  expect(ink).toEqual(["p", "p", "p"]);
+});
+
+test("results as plain lines; LaTeX made readable", () => {
+  expect(resultLines({ kind: "text", text: "one\ntwo\n\n" })).toEqual(["one", "two"]);
+  expect(resultLines({ kind: "latex", latex: "a=b \\\\ c=d" })).toEqual(["a=b", "c=d"]);
+  expect(resultLines({ kind: "graph", graph: { nodes: [{ id: "1", label: "A" }, { id: "2", label: "B" }], edges: [] } })).toEqual(["A · B"]);
+  expect(resultLines({ kind: "image" })).toEqual([]);
+  expect(readableLatex("\\frac{a+1}{b} \\le \\sqrt{x} \\cdot \\pi")).toBe("(a+1)/b ≤ √(x) · π");
+  expect(readableLatex("e^{i\\pi} x^n y^{ab}")).toBe("e^iπ xⁿ y^ab");
+  expect(base64Bytes("AAAA")).toBe(3);
+  expect(base64Bytes("AAA=")).toBe(2);
+});

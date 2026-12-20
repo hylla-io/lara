@@ -1202,6 +1202,31 @@ project's id itself (ten letters a-z), so a device can make one with the Mac awa
 both paths are answered from the host log (lara-sida `applet-projects.ts`), with the pages only
 counted (the explainers and tutor talks are the Mac's).
 
+## Library (lara-server `library.ts`)
+
+The home screen's own data: each note's preview and its pin. Two log kinds from lara-delat
+`library.ts`, `library.thumb` `{ v, of, blob, bytes, width, height, paper, strokes }` and
+`library.pin` `{ v, of, pinned }`. They name the page in `of`, not `page`, so neither moves the
+page's "changed" time. The latest of each kind for a page wins (time, device, seq, id). Sync checks
+both (`checkEntry`), and so does the applet (`log-board.ts`).
+
+- `GET /api/library`: `{ "v": 1, "thumbs": { "<page>": { "blob", "bytes", "width", "height", "paper", "strokes" } }, "pins": ["<page>", …] }`,
+  latest pinned first.
+- `PUT /api/library/thumb` `{ "of", "png": "<base64>", "paper": "auto" | "#rrggbb", "strokes" }`: a real
+  PNG of at most 1024 px a side and 64 KB, for a page that exists. The bytes go to the sync blob store
+  (so they travel as blobs) and a `library.thumb` entry is appended as `mac-page`. The same blob,
+  paper and stroke count as the latest is not appended again. Answers `{ "thumb": <as in GET> }`.
+  400 `bad-request` (the PNG is checked by its bytes), 404 `not-found` for an unknown page, 413
+  `too-large` past 64 KB of PNG or 128 KB of body.
+- `GET /api/library/thumb/<sha256>`: the PNG, `Cache-Control: private, max-age=31536000, immutable`; 404 when unknown.
+- `POST /api/library/pin` `{ "of", "pinned": true | false }`: appends `library.pin`; answers as GET.
+- `POST /api/pages/<id>/duplicate` `{ "title"? }`: a new page (default title "<title> copy") with the
+  page's strokes (new ids), its sections and their converted results and pictures, and its view,
+  appended in one turn as `mac-page`. Portals are not copied. Answers `{ "page": <PageSummary> }`; 404
+  `not-found` for an unknown page.
+
+Inside ro the same paths are answered from the host's log and blobs (lara-sida `applet-library.ts`).
+
 ## Models
 
 The person's choice of model for each job: `GET /api/models` and `PUT /api/models` (lara-server

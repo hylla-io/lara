@@ -9,7 +9,7 @@
  * Every change is one pärm entry posted to /api/projects/entry (inside Zephium, answered from the
  * host log); the answer is the new view, drawn at once.
  */
-import { COLOURS, DEFAULT_PROJECT, ICONS, type ParmWrite, type Project } from "parm";
+import { DEFAULT_PROJECT, type ParmWrite, type Project } from "parm";
 import { canvasIcon } from "./canvas-icons.ts";
 import { type Answer, el } from "./dom.ts";
 import {
@@ -17,6 +17,7 @@ import {
   listedProjects, makeProject, usesProjects, movePage, parseEntryReply, parseProjects, projectById, projectOfKey, type ProjectsState, recentlyDeleted, renameProject, undoPageMove,
 } from "./projects-data.ts";
 import { projectIcon, projectTag } from "./projects-view.ts";
+import { colourPicker, iconPicker, projectWriteFailure } from "./projects-edit.ts";
 
 export interface ProjectsMenuDeps {
   /** The page shown. */
@@ -63,7 +64,6 @@ export interface ProjectsMenu {
   close(): void;
 }
 
-const FAILED = "That did not work. Try again.";
 /** How long Undo stands after a project is deleted or a page moved, as after a page is deleted. */
 export const UNDO_MS = 8000;
 
@@ -132,8 +132,7 @@ export function createProjectsMenu(deps: ProjectsMenuDeps): ProjectsMenu {
     const answer = await deps.post(API_PROJECTS_ENTRY, entryBody(w));
     const got = answer.status === 200 ? parseEntryReply(answer.body) : null;
     if (got === null) {
-      const message = typeof (answer.body as { message?: unknown } | null)?.message === "string" ? (answer.body as { message: string }).message : null;
-      deps.say(answer.status === null ? "Lära on your Mac is not answering. Try again when it is back." : answer.status === 404 ? "Lära on your Mac cannot keep projects yet." : answer.status === 409 && message !== null ? message : FAILED);
+      deps.say(projectWriteFailure(answer));
       return null;
     }
     state = got.state;
@@ -203,24 +202,12 @@ export function createProjectsMenu(deps: ProjectsMenuDeps): ProjectsMenu {
       return acts;
     }
     if (edit === "colour") {
-      const group = el("div", { class: "proj-swatches", attrs: { role: "group", "aria-label": "Colour of " + p.name } });
-      for (const c of [null, ...COLOURS]) {
-        const b = el("button", { class: "proj-sw", attrs: { type: "button", "aria-pressed": String((p.colour ?? null) === c), "aria-label": c === null ? "No colour" : COLOUR_WORDS[c], "data-colour-pick": c ?? "none" } }, [el("i", { class: c === null ? "" : "proj-i", attrs: { "data-colour": c ?? "none" } })]);
-        b.addEventListener("click", () => void write(colourProject(s, p.id, c)).then((id) => id !== null && deps.announce(c === null ? "No colour." : COLOUR_WORDS[c] + ".")));
-        group.append(b);
-      }
+      const group = colourPicker(p, (c) => void write(colourProject(s, p.id, c)).then((id) => id !== null && deps.announce(c === null ? "No colour." : COLOUR_WORDS[c] + ".")));
       acts.append(group, doneButton(p.id));
       return acts;
     }
     if (edit === "icon") {
-      const group = el("div", { class: "proj-icons", attrs: { role: "group", "aria-label": "Icon of " + p.name } });
-      for (const icon of [null, ...ICONS]) {
-        const b = el("button", { class: "proj-ic", attrs: { type: "button", "aria-pressed": String((p.icon ?? null) === icon), "aria-label": icon === null ? "No icon" : ICON_WORDS[icon], "data-icon-pick": icon ?? "none" } }, [
-          projectIcon({ ...(icon === null ? {} : { icon }), ...(p.colour === undefined ? {} : { colour: p.colour }) }),
-        ]);
-        b.addEventListener("click", () => void write(iconProject(s, p.id, icon)).then((id) => id !== null && deps.announce(icon === null ? "No icon." : ICON_WORDS[icon] + ".")));
-        group.append(b);
-      }
+      const group = iconPicker(p, (icon) => void write(iconProject(s, p.id, icon)).then((id) => id !== null && deps.announce(icon === null ? "No icon." : ICON_WORDS[icon] + ".")));
       acts.append(group, doneButton(p.id));
       return acts;
     }

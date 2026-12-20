@@ -3,7 +3,7 @@ import { explainerRows, rowText } from "./shell.ts";
 import { conceptRows, conceptsWords, cornerAfterKey, cornerWords, FALLBACK_WORDS, hitRows, hitsWords, HITS_SHOWN, menuLabel, nearestCorner, parseCorner, parseTheme, PLACES, placeOf, shownPlaces, sideAttr, SYNC_WORDS, trailOf } from "./shell.ts";
 
 test("the six places, in their order, each with its own address", () => {
-  expect(PLACES.map((p) => p.label)).toEqual(["Notebook", "Course", "Tutor", "My hand", "Explainers", "Settings"]);
+  expect(PLACES.map((p) => p.label)).toEqual(["Library", "Course", "Tutor", "My hand", "Explainers", "Settings"]);
   expect(new Set(PLACES.map((p) => p.href)).size).toBe(6);
   for (const p of PLACES) expect(p.href.startsWith("/")).toBe(true);
 });

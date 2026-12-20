@@ -1,0 +1,144 @@
+/* The Library (library-page.ts): the home of Lära, and the notebook menu's way back to it.
+   Sparse at rest: a quiet side column of projects, the notes as tiles with a preview on their paper,
+   one primary action. Every target is at least 44 px; nothing needs hover. */
+
+/* the notebook's menu: its first row leads back to the Library */
+.menu-back{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 10px;margin:0 0 2px;border-radius:var(--r-s);color:var(--ink-2);font-weight:600;font-size:15px;text-decoration:none}
+.menu-back .chev{font-size:24px;line-height:1;margin-top:-3px;color:var(--ink-3)}
+
+body.library{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-text-size-adjust:100%}
+.lib{display:grid;grid-template-columns:272px minmax(0,1fr);min-height:100dvh}
+
+/* the side column */
+.lib-side{position:sticky;top:0;height:100dvh;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;padding:calc(18px + var(--sat)) 12px calc(16px + var(--sab)) calc(12px + var(--sal));border-right:1px solid var(--line);background:var(--sunk);display:flex;flex-direction:column;gap:2px}
+.lib-h{font:600 26px/1.2 var(--serif);margin:6px 10px 14px}
+.lib-projects{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.lib-proj-row{display:flex;align-items:center;border-radius:12px}
+.lib-proj{flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:44px;padding:0 10px;border:0;border-radius:12px;background:none;color:var(--ink-2);font:inherit;font-size:15.5px;text-align:left;cursor:pointer}
+.lib-proj .i{flex:none;width:20px;height:20px}
+.lib-proj .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lib-proj .n{font-size:13.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.lib-proj[aria-current=true]{color:var(--ink);font-weight:620}
+.lib-proj-row.here{background:var(--surface);box-shadow:0 1px 2px rgba(0,0,0,.07)}
+.lib-proj-more{flex:none;color:var(--ink-3)}
+.lib-proj-row.drop{outline:2px dashed var(--accent);outline-offset:-2px;background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.lib-proj-new{flex:none;color:var(--ink-3);margin-top:2px}
+.lib-proj-new .i{color:var(--ink-3)}
+.lib-proj-form{margin:4px 0;align-items:center}
+.lib-proj-form input{min-height:40px}
+.lib-archived{margin-top:4px}
+.lib-archived summary{min-height:44px;display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--ink-3);font-size:14.5px;cursor:pointer;border-radius:12px;list-style:none}
+.lib-archived summary::-webkit-details-marker{display:none}
+.lib-archived summary::before{content:"\203A";font-size:18px;line-height:1;transition:rotate .15s}
+.lib-archived[open] summary::before{rotate:90deg}
+.lib-archived summary .n{margin-left:auto;font-size:13.5px}
+.lib-go-h{margin:auto 10px 6px;padding-top:28px;font:650 12px/1 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3)}
+.lib-go{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.lib-go a{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 10px;border-radius:12px;color:var(--ink-2);text-decoration:none;font-size:15px}
+.lib-go a .i{color:var(--a);width:20px;height:20px}
+
+/* the notes */
+.lib-main{min-width:0;padding:calc(16px + var(--sat)) calc(28px + var(--sar)) calc(110px + var(--sab)) 28px}
+.lib-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:4px 0 18px}
+.lib-titles{display:flex;align-items:center;gap:6px;flex:1 1 200px;min-width:0}
+.lib-name{display:flex;align-items:baseline;gap:10px;min-width:0}
+.lib-title{margin:0;font:600 28px/1.2 var(--serif);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;outline:none}
+.lib-count{color:var(--ink-3);font-size:14.5px;white-space:nowrap}
+.lib-back{padding:0 10px 0 4px;margin-left:-6px}
+.lib-back span{font-size:26px;line-height:1;margin-top:-3px}
+.lib-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.lib-search{align-items:center;padding:0 4px 0 12px;width:220px;border-radius:12px}
+.lib-search .i{color:var(--ink-3);flex:none}
+.lib-search input{min-height:42px;padding:8px 6px}
+.lib-said{margin:-6px 0 14px}
+.lib-said:empty{display:none}
+#lib-retry{margin:0 0 16px}
+.lib-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:24px 18px;outline:none}
+.lib-tile{position:relative;min-width:0}
+.lib-open{display:flex;flex-direction:column;gap:8px;width:100%;padding:0;border:0;background:none;text-decoration:none;color:inherit;text-align:left;font:inherit;border-radius:14px;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;cursor:pointer}
+.lib-thumb{position:relative;display:block;aspect-ratio:4/3;border-radius:12px;overflow:hidden;background:var(--tile-paper,#ffffff);border:1px solid var(--line);box-shadow:0 1px 2px rgba(20,18,14,.05),0 6px 18px rgba(20,18,14,.06)}
+.lib-thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:top left;opacity:0;transition:opacity .2s}
+.lib-thumb.shown img{opacity:1}
+:root[data-theme=dark] .lib-thumb[data-paper=auto]{background:#161719}
+:root[data-theme=dark] .lib-thumb[data-paper=auto] img{filter:invert(.91) hue-rotate(180deg)}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme=light]) .lib-thumb[data-paper=auto]{background:#161719}
+  :root:not([data-theme=light]) .lib-thumb[data-paper=auto] img{filter:invert(.91) hue-rotate(180deg)}
+}
+.lib-cap{display:flex;flex-direction:column;gap:2px;padding:0 42px 0 2px;min-width:0}
+.lib-next{font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--accent)}
+.lib-name{font-weight:620;font-size:15.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lib-when{font-size:13.5px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lib-more{position:absolute;right:-8px;bottom:-6px;color:var(--ink-3)}
+.lib-tile.next .lib-thumb{border-color:color-mix(in srgb,var(--accent) 50%,var(--line))}
+.lib-open[role=checkbox] .lib-thumb::after{content:"";position:absolute;top:10px;right:10px;width:24px;height:24px;border-radius:50%;border:2px solid var(--ink-3);background:var(--surface);box-sizing:border-box}
+.lib-open[aria-checked=true] .lib-thumb{outline:3px solid var(--accent);outline-offset:2px}
+.lib-open[aria-checked=true] .lib-thumb::after{content:"\2713";border-color:var(--accent);background:var(--accent);color:var(--on-accent);font-size:15px;font-weight:700;display:grid;place-items:center;line-height:1}
+.lib-tile.lifted{opacity:.45}
+.lib-ghost{position:fixed;left:0;top:0;z-index:60;pointer-events:none;max-width:260px;padding:10px 14px;border-radius:12px;background:var(--surface);color:var(--ink);border:1px solid var(--line);box-shadow:var(--shadow-lift);font-weight:620;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.lib-dragging{-webkit-user-select:none;user-select:none;cursor:grabbing}
+
+/* as a list */
+.lib-grid[data-layout=list]{grid-template-columns:1fr;gap:0;border-top:1px solid var(--line)}
+.lib-grid[data-layout=list] .lib-tile{border-bottom:1px solid var(--line)}
+.lib-grid[data-layout=list] .lib-open{flex-direction:row;align-items:center;gap:14px;min-height:64px;padding:8px 52px 8px 2px;border-radius:0}
+.lib-grid[data-layout=list] .lib-thumb{width:68px;flex:none;border-radius:8px;box-shadow:none}
+.lib-grid[data-layout=list] .lib-cap{padding:0}
+.lib-grid[data-layout=list] .lib-more{bottom:auto;top:50%;translate:0 -50%;right:0}
+.lib-grid[data-layout=list] .lib-open[role=checkbox] .lib-thumb::after{top:50%;right:auto;left:50%;translate:-50% -50%}
+
+.lib-empty{color:var(--ink-3);font-size:16px;margin:48px 0;text-align:center}
+
+/* chosen notes, the note with Undo, options */
+.lib-selbar,.lib-toast{position:fixed;left:50%;bottom:calc(18px + var(--sab));translate:-50% 0;z-index:30;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:6px 6px 6px 16px;border-radius:18px;background:var(--raise);border:1px solid var(--line);box-shadow:var(--shadow-lift)}
+.lib-selbar .bar-words,.lib-toast .t{font-weight:560;margin-right:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.lib-toast{z-index:31}
+.lib-selbar:not([hidden])~.lib-toast{bottom:calc(84px + var(--sab))}
+.lib-menu{position:fixed;z-index:50;left:0;top:0;box-sizing:border-box;min-width:230px;max-width:min(340px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain;padding:6px;background:var(--raise);color:var(--ink);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-lift);outline:none}
+.lib-menu.sheet{left:0;right:0;top:auto;bottom:0;max-width:none;width:100%;border-radius:20px 20px 0 0;padding:8px 8px calc(12px + var(--sab))}
+.lib-menu-h{margin:6px 12px 4px;font-size:13px;font-weight:620;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lib-item{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 12px;border:0;border-radius:10px;background:none;color:var(--ink);font:inherit;font-size:15.5px;text-align:left;cursor:pointer}
+.lib-item:focus-visible,.lib-item:hover{background:var(--sunk)}
+.lib-item .i{width:18px;height:18px;flex:none}
+.lib-item.danger{color:var(--bad)}
+.lib-item[aria-checked=true]::after{content:"\2713";margin-left:auto;color:var(--accent);font-weight:700}
+.lib-menu-form{display:flex;flex-direction:column;gap:8px;padding:6px}
+.lib-menu-form.row{flex-direction:row;align-items:center;border-top:1px solid var(--line);margin-top:6px;padding-top:10px}
+.lib-menu-form input{flex:1;min-width:0;min-height:44px;box-sizing:border-box;padding:0 12px;border:1px solid var(--line-2);border-radius:12px;background:var(--surface);color:var(--ink);font:inherit}
+.lib-menu .proj-swatches,.lib-menu .proj-icons{padding:4px 6px 8px}
+.lib-scrim{position:fixed;inset:0;z-index:45}
+
+@media (max-width:700px){
+  .lib{grid-template-columns:1fr}
+  .lib[data-screen=projects] .lib-main{display:none}
+  .lib[data-screen=notes] .lib-side{display:none}
+  .lib-side{position:static;height:auto;min-height:100dvh;border-right:0;background:var(--bg);padding:calc(14px + var(--sat)) calc(12px + var(--sar)) calc(24px + var(--sab)) calc(12px + var(--sal))}
+  .lib-h{font-size:32px;margin:10px 10px 16px}
+  .lib-proj{min-height:50px;font-size:17px}
+  .lib-main{padding:calc(10px + var(--sat)) calc(16px + var(--sar)) calc(110px + var(--sab)) calc(16px + var(--sal))}
+  .lib-head{gap:8px;margin-bottom:14px}
+  .lib-titles{flex-basis:100%}
+  .lib-title{font-size:26px}
+  .lib-tools{width:100%;flex-wrap:nowrap}
+  .lib-search{flex:1;width:auto;min-width:0}
+  .lib-tools .btn.quiet{padding:0 10px}
+  .lib-new{position:fixed;right:calc(16px + var(--sar));bottom:calc(18px + var(--sab));z-index:20;min-height:52px;border-radius:26px;padding:0 20px;box-shadow:var(--shadow-lift)}
+  .lib-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px}
+  .lib-cap{padding-right:36px}
+  .lib-name{font-size:15px}
+  .lib-when{font-size:13px}
+  .lib-toast,.lib-selbar{left:12px;right:12px;translate:none;bottom:calc(84px + var(--sab))}
+  .lib-selbar{bottom:calc(18px + var(--sab))}
+  .lib-scrim{background:rgba(0,0,0,.28)}
+}
+@media (min-width:701px){.lib-back{display:none}}
+@media (prefers-reduced-motion:reduce){.lib-thumb img,.lib-archived summary::before{transition:none}}
+.lib-still .lib-thumb img{transition:none}
+
+/* the project pickers and a danger button, as the notebook's menu draws them (canvas.css is not loaded here) */
+.lib .proj-swatches,.lib .proj-icons{display:flex;flex-wrap:wrap;gap:4px}
+.lib .proj-sw,.lib .proj-ic{width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:12px;background:none;color:var(--ink);cursor:pointer;padding:0}
+.lib .proj-sw[aria-pressed=true],.lib .proj-ic[aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.lib .proj-sw i{width:24px;height:24px;border-radius:50%;border:1px solid var(--line-2);background:var(--proj,transparent)}
+.lib .proj-sw i[data-colour=none]{background:linear-gradient(135deg,var(--surface) 45%,var(--ink-3) 45%,var(--ink-3) 55%,var(--surface) 55%)}
+.lib .btn.quiet.danger{color:var(--bad)}

@@ -1,5 +1,5 @@
 /**
- * lara-sida: the iPad page. The browser entries are `ink-page.ts` (the notebook, an endless canvas), `paj-page.ts`, `map-page.ts`, `hand-page.ts` and `settings-page.ts` (each mounts the shell, shell.ts; see SHELL.md), and `theme-boot.ts`;
+ * lara-sida: the iPad page. The browser entries are `open-page.ts` (the root: the Library, `library-page.ts`, or the notebook at ?page=), `ink-page.ts` (the notebook, an endless canvas), `paj-page.ts`, `map-page.ts`, `hand-page.ts` and `settings-page.ts` (each mounts the shell, shell.ts; see SHELL.md), and `theme-boot.ts`;
  * this entry holds the pure parts and the layout lara-server bundles and serves.
  */
 import { join } from "node:path";
@@ -151,7 +151,7 @@ const appDir = join(import.meta.dir, "..");
 
 export const siteLayout: SiteLayout = {
   staticRoot: join(appDir, "site"),
-  entrypoints: [join(appDir, "src", "ink-page.ts"), join(appDir, "src", "paj-page.ts"), join(appDir, "src", "course-page.ts"), join(appDir, "src", "tutor-page.ts"), join(appDir, "src", "hand-page.ts"), join(appDir, "src", "settings-page.ts"), join(appDir, "src", "theme-boot.ts")],
+  entrypoints: [join(appDir, "src", "ink-page.ts"), join(appDir, "src", "library-page.ts"), join(appDir, "src", "open-page.ts"), join(appDir, "src", "paj-page.ts"), join(appDir, "src", "course-page.ts"), join(appDir, "src", "tutor-page.ts"), join(appDir, "src", "hand-page.ts"), join(appDir, "src", "settings-page.ts"), join(appDir, "src", "theme-boot.ts")],
   watch: [join(appDir, "src"), join(appDir, "..", "..", "packages")],
   // The design mock-ups are for a person at the Mac, not for the iPad copy.
   appletSkip: ["design"],

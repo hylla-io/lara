@@ -9,6 +9,7 @@
  * Entries this page appended are known by id, so reading them again later adds nothing.
  */
 import { strokeFromJson } from "linje";
+import { checkLibraryPayload, isLibraryKind } from "lara-delat";
 import { checkProjectPayload, ContractError, type Entry, foldCanvas, isChangeKind, isProjectKind, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, pageOfEntry, payloadBytes, readChange, titleHeads } from "lara-delat";
 
 /** Where the kept cursor lives in the host's kv. */
@@ -69,6 +70,15 @@ export function checkPayload(kind: string, payload: Json): void {
   if (isProjectKind(kind)) {
     try {
       checkProjectPayload(kind, payload);
+    } catch (e) {
+      throw new PayloadError((e as Error).message);
+    }
+    return;
+  }
+  // A Library entry (a page's preview or pin) by its own reader, as the server's checkEntry does.
+  if (isLibraryKind(kind)) {
+    try {
+      checkLibraryPayload(kind, payload);
     } catch (e) {
       throw new PayloadError((e as Error).message);
     }

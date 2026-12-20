@@ -123,8 +123,8 @@ export async function shellSteps(suite: Suite, browser: Browser, base: string, s
     await suite.step("shell " + name + ": every place in the menu opens its page", async () => {
       await page.goto(base + "/settings.html");
       const names = await page.locator("#shell-menu .places a").allInnerTexts();
-      assert(names.join(",") === "Notebook,Course,Tutor,My hand,Explainers,Settings", "the places are " + names.join(","));
-      for (const [label, path] of [["Notebook", "/"], ["Course", "/course.html"], ["Tutor", "/tutor.html"], ["My hand", "/hand.html"], ["Explainers", "/paj.html"]] as const) {
+      assert(names.join(",") === "Library,Course,Tutor,My hand,Explainers,Settings", "the places are " + names.join(","));
+      for (const [label, path] of [["Library", "/"], ["Course", "/course.html"], ["Tutor", "/tutor.html"], ["My hand", "/hand.html"], ["Explainers", "/paj.html"]] as const) {
         await page.goto(base + "/settings.html");
         await page.locator(".bar .menu-btn").click();
         await page.locator("#shell-menu .places a", { hasText: label }).click();

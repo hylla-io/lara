@@ -156,3 +156,75 @@ describe("live outline", () => {
     expect(() => live.push([{ x: 0, y: 0, t: 0, pressure: 0.5 }])).toThrow();
   });
 });
+
+describe("current: the whole stroke so far, as one outline", () => {
+  for (const [tool, width, seed] of [["pen", 2.6, 3], ["pencil", 3, 11], ["marker", 3, 21]] as const) {
+    test(`at every frame it equals strokePath of the samples so far, and leaves no trace: ${tool}`, () => {
+      const samples = wander(160, seed);
+      const live = createLiveOutline(tool, { baseWidth: width, seed });
+      const r = createRandom(seed + 7);
+      for (let i = 0; i < samples.length; ) {
+        const n = Math.max(1, Math.floor(r.range(1, 6)));
+        const chunk = samples.slice(i, i + n);
+        i += n;
+        // The newest reading waits as pending, as the notebook holds it back while steadying.
+        const held = chunk.slice(0, -1);
+        const pending = chunk.slice(-1);
+        live.push(held);
+        const got = live.current(pending);
+        expect(got.d).toBe(strokePath(strokeOf(samples.slice(0, i), tool, width, seed)).d);
+        expect(got.opacity).toBe(strokePath(strokeOf(samples.slice(0, i), tool, width, seed)).opacity);
+        // Asked twice, the same: nothing was kept.
+        expect(live.current(pending).d).toBe(got.d);
+        live.push(pending);
+      }
+      const end = live.finish();
+      expect(end.d).toBe(strokePath(strokeOf(samples, tool, width, seed)).d);
+      // The lift changes no pixel: the last frame drawn is the stamp.
+      expect(live.current().d).toBe(end.d);
+    });
+  }
+
+  test("a prediction draws ahead, and is dropped at the next frame", () => {
+    const samples = wander(40, 5);
+    const live = createLiveOutline("pen", { baseWidth: 2.6, seed: 5 });
+    live.push(samples.slice(0, 30));
+    const ahead = live.current(samples.slice(30, 34));
+    expect(ahead.d).toBe(strokePath(strokeOf(samples.slice(0, 34), "pen", 2.6, 5)).d);
+    expect(live.current().d).toBe(strokePath(strokeOf(samples.slice(0, 30), "pen", 2.6, 5)).d);
+    live.push(samples.slice(30));
+    expect(live.finish().d).toBe(strokePath(strokeOf(samples, "pen", 2.6, 5)).d);
+  });
+
+  test("with one or two samples it is a dot, as strokePath draws it", () => {
+    const s = wander(2, 9);
+    const live = createLiveOutline("pen", { baseWidth: 2.6, seed: 9 });
+    expect(live.current([s[0]!]).d).toBe(strokePath(strokeOf([s[0]!], "pen", 2.6, 9)).d);
+    live.push([s[0]!]);
+    expect(live.current([s[1]!]).d).toBe(strokePath(strokeOf(s, "pen", 2.6, 9)).d);
+    expect(live.current().d).toBe(strokePath(strokeOf([s[0]!], "pen", 2.6, 9)).d);
+  });
+});
+
+describe("currentShape: the same outline as shapes, and the part that may still change", () => {
+  test("its commands are polygonToPath's path, number for number; outside its tail nothing changes later", async () => {
+    const { outlineCommands, polygonToPath } = await import("./outline.ts");
+    const samples = wander(120, 31);
+    const live = createLiveOutline("pen", { baseWidth: 2.6, seed: 31 });
+    const shapes: ReturnType<typeof live.currentShape>[] = [];
+    for (let i = 0; i < samples.length; i += 3) {
+      live.push(samples.slice(i, i + 2));
+      const shape = live.currentShape(samples.slice(i + 2, i + 3));
+      expect(shape.polygon.length).toBeGreaterThan(0);
+      const c = outlineCommands(shape.polygon);
+      // The text path read back as numbers: the same numbers.
+      const text = polygonToPath(shape.polygon);
+      const nums = (text.match(/-?\d+(\.\d+)?(e-?\d+)?/g) ?? []).map(Number);
+      expect(c.xy).toEqual(nums);
+      expect(live.current(samples.slice(i + 2, i + 3)).d).toBe(text);
+      shapes.push(shape);
+    }
+    const end = live.finish();
+    expect(end.d.length).toBeGreaterThan(0);
+  });
+});

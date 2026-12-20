@@ -55,6 +55,8 @@ export interface AgentHost {
   client(): Promise<AgentClient>;
   /** The page's converted text, which helps the microphone spell its names; none when left out. */
   pageText?(): string;
+  /** A screen point in page units, the page's turn counted; left out, the canvas's box is read. */
+  pageAt?(clientX: number, clientY: number): { readonly x: number; readonly y: number };
 }
 
 export interface AgentPage {
@@ -207,6 +209,13 @@ export function createAgentPage(host: AgentHost): AgentPage {
     place();
   };
 
+  /** A pointer's place in page units: the page's own mapping when it gives one (a turned page), else the canvas's box. */
+  const pageAt = (e: { readonly clientX: number; readonly clientY: number }): { x: number; y: number } => {
+    if (host.pageAt) return { ...host.pageAt(e.clientX, e.clientY) };
+    const v = host.view();
+    const rect = host.canvas.getBoundingClientRect();
+    return { x: v.x + (e.clientX - rect.left) / v.scale, y: v.y + (e.clientY - rect.top) / v.scale };
+  };
   const toScreen = (x: number, y: number): { x: number; y: number } => {
     const v = host.view();
     return { x: (x - v.x) * v.scale, y: (y - v.y) * v.scale };
@@ -500,16 +509,13 @@ export function createAgentPage(host: AgentHost): AgentPage {
     } catch {
       // The pointer may be gone already.
     }
-    const v = host.view();
-    const rect = host.canvas.getBoundingClientRect();
-    startDrag(e.pointerId, picked, { x: v.x + (e.clientX - rect.left) / v.scale, y: v.y + (e.clientY - rect.top) / v.scale }, "resize");
+    startDrag(e.pointerId, picked, pageAt(e), "resize");
   });
   corner.addEventListener("pointermove", (e) => {
     if (drag === null || drag.id !== e.pointerId) return;
-    const v = host.view();
-    const rect = host.canvas.getBoundingClientRect();
-    drag.dx = v.x + (e.clientX - rect.left) / v.scale - drag.from.x;
-    drag.dy = v.y + (e.clientY - rect.top) / v.scale - drag.from.y;
+    const p = pageAt(e);
+    drag.dx = p.x - drag.from.x;
+    drag.dy = p.y - drag.from.y;
     drag.moved = true;
     place();
   });
@@ -552,9 +558,7 @@ export function createAgentPage(host: AgentHost): AgentPage {
   // The frame itself is for the keys; a press on it lets the canvas take the pointer (a drag starts there).
   pickFrame.addEventListener("pointerdown", (e) => {
     e.preventDefault();
-    const v = host.view();
-    const rect = host.canvas.getBoundingClientRect();
-    const at = { x: v.x + (e.clientX - rect.left) / v.scale, y: v.y + (e.clientY - rect.top) / v.scale };
+    const at = pageAt(e);
     if (picked === null) return;
     try {
       pickFrame.setPointerCapture(e.pointerId);
@@ -565,11 +569,10 @@ export function createAgentPage(host: AgentHost): AgentPage {
   });
   pickFrame.addEventListener("pointermove", (e) => {
     if (drag === null || drag.id !== e.pointerId) return;
-    const v = host.view();
-    const rect = host.canvas.getBoundingClientRect();
-    drag.dx = v.x + (e.clientX - rect.left) / v.scale - drag.from.x;
-    drag.dy = v.y + (e.clientY - rect.top) / v.scale - drag.from.y;
-    if (Math.hypot(drag.dx, drag.dy) * v.scale > 3) drag.moved = true;
+    const p = pageAt(e);
+    drag.dx = p.x - drag.from.x;
+    drag.dy = p.y - drag.from.y;
+    if (Math.hypot(drag.dx, drag.dy) * host.view().scale > 3) drag.moved = true;
     place();
   });
   const frameUp = (e: PointerEvent): void => {

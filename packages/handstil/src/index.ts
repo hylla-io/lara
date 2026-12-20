@@ -133,3 +133,4 @@ export {
   TWEAK_WORDS,
   tweakWords,
 } from "./tweak.ts";
+export { foldCaps, foldCapsFromInk, guessGuides, type ReadLetter } from "./caps.ts";

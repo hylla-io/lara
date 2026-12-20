@@ -19,6 +19,9 @@ import { mountPen, mountTry } from "./hand-try-view.ts";
 import { mountWalk } from "./hand-walk-view.ts";
 import { addSamples, ownKeys, progressOf, progressText, publishedHand, readWalk, retrainLetters, startOver, walkPlan, walkTrainer, type WalkRecord } from "./hand-walk.ts";
 import { PEN_PROFILE_KEY, parsePenProfile, type PenProfile } from "./pen-profile.ts";
+import { API_SETTINGS, parseSettings, settingsBody } from "./canvas-api.ts";
+import { browserLocal, createWritingStore } from "./writing-settings.ts";
+import { writingOffer } from "./writing-offer.ts";
 import { initPhoto } from "./photo-view.ts";
 import { mountShell } from "./shell.ts";
 import { fetchStoredHand } from "./stored-hand.ts";
@@ -60,6 +63,44 @@ const localPen = (() => {
 })();
 if (!hadWalk && localPen !== null) walk = { ...walk, pen: parsePenProfile(localPen) };
 writeAllCaps(globalThis.localStorage, walk.setup.allCaps);
+
+// How the person writes (writing-settings.ts): the pen and all caps are one setting for every device,
+// with "Only on this device"; the notebook reads the same one. The Mac's copy is asked for once here.
+let sharedWriting: unknown = undefined;
+const writingStore = createWritingStore({
+  local: browserLocal(),
+  shared: () => sharedWriting,
+  putShared: async (part) => {
+    try {
+      const res = await send(API_SETTINGS, { method: "PUT", headers: { "Content-Type": "application/json" }, body: settingsBody({ writing: part }) });
+      if (!res.ok) return false;
+      sharedWriting = parseSettings(await res.json()).writing;
+      return true;
+    } catch {
+      return false;
+    }
+  },
+});
+try {
+  const res = await send(API_SETTINGS);
+  if (res.ok) sharedWriting = parseSettings(await res.json()).writing;
+} catch {
+  // The Mac is away: this device's own, or its last copy, is used.
+}
+{
+  // The shared setting, once there is one, is the pen and the all caps this page shows.
+  const w = writingStore.now();
+  if (sharedWriting !== undefined || writingStore.here()) walk = { ...walk, pen: w.pen, setup: { ...walk.setup, allCaps: w.allCaps } };
+}
+const capsSaid = writingOffer(writingStore, () => {
+  const w = writingStore.now();
+  walk = { ...walk, pen: w.pen, setup: { ...walk.setup, allCaps: w.allCaps } };
+  drawStart();
+});
+const penSaid = writingOffer(writingStore, () => {
+  walk = { ...walk, pen: writingStore.now().pen };
+  penView.show();
+});
 
 async function put(body: string) {
   try {
@@ -152,6 +193,8 @@ for (const sw of capsSwitches) {
     const allCaps = sw.getAttribute("aria-checked") !== "true";
     writeAllCaps(globalThis.localStorage, allCaps);
     commit(state, { ...walk, setup: { ...walk.setup, allCaps } });
+    sw.closest(".hand-switch")?.after(capsSaid.element);
+    void writingStore.set({ ...writingStore.now(), allCaps }).then((s) => capsSaid.said(s));
     announce(allCaps ? "All caps on. Lära asks for your capitals and your small capitals, and reads both as ordinary text." : "All caps off.");
   });
 }
@@ -224,13 +267,17 @@ const penView = mountPen(must<HTMLElement>("#pen"), {
       // The record keeps it.
     }
     commit(state, { ...walk, pen });
+    void writingStore.set({ ...writingStore.now(), pen }).then((s) => penSaid.said(s));
   },
+  below: penSaid.element,
 });
+// What the all-caps switch did, under it.
+capsSwitches[0]?.closest(".hand-switch")?.after(capsSaid.element);
 
 const LEDE: Readonly<Record<string, string>> = {
   hand: "Each shape handstil fitted from your writing. Open one to tweak it, or tell the agent what looks wrong.",
   try: "Your hand writing a line, a paragraph and maths. Change the spacing beside it.",
-  pen: "How the pen writes while you train. The notebook will use it too.",
+  pen: "How the pen writes, in training and in the notebook, on all your devices.",
 };
 
 function show(moved: boolean): void {

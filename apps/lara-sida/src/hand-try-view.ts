@@ -101,6 +101,8 @@ const inkLine = (s: Stroke, profile: WidthProfile | undefined): string => stroke
 export interface PenHost {
   pen(): PenProfile;
   setPen(p: PenProfile): void;
+  /** Shown under the pen's summary: what a change did and its one offer (writing-offer.ts). */
+  readonly below?: HTMLElement;
 }
 
 export function mountPen(root: HTMLElement, host: PenHost): { show(): void; hide(): void } {
@@ -121,6 +123,13 @@ export function mountPen(root: HTMLElement, host: PenHost): { show(): void; hide
   const steadyOut = el("span", { class: "num", attrs: { "aria-hidden": "true" } });
   width.addEventListener("input", () => set({ ...host.pen(), width: Number(width.value) }));
   steady.addEventListener("input", () => set({ ...host.pen(), steady: Number(steady.value) }));
+  // Drawing a moment ahead of the pen: the notebook can; off by default, as training draws.
+  const ahead = el("button", { class: "switch", attrs: { type: "button", role: "switch", id: "pen-ahead", "aria-checked": "false", "aria-labelledby": "pen-ahead-t", "aria-describedby": "pen-ahead-n" } });
+  ahead.addEventListener("click", () => set({ ...host.pen(), predict: !host.pen().predict }));
+  const aheadRow = el("div", { class: "hand-switch pen-ahead" }, [
+    el("span", { class: "t" }, [el("b", { text: "Draw a little ahead of the pen", attrs: { id: "pen-ahead-t" } }), el("span", { class: "small muted", text: "The ink reaches the tip sooner; a guess can wobble", attrs: { id: "pen-ahead-n" } })]),
+    ahead,
+  ]);
   const pad = el("div", { class: "pen-pad", attrs: { role: "group", "aria-label": "Try the pen here" } });
   const padSvg = svgEl("svg", { "aria-hidden": "true" });
   pad.append(padSvg);
@@ -132,9 +141,11 @@ export function mountPen(root: HTMLElement, host: PenHost): { show(): void; hide
     press.box,
     el("div", { class: "hand-slider" }, [el("label", { text: "Steady the line", attrs: { for: "pen-steady" } }), steady, steadyOut]),
     el("p", { class: "small muted", text: "More steady smooths a shaky line; less draws every wobble at once, as written." }),
+    aheadRow,
     pad,
     el("div", { class: "btns" }, [clear]),
     summary,
+    ...(host.below ? [host.below] : []),
   );
   let strokes: Stroke[] = [];
   let live: SVGPathElement | null = null;
@@ -165,7 +176,8 @@ export function mountPen(root: HTMLElement, host: PenHost): { show(): void; hide
     const s = p.steady === 0 ? "as written" : Math.round(p.steady * 100) + "%";
     steadyOut.textContent = s;
     steady.setAttribute("aria-valuetext", s);
-    summary.textContent = penWords(p) + ". Kept on this device for training and, later, the notebook.";
+    ahead.setAttribute("aria-checked", String(p.predict));
+    summary.textContent = penWords(p) + ". Training and the notebook write with this pen.";
   }
   clear.addEventListener("click", () => {
     strokes = [];

@@ -178,6 +178,8 @@ export {
   type PaperDefault,
   MAX_SPEECH_PART,
   type SpeechPart,
+  MAX_WRITING_PART,
+  type WritingPart,
   readStrokeIds,
   readView,
   REGION_STATES,

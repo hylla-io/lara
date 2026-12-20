@@ -49,6 +49,7 @@ import { a11yLog, a11ySteps, proofLeanSteps, syncConflictSteps } from "./sync-an
 import { brandSteps } from "./brand.ts";
 import { speechSteps } from "./speech.ts";
 import { projectSteps } from "./projects.ts";
+import { feelSteps } from "./notebook-feel.ts";
 import { roFixesSteps } from "./ro-fixes.ts";
 import { readerRoomSteps } from "./reader-room.ts";
 
@@ -230,6 +231,9 @@ async function main(): Promise<number> {
     await speechSteps(suite, browser, shots);
     // 19. Projects in the notebook's menu, and the Explainers list by project; last, as it moves pages out of Notes.
     await projectSteps(suite, browser, server.base, shots);
+    // 20. The notebook writes like training, turns, and takes temporary guides, each on its own server:
+    // frame time on 2,000 strokes, the lift, ≡ › More › Pen, the turned page, guides, all caps read.
+    await feelSteps(suite, browser, shots);
     // 20. The host renamed to ro, and the iPad's rough spots: this device's own choices in ro's kv and in the path, the
     // .seg contrast, the agent's heading, History view and a formula's full stop, Models' open row, a late delete.
     await roFixesSteps(suite, browser, server.base, shots);

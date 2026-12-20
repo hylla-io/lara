@@ -25,7 +25,10 @@ const json = (status: number, value: unknown): Response =>
   new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 const problem = (status: number, error: string, message: string): Response => json(status, { error, message });
 
-export const isHandPath = (path: string): boolean => path === API_HAND || path === API_HAND_TRACE || path === API_HAND_ADVISE;
+/** "Tell the agent" (hand-tweak.ts), mounted here when the server gives it an agent. */
+export const API_HAND_TWEAK = "/api/hand/tweak";
+
+export const isHandPath = (path: string): boolean => path === API_HAND || path === API_HAND_TRACE || path === API_HAND_ADVISE || path === API_HAND_TWEAK;
 
 /** The largest body of PUT /api/hand and POST /api/hand/advise: a full hand and progress, with room for the JSON around them. */
 export const MAX_HAND_BODY = MAX_HAND_BYTES + MAX_PROGRESS_BYTES + 64 * 1024;
@@ -43,6 +46,8 @@ export interface HandApiDeps {
   readonly store: HandStore;
   readonly reader: Reader;
   readonly log: (line: string) => void;
+  /** POST /api/hand/tweak (hand-tweak.ts createHandTweakApi); left out, that path is not found. */
+  readonly tweak?: { post(path: string, raw: string): Promise<Response | null> };
 }
 
 function parse(raw: string): { ok: true; body: unknown } | { ok: false } {
@@ -145,6 +150,7 @@ export function createHandApi(deps: HandApiDeps): HandApi {
       return guarded(async () => json(200, await deps.store.get()));
     },
     async post(path, raw) {
+      if (path === API_HAND_TWEAK) return deps.tweak ? deps.tweak.post(path, raw) : null;
       if (path !== API_HAND_TRACE && path !== API_HAND_ADVISE) return null;
       const parsed = parse(raw);
       if (!parsed.ok) return problem(400, "bad-request", "the body is not JSON");

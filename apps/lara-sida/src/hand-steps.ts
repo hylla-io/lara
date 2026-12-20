@@ -20,7 +20,7 @@ export const START_HASH = "#start";
 
 export const PLACE_LABEL: Readonly<Record<Exclude<HandPlace, "start">, string>> = {
   walk: "Train",
-  hand: "Your hand",
+  hand: "Letters",
   try: "Try it",
   pen: "Pen and tip",
 };
@@ -66,7 +66,7 @@ export function startOffer(o: { readonly done: number; readonly total: number; r
   const gist = o.letters === 0 ? "Nothing written yet" : o.letters + (o.letters === 1 ? " shape" : " shapes") + " from your writing";
   if (o.done === 0) return { button: "Start training", gist };
   if (o.done >= o.total) return { button: "Train some more", gist };
-  return { button: "Go on training", gist: gist + " · " + o.done + " of " + o.total + " done" };
+  return { button: "Continue training", gist: gist + " · " + o.done + " of " + o.total + " done" };
 }
 
 /** The words for the walk's progress, for a screen reader: "3 of 34". */
@@ -76,17 +76,17 @@ export const progressWords = (done: number, total: number): string => Math.min(d
 export const FITTED_BY = "Lära";
 
 /**
- * "The shape Lära (handstil) fitted": the eyebrow over one letter, where the fitted shape is first shown. The one place
- * handstil is named; every other screen says Lära.
+ * The lede of Letters, where the fitted shapes are first shown: the one place handstil is named (as "Lära (handstil)");
+ * every other screen, a letter's own page too, says plain Lära.
  */
-export const FITTED_SHAPE = "The shape Lära (handstil) fitted";
+export const LETTERS_LEDE = "The shapes Lära (handstil) fitted from your writing. Open one to change it.";
 
 /**
  * The words under one letter's figure. With one writing the fitted shape is that writing, so the
  * dark line covers the grey one: the words say so, and never promise a grey line that cannot show.
  */
 export function figureKeyWords(writings: number): string {
-  if (writings <= 0) return "The dark line is the shape " + FITTED_BY + " fitted.";
-  if (writings === 1) return "The dark line is your one writing, as " + FITTED_BY + " fitted it. Write it again to see your writings side by side.";
-  return "Thin grey lines are your " + writings + " writings; the dark line is the shape " + FITTED_BY + " fitted.";
+  if (writings <= 0) return "Dark line: the fitted shape.";
+  if (writings === 1) return "Dark line: your one writing, as fitted.";
+  return "Thin grey lines: your " + writings + " writings. Dark line: the fitted shape.";
 }

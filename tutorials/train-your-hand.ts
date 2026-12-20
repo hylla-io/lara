@@ -50,7 +50,7 @@ export default tutorial({
           },
         },
         {
-          say: "Change them any time under Your hand.",
+          say: "Change them any time under Letters.",
           hold: 300,
           do: async (_page, kit) => {
             await kit.see('#start a.row[href="#hand"]');
@@ -216,7 +216,7 @@ export default tutorial({
             kit.check(put.ok(), "the walk was not kept: " + put.status());
             await kit.go("/hand.html#walk");
             await page.locator("#walk:not([hidden])").waitFor();
-            await kit.see("#walk-say");
+            await kit.see(".walk-done");
           },
         },
         {
@@ -244,7 +244,7 @@ export default tutorial({
       beats: [
         { say: "Stop whenever you like." },
         {
-          say: "The cross under Next stops here, and shows your hand, built from what you wrote.",
+          say: "The cross at the top left stops here, and shows your hand, built from what you wrote.",
           hold: 600,
           do: async (page, kit) => {
             await kit.tap(".walk-close");

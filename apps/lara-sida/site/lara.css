@@ -969,3 +969,9 @@ span.bmath{display:block}
 .p-tutor .composer .xr-under .goes{margin:0;flex:0 1 auto}
 .p-tutor .composer .xr-under #explain{min-height:44px;padding:0;border:0;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 .p-tutor .composer .xr-under #explain[hidden]{display:none}
+
+/* ---- one slider look: the Pen and Eraser panels' dragged size (size-slider.ts) drawn as the hand pages' ranges are
+   (hand.css .hand-slider): a thin track, the fill in the one accent, a plain white thumb; the label over it centred ---- */
+.size-track{width:4px;background:var(--line-2)}
+.size-thumb{background:#fff;border:1px solid var(--line-2);box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.size-label{max-width:6.5em;text-align:center;line-height:1.2}

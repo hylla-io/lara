@@ -12,16 +12,20 @@
  * go" (hand-shift.ts): after a lift near the right or bottom edge the view glides on to the next
  * writing space, never while the pen is down, and jumps under reduced motion.
  *
- * One small tool cluster on the side away from the writing hand (hand-walk-tools.ts): the pen,
- * the eraser with its dragged size, Undo and Redo; Again, Next and ✕ below it; the turn handle at
- * the bottom. A palm or a stray finger that lands while the Pencil is down, or just after it lifts,
- * never presses a control. Keys: arrows move the page, + and − change the writing size, [ and ]
- * turn it, Ctrl or ⌘ Z undoes and with Shift redoes, E and P choose the eraser and the pen.
+ * The screen is laid out as a full-screen editor: the prompt sits in a band across the top that no
+ * ink and no panel enters (the writing surface starts under it), with ✕ at its top left and the
+ * turn handle at its top right; the tools are the notebook's pill (hand-walk-tools.ts) on the side
+ * away from the writing hand, and on a phone along the bottom; Write again and Next sit at the
+ * bottom right, where a line of writing ends. The ruled lines keep equal margins left and right. A
+ * palm or a stray finger that lands while the Pencil is down, or just after it lifts, never presses
+ * a control. Keys: arrows move the page, + and − change the writing size, [ and ] turn it, Ctrl or
+ * ⌘ Z undoes and with Shift redoes, E and P choose the eraser and the pen.
  *
- * Training has an end, and a way on: at "That is the whole walk", "See my hand" is the one primary
- * action, and two quiet ones go on writing: "Keep writing" (line after line from a longer pool,
- * hand-more.ts) and "Write my own text" (typed or said; each sentence or line is a prompt). Each line
- * written then teaches the hand as the walk's own do; ✕ stops at any time and shows the hand.
+ * Training has an end, and a way on: one centred block says "Your hand is ready.", with "See my
+ * hand" the one primary action and two buttons that go on writing: "Keep writing" (line after line
+ * from a longer pool, hand-more.ts) and "Write my own text" (typed or said, asked a sentence at a
+ * time). No line and no tools show there, as nothing is written there. Each line written after the
+ * walk teaches the hand as the walk's own do; ✕ stops at any time and shows the hand.
  */
 import type { TrainerState } from "handstil/trainer";
 import { attachPen, type PenAttachment } from "linje/pen";
@@ -74,9 +78,11 @@ export interface WalkView {
 }
 
 const INK = "#1b1a18";
-/** Screen pixels kept clear before a line's start, on the side the controls are on and the other. */
-const MARGIN_CONTROLS = 92;
-const MARGIN_OTHER = 24;
+/** Screen pixels kept clear on each side of a line: past the pill on a wide screen, the edge's own margin on a phone. */
+const MARGIN_WIDE = 84;
+const MARGIN_PHONE = 16;
+/** Narrower than this, the pill lies along the bottom (hand.css says the same). */
+const PHONE_WIDTH = 600;
 /** Where the first line's baseline sits, as a share of the stage's height. */
 const FIRST_LINE_AT = 0.45;
 
@@ -108,18 +114,20 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
   const say = el("p", { class: "walk-say", attrs: { id: "walk-say" } });
   const text = el("p", { class: "walk-text", attrs: { id: "walk-text", tabindex: "-1" } });
   const why = el("p", { class: "walk-why" });
-  // At the end of the walk, two quiet ways on: more lines from a longer pool, or the person's own text.
-  const keepBtn = el("button", { class: "btn quiet walk-keep", text: "Keep writing", attrs: { type: "button" } });
-  const ownBtn = el("button", { class: "btn quiet walk-own-open", text: "Write my own text", attrs: { type: "button", "aria-expanded": "false", "aria-controls": "walk-own" } });
-  const endBox = el("div", { class: "walk-end" }, [keepBtn, ownBtn]);
-  endBox.hidden = true;
+  // At the end of the walk: one centred block, "See my hand" its one primary action, and two buttons that go on writing:
+  // more lines from a longer pool, or the person's own text.
+  const doneH = el("h2", { class: "walk-done-h", text: "Your hand is ready.", attrs: { id: "walk-done-h", tabindex: "-1" } });
+  const see = el("button", { class: "btn primary lg walk-see", text: "See my hand", attrs: { type: "button" } });
+  const keepBtn = el("button", { class: "btn walk-keep", text: "Keep writing", attrs: { type: "button" } });
+  const ownBtn = el("button", { class: "btn walk-own-open", text: "Write my own text", attrs: { type: "button", "aria-expanded": "false", "aria-controls": "walk-own" } });
+  const endBox = el("div", { class: "btns walk-end" }, [keepBtn, ownBtn]);
   const ownSay = el("textarea", { attrs: { id: "walk-own-say", rows: "3", maxlength: "2000", placeholder: "A few sentences you like to write" } });
   const ownUse = el("button", { class: "btn", text: "Write it", attrs: { type: "submit" } });
   const ownField = el("div", { class: "field" }, [ownSay, ownUse]);
   const ownStatus = el("p", { class: "small walk-own-status", attrs: { role: "status" } });
-  const ownCancel = el("button", { class: "btn quiet", text: "Cancel", attrs: { type: "button" } });
+  const ownCancel = el("button", { class: "btn", text: "Cancel", attrs: { type: "button" } });
   const ownForm = el("form", { class: "walk-own", attrs: { id: "walk-own", "aria-labelledby": "walk-own-l" } }, [
-    el("label", { text: "Type or say your own text. Each sentence or line is one prompt.", attrs: { id: "walk-own-l", for: "walk-own-say" } }),
+    el("label", { text: "Type or say a few sentences. Lära asks for them one at a time.", attrs: { id: "walk-own-l", for: "walk-own-say" } }),
     ownField,
     ownStatus,
     el("div", { class: "btns" }, [ownCancel]),
@@ -127,16 +135,19 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
   ownForm.hidden = true;
   // Say it instead of typing: the same microphone as every other box (speech-button.ts).
   mountSpeechButton(ownSay, { before: ownUse, after: ownField });
-  const top = el("header", { class: "walk-top" }, [say, text, why, endBox, ownForm]);
+  const done = el("section", { class: "walk-done", attrs: { "aria-labelledby": "walk-done-h" } }, [doneH, el("div", { class: "btns walk-see-row" }, [see]), endBox, ownForm]);
+  done.hidden = true;
   const keys = el("p", { class: "sr", attrs: { id: "walk-keys" }, text: "Arrow keys move the page; plus and minus change the writing size; [ and ] turn it. Control or Command Z undoes, with Shift redoes. E is the eraser, P the pen." });
   const close = el("button", { class: "walk-close", text: "✕", attrs: { type: "button", "aria-label": "Stop here and see my hand" } });
   const next = el("button", { class: "btn primary walk-next", text: "Next", attrs: { type: "button" } });
-  const again = el("button", { class: "btn walk-again", text: "Again", attrs: { type: "button" } });
-  const controls = el("div", { class: "walk-controls" }, [close, next, again]);
+  const again = el("button", { class: "btn walk-again", text: "Write again", attrs: { type: "button" } });
+  const controls = el("div", { class: "walk-controls" }, [again, next]);
   const handle = el("button", { class: "walk-handle", attrs: { type: "button", role: "slider", "aria-label": "Turn the page", "aria-valuemin": "-180", "aria-valuemax": "180" } });
-  handle.append(svgIcon());
-  const upright = el("button", { class: "btn quiet walk-upright", text: "Upright", attrs: { type: "button" } });
-  const turnBox = el("div", { class: "walk-turn" }, [handle, upright]);
+  handle.append(svgIcon(), el("span", { class: "turn-word", text: "Turn", attrs: { "aria-hidden": "true" } }));
+  const upright = el("button", { class: "btn walk-upright", text: "Upright", attrs: { type: "button" } });
+  const turnBox = el("div", { class: "walk-turn" }, [upright, handle]);
+  // The band across the top: ✕ at its left, the turn at its right, the prompt between; the surface starts under it.
+  const top = el("header", { class: "walk-top" }, [close, turnBox, say, text, why]);
   const toastEl = el("p", { class: "walk-toast", attrs: { "aria-hidden": "true" } });
   toastEl.hidden = true;
 
@@ -208,8 +219,27 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
     undo: () => void undo(),
     redo: () => void redo(),
   });
-  const side = el("div", { class: "walk-side" }, [tools.element]);
-  root.replaceChildren(progress, stage, top, side, controls, turnBox, toastEl, keys);
+  root.replaceChildren(progress, top, stage, tools.element, tools.panels, controls, done, toastEl, keys);
+
+  // ---- the layout: the band's height, the pill's side and way, the lines' margins ---------------
+
+  const phone = (): boolean => innerWidth < PHONE_WIDTH;
+  function layout(): void {
+    const p = phone();
+    root.dataset.layout = p ? "phone" : "wide";
+    tools.orient(p ? "horizontal" : "vertical");
+    tools.element.dataset.side = root.dataset.side ?? "left";
+    root.style.setProperty("--band", Math.round(top.getBoundingClientRect().height) + "px");
+  }
+  /** The room kept on each side of a line, the same left and right: past the pill, or a phone's edge margin. */
+  function lineMargin(): number {
+    if (phone()) return MARGIN_PHONE;
+    const pill = tools.element.getBoundingClientRect();
+    const s = stage.getBoundingClientRect();
+    if (pill.width === 0 || s.width === 0) return MARGIN_WIDE;
+    const clear = root.dataset.side === "right" ? s.right - pill.left : pill.right - s.left;
+    return Math.max(MARGIN_PHONE, Math.ceil(clear + 16));
+  }
 
   // ---- the sheet and the view ------------------------------------------------------------------
 
@@ -279,7 +309,7 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
     };
     glideFrame = requestAnimationFrame(stepGlide);
   }
-  const margin = (): number => (root.dataset.side === "left" ? MARGIN_CONTROLS : MARGIN_OTHER) / view.scale;
+  const margin = (): number => lineMargin() / view.scale;
   const shift = createLiftShift({
     clock: { set: (fn, ms) => window.setTimeout(fn, ms), clear: (id) => window.clearTimeout(id) },
     decide() {
@@ -487,7 +517,7 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
     if (planned !== null) return planned;
     if (extra?.kind === "own" && extra.queue.length > 0) return extra.queue[0]!;
     if (extra?.kind === "more") {
-      const width = lineWidthFor(stageSize.width, clampZoom(host.walk().zoom), WALK_X_HEIGHT, MARGIN_CONTROLS + MARGIN_OTHER);
+      const width = lineWidthFor(stageSize.width, clampZoom(host.walk().zoom), WALK_X_HEIGHT, 2 * lineMargin());
       const d = nextMore(moreUsed, undefined, (p) => fitsLines(p, width, WALK_X_HEIGHT, host.state().hand.metrics));
       moreUsed = d.used;
       return d.prompt;
@@ -508,15 +538,25 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
     root.dataset.side = controlsSide(host.walk().setup.handed);
     const p = progressOf(host.plan(), host.walk());
     bar.style.width = (p.fraction * 100).toFixed(1) + "%";
+    const end = prompt === null;
+    // The end is one block of its own: no band, no line, no tools, nothing to write on.
+    done.hidden = !end;
+    top.hidden = end;
+    stage.hidden = end;
+    tools.element.hidden = end;
+    controls.hidden = end;
+    root.toggleAttribute("data-end", end);
+    root.setAttribute("aria-labelledby", end ? "walk-done-h" : "walk-say");
+    if (end) tools.closePanel();
+    tools.element.dataset.side = root.dataset.side;
     const words = prompt === null ? "your hand" : prompt.text;
-    const width = promptLineWidth(words, stageSize.width, zoom, WALK_X_HEIGHT, MARGIN_CONTROLS + MARGIN_OTHER);
+    const width = promptLineWidth(words, stageSize.width, zoom, WALK_X_HEIGHT, 2 * lineMargin());
     lines = walkLines(words, width, WALK_X_HEIGHT, host.state().hand.metrics);
     if (prompt === null) {
-      say.textContent = "That is the whole walk";
-      text.textContent = "Your hand is ready to see.";
+      say.textContent = "";
+      text.textContent = "";
       text.classList.remove("small-caps", "math", "lines");
       why.textContent = "";
-      next.textContent = "See my hand";
     } else if (isExtra(prompt)) {
       say.textContent = PART_WORDS[prompt.part] + (extra?.kind === "own" ? " · " + progressWords(extra.total - extra.queue.length, extra.total) : "");
       text.textContent = lines.map((l) => l.text).join("\n");
@@ -524,7 +564,6 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       text.classList.toggle("math", prompt.role === "math");
       text.classList.toggle("lines", lines.length > 1);
       why.textContent = "";
-      next.textContent = "Next";
     } else {
       say.textContent = PART_WORDS[prompt.part] + " · " + progressWords(p.done, p.total);
       // The prompt broken as its lines are, so each line's words are plain to see.
@@ -533,13 +572,18 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       text.classList.toggle("math", prompt.role === "math");
       text.classList.toggle("lines", lines.length > 1);
       why.textContent = prompt.why ?? "";
-      next.textContent = "Next";
     }
     why.hidden = why.textContent === "";
     endBox.hidden = prompt !== null || !ownForm.hidden;
     if (prompt !== null) showOwn(false);
+    // The band's height is known once its words are in; the surface under it is measured again.
+    layout();
+    measure();
     sheet = sheetFor(stageSize, angle);
-    const startX = root.dataset.side === "left" ? MARGIN_CONTROLS : MARGIN_OTHER;
+    // Equal margins: a line that fits is centred; a longer one starts at the margin and the page moves along it.
+    const m = lineMargin();
+    const shown = (lines[0]!.x1 - lines[0]!.x0) * zoom;
+    const startX = shown <= stageSize.width - 2 * m ? Math.round((stageSize.width - shown) / 2) : m;
     view = viewShowing({ x: lines[0]!.x0, y: lines[0]!.baseline }, { x: startX, y: Math.round(stageSize.height * FIRST_LINE_AT) }, zoom, sheet, stageSize);
     placeSheet();
     drawGuides();
@@ -575,8 +619,11 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       if (r.unsure.length > 0) announce(r.unsure.map((u) => u.words).join(" ") + " I will ask for those alone.");
     }
     show();
-    text.focus({ preventScroll: true });
+    focusPrompt();
   }
+
+  /** The focus on what is asked now: the prompt's words, or the end's heading (no ring: the page put it there). */
+  const focusPrompt = (): void => (prompt === null ? doneH : text).focus({ preventScroll: true });
 
   /** The ink of this prompt, line by line, as the hand takes it in. */
   function writtenLines(): { text: string; strokes: Stroke[]; guides: { baseline: number; xHeight: number } }[] {
@@ -621,7 +668,7 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
     ownSay.value = "";
     showOwn(false);
     show();
-    announce(queue.length === 1 ? "Your text is one prompt." : "Your text is " + queue.length + " prompts.");
+    announce(queue.length === 1 ? "Your text is one sentence." : "Your text is " + queue.length + " sentences.");
     text.focus({ preventScroll: true });
   });
 
@@ -639,7 +686,7 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       return [...range.getClientRects()].map((r) => ({ x: r.left, y: r.top, w: r.width, h: r.height }));
     });
   const keptOut = (e: PointerEvent): boolean => insideAny(e.clientX, e.clientY, overlays?.rects() ?? []) || insideAny(e.clientX, e.clientY, wordsOver());
-  const onControls = (t: EventTarget | null): boolean => t instanceof Node && (controls.contains(t) || turnBox.contains(t) || side.contains(t) || endBox.contains(t) || ownForm.contains(t));
+  const onControls = (t: EventTarget | null): boolean => t instanceof Node && (controls.contains(t) || top.contains(t) || tools.element.contains(t) || tools.panels.contains(t) || done.contains(t));
   const onDownAnywhere = (e: PointerEvent): void => {
     downType = e.pointerType;
     if (stage.contains(e.target as Node) && keptOut(e)) {
@@ -694,6 +741,7 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
   root.addEventListener("click", onClickAnywhere, true);
 
   next.addEventListener("click", onNext);
+  see.addEventListener("click", () => host.leave());
   again.addEventListener("click", () => {
     setInk(clearInk(ink));
     announce("Cleared. Write it again, or undo to bring it back.");
@@ -805,6 +853,7 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
 
   const onResize = (): void => {
     if (!open) return;
+    layout();
     measure();
     placeSheet();
   };
@@ -854,7 +903,7 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
       });
       addEventListener("resize", onResize);
       show();
-      text.focus({ preventScroll: true });
+      focusPrompt();
     },
     close() {
       if (!open) return;

@@ -1,9 +1,10 @@
 /**
- * "Your hand": every shape Lära fitted from the person's writing, and one letter opened to
- * tweak it. The letter's page shows the person's writings under the fitted shape ("The shape Lära
- * (handstil) fitted"), and the tools: rub out part of it and draw that part again, write it again,
- * three plain sliders (lean, roundness, size), Undo, and "Tell the agent" (words become bounded
- * tweaks, shown before and after, with Undo). Every change is kept so the next fit honours it.
+ * "Letters": every shape Lära fitted from the person's writing, and one letter opened to change
+ * it. The letter's page shows the person's writings under the fitted shape, and the tools: erase
+ * part of it and draw that part again, write it again, three plain sliders (lean, roundness, size),
+ * Undo, and "Describe a change" (words become bounded tweaks, shown before and after in one card
+ * with its Undo; the model it goes to is said once beside the box, what it cost after). Every
+ * change is kept so the next fit honours it.
  */
 import { applyAdjustments, type GlyphPath, type Hand, normaliseSample, type RubOut, tweakWords, write } from "handstil";
 import { type Stroke, strokePath, type WidthProfile } from "linje";
@@ -12,10 +13,10 @@ import { announce, el } from "./dom.ts";
 import { adjust, applyTweaks, type Edited, patch, SLIDERS, sliderMove, sliders, type Sliders } from "./hand-edit.ts";
 import { svgEl } from "./hand-ink.ts";
 import { FITTED_BY, figureKeyWords, glyphHash, keyLabel } from "./hand-steps.ts";
-import { API_HAND_TWEAK, parseTweakReply, tweakBody, tweakFailure } from "./hand-tweak-api.ts";
+import { API_HAND_TWEAK, parseTweakReply, tweakBody, tweakCostWords, tweakFailure } from "./hand-tweak-api.ts";
+import { mountSends } from "./hand-sends.ts";
 import { charOfKey, ownKeys, type WalkRecord } from "./hand-walk.ts";
 import { send } from "./transport.ts";
-import { costWords } from "./tutor-data.ts";
 import { mountSpeechButton } from "./speech-button.ts";
 import { mountPadTurn, sameSizeSheet, viewBoxPoint } from "./pad-turn.ts";
 
@@ -68,22 +69,23 @@ export function writtenSvg(hand: Hand, text: string, options: { seed?: number; s
 
 const strokeD = (s: Stroke, profile: WidthProfile): string => strokePath(s, { profile }).d;
 
-/** "Tell the agent": words to bounded tweaks, applied with a before and after and Undo. */
+/** "Describe a change": words to bounded tweaks, applied with a before and after and Undo. */
 function agentBox(host: HandHost, glyph: () => string | null): HTMLElement {
   const say = el("textarea", { attrs: { id: "agent-say", rows: "2", maxlength: "1000", placeholder: "the a is too round, more space between words" } });
   const ask = el("button", { class: "btn", text: "Ask", attrs: { type: "submit" } });
   const form = el("form", { class: "field agent-form" }, [el("label", { class: "sr", text: "What should change in your hand?", attrs: { for: "agent-say" } }), say, ask]);
   // Say it instead of typing: the same microphone as every other box (speech-button.ts).
   mountSpeechButton(say, { before: ask, after: form });
-  const goes = el("p", { class: "goes small muted", text: "Your words and your hand's shapes go to the model you chose for the agent on the page in Settings › Models, through Lära on your Mac. What it cost shows after." });
+  const goes = mountSends("agent", "Your words and your hand's shapes go to");
   const status = el("p", { class: "agent-status", attrs: { role: "status" } });
   const explain = el("p", { class: "agent-explain" });
   const list = el("ul", { class: "agent-tweaks small", attrs: { "aria-label": "What changed" } });
   const before = el("figure", { class: "agent-fig" });
   const after = el("figure", { class: "agent-fig" });
   const cost = el("p", { class: "small muted agent-cost" });
-  const undoIt = el("button", { class: "btn quiet", text: "Undo this", attrs: { type: "button" } });
-  const result = el("div", { class: "agent-result" }, [explain, list, el("div", { class: "agent-pair" }, [before, after]), cost, el("div", { class: "btns" }, [undoIt])]);
+  const undoIt = el("button", { class: "btn", text: "Undo this", attrs: { type: "button" } });
+  // The reply in a card of its own, apart from the box and its line; its Undo inside it.
+  const result = el("div", { class: "agent-result", attrs: { role: "group", "aria-label": "What changed" } }, [explain, list, el("div", { class: "agent-pair" }, [before, after]), el("div", { class: "agent-foot" }, [cost, undoIt])]);
   result.hidden = true;
   let busy = false;
   form.addEventListener("submit", (e) => {
@@ -97,7 +99,7 @@ function agentBox(host: HandHost, glyph: () => string | null): HTMLElement {
     }
     busy = true;
     ask.disabled = true;
-    status.textContent = "Asking the agent…";
+    status.textContent = "Asking…";
     result.hidden = true;
     const hand = host.state().hand;
     void (async () => {
@@ -124,12 +126,15 @@ function agentBox(host: HandHost, glyph: () => string | null): HTMLElement {
       const shown = previewText(reply.tweaks.map((t) => t.glyph));
       const was = host.hand();
       if (!host.edit((s, w) => applyTweaks(s, w, reply.tweaks))) return;
-      status.textContent = "Changed. Before and after are below.";
+      // The card says what changed; the status line is for waiting and for what went wrong.
+      status.textContent = "";
+      announce("Changed. Before and after are shown.");
       explain.textContent = reply.explain;
+      explain.hidden = reply.explain === "";
       list.replaceChildren(...reply.tweaks.map((t) => el("li", { text: tweakWords({ ...t, glyph: t.glyph === null ? null : keyLabel(t.glyph) }) })));
       before.replaceChildren(writtenSvg(was, shown, { label: "Before: " + shown, size: 30 }), el("figcaption", { class: "small muted", text: "Before" }));
       after.replaceChildren(writtenSvg(host.hand(), shown, { label: "After: " + shown, size: 30 }), el("figcaption", { class: "small muted", text: "After" }));
-      cost.textContent = costWords(reply.cost) ?? "";
+      cost.textContent = tweakCostWords(reply.cost) ?? "";
       cost.hidden = cost.textContent === "";
       result.hidden = false;
     })();
@@ -140,7 +145,7 @@ function agentBox(host: HandHost, glyph: () => string | null): HTMLElement {
     status.textContent = "Undone.";
     say.focus();
   });
-  return el("section", { class: "sect agent", attrs: { "aria-labelledby": "agent-h" } }, [el("h2", { class: "sect-h", text: "Tell the agent", attrs: { id: "agent-h" } }), form, goes, status, result]);
+  return el("section", { class: "sect agent", attrs: { "aria-labelledby": "agent-h" } }, [el("h2", { class: "sect-h", text: "Describe a change", attrs: { id: "agent-h" } }), form, goes, status, result]);
 }
 
 function previewText(glyphs: readonly (string | null)[]): string {
@@ -157,7 +162,8 @@ export interface ReviewView {
 export function mountReview(root: HTMLElement, host: HandHost): ReviewView {
   // ---- the whole hand --------------------------------------------------------------------------
   const lineFig = el("div", { class: "hand-line" });
-  const lettersH = el("h2", { class: "sect-h", text: "Letters", attrs: { id: "letters-h" } });
+  // The page is Letters: its letters' row is not named again on screen (a screen reader hears its name).
+  const lettersH = el("h2", { class: "sr", text: "Letters", attrs: { id: "letters-h" } });
   const letters = el("ul", { class: "chips hand-chips", attrs: { "aria-labelledby": "letters-h" } });
   const mathsH = el("h2", { class: "sect-h", text: "Maths", attrs: { id: "maths-h" } });
   const maths = el("ul", { class: "chips hand-chips", attrs: { "aria-labelledby": "maths-h" } });
@@ -174,16 +180,17 @@ export function mountReview(root: HTMLElement, host: HandHost): ReviewView {
   const rubMarks = svgEl("g", { class: "glyph-rub" });
   const drawnG = svgEl("g", { class: "glyph-drawn" });
   const figKey = el("p", { class: "small muted", attrs: { id: "glyph-key" } });
-  const redrawBtn = el("button", { class: "btn", text: "Rub out and redraw", attrs: { type: "button", "aria-pressed": "false" } });
-  const againBtn = el("button", { class: "btn", text: "Write it again", attrs: { type: "button" } });
-  const undoBtn = el("button", { class: "btn quiet", text: "Undo", attrs: { type: "button" } });
+  const redrawBtn = el("button", { class: "btn", text: "Erase and redraw", attrs: { type: "button", "aria-pressed": "false" } });
+  const againBtn = el("button", { class: "btn", text: "Write again", attrs: { type: "button" } });
+  const undoBtn = el("button", { class: "btn", text: "Undo", attrs: { type: "button" } });
   const tools = el("div", { class: "btns" }, [redrawBtn, againBtn, undoBtn]);
-  const modeRub = el("button", { text: "Rub out", attrs: { type: "button", "aria-pressed": "true" } });
-  const modeDraw = el("button", { text: "Draw", attrs: { type: "button", "aria-pressed": "false" } });
+  // The same two tools as the walk's: the Eraser and the Pen.
+  const modeRub = el("button", { text: "Eraser", attrs: { type: "button", "aria-pressed": "true" } });
+  const modeDraw = el("button", { text: "Pen", attrs: { type: "button", "aria-pressed": "false" } });
   const useBtn = el("button", { class: "btn primary", text: "Use this", attrs: { type: "button" } });
-  const cancelBtn = el("button", { class: "btn quiet", text: "Cancel", attrs: { type: "button" } });
-  const redrawHelp = el("p", { class: "small muted", text: "Rub out the part that is wrong, then draw it again on the shape. Your writings are not changed." });
-  const redrawBar = el("div", { class: "glyph-redraw" }, [redrawHelp, el("div", { class: "seg", attrs: { role: "group", "aria-label": "Rub out or draw" } }, [modeRub, modeDraw]), el("div", { class: "btns" }, [useBtn, cancelBtn])]);
+  const cancelBtn = el("button", { class: "btn", text: "Cancel", attrs: { type: "button" } });
+  const redrawTools = el("div", { class: "glyph-redraw-tools" }, [el("div", { class: "seg", attrs: { role: "group", "aria-label": "Eraser or pen" } }, [modeRub, modeDraw])]);
+  const redrawBar = el("div", { class: "glyph-redraw" }, [redrawTools, el("div", { class: "btns" }, [useBtn, cancelBtn])]);
   redrawBar.hidden = true;
   const slider = (which: keyof Sliders, label: string, unit: (v: number) => string) => {
     const lim = SLIDERS[which];
@@ -238,7 +245,7 @@ export function mountReview(root: HTMLElement, host: HandHost): ReviewView {
       drawLetter();
     },
   });
-  redrawBar.insertBefore(turn.element, redrawBar.lastElementChild);
+  redrawTools.append(turn.element);
 
   const agent = agentBox(host, () => key);
   root.replaceChildren(overview, letter, agent);
@@ -367,7 +374,7 @@ export function mountReview(root: HTMLElement, host: HandHost): ReviewView {
     const k = key;
     if (k === null) return;
     if (rubbed.length === 0 && drawn.length === 0) {
-      announce("Rub out or draw something first.");
+      announce("Erase or draw something first.");
       return;
     }
     const r = rubbed;

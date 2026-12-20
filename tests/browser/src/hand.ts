@@ -110,7 +110,7 @@ export async function handSteps(suite: SuiteType, page: Page, base: string, watc
     noErrors(watch, "opening /hand.html");
   });
 
-  await suite.step("hand: the walk fills the screen with the prompt, its lines, and only the pen, Next and ✕ on the left", async () => {
+  await suite.step("hand: the walk fills the screen: the prompt in a band of its own with ✕ at its left and the turn at its right, the pen in the notebook's pill, Next at the bottom right, the line's margins equal", async () => {
     await page.click("#start-train");
     await page.locator("#walk:not([hidden])").waitFor();
     const box = await page.locator("#walk").boundingBox();
@@ -119,19 +119,37 @@ export async function handSteps(suite: SuiteType, page: Page, base: string, watc
     assert((await promptText(page)) === "the", "the first prompt is " + (await promptText(page)));
     assert((await page.locator(".walk-guides line").count()) === 4, "not four guide lines");
     const shown = await page.locator("#walk button:visible").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim() ?? ""));
-    assert(JSON.stringify(shown) === JSON.stringify(["Write with the pen", "Stop here and see my hand", "Next", "Turn the page"]), "the walk shows " + shown.join(", "));
-    const next = await page.locator(".walk-next").boundingBox();
-    assert(next !== null && next.x + next.width < view.width / 4, "Next is not on the side away from a right hand");
+    assert(JSON.stringify(shown) === JSON.stringify(["Stop here and see my hand", "Turn the page", "Write with the pen", "Next"]), "the walk shows " + shown.join(", "));
+    // Close at the top left, as every full-screen editor has it; Next at the bottom right, where a line of writing ends.
+    const close = (await page.locator(".walk-close").boundingBox())!;
+    assert(close.x < 40 && close.y < 40, "✕ is not at the top left: " + JSON.stringify(close));
+    const next = (await page.locator(".walk-next").boundingBox())!;
+    assert(next.x > view.width * 0.75 && next.y > view.height * 0.85, "Next is not at the bottom right: " + JSON.stringify(next));
+    // The tools are the notebook's pill, its look and all.
+    assert(await page.locator("#walk .toolpill .tool.walk-pen").isVisible(), "the walk's tools are not the notebook's pill");
+    // The prompt's band: nothing of the surface, no ink and no line, reaches into it.
+    const band = (await page.locator(".walk-top").boundingBox())!;
+    const stage = (await page.locator(".walk-stage").boundingBox())!;
+    assert(stage.y >= band.y + band.height - 0.5, "the writing surface starts inside the prompt's band");
+    assert((await page.locator(".walk-stage").evaluate((s) => getComputedStyle(s).overflow)) === "hidden", "ink can leave the writing surface");
+    // The line keeps the same room at its left and its right, clear of the pill.
+    const line = (await page.locator(".walk-line .walk-base").boundingBox())!;
+    const pill = (await page.locator("#walk .toolpill").boundingBox())!;
+    const left = line.x - stage.x;
+    const right = stage.x + stage.width - (line.x + line.width);
+    assert(Math.abs(left - right) <= 4, "the line's margins differ: " + left.toFixed(0) + " at the left, " + right.toFixed(0) + " at the right");
+    assert(line.x >= pill.x + pill.width + 8, "the line runs under the pill");
     assert(await page.locator("#app").evaluate((a) => (a as HTMLElement).inert), "the page under the walk is not inert");
     noErrors(watch, "opening the walk");
   });
 
-  await suite.step("hand: a written word is taken in, Again shows, and Next asks for the next word", async () => {
+  await suite.step("hand: a written word is taken in, Write again shows, and Next asks for the next word", async () => {
     await writeCurrent(page);
     assert((await page.locator(".walk-ink path").count()) > 2, "the writing did not draw");
+    assert((await page.textContent(".walk-again")) === "Write again", "the button reads " + (await page.textContent(".walk-again")));
     await page.click(".walk-again");
-    await eventually("Again cleared the writing", async () => (await page.locator(".walk-ink path").count()) === 0);
-    assert(await page.locator(".walk-again").isHidden(), "Again shows with nothing written");
+    await eventually("Write again cleared the writing", async () => (await page.locator(".walk-ink path").count()) === 0);
+    assert(await page.locator(".walk-again").isHidden(), "Write again shows with nothing written");
     const was = await writeAndNext(page);
     assert(was === "the" && (await promptText(page)) === "and", "the walk went from " + was + " to " + (await promptText(page)));
     await eventually("t, h and e saved as trained", async () => {
@@ -199,7 +217,7 @@ export async function handSteps(suite: SuiteType, page: Page, base: string, watc
     await page.click(".walk-close");
     await page.locator("#walk").waitFor({ state: "hidden" });
     assert(new URL(page.url()).hash === "#hand", "✕ went to " + page.url());
-    assert((await page.textContent("#place-h")) === "Your hand", "the heading: " + (await page.textContent("#place-h")));
+    assert((await page.textContent("#place-h")) === "Letters", "the heading: " + (await page.textContent("#place-h")));
     const chips = await page.locator(".glyph-chip").allTextContents();
     for (const c of ["t", "h", "e"]) assert(chips.includes(c), "the hand has no " + c + ": " + chips.join(" "));
     assert(await page.locator(".hand-line svg path").first().isVisible(), "no line written in the hand");

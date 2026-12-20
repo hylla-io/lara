@@ -1,12 +1,14 @@
 /**
- * The walk's one small tool cluster, on the side away from the writing hand: the pen (its tip's
- * own icon), the eraser, Undo and Redo. The pen or the eraser pressed again opens its panel, the
- * same panel the notebook's pill opens (tool-panels.ts): the pen's width and tips, here with
- * steadiness and the writing size; the eraser's size and its way (precise or whole strokes). A
- * control shows only when it can do something: the eraser and Undo once there is ink, Redo once
- * something was undone. Cleaning up letter shapes is not offered: the hand must be the person's
- * own, so a letter is erased and written again; the one smoothing there is, "Steady the line", is
- * the pen's own and is in the pen.
+ * The walk's tools, as the notebook's pill (lara.css .toolpill and .tool, the same look): the pen
+ * (its tip's own icon), the eraser, Undo and Redo, on the side away from the writing hand, and on a
+ * phone along the bottom. The pen or the eraser pressed again opens its panel, the same panel the
+ * notebook's pill opens (tool-panels.ts): the pen's line thickness and tips, here with steadiness
+ * and the writing size; the eraser's size and its way (precise or whole strokes). The panels are
+ * kept apart from the pill (`panels`) so the walk places them below the prompt's band, never over
+ * it. A control shows only when it can do something: the eraser and Undo once there is ink, Redo
+ * once something was undone. Cleaning up letter shapes is not offered: the hand must be the
+ * person's own, so a letter is erased and written again; the one smoothing there is, "Steady the
+ * line", is the pen's own and is in the pen.
  */
 import { canvasIcon } from "./canvas-icons.ts";
 import { el } from "./dom.ts";
@@ -35,7 +37,12 @@ export interface WalkToolsHost {
 }
 
 export interface WalkTools {
+  /** The pill. */
   readonly element: HTMLElement;
+  /** The pen's and the eraser's panels, for the walk to place. */
+  readonly panels: HTMLElement;
+  /** Down the side, or along the bottom on a phone. */
+  orient(o: "vertical" | "horizontal"): void;
   /** Shows what can be done now. */
   sync(o: { readonly ink: boolean; readonly canUndo: boolean; readonly canRedo: boolean }): void;
   /** Closes the pen's or the eraser's panel if one is open; true when one was. */
@@ -43,12 +50,12 @@ export interface WalkTools {
 }
 
 export function mountWalkTools(host: WalkToolsHost): WalkTools {
-  const penBtn = el("button", { class: "walk-tool walk-pen", attrs: { type: "button", "aria-pressed": "true", "aria-expanded": "false", "aria-controls": "walk-pen-panel", "aria-keyshortcuts": "P" } });
-  const eraserBtn = el("button", { class: "walk-tool walk-eraser", attrs: { type: "button", "aria-label": "Eraser", "aria-pressed": "false", "aria-keyshortcuts": "E" } });
+  const penBtn = el("button", { class: "tool walk-tool walk-pen", attrs: { type: "button", "aria-pressed": "true", "aria-expanded": "false", "aria-controls": "walk-pen-panel", "aria-keyshortcuts": "P" } });
+  const eraserBtn = el("button", { class: "tool walk-tool walk-eraser", attrs: { type: "button", "aria-label": "Eraser", "aria-pressed": "false", "aria-keyshortcuts": "E" } });
   eraserBtn.append(canvasIcon("eraser"));
-  const undoBtn = el("button", { class: "walk-tool walk-undo", attrs: { type: "button", "aria-label": "Undo", "aria-keyshortcuts": "Control+Z Meta+Z" } });
+  const undoBtn = el("button", { class: "tool walk-tool walk-undo", attrs: { type: "button", "aria-label": "Undo", "aria-keyshortcuts": "Control+Z Meta+Z" } });
   undoBtn.append(canvasIcon("undo"));
-  const redoBtn = el("button", { class: "walk-tool walk-redo", attrs: { type: "button", "aria-label": "Redo", "aria-keyshortcuts": "Control+Shift+Z Meta+Shift+Z" } });
+  const redoBtn = el("button", { class: "tool walk-tool walk-redo", attrs: { type: "button", "aria-label": "Redo", "aria-keyshortcuts": "Control+Shift+Z Meta+Shift+Z" } });
   redoBtn.append(canvasIcon("redo"));
 
   // ---- the pen's and the eraser's panels, opened on request (tool-panels.ts) ----
@@ -71,7 +78,7 @@ export function mountWalkTools(host: WalkToolsHost): WalkTools {
       if (done) host.setPen(p);
       else sync();
     },
-  }, [steady.row, zoom.row, el("p", { class: "small muted", text: "Pinch the page to change the writing size too." })]);
+  }, [steady.row, zoom.row]);
   const panel = el("div", { class: "walk-panel", attrs: { id: "walk-pen-panel", role: "group", "aria-label": "Pen" } }, [pen.element]);
   panel.hidden = true;
   /** The eraser's size while it is dragged. */
@@ -118,7 +125,9 @@ export function mountWalkTools(host: WalkToolsHost): WalkTools {
   undoBtn.addEventListener("click", () => host.undo());
   redoBtn.addEventListener("click", () => host.redo());
 
-  const element = el("div", { class: "walk-tools", attrs: { role: "toolbar", "aria-label": "Tools", "aria-orientation": "vertical" } }, [penBtn, eraserBtn, undoBtn, redoBtn, panel, eraserBox]);
+  const sep = el("span", { class: "sep", attrs: { "aria-hidden": "true" } });
+  const element = el("div", { class: "toolpill walk-tools", attrs: { role: "toolbar", "aria-label": "Tools", "aria-orientation": "vertical" } }, [penBtn, eraserBtn, sep, undoBtn, redoBtn]);
+  const panels = el("div", { class: "walk-pops" }, [panel, eraserBox]);
 
   let shown = { ink: false, canUndo: false, canRedo: false };
   function sync(): void {
@@ -132,6 +141,7 @@ export function mountWalkTools(host: WalkToolsHost): WalkTools {
     if (tool !== "eraser" && !eraserBox.hidden) setEraserPanel(false);
     undoBtn.hidden = !shown.canUndo;
     redoBtn.hidden = !shown.canRedo;
+    sep.hidden = undoBtn.hidden && redoBtn.hidden;
     pen.paint();
     if (document.activeElement !== steady.input) steady.input.value = String(p.steady);
     const s = p.steady === 0 ? "as written" : Math.round(p.steady * 100) + "%";
@@ -144,6 +154,10 @@ export function mountWalkTools(host: WalkToolsHost): WalkTools {
   }
   return {
     element,
+    panels,
+    orient(o) {
+      element.setAttribute("aria-orientation", o);
+    },
     sync(o) {
       shown = { ...o };
       sync();

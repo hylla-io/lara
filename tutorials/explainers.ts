@@ -9,21 +9,24 @@ export default tutorial({
   poster: 2,
   async setup(page, kit) {
     await kit.go("/paj.html");
-    await page.locator("#app").waitFor();
+    await page.locator("#list-view:not([hidden])").waitFor();
   },
   steps: [
     {
       beats: [
         {
           say: "Explainers are short animated lessons.",
-          do: async (page, kit) => {
-            await kit.go("/paj.html#scene-1");
-            await page.locator(".paj-player svg").first().waitFor();
+          do: async (_page, kit) => {
+            await kit.see("#list-lede");
           },
         },
         {
           say: "Here is one of the examples.",
-          do: async (_page, kit) => {
+          do: async (page, kit) => {
+            // Opened as a person opens it, by a tap: the player then takes the focus without a keyboard's focus ring.
+            if (!(await page.locator("#examples").evaluate((d) => (d as HTMLDetailsElement).open))) await kit.tap("#examples > summary");
+            await kit.tap(page.locator("#explainer-list a").first());
+            await page.locator(".paj-player svg").first().waitFor();
             await kit.see(".paj-player");
           },
         },

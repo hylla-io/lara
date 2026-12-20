@@ -233,6 +233,8 @@ export async function rhythmSteps(suite: Suite, browser: Browser, shots: string)
           const made = await page.request.post(s.base + "/api/pages", { data: { title: "Gone " + name + " " + scheme }, headers: { Origin: s.base } });
           const goneId = ((await made.json()) as { page: { id: string } }).page.id;
           assert((await page.request.post(s.base + "/api/pages/" + encodeURIComponent(goneId) + "/remove", { data: {}, headers: { Origin: s.base } })).ok(), "the page was not deleted");
+          // And one kept note, so the Library has a tile to measure (a fresh Library shows none).
+          assert((await page.request.post(s.base + "/api/pages", { data: { title: "Kept " + name + " " + scheme }, headers: { Origin: s.base } })).ok(), "the note was not made");
           await page.goto(s.base + "/");
           await page.locator("#lib-projects .lib-proj").first().waitFor({ state: "attached" });
           await page.locator("#lib-notes .lib-tile").first().waitFor({ state: "attached" });

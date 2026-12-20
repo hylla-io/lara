@@ -1,5 +1,5 @@
 /** The chooser page, its script and its styles: built on the server, escaped, nothing loaded from elsewhere. */
-import { KEY_VARS, recommendedVoices, type VoiceGroup, type VoiceInfo } from "./catalog.ts";
+import { KEY_VARS, recommendedVoices, type VoiceGroup, type VoiceInfo, voiceLabel } from "./catalog.ts";
 import { DOCK_CSS, dockHtml, markPlaying, wireDock } from "./dock.ts";
 import { FAVICON_LINKS, houseBar } from "./house.ts";
 import { BLOCKED } from "./sound.ts";
@@ -23,16 +23,20 @@ function priceShort(v: VoiceInfo): string {
   return v.priceKnown ? usd : `~${usd}<span class="h-sr"> (an estimate)</span>`;
 }
 
-/** The small line under a voice's name: its language and model, and what stops it being used. */
+/** A voice's name as a person reads it ("Heart", not "af_heart"); the id is in its details line. */
+export const voiceName = (v: Pick<VoiceInfo, "id">): string => voiceLabel(v.id);
+
+/** The small line under a voice's name: its language and model, what stops it being used, and last its id. */
 function meta(v: VoiceInfo): string {
   const parts = [v.language, v.modelLabel];
   if (v.provider !== "mac" && !v.available) parts.push(`needs ${KEY_VARS[v.provider]}`);
   if (v.provider === "openai") parts.push("ends 6 Jan 2027");
+  if (v.provider !== "mac") parts.push(v.id);
   return parts.join(" · ");
 }
 
 function actions(v: VoiceInfo): string {
-  const name = escapeHtml(v.name);
+  const name = escapeHtml(voiceName(v));
   const id = escapeHtml(v.id);
   const model = escapeHtml(v.modelLabel);
   const off = v.available ? "" : " disabled";
@@ -43,7 +47,7 @@ function actions(v: VoiceInfo): string {
 function voiceRow(v: VoiceInfo, order: number, recommended: boolean): string {
   const filter = filterKeys(v.provider, v.language, recommended);
   const hidden = rowShown(filter, FIRST_FILTER) ? "" : " hidden";
-  return `<li class="h-row v-row" data-voice="${escapeHtml(v.id)}" data-order="${order}" data-filter="${filter}"${hidden}><div class="v-main"><span class="v-name">${escapeHtml(v.name)}</span><span class="v-meta">${escapeHtml(meta(v))}</span></div><span class="v-price">${priceShort(v)}</span><div class="v-act">${actions(v)}</div></li>`;
+  return `<li class="h-row v-row" data-voice="${escapeHtml(v.id)}" data-order="${order}" data-filter="${filter}"${hidden}><div class="v-main"><span class="v-name">${escapeHtml(voiceName(v))}</span><span class="v-meta">${escapeHtml(meta(v))}</span></div><span class="v-price">${priceShort(v)}</span><div class="v-act">${actions(v)}</div></li>`;
 }
 
 /** Every voice once, recommended first, the person's own taken out to sit above the list. */
@@ -56,7 +60,7 @@ function orderedVoices(groups: readonly VoiceGroup[]): { voice: VoiceInfo; recom
 export function choiceText(choice: VoiceChoice | null, groups: readonly VoiceGroup[]): string {
   if (choice === null) return "No voice chosen yet.";
   const name = groups.flatMap((g) => g.voices).find((v) => v.id === choice.voice);
-  const label = name === undefined ? choice.voice : `${name.name} (${name.modelLabel})`;
+  const label = name === undefined ? voiceLabel(choice.voice) : `${voiceName(name)} (${name.modelLabel})`;
   return `Chosen voice: ${label}, speed ${choice.speed}.`;
 }
 

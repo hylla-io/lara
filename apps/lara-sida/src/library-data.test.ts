@@ -3,7 +3,7 @@ import { DEFAULT_PROJECT } from "parm";
 import type { SearchHit } from "./canvas-api.ts";
 import {
   ALL, changedWords, newNoteTitle, chosenWords, compareNotes, emptyWords, foundWords, gridMove, libraryHref, needsThumb, type Note, noteCounts, noteHref, noteName, notesOf, parseLibrary, parseViewPrefs, placeName, placeOf, searchNotes,
-  continueOf, shelfList, shelfOf, sideProjects, stillShown, titleMatches, toggled, viewPrefsText, wordsOf,
+  continueOf, shelfList, shelfOf, sideProjects, stillShown, titleMatches, toggled, unusedFirstPage, viewPrefsText, wordsOf,
 } from "./library-data.ts";
 import { parseProjects } from "./projects-data.ts";
 
@@ -67,6 +67,23 @@ test("notes take their project, pin and preview; a preview is redrawn when the i
   expect(needsThumb({ strokes: 5, thumb: { blob: SHA, width: 1, height: 1, paper: "auto", strokes: 2 } })).toBe(true);
   expect(notesOf(pages, null, { thumbs: new Map(), pins: [] }).map((n) => n.project)).toEqual(["notes", "notes"]);
   expect(noteName("  ")).toBe("Untitled");
+});
+
+test("the Mac's first page shows only once it is used: a fresh Library holds no note", () => {
+  const made = { id: "p1", title: "Page 1", created: 100, updated: 100, strokes: 0 };
+  const cases: [string, typeof made, boolean][] = [
+    ["as the Mac made it", made, true],
+    ["written on", { ...made, strokes: 2, updated: 300 }, false],
+    ["written on, then all rubbed out", { ...made, updated: 300 }, false],
+    ["renamed", { ...made, title: "Limits", updated: 300 }, false],
+    ["named Page 1 by the person, with ink", { ...made, strokes: 1 }, false],
+    ["another page, empty, named Page 1", { ...made, id: "p2" }, false],
+  ];
+  for (const [what, page, hidden] of cases) expect([what, unusedFirstPage(page)]).toEqual([what, hidden]);
+  const lib = { thumbs: new Map(), pins: [] };
+  expect(notesOf([made], null, lib)).toEqual([]);
+  expect(notesOf([made, { id: "q", title: "Mine", created: 1, updated: 1, strokes: 0 }], null, lib).map((n) => n.id)).toEqual(["q"]);
+  expect(notesOf([{ ...made, strokes: 1, updated: 200 }], null, lib).map((n) => n.title)).toEqual(["Page 1"]);
 });
 
 test("sorting: last changed, date made, name (numbers in order)", () => {

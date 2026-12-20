@@ -1,6 +1,6 @@
 import { tutorial } from "./format.ts";
 import { handwritten } from "./handwriting.ts";
-import { strokesShown } from "./seed.ts";
+import { clearOfBar, strokesShown } from "./seed.ts";
 
 export default tutorial({
   id: "inside-ro",
@@ -14,6 +14,7 @@ export default tutorial({
     await kit.go("/settings.html");
     await page.locator("#zephium-sect").waitFor();
     await page.locator("#zephium-sect").evaluate((e) => e.scrollIntoView({ block: "start" }));
+    await clearOfBar(kit);
   },
   steps: [
     {
@@ -98,7 +99,8 @@ export default tutorial({
           say: "What you write waits on the device, and goes when the Mac is back.",
           hold: 500,
           do: async (_page, kit) => {
-            await kit.write(handwritten("a^2 + b^2 = c^2", { x: 140, y: 170 }, 44).strokes);
+            // Played faster: nothing is said while the line is written.
+            await kit.write(handwritten("a^2 + b^2 = c^2", { x: 140, y: 170 }, 44).strokes, { pace: 1.8 });
             await kit.until("the ink kept on the device", async () => (await strokesShown(kit)) > 0);
           },
         },

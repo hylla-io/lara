@@ -50,7 +50,7 @@ test("the page has the three sentences, every group, unavailable keys by name, a
   expect(html).toContain("<code>OPENAI_API_KEY</code>");
   expect(html).toContain("<code>OPENROUTER_API_KEY</code>");
   expect(html).toContain("Eddy (English (UK))");
-  expect(html).toContain('data-voice="openai:tts-1:nova" data-name="nova" disabled');
+  expect(html).toContain('data-voice="openai:tts-1:nova" data-name="Nova" disabled');
   expect(html).toContain("No voice chosen yet.");
   const policy = response.headers.get("content-security-policy") ?? "";
   expect(policy).toContain("default-src 'none'");
@@ -146,7 +146,12 @@ test("the reader's ranked voices come first and are what the page opens on, each
   expect(section).toContain("ends 6 Jan 2027");
   // OpenAI has no key in this setup: its rows say so and their buttons are off.
   expect(section).toContain("needs OPENAI_API_KEY");
-  expect(section).toContain('data-voice="openai:gpt-4o-mini-tts:marin" data-name="marin" disabled');
+  expect(section).toContain('data-voice="openai:gpt-4o-mini-tts:marin" data-name="Marin" disabled');
+  // Each voice by the name a person reads; its id only in the small details line under it.
+  const names = rec.map((m) => /<span class="v-name">([^<]*)<\/span><span class="v-meta">([^<]*)<\/span>/.exec(m[5]!)!);
+  expect(names.map((n) => n[1])).toEqual(["Heart", "George", "Marin", "Cedar", "Ryan", "Serena", "Samantha", "Allison (Enhanced)"]);
+  expect(names[0]![2]).toBe("en_US · Kokoro 82M, served by Together · openrouter:hexgrad/kokoro-82m:af_heart");
+  expect(section).not.toContain('data-name="af_heart"');
   expect(recommendedVoices([])).toEqual([]);
 });
 

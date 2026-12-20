@@ -40,7 +40,7 @@ import { createLiftShift, GLIDE_MS, shiftAfterLift } from "./hand-shift.ts";
 import { boxOf, clampZoom, glideView, panBy, type Point, type Sheet, type Size, stageToPage, strokeToPage, viewBoxOf, type ViewLike, viewShowing, visiblePage, WALK_X_HEIGHT, zoomAt } from "./hand-surface.ts";
 import { attachSurfaceTouch } from "./hand-walk-touch.ts";
 import { mountWalkTools, type WalkTool } from "./hand-walk-tools.ts";
-import { controlsSide, lineWidthFor, type RuledLine, strokesByLine, walkLines } from "./hand-walk-layout.ts";
+import { controlsSide, lineWidthFor, promptLineWidth, type RuledLine, strokesByLine, walkLines } from "./hand-walk-layout.ts";
 import { nextPrompt, PART_WORDS, progressOf, type Prompt, skipPrompt, type WalkRecord, writeLines } from "./hand-walk.ts";
 import { sheetCss, sheetFor, turnKey, viewKeeping } from "./notebook-turn.ts";
 import { fitsLines, isExtra, nextMore, ownPrompts, writeExtra } from "./hand-more.ts";
@@ -508,8 +508,8 @@ export function mountWalk(root: HTMLElement, host: WalkHost): WalkView {
     root.dataset.side = controlsSide(host.walk().setup.handed);
     const p = progressOf(host.plan(), host.walk());
     bar.style.width = (p.fraction * 100).toFixed(1) + "%";
-    const width = lineWidthFor(stageSize.width, zoom, WALK_X_HEIGHT, MARGIN_CONTROLS + MARGIN_OTHER);
     const words = prompt === null ? "your hand" : prompt.text;
+    const width = promptLineWidth(words, stageSize.width, zoom, WALK_X_HEIGHT, MARGIN_CONTROLS + MARGIN_OTHER);
     lines = walkLines(words, width, WALK_X_HEIGHT, host.state().hand.metrics);
     if (prompt === null) {
       say.textContent = "That is the whole walk";

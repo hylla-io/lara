@@ -112,7 +112,8 @@ export default tutorial({
           do: async (_page, kit) => {
             before = await strokeIds(kit);
             await kit.tap('#toolpill [data-tool="select"]');
-            await kit.write([loop(200, 250, 680, 260)]);
+            // Played faster: nothing is said while the loop is drawn.
+            await kit.write([loop(200, 250, 680, 260)], { pace: 2.2 });
             await kit.see("#select-bar");
           },
         },
@@ -163,7 +164,8 @@ export default tutorial({
             await kit.tap('#toolpill [data-tool="pen"]');
             const shown = await strokesShown(kit);
             const strokes = leaning("a + b = c + d", { x: 280, y: 330 }, 9);
-            await kit.write(strokes);
+            // Played faster: nothing is said while the line is written.
+            await kit.write(strokes, { pace: 2.2 });
             await kit.until("the line on the page", async () => (await strokesShown(kit)) === shown + strokes.length);
             const mine = async (): Promise<Set<string>> => new Set([...(await strokeIds(kit))].filter((id) => !before.has(id)));
             await kit.until("the line stored", async () => (row = await leanOf(kit, await mine())).n === strokes.length);

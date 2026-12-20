@@ -28,7 +28,7 @@ test("the plan prices every voice for these sentences, says where the text goes,
   expect(mac).toMatchObject({ free: true, estimateUsd: 0, characters: 0, keyVariable: null, available: true, price: null });
   expect(mac.where).toContain("Nothing leaves this Mac");
   const k = row(p, KOKORO);
-  expect(k).toMatchObject({ provider: "openrouter", model: "hexgrad/kokoro-82m", voiceName: "af_heart", characters: CHARS, keyVariable: "OPENROUTER_API_KEY", keySet: true, available: true });
+  expect(k).toMatchObject({ provider: "openrouter", model: "hexgrad/kokoro-82m", voiceName: "Heart", characters: CHARS, keyVariable: "OPENROUTER_API_KEY", keySet: true, available: true });
   expect(k.where).toBe("The text is sent to OpenRouter (openrouter.ai), which passes it only to Together.");
   expect(k.estimateUsd).toBe(Math.ceil((CHARS * 4) / 100) / 10_000);
   expect(k.price).toMatchObject({ usdPerMillionChars: 4, unverified: true, reported: "2026-12-18" });

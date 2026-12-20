@@ -234,6 +234,8 @@ export default tutorial({
             await kit.tap(page.locator("#walk-own button[type=submit]"));
             await kit.see("#walk-say", "Your own text");
             await kit.see("#walk-text", /Limits\s+come\s+first/);
+            // Three words are one line, even with the writing made big: never one word to a line.
+            kit.check((await page.locator(".walk-line").count()) === 1 && ((await page.textContent("#walk-text")) ?? "") === "Limits come first.", "the prompt is not one line: " + JSON.stringify(await page.textContent("#walk-text")));
           },
         },
       ],

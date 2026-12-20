@@ -26,7 +26,7 @@ export default tutorial({
         {
           say: "Writing costs nothing.",
           do: async (_page, kit) => {
-            await kit.see("#work-sect");
+            await kit.see(".head .lede", "Writing costs nothing.");
           },
         },
       ],
@@ -63,7 +63,7 @@ export default tutorial({
           say: "One plain line says what is sent, and where.",
           hold: 600,
           do: async (page, kit) => {
-            await kit.see(page.locator(read + " .body").first(), "goes");
+            await kit.see(page.locator(read + " .body p", { hasText: /goes/ }).first());
           },
         },
       ],

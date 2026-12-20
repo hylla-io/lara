@@ -1,5 +1,26 @@
 import { describe, expect, test } from "bun:test";
-import { BEAT_GAP_MS, type BeatClock, beatStartsFromMarks, captionCues, syncColourOf, chapterTitle, clock, contentHash, estimateMs, LEAD_MS, MIN_SENTENCE_MS, paceBeat, parseVtt, runBeat, sentencesOf, SETTLE_MS, STEP_GAP_MS, toVtt, vttTime, wordsIn } from "./timing.ts";
+import { BEAT_GAP_MS, type BeatClock, beatStartsFromMarks, captionCues, syncColourOf, chapterTitle, clock, contentHash, END_TAIL_MS, estimateMs, LEAD_MS, MIN_SENTENCE_MS, paceBeat, parseVtt, quietStretches, runBeat, sentencesOf, SETTLE_MS, STEP_GAP_MS, toVtt, videoEndMs, vttTime, wordsIn } from "./timing.ts";
+
+describe("the video's end and its quiet stretches", () => {
+  const beats = [
+    { startMs: 0, audioMs: 2000, cueEndMs: 2000 },
+    // An action that runs on 3 s past its sentence: a quiet stretch a person waits through.
+    { startMs: 2250, audioMs: 1000, cueEndMs: 6250 },
+    { startMs: 6700, audioMs: 1500, cueEndMs: 8200 },
+  ];
+  test("the video ends a little after the last word, or after the last action when that is later", () => {
+    expect(END_TAIL_MS).toBe(1200);
+    expect(videoEndMs(beats)).toBe(8200 + 1200);
+    expect(videoEndMs([...beats.slice(0, 2), { startMs: 6700, audioMs: 1500, cueEndMs: 9000 }])).toBe(9000 + 1200);
+    expect(videoEndMs([])).toBe(END_TAIL_MS);
+  });
+  test("a quiet stretch is the time from one sentence's end to the next sentence's start, or to the end", () => {
+    expect(quietStretches(beats, videoEndMs(beats))).toEqual([{ fromMs: 3250, ms: 3450, after: 1 }]);
+    expect(quietStretches(beats, videoEndMs(beats), 5000)).toEqual([]);
+    // The tail after the last word counts too.
+    expect(quietStretches(beats, 8200 + 4000)).toEqual([{ fromMs: 3250, ms: 3450, after: 1 }, { fromMs: 8200, ms: 4000, after: 2 }]);
+  });
+});
 
 describe("pacing", () => {
   test("a narration is estimated at 165 words a minute", () => {

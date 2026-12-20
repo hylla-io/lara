@@ -124,7 +124,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "The Pencil writes, fingers move the page; two fingers undo, three redo; pinch to zoom, twist to turn.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "8bbfd08a705be667b1c85922633c25fe3d0e2f3504ae53e713979ce2883468be",
+    "hash": "5827b5d56854538ee7efd502612988729dfa2d9218ebde8058a254f74e574dc4",
     "estimateMs": 63496,
     "tryIt": {
       "href": "/",
@@ -224,7 +224,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Choose the paper, put guides on one part, and make and name a new page.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "ceaed2ca0a616816e0f59532f594fed69e7f7025dbaddca35565bc03db260499",
+    "hash": "f08cb403b21c19d0a8c6b655593bf5b5943c61eab232679fa6a4846cf2625f4e",
     "estimateMs": 58073,
     "tryIt": {
       "href": "/",
@@ -276,7 +276,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "What you converted: open it, see your ink, move it, convert it again, copy or delete it.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "73441572f6c3891ad304738f5e0bc8cabd9bab4d99802fc2ef0d2813042d7d3f",
+    "hash": "e12b91f23fbe752644515e904bc0601994710f65ab2a3c91145678dde6e00c33",
     "estimateMs": 44788,
     "tryIt": {
       "href": "/",
@@ -320,8 +320,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Ask the agent to tidy a drawing or move things back; every change is in the history.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "d51404659b800db4cd6f3218a6fd15215e1087b3c032ee713ba556ba1e4f7e5f",
-    "estimateMs": 59254,
+    "hash": "acaf9a031cf17c80a4e9d48fa42627bc782ae5c4e0987d219e1055d7e8e3a41a",
+    "estimateMs": 62413,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -340,16 +340,16 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Tap Tidy this. A neat drawing is laid over your ink. Your ink stays under it. The turn's cost is said after."
       },
       {
-        "title": "Close the sheet to see the page",
-        "say": "Close the sheet to see the page. Two fingers take the tidy back. Three fingers do it again."
+        "title": "Close the sheet, then the bar, to see the page",
+        "say": "Close the sheet, then the bar, to see the page. Two fingers take the tidy back. Three fingers do it again."
       },
       {
         "title": "Now move a section by hand",
         "say": "Now move a section by hand. With Select, drag the section to the right."
       },
       {
-        "title": "Ask the agent: put it back",
-        "say": "Ask the agent: put it back. It reads the page's history, and moves the section back."
+        "title": "Open the agent from the menu",
+        "say": "Open the agent from the menu. Ask it: put it back. It reads the page's history, and moves the section back."
       },
       {
         "title": "Tap History, at the top of the sheet",
@@ -408,7 +408,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Talk instead of typing: the words land in the box, names from your page spelled right.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "582ddefc33b497272352dc9c18723c35afe89ad8d1c0d2d4085b999a64537afd",
+    "hash": "0fff8dd4bddd08bced1a37eeda39b44dee3ff691b572d99144db712c460eb9da",
     "estimateMs": 47938,
     "tryIt": {
       "href": "/settings.html#speech-sect",
@@ -452,7 +452,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Watch an explainer, add a voice at its price, and choose the voice.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "48281dce71bc0702f9c61eccf55bf46852c5c1c011faf7cf633b6fed97f84c6b",
+    "hash": "d159098d50430359ed6f9fcb5c089a058af194d1cbdd7cffe3faf6a9158d5649",
     "estimateMs": 30755,
     "tryIt": {
       "href": "/paj.html",
@@ -528,7 +528,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Teach Lära your handwriting, word by word, so typed math can be shown in your own hand.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "23df1d6b3ee7d0a6e344f15e0827c4932079c0663e4d400694f06ae00fadceaf",
+    "hash": "5cac6516597e99d7f8173e2a60347af12cc70f795e5e7e162df2223d09ec9b57",
     "estimateMs": 80424,
     "tryIt": {
       "href": "/hand.html",
@@ -584,8 +584,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "See each letter Lära fitted from your writing, change its shape, fix one part, and try your hand.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "42ae71963f0a510505723f2733594d949f804ef37699745ff8febda036c11a87",
-    "estimateMs": 36369,
+    "hash": "5060ee82c1f91ced221465486f1a3fa82fb4ab91a8f146ae87424532d756c2e6",
+    "estimateMs": 36845,
     "tryIt": {
       "href": "/hand.html#hand",
       "label": "Open Your hand"
@@ -605,7 +605,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "To fix one part, tap Rub out and redraw",
-        "say": "To fix one part, tap Rub out and redraw. Rub out what is wrong, draw it again, and tap Use this."
+        "say": "To fix one part, tap Rub out and redraw. Rub out the part that is wrong. Draw it again, and tap Use this."
       },
       {
         "title": "Try it shows a line, a paragraph and maths in your hand",
@@ -620,7 +620,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Choose the model for each job, see each price, and what leaves this computer.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "276a35babcbf392439d7d2da345970708d0918fa5c906e3799dccf734b1ad8be",
+    "hash": "c6760a541f52f208c031bc68b6399c3bda6eaf5667e288cdf773e41a88a60d9b",
     "estimateMs": 52550,
     "tryIt": {
       "href": "/settings.html#models-sect",
@@ -664,7 +664,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "What Lära keeps on your Mac, how much, for how long, and how to bring ink back.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "fb116133346ece3f1177c419fbcbdf8129599f36de85674e275ce98597de6840",
+    "hash": "ed31dbf9ca33e1d5c1e260d2b83188148c3b88a95907151510e7533be98f62ad",
     "estimateMs": 50680,
     "tryIt": {
       "href": "/settings.html#storage-sect",
@@ -704,7 +704,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Add Lära to ro, the browser on your iPad or iPhone, and keep working with the Mac off.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "3b6a0a104a1eb8446091ab9cba38655c7e704994b1d0d590f552e54a257ae043",
+    "hash": "963131336f5785984207e16833fa6478f936ffba4d1ed4f9a315f16ecc58711d",
     "estimateMs": 51463,
     "tryIt": {
       "href": "/settings.html#zephium-sect",

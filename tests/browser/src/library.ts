@@ -203,7 +203,10 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
     assert((await page.title()) === "Library · Lära", "the title is " + (await page.title()));
     assert(await page.locator("#lib-new-note").isVisible(), "New note is not shown");
     assert((await page.locator("#lib-new-note").getAttribute("class"))?.includes("primary") === true, "New note is not the primary action");
-    await page.locator(".lib-tile").first().waitFor();
+    // A fresh Library holds no note: the Mac's first page (p1, made at its first start) shows only once it is used.
+    await eventually("the empty Library's one line", async () => (await page.locator("#lib-empty").isVisible()) && /^No notes /.test((await page.textContent("#lib-empty")) ?? ""));
+    assert((await page.locator(".lib-tile").count()) === 0, "a fresh Library shows " + (await page.locator(".lib-tile").count()) + " notes");
+    assert((await json<{ pages: { id: string }[] }>(page, base + "/api/pages")).pages.some((p) => p.id === "p1"), "the server no longer keeps p1");
     await shot("ipad-light-library-first");
     await checkKeyboard(page, "library");
     await page.goto(base + "/?page=p1");

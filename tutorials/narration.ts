@@ -141,12 +141,16 @@ export function placeWavs(parts: readonly { readonly audio: Uint8Array; readonly
 
 // ---- the fake ------------------------------------------------------------------------------------
 
-/** Silence as long as the sentence would take at the pace: what the recorder uses unless a voice is asked for. */
-export function fakeNarrator(wpm = WORDS_PER_MINUTE): Narrator {
+/**
+ * Silence as long as the sentence would take at the pace: what the recorder uses unless a voice is asked for. With
+ * lengthOf, a sentence a voice has said already is as long as that voice said it, so a silent recording is paced as
+ * the voiced one will be.
+ */
+export function fakeNarrator(wpm = WORDS_PER_MINUTE, lengthOf?: (sentence: string) => Promise<number | null>): Narrator {
   return {
     voice: "fake",
     async speak(sentence) {
-      const audio = silenceWav(estimateMs(sentence, wpm));
+      const audio = silenceWav((await lengthOf?.(sentence)) ?? estimateMs(sentence, wpm));
       return { audio, ms: wavMs(audio), ext: "wav" };
     },
     async join(clips) {
@@ -224,6 +228,33 @@ export async function narrateAll(narrator: CachedNarrator, sentences: readonly s
   }
   for (const s of unique) await narrator.speak(s);
   return { missing: missing.length };
+}
+
+/** A cache held in memory only: the silent narrator's, whose lengths may change with the voice's cache. */
+export function memoryEdges(): CacheEdges {
+  const kept = new Map<string, Uint8Array>();
+  return {
+    async read(path) {
+      return kept.get(path) ?? null;
+    },
+    async write(path, bytes) {
+      kept.set(path, bytes);
+    },
+  };
+}
+
+/** How long a voice said a sentence, from its clip in the cache (the .json beside it); null when it has not said it. */
+export function cachedLength(dir: string, voice: string, edges: CacheEdges = diskEdges): (sentence: string) => Promise<number | null> {
+  return async (sentence) => {
+    const meta = await edges.read(join(dir, narrationKey(voice, sentence) + ".json"));
+    if (meta === null) return null;
+    try {
+      const m = JSON.parse(new TextDecoder().decode(meta)) as { ms?: unknown };
+      return typeof m.ms === "number" && m.ms > 0 ? m.ms : null;
+    } catch {
+      return null;
+    }
+  };
 }
 
 /** The inner narrator behind a folder of clips: <key>.json says the length and the file's ending. */

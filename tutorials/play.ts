@@ -100,6 +100,12 @@ export async function playTutorial(browser: Browser, t: Tutorial, options: PlayO
         throw new StepError("setup: " + (e instanceof Error ? e.message : String(e)));
       }
     }
+    // The first screen, settled, before the first sentence: the video's first frames (just before it) show it, not the
+    // page the setup passed through.
+    if (recording) {
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      await page.waitForTimeout(700);
+    }
     const spans: Span[] = [];
     const beats: BeatRun[][] = [];
     const clock: BeatClock = { now: () => Date.now() - t0, sleep: (ms) => page.waitForTimeout(ms) };
@@ -142,7 +148,8 @@ export async function playTutorial(browser: Browser, t: Tutorial, options: PlayO
       beats.push(runs);
       spans.push({ startMs: runs[0]!.startMs, endMs: runs.at(-1)!.endMs });
     }
-    if (recording) await page.waitForTimeout(700);
+    // The recording runs on past the end the made video is cut to (scripts/tutorials.ts: the last word and a little more).
+    if (recording) await page.waitForTimeout(900);
     const video = page.video();
     await ctx.close();
     return { spans, beats, videoPath: video === null ? null : await video.path() };

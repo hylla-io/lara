@@ -29,6 +29,28 @@ export async function seedStroke(kit: Kit, page: string, id: string, points: rea
   if (!r.ok()) throw new Error("the stroke was not stored: " + r.status());
 }
 
+/**
+ * Scrolls a page up a little, when needed, so no line of text sits half under its top bar: what shows at the top is a
+ * whole line. Only for a still screen at a step's start.
+ */
+export async function clearOfBar(kit: Kit): Promise<void> {
+  await kit.page.evaluate(() => {
+    const bar = document.querySelector(".bar");
+    if (bar === null) return;
+    const edge = bar.getBoundingClientRect().bottom;
+    let cut: { r: DOMRect; e: Element } | null = null;
+    for (const e of document.querySelectorAll("main p, main li, main h2, main h3, main label, main dt, main dd, main summary")) {
+      const r = e.getBoundingClientRect();
+      if (r.height > 0 && r.height < 80 && r.top < edge && r.bottom > edge && (cut === null || r.top < cut.r.top)) cut = { r, e };
+    }
+    if (cut === null) return;
+    // The page's own scroller: the nearest box that scrolls, or the document.
+    let box: Element | null = cut.e.parentElement;
+    while (box !== null && !(/(auto|scroll)/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight)) box = box.parentElement;
+    (box ?? document.scrollingElement ?? document.documentElement).scrollBy({ top: cut.r.top - edge - 8, behavior: "instant" as ScrollBehavior });
+  });
+}
+
 /** A section with its ink (strokes, as handwriting.ts writes them), converted: to text, or to LaTeX. What a reading leaves. */
 export async function seedTextSection(kit: Kit, page: string, id: string, rect: Region["rect"], result: string | { readonly latex: string }, ink: readonly (readonly { readonly x: number; readonly y: number }[])[] = []): Promise<void> {
   const strokeIds: string[] = [];

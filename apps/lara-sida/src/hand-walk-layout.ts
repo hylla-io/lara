@@ -37,6 +37,22 @@ export function lineWidthFor(stageWidth: number, zoom: number, xHeight: number, 
   return Math.ceil(Math.min(MAX_LINE_CHARS, Math.max(MIN_LINE_CHARS, Math.floor(fit))) * per);
 }
 
+/** A prompt of this many words or fewer is one ruled line, however big the writing or small the screen. */
+export const FEW_WORDS = 3;
+
+/**
+ * The width a prompt's lines get: lineWidthFor's, but never so short that words stand one to a line. A prompt of a few
+ * words keeps one line; a longer one is wide enough for any two words side by side, so no line but the last holds a lone
+ * word. The page moves along a line wider than the screen, as on paper.
+ */
+export function promptLineWidth(text: string, stageWidth: number, zoom: number, xHeight: number, reserve = 92): number {
+  const fit = lineWidthFor(stageWidth, zoom, xHeight, reserve);
+  const words = text.trim().split(/ +/).filter((w) => w !== "");
+  const len = (s: string): number => Array.from(s).length;
+  const need = words.length <= FEW_WORDS ? len(words.join(" ")) : Math.max(0, ...words.slice(1).map((w, i) => len(words[i] + " " + w)));
+  return Math.max(fit, Math.ceil(need * xHeight * CHAR_ADVANCE));
+}
+
 /** The prompt's words in lines of at most `chars` characters; a word longer than a line has a line of its own. */
 export function wrapWords(text: string, chars: number): string[] {
   const words = text.split(/ +/).filter((w) => w !== "");

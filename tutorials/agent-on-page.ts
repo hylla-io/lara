@@ -61,8 +61,9 @@ export default tutorial({
         },
         {
           say: "It opens on Do, to act on what you chose.",
-          do: async (_page, kit) => {
-            await kit.see("#agent-sheet .agent-quick");
+          do: async (page, kit) => {
+            kit.check((await page.getAttribute("#agent-mode-do", "aria-pressed")) === "true", "the sheet did not open on Do");
+            await kit.see("#agent-mode-do");
           },
         },
         {
@@ -101,7 +102,7 @@ export default tutorial({
     {
       beats: [
         {
-          say: "Close the sheet to see the page.",
+          say: "Close the sheet, then the bar, to see the page.",
           do: async (page, kit) => {
             await kit.tap("#agent-sheet [data-act='close-agent']");
             await page.locator("#agent-sheet").waitFor({ state: "hidden" });
@@ -148,10 +149,15 @@ export default tutorial({
     {
       beats: [
         {
-          say: "Ask the agent: put it back.",
+          say: "Open the agent from the menu.",
           do: async (_page, kit) => {
             moved = await sectionX(kit);
             await summon(kit);
+          },
+        },
+        {
+          say: "Ask it: put it back.",
+          do: async (_page, kit) => {
             await kit.type("#agent-q", "put it back");
             await kit.tap("#agent-send");
           },

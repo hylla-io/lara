@@ -220,8 +220,8 @@ async function onePass(suite: Suite, browser: Browser, shots: string, size: "pho
     });
     await suite.step("voices " + size + ": Play keeps the page still and plays in the dock; a second voice; the dock's button", async () => {
       await page.click('#voices button[data-filter-key="all"]');
-      await pressInPlace(page, KOKORO + "bf_emma", "play", "bf_emma", phone);
-      await pressInPlace(page, KOKORO + "bf_isabella", "play", "bf_isabella", phone);
+      await pressInPlace(page, KOKORO + "bf_emma", "play", "Emma", phone);
+      await pressInPlace(page, KOKORO + "bf_isabella", "play", "Isabella", phone);
       await toggleTwice(page);
       await shot(page, watch, join(shots, size + "-voices-chooser-playing.png"));
     });
@@ -232,17 +232,20 @@ async function onePass(suite: Suite, browser: Browser, shots: string, size: "pho
     await suite.step("voices " + size + ": Choose pins the voice above the list and says so", async () => {
       const voice = KOKORO + "af_heart";
       await rowOf(page, voice).locator('button[data-action="choose"]').click();
-      await eventually("the choice line", async () => ((await page.textContent("#current")) ?? "").startsWith("Chosen voice: af_heart"));
+      await eventually("the choice line", async () => ((await page.textContent("#current")) ?? "").startsWith("Chosen voice: Heart"));
+      // Each voice by its name; its id only in the small line under it.
+      const shown = await rowOf(page, voice).evaluate((r) => ({ name: r.querySelector(".v-name")?.textContent ?? "", meta: r.querySelector(".v-meta")?.textContent ?? "" }));
+      assert(shown.name === "Heart" && shown.meta.endsWith(voice), "the row shows " + JSON.stringify(shown));
       const pinned = await shownRows(page, "#pin");
       assert(pinned.length === 1 && pinned[0]!.voice === voice, "the pin holds " + JSON.stringify(pinned));
       assert((await page.locator('#list .v-row[data-voice="' + voice + '"]').count()) === 0, "the chosen voice is still in the list too");
       // Choose another, then af_heart again: each goes back to its place in the list, each voice once.
       await page.click('#voices button[data-filter-key="en-gb"]');
       await rowOf(page, KOKORO + "bm_george").locator('button[data-action="choose"]').click();
-      await eventually("bm_george chosen", async () => ((await page.textContent("#current")) ?? "").startsWith("Chosen voice: bm_george"));
+      await eventually("bm_george chosen", async () => ((await page.textContent("#current")) ?? "").startsWith("Chosen voice: George"));
       await page.click('#voices button[data-filter-key="rec"]');
       await rowOf(page, voice).locator('button[data-action="choose"]').click();
-      await eventually("af_heart chosen again", async () => ((await page.textContent("#current")) ?? "").startsWith("Chosen voice: af_heart"));
+      await eventually("af_heart chosen again", async () => ((await page.textContent("#current")) ?? "").startsWith("Chosen voice: Heart"));
       const total = await page.locator(".v-row").count();
       const all = Number(await page.locator('#voices [data-count="all"]').textContent());
       assert(total === all + 1, "rows " + total + " are not the All count " + all + " plus the pinned one");
@@ -255,7 +258,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, size: "pho
       assert(((await page.inputValue("#text")) ?? "").startsWith("A point walks once round"), "reset did not restore the sample");
       await page.selectOption("#speed", "1.1");
       await page.click('#voices button[data-filter-key="en-gb"]');
-      await pressInPlace(page, KOKORO + "bf_lily", "play", "bf_lily", phone);
+      await pressInPlace(page, KOKORO + "bf_lily", "play", "Lily", phone);
       assert((await view(page)).overflow === 0, "the open sample scrolls sideways");
       await shot(page, watch, join(shots, size + "-voices-chooser-sample.png"));
     });
@@ -264,7 +267,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, size: "pho
       await eventually("the keys line", async () => ((await page.textContent("#keys")) ?? "").includes("OPENROUTER_API_KEY is set"));
       await page.click("#show");
       await page.locator("#plan").waitFor({ state: "visible" });
-      await eventually("the make button", async () => /^Make with af_heart for \$0\.\d+$/.test(((await page.textContent("#make")) ?? "").trim()));
+      await eventually("the make button", async () => /^Make with Heart for \$0\.\d+$/.test(((await page.textContent("#make")) ?? "").trim()));
       assert(!(await page.locator("#others").evaluate((d) => (d as HTMLDetailsElement).open)), "Other voices is open at first");
       await opensSparse(page, "#rows", size + " make");
       await shot(page, watch, join(shots, size + "-voices-make.png"));
@@ -273,13 +276,13 @@ async function onePass(suite: Suite, browser: Browser, shots: string, size: "pho
       await page.click("#others summary");
       await everyChip(page, "#others", "#rows", KOKORO + "af_heart");
       await page.click('#others button[data-filter-key="all"]');
-      await pressInPlace(page, KOKORO + "bf_alice", "sample", "bf_alice", phone);
-      await pressInPlace(page, KOKORO + "am_adam", "sample", "am_adam", phone);
+      await pressInPlace(page, KOKORO + "bf_alice", "sample", "Alice", phone);
+      await pressInPlace(page, KOKORO + "am_adam", "sample", "Adam", phone);
       await toggleTwice(page);
       await centre(page, KOKORO + "bm_george");
       const y = (await view(page)).scrollY;
       await rowOf(page, KOKORO + "bm_george").locator('button[data-action="use"]').click();
-      await eventually("bm_george to make with", async () => ((await page.textContent("#make")) ?? "").startsWith("Make with bm_george for $"));
+      await eventually("bm_george to make with", async () => ((await page.textContent("#make")) ?? "").startsWith("Make with George for $"));
       assert((await view(page)).scrollY === y, "Use scrolled the page");
       const pinned = await shownRows(page, "#pin");
       assert(pinned.length === 1 && pinned[0]!.voice === KOKORO + "bm_george", "the pin holds " + JSON.stringify(pinned));
@@ -289,7 +292,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, size: "pho
     await suite.step("voices " + size + ": prices refresh, and Make makes the narration with a receipt", async () => {
       await page.click("#refresh");
       await eventually("prices read", async () => ((await view(page)).status).startsWith("Prices read"));
-      await eventually("the plan again", async () => ((await page.textContent("#make")) ?? "").startsWith("Make with bm_george for $"));
+      await eventually("the plan again", async () => ((await page.textContent("#make")) ?? "").startsWith("Make with George for $"));
       await page.click("#make");
       await page.locator("#receipt").waitFor({ state: "visible", timeout: 20_000 });
       assert((await view(page)).status.startsWith("Made."), "the status after making: " + (await view(page)).status);

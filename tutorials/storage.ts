@@ -66,8 +66,8 @@ export default tutorial({
         {
           say: "The oldest kept ink goes first.",
           hold: 300,
-          do: async (_page, kit) => {
-            await kit.see("#ink-cap-words");
+          do: async (page, kit) => {
+            await kit.see(page.locator("#storage-sect").getByText(/oldest original ink goes first/).first());
           },
         },
       ],

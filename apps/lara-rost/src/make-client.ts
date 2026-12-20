@@ -109,6 +109,8 @@ function metaText(r: Row): string {
   const s = samplePrices.get(r.voice);
   if (!r.available && r.keyVariable !== null) parts.push("needs " + r.keyVariable);
   else if (!r.free && s !== undefined) parts.push("sample " + money(s.estimateUsd));
+  // The id, last and small: the name above is the one a person reads.
+  if (!r.free) parts.push(r.voice);
   return parts.join(" · ");
 }
 

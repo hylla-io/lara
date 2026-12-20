@@ -70,6 +70,8 @@ export default tutorial({
             await page.locator('#overlay [data-plate="' + SID + '"]').waitFor({ state: "detached" });
             await kit.until("the ink shown, kept on the Mac", async () => (await regions(kit))[0]?.show === "ink");
             await kit.until("the ink drawn on the page", async () => (await strokesShown(kit)) > 0);
+            // The card drawn again from the kept state: its button says the ink is shown.
+            await page.locator("#card-" + SID + ' [data-act="show-ink"][aria-pressed="true"]').waitFor();
           },
         },
       ],

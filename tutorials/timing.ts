@@ -153,6 +153,45 @@ export function beatStartsFromMarks(frames: readonly { readonly t: number; reado
   return out.length === beats ? out : null;
 }
 
+/** How long a video runs on after its last word (or its last action, when that ends later). */
+export const END_TAIL_MS = 1200;
+
+/** One beat as the video has it: where its sentence starts, how long the sentence is, and where its caption ends. */
+export interface SpokenBeat {
+  readonly startMs: number;
+  readonly audioMs: number;
+  readonly cueEndMs: number;
+}
+
+/**
+ * Where the made video ends: END_TAIL_MS after the last word is said, or after the last action has settled when that is
+ * later, so the video never runs on in silence on a still screen.
+ */
+export function videoEndMs(beats: readonly SpokenBeat[], tailMs = END_TAIL_MS): number {
+  let last = 0;
+  for (const b of beats) last = Math.max(last, b.startMs + Math.max(0, b.audioMs), b.cueEndMs);
+  return last + tailMs;
+}
+
+/** A stretch with no voice in a video, from the end of one sentence to the start of the next (or to the video's end). */
+export interface Quiet {
+  readonly fromMs: number;
+  readonly ms: number;
+  /** The sentence it follows. */
+  readonly after: number;
+}
+
+/** Every quiet stretch longer than minMs: an action shown with nothing said, which a person waits through. */
+export function quietStretches(beats: readonly SpokenBeat[], endMs: number, minMs = 2500): Quiet[] {
+  const out: Quiet[] = [];
+  beats.forEach((b, i) => {
+    const from = b.startMs + Math.max(0, b.audioMs);
+    const to = beats[i + 1]?.startMs ?? endMs;
+    if (to - from > minMs) out.push({ fromMs: from, ms: to - from, after: i });
+  });
+  return out;
+}
+
 /** A chapter's name: the step's first sentence, without its end mark, cut at a word near 60 characters. */
 export function chapterTitle(say: string): string {
   const first = (sentencesOf(say)[0] ?? say).replace(/[.!?]$/, "");

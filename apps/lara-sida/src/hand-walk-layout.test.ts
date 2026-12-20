@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_METRICS } from "handstil";
 import type { Stroke } from "linje";
-import { CHAR_ADVANCE, controlsSide, LINE_PITCH, lineOf, lineWidthFor, MAX_LINE_CHARS, strokesByLine, walkLines, wrapWords } from "./hand-walk-layout.ts";
+import { CHAR_ADVANCE, controlsSide, FEW_WORDS, LINE_PITCH, lineOf, lineWidthFor, MAX_LINE_CHARS, promptLineWidth, strokesByLine, walkLines, wrapWords } from "./hand-walk-layout.ts";
 import { WALK_X_HEIGHT } from "./hand-surface.ts";
 
 const X = WALK_X_HEIGHT;
@@ -23,6 +23,32 @@ test("a line's width follows the visible width at the zoom, within its bounds", 
   expect(chars(lineWidthFor(390, 1, X))).toBe(9);
   expect(chars(lineWidthFor(100, 4, X))).toBe(6);
   for (let n = 6; n <= MAX_LINE_CHARS; n++) expect(chars(lineWidthFor(92 + n * X * CHAR_ADVANCE + 1, 1, X))).toBe(n);
+});
+
+test("a short prompt is one ruled line on a phone and on an iPad, however big the writing; a long one still wraps", () => {
+  const cases: [string, number, number][] = [
+    ["phone", 390, 1],
+    ["phone, big writing", 390, 3.35],
+    ["iPad", 1180, 1],
+    ["iPad, big writing", 1180, 3.35],
+  ];
+  for (const [where, w, zoom] of cases) {
+    const lines = walkLines("Limits come first.", promptLineWidth("Limits come first.", w, zoom, X), X);
+    expect([where, lines.map((l) => l.text)]).toEqual([where, ["Limits come first."]]);
+  }
+  expect(FEW_WORDS).toBe(3);
+  // More words wrap, but two stand side by side on every line: never one word to a line.
+  const four = walkLines("the quick brown fox", promptLineWidth("the quick brown fox", 390, 1, X), X);
+  expect(four.map((l) => l.text)).toEqual(["the quick", "brown fox"]);
+  const long = "the quick brown fox jumps over the lazy dog";
+  const big = walkLines(long, promptLineWidth(long, 1180, 3.35, X), X);
+  expect(big.length).toBeGreaterThan(1);
+  // Every line but the last (which takes what is left) holds two words or more.
+  expect(big.slice(0, -1).every((l) => l.text.includes(" "))).toBe(true);
+  // A long word gets its neighbour beside it too.
+  expect(walkLines("a extraordinarily b c", promptLineWidth("a extraordinarily b c", 390, 4, X), X).map((l) => l.text)).toEqual(["a extraordinarily", "b c"]);
+  // A short prompt that fits anyway keeps the width the screen gives.
+  expect(promptLineWidth("the", 1180, 1, X)).toBe(lineWidthFor(1180, 1, X));
 });
 
 test("a long prompt is ruled over several lines, each with the hand's proportions", () => {

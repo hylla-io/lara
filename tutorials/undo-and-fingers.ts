@@ -167,7 +167,8 @@ export default tutorial({
           say: "With a keyboard, Command Z undoes, and Shift Command Z redoes.",
           do: async (page, kit) => {
             const before = await strokesShown(kit);
-            await page.focus("#ink");
+            // The keys go to the page as a whole: nothing is focused, so no focus frame is drawn round the page.
+            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
             await kit.key("Meta+z", "⌘ Z");
             await kit.until("undone by the keyboard", async () => (await strokesShown(kit)) === before - 1);
             await kit.key("Meta+Shift+z", "⇧ ⌘ Z");
@@ -181,8 +182,7 @@ export default tutorial({
             await kit.until("turned by the key", async () => (await turnOf(kit)) !== 0);
             await kit.key("\\", "\\");
             await kit.until("upright by the key", async () => (await turnOf(kit)) === 0);
-            // The keyboard is put away: the page's focus ring would frame the next step.
-            await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+            kit.check(await page.evaluate(() => document.activeElement === document.body || document.activeElement === null), "something on the page took the focus");
           },
         },
       ],

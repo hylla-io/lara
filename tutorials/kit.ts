@@ -25,8 +25,11 @@ export interface Kit {
   type(target: Target, text: string): Promise<void>;
   /** Presses a key, with a label naming it (Escape, Enter, ⌘Z). */
   key(key: string, label?: string): Promise<void>;
-  /** Pen strokes on the canvas (or on another surface: on), in points from its top-left, written at a hand's speed. */
-  write(strokes: readonly (readonly PenPoint[])[], options?: { readonly on?: string }): Promise<void>;
+  /**
+   * Pen strokes on the canvas (or on another surface: on), in points from its top-left, written at a hand's speed; pace
+   * above 1 plays the writing that many times faster (a long line written while nothing is said).
+   */
+  write(strokes: readonly (readonly PenPoint[])[], options?: { readonly on?: string; readonly pace?: number }): Promise<void>;
   /**
    * Fingers that land together and lift together, or move first: all by move (a drag), or each by its own moves[i]
    * (one still and one going round it: a twist). On the canvas, or on another surface: on.
@@ -75,8 +78,39 @@ export interface Kit {
 /** The two colours of the sync mark, by beat: the recorder finds each beat's start in the video by its change. */
 export const SYNC_COLOURS = ["rgb(230, 20, 20)", "rgb(20, 20, 230)"] as const;
 
-/** Runs in the page: puts the drawing layer in once per document; nothing in it takes a touch. The sync mark shows the beat's colour. */
+/**
+ * Runs in the page: puts the drawing layer in once per document; nothing in it takes a touch. The sync mark shows the
+ * beat's colour. It also keeps the ring on what it marks (__tutTrack): the ring follows its control as it moves, and goes
+ * at once when the control goes (hidden, faded out, taken off the page), so it never rings an empty place.
+ */
 function ensureLayer(sync: string | null): void {
+  const w = window as unknown as { __tutTrack?: (e: Element | null) => void };
+  if (w.__tutTrack === undefined) {
+    let target: Element | null = null;
+    let raf = 0;
+    const step = (): void => {
+      raf = 0;
+      const ring = document.getElementById("tut-ring");
+      if (target === null || ring === null) return;
+      const r = target.getBoundingClientRect();
+      let opacity = 1;
+      for (let n: Element | null = target; n !== null; n = n.parentElement) opacity *= Number(getComputedStyle(n).opacity);
+      const shown = target.isConnected && r.width > 0 && r.height > 0 && opacity > 0.35 && getComputedStyle(target).visibility !== "hidden";
+      if (!shown) {
+        ring.style.transition = "none";
+        ring.style.opacity = "0";
+        target = null;
+        return;
+      }
+      Object.assign(ring.style, { left: r.left - 5 + "px", top: r.top - 5 + "px", width: r.width + 4 + "px", height: r.height + 4 + "px" });
+      raf = requestAnimationFrame(step);
+    };
+    w.__tutTrack = (e) => {
+      target = e;
+      if (raf !== 0) cancelAnimationFrame(raf);
+      raf = e === null ? 0 : requestAnimationFrame(step);
+    };
+  }
   const old = document.getElementById("tut-sync");
   if (old) {
     old.style.background = sync ?? "transparent";
@@ -121,19 +155,49 @@ function moveDot(a: { x: number; y: number; size: number; show: boolean; jump: b
   }
 }
 
+/** Runs in the page: the dot goes at once, without its fade (the control it pressed has gone, and so has the place). */
+function dropDot(): void {
+  const dot = document.getElementById("tut-dot");
+  if (!dot) return;
+  dot.style.transition = "none";
+  dot.style.opacity = "0";
+  dot.style.transform = "scale(1)";
+  void dot.offsetWidth;
+  dot.style.transition = "left .45s ease, top .45s ease, opacity .2s, transform .12s";
+}
+
 function pressDot(down: boolean): void {
   const dot = document.getElementById("tut-dot");
   if (dot) dot.style.transform = down ? "scale(.7)" : "scale(1)";
 }
 
+/**
+ * Runs in the page: the ring round a box, or no ring. It goes at once, never with a fade: a tap that moves the page or
+ * closes a menu would leave a fading ring on an empty place.
+ */
 function showRing(r: { x: number; y: number; w: number; h: number } | null): void {
   const ring = document.getElementById("tut-ring");
   if (!ring) return;
+  (window as unknown as { __tutTrack?: (e: Element | null) => void }).__tutTrack?.(null);
   if (r === null) {
+    ring.style.transition = "none";
     ring.style.opacity = "0";
     return;
   }
+  ring.style.transition = "opacity .2s";
   Object.assign(ring.style, { left: r.x - 5 + "px", top: r.y - 5 + "px", width: r.w + 4 + "px", height: r.h + 4 + "px", opacity: "1" });
+}
+
+/** Runs in the page: brings a control wholly into view (centred) when part of it is outside; one in view stays put. */
+function wholeInView(e: Element): void {
+  // First into sight within any box that scrolls (a menu, a sheet), as the browser's own if-needed scroll does.
+  (e as Element & { scrollIntoViewIfNeeded?: (center?: boolean) => void }).scrollIntoViewIfNeeded?.(false);
+  const r = e.getBoundingClientRect();
+  if (r.height >= innerHeight || r.width >= innerWidth) {
+    if (r.bottom <= 0 || r.top >= innerHeight) e.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" as ScrollBehavior });
+    return;
+  }
+  if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) e.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" as ScrollBehavior });
 }
 
 function showChip(text: string | null): void {
@@ -316,7 +380,8 @@ export function createKit(page: Page, options: KitOptions): Kit {
   /** The dot glides to the middle of the target and the ring shows round it. */
   const point = async (l: Locator): Promise<void> => {
     if (!paced) return;
-    await l.scrollIntoViewIfNeeded();
+    // One step in the page (a control that is drawn anew meanwhile is found again by the locator, not lost mid-scroll).
+    await l.evaluate(wholeInView);
     const box = await l.boundingBox();
     if (box === null) return;
     await layer();
@@ -336,12 +401,17 @@ export function createKit(page: Page, options: KitOptions): Kit {
     // The ring goes at the press: a tap that closes a menu or moves the page would leave it round nothing.
     await page.evaluate(showRing, null);
   };
-  /** The dot lifts where it pressed, and fades. */
-  const release = async (): Promise<void> => {
+  /** The dot lifts where it pressed, and fades; when the control has gone (the page moved on), it goes at once. */
+  const release = async (gone = false): Promise<void> => {
     if (!paced) return;
+    if (gone) {
+      await page.evaluate(dropDot).catch(() => undefined);
+      return;
+    }
     await page.evaluate(pressDot, false).catch(() => undefined);
-    await page.waitForTimeout(180);
-    await page.evaluate(moveDot, { x: at.x, y: at.y, size: 30, show: false, jump: true }).catch(() => undefined);
+    // A short lift, then the dot goes at once: a fade would leave it over whatever the tap brought (a bar that moved).
+    await page.waitForTimeout(100);
+    await page.evaluate(dropDot).catch(() => undefined);
   };
   const kit: Kit = {
     page,
@@ -357,8 +427,17 @@ export function createKit(page: Page, options: KitOptions): Kit {
       const l = loc(target);
       await l.waitFor({ state: "visible" });
       await point(l);
+      // Held as it is now: a locator would wait for a control that the tap takes away.
+      const held = paced ? await l.elementHandle().catch(() => null) : null;
       await l.click();
-      await release();
+      // Gone: the control is taken off the page, or something else now lies where it was pressed (a view opened over it).
+      const p = at;
+      const gone = held !== null && !(await held.evaluate((e, q) => {
+        const top = document.elementFromPoint(q.x, q.y);
+        return e.isConnected && top !== null && (top === e || e.contains(top) || top.contains(e));
+      }, p).catch(() => false));
+      await held?.dispose().catch(() => undefined);
+      await release(gone);
     },
     async type(target, text) {
       const l = loc(target);
@@ -384,10 +463,11 @@ export function createKit(page: Page, options: KitOptions): Kit {
     },
     async write(strokes, options = {}) {
       await layer();
+      const pace = Math.max(1, options.pace ?? 1);
       for (const s of strokes) {
         const points = paced ? evenly(s) : [...s];
-        await page.evaluate(playPen, { points, stepMs: paced ? SPEED.penStepMs : 0, pointerId: pointer++, dot: paced, on: options.on ?? "#ink" });
-        if (paced) await page.waitForTimeout(70);
+        await page.evaluate(playPen, { points, stepMs: paced ? SPEED.penStepMs / pace : 0, pointerId: pointer++, dot: paced, on: options.on ?? "#ink" });
+        if (paced) await page.waitForTimeout(Math.round(70 / pace));
       }
       if (paced) await page.evaluate(moveDot, { x: at.x, y: at.y, size: 30, show: false, jump: true });
     },
@@ -520,11 +600,13 @@ export function createKit(page: Page, options: KitOptions): Kit {
         await until("the words " + String(text) + " in " + String(typeof target === "string" ? target : "the target"), async () => wants((await l.textContent().catch(() => "")) ?? ""));
       }
       if (paced) {
-        await l.scrollIntoViewIfNeeded();
+        await l.evaluate(wholeInView);
         const box = await l.boundingBox();
         if (box !== null) {
           await layer();
           await page.evaluate(showRing, { x: box.x, y: box.y, w: box.width, h: box.height });
+          // The ring keeps to what it marks: it follows it, and goes when it goes.
+          await l.evaluate((e) => (window as unknown as { __tutTrack?: (e: Element | null) => void }).__tutTrack?.(e)).catch(() => undefined);
           // The ring stays while its sentence is said: the next beat, or the next action, takes it away.
           await page.waitForTimeout(SPEED.ringMs);
         }
@@ -553,6 +635,7 @@ export function createKit(page: Page, options: KitOptions): Kit {
     async rest() {
       if (!paced) return;
       await page.evaluate(() => {
+        (window as unknown as { __tutTrack?: (e: Element | null) => void }).__tutTrack?.(null);
         for (const id of ["tut-ring", "tut-dot", "tut-chip"]) {
           const e = document.getElementById(id);
           if (e) e.style.opacity = "0";

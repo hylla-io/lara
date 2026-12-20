@@ -27,12 +27,15 @@ import { hashOf, TUTORIALS, type Listed } from "../tutorials/all.ts";
 import { CATALOG_PATH, catalogText } from "../tutorials/catalog.ts";
 import { posterIndex, sayOf, VIEWPORTS } from "../tutorials/format.ts";
 import { indexVtt, parseManifest, type ChapterEntry, type TutorialManifest } from "../tutorials/manifest.ts";
-import { cachedNarrator, type CachedNarrator, type Clip, fakeNarrator, narrateAll, placeWavs } from "../tutorials/narration.ts";
+import { cachedLength, cachedNarrator, type CachedNarrator, type Clip, fakeNarrator, memoryEdges, narrateAll, placeWavs } from "../tutorials/narration.ts";
 import { CACHE_DIR, MEDIA_DIR, ROOT } from "../tutorials/paths.ts";
 import { type Played, playTutorial } from "../tutorials/play.ts";
 import type { Browser, Page } from "../tutorials/pw.ts";
 import { charactersSent, expectedUsd, keyIsSet, keyVariableOf, OWNER_VOICE, rostNarrator } from "../tutorials/rost-voice.ts";
-import { type BeatRun, beatStartsFromMarks, captionCues, chapterTitle, clock, type Span, syncColourOf, toVtt } from "../tutorials/timing.ts";
+import { type BeatRun, beatStartsFromMarks, captionCues, chapterTitle, clock, quietStretches, type Span, syncColourOf, toVtt, videoEndMs } from "../tutorials/timing.ts";
+
+/** Every beat's sentence, in order over the whole tutorial. */
+const allSays = (t: Listed["tutorial"]): string[] => t.steps.flatMap((s) => s.beats.map((b) => b.say));
 
 
 /** lara-sida's .gitignore: it holds the one rule that keeps the media out of git, or, after --commit, lets them in. */
@@ -127,17 +130,20 @@ async function syncFrames(ffmpeg: string, video: string): Promise<{ t: number; c
   return times.map((t, i) => ({ t, colour: syncColourOf(px[i * 3]!, px[i * 3 + 1]!, px[i * 3 + 2]!) }));
 }
 
-/** H.264 at a low frame rate: a screen of a UI changes little, so this is small and plays on every iPad. */
-async function toMp4(ffmpeg: string, from: string, to: string, trimMs: number, narration: readonly { file: string; atMs: number }[]): Promise<boolean> {
+/**
+ * H.264 at a low frame rate: a screen of a UI changes little, so this is small and plays on every iPad. The video is cut
+ * to durationMs, and the narration padded with quiet to the same length, so sound and picture end together.
+ */
+async function toMp4(ffmpeg: string, from: string, to: string, trimMs: number, durationMs: number, narration: readonly { file: string; atMs: number }[]): Promise<boolean> {
   const args = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", (trimMs / 1000).toFixed(3), "-i", from];
   for (const n of narration) args.push("-i", n.file);
   const video = "[0:v]" + MARK.cover + "[vout]";
   if (narration.length > 0) {
     const parts = narration.map((n, i) => "[" + (i + 1) + ":a]adelay=" + Math.max(0, Math.round(n.atMs)) + ":all=1[a" + i + "]");
-    const mix = narration.map((_, i) => "[a" + i + "]").join("") + "amix=inputs=" + narration.length + ":normalize=0:dropout_transition=0[aout]";
+    const mix = narration.map((_, i) => "[a" + i + "]").join("") + "amix=inputs=" + narration.length + ":normalize=0:dropout_transition=0,apad=whole_dur=" + (durationMs / 1000).toFixed(3) + "[aout]";
     args.push("-filter_complex", [video, ...parts, mix].join(";"), "-map", "[vout]", "-map", "[aout]", "-c:a", "aac", "-b:a", "64k", "-ac", "1");
   } else args.push("-filter_complex", video, "-map", "[vout]", "-an");
-  args.push("-r", "12", "-c:v", "libx264", "-preset", "slow", "-crf", "31", "-tune", "stillimage", "-pix_fmt", "yuv420p", "-movflags", "+faststart", to);
+  args.push("-t", (durationMs / 1000).toFixed(3), "-r", "12", "-c:v", "libx264", "-preset", "slow", "-crf", "31", "-tune", "stillimage", "-pix_fmt", "yuv420p", "-movflags", "+faststart", to);
   return (await run(args)) === 0;
 }
 
@@ -219,6 +225,13 @@ async function record(browser: Browser, l: Listed, narrator: CachedNarrator, fla
   const timed = await videoTimes(ffmpeg, played);
   if (!timed.fromVideo) say("note " + t.id + ": the sync mark was not found in every beat; captions follow the clock");
   const timeline = { spans: timed.spans, beats: timed.beats };
+  // Where the video ends: a little after the last word; and the quiet stretches a person would wait through.
+  const spoken = timeline.beats.flatMap((runs, i) => runs.map((r, j) => ({ startMs: r.startMs, audioMs: clips[i]![j]!.ms, cueEndMs: r.cueEndMs })));
+  const endMs = videoEndMs(spoken);
+  for (const q of quietStretches(spoken, endMs)) {
+    const at = Math.max(0, (timeline.spans[0]?.startMs ?? 0) - 400);
+    say("note " + t.id + ": " + (q.ms / 1000).toFixed(1) + " s with nothing said from " + ((q.fromMs - at) / 1000).toFixed(1) + " s, after \"" + chapterTitle(allSays(t)[q.after] ?? "") + "\"");
+  }
   // Each step's narration, its sentences where their beats started.
   const audio: { file: string; ms: number }[] = [];
   for (const [i, runs] of timeline.beats.entries()) {
@@ -232,7 +245,7 @@ async function record(browser: Browser, l: Listed, narrator: CachedNarrator, fla
   if (ffmpeg !== null) {
     trimMs = Math.max(0, (timeline.spans[0]?.startMs ?? 0) - 400);
     const narration = withVoice ? timeline.spans.map((sp, i) => ({ file: join(work, audio[i]!.file), atMs: sp.startMs - trimMs })) : [];
-    const ok = await toMp4(ffmpeg, played.videoPath, join(work, "video.mp4"), trimMs, narration);
+    const ok = await toMp4(ffmpeg, played.videoPath, join(work, "video.mp4"), trimMs, endMs - trimMs, narration);
     if (!ok) throw new Error(t.id + ": ffmpeg failed; run with --no-ffmpeg to keep the WebM");
     video = { src: "video.mp4", type: "video/mp4", bytes: (await stat(join(work, "video.mp4"))).size, withNarration: withVoice };
   } else {
@@ -240,14 +253,15 @@ async function record(browser: Browser, l: Listed, narrator: CachedNarrator, fla
     video = { src: "video.webm", type: "video/webm", bytes: (await stat(join(work, "video.webm"))).size, withNarration: false };
   }
   await rm(join(work, "video"), { recursive: true, force: true });
-  const spans = timeline.spans.map((sp) => ({ startMs: sp.startMs - trimMs, endMs: sp.endMs - trimMs }));
+  // A chapter ends where the video does, at the latest.
+  const spans = timeline.spans.map((sp) => ({ startMs: sp.startMs - trimMs, endMs: Math.min(sp.endMs, ffmpeg !== null ? endMs : Infinity) - trimMs }));
   const chapters: ChapterEntry[] = t.steps.map((st, i) => ({ title: chapterTitle(sayOf(st)), say: sayOf(st), startMs: spans[i]!.startMs, endMs: spans[i]!.endMs, still: stills[i]!, audio: audio[i]!.file, audioMs: audio[i]!.ms }));
   const cues = captionCues(t.steps.flatMap((st, i) => st.beats.map((b, j) => ({ say: b.say, startMs: timeline.beats[i]![j]!.startMs - trimMs, cueEndMs: timeline.beats[i]![j]!.cueEndMs - trimMs }))));
   await writeFile(join(work, "captions.vtt"), toVtt(cues));
   const { width, height } = VIEWPORTS[t.device];
   const manifest = parseManifest({
     v: 1, id: t.id, number: l.number, title: t.title, summary: t.summary, device: t.device, width, height,
-    hash: await hashOf(l), voice: narrator.voice, durationMs: (spans.at(-1)?.endMs ?? 0) + 700, video, poster: "poster.jpg", captions: "captions.vtt", chapters,
+    hash: await hashOf(l), voice: narrator.voice, durationMs: ffmpeg !== null ? endMs - trimMs : (spans.at(-1)?.endMs ?? 0) + 700, video, poster: "poster.jpg", captions: "captions.vtt", chapters,
   });
   await writeFile(join(work, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   const dest = join(flags.out, t.id);
@@ -295,8 +309,10 @@ export async function main(argv: readonly string[]): Promise<number> {
   const chosen = TUTORIALS.filter((l) => l.tutorial.rebuilding !== true && (flags.only === null || flags.only.includes(l.tutorial.id)));
   if (flags.only !== null) for (const id of flags.only) if (!TUTORIALS.some((l) => l.tutorial.id === id)) throw new Error("no tutorial " + id);
   if (flags.narrateOnly && flags.voice === null) throw new Error("--narrate-only needs --voice");
-  const inner = flags.voice === null ? fakeNarrator() : await rostNarrator(flags.voice, join(CACHE_DIR, "rost"), flags.cap);
-  const narrator = cachedNarrator(inner, join(CACHE_DIR, "clips"));
+  // Silent: each sentence as long as the owner's voice said it, where its clip is cached, so the pacing is the voiced one's.
+  const clipsDir = join(CACHE_DIR, "clips");
+  const inner = flags.voice === null ? fakeNarrator(undefined, cachedLength(clipsDir, OWNER_VOICE)) : await rostNarrator(flags.voice, join(CACHE_DIR, "rost"), flags.cap);
+  const narrator = flags.voice === null ? cachedNarrator(inner, clipsDir, memoryEdges()) : cachedNarrator(inner, clipsDir);
   // The key is read from the environment only when a sentence has to be made; a fully cached run needs none.
   if (flags.voice !== null) {
     const sentences = chosen.flatMap((l) => l.tutorial.steps.flatMap((s) => s.beats.map((b) => b.say)));

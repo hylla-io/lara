@@ -27,6 +27,18 @@ export function libraryHref(where: { project?: string; from?: string } = {}): st
   return s === "" ? "/" : "/?" + s;
 }
 
+/**
+ * The page the Mac makes when it first starts (lara-server's FIRST_PAGE, "p1", named "Page 1"). It is kept, so an old
+ * "/?page=p1" link still opens with its name, but the Library shows it only once it is used: a fresh Library shows
+ * no note until the person makes one.
+ */
+export const FIRST_PAGE = { id: "p1", title: "Page 1" } as const;
+
+/** That first page, never used: its name as made, no stroke, and nothing written to it since it was made. */
+export function unusedFirstPage(p: Pick<PageInfo, "id" | "title" | "strokes" | "created" | "updated">): boolean {
+  return p.id === FIRST_PAGE.id && p.title === FIRST_PAGE.title && p.strokes === 0 && p.updated <= p.created;
+}
+
 /** The view "All notes". */
 export const ALL = "all";
 
@@ -117,7 +129,7 @@ export const noteName = (title: string): string => (title.trim() === "" ? "Untit
 /** Every page as a note: its project (Notes before the projects are known), its pin and its preview. */
 export function notesOf(pages: readonly PageInfo[], projects: ProjectsState | null, library: LibraryInfo): Note[] {
   const pinned = new Set(library.pins);
-  return pages.map((p) => ({
+  return pages.filter((p) => !unusedFirstPage(p)).map((p) => ({
     id: p.id,
     title: noteName(p.title),
     created: p.created,

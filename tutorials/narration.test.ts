@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cachedNarrator, narrateAll, type CacheEdges, type Clip, fakeNarrator, joinWavs, narrationKey, type Narrator, placeWavs, readWav, silenceWav, wavBytes, wavMs } from "./narration.ts";
+import { cachedLength, cachedNarrator, narrateAll, type CacheEdges, type Clip, fakeNarrator, joinWavs, memoryEdges, narrationKey, type Narrator, placeWavs, readWav, silenceWav, wavBytes, wavMs } from "./narration.ts";
 import { estimateMs } from "./timing.ts";
 
 describe("the fake narrator", () => {
@@ -11,6 +11,18 @@ describe("the fake narrator", () => {
     const w = readWav(clip.audio);
     expect(w.rate).toBe(8000);
     expect(w.data.every((b) => b === 0x80)).toBe(true);
+  });
+  test("paced as a voice said it: a sentence the voice's cache holds is as long as its clip; another is estimated", async () => {
+    const edges = memoryEdges();
+    const voice = "openrouter:hexgrad/kokoro-82m:af_heart";
+    await edges.write("/c/" + narrationKey(voice, "Tap Next.") + ".json", new TextEncoder().encode(JSON.stringify({ ms: 1234, ext: "mp3", text: "Tap Next." })));
+    await edges.write("/c/" + narrationKey(voice, "Broken.") + ".json", new TextEncoder().encode("{not json"));
+    const fake = fakeNarrator(undefined, cachedLength("/c", voice, edges));
+    expect((await fake.speak("Tap Next.")).ms).toBe(1234);
+    expect((await fake.speak("Broken.")).ms).toBe(estimateMs("Broken."));
+    expect((await fake.speak("Never said.")).ms).toBe(estimateMs("Never said."));
+    // Another voice's clip is not this one's.
+    expect(await cachedLength("/c", "mac:Samantha", edges)("Tap Next.")).toBeNull();
   });
   test("joins a step's sentences and says where each one is", async () => {
     const n = fakeNarrator();

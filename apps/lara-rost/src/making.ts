@@ -8,7 +8,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ledgerLockPath } from "./budget.ts";
 import { cacheKey, type CachedClip } from "./cache.ts";
-import { DEFAULT_FORMAT, EXPLAINER_CHARS, KEY_VARS, parseVoiceId, type ProviderId, type VoiceGroup } from "./catalog.ts";
+import { DEFAULT_FORMAT, EXPLAINER_CHARS, KEY_VARS, parseVoiceId, type ProviderId, type VoiceGroup, voiceLabel } from "./catalog.ts";
 import type { Clock } from "./edges.ts";
 import type { SpeakOptions } from "./engine.ts";
 import type { Joiner } from "./join.ts";
@@ -119,7 +119,8 @@ export function plan(input: PlanInput): NarrationPlan {
         provider: v.provider,
         model: v.model,
         modelLabel: v.modelLabel,
-        voiceName: v.name,
+        // The name a person reads ("Heart"); the id stays in voice.
+        voiceName: voiceLabel(v.id),
         language: v.language,
         where: WHERE[v.provider],
         characters: free ? 0 : toSend,

@@ -1,11 +1,13 @@
 import { tutorial } from "./format.ts";
-import { across, next, patchesOf, row, stored, undoIn, writeWord } from "./hand-kit.ts";
+import { across, acrossAt, alongFit, next, patchesOf, row, stored, undoIn, writeWord } from "./hand-kit.ts";
 import { createKit } from "./kit.ts";
 import { madePage } from "./seed.ts";
 
 /** The letter shown: one written at least twice before the tutorial starts. */
 let letter = "";
 let letterHref = "";
+/** The part of the letter's curve rubbed out and drawn again, in fractions of the figure. */
+let part: [number, number][] = [];
 
 /** Words written in the walk before the recording starts, so most letters have been written more than once. */
 const WORDS_BEFORE = 6;
@@ -108,17 +110,26 @@ export default tutorial({
           do: async (page, kit) => {
             await kit.tap(page.getByRole("button", { name: "Rub out and redraw" }));
             await page.locator(".glyph-redraw:not([hidden])").waitFor();
+            // The whole of the redraw in sight, Use this too: the page moves up just enough.
+            await page.locator(".glyph-redraw .btns").evaluate((e) => e.scrollIntoView({ block: "nearest", behavior: "instant" as ScrollBehavior }));
           },
         },
         {
-          say: "Rub out what is wrong, draw it again, and tap Use this.",
-          hold: 500,
+          say: "Rub out the part that is wrong.",
           do: async (page, kit) => {
-            // A stroke across the middle of the letter: rubbed out, then drawn again a little rounder.
-            await across(kit, ".glyph-fig", [0.4, 0.42], [0.42, 0.58]);
+            // One part of the letter's curve is rubbed out, then drawn again along the same curve, so the letter stays whole.
+            part = await alongFit(kit, 0.3, 0.55);
+            kit.check(part.length > 2, "no fitted line to rub out");
+            await across(kit, ".glyph-fig", ...part);
             await kit.until("rubbed out", async () => (await page.locator(".glyph-rub circle").count()) > 2);
+          },
+        },
+        {
+          say: "Draw it again, and tap Use this.",
+          do: async (page, kit) => {
             await kit.tap(page.getByRole("button", { name: "Draw", exact: true }));
-            await across(kit, ".glyph-fig", [0.41, 0.4], [0.38, 0.5], [0.41, 0.6]);
+            // Played faster: the same curve as the rub, drawn while nothing is said.
+            await acrossAt(kit, 2, ".glyph-fig", ...part);
             await kit.until("drawn again", async () => (await page.locator(".glyph-drawn path").count()) === 1);
             await kit.tap(page.getByRole("button", { name: "Use this" }));
             await kit.until("the fix kept", async () => (await patchesOf(kit, letter)).some((p) => typeof p === "object" && p !== null && "rubbed" in p));

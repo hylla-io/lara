@@ -464,7 +464,9 @@ function paintMain(): void {
   if (current === null || !shown.some((n) => n.id === current)) current = shown[0]?.id ?? null;
   rove();
   empty.hidden = shown.length > 0 || searching;
-  empty.textContent = emptyWords(place === ALL ? null : placeName(place, s));
+  // "No notes in Notes" would say the word twice: the project called Notes says it as the whole Library does.
+  const placeWords = place === ALL ? null : placeName(place, s);
+  empty.textContent = emptyWords(placeWords === "Notes" ? null : placeWords);
   if (focusId !== null) focusTile(focusId);
   watchThumbs();
 }
@@ -798,6 +800,9 @@ function noteById(id: string): Note | undefined {
 function openNoteMenu(id: string, anchor: HTMLElement, at?: { x: number; y: number }, start: "rename" | "move" | null = null): void {
   const n = noteById(id);
   if (n === undefined) return;
+  // Another note's options are the one thing in front now: the last act's Undo note goes (a delete stays in Recently
+  // deleted, a move can be made again), so the two never stand on the screen together.
+  hideToast();
   menuReturn = grid.querySelector<HTMLElement>('[data-open="' + CSS.escape(id) + '"]') ?? anchor;
   if (start === "rename") return renameMenu(n, anchor, at);
   if (start === "move") return moveMenu([n.id], anchor, at);

@@ -232,6 +232,14 @@ export async function handMoreSteps(suite: Suite, browser: Browser, base: string
       await page.getByRole("button", { name: "Write it" }).click();
       await eventually("the first of your own", async () => (await promptText(page)) === "Big dogs nap.");
       assert((await say(page)) === "Your own text · 1 of 2", "it says " + (await say(page)));
+      // A three-word prompt is one line, on a phone too: one ruled line, and its words on one line above it.
+      const shape = await page.evaluate(() => {
+        const t = document.querySelector("#walk-text")!;
+        const cs = getComputedStyle(t);
+        const lh = Number.parseFloat(cs.lineHeight) || Number.parseFloat(cs.fontSize) * 1.3;
+        return { ruled: document.querySelectorAll(".walk-line").length, rows: Math.round(t.getBoundingClientRect().height / lh) };
+      });
+      assert(shape.ruled === 1 && shape.rows === 1, "a three-word prompt is not one line: " + JSON.stringify(shape));
       await writeCurrent(page);
       await page.click(".walk-next");
       await eventually("the second of your own", async () => (await promptText(page)) === "Cats hop!" || /^Once more/.test(await say(page)));

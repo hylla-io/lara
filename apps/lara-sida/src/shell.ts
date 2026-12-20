@@ -9,6 +9,7 @@ import { blobPath, type Fallback, parseSearch, searchPath } from "./canvas-api.t
 import { courseHref } from "./course-data.ts";
 import { EXPLAINERS_PAGE, keptHash } from "./explainer-data.ts";
 import { API_PROJECTS, pageProjectNames, parseProjects } from "./projects-data.ts";
+import { libraryHref } from "./library-data.ts";
 import { inlineMathNodes } from "./math-inline.ts";
 import { mathSvg } from "./math-view.ts";
 import { getJson } from "./dom.ts";
@@ -35,7 +36,8 @@ export interface Place {
 
 /** The six places, always in this order. Flip built to true in the change that adds the page. */
 export const PLACES: readonly Place[] = [
-  { id: "notebook", label: "Notebook", href: "/", tone: "p-notebook", built: true },
+  // The Library (library-page.ts) is the home: every note, by project. A note itself opens at /?page=<id>.
+  { id: "notebook", label: "Library", href: "/", tone: "p-notebook", built: true },
   { id: "course", label: "Course", href: "/course.html", tone: "p-course", built: true },
   { id: "tutor", label: "Tutor", href: "/tutor.html", tone: "p-tutor", built: true },
   { id: "hand", label: "My hand", href: "/hand.html", tone: "p-hand", built: true },
@@ -391,15 +393,19 @@ export function mountShell(options: ShellOptions): Shell {
   const toolsBox = make("section", { class: "menu-tools-box", "aria-labelledby": "shell-tools-h" }, [toolsHead, toolsSlot]);
   toolsBox.hidden = true;
 
+  // On a note (the canvas) the first row leads back to the Library, at the note's project; Go to then leaves the Library out.
+  const fromPage = canvas ? new URLSearchParams(location.search).get("page") : null;
+  const back = make("a", { class: "menu-back", id: "shell-library", href: libraryHref(fromPage === null ? {} : { from: fromPage }) }, [make("span", { class: "chev", "aria-hidden": "true" }, ["\u2039"]), "Library"]);
   const places = make(
     "ul",
     { class: "places", "aria-labelledby": "shell-go-h" },
-    shownPlaces().map((p) => {
+    shownPlaces().filter((p) => !(canvas && p.id === "notebook")).map((p) => {
       const a = make("a", { href: p.href }, [icon(p.id), make("span", {}, [p.label])]);
       if (p.id === here.id) a.setAttribute("aria-current", "page");
       return make("li", { class: p.tone }, [a]);
     }),
   );
+  if (canvas) panel.append(back);
   panel.append(topSlot, syncLine, form, hitNote, conceptList, explainerList, hitList, viewBox, toolsBox, make("h2", { id: "shell-go-h" }, ["Go to"]), places);
   panel.append(helpRow());
 

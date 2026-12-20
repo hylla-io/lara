@@ -176,7 +176,8 @@ const THREE = [penLine([60, 180], [260, 190]), penLine([60, 260], [260, 280]), p
 
 export async function notebookSteps(suite: Suite, page: Page, base: string, watch: { take(): string[] }): Promise<void> {
   await suite.step("notebook opens as a whole-screen canvas; zen shows nothing but the menu button", async () => {
-    await page.goto(base + "/");
+    // The root is the Library now; a note opens at its address, as old links did.
+    await page.goto(base + "/?page=p1");
     await page.waitForLoadState("networkidle");
     await page.locator("#ink").waitFor();
     const seen = await page.evaluate(visibleChrome);

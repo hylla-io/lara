@@ -82,6 +82,7 @@ import { localStatementsGraph } from "./set-text.ts";
 import { createTutorRoute, larareTutorMaker, TUTOR_MAX_CALLS_PER_DAY, tutorSessionFile, tutorWhoWords, type UnitPlace } from "./tutor-route.ts";
 import { createExplainersRoute, explainerSearchDocs, explainerVoiceStore, nodeExplainerFiles } from "./explainers.ts";
 import { createProjectsRoute, knownItems, tutorTalks } from "./projects.ts";
+import { createLibraryRoute } from "./library.ts";
 import { tutorChoice, tutorModel } from "lara-larare";
 import { type CallStep, ENV_KEYS, type Model } from "uttag";
 import { TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
@@ -982,6 +983,8 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     now,
     newId: () => crypto.randomUUID(),
   });
+  // The Library (library.ts): each page's preview and pin in the change log, the previews' bytes beside the synced blobs.
+  const library = createLibraryRoute({ log: stores.log, blobs: stores.sync.blobs, pages, now, newId: () => crypto.randomUUID() });
   const floor = await openReplayFloor({ files: privateTextFile(join(options.dataDir, "replay.json")) });
   const listeners: ReturnType<typeof Bun.serve>[] = [];
   const watchers: FSWatcher[] = [];
@@ -1006,6 +1009,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       agent,
       models: modelsApi,
       projects,
+      library,
       hand: createHandApi({
         store: handStore,
         reader,

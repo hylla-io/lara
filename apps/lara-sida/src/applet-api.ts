@@ -43,6 +43,7 @@ import {
 import { type LogBoard, PayloadError } from "./log-board.ts";
 import { ERASED_DAYS, erasedGroups, foldPageListOf, PageRemovedError, pageRowsOf, removeUpto } from "lara-delat";
 import { answerProjects, isProjectsRoute } from "./applet-projects.ts";
+import { answerLibrary, isLibraryRoute } from "./applet-library.ts";
 
 /** The blob part of appletHost. */
 export interface ApiBlobs {
@@ -123,6 +124,8 @@ export function isLocalRoute(method: string, path: string): boolean {
   if (p.startsWith("/api/sections/")) return m === "POST" || m === "DELETE";
   if (p.startsWith("/api/blob/")) return m === "GET";
   if (isProjectsRoute(m, p)) return true;
+  // The Library (applet-library.ts): previews, pins and a page's copy.
+  if (isLibraryRoute(m, p)) return true;
   return false;
 }
 
@@ -307,6 +310,9 @@ export function createLocalApi(deps: LocalApiDeps): LocalApi {
         // Projects (pärm): folded from the host log, written as pärm entries (applet-projects.ts).
         const projects = await answerProjects({ entries, append: (kind, payload) => board.append(kind, payload), cursor: () => "local." + board.cursor }, method, path, raw);
         if (projects !== null) return projects;
+        // The Library (applet-library.ts): previews and pins from the host log and blobs, and a page's copy.
+        const library = await answerLibrary({ entries, append: (kind, payload) => board.append(kind, payload), blobs: deps.blobs, newId }, method, path, raw);
+        if (library !== null) return library;
         if (method === "GET") {
           if (path.startsWith("/api/blob/")) return blob(path);
           if (path === "/api/settings") return json(200, foldSettings(await entries()));

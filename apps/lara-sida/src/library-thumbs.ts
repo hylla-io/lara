@@ -1,0 +1,301 @@
+/**
+ * The Library's preview of a page: a small picture of its ink and its converted results on its paper,
+ * made by the notebook when edits settle and when the page is left, and by the Library for a page
+ * that has none yet. Only what changed is drawn: a cheap signature of the page is kept per device,
+ * and a page whose signature is the one last drawn is not drawn again.
+ *
+ * The picture is the top of the page at the width of its ink (at least MIN_WORLD units, so a single
+ * line is not blown up), 480 x 360 pixels, a PNG of at most 40 KB (smaller sizes are tried when it is
+ * larger). A page that follows light and dark is drawn on white, the ink as it shows on white; the
+ * Library turns it over in dark.
+ *
+ * The scheduler (createThumbs) is plain logic over a clock and a store given to it; the drawing goes
+ * to a Painter, a few 2D calls, so both are tested without a browser.
+ */
+import { type Stroke, strokePath } from "linje";
+import type { Region, RegionResult } from "./canvas-api.ts";
+import { shownInk } from "./paper.ts";
+
+export const THUMB_WIDTH = 480;
+export const THUMB_HEIGHT = 360;
+export const THUMB_MAX_BYTES = 40 * 1024;
+/** The sizes tried, largest first, until the PNG fits. */
+export const THUMB_SIZES: readonly (readonly [number, number])[] = [[480, 360], [360, 270], [240, 180]];
+/** How long after the last edit the preview is drawn. */
+export const SETTLE_MS = 2500;
+/** Room around the ink, in canvas units. */
+export const THUMB_PAD = 24;
+/** The narrowest stretch of canvas a preview shows, in canvas units. */
+export const MIN_WORLD = 900;
+/** Where this device keeps the signature last drawn for each page. */
+export const sigKey = (page: string): string => "lara-thumb-sig:" + page;
+
+/** What a preview shows, as the notebook holds it. */
+export interface ThumbSnapshot {
+  /** The visible strokes, oldest first. */
+  readonly strokes: readonly Stroke[];
+  readonly regions: readonly Region[];
+  /** The paper's colour, or null when the page follows light and dark. */
+  readonly paper: string | null;
+  /** A stored stroke colour to the colour the page paints it in. */
+  readonly ink: (stored: string) => string;
+}
+
+/** A short signature of what the preview shows: the strokes (count, and each one's first point and size), the sections' states and the paper. */
+export function thumbSignature(s: ThumbSnapshot): string {
+  let h = 0;
+  for (const st of s.strokes) {
+    const p = st.samples[0];
+    h = (h * 31 + st.samples.length + Math.round((p?.x ?? 0) * 10) * 7 + Math.round((p?.y ?? 0) * 10) * 13) % 2_147_483_647;
+  }
+  let r = 0;
+  for (const g of s.regions) r = (r * 31 + g.changed + (g.state === "converted" ? 1 : 0) + (g.show === "ink" ? 2 : 0)) % 2_147_483_647;
+  return s.strokes.length + "." + h + "." + s.regions.length + "." + r + "." + (s.paper ?? "auto");
+}
+
+export const isEmpty = (s: ThumbSnapshot): boolean => s.strokes.length === 0 && s.regions.length === 0;
+
+// ---- drawing -------------------------------------------------------------------------------------
+
+/** The few calls a preview needs; the page gives a 2D canvas, a test a recorder. */
+export interface Painter {
+  /** Canvas units to pixels from here on: x' = (x - dx) * scale. */
+  view(scale: number, dx: number, dy: number): void;
+  rect(x: number, y: number, w: number, h: number, colour: string): void;
+  path(d: string, colour: string, alpha: number): void;
+  text(line: string, x: number, y: number, size: number, colour: string, maxWidth: number): void;
+}
+
+export interface ThumbPlan {
+  readonly width: number;
+  readonly height: number;
+  readonly scale: number;
+  readonly x: number;
+  readonly y: number;
+  readonly background: string;
+  /** What the server keeps: "auto" or the paper as #rrggbb. */
+  readonly paper: string;
+}
+
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/** Where the preview looks: the ink's left and top edge, at the ink's width (or MIN_WORLD); the paper behind. */
+export function thumbPlan(s: ThumbSnapshot, width = THUMB_WIDTH, height = THUMB_HEIGHT): ThumbPlan {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  for (const st of s.strokes) {
+    for (const p of st.samples) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+    }
+  }
+  for (const r of s.regions) {
+    minX = Math.min(minX, r.rect.x);
+    minY = Math.min(minY, r.rect.y);
+    maxX = Math.max(maxX, r.rect.x + r.rect.w);
+  }
+  if (!Number.isFinite(minX)) {
+    minX = 0;
+    minY = 0;
+    maxX = MIN_WORLD;
+  }
+  const span = Math.max(MIN_WORLD, maxX - minX + 2 * THUMB_PAD);
+  const paper = s.paper !== null && HEX.test(s.paper) ? s.paper.toLowerCase() : "auto";
+  return { width, height, scale: width / span, x: minX - THUMB_PAD, y: minY - THUMB_PAD, background: paper === "auto" ? "#ffffff" : paper, paper };
+}
+
+/** A converted result as lines of plain text for a preview: LaTeX made readable, never sent anywhere. */
+export function resultLines(r: RegionResult): string[] {
+  const text = r.kind === "text" ? (r.text ?? "") : r.kind === "latex" ? readableLatex(r.latex ?? "") : r.kind === "lean" ? (r.lean?.statement ?? "") : r.kind === "graph" ? (r.graph?.nodes ?? []).map((n) => n.label).join(" · ") : "";
+  return text
+    .split(/\n|\\\\/)
+    .map((l) => l.trim())
+    .filter((l) => l !== "")
+    .slice(0, 12);
+}
+
+const SYMBOLS: Readonly<Record<string, string>> = {
+  cdot: "·", times: "×", div: "÷", pm: "±", le: "≤", leq: "≤", ge: "≥", geq: "≥", ne: "≠", neq: "≠", approx: "≈", infty: "∞", pi: "π", alpha: "α", beta: "β", gamma: "γ", delta: "δ", theta: "θ", lambda: "λ",
+  mu: "μ", sigma: "σ", phi: "φ", omega: "ω", Delta: "Δ", Sigma: "Σ", sum: "Σ", int: "∫", to: "→", rightarrow: "→", Rightarrow: "⇒", in: "∈", forall: "∀", exists: "∃", partial: "∂",
+};
+const SUP: Readonly<Record<string, string>> = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", n: "ⁿ", "+": "⁺", "-": "⁻" };
+
+/** LaTeX as a reader would say it in plain symbols: \frac{a}{b} is a/b, x^{2} is x², \sqrt{x} is √x. */
+export function readableLatex(latex: string): string {
+  let t = latex.replace(/\\left|\\right|\\displaystyle|&/g, " ");
+  for (let i = 0; i < 4; i++) t = t.replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, (_, a: string, b: string) => (a.length > 1 ? "(" + a + ")" : a) + "/" + (b.length > 1 ? "(" + b + ")" : b));
+  t = t.replace(/\\sqrt\{([^{}]*)\}/g, "√($1)");
+  t = t.replace(/\^\{([^{}]*)\}|\^(.)/g, (m, a: string | undefined, b: string | undefined) => {
+    const s = a ?? b ?? "";
+    return [...s].every((c) => SUP[c] !== undefined) ? [...s].map((c) => SUP[c]).join("") : "^" + s;
+  });
+  t = t.replace(/_\{([^{}]*)\}/g, "_$1");
+  t = t.replace(/\\([A-Za-z]+)/g, (_, name: string) => SYMBOLS[name] ?? name);
+  return t.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
+}
+
+/** Whether a section shows its result in place of its ink. */
+const showsResult = (r: Region): boolean => r.state === "converted" && r.result !== undefined && r.result.kind !== "image" && r.show !== "ink" && r.show !== "both";
+
+/** Draws the preview: the paper, the ink not under a shown result, and each shown result's words in its place. */
+export function paintThumb(s: ThumbSnapshot, plan: ThumbPlan, painter: Painter): void {
+  painter.view(1, 0, 0);
+  painter.rect(0, 0, plan.width, plan.height, plan.background);
+  painter.view(plan.scale, plan.x, plan.y);
+  const covered = new Set<string>();
+  const results = s.regions.filter(showsResult);
+  for (const r of results) for (const id of r.strokeIds) covered.add(id);
+  const bottom = plan.y + plan.height / plan.scale;
+  const colours = new Map<string, string>();
+  for (const st of s.strokes) {
+    if (covered.has(st.meta.id)) continue;
+    // Out of the picture below: not drawn.
+    if ((st.samples[0]?.y ?? 0) > bottom + 200) continue;
+    let c = colours.get(st.meta.color);
+    if (c === undefined) colours.set(st.meta.color, (c = shownInk(s.ink(st.meta.color), plan.background)));
+    const p = strokePath(st);
+    if (p.d !== "") painter.path(p.d, c, p.opacity);
+  }
+  const words = shownInk(s.ink("currentColor"), plan.background);
+  for (const r of results) {
+    painter.rect(r.rect.x, r.rect.y, r.rect.w, r.rect.h, plan.background);
+    const lines = resultLines(r.result!);
+    const size = Math.max(12, Math.min(34, r.rect.h / Math.max(1, lines.length) / 1.3));
+    lines.forEach((l, i) => painter.text(l, r.rect.x + 6, r.rect.y + size * (1.1 + i * 1.3), size, words, Math.max(10, r.rect.w - 12)));
+  }
+}
+
+/** The least width a line of ink has in a preview, in image pixels: a tile shows the 480 px image at about 190 CSS px, so 5 stays near 2 px on screen. */
+export const THUMB_LINE_PX = 5;
+
+/** A Painter over a 2D canvas context. */
+export function canvasPainter(g: CanvasRenderingContext2D): Painter {
+  let scale = 1;
+  return {
+    view: (k, dx, dy) => {
+      scale = k;
+      g.setTransform(k, 0, 0, k, -dx * k, -dy * k);
+    },
+    rect: (x, y, w, h, colour) => {
+      g.globalAlpha = 1;
+      g.fillStyle = colour;
+      g.fillRect(x, y, w, h);
+    },
+    path: (d, colour, alpha) => {
+      g.globalAlpha = alpha;
+      g.fillStyle = colour;
+      const p = new Path2D(d);
+      g.fill(p);
+      // Round the outline out to the least width, so the shrunk ink does not fade to a hairline.
+      g.strokeStyle = colour;
+      g.lineWidth = THUMB_LINE_PX / scale;
+      g.lineJoin = "round";
+      g.lineCap = "round";
+      g.stroke(p);
+    },
+    text: (line, x, y, size, colour, maxWidth) => {
+      g.globalAlpha = 1;
+      g.fillStyle = colour;
+      g.font = Math.round(size) + "px ui-serif, Georgia, serif";
+      g.fillText(line, x, y, maxWidth);
+    },
+  };
+}
+
+export interface MadeThumb {
+  /** The PNG as base64. */
+  readonly png: string;
+  readonly width: number;
+  readonly height: number;
+  readonly paper: string;
+  readonly strokes: number;
+}
+
+/** The base64 text's size in bytes once decoded. */
+export const base64Bytes = (b64: string): number => Math.floor((b64.length * 3) / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
+
+/** Draws and encodes the preview at once (toDataURL is synchronous, so this works while the page is being left); null when no size fits. */
+export function makeThumb(s: ThumbSnapshot, canvas: () => HTMLCanvasElement = () => document.createElement("canvas")): MadeThumb | null {
+  for (const [w, h] of THUMB_SIZES) {
+    const c = canvas();
+    c.width = w;
+    c.height = h;
+    const g = c.getContext("2d");
+    if (g === null) return null;
+    const plan = thumbPlan(s, w, h);
+    paintThumb(s, plan, canvasPainter(g));
+    const url = c.toDataURL("image/png");
+    const png = url.slice(url.indexOf(",") + 1);
+    if (base64Bytes(png) <= THUMB_MAX_BYTES) return { png, width: w, height: h, paper: plan.paper, strokes: s.strokes.length };
+  }
+  return null;
+}
+
+// ---- when to draw --------------------------------------------------------------------------------
+
+export interface ThumbsDeps {
+  readonly setTimer: (fn: () => void, ms: number) => unknown;
+  readonly clearTimer: (id: unknown) => void;
+  /** The signature last drawn for a page on this device. */
+  readonly kept: { get(key: string): string | null; set(key: string, value: string): void };
+  /** Draws and sends the preview; leaving: the page is going, so it is sent so as to outlive it. */
+  readonly make: (page: string, s: ThumbSnapshot, leaving: boolean) => void;
+  /** The note opened last on this device, for the Library's Continue. */
+  readonly remember: (page: string) => void;
+}
+
+export interface Thumbs {
+  /** The page's edits have settled: a preview is drawn SETTLE_MS later, when it shows something new. */
+  settled(page: string, snapshot: () => ThumbSnapshot): void;
+  /** The page is being left: a preview not drawn yet is drawn now. */
+  pageLeft(page: string, snapshot: () => ThumbSnapshot): void;
+}
+
+export function createThumbs(deps: ThumbsDeps): Thumbs {
+  let timer: unknown = null;
+  /** Pages this visit has seen hold something: an empty page is drawn only after it was emptied, never while it loads. */
+  const seen = new Set<string>();
+  const remembered = new Set<string>();
+  const stop = (): void => {
+    if (timer !== null) deps.clearTimer(timer);
+    timer = null;
+  };
+  /** The signature to draw, or null when nothing new is to be drawn. */
+  const due = (page: string, s: ThumbSnapshot): string | null => {
+    if (isEmpty(s) && !seen.has(page)) return null;
+    if (!isEmpty(s)) seen.add(page);
+    const sig = thumbSignature(s);
+    return sig === deps.kept.get(sigKey(page)) ? null : sig;
+  };
+  const draw = (page: string, s: ThumbSnapshot, sig: string, leaving: boolean): void => {
+    deps.kept.set(sigKey(page), sig);
+    deps.make(page, s, leaving);
+  };
+  const remember = (page: string): void => {
+    if (remembered.has(page)) return;
+    remembered.add(page);
+    deps.remember(page);
+  };
+  return {
+    settled(page, snapshot) {
+      remember(page);
+      if (due(page, snapshot()) === null) return stop();
+      stop();
+      timer = deps.setTimer(() => {
+        timer = null;
+        const s = snapshot();
+        const sig = due(page, s);
+        if (sig !== null) draw(page, s, sig, false);
+      }, SETTLE_MS);
+    },
+    pageLeft(page, snapshot) {
+      remember(page);
+      stop();
+      const s = snapshot();
+      const sig = due(page, s);
+      if (sig !== null) draw(page, s, sig, true);
+    },
+  };
+}

@@ -109,6 +109,8 @@ import { corners as guideCorners, moveRigid, partOf, type Rigid, startingPitch }
 import { startPageId } from "./page-start.ts";
 import { LAST_PAGE_KEY, nextPageAfterDelete, parsePagesAnswer, restorePagePath } from "./page-safety.ts";
 import { mountPageSafety } from "./page-safety-view.ts";
+// The Library's preview of this page (thumbs-page.ts; one block, for the merge).
+import { type ThumbSnapshot, thumbnails } from "./thumbs-page.ts";
 
 const params = new URLSearchParams(location.search);
 // The page to open (page-start.ts): the link's, else the one last opened on this device if live, else the most
@@ -4901,7 +4903,11 @@ function keepNow(): void {
       // One job that throws leaves the others to run; the keeper counts its own failures.
     }
   }
+  thumbnails.settled(page, thumbSnapshot);
 }
+
+/** What the Library's preview of this page shows: the ink, the sections and the paper (library-thumbs.ts draws it). */
+const thumbSnapshot = (): ThumbSnapshot => ({ strokes: board.strokes.all(), regions: [...regions.values()], paper: paperBg(paperChoice.colour), ink: (c) => inkColour(c, colours) });
 
 /** The page goes away, or out of sight: what idle time has not done is started now, and the unsent leave once more. */
 function leavePage(): void {
@@ -4913,6 +4919,7 @@ function leavePage(): void {
     keepView();
   }
   keeper.leave();
+  thumbnails.pageLeft(page, thumbSnapshot);
 }
 
 let syncSaid = "";

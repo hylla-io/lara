@@ -17,6 +17,8 @@ import { ingestProblemSets, parseProblemSet, type ProblemSet, SET_KINDS, type Se
 import { retagProblemSets } from "./retag.ts";
 import { repairStatements, type StatementsOwed } from "./statements.ts";
 import { answersOfCallLog, type Tidied, tidyConcepts } from "./titles.ts";
+import { readItemsFile, type SourceItemsFile } from "../openstax/source-items.ts";
+import { applySourceStatements } from "../openstax/statements-from-source.ts";
 
 const parseJson = (text: string | null): unknown => {
   if (text === null) return undefined;
@@ -35,6 +37,13 @@ export interface CourseBookEntry {
   source: Source;
   /** The track the book belongs to (a track id); without it stage D reads the track from the book's title. */
   track?: string;
+  /**
+   * An items file written from the book's structured source (lara-bok openstax convert), relative
+   * to the course folder: a problem whose statement only names its exercise is posed in the book's
+   * own words, by rule, with no call (openstax/statements-from-source.ts). The book must be marked
+   * redistributable under a licence that allows it.
+   */
+  statementsFrom?: string;
 }
 
 export interface CourseSetEntry {
@@ -67,6 +76,8 @@ export interface LoadedCourse {
   bookTracks?: ReadonlyMap<string, string>;
   /** course.json's joinHeldByRule. */
   joinHeldByRule?: boolean;
+  /** The items files of course.json's statementsFrom, by source id. */
+  sourceItems?: ReadonlyMap<string, SourceItemsFile>;
 }
 
 export function courseFile(dir: string): string {
@@ -98,6 +109,7 @@ export function readCourseFile(text: string): CourseFile {
     if (typeof b?.file !== "string" || !format(b.format) || !isSource(b.source)) faults.push("books[" + i + "] needs file, a source (id, title, authors, licence, redistributable) and a known format");
     else if (b.track !== undefined && !LEARNER_TRACKS.some((t) => t.id === b.track && t.sets === undefined))
       faults.push("books[" + i + "]: track must be one of " + LEARNER_TRACKS.filter((t) => t.sets === undefined).map((t) => t.id).join(", "));
+    else if (b.statementsFrom !== undefined && typeof b.statementsFrom !== "string") faults.push("books[" + i + "]: statementsFrom must be a path");
   });
   sets.forEach((s, i) => {
     if (typeof s?.file !== "string" || !format(s.format) || !isSource(s.source) || typeof s.collection !== "string" || !(SET_KINDS as readonly unknown[]).includes(s.kind)
@@ -117,16 +129,20 @@ export async function loadCourse(dir: string, deps: LoadDeps): Promise<LoadedCou
   const file = readCourseFile(await deps.readText(courseFile(dir)));
   const books: Book[] = [];
   const bookTracks = new Map<string, string>();
+  const sourceItems = new Map<string, SourceItemsFile>();
   for (const b of file.books) {
     books.push({ source: b.source, text: await loadText(join(dir, b.file), deps, b.format) });
     if (b.track !== undefined) bookTracks.set(b.source.id, b.track);
+    if (b.statementsFrom !== undefined) sourceItems.set(b.source.id, readItemsFile(await deps.readText(join(dir, b.statementsFrom)), b.statementsFrom));
   }
   const sets: ProblemSet[] = [];
   for (const s of file.problemSets) {
     const items = parseProblemSet(await loadText(join(dir, s.file), deps, s.format));
     sets.push({ source: s.source, collection: s.collection, kind: s.kind, ...(s.link !== undefined ? { link: s.link } : {}), file: s.file, items });
   }
-  return { books, sets, ...(bookTracks.size > 0 ? { bookTracks } : {}), ...(file.joinHeldByRule === true ? { joinHeldByRule: true } : {}) };
+  return {
+    books, sets, ...(bookTracks.size > 0 ? { bookTracks } : {}), ...(file.joinHeldByRule === true ? { joinHeldByRule: true } : {}), ...(sourceItems.size > 0 ? { sourceItems } : {}),
+  };
 }
 
 /** Where each part of a course run lives inside the course folder. */
@@ -268,6 +284,14 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
       add(sonnetUsage, r.usage.sonnet);
       add(savantUsage, fixed.usage.savant);
       add(sonnetUsage, fixed.usage.sonnet);
+      // Problems that still only name their exercise, posed in the book's own words from its structured source: by rule, no call.
+      const items = o.course.sourceItems?.get(book.source.id);
+      if (items !== undefined) {
+        const s = applySourceStatements(fixed.graph, book.source, items, fixed.held);
+        fixed = { ...fixed, graph: s.graph, held: s.held };
+        say("Statements from the book's source: " + s.result.sourced.length + " of " + s.result.thin + " problems that only named their exercise posed in the book's own words, with its attribution"
+          + (s.result.unresolved.length > 0 ? "; " + s.result.unresolved.length + " keep their old text (held.json)" : ""));
+      }
       held.push(...r.held, ...fixed.held);
       owedStatements.push(fixed.owed);
       if (fixed.found > 0 && (o.repairStatements === true || fixed.rewritten > 0))

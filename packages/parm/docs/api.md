@@ -9,8 +9,8 @@ content type checked before a write reaches the route, as for every other write.
 ## Where the entries live
 
 pärm entries are ordinary entries of the change log (`data/log/changes.jsonl` on the server, the
-host log inside Zephium), kinds `parm.project.set`, `parm.project.remove`, `parm.item.move`,
-`parm.pin.set`. A device inside Zephium appends them with `log.append` and they reach the server
+host log inside ro), kinds `parm.project.set`, `parm.project.remove`, `parm.item.move`,
+`parm.pin.set`. A device inside ro appends them with `log.append` and they reach the server
 by the existing sync push, as strokes do. The server folds the whole log with `fold` (it passes
 other kinds over). No new store, no migration: a log with no pärm entry folds to one project, Notes,
 holding every page.

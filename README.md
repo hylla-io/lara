@@ -64,6 +64,11 @@ tailscale serve --bg --https=8791 http://127.0.0.1:8791
 
 If a port is already taken, it says "Lära is already running on port N; nothing started".
 
+To use Lära as an applet in the ro browser on an iPhone or iPad, open Lära's Settings on that device and press
+"Add Lära to ro on this device", then "Open in ro"; ro asks before it adds Lära. On a Mac, a click on the link does
+not open ro yet: press "Copy the link" and paste it in ro: Settings › Applets. Links made before ro was renamed
+(`zephium-applet://`) still work.
+
 To run the tests: `bun test`. The server sends nothing anywhere unless you configure a model.
 
 ## What leaves this computer

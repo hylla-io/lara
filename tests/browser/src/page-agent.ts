@@ -247,7 +247,9 @@ export async function pageAgentSteps(suite: Suite, browser: Browser, shots: stri
           });
 
           await suite.step("page agent (ipad): the History lists what changed and by whom; Go back to here takes back every later turn", async () => {
-            await page.click("#agent-history > summary");
+            // History is a view of its own, in the conversation's place, with Back (agent-page.ts).
+            await page.click("#agent-history-open");
+            await page.locator("#agent-history").waitFor({ state: "visible" });
             const rows = await page.locator("#agent-history li > span").allTextContents();
             for (const want of ["You undid: agent tidied the triangle", "Agent did again: tidied the triangle", "You moved section 1 right 120", "Agent moved section 1 left 120"]) assert(rows.includes(want), "the history lacks " + JSON.stringify(want) + ": " + JSON.stringify(rows));
             // One line per event: a turn taken back is said by its undo line, not also by its own line marked taken back.

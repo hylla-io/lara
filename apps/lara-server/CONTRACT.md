@@ -47,7 +47,7 @@ mastery history, and download every note through `/api/export`. Nothing under `/
 calling; the Host and Origin checks stop other web sites, not other devices. A paired device holds
 a secret and can reach `/sync/` only with signed requests; pairing gives no extra reach to
 `/api/`, which is open to it anyway when it is on the tailnet. An `/api/` call that carries any of
-the four `x-zs-*` headers (Zephium signs every `appletHost.request` with the device's pairing
+the four `x-zs-*` headers (ro signs every `appletHost.request` with the device's pairing
 secret, exactly as a `/sync/` request) must verify as `/sync/` checks it: a known device, the
 signature over method, path and query, time, nonce and the body's sha256, a time within 120
 seconds, a nonce not seen before; else 401 `unsigned` (413 `too-large` over 32 MiB, 503 `busy`
@@ -525,7 +525,7 @@ of `note` are replaced (one Lean note, never two). 404 `not-found` for no region
 when the region is not `converted` or holds no Lean statement; 409 `busy` while a conversion or
 another check holds the region, or when the result changed during the check (nothing is kept
 then). The page offers it as the card's one primary action, "Check again", when the statement was
-`checked: "not-run"`, or `checked: "yes"` with no truth or truth `unknown`. Inside Zephium the call goes to the Mac after a sync round; when the Mac
+`checked: "not-run"`, or `checked: "yes"` with no truth or truth `unknown`. Inside ro the call goes to the Mac after a sync round; when the Mac
 does not answer the page says one line that it needs the Mac.
 
 **Pictures.** `GET /api/blob/<key>` answers only a sha256 key that some region's `image` names
@@ -539,7 +539,7 @@ paired device fetches it by `/sync/blob/<sha256>`.
 `by: "person"` in the entry; 400 `bad-request` for a result that does not read, or kind `image`
 on a region with no picture; 404 `not-found`. The body may carry `entry`, a lower-case uuid: the
 state entry is kept under that id, and not again when the log holds it already. A device inside
-Zephium writes the same change to its own log under that id (it reaches the server by sync too),
+ro writes the same change to its own log under that id (it reaches the server by sync too),
 so the change is kept once whichever way arrives first.
 
 The body may also carry `reason: "misread" | "my-change"` ("the reader erred" | "the work
@@ -985,7 +985,7 @@ rewritten); the rest stay `newIdeas` ("Not in your course yet"); no concept is e
 - `GET /api/explainers/<id>` → 200 `{ v: 1, explainer: { ...record, concepts: [{ id, title }] } }`; 404.
 - `DELETE /api/explainers/<id>` → 200 `{ deleted }`; 404. Origin is checked as for every write.
 - `POST /api/explainers` `{ id: "device-…", madeAt, model, question, place: { concept | problem | unit } | null, doc }`: an
-  explainer a device made with the Mac off, sent when the Mac is back (through Zephium, signed by the device). Checked
+  explainer a device made with the Mac off, sent when the Mac is back (through ro, signed by the device). Checked
   as the Mac checks its own (paj's strict check, then its concepts against the course): 422 `not-made`. Kept by its id
   once: the same one again is 200 `{ kept, already: true }`; another under that id 409 `taken`; 400 for a field or id
   that does not read; 507 `full` as for making.
@@ -1055,11 +1055,11 @@ name ("IMO 1976, problem 2."). The server reads the statement from that file on 
 
 ## Pairing from Settings
 
-The Settings page's "Add Lära to Zephium on this device" makes a device exactly as `lara-server pair` does, in the
+The Settings page's "Add Lära to ro on this device" makes a device exactly as `lara-server pair` does, in the
 same `data/devices.json` (pair-route.ts). The answer holds the device's secret: it is sent once, with
 `Cache-Control: no-store`, and never logged, kept elsewhere or sent again.
 
-- `POST /api/pair` `{ label }` → 200 `{ link, device: { id, label } }`. `link` is the `zephium-applet://pair?v=1&…` link.
+- `POST /api/pair` `{ label }` → 200 `{ link, device: { id, label } }`. `link` is the `ro-applet://pair?v=1&…` link (the ro browser, BRIDGE.md "Pairing links"; ro still reads a `zephium-applet://` link made before the rename, and so does `parsePairLink`).
   Its `base` is this server's https name on the tailnet: the page's own door when it is https on an `--allow-host`
   `.ts.net` name; else the first `--allow-host` `.ts.net` name, at the HTTPS proxy's port 443 (`--behind-https`) or
   at this server's port (`--tls-cert`). With none: 409 `no-https-name`, and nothing is made. A label is 1 to 64
@@ -1076,7 +1076,11 @@ same `data/devices.json` (pair-route.ts). The answer holds the device's secret: 
   `signed`: a device never mints devices.
 - At most 5 pairs a minute (a sliding window, for the whole server): then 429 `too-many` with `Retry-After`.
 - The page keeps the link only in memory and the shown elements, for 5 minutes or until Done, and draws its QR code
-  with lara-sida's own encoder (`qr.ts`). Inside Zephium the section only says Lära is running inside Zephium.
+  with lara-sida's own encoder (`qr.ts`). Inside ro the section only says Lära is running inside ro.
+- On an iPhone or iPad the made link is one tap ("Open in ro"; ro asks first, also for a tap inside a ro page). On a
+  Mac a click inside a ro page does not open it yet, so "Copy the link" is the one primary action and the page says to
+  paste it in ro: Settings › Applets. A tapped link only adds Lära or pairs it again with the same server; moving Lära
+  from another server takes a paste in Settings › Applets (ro `link.rs`).
 
 ## Agent on a page
 
@@ -1085,7 +1089,7 @@ The agent acts on a notebook page at once; each turn is one change group (`meta.
 logic in `lara-delat` (`agent-engine.ts`, folds in `agent.ts`) over `ordna`. The model is the person's choice for
 `agent` in "Models" (the tutor's choice by default), else `LARA_AGENT`, else the tutor's; a new choice answers the next
 turn, and a device's own (`x-lara-models`) answers its requests. At most `AGENT_MAX_CALLS_PER_DAY` calls a day, written
-to `data/ledger-agent.jsonl`. Inside Zephium with the Mac off, the device's agent uses the synced `agent` choice when it
+to `data/ledger-agent.jsonl`. Inside ro with the Mac off, the device's agent uses the synced `agent` choice when it
 is an OpenRouter model, else the device's tutor model, on Lära's providers only.
 
 | Route | Body | Answer |
@@ -1118,10 +1122,10 @@ Refusals of the request itself are `{ error, message }`; a provider's failure is
   `settings.set` with a `speech` part, so every device sees them (and uses them with the Mac off); the log's newest
   `speech` part that passes the rule is used over the file.
 - A device that keeps its own settings ("Only on this device") sends them with each call as `settings` (a JSON field
-  of the transcribe form, or a key of the JSON body of transcribe and fix), so they pass through Zephium's bridge too.
+  of the transcribe form, or a key of the JSON body of transcribe and fix), so they pass through ro's bridge too.
   They are checked as a PUT is; settings that do not pass are ignored and the Mac's are used.
 - `POST /api/speech/transcribe`: `multipart/form-data` (`file` the recording, `seconds`, `terms` a JSON list) or
-  JSON `{ audio (base64), mediaType, seconds, terms? }` (Zephium's applet bridge carries only strings); at most 26 MB,
+  JSON `{ audio (base64), mediaType, seconds, terms? }` (ro's applet bridge carries only strings); at most 26 MB,
   else 413 `too-large`; other types 415. `terms` are at most 50 strings of at most 50 characters, sent only when
   "Use the page for spelling" is on (as the listener's prompt, at most 480 characters). → 200
   `{ ok: true, text, seconds, cost: { usd, kind } }` or `{ ok: false, error: { kind, words } }`: `no-key`,
@@ -1146,7 +1150,7 @@ Refusals of the request itself are `{ error, message }`; a provider's failure is
 Projects (the package `parm`, "pärm") are what goes together: all the mathematics in one, personal
 notes in another. Their entries are ordinary entries of the change log, kinds `parm.project.set`,
 `parm.project.remove`, `parm.item.move` and `parm.pin.set` (packages/parm/README.md has the
-payloads). A device inside Zephium appends them to its host log and they arrive by `/sync/push`,
+payloads). A device inside ro appends them to its host log and they arrive by `/sync/push`,
 where pärm's `readParm` checks each one (a payload it does not read refuses the push, as a bad
 stroke does). No store of its own and no migration: a log with no pärm entry is one project,
 Notes (id `notes`), holding every page. Removing a project never removes a page: while it is
@@ -1194,7 +1198,7 @@ Body `{ "v": 1, "kind": "parm.…", "payload": { … } }`, at most 16 KB (413 be
 
 The page builds every write with pärm's builders (`newProject`, `setProject`, `removeProject`,
 `restoreProject`, `moveItem`, `undoMove`), which fill in the base from the view; it makes a new
-project's id itself (ten letters a-z), so a device can make one with the Mac away. Inside Zephium
+project's id itself (ten letters a-z), so a device can make one with the Mac away. Inside ro
 both paths are answered from the host log (lara-sida `applet-projects.ts`), with the pages only
 counted (the explainers and tutor talks are the Mac's).
 
@@ -1239,8 +1243,13 @@ The person's choice of model for each job: `GET /api/models` and `PUT /api/model
 - A device that keeps a choice for itself sends it with each /api/ request as the header
   `x-lara-models` (a models patch as JSON, at most 4096 bytes; search by meaning is never per device).
   It is checked as strictly as a PUT and, when it passes, that request's reading, tutor, explainer and
-  agent calls use it; one that does not pass is ignored. Zephium's bridge carries no such header, so only a
-  browser sends it.
+  agent calls use it; one that does not pass is ignored. ro's bridge sends no header but `content-type` and
+  `accept`, so a page inside ro sends the same JSON as the query field `lara-models` (unpadded base64url of the
+  UTF-8 JSON, so the path stays plain URL characters; `models-api.ts` `deviceModelsRaw`), checked the same way; the
+  header wins when both come. A path that would be longer than ro's 2048 characters goes without it (the shared
+  choices are used). Inside ro the device keeps its choices in the host's kv (`lara.models.thisDevice`), as it keeps
+  Settings › Speech's (`lara.speech.thisDevice`) and the paper for new pages (`lara-paper-new`); a browser keeps them
+  in localStorage (lara-sida `device-keep.ts`).
 - At the call itself, uttag refuses any OpenRouter provider outside the list (`provider-not-allowed`,
   nothing sent) and keeps a call that names none to the allowed ones. Provider names compare by slug,
   whatever their case (`isAllowedProvider`: "Sail Research", "sail-research" and "SAIL_RESEARCH" are one

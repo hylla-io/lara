@@ -14,7 +14,7 @@
  *
  * The turns themselves are speech-turn.ts; the plan and the words, speech-data.ts; where the calls go, speech-calls.ts.
  */
-import { type Capture, type LevelMeter, type MediaDeps, mediaRecorderCapture, type Mic, type MicView, type PageTerms } from "tal";
+import { type Capture, fixerOf, type LevelMeter, type MediaDeps, mediaRecorderCapture, type Mic, type MicView, type PageTerms } from "tal";
 import { el, getJson } from "./dom.ts";
 import { appletParts } from "./applet-boot.ts";
 import { connectionsOf, type DeviceHost, keptSettings } from "./device-models.ts";
@@ -24,6 +24,8 @@ import { API_SPEECH, checkedSpeech, contextTerms, type DeviceConnection, insertA
 import { foldSettings, type LoggedEntry } from "lara-delat";
 import type { SpeechSettings } from "tal";
 import { createTurns, type Turns } from "./speech-turn.ts";
+import { listeningBrief, listeningWords } from "./speech-brief.ts";
+import { deviceKeep } from "./device-keep.ts";
 
 export interface SpeechButtonOptions {
   /** The button goes just before this element (the box's send button); after the box when left out. */
@@ -91,25 +93,25 @@ function loggedSpeech(): SpeechSettings | null {
   }
 }
 
-/** This device's own speech settings ("Only on this device"), when it keeps them and they pass; else null. */
+/**
+ * This device's own speech settings ("Only on this device"), when it keeps them and they pass; else null. Kept in
+ * localStorage in a browser and in the host's kv inside ro (device-keep.ts): read with loadOwnSpeech() first.
+ */
 export function ownSpeech(): SpeechSettings | null {
   try {
-    const text = globalThis.localStorage?.getItem(SPEECH_OWN_KEY);
+    const text = deviceKeep.get(SPEECH_OWN_KEY);
     return text ? checkedSpeech(JSON.parse(text)) : null;
   } catch {
     return null;
   }
 }
 
+/** Reads this device's own speech settings where they are kept (inside ro, the host's kv; once). */
+export const loadOwnSpeech = async (): Promise<SpeechSettings | null> => (await deviceKeep.load(SPEECH_OWN_KEY), ownSpeech());
+
 /** Keeps (or with null, forgets) this device's own speech settings; false when the device could not keep them. */
-export function keepOwnSpeech(settings: SpeechSettings | null): boolean {
-  try {
-    if (settings === null) globalThis.localStorage?.removeItem(SPEECH_OWN_KEY);
-    else globalThis.localStorage?.setItem(SPEECH_OWN_KEY, JSON.stringify(settings));
-    return true;
-  } catch {
-    return false;
-  }
+export function keepOwnSpeech(settings: SpeechSettings | null): Promise<boolean> {
+  return deviceKeep.set(SPEECH_OWN_KEY, settings === null ? null : JSON.stringify(settings));
 }
 
 /** This device's connections in Zephium (names and hosts), or none in a browser. */
@@ -184,6 +186,12 @@ const STYLE = [
   ".speech-line[hidden]{display:none}",
   ".speech-line .t{flex:1 1 14em;min-width:0}",
   ".speech-line .btn{min-height:44px}",
+  // While listening: the time, then where the voice goes and about what it costs as one quiet tap for the whole sentence.
+  ".speech-line[data-phase=listening] .t{flex:0 1 auto}",
+  ".speech-line .speech-where{min-height:44px;padding:0;border:0;background:none;color:var(--ink-2);font:inherit;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}",
+  ".speech-line [data-speech=cancel]{margin-left:auto}",
+  ".speech-line .speech-more{flex:1 0 100%;margin:0}",
+  ".speech-line .speech-where[hidden],.speech-line .speech-more[hidden]{display:none}",
 ].join("\n");
 
 function addStyle(): void {
@@ -242,7 +250,17 @@ export function mountSpeechButton(field: HTMLTextAreaElement | HTMLInputElement,
   const button = el("button", { class: "speech-btn", attrs: { type: "button", "aria-label": "Start talking", "data-speech": "mic", "aria-describedby": "speech-t-" + n } }, [micIcon(), lvl]);
   const words = el("span", { class: "t", attrs: { id: "speech-t-" + n, role: "status", "aria-live": "polite" } });
   const cancel = el("button", { class: "btn quiet", text: "Discard", attrs: { type: "button", "data-speech": "cancel" } });
-  const line = el("p", { class: "speech-line", attrs: { "data-speech": "line" } }, [words, cancel]);
+  // While listening: "to Together · about $0.0009", and on a tap the whole line of what is sent where and the estimate.
+  const more = el("span", { class: "speech-more small", attrs: { id: "speech-more-" + n, "data-speech": "more" } });
+  more.hidden = true;
+  const whereButton = el("button", { class: "speech-where", attrs: { type: "button", "data-speech": "where", "aria-expanded": "false", "aria-controls": "speech-more-" + n } });
+  whereButton.hidden = true;
+  whereButton.addEventListener("click", () => {
+    const open = whereButton.getAttribute("aria-expanded") !== "true";
+    whereButton.setAttribute("aria-expanded", String(open));
+    more.hidden = !open;
+  });
+  const line = el("p", { class: "speech-line", attrs: { "data-speech": "line" } }, [words, whereButton, cancel, more]);
   line.hidden = true;
   if (options.before?.parentElement) options.before.parentElement.insertBefore(button, options.before);
   else field.after(button);
@@ -264,9 +282,9 @@ export function mountSpeechButton(field: HTMLTextAreaElement | HTMLInputElement,
   const ensure = (): Promise<void> => (loaded ??= refresh().then(() => void (ready = true)));
 
   const refresh = async (fresh = false): Promise<void> => {
-    const s = await speechSetup(fresh);
+    const [s, own] = await Promise.all([speechSetup(fresh), loadOwnSpeech()]);
     // This device's own settings, when it keeps them, over the shared ones; they go with each call to the Mac.
-    wire = s.wire === null ? null : withSpeechSettings(s.wire, ownSpeech());
+    wire = s.wire === null ? null : withSpeechSettings(s.wire, own);
     mac = s.mac && macReachable() !== false;
     where = { macReachable: mac, deviceConnections: inApplet() ? await deviceConnections() : [], audioCapture: canRecord() };
     const host = appletParts()?.host as unknown as DeviceHost | undefined;
@@ -328,8 +346,19 @@ export function mountSpeechButton(field: HTMLTextAreaElement | HTMLInputElement,
     button.style.setProperty("--lvl", String(v.level ?? 0));
     // A chosen listener that cannot run here is said once, with the turn it falls back on.
     const note = plan.note !== null && (mic.phase.at === "dictate" || (mic.phase.at === "failed" && plan.config.system)) ? plan.note + " " : "";
-    const status = note + v.status;
+    // Listening with a voice that leaves the device: the time, and the short where-and-cost; the rest on a tap.
+    const brief = mic.phase.at === "listening" && !plan.config.system ? listeningBrief(plan.listener, plan.fixVia === null ? fixerOf("none") : plan.fixer, plan.config.maxSeconds, plan.sendsContext ? terms.prompt.length : 0) : "";
+    const status = brief !== "" && mic.phase.at === "listening" ? note + listeningWords(mic.phase.elapsedMs, plan.config.maxSeconds) : note + v.status;
     words.textContent = status;
+    whereButton.hidden = brief === "";
+    if (brief !== "") {
+      whereButton.textContent = brief;
+      whereButton.setAttribute("aria-label", brief + ". Show what is sent where");
+      more.textContent = [plan.config.disclosure, plan.config.estimate].filter((s) => s !== "").join(" ");
+    } else {
+      whereButton.setAttribute("aria-expanded", "false");
+      more.hidden = true;
+    }
     cancel.hidden = !v.canCancel;
     // While listening it throws the recording away; after, it stops the call.
     cancel.textContent = mic.phase.at === "listening" || mic.phase.at === "asking-permission" ? "Discard" : mic.phase.at === "dictate" ? "Done" : "Stop";

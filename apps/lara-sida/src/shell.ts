@@ -323,6 +323,8 @@ export interface Shell {
   open(): void;
   close(): void;
   readonly isOpen: boolean;
+  /** How many times the panel has been opened: an answer that comes late closes it only if it is still the same opening. */
+  readonly opens: number;
   readonly button: HTMLButtonElement;
   readonly panel: HTMLElement;
 }
@@ -441,8 +443,10 @@ export function mountShell(options: ShellOptions): Shell {
     button.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown ArrowLeft ArrowRight");
   }
 
+  let opens = 0;
   const open = (): void => {
     if (!panel.hidden) return;
+    opens++;
     panel.classList.toggle("right", canvas && corner.endsWith("right"));
     panel.classList.toggle("low", canvas && corner.startsWith("bottom"));
     panel.hidden = false;
@@ -645,6 +649,9 @@ export function mountShell(options: ShellOptions): Shell {
     close: () => close(),
     get isOpen() {
       return !panel.hidden;
+    },
+    get opens() {
+      return opens;
     },
     button,
     panel,

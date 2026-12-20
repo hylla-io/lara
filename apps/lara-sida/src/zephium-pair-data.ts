@@ -1,7 +1,8 @@
 /**
- * The words and choices of Settings › Zephium (zephium-pair.ts), as plain data so they are tested
- * without a page: the device's kind, the name a pairing is given, whether a tap on the link opens
- * Zephium here, and how a paired device's times read.
+ * The words and choices of Settings › Lära in ro (zephium-pair.ts; the host browser was called
+ * Zephium before, and the file names keep that), as plain data so they are tested without a page:
+ * the device's kind, the name a pairing is given, whether a tap on the link opens ro here, and how
+ * a paired device's times read.
  */
 
 export const API_PAIR = "/api/pair";
@@ -11,12 +12,18 @@ export const PAIR_HEADER = "x-lara-pair";
 /** How long a made link stays on the page. */
 export const LINK_SHOWN_MS = 5 * 60_000;
 
-export const ADD_WORDS = "Add Lära to Zephium on this device";
-export const INSIDE_WORDS = "Lära is running inside Zephium on this device.";
-export const PASTE_WORDS = "Paste it in Zephium: Settings › Applets";
+export const ADD_WORDS = "Add Lära to ro on this device";
+export const INSIDE_WORDS = "Lära is running inside ro on this device.";
+export const PASTE_WORDS = "Paste it in ro: Settings › Applets";
 export const WARNING_WORDS = "This link lets one device read and write your notebook. Do not share it.";
 export const GONE_WORDS = "The link is cleared from this page. Make a new one when you need it.";
-export const QR_LABEL = "A code that holds the link. Scan it with the camera of the device that has Zephium.";
+export const QR_LABEL = "A code that holds the link. Scan it with the camera of the device that has ro.";
+/** What the person does with the link here, under the buttons: a tap on iPhone and iPad (ro asks first), else a paste. */
+export function whereWords(kind: DeviceKind | null): string {
+  return tapOpensZephium(kind)
+    ? "ro asks before it adds Lära. To move Lära from another Mac, paste the link in ro: Settings › Applets."
+    : PASTE_WORDS + ". On a Mac a click on the link does not open ro yet.";
+}
 
 export type DeviceKind = "iPhone" | "iPad" | "Mac";
 
@@ -32,9 +39,11 @@ export function deviceKind(nav: { userAgent: string; maxTouchPoints: number }): 
 export const defaultLabel = (kind: DeviceKind | null): string => kind ?? "My device";
 
 /**
- * Whether a tap on a zephium-applet:// link opens Zephium on this device. Zephium on iPhone and
- * iPad registers the scheme (zephium-mobile Info.plist, CFBundleURLSchemes zephium-applet) and asks
- * before it adds the applet; Zephium on the Mac does not register it, so there the link is pasted.
+ * Whether a tap on a ro-applet:// link opens ro on this device. ro on iPhone and iPad registers the
+ * scheme (zephium-mobile Info.plist, CFBundleURLSchemes ro-applet) and asks before it adds the applet,
+ * also for a tap inside a ro page; a click inside a ro page on the Mac does not open it yet, so there
+ * the link is pasted in ro's Settings › Applets. A tapped link only adds the applet or pairs it again
+ * with the same server; moving it to another server takes a paste (ro link.rs).
  */
 export const tapOpensZephium = (kind: DeviceKind | null): boolean => kind === "iPhone" || kind === "iPad";
 
@@ -91,8 +100,8 @@ export function pairFailedWords(status: number | null, body: unknown): string {
   return "The link was not made. Try again.";
 }
 
-/** The link the server answered, if it is a pairing link. */
+/** The link the server answered, if it is a pairing link: ro-applet://, or the zephium-applet:// of a server from before the rename. */
 export function linkOf(body: unknown): string | null {
   const link = typeof body === "object" && body !== null ? (body as { link?: unknown }).link : undefined;
-  return typeof link === "string" && link.startsWith("zephium-applet://pair?") ? link : null;
+  return typeof link === "string" && /^(ro|zephium)-applet:\/\/pair\?/i.test(link) ? link : null;
 }

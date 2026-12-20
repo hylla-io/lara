@@ -1,12 +1,15 @@
 /**
- * The pairing link the person pastes into the host's settings:
- * zephium-applet://pair?v=1&name=lara&base=<https .ts.net base>&device=<16 bytes>&secret=<32 bytes>
- * Bytes are base64url. Randomness is passed in, so a test gives fixed bytes.
+ * The pairing link the person taps or pastes into the host's settings (the ro browser, BRIDGE.md "Pairing links"):
+ * ro-applet://pair?v=1&name=lara&base=<https .ts.net base>&device=<16 bytes>&secret=<32 bytes>
+ * Bytes are base64url. Randomness is passed in, so a test gives fixed bytes. Links are made only in the ro-applet
+ * form; a link of the old zephium-applet form (the host's name before) is still read, the scheme in any letter case.
  */
 import { fromBase64url, toBase64url } from "./bytes.ts";
 import { APPLET_NAME, ContractError } from "./entry.ts";
 
-export const PAIR_PREFIX = "zephium-applet://pair?";
+export const PAIR_PREFIX = "ro-applet://pair?";
+/** The form made before the host was renamed; read, never made. */
+export const OLD_PAIR_PREFIX = "zephium-applet://pair?";
 
 export interface Pairing {
   readonly name: "lara";
@@ -47,9 +50,16 @@ export function buildPairLink(pairing: Pairing): string {
   return PAIR_PREFIX + q.toString();
 }
 
+/** The query of a pairing link, after either scheme in any letter case; null when it is not one. */
+function pairQuery(link: string): string | null {
+  for (const prefix of [PAIR_PREFIX, OLD_PAIR_PREFIX]) if (link.slice(0, prefix.length).toLowerCase() === prefix) return link.slice(prefix.length);
+  return null;
+}
+
 export function parsePairLink(link: string): Pairing {
-  if (!link.startsWith(PAIR_PREFIX)) throw new ContractError("not a zephium-applet pairing link");
-  const q = new URLSearchParams(link.slice(PAIR_PREFIX.length));
+  const query = pairQuery(link);
+  if (query === null) throw new ContractError("not a ro-applet pairing link");
+  const q = new URLSearchParams(query);
   for (const k of q.keys()) if (!["v", "name", "base", "device", "secret"].includes(k)) throw new ContractError("the link has an unknown part " + k);
   if (q.get("v") !== "1") throw new ContractError("the link is not version 1");
   if (q.get("name") !== APPLET_NAME) throw new ContractError("the link is not for lara");

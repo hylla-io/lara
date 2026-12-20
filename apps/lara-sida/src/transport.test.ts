@@ -153,3 +153,22 @@ test("a form (a recording) goes as the body of fetch in a browser; the host carr
   expect(res.status).toBe(400);
   expect(calls).toEqual([]);
 });
+
+test("inside ro this device's own model choices go in the path (the host drops every other header); the page's local answers see the path as given", async () => {
+  const { h, calls } = host(async () => ({ status: 200, headers: { "content-type": "application/json" }, body: "{}" }));
+  const seen: string[] = [];
+  const own = JSON.stringify({ read: { route: "claude-code", model: "haiku" } });
+  const { deviceModelsPath } = await import("./models-data.ts");
+  const t = createTransport({
+    ...deps(h),
+    local: () => async (_m, path) => (seen.push(path), path === "/api/local" ? new Response("{}") : null),
+    devicePath: async (path) => deviceModelsPath(path, () => own),
+    deviceHeaders: () => ({ "x-lara-models": own }),
+  });
+  await t.send("/api/canvas/region/a/convert", { method: "POST", headers: { "Content-Type": "application/json", "x-lara-models": own }, body: "{}" });
+  await t.send("/api/local");
+  expect(seen).toEqual(["/api/canvas/region/a/convert", "/api/local"]);
+  expect(calls).toEqual([
+    { method: "POST", path: "/api/canvas/region/a/convert?lara-models=" + Buffer.from(own, "utf8").toString("base64url"), headers: { "content-type": "application/json" }, body: "{}" },
+  ]);
+});

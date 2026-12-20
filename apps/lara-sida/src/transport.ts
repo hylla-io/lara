@@ -19,7 +19,8 @@
  * line (NEEDS_MAC) instead of waiting.
  */
 
-import { deviceModelsHeaders, LOCAL_KEY } from "./models-data.ts";
+import { deviceModelsHeaders, deviceModelsPath, LOCAL_KEY } from "./models-data.ts";
+import { deviceKeep } from "./device-keep.ts";
 
 /** The line a page shows when it needs the Mac and the Mac does not answer. */
 export const NEEDS_MAC = "This needs the Mac. It is not reachable right now.";
@@ -70,6 +71,11 @@ export interface TransportDeps {
   readonly clearTimeout: (id: unknown) => void;
   /** Headers this device adds to its own requests in a browser: the model choices it keeps for itself (models-data.ts). */
   readonly deviceHeaders?: (path: string) => Readonly<Record<string, string>> | null;
+  /**
+   * The path a request through the host goes to: the same choices as a query field, since the host sends no other
+   * header (models-data.ts deviceModelsPath). Only for the Mac: the page's own local answers see the path as given.
+   */
+  readonly devicePath?: (path: string) => Promise<string>;
 }
 
 export interface Transport {
@@ -142,7 +148,8 @@ export function createTransport(deps: TransportDeps): Transport {
     askSync(host);
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(init.headers ?? {})) if (PASSED.includes(k.toLowerCase())) headers[k.toLowerCase()] = v;
-    const call = { method: (init.method ?? "GET").toUpperCase(), path, headers, ...(init.body !== undefined ? { body: init.body } : {}), ...(init.binary === true ? { binary: true } : {}) };
+    const target = deps.devicePath === undefined ? path : await deps.devicePath(path).catch(() => path);
+    const call = { method: (init.method ?? "GET").toUpperCase(), path: target, headers, ...(init.body !== undefined ? { body: init.body } : {}), ...(init.binary === true ? { binary: true } : {}) };
     let timer: unknown;
     const timeout = new Promise<never>((_, reject) => {
       timer = deps.setTimeout(() => reject(new Error("the applet's server took too long to answer")), init.timeoutMs ?? APPLET_TIMEOUT_MS);
@@ -203,7 +210,9 @@ const page = createTransport({
   fetch: (path, init) => ((globalThis as { LARA_APPLET_ONLY?: boolean }).LARA_APPLET_ONLY === true ? Promise.reject(new TypeError("this bundle reaches its server only through appletHost")) : init === undefined ? fetch(path) : fetch(path, init)),
   setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
   clearTimeout: (id) => globalThis.clearTimeout(id as ReturnType<typeof setTimeout>),
-  deviceHeaders: (path) => deviceModelsHeaders(path, () => globalThis.localStorage?.getItem(LOCAL_KEY) ?? null),
+  deviceHeaders: (path) => deviceModelsHeaders(path, () => deviceKeep.get(LOCAL_KEY)),
+  // Inside ro the choices are in the host's kv, read once before the first request that could carry them.
+  devicePath: async (path) => (path.startsWith("/api/") ? deviceModelsPath(path, (await deviceKeep.load(LOCAL_KEY), () => deviceKeep.get(LOCAL_KEY))) : path),
 });
 
 // A sync round's end tells how the Mac was (Zephium fires applet-sync on window).

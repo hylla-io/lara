@@ -622,7 +622,7 @@ async function showMake(ask: MakeAsk, moved: boolean, mine0: number): Promise<vo
     makeCost.hidden = false;
     makeActs.hidden = false;
   } else if (away !== null) {
-    makeCost.textContent = needsMacWords("The tutor cannot be reached just now.") + " " + (away.kind === "no-connections" ? "Add a connection in Zephium's Settings › Applets to make explainers with the Mac off." : "Choose a connection in Lära's Settings, under “When the Mac is off”, to make explainers with the Mac off.");
+    makeCost.textContent = needsMacWords("The tutor cannot be reached just now.") + " " + (away.kind === "no-connections" ? "Add a connection in ro's Settings › Applets to make explainers with the Mac off." : "Choose a connection in Lära's Settings, under “When the Mac is off”, to make explainers with the Mac off.");
     makeCost.hidden = false;
   } else if (got === null || !got.on) {
     // Nothing can be made: one plain line, and no button that would do nothing.

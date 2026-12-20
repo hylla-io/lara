@@ -80,3 +80,26 @@ export function mathSvg(options: { readonly latex: string; readonly em: number; 
   }
   return svg;
 }
+
+/**
+ * The blank on the right of an inline formula's picture, in pixels: its margin and what its last glyph's advance holds
+ * past the ink (an italic letter's). Punctuation glued after the formula is pulled in by it, so "named it A." reads
+ * as one word, not "A .". 0 when the right edge is a line or a stroke, or nothing can be measured.
+ */
+export function trailingBlank(svg: SVGSVGElement): number {
+  const width = Number(svg.getAttribute("width"));
+  if (!Number.isFinite(width) || width <= 0) return 0;
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) return 0;
+  let right = 0;
+  for (const it of svg.children) {
+    if (it instanceof SVGTextElement) {
+      ctx.font = it.style.font;
+      const m = ctx.measureText(it.textContent ?? "");
+      right = Math.max(right, Number(it.getAttribute("x")) + m.actualBoundingBoxRight);
+    } else if (it instanceof SVGRectElement) {
+      right = Math.max(right, Number(it.getAttribute("x")) + Number(it.getAttribute("width")));
+    } else return 0;
+  }
+  return Math.max(0, width - right);
+}

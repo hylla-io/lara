@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ContractError } from "./entry.ts";
-import { buildPairLink, newPairing, parsePairLink } from "./pair.ts";
+import { buildPairLink, newPairing, OLD_PAIR_PREFIX, PAIR_PREFIX, parsePairLink } from "./pair.ts";
 
 const fixed = (n: number): Uint8Array => new Uint8Array(n).map((_, i) => (i * 7 + n) & 255);
 
@@ -10,8 +10,19 @@ test("a pairing link round trips", () => {
   expect(p.device.length).toBe(22);
   expect(p.secret.length).toBe(43);
   const link = buildPairLink(p);
-  expect(link.startsWith("zephium-applet://pair?v=1&name=lara&base=https%3A%2F%2Fmac.tail1.ts.net%3A8790&device=")).toBe(true);
+  expect(link.startsWith("ro-applet://pair?v=1&name=lara&base=https%3A%2F%2Fmac.tail1.ts.net%3A8790&device=")).toBe(true);
   expect(parsePairLink(link)).toEqual(p);
+});
+
+test("a link of the old zephium-applet form is still read, and either scheme in any letter case; only ro-applet is made", () => {
+  const p = newPairing({ base: "https://mac.tail1.ts.net:8790", randomBytes: fixed });
+  const link = buildPairLink(p);
+  for (const scheme of ["ro-applet", "RO-APPLET", "Ro-Applet", "zephium-applet", "ZEPHIUM-APPLET", "Zephium-Applet"]) {
+    expect({ scheme, read: parsePairLink(link.replace("ro-applet", scheme)) }).toEqual({ scheme, read: p });
+  }
+  for (const bad of ["ro-appletx", "zephium", "ro", "xro-applet"]) expect(() => parsePairLink(link.replace("ro-applet", bad))).toThrow(ContractError);
+  expect(OLD_PAIR_PREFIX).toBe("zephium-applet://pair?");
+  expect(PAIR_PREFIX).toBe("ro-applet://pair?");
 });
 
 test("a base with a trailing slash is kept as the bare origin; a path is refused with its reason", () => {
@@ -26,7 +37,7 @@ test("bad bases and links are refused", () => {
     expect({ base, threw: (() => { try { newPairing({ base, randomBytes: fixed }); return false; } catch (e) { return e instanceof ContractError; } })() }).toEqual({ base, threw: true });
   }
   const badLinks = [
-    link.replace("zephium-applet", "https"),
+    link.replace("ro-applet", "https"),
     link.replace("v=1", "v=2"),
     link.replace("name=lara", "name=other"),
     link.replace(/device=[^&]+/, "device=abc"),

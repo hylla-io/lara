@@ -173,7 +173,11 @@ async function toggleTwice(page: Page): Promise<void> {
   assert((await page.getAttribute("#dock-toggle", "aria-label")) === "Pause", "the playing dock's button is not named Pause");
 }
 
-/** Presses every chip; each shows exactly as many rows as its number says, and the voice pinned above stays. */
+/**
+ * Presses every chip; each shows exactly as many rows as its number says, and the voice pinned above stays. With each
+ * chip pressed in turn and the rest at rest, once every transition has ended, every chip's label and count reads at
+ * 4.5:1 or more: each chip state is measured on purpose, never whatever state a fade leaves.
+ */
 async function everyChip(page: Page, root: string, list: string, pinned: string | null): Promise<void> {
   const keys = await page.locator(root + " button[data-filter-key]").evaluateAll((bs) => bs.filter((b) => !(b as HTMLElement).hidden).map((b) => b.getAttribute("data-filter-key") ?? ""));
   // Voices come through an API only: the Mac's own voices are off, so no empty "This Mac" chip is offered.
@@ -183,12 +187,17 @@ async function everyChip(page: Page, root: string, list: string, pinned: string 
     await chip.scrollIntoViewIfNeeded();
     const y = (await view(page)).scrollY;
     await chip.click();
+    // Pressing swaps the fill and the text colour at once; a fill that fades would sit behind text already swapped.
+    const fades = await chip.evaluate((b) => b.getAnimations().map((a) => (a as CSSTransition).transitionProperty ?? "animation").filter((p) => !/^border-(top|right|bottom|left)-color$/.test(p)));
+    assert(fades.length === 0, "chip " + key + " fades on press: " + fades.join(", "));
     const n = Number(await chip.locator("[data-count]").textContent());
     const shown = await shownRows(page, list);
     assert(n > 0 && shown.length === n, "chip " + key + " says " + n + " and shows " + shown.length);
     assert(new Set(shown.map((r) => r.voice)).size === shown.length, "chip " + key + " shows a voice twice");
     if (pinned !== null) assert(!shown.some((r) => r.voice === pinned), "chip " + key + " repeats the pinned voice");
     assert((await chip.getAttribute("aria-pressed")) === "true", "chip " + key + " is not marked pressed");
+    const chipLow = (await looks(page)).low.filter((s) => s.startsWith("button.h-chip") || s.startsWith("span.h-chip-n"));
+    assert(chipLow.length === 0, "chip " + key + " pressed, the others at rest: chip text under 4.5:1: " + chipLow.join("; "));
     // A shorter list may leave less to scroll; otherwise the page stays where it was.
     const room = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
     assert((await view(page)).scrollY === Math.min(y, room), "chip " + key + " scrolled the page");
@@ -204,6 +213,10 @@ async function opensSparse(page: Page, list: string, size: string): Promise<void
   const tall = rows.filter((r) => r.height > 64);
   assert(tall.length === 0, size + ": rows taller than 64 px: " + JSON.stringify(tall));
 }
+
+/** Every finite animation and transition has ended (a busy spinner runs for ever and is not waited for). */
+const settled = (page: Page): Promise<unknown> =>
+  page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getComputedTiming().endTime === Infinity));
 
 interface Looks {
   readonly words: string[];
@@ -221,7 +234,8 @@ interface Looks {
  * count of filled primary buttons, no text cut by an ellipsis, nothing past the viewport's right edge, targets of
  * 44 px, text contrast of 4.5:1, an opaque bar and dock above the list, and a dock that covers nothing at the top.
  */
-function looks(page: Page): Promise<Looks> {
+async function looks(page: Page): Promise<Looks> {
+  await settled(page);
   return page.evaluate(() => {
     const shown = (e: Element) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
     const name = (e: Element) => (e.id ? "#" + e.id : e.tagName.toLowerCase() + "." + [...e.classList].join(".")) + " " + JSON.stringify((e.textContent ?? "").trim().slice(0, 40));
@@ -512,6 +526,7 @@ async function darkPass(suite: Suite, browser: Browser, shots: string, size: "ph
       await page.locator("#list .v-row").first().waitFor();
       await looksRight(page, size + " dark chooser", 0);
       await shot(page, watch, join(shots, size + "-voices-chooser-dark.png"));
+      await everyChip(page, "#voices", "#list", null);
       await page.click('#voices button[data-filter-key="all"]');
       await pressInPlace(page, KOKORO + "bf_isabella", "play", "Isabella", size === "phone");
       await looksRight(page, size + " dark chooser playing", 0);

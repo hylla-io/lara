@@ -198,6 +198,8 @@
     --danger: light-dark(var(--l-danger), var(--d-danger));
     --stage: light-dark(var(--l-stage), var(--d-stage));
     --grid: light-dark(var(--l-grid), var(--d-grid));
+    /* The hyphenated names the components read, the same tokens. */
+    --ink-2: var(--ink2); --ink-3: var(--ink3); --line-2: var(--line2);
     --shadow: 0 1px 2px light-dark(var(--l-shade-1), var(--d-shade-1)), 0 8px 28px light-dark(var(--l-shade-2), var(--d-shade-2));
     --shadow-lg: 0 2px 6px light-dark(var(--l-shade-1), var(--d-shade-1)), 0 18px 48px light-dark(var(--l-shade-2), var(--d-shade-2));
     --tint: color-mix(in srgb, var(--accent) 10%, transparent);
@@ -410,8 +412,11 @@
   .h-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
   .h-chip {
     display: inline-flex; align-items: center; gap: 8px; min-height: var(--target); padding: 0 14px; border: 1px solid var(--line-2); border-radius: 22px;
-    background: var(--surface); color: var(--ink); font-size: 14.5px; text-decoration: none; cursor: pointer; transition: border-color var(--d-fast), background var(--d-fast);
+    background: var(--surface); color: var(--ink); font-size: 14.5px; text-decoration: none; cursor: pointer; transition: border-color var(--d-fast);
   }
+  /* Pressing a chip swaps its fill and its text colour at once: a fading fill would sit for a moment behind text
+     already swapped (the count fell to 2.7:1 mid-fade), so only the hover edge eases. Steady counts, from the hex
+     values above: rest ink3/surface 5.43 (machine light) or more; pressed bg at .8 over ink 8.97 (atlas dark) or more. */
   .h-app a.h-chip { color: var(--ink); text-decoration: none; }
   @media (hover: hover) and (pointer: fine) { .h-chip:hover { border-color: var(--ink-3); } }
   .h-chip[aria-pressed="true"], .h-chip[aria-current] { background: var(--ink); border-color: var(--ink); color: var(--bg); font-weight: 600; }

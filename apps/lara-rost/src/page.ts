@@ -124,12 +124,9 @@ ${aboutVoices(groups)}
 /**
  * Both voice pages: the bar and the dock are opaque and above the list, so no row shows through them; the dock's
  * status keeps to one line, so the dock never grows over the page; Play is a round icon button; a phone leaves the
- * model out of a row's small line, so nothing is cut. house.css reads --ink-2, --ink-3 and --line-2 but names its tokens
- * --ink2, --ink3 and --line2 (the site's lara.css fills the gap there); these pages have no lara.css, so the names are
- * joined here. Unlayered, so it wins over the house layers.
+ * model out of a row's small line, so nothing is cut. Unlayered, so it wins over the house layers.
  */
 export const VOICES_FIX_CSS = `
-:root, [data-palette] { --ink-2: var(--ink2); --ink-3: var(--ink3); --line-2: var(--line2); }
 .h-app .h-bar { z-index: 30; background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .h-app .dock { z-index: 29; height: var(--dock-h); min-height: 0; box-sizing: border-box; background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .dock-in { height: 100%; padding-top: 0; padding-bottom: 0; }

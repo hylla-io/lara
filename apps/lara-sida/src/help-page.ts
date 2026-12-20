@@ -32,6 +32,8 @@ const cc = $<HTMLButtonElement>("tut-cc");
 const speedSeg = $("tut-speed");
 const chaptersList = $("tut-chapters");
 const loaders = $("tut-loaders");
+const stage = $("tut-stage");
+const opts = document.querySelector(".tut-opts") as HTMLElement;
 const voice = document.createElement("audio");
 voice.preload = "auto";
 loaders.append(voice);
@@ -314,6 +316,7 @@ async function open(t: HelpTutorial, view: "watch" | "read"): Promise<void> {
   }
   shell.trail([{ label: "Help", href: HELP_PAGE }, { label: t.title }]);
   document.title = t.title + " · Help · Lära";
+  refit();
 }
 
 function go(route: HelpRoute): void {
@@ -345,6 +348,49 @@ async function show(route: HelpRoute): Promise<void> {
   $("help-one-h").setAttribute("tabindex", "-1");
   $("help-one-h").focus({ preventScroll: false });
 }
+
+// ---- the player fits the screen -------------------------------------------------------------------
+
+/** The video's shape, width over height: the tutorials are recorded at the iPad's 1180 by 820 until the file says. */
+let aspect = 1180 / 820;
+
+/**
+ * The player sized so that, at the top of the page, the title, the video with its captions, and the controls under it
+ * all show at once: on a wide screen the video would otherwise span the width and push the title off the top. The
+ * width is what the height left over allows (never wider than the column); the controls follow that width.
+ */
+function fit(): void {
+  const one = $("help-one");
+  one.style.maxWidth = "";
+  one.style.marginInline = "";
+  if (watchBox.hidden || oneView.hidden) return;
+  const view = $("main");
+  for (let pass = 0; pass < 2; pass++) {
+    const top = view.getBoundingClientRect().top - view.scrollTop;
+    const s = stage.getBoundingClientRect();
+    const above = s.top - top;
+    const below = opts.getBoundingClientRect().bottom - s.bottom;
+    const room = view.clientHeight - above - below - 16;
+    const column = one.clientWidth;
+    const w = Math.max(280, Math.min(column, Math.floor(room * aspect)));
+    one.style.maxWidth = w + "px";
+    one.style.marginInline = "auto";
+  }
+}
+
+const refit = (): void => {
+  requestAnimationFrame(fit);
+};
+video.addEventListener("loadedmetadata", () => {
+  if (video.videoWidth > 0 && video.videoHeight > 0) aspect = video.videoWidth / video.videoHeight;
+  refit();
+});
+still.addEventListener("load", () => {
+  if (mode === "stills" && still.naturalWidth > 0 && still.naturalHeight > 0) aspect = still.naturalWidth / still.naturalHeight;
+  refit();
+});
+window.addEventListener("resize", refit);
+void document.fonts?.ready.then(refit);
 
 showCaptions(captionsOn());
 window.addEventListener("popstate", () => void show(helpRoute(location.hash)));

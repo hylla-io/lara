@@ -25,10 +25,15 @@ export interface Kit {
   type(target: Target, text: string): Promise<void>;
   /** Presses a key, with a label naming it (Escape, Enter, ⌘Z). */
   key(key: string, label?: string): Promise<void>;
-  /** Pen strokes on the canvas, in points from its top-left, written at a hand's speed. */
-  write(strokes: readonly (readonly PenPoint[])[]): Promise<void>;
-  /** Fingers that land together and lift together, or move together first (a drag). */
-  fingers(points: readonly (readonly [number, number])[], options?: { readonly move?: readonly [number, number]; readonly label?: string }): Promise<void>;
+  /** Pen strokes on the canvas (or on another surface: on), in points from its top-left, written at a hand's speed. */
+  write(strokes: readonly (readonly PenPoint[])[], options?: { readonly on?: string }): Promise<void>;
+  /**
+   * Fingers that land together and lift together, or move first: all by move (a drag), or each by its own moves[i]
+   * (one still and one going round it: a twist). On the canvas, or on another surface: on.
+   */
+  fingers(points: readonly (readonly [number, number])[], options?: { readonly move?: readonly [number, number]; readonly moves?: readonly (readonly [number, number])[]; readonly label?: string; readonly on?: string }): Promise<void>;
+  /** Drags a slider's thumb to a fraction of its width from the left (0 to 1), as a finger does. */
+  slide(target: Target, fraction: number): Promise<void>;
   /** Waits until the target shows (and holds the text), then rings it so the eye goes there. */
   see(target: Target, text?: string | RegExp): Promise<void>;
   /** Waits for a state; fails with the words given when it does not come. */
@@ -101,9 +106,9 @@ function showChip(text: string | null): void {
 }
 
 /** Runs in the page: one pen stroke as Pointer Events on #ink, on the page's clock when stepMs is above 0; the pen dot follows. */
-async function playPen(a: { points: PenPoint[]; stepMs: number; pointerId: number; dot: boolean }): Promise<void> {
-  const target = document.querySelector("#ink");
-  if (!target) throw new Error("no #ink on this page");
+async function playPen(a: { points: PenPoint[]; stepMs: number; pointerId: number; dot: boolean; on: string }): Promise<void> {
+  const target = document.querySelector(a.on);
+  if (!target) throw new Error("no " + a.on + " on this page");
   const o = target.getBoundingClientRect();
   const dot = document.getElementById("tut-dot");
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -135,9 +140,10 @@ async function playPen(a: { points: PenPoint[]; stepMs: number; pointerId: numbe
   (window as unknown as { __tutPenUp: number }).__tutPenUp = performance.now();
 }
 
-/** Runs in the page: touches on #ink that land together and lift together, or move together first. */
-async function playFingers(a: { points: [number, number][]; move: [number, number] | null; ids: number; stepMs: number; show: boolean }): Promise<void> {
-  const target = document.querySelector("#ink")!;
+/** Runs in the page: touches on a surface that land together and lift together, or move first (each by its own amount). */
+async function playFingers(a: { points: [number, number][]; moves: [number, number][] | null; ids: number; stepMs: number; show: boolean; on: string }): Promise<void> {
+  const target = document.querySelector(a.on);
+  if (!target) throw new Error("no " + a.on + " on this page");
   const o = target.getBoundingClientRect();
   const layer = document.getElementById("tut-layer");
   const marks: HTMLElement[] = [];
@@ -154,11 +160,13 @@ async function playFingers(a: { points: [number, number][]; move: [number, numbe
     target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerId: id, pointerType: "touch", isPrimary: id === a.ids, button: type === "pointermove" ? -1 : 0, buttons, pressure: buttons ? 0.5 : 0, width: 12, height: 12, clientX: o.left + x, clientY: o.top + y }));
   if (a.stepMs > 0) await wait(250);
   a.points.forEach(([x, y], i) => fire("pointerdown", a.ids + i, x, y, 1));
-  const [mx, my] = a.move ?? [0, 0];
-  if (a.move) {
+const by = (i: number): [number, number] => a.moves?.[i] ?? [0, 0];
+  if (a.moves) {
     for (let k = 1; k <= 8; k++) {
       if (a.stepMs > 0) await wait(a.stepMs);
       a.points.forEach(([x, y], i) => {
+        const [mx, my] = by(i);
+        if (mx === 0 && my === 0) return;
         fire("pointermove", a.ids + i, x + (mx * k) / 8, y + (my * k) / 8, 1);
         const m = marks[i];
         if (m) {
@@ -168,7 +176,7 @@ async function playFingers(a: { points: [number, number][]; move: [number, numbe
       });
     }
   }
-  a.points.forEach(([x, y], i) => fire("pointerup", a.ids + i, x + mx, y + my, 0));
+  a.points.forEach(([x, y], i) => fire("pointerup", a.ids + i, x + by(i)[0], y + by(i)[1], 0));
   if (a.stepMs > 0) await wait(350);
   for (const m of marks) m.remove();
 }
@@ -261,11 +269,11 @@ export function createKit(page: Page, options: KitOptions): Kit {
         await page.evaluate(showChip, null).catch(() => undefined);
       }
     },
-    async write(strokes) {
+    async write(strokes, options = {}) {
       await layer();
       for (const s of strokes) {
         const points = paced ? evenly(s) : [...s];
-        await page.evaluate(playPen, { points, stepMs: paced ? SPEED.penStepMs : 0, pointerId: pointer++, dot: paced });
+        await page.evaluate(playPen, { points, stepMs: paced ? SPEED.penStepMs : 0, pointerId: pointer++, dot: paced, on: options.on ?? "#ink" });
         if (paced) await page.waitForTimeout(70);
       }
       if (paced) await page.evaluate(moveDot, { x: at.x, y: at.y, size: 30, show: false, jump: true });
@@ -275,12 +283,59 @@ export function createKit(page: Page, options: KitOptions): Kit {
       await until("the palm window to pass", () => page.evaluate(() => performance.now() - ((window as unknown as { __tutPenUp?: number }).__tutPenUp ?? -1e9) > 700), 3000);
       await layer();
       if (paced && options.label !== undefined) await page.evaluate(showChip, options.label);
-      const arg: Parameters<typeof playFingers>[0] = { points: points.map(([x, y]) => [x, y] as [number, number]), move: options.move ? [options.move[0], options.move[1]] : null, ids: (fingerIds += 10), stepMs: paced ? 30 : 0, show: paced };
+      const moves = options.moves ?? (options.move ? points.map(() => options.move!) : null);
+      const arg: Parameters<typeof playFingers>[0] = { points: points.map(([x, y]) => [x, y] as [number, number]), moves: moves === null ? null : moves.map(([x, y]) => [x, y] as [number, number]), ids: (fingerIds += 10), stepMs: paced ? 30 : 0, show: paced, on: options.on ?? "#ink" };
       await page.evaluate(playFingers, arg);
       if (paced && options.label !== undefined) {
         await page.waitForTimeout(700);
         await page.evaluate(showChip, null);
       }
+    },
+    async slide(target, fraction) {
+      const l = loc(target);
+      await l.waitFor({ state: "visible" });
+      await l.scrollIntoViewIfNeeded();
+      const box = await l.boundingBox();
+      if (box === null) throw new Error("the slider has no box");
+      const x = box.x + box.width * Math.min(1, Math.max(0, fraction));
+      const y = box.y + box.height / 2;
+      // Where the thumb is now: a tap on the track alone is not taken by every browser as a change.
+      const from = await l.evaluate((e) => {
+        const i = e as HTMLInputElement;
+        const lo = Number(i.min || 0);
+        const hi = Number(i.max || 100);
+        return hi > lo ? (Number(i.value) - lo) / (hi - lo) : 0.5;
+      });
+      const x0 = box.x + box.width * from;
+      if (paced) {
+        await layer();
+        await page.evaluate(moveDot, { x: at.x, y: at.y, size: 30, show: true, jump: true });
+        await page.evaluate(moveDot, { x: x0, y, size: 30, show: true, jump: false });
+        await page.waitForTimeout(SPEED.moveMs);
+        await page.evaluate(showRing, { x: box.x, y: box.y, w: box.width, h: box.height });
+        await page.evaluate(pressDot, true);
+        await page.waitForTimeout(160);
+      }
+      // The thumb is moved in steps, an input event each, then one change when it is let go, as a drag gives. (WebKit
+      // headless does not keep a mouse drag on a range: the change it fires carries the old value.)
+      const steps = 10;
+      for (let k = 1; k <= steps; k++) {
+        const xi = x0 + ((x - x0) * k) / steps;
+        await l.evaluate((e, f) => {
+          const i = e as HTMLInputElement;
+          const lo = Number(i.min || 0);
+          const hi = Number(i.max || 100);
+          i.value = String(lo + (hi - lo) * f);
+          i.dispatchEvent(new Event("input", { bubbles: true }));
+        }, (xi - box.x) / box.width);
+        if (paced) {
+          await page.evaluate(moveDot, { x: xi, y, size: 30, show: true, jump: true });
+          await page.waitForTimeout(40);
+        }
+      }
+      await l.evaluate((e) => e.dispatchEvent(new Event("change", { bubbles: true })));
+      at = { x, y };
+      await release();
     },
     async see(target, text) {
       const l = loc(target);

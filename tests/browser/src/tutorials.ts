@@ -221,6 +221,40 @@ export async function tutorialSteps(suite: Suite, browser: Browser, shots: strin
       }
     }
 
+    for (const [name, viewport] of SIZES) {
+      await suite.step("help " + name + ": the player fits one screen: title, video with its captions, and controls, with no scrolling", async () => {
+        const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2 });
+        await serveMedia(ctx, media);
+        const page = await ctx.newPage();
+        const watch = quietMedia(watchPage(page));
+        try {
+          await page.goto(server.base + "/help.html#t=" + HELP_TUTORIALS[0]!.id);
+          await page.locator("#help-watch").waitFor({ state: "visible" });
+          await eventually("the video's first frame", async () => (await videoState(page)).ready >= 1);
+          const measure = () => page.evaluate(() => {
+            const view = document.getElementById("main")!;
+            const r = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+            return { scroll: view.scrollTop, viewTop: view.getBoundingClientRect().top, viewBottom: view.getBoundingClientRect().bottom, title: r("#help-one-h").top, stage: r("#tut-stage"), bar: r(".tut-bar").bottom, opts: r(".tut-opts").bottom, column: r("#help-one").width };
+          });
+          await eventually("the player fitted", async () => {
+            const m = await measure();
+            return m.opts <= m.viewBottom;
+          });
+          const m = await measure();
+          assert(m.scroll === 0, "the page scrolled: " + m.scroll);
+          assert(m.title >= m.viewTop, "the title is above the screen: " + m.title + " < " + m.viewTop);
+          assert(m.stage.top > m.title && m.stage.bottom <= m.bar && m.bar <= m.opts && m.opts <= m.viewBottom, "title, video and controls are not all on screen: " + JSON.stringify(m));
+          // As wide as the height allows, not a thumbnail: the 1180 by 820 video at least 560 wide on the iPad, the column on the phone.
+          const want = name === "ipad" ? 560 : viewport.width - 48;
+          assert(m.stage.width >= want, "the video is " + Math.round(m.stage.width) + " px wide, under " + want);
+          await page.screenshot({ path: join(shots, name + "-help-player-fits.png") });
+          noErrors(watch, "help player fits " + name);
+        } finally {
+          await ctx.close();
+        }
+      });
+    }
+
     await suite.step("help: a video that cannot play gives way to the stills, the narration and the clock", async () => {
       const ctx = await browser.newContext({ viewport: SIZES[0][1], hasTouch: true, deviceScaleFactor: 2 });
       await serveMedia(ctx, media, true);

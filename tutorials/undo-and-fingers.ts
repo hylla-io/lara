@@ -67,6 +67,8 @@ export default tutorial({
         await kit.until("undone by the keyboard", async () => (await strokesShown(kit)) === before - 1);
         await kit.key("Meta+Shift+z", "⇧ ⌘ Z");
         await kit.until("redone by the keyboard", async () => (await strokesShown(kit)) === before);
+        // The keyboard is put away: the page's focus ring would frame the next steps, which are about fingers.
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       },
     },
     {

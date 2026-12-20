@@ -5,7 +5,7 @@ import { strokesShown } from "./seed.ts";
 export default tutorial({
   id: "inside-ro",
   title: "Lära inside ro",
-  summary: "Pair Lära with the ro app, choose an AI connection, and keep working with the Mac off.",
+  summary: "Add Lära to ro, the browser on your iPad or iPhone, and keep working with the Mac off.",
   device: "ipad",
   world: { pairing: true, macOff: true },
   poster: 2,
@@ -15,14 +15,14 @@ export default tutorial({
   },
   steps: [
     {
-      say: "Lära can also run inside the ro app, on your iPad or phone. You pair it once, from Settings.",
+      say: "Lära can also run inside ro, a browser for your iPad or iPhone. You add it once, from Settings.",
       do: async (page, kit) => {
         await page.locator("#zephium-sect").scrollIntoViewIfNeeded();
         await kit.see("#zephium-add");
       },
     },
     {
-      say: "Tap the button. The device's name is filled in. Tap Make the link.",
+      say: "Tap Add Lära to ro on this device. Its name is filled in. Tap Make the link.",
       do: async (page, kit) => {
         await kit.tap("#zephium-add");
         await page.locator("#zephium-name").waitFor({ state: "visible" });
@@ -31,7 +31,7 @@ export default tutorial({
       },
     },
     {
-      say: "Open it in ro, or copy the link. Never share it: it opens your notebook.",
+      say: "Open in ro gives the link to ro, which asks before it adds Lära. Never share the link: it opens your notebook.",
       hold: 600,
       do: async (_page, kit) => {
         await kit.see("#zephium-open");

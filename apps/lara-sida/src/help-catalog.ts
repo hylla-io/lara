@@ -71,7 +71,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Two fingers undo, three redo; only the Pencil writes, and two fingers move the page.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "c5aa0667e28809ee76d1febde39c2ae2adc62adc91e137185a45033222f1701a",
+    "hash": "ddd9ceca5b26d86a05d06fb056204ce5527cb10a1d16a73b61c82b57a70c0094",
     "steps": [
       {
         "title": "Write a few lines with your Pencil",
@@ -184,7 +184,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Ask the agent to tidy a drawing or move things back; every change is in the history.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "7251f50ffe69f6f6602295d2cb81e9c1db704ed30a84b579bbb9434c148d51d2",
+    "hash": "7fd7c48c5aecac60a19d5ce94e97e8bb888169aed4016a843f473be8535d20b7",
     "steps": [
       {
         "title": "This triangle was drawn by hand, a bit rough",
@@ -192,7 +192,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Open the menu and tap Agent",
-        "say": "Open the menu and tap Agent. Choose Do. The sheet says who answers, and what is sent."
+        "say": "Open the menu and tap Agent. Choose Do, so the agent acts on the page. The sheet says who answers, and what is sent."
       },
       {
         "title": "Tap Tidy this",
@@ -211,8 +211,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Ask the agent: put it back. It reads the page's history, and moves the section back."
       },
       {
-        "title": "History lists every change, and who made it",
-        "say": "History lists every change, and who made it. Go back to here takes back every later turn."
+        "title": "Tap History, at the top of the sheet",
+        "say": "Tap History, at the top of the sheet. It lists every change, and who made it. Go back to here takes back every later turn."
       }
     ]
   },
@@ -223,7 +223,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Ask the tutor about a section, or have it made into a short explainer.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "cc3bb87b89cfd9d31635bb87c0ebb5bc517307f158d88452b6189ad9feb5b5f0",
+    "hash": "fe07b8a5d39acc16a811b2a7e571eb989cf35588f7ecb7f83ccfb278d35c455d",
     "steps": [
       {
         "title": "This section was converted to text",
@@ -231,7 +231,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Open More, then tap Ask about this",
-        "say": "Open More, then tap Ask about this."
+        "say": "Open More, then tap Ask about this. The Agent opens on Explain, about this section."
       },
       {
         "title": "The sheet says what is sent: only the text of this section,…",
@@ -239,7 +239,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Type your question, and press Return",
-        "say": "Type your question, and press Return. The tutor answers beside your page."
+        "say": "Type your question, and press Return. The answer comes beside your page."
       },
       {
         "title": "Explain this to me makes a short animated explainer of the…",
@@ -262,11 +262,11 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Talk instead of typing: the words land in the box, names from your page spelled right.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "621d33e10192384183577cda6ed590cd9e876f3f4b8d77e993d9343b5bc9a9fe",
+    "hash": "c12c1c9dedcef3a6793b49a32d0e2e5f92fcca6ed4231f29ce3c4d75bb1ff4f0",
     "steps": [
       {
         "title": "You can talk instead of typing",
-        "say": "You can talk instead of typing. Open the menu and tap Agent, to ask the tutor."
+        "say": "You can talk instead of typing. Open the menu and tap Agent. It opens on Explain, to ask about your page."
       },
       {
         "title": "Tap the microphone, and speak",
@@ -403,22 +403,22 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "id": "inside-ro",
     "number": 11,
     "title": "Lära inside ro",
-    "summary": "Pair Lära with the ro app, choose an AI connection, and keep working with the Mac off.",
+    "summary": "Add Lära to ro, the browser on your iPad or iPhone, and keep working with the Mac off.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "e44b764d46f7b324ef3b9675e27af9a6cc58ec5ec1f0949ff6f405d95d0264d1",
+    "hash": "ca21f95fd486e07fc90946e7f4a3df5091d3b40b1589aaeb0021356e05622ece",
     "steps": [
       {
-        "title": "Lära can also run inside the ro app, on your iPad or phone",
-        "say": "Lära can also run inside the ro app, on your iPad or phone. You pair it once, from Settings."
+        "title": "Lära can also run inside ro, a browser for your iPad or…",
+        "say": "Lära can also run inside ro, a browser for your iPad or iPhone. You add it once, from Settings."
       },
       {
-        "title": "Tap the button",
-        "say": "Tap the button. The device's name is filled in. Tap Make the link."
+        "title": "Tap Add Lära to ro on this device",
+        "say": "Tap Add Lära to ro on this device. Its name is filled in. Tap Make the link."
       },
       {
-        "title": "Open it in ro, or copy the link",
-        "say": "Open it in ro, or copy the link. Never share it: it opens your notebook."
+        "title": "Open in ro gives the link to ro, which asks before it adds…",
+        "say": "Open in ro gives the link to ro, which asks before it adds Lära. Never share the link: it opens your notebook."
       },
       {
         "title": "Tap Done, and the link is cleared from this page",
@@ -440,8 +440,65 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "title": "Train your hand",
     "summary": "Teach Lära your handwriting, so typed math can be shown in your own hand.",
     "device": "ipad",
-    "rebuilding": true,
-    "hash": "f01195d328581e53392e491ca9d1e15b7abcc69e5256bf9048424974657e9744",
-    "steps": []
+    "rebuilding": false,
+    "hash": "91a87630d26f9965fdbf73395a5aa36d66a16ba387796378eed29dc44d95b22e",
+    "steps": [
+      {
+        "title": "Lära can learn your handwriting, and write in it",
+        "say": "Lära can learn your handwriting, and write in it. Open the menu, and tap My hand."
+      },
+      {
+        "title": "First, two choices",
+        "say": "First, two choices. Say which hand you write with: the buttons keep out of its way. If you write in capitals, turn on I write in all caps."
+      },
+      {
+        "title": "Tap Start training",
+        "say": "Tap Start training. The page fills the screen, with lines to write on, and asks for one word."
+      },
+      {
+        "title": "Write the word with your Pencil, as you always do",
+        "say": "Write the word with your Pencil, as you always do."
+      },
+      {
+        "title": "Tap Next",
+        "say": "Tap Next. Lära takes in each letter, and asks for the next word."
+      },
+      {
+        "title": "A palm that lands on Next while you write never presses it",
+        "say": "A palm that lands on Next while you write never presses it. Again clears what you wrote."
+      },
+      {
+        "title": "Turn the page with two fingers, as you turn paper",
+        "say": "Turn the page with two fingers, as you turn paper. Write on it turned: your letters are kept upright."
+      },
+      {
+        "title": "Tap Next to keep the word",
+        "say": "Tap Next to keep the word. Upright puts the page straight again."
+      },
+      {
+        "title": "Stop whenever you like",
+        "say": "Stop whenever you like. The cross under Next stops here, and shows your hand, built from what you wrote."
+      },
+      {
+        "title": "Tap a letter to open it",
+        "say": "Tap a letter to open it. Thin grey lines are your writings. The dark line is the shape Lära fitted."
+      },
+      {
+        "title": "Lean, Roundness and Size change it",
+        "say": "Lean, Roundness and Size change it. Undo takes each change back."
+      },
+      {
+        "title": "To fix one part, tap Rub out and redraw",
+        "say": "To fix one part, tap Rub out and redraw. Rub out what is wrong, draw it again, and tap Use this."
+      },
+      {
+        "title": "Try it shows a line, a paragraph and maths in your hand",
+        "say": "Try it shows a line, a paragraph and maths in your hand. The spacing beside them changes them, with Undo."
+      },
+      {
+        "title": "Pen and tip sets how the pen writes: its tip, width and…",
+        "say": "Pen and tip sets how the pen writes: its tip, width and pressure. Try it on the pad."
+      }
+    ]
   }
 ];

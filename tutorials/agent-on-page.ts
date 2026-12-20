@@ -39,7 +39,7 @@ export default tutorial({
       },
     },
     {
-      say: "Open the menu and tap Agent. Choose Do. The sheet says who answers, and what is sent.",
+      say: "Open the menu and tap Agent. Choose Do, so the agent acts on the page. The sheet says who answers, and what is sent.",
       do: async (_page, kit) => {
         await summon(kit);
         await kit.see("#agent-sends");
@@ -86,11 +86,13 @@ export default tutorial({
       },
     },
     {
-      say: "History lists every change, and who made it. Go back to here takes back every later turn.",
+      say: "Tap History, at the top of the sheet. It lists every change, and who made it. Go back to here takes back every later turn.",
       hold: 600,
       do: async (page, kit) => {
-        await kit.tap("#agent-history > summary");
+        await kit.tap("#agent-history-open");
+        await page.locator("#agent-history").waitFor({ state: "visible" });
         await kit.see(page.locator("#agent-history li", { hasText: "You moved section 1 right 160" }));
+        await kit.see(page.locator("#agent-history li button", { hasText: "Go back to here" }).first());
       },
     },
   ],

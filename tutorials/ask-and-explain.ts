@@ -25,7 +25,7 @@ export default tutorial({
       },
     },
     {
-      say: "Open More, then tap Ask about this.",
+      say: "Open More, then tap Ask about this. The Agent opens on Explain, about this section.",
       do: async (page, kit) => {
         const card = page.locator("#card-" + SID);
         await kit.tap(card.locator("details.more > summary"));
@@ -40,7 +40,7 @@ export default tutorial({
       },
     },
     {
-      say: "Type your question, and press Return. The tutor answers beside your page.",
+      say: "Type your question, and press Return. The answer comes beside your page.",
       hold: 900,
       do: async (_page, kit) => {
         await kit.type("#note-q", "Why is it even?");

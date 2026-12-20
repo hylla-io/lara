@@ -23,9 +23,8 @@ describe("the tutorials", () => {
   test("short sentences, one idea each: no sentence over 22 words", () => {
     for (const l of TUTORIALS) for (const s of l.tutorial.steps) for (const sentence of sentencesOf(s.say)) expect([l.tutorial.id, wordsIn(sentence) <= 22]).toEqual([l.tutorial.id, true]);
   });
-  test("only Train your hand is being rebuilt, and it has no steps yet", () => {
-    expect(TUTORIALS.filter((l) => l.tutorial.rebuilding === true).map((l) => l.tutorial.id)).toEqual(["train-your-hand"]);
-    expect(TUTORIALS.find((l) => l.tutorial.id === "train-your-hand")!.tutorial.steps.length).toBe(0);
+  test("none is being rebuilt: every tutorial has its steps", () => {
+    expect(TUTORIALS.filter((l) => l.tutorial.rebuilding === true || l.tutorial.steps.length === 0).map((l) => l.tutorial.id)).toEqual([]);
   });
   test("the Help page's catalog is what the scripts make (else: bun run tutorials --text)", async () => {
     expect(await readFile(CATALOG_PATH, "utf8")).toBe(await catalogText(TUTORIALS));

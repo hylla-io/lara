@@ -19,7 +19,7 @@ export default tutorial({
   },
   steps: [
     {
-      say: "You can talk instead of typing. Open the menu and tap Agent, to ask the tutor.",
+      say: "You can talk instead of typing. Open the menu and tap Agent. It opens on Explain, to ask about your page.",
       do: async (page, kit) => {
         await kit.menu();
         await kit.tap("#agent-open");

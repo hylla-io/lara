@@ -12,7 +12,7 @@
 import type { TutorBlockView } from "lara-delat";
 import { API_COURSE_GRAPH, asCourse, asGraph, asProblem, courseHref, routePath, sentence } from "./course-data.ts";
 import { announce, el, getJson, must, postJson } from "./dom.ts";
-import { inlineMathNodes } from "./math-inline.ts";
+import { fitDisplayMath, inlineMathNodes } from "./math-inline.ts";
 import { pieceNode, type ReplyNames } from "./tutor-blocks.ts";
 import { mountShell } from "./shell.ts";
 import { inApplet, needsMacWords } from "./transport.ts";
@@ -20,8 +20,10 @@ import { appletParts } from "./applet-boot.ts";
 import { type DeviceHost, deviceModel, deviceState } from "./device-models.ts";
 import { deviceFailure } from "./device-settings.ts";
 import { askOnDevice, type DevicePlace, keptTurnsAt, OFFLINE_TUTOR_LEDE } from "./device-tutor.ts";
-import type { CostView } from "lara-delat";
-import { type About, aboutHash, aboutPlace, addCost, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, costWords, explainAction, followUps, parseAbout, statePath, todayCostWords, tutorPieces, type Turn, tutorWho, unitHref } from "./tutor-data.ts";
+import { type CostView, TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
+import { type About, aboutHash, aboutPlace, addCost, API_TUTOR_ASK, askBody, askFailure, asTutorReply, asTutorState, costWords, distinctTurns, explainAction, followUps, goesWords, parseAbout, statePath, todayCostWords, tutorPieces, type Turn, tutorWho, unitHref } from "./tutor-data.ts";
+import { readWho } from "./note-ask.ts";
+import { routeLine } from "./route-view.ts";
 import { makeHref } from "./explainer-data.ts";
 import { mountSpeechButton } from "./speech-button.ts";
 
@@ -39,6 +41,14 @@ const aboutName = must<HTMLAnchorElement>("#about-name");
 const aboutDrop = must<HTMLButtonElement>("#about-drop");
 const lede = must<HTMLElement>("#lede");
 const explain = must<HTMLAnchorElement>("#explain");
+const offNext = must<HTMLElement>("#off-next");
+const offNextLink = must<HTMLAnchorElement>("#off-next a");
+const goesLine = must<HTMLElement>(".xr-under .goes");
+// Where a question goes names the model; OpenRouter or Claude Code, and who serves it, wait behind "Where it goes".
+const goesRoute = routeLine(goesLine);
+goesLine.after(goesRoute.details);
+/** The tutor's model in words, from GET /api/tutor; null when the server does not say. */
+let who: string | null = null;
 
 let about: About = parseAbout(location.hash);
 const titles = new Map<string, string>();
@@ -84,18 +94,22 @@ function turnNode(t: Turn, last: boolean): HTMLLIElement {
 let fresh: { readonly turn: Turn; readonly words: string } | null = null;
 /** Today's calls and their cost, from GET /api/tutor, with each answer since added. */
 let today: CostView | null = null;
-const GOES = "Your question, and the idea it is about, go to the tutor's model. At most 50 questions a day.";
 
-/** The line under the box: where a question goes, the daily limit, and today's total cost behind them. */
+/**
+ * The line under the box: where a question goes (the model by name) and the daily limit. Cost is said once on the
+ * page: under the answer just given, else here as today's total.
+ */
 function drawGoes(): void {
-  const goes = document.querySelector(".xr-under .goes");
-  if (goes === null || onDevice) return;
-  const t = todayCostWords(today);
-  goes.textContent = t === null ? GOES : GOES + " " + t;
+  if (onDevice) return;
+  const t = fresh === null ? todayCostWords(today) : null;
+  goesRoute.set(goesWords(who) + (t === null ? "" : " " + t));
 }
 
 function drawThread(): void {
-  thread.replaceChildren(...turns.map((t, i) => turnNode(t, i === turns.length - 1)));
+  // A question asked again with the same answer shows once.
+  const shown = distinctTurns(turns);
+  thread.replaceChildren(...shown.map((t, i) => turnNode(t, i === shown.length - 1)));
+  requestAnimationFrame(() => fitDisplayMath(thread));
   thread.hidden = turns.length === 0;
   // Off, the one sentence says why and stays; on, the lede goes once there is a conversation.
   lede.hidden = on && turns.length > 0 && !onDevice;
@@ -297,8 +311,14 @@ async function start(): Promise<void> {
   turns = s?.turns ?? [];
   fresh = null;
   today = s?.today ?? null;
+  who = readWho(state.body);
   drawGoes();
-  if (!on) lede.textContent = s === null ? needsMacWords("The tutor cannot be reached just now. Try again in a moment.") : sentence(s.reason ?? "The tutor is not switched on on your Mac yet");
+  if (!on) lede.textContent = s === null ? needsMacWords("The tutor cannot be reached just now. Try again in a moment.") : sentence(s.reason ?? TUTOR_OFF);
+  // Off, the page names the one way on: a tutor model to choose, or the course to wait for.
+  const noModel = s !== null && !on && (s.reason === null || s.reason.startsWith(TUTOR_OFF) || s.reason.startsWith(TUTOR_BROKEN));
+  offNext.hidden = on || s === null;
+  offNextLink.textContent = noModel ? "Choose a tutor model" : "Back to your notes";
+  offNextLink.href = noModel ? "/settings.html#models-sect" : "/";
   form.hidden = !on;
   drawAbout();
   drawThread();
@@ -320,13 +340,13 @@ async function startOnDevice(): Promise<boolean> {
   }
   onDevice = true;
   on = true;
+  offNext.hidden = true;
   placeTitle = null;
   const kept = await keptTurnsAt((applet.host as unknown as DeviceHost).kv, devicePlace());
   turns = kept.flatMap((t): Turn[] => [{ who: "you", text: t.question }, { who: "tutor", blocks: t.blocks as unknown as TutorBlockView[], hintLevel: t.hintLevel, gaveAnswer: t.gaveAnswer }]);
   lede.textContent = OFFLINE_TUTOR_LEDE;
   // What goes where, on this device: the Mac's line (its model, its 50 a day) is not true here.
-  const goes = document.querySelector(".xr-under .goes");
-  if (goes !== null) goes.textContent = "Your question goes from this device to " + s.settings.tutorModel + ", through your connection " + s.connection + ". Lära stops at your number of tokens a day.";
+  goesRoute.set("Your question goes from this device to " + s.settings.tutorModel + ", through your connection " + s.connection + ". Lära stops at your number of tokens a day.");
   form.hidden = false;
   drawAbout();
   drawThread();

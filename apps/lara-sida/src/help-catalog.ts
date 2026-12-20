@@ -452,7 +452,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Watch an explainer, add a voice at its price, and choose the voice.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "d159098d50430359ed6f9fcb5c089a058af194d1cbdd7cffe3faf6a9158d5649",
+    "hash": "cf10ab4768eab4a1f3d58516650b3f3fc20f01bab6321bfcf4c72084afaeb690",
     "estimateMs": 30755,
     "tryIt": {
       "href": "/paj.html",
@@ -484,8 +484,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Today's next thing, units, ideas from a gist to deep, problems with hints, and proofs checked with Lean.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "6611572766a71e411a4811bed3b122badd8f855b8d727e4b940735d808a0c4da",
-    "estimateMs": 52078,
+    "hash": "323109ebb970ca85aea2e43fff23bcf265b2c64548b0aa421113f41725a9b34e",
+    "estimateMs": 51714,
     "tryIt": {
       "href": "/course.html",
       "label": "Open the course"
@@ -516,8 +516,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Back on the problem, try again. Right."
       },
       {
-        "title": "Proof practice: write your claim, and tap Check with Lean",
-        "say": "Proof practice: write your claim, and tap Check with Lean. Lean says whether it holds, in its own words."
+        "title": "Proof practice: write one claim, and tap Check my claim",
+        "say": "Proof practice: write one claim, and tap Check my claim. Lära says in plain words whether it holds."
       }
     ]
   },

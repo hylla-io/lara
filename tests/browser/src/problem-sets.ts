@@ -139,16 +139,22 @@ export async function problemSetSteps(suite: Suite, browser: Browser, shots: str
         await page.locator(".unit-group details[open] .rows a", { hasText: "Problem 1" }).first().waitFor();
         assert((await page.locator(".copy-note").count()) === 1, "a whole year says how many problems its copy holds");
         await shot("olympiad-copy-note", false);
-        // The damaged statement: one quiet line under it, the original one tap away.
+        // The damaged statement leads with the way to the original; his copy's broken text is not shown as the problem.
         await page.goto(base + "/course.html#/problem/" + encodeURIComponent("practice-olympiad/2003-problem-2"));
-        await page.locator(".problem-card .q p", { hasText: "12 , 22 , 32" }).waitFor();
         const warn = page.locator(".problem-card .set-damaged");
         await warn.waitFor();
-        assert(((await warn.innerText()).trim()) === "This copy may have lost exponents or fractions. See the original.", "the line says: " + (await warn.innerText()));
-        assert((await warn.locator("a", { hasText: "See the original." }).getAttribute("href")) === "https://example.org/practice-olympiad", "the line's link is not the source");
-        // Said once: the tab is the place, with no "Problem" tab above it, and the trail is the contest, not an idea.
-        const tabs = (await page.locator(".problem-card .tabs span").allInnerTexts()).map((t) => t.trim());
-        assert(tabs.join(" | ") === "Practice Olympiad 2003 · Problem 2", "the tabs say: " + tabs.join(" | "));
+        assert(((await warn.locator("p").innerText()).trim()) === "Your copy of this problem may have lost exponents or fractions.", "the line says: " + (await warn.innerText()));
+        assert((await warn.locator("a.btn", { hasText: "See the original" }).getAttribute("href")) === "https://example.org/practice-olympiad", "the way to the original is not the source");
+        const first = await page.locator(".problem-card .q > *").first().getAttribute("class");
+        assert((first ?? "").includes("set-damaged"), "the card does not lead with See the original: " + first);
+        assert(!(await page.locator(".problem-card .q p", { hasText: "12 , 22 , 32" }).isVisible()), "the damaged text shows as the problem");
+        await page.locator(".problem-card details.damaged-copy > summary").click();
+        await page.locator(".problem-card .q p", { hasText: "12 , 22 , 32" }).waitFor();
+        // Said once: the trail and the heading; no tab, no eyebrow; the trail is the contest, not an idea.
+        assert((await page.locator("main h1").innerText()).trim() === "Problem 2", "the heading: " + (await page.locator("main h1").innerText()));
+        assert((await page.locator("main .tabs, main .eyebrow").count()) === 0, "a tab or an eyebrow says the place again");
+        const mainText = await page.locator("main").innerText();
+        assert(mainText.split("Practice Olympiad 2003").length - 1 === 0, "the page says the contest again under the trail: " + mainText.slice(0, 200));
         // On the iPad the whole trail; a phone shows its last steps.
         const trail = (await page.locator(".bar .crumbs").innerText()).replace(/[›/]/g, " ").replace(/\s+/g, " ").trim();
         const want = name === "ipad" ? /Olympiad problems Practice Olympiad 2003 Problem 2$/ : /Practice Olympiad 2003 Problem 2$/;
@@ -181,8 +187,11 @@ export async function problemSetSteps(suite: Suite, browser: Browser, shots: str
             // A fresh page: the course page keeps each answer it read for the visit.
             await page.goto("about:blank");
             await page.goto(base + "/course.html#/problem/" + encodeURIComponent("practice-olympiad/2001-problem-2"));
-            await page.locator(".problem-card .q p", { hasText: "The text is in sets/practice-olympiad.md, which is not on this Mac." }).waitFor();
-            await page.locator(".problem-card .q p", { hasText: "Practice Olympiad 2001 · Problem 2" }).first().waitFor();
+            await page.locator(".problem-card .q p", { hasText: "The text of this problem is not on your Mac." }).waitFor();
+            // The file's name is the reason, behind Details: never in the line itself.
+            assert(!(await page.locator("main").innerText()).includes(".md"), "a file name shows in the page");
+            await page.locator(".problem-card .q details.why > summary", { hasText: "Details" }).click();
+            await page.locator(".problem-card .q details.why p", { hasText: "sets/practice-olympiad.md" }).waitFor();
             await shot("olympiad-missing", false);
           } finally {
             await rename(at + ".away", at);
@@ -194,9 +203,9 @@ export async function problemSetSteps(suite: Suite, browser: Browser, shots: str
       await suite.step("problem sets " + name + ": a concept lists a puzzle and an olympiad problem as short closed groups", async () => {
         await page.goto(base + "/course.html#/concept/c%2Flimit");
         await page.locator("h1", { hasText: "Limit" }).waitFor();
-        await page.locator("main .more-h", { hasText: "Problems that use this" }).waitFor();
         const group = (label: string) => page.locator("details.more", { has: page.locator(":scope > summary", { hasText: label }) });
-        for (const [label, n] of [["From your books", 1], ["Puzzles", 1], ["Olympiad problems", 1]] as const) {
+        await group("Problems from your books").first().waitFor();
+        for (const [label, n] of [["Problems from your books", 1], ["Puzzles", 1], ["Olympiad problems", 1]] as const) {
           await group(label).locator(":scope > summary .muted", { hasText: "0 of " + n + " done" }).waitFor();
           assert(!(await group(label).evaluate((d) => (d as HTMLDetailsElement).open)), label + " is open before it is asked for");
         }
@@ -213,6 +222,17 @@ export async function problemSetSteps(suite: Suite, browser: Browser, shots: str
         await page.goto(base + "/course.html#/game/" + encodeURIComponent("game/daily/1"));
         await page.locator(".game-q p", { hasText: "Two clocks start together at noon." }).waitFor();
         await page.locator(".game-q .set-from", { hasText: "From Pocket Puzzles" }).waitFor();
+        // The set's name is said once (its source line), the problem's own name heads the card, and Open the problem
+        // stands clear of the card.
+        await page.locator(".game-q h2", { hasText: "Problem 1: The two clocks" }).waitFor();
+        assert((await page.locator("main").innerText()).split("Pocket Puzzles").length - 1 === 1, "the set's name is said more than once");
+        assert((await page.locator("main .eyebrow").count()) === 0, "an eyebrow says Game over the heading");
+        const gap = await page.evaluate(() => {
+          const card = document.querySelector(".game-q")!.getBoundingClientRect();
+          const open = [...document.querySelectorAll("main a.btn")].find((a) => /Open/.test(a.textContent ?? ""))!.getBoundingClientRect();
+          return open.top - card.bottom;
+        });
+        assert(gap >= 16, "Open the problem sits " + gap + " px under its card");
         await shot("daily", false);
         await page.goto(base + "/course.html#/game/" + encodeURIComponent("game/olympiad/1"));
         await page.locator(".game-q p", { hasText: "p squared plus two" }).waitFor();

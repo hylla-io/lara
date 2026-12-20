@@ -37,7 +37,7 @@ export default tutorial({
         {
           say: "Under the picture, one line offers a voice, with its price.",
           do: async (_page, kit) => {
-            await kit.see(".ev-line .ev-add", /Add voice: [A-Z][a-z]+, \$0\.\d+/);
+            await kit.see(".ev-line .ev-add", /Add voice: [A-Z][a-z]+, (under a cent|\$\d+\.\d\d)/);
           },
         },
         { say: "Nothing is paid until you tap.", hold: 300 },
@@ -82,7 +82,7 @@ export default tutorial({
           say: "What it cost is said once, in the same line.",
           hold: 300,
           do: async (_page, kit) => {
-            await kit.see(".ev-line .ev-say", /Voice made for \$0\.\d+\./);
+            await kit.see(".ev-line .ev-say", /Voice made for (under a cent|\$\d+\.\d\d)\./);
           },
         },
         {

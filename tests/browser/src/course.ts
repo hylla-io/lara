@@ -28,7 +28,7 @@ export async function courseServer(): Promise<{ base: string; data: string; stop
   return { base: server.base, data, stop: server.stop };
 }
 
-async function fillCourse(data: string): Promise<void> {
+export async function fillCourse(data: string): Promise<void> {
   for (const [name, text] of builtCourse().files) {
     const path = join(data, "course", name);
     await mkdir(dirname(path), { recursive: true });
@@ -65,7 +65,9 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         await suite.step("course: an empty course says so in one calm sentence and offers nothing", async () => {
           await page.goto(base + "/course.html");
           await page.locator("main .lede", { hasText: "The course is still being built from your books." }).waitFor();
-          assert((await page.locator("main a, main button").count()) === 0, "an empty course offers controls");
+          // One way on, and nothing else: the notes, where the work goes on meanwhile.
+          const ways = (await page.locator("main a, main button").allInnerTexts()).map((t) => t.trim());
+          assert(ways.join("|") === "Back to your notes", "an empty course offers " + ways.join("|"));
           await shot("empty");
           noErrors(watch, "the empty course");
         });
@@ -76,6 +78,8 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         await page.goto(base + "/course.html");
         await page.locator("h1", { hasText: "Today" }).waitFor();
         assert((await page.locator("main .btn.primary").count()) === 1, "today has not exactly one primary button");
+        // Where it is, said by the trail and the heading only.
+        assert((await page.locator("main .head .eyebrow").count()) === 0, "an eyebrow says the place again over Today");
         await page.locator(".next-card h2", { hasText: "Function" }).waitFor();
         const tracks = await page.locator("main aside section .rows .row b").allInnerTexts();
         assert(tracks.join(",") === "Calculus 1,Puzzles", "the tracks are " + tracks.join(","));
@@ -226,7 +230,7 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         await page.locator(".wild-card a", { hasText: "Open" }).click();
         await page.waitForURL(/#\/concept\/c%2Fderivative\?view=wild$/);
         await pickView(page, "atlas");
-        await page.locator(".cmap-books .row b", { hasText: "A Calculus Book" }).waitFor();
+        await page.locator(".cmap-books .books b", { hasText: "A Calculus Book" }).waitFor();
         await pickView(page, "learn");
         noErrors(watch, "surprise");
       });
@@ -289,6 +293,10 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         await page.fill("input[name=answer]", "6");
         await page.click("button:text-is('Check')");
         await page.locator(".verdict", { hasText: "Right." }).waitFor();
+        // After a right answer, Next is the one primary action; Check steps down.
+        const primaries = (await page.locator("main .btn.primary:visible").allInnerTexts()).map((t) => t.trim());
+        assert(primaries.length === 1 && primaries[0]!.startsWith("Next: "), "the primary actions after Right: " + primaries.join(" | "));
+        assert((await page.locator("main h1").innerText()).trim() === "Problem" && (await page.locator("main .tabs").count()) === 0, "the problem's place is said by tabs, not the heading");
         await shot("problem");
         await page.goto(base + "/course.html#/problem/p%2Fderiv-1");
         await page.locator(".options label").nth(1).click();
@@ -327,10 +335,14 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
 
       await suite.step("tutor " + name + ": off, one calm sentence and no input; nothing errs", async () => {
         await page.goto(base + "/tutor.html#concept=c%2Flimit");
-        await page.locator("#lede", { hasText: "The tutor is not switched on on your Mac yet." }).waitFor();
+        await page.locator("#lede", { hasText: "The tutor is not switched on yet." }).waitFor();
         assert(await page.locator("#ask-form").isHidden(), "the question box shows while the tutor is off");
         assert(await page.locator("#about").isHidden(), "the subject line shows while the tutor is off");
         assert(!/LARA_|server/.test(await page.locator("main").innerText()), "the page speaks to a developer");
+        // Blocked, it names the one way on: a tutor model to choose, in Settings.
+        const next = page.locator("#off-next a");
+        assert((await next.isVisible()) && (await next.innerText()).trim() === "Choose a tutor model" && (await next.getAttribute("href")) === "/settings.html#models-sect", "the tutor off has no way on");
+        assert(!/on on /.test(await page.locator("main").innerText()), "the words say \"on on\"");
         await shot("tutor-off");
         noErrors(watch, "the tutor off");
       });
@@ -341,7 +353,7 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
           asked += 1;
           const body = asked === 1
             ? { on: true, hintLevel: 0, gaveAnswer: false, blocks: [{ kind: "text", text: "Near the point, not at it." }, { kind: "math", latex: "\\sqrt{2} \\in \\mathbb{Z}" }, { kind: "math", latex: "\\text{The integer } x \\text{ is even.}" }, { kind: "concept", conceptId: "c/function" }] }
-            : { on: true, hintLevel: asked - 1, gaveAnswer: false, blocks: [{ kind: "hint", level: Math.min(3, asked - 1), text: "Put x = 3 in." }] };
+            : { on: true, hintLevel: asked - 1, gaveAnswer: false, blocks: [{ kind: "hint", level: Math.min(3, asked - 1), text: asked === 2 ? "Put x = 3 in." : "Then 2x is 2 times 3." }] };
           return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
         });
         // On, with one turn the server kept from an earlier visit.
@@ -377,6 +389,9 @@ export async function courseSteps(suite: Suite, browser: Browser, shots: string)
         await page.locator(".msg.tutor .hint").first().waitFor();
         await page.locator("button", { hasText: "A bigger hint" }).click();
         await eventually("a second hint", async () => (await page.locator(".msg.tutor .hint").count()) === 2);
+        // The bigger hint says more than the first: no hint is shown twice.
+        const hints = (await page.locator(".msg.tutor .hint").allInnerTexts()).map((h) => h.trim());
+        assert(new Set(hints).size === hints.length, "a hint is said twice: " + hints.join(" | "));
         await shot("tutor-on");
         await page.click("#about-drop");
         assert(await page.locator("#about").isHidden(), "the subject was not dropped");

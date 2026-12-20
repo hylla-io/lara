@@ -47,3 +47,10 @@ test("a title in an accessible name says its formulas in words", () => {
   expect(said.startsWith("Solving x squared")).toBe(true);
   expect(said).not.toMatch(/[$\\^]/);
 });
+
+import { inlineOnly } from "./math-inline.ts";
+test("a list row's formulas stay in its line: display maths is set inline", () => {
+  expect(inlineOnly("To prove $$P \\Rightarrow Q$$, assume not $Q$.")).toBe("To prove $P \\Rightarrow Q$, assume not $Q$.");
+  expect(inlineOnly("See \\[ x^2 \\] here")).toBe("See \\(x^2\\) here");
+  expect(inlineOnly("Plain $x$ only")).toBe("Plain $x$ only");
+});

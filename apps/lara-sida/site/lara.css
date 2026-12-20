@@ -958,3 +958,66 @@ span.bmath{display:block}
 
 /* ============ the spacing scale: every gap is one of these (the notebook's panel follows it; tests/browser notebook-tools.ts) ============ */
 :root{--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--row-h:48px}
+
+/* ============ 18. the shared design tokens (one of each; for every surface to adopt) ============
+   One section label: .sect-h (or .label), small sans capitals in ink-3. Every label above a group uses it: "In your
+     books", "Your claim", "Chapters", "Not in your course yet", a tutor turn's "Tutor · a hint". Never a serif.
+   One set of buttons, each 44 px or taller:
+     .btn.primary  filled ink: the ONE main action of a screen (a second visible one is a defect).
+     .btn          outlined: every other action.
+     .btn.link     quiet text with an affordance (underlined, ink): a way to go somewhere, never a dead-looking word.
+     .btn.danger   filled red: a destructive act, only inside its confirm.
+     .play-btn     the round Play of every player (Help and explainers): a filled disc, ▶ or ❚❚, named Play or Pause.
+   Focus: rings are for controls a keyboard reaches. A heading the page focuses on load (tabindex="-1") shows none.
+   One chevron column: a row's chevron and an accordion's chevron are centred --chev-col from the right edge, and an
+     accordion's words start where a row's do (6 px in). A nested accordion steps in by --gap-2.
+   One vertical rhythm: --gap-1 8 px inside a group, --gap-2 16 px between a block and its note, --gap-3 24 px between
+     blocks, --gap-4 34 px between sections. A list's last line is the next accordion's top line: never two lines.
+   Edge fade: .fade-x on a row that scrolls sideways; data-more-left / data-more-right fade the side with more. */
+:root{--gap-1:8px;--gap-2:16px;--gap-3:24px;--gap-4:34px;--chev-col:19px;--on-bad:#fff}
+:root[data-theme=dark]{--on-bad:#111214}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--on-bad:#111214}}
+.sect-h,.label{font-family:var(--sans)}
+.label,.more-h,.msg .who,.msg.tutor .hint .hint-n{display:block;margin:0 0 var(--gap-1);font-family:var(--sans);font-size:12.5px;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+.more .body .more-h,.more-h{margin-top:var(--gap-2)}
+.btn.link{background:transparent;border-color:transparent;color:var(--ink);padding:0 6px;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
+.btn.danger{background:var(--bad);color:var(--on-bad);border-color:var(--bad)}
+.app .xr-confirm .btn.danger{background:var(--bad);color:var(--on-bad);border-color:var(--bad)}
+.play-btn{display:inline-grid;place-items:center;flex:none;width:56px;height:56px;min-width:56px;padding:0;border-radius:50%;border:0;background:var(--ink);color:var(--bg);font-size:20px;line-height:1}
+h1[tabindex="-1"]:focus,h2[tabindex="-1"]:focus,h3[tabindex="-1"]:focus{outline:none}
+.row>svg.i:last-child{width:18px;height:18px;margin-right:calc(var(--chev-col) - 15px)}
+.more>summary{padding:0 6px}
+.more>summary:after{margin-right:calc(var(--chev-col) - 10.5px);flex:none}
+.more>.body>.more{margin-left:var(--gap-2)}
+.sect:has(>.rows:last-child)+.more,.rows+.more{border-top:0}
+.sect:has(>.rows:last-child)+.more{margin-top:calc(-1 * var(--gap-4))}
+.rows[hidden]+.more{border-top:1px solid var(--line)}
+.fade-x{--fade:32px;-webkit-mask-image:linear-gradient(to right,transparent 0,#000 var(--fl,0px),#000 calc(100% - var(--fr,0px)),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 var(--fl,0px),#000 calc(100% - var(--fr,0px)),transparent 100%)}
+.fade-x[data-more-left]{--fl:var(--fade)}
+.fade-x[data-more-right]{--fr:var(--fade)}
+/* the course, explainers, tutor and Help on these tokens (course-*.ts, content-views.ts, paj-page.ts, tutor-page.ts, help-page.ts) */
+.books{list-style:none;margin:0;padding:0;display:grid;gap:var(--gap-1)}
+.books b{display:block;font-weight:580}
+.books span{display:block;font-size:14px;color:var(--ink-3)}
+.problem-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--gap-1) 12px}
+.problem-head h1{margin:0}
+.problem-card.plain{margin-top:var(--gap-3)}
+.set-from,.problem-from{margin:var(--gap-2) 0 0}
+.damaged-first{margin:0 0 var(--gap-2)}
+.problem-card .btn,.problem-card .more>summary,.problem-card .why>summary{font-family:var(--sans);font-size:15px}
+.problem-card .set-missing,.problem-card .damaged-first p,.problem-card .why>p{font-family:var(--sans);font-size:17px;line-height:1.5;color:var(--ink-2)}
+.problem-card .why>p{font-size:14px;color:var(--ink-3)}
+.game-q{margin:0 0 var(--gap-3)}
+.game-q h2{font-family:var(--sans);font-size:17px;font-weight:600;margin:0 0 var(--gap-1)}
+.proof-result{margin:var(--gap-2) 0 0;font-size:16px;color:var(--ink)}
+.proof-result:empty{display:none}
+.why{margin:var(--gap-1) 0 0}
+.why>summary{min-height:44px;display:inline-flex;align-items:center;cursor:pointer;color:var(--ink-2);text-decoration:underline;text-underline-offset:4px}
+.why>p{margin:var(--gap-1) 0 0;color:var(--ink-3);font-size:14px}
+.paged .filter{margin:0 0 var(--gap-2);max-width:420px}
+.paged .group-label{margin:var(--gap-3) 0 var(--gap-1)}
+.paged .more-rows{margin-top:var(--gap-2)}
+.next-step{margin-top:var(--gap-3)}
+.xr-under{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px}
+.xr-under .goes{flex:1 1 16em;margin-top:6px}
+.explainer .paj-chips button .imath.inl{font-size:inherit}

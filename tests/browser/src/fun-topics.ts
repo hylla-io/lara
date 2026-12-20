@@ -137,8 +137,21 @@ export async function funTopicSteps(suite: Suite, browser: Browser, shots: strin
         const pig = group("Pigeonhole principle");
         await pig.locator(":scope > summary").click();
         const rows = pig.locator(".rows .row b");
-        await eventually("the topic's problems", async () => (await rows.count()) === 1050);
-        assert((await rows.first().innerText()) === "Big Olympiad 1950 · Problem 1", "the first row reads " + (await rows.first().innerText()));
+        // 1,050 problems are paged: the first 50, under their contest's name said once; Show more and a filter for the rest.
+        await eventually("the topic's first problems", async () => (await rows.count()) === 50);
+        assert((await rows.first().innerText()) === "Problem 1", "the first row reads " + (await rows.first().innerText()));
+        assert((await pig.locator(".group-label").first().innerText()).trim().toLowerCase() === "big olympiad 1950", "the contest is not named over its rows");
+        const repeated = (await rows.allInnerTexts()).filter((t) => t.includes("Big Olympiad"));
+        assert(repeated.length === 0, "rows repeat the contest's name: " + repeated.slice(0, 3).join(" | "));
+        const more = pig.locator("button.more-rows");
+        assert(/^Show 50 more \(1000 left\)$/.test((await more.innerText()).trim()), "the more button reads " + (await more.innerText()));
+        await more.click();
+        await eventually("50 more", async () => (await rows.count()) === 100);
+        await pig.locator("input[type=search]").fill("1961");
+        await eventually("the filter narrows", async () => (await rows.count()) > 0 && (await rows.count()) < 50);
+        assert((await pig.locator(".group-label").allInnerTexts()).every((l) => /1961/.test(l)), "the filter shows other years");
+        await pig.locator("input[type=search]").fill("");
+        await eventually("the filter cleared", async () => (await rows.count()) === 50);
         assert(topicReads.length === 1 && topicReads[0]!.endsWith("/api/course/topic/olympiad/" + encodeURIComponent(PIGEONHOLE)), "the group was read as " + topicReads.join(" "));
         const about = pig.locator(".topic-about a");
         assert((await about.innerText()) === "About pigeonhole principle", "the quiet link reads " + (await about.innerText()));
@@ -150,7 +163,7 @@ export async function funTopicSteps(suite: Suite, browser: Browser, shots: strin
         assert(topicReads.length === 1, "the group was read again");
         const rest = group("Not yet tied to a topic");
         await rest.locator(":scope > summary").click();
-        await eventually("the untied problems", async () => (await rest.locator(".rows .row").count()) === 210);
+        await eventually("the untied problems, paged", async () => (await rest.locator(".rows .row").count()) === 50);
         assert((await rest.locator(".topic-about").count()) === 0, "the untied group links to a topic");
         await about.click();
         await page.locator("h1", { hasText: "Pigeonhole principle" }).waitFor();
@@ -159,9 +172,9 @@ export async function funTopicSteps(suite: Suite, browser: Browser, shots: strin
 
       await suite.step("fun topics " + name + ": a topic's page shows its gist, what it needs and only its olympiad problems", async () => {
         await page.locator("main .lede", { hasText: "Put more than n objects into n boxes" }).waitFor();
-        await page.locator("main .more-h", { hasText: "Problems that use this" }).waitFor();
+        await page.locator("main > details.more > summary", { hasText: "Olympiad problems" }).waitFor();
         const kinds = await page.locator("main > details.more > summary").allInnerTexts();
-        assert(!kinds.some((k) => k.startsWith("From your books") || k.startsWith("Puzzles")), "an empty group shows: " + kinds.join(" | "));
+        assert(!kinds.some((k) => k.startsWith("Problems from your books") || k.startsWith("Puzzles")), "an empty group shows: " + kinds.join(" | "));
         assert(kinds.some((k) => k.startsWith("Olympiad problems") && k.endsWith("0 of 1050 done")), "the olympiad group reads " + kinds.join(" | "));
         assert(!(await page.locator("main").innerText()).includes("Olympiad and puzzle topics"), "the topics' own list shows as one of his books");
         await page.locator("main .btn.primary", { hasText: "Practise" }).waitFor();

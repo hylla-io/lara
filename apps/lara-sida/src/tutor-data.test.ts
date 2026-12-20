@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { distinctTurns, goesWords, humanWho } from "./tutor-data.ts";
 import { aboutHash, addCost, askBody, askFailure, asCost, asTutorReply, asTutorState, costWords, dollars, followUps, parseAbout, QUESTION_MAX, todayCostWords, tutorWho, proseOfMath, tutorPieces, unitHref } from "./tutor-data.ts";
 
 test("what a question is about comes from the hash, and goes back into it", () => {
@@ -55,7 +56,7 @@ test("the kept conversation comes from the server, his question then the reply, 
       { who: "you", text: "Stuck" }, { who: "tutor", blocks: [{ kind: "hint", level: 1, text: "Look." }], hintLevel: 1, gaveAnswer: false },
     ],
   });
-  expect(asTutorState({ v: 1, on: false, reason: "The tutor is not switched on on your Mac yet", turns: [] })).toEqual({ on: false, reason: "The tutor is not switched on on your Mac yet", turns: [], today: null });
+  expect(asTutorState({ v: 1, on: false, reason: "The tutor is not switched on yet", turns: [] })).toEqual({ on: false, reason: "The tutor is not switched on yet", turns: [], today: null });
   for (const bad of [null, {}, { v: 1, on: "yes", turns: [] }, { v: 1, on: true }]) expect(asTutorState(bad)).toBeNull();
 });
 
@@ -101,7 +102,8 @@ test("cost is shown as the ledger recorded it, and says what kind of number it i
   const cases: [Parameters<typeof costWords>[0], string | null][] = [
     [r(0.0412), "This cost about $0.04."],
     [s(0.0412), "This cost about $0.04 at list price, on your subscription."],
-    [r(0.001), "This cost about less than $0.01."],
+    [r(0.001), "This cost under a cent."],
+    [r(0), "This was free."],
     [r(0.04, 2, 1), "This cost about $0.04; one call did not report its cost."],
     [r(null), "Its cost was not reported."],
     [r(null, 2, 2), "Their cost was not reported."],
@@ -114,6 +116,8 @@ test("cost is shown as the ledger recorded it, and says what kind of number it i
   expect(todayCostWords(r(0, 0))).toBeNull();
   expect(addCost(r(0.1, 2), r(null, 1, 1))).toEqual(r(0.1, 3, 1));
   expect(dollars(1.2)).toBe("$1.20");
+  expect(dollars(0.0001)).toBe("under a cent");
+  expect(todayCostWords(r(0.0001, 2))).toBe("Today: 2 calls, under a cent.");
   expect(asCost({ usd: 0.02, calls: 1, unknownCalls: 0, kind: "reported" })).toEqual(r(0.02));
   for (const bad of [null, { usd: -1, calls: 1, unknownCalls: 0, kind: "reported" }, { usd: 1, calls: 1, unknownCalls: 0, kind: "guess" }]) expect(asCost(bad)).toBeNull();
   expect(asTutorReply({ on: true, blocks: [], cost: { usd: 0.02, calls: 1, unknownCalls: 0, kind: "reported" } })).toMatchObject({ cost: r(0.02) });
@@ -122,4 +126,23 @@ test("cost is shown as the ledger recorded it, and says what kind of number it i
 test("a unit's chip goes to the unit in its track", () => {
   expect(unitHref("unit/calculus-1/7")).toBe("/course.html#/track/calculus-1/7");
   expect(unitHref("odd")).toBe("/course.html#/");
+});
+
+test("a model's id reads as its name; a name, and the route after it, stay as they are", () => {
+  expect(humanWho("qwen/qwen3.8-27b, through OpenRouter on wafer")).toBe("Qwen 3.8 27B, through OpenRouter on wafer");
+  expect(humanWho("Claude Opus, through Claude Code")).toBe("Claude Opus, through Claude Code");
+  expect(humanWho("fake-tutor")).toBe("Fake Tutor");
+  expect(goesWords("google/gemini-2.5-flash")).toBe("Your question and the idea it is about go to Gemini 2.5 Flash. At most 50 questions a day.");
+  expect(goesWords(null)).toContain("the tutor's model");
+  for (const w of [goesWords("qwen/qwen3.8-27b"), goesWords("fake-tutor")]) expect(w).not.toMatch(/\/|fake-|_KEY/);
+});
+
+test("a question asked again with the same answer shows once, where it was last asked", () => {
+  const q = (text: string) => ({ who: "you" as const, text });
+  const a = (text: string) => ({ who: "tutor" as const, blocks: [{ kind: "hint" as const, level: 1 as const, text }], hintLevel: 1, gaveAnswer: false });
+  const turns = [q("How do I start?"), a("Put x in."), q("How do I start?"), a("Put x in."), q("And then?"), a("Times two.")];
+  expect(distinctTurns(turns)).toEqual([q("How do I start?"), a("Put x in."), q("And then?"), a("Times two.")]);
+  // A different answer to the same words is a new exchange.
+  expect(distinctTurns([q("Why?"), a("One."), q("Why?"), a("Two.")])).toHaveLength(4);
+  expect(distinctTurns([])).toEqual([]);
 });

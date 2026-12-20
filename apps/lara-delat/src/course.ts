@@ -9,7 +9,7 @@ export const COURSE_NOT_BUILT = "The course is still being built from your books
 /** The reason when the graph is built but the course plan is not. */
 export const COURSE_NO_PLAN = "The course plan is still being made";
 /** The reason the tutor gives when the server runs without a tutor model, in a learner's words. */
-export const TUTOR_OFF = "The tutor is not switched on on your Mac yet";
+export const TUTOR_OFF = "The tutor is not switched on yet";
 /** The reason when a tutor model is chosen but cannot be used; the why goes to the server's log. */
 export const TUTOR_BROKEN = "The tutor cannot start on your Mac just now";
 

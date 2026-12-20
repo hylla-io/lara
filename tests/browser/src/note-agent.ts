@@ -213,7 +213,7 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         await card.locator('[data-act="ask"]').click();
         await page.locator("#note-form").waitFor({ state: "visible" });
         assert((await page.textContent("#note-tutor .nt-place")) === "This section", "the chip does not say This section");
-        assert((await page.textContent("#note-goes")) === "Sends the text of this section to fake-tutor.", "sends line: " + (await page.textContent("#note-goes")));
+        assert((await page.textContent("#note-goes")) === "Sends the text of this section to Fake Tutor.", "sends line: " + (await page.textContent("#note-goes")));
         await eventually("the focus is in the box", async () => page.evaluate(() => document.activeElement?.id === "note-q"));
         const before = server.requests.length;
         await page.fill("#note-q", "Why is it even?");
@@ -244,7 +244,7 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         await page.click("#agent-open");
         await page.locator("#note-form").waitFor({ state: "visible" });
         assert((await page.locator("#note-tutor .msg").count()) === 0, "the page shows the section's conversation");
-        assert((await page.textContent("#note-goes")) === "Sends the text of this page to fake-tutor.", "page sends line");
+        assert((await page.textContent("#note-goes")) === "Sends the text of this page to Fake Tutor.", "page sends line");
         await page.keyboard.press("Escape");
         noErrors(watch, "section " + name);
       });

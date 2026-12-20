@@ -349,3 +349,20 @@ test("a fun track on the course map opens in its own view, never in a Map it doe
   expect(nodes.find((n) => n.id === "olympiad")?.ownView).toBe(true);
   expect(nodes.find((n) => n.id === "a")?.ownView).toBeUndefined();
 });
+
+import { problemGroups } from "./course-data.ts";
+test("a long problem list is grouped under its set's name said once, paged, and filtered", () => {
+  const ps = Array.from({ length: 120 }, (_, i) => ({ id: "p" + i, title: "Big Olympiad " + (1950 + Math.floor(i / 30)) + " · Problem " + ((i % 30) + 1) }));
+  const first = problemGroups(ps, "", 50);
+  expect(first.matched).toBe(120);
+  expect(first.groups.map((g) => g.label)).toEqual(["Big Olympiad 1950", "Big Olympiad 1951"]);
+  expect(first.groups.flatMap((g) => g.rows).length).toBe(50);
+  expect(first.groups[0]!.rows[0]!.title).toBe("Problem 1");
+  const found = problemGroups(ps, "1952", 50);
+  expect(found.matched).toBe(30);
+  expect(found.groups.map((g) => g.label)).toEqual(["Big Olympiad 1952"]);
+  // A title said once keeps its whole name: no group of one.
+  const lone = problemGroups([{ id: "x", title: "Pocket Puzzles · Problem 1: The two clocks" }, { id: "y", title: "Limits" }], "", 50);
+  expect(lone.groups.flatMap((g) => g.rows.map((r) => r.title))).toEqual(["Pocket Puzzles · Problem 1: The two clocks", "Limits"]);
+  expect(problemGroups(ps, "no such", 50).matched).toBe(0);
+});

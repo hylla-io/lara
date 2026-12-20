@@ -15,6 +15,7 @@
 import { type Answer, el } from "./dom.ts";
 import { mediaSrc, needsMacWords } from "./transport.ts";
 import {
+  VOICE_NOT_SET_UP,
   addLabel,
   NO_VOICE_YET,
   OLDER_VOICE,
@@ -95,6 +96,19 @@ function icon(d: string): SVGSVGElement {
 }
 const setIcon = (button: HTMLElement, d: string): void => button.querySelector("path")?.setAttribute("d", d);
 
+/** Where a device remembers that the "not set up" line was said. */
+const NOT_SET_UP_KEY = "lara-voice-not-set-up-said";
+/** True the first time on this device (and remembers it); false after. Kept for the visit only when storage is closed. */
+function sayOnce(key: string): boolean {
+  try {
+    if (localStorage.getItem(key) !== null) return false;
+    localStorage.setItem(key, "1");
+  } catch {
+    // Storage closed: said on each visit.
+  }
+  return true;
+}
+
 const nameOfError = (e: unknown): string => (typeof e === "object" && e !== null ? String((e as { name?: unknown }).name) : "");
 
 export function mountVoiceView(options: VoiceViewOptions): VoiceView {
@@ -131,6 +145,8 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
   /** Set while the chooser was opened alone (pick): what runs after Choose instead of asking for the scene's voice. */
   let afterChoose: (() => void) | null = null;
 
+  /** The explainer the "not set up" line is said under; null when it was said before, on this device; undefined: not yet asked. */
+  let notSetUpFor: string | null | undefined;
   const render = (): void => {
     line.hidden = state === null;
     add.hidden = true;
@@ -138,7 +154,15 @@ export function mountVoiceView(options: VoiceViewOptions): VoiceView {
     change.hidden = true;
     if (state === null) return;
     if (!state.setUp) {
-      say.textContent = state.message;
+      // Said once on this device, under the first explainer it is true of; then left out: the captions follow the
+      // picture, and the line would only repeat itself under every player.
+      const here = explainer ?? "";
+      if (notSetUpFor === undefined) notSetUpFor = sayOnce(NOT_SET_UP_KEY) ? here : null;
+      if (notSetUpFor !== here) {
+        line.hidden = true;
+        return;
+      }
+      say.textContent = VOICE_NOT_SET_UP;
       return;
     }
     change.hidden = false;

@@ -149,7 +149,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
   try {
     await suite.step("explainer voice " + name + ": under Play, \"No voice yet.\" with one button and its price; More says where the captions go", async () => {
       await page.goto(server.base + "/paj.html#scene-1");
-      await eventually("the Add voice button", async () => /^Add voice: Heart, \$0\.\d+$/.test((await seen(page)).add ?? ""));
+      await eventually("the Add voice button", async () => /^Add voice: Heart, (under a cent|\$\d+\.\d\d)$/.test((await seen(page)).add ?? ""));
       assert((await seen(page)).line === "No voice yet.", "the line says: " + (await seen(page)).line);
       await onScreen(page, [".paj-play", ".ev-line .ev-say", ".ev-line .ev-add", ".ev-line .ev-more summary"], name + " no voice yet");
       assert(!(await page.locator(".ev-line .ev-more").evaluate((d) => (d as HTMLDetailsElement).open)), "More is open at first");
@@ -167,7 +167,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
     await suite.step("explainer voice " + name + ": Add voice makes it, then the player plays the voice and the captions move", async () => {
       await page.click(".ev-line .ev-add");
       // What it cost is said once, in the same place.
-      await eventually("made", async () => /^Voice made for \$0\.\d+\.$/.test((await seen(page)).line), 20_000);
+      await eventually("made", async () => /^Voice made for (under a cent|\$\d+\.\d\d)\.$/.test((await seen(page)).line), 20_000);
       assert(server.paidCalls() > 0, "the fake paid speaker was never asked");
       assert((await seen(page)).add === null, "Add voice is still offered");
       await eventually("the narration playing", async () => {
@@ -244,7 +244,7 @@ async function onePass(suite: Suite, browser: Browser, shots: string, name: stri
 
     await suite.step("explainer voice " + name + ": Choose changes the voice the line offers; Heart again plays its made voice", async () => {
       await page.locator('#voice .voice[data-voice="openrouter:hexgrad/kokoro-82m:bf_emma"] button[data-action="choose"]').click();
-      await eventually("bf_emma offered", async () => /^Add voice: Emma, \$0\.\d+$/.test((await seen(page)).add ?? ""));
+      await eventually("bf_emma offered", async () => /^Add voice: Emma, (under a cent|\$\d+\.\d\d)$/.test((await seen(page)).add ?? ""));
       assert(await page.locator("#voice .ev-pick").isHidden(), "the chooser stayed open");
       assert((await seen(page)).sample?.paused === true, "the sample plays on after Choose");
       await page.click(".ev-line .ev-change");
@@ -276,7 +276,7 @@ async function notSetUp(suite: Suite, browser: Browser, shots: string): Promise<
   try {
     await suite.step("explainer voice phone: without the key, one plain line says voice is not set up, with no button", async () => {
       await page.goto(server.base + "/paj.html#scene-1");
-      await eventually("the line", async () => (await seen(page)).line === "Voice is not set up on this computer yet.");
+      await eventually("the line", async () => (await seen(page)).line === "Captions only: voice is not set up on your Mac yet.");
       const buttons = await page.locator("#voice button:visible, #voice summary:visible, .ev-line button:visible, .ev-line summary:visible").count();
       assert(buttons === 0, buttons + " controls under the player without the key");
       assert(server.paidCalls() === 0, "something was paid without the key");

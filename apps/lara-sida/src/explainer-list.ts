@@ -64,20 +64,51 @@ export function stepChipLabel(title: string, index: number): string {
   return String(index + 1) + (short === "" ? "" : " " + short);
 }
 
+/** Words a short title neither starts nor ends on: it would read as a cut sentence ("That limit is", "for an"). */
+const LOOSE = new Set(["a", "an", "the", "of", "to", "by", "for", "is", "are", "was", "be", "as", "at", "in", "on", "and", "or", "but", "with", "its", "their", "from", "that", "this", "these", "those", "it", "they", "we", "you", "so", "then", "now", "can", "will", "has", "have", "when", "where", "which", "while", "any", "some", "every", "each", "all", "than", "into", "about", "not", "very"]);
+/** Words a short title does not start on: an article or a joining word ("the", "so", "for an"). */
+const LEAD = new Set(["a", "an", "the", "and", "but", "so", "then", "now", "that", "this", "for", "it"]);
+/** Lead-ins a step opens with that say nothing of it: "By definition, …", "Example: …", "So …". */
+const LEAD_IN = /^(by definition|for example|example|so|now|then|first|next|finally|here|recall|note|in short|in fact|that is)\s*[,:]?\s+/iu;
+/** The longest chapter title on a chip, in characters (a formula counted at half its LaTeX). */
+export const CHIP_CHARS = 32;
+
 /**
- * A step chip from the step's written idea, not its spoken form: its number, then at most three words, a formula
- * counting as one word and kept as LaTeX for the page to draw small. "Drop a perpendicular from $P$ to the line" is
- * "2", "Drop a perpendicular"; "$f'(x)$ is the slope" is "1", $f'(x)$, "is the".
+ * A step's chapter on its chip: its number, and its short title: the step's own title when the explainer gives one,
+ * else one made from the idea that never reads as a cut sentence: its first clause, a lead-in ("By definition,") and
+ * loose words at either end left off, four words at most, a formula one word kept to be drawn. "Example: for an odd
+ * $n$, the sum is even." is "Odd $n$"; "Watch the values of $2x$ as $x$ comes close to 3." is "Watch the values".
  */
-export function ideaChip(idea: string, index: number): { readonly number: string; readonly parts: readonly InlinePart[] } {
+export function stepChip(step: { readonly idea: string; readonly title?: string }, index: number): { readonly number: string; readonly parts: readonly InlinePart[] } {
+  const number = String(index + 1);
+  if (step.title !== undefined && step.title.trim() !== "") return { number, parts: splitInlineMath(step.title.trim()).filter((p) => p.text.trim() !== "") };
+  // The first clause: up to a sentence's end, a colon or a semicolon outside the maths, or a comma after two words.
   const tokens: InlinePart[] = [];
-  for (const part of splitInlineMath(idea)) {
-    if (part.math) tokens.push(part);
-    else for (const w of part.text.replace(/[…]/g, " ").split(/\s+/)) if (w !== "" && /[\p{L}\p{N}]/u.test(w)) tokens.push({ math: false, text: w });
-    if (tokens.length >= 3) break;
+  let ended = false;
+  for (const part of splitInlineMath(step.idea.replace(LEAD_IN, ""))) {
+    if (ended) break;
+    if (part.math) {
+      tokens.push(part);
+      continue;
+    }
+    for (const raw of part.text.split(/\s+/)) {
+      if (raw === "") continue;
+      const stop = /[.!?;:]$/.test(raw) || (/,$/.test(raw) && tokens.length >= 2);
+      const w = raw.replace(/[.,:;!?…]+$/u, "");
+      if (w !== "" && /[\p{L}\p{N}]/u.test(w)) tokens.push({ math: false, text: w });
+      if (stop) {
+        ended = true;
+        break;
+      }
+    }
   }
-  const kept = tokens.slice(0, 3);
-  const last = kept.at(-1);
-  if (last !== undefined && !last.math) kept[kept.length - 1] = { math: false, text: last.text.replace(/[.,:;!?]+$/, "") };
-  return { number: String(index + 1), parts: kept.filter((p) => p.text !== "") };
+  const loose = (t: InlinePart | undefined): boolean => t !== undefined && !t.math && LOOSE.has(t.text.toLowerCase());
+  while (tokens[0] !== undefined && !tokens[0].math && LEAD.has(tokens[0].text.toLowerCase())) tokens.shift();
+  let kept = tokens.slice(0, 4);
+  const size = (ts: readonly InlinePart[]): number => ts.reduce((n, t) => n + (t.math ? Math.ceil(t.text.length / 2) : t.text.length) + 1, -1);
+  while (kept.length > 1 && (loose(kept.at(-1)) || size(kept) > CHIP_CHARS)) kept = kept.slice(0, -1);
+  const first = kept[0];
+  if (first !== undefined && !first.math) kept[0] = { math: false, text: first.text.charAt(0).toUpperCase() + first.text.slice(1) };
+  // Words one space apart: the chip draws them in order.
+  return { number, parts: kept.flatMap((t, i) => (i === 0 ? [t] : [{ math: false, text: " " } as InlinePart, t])) };
 }

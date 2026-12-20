@@ -139,9 +139,10 @@ export async function bigCourseSteps(suite: Suite, browser: Browser, shots: stri
       await suite.step("big course " + name + ": an idea in two books shows both on its map; Walk and Surprise go along 400 ideas", async () => {
         await page.goto(base + "/course.html#/concept/big%2Fidea-37?view=atlas");
         await page.locator(".cmap-books").waitFor();
-        const books = await page.locator(".cmap-books .row b").allInnerTexts();
+        const books = await page.locator(".cmap-books .books b").allInnerTexts();
         assert(books.join(",") === "A Long Made-Up Book,A Second Made-Up Book", "the idea's books are " + books.join(","));
-        await page.locator(".cmap-books p", { hasText: "In 2 of your books" }).waitFor();
+        // One name for it on every level: In your books.
+        await page.locator(".cmap-books p", { hasText: "In your books" }).waitFor();
         await shot("concept-two-books", false);
         // Walk stands on idea 38: Back and Next are its neighbours on the path, and the link keeps the view.
         await page.goto(base + "/course.html#/concept/big%2Fidea-37?view=walk");

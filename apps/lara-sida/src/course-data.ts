@@ -626,3 +626,41 @@ export function viewsFor(s: Screen, now: number): ViewId[] {
 
 /** The view a level is drawn in: the chosen one when the level offers it, else Learn. */
 export const shownView = (chosen: ViewId, offered: readonly ViewId[]): ViewId => (offered.includes(chosen) ? chosen : "learn");
+
+/** How many problem rows a long list shows at first, and adds with each "Show more". */
+export const PROBLEM_PAGE = 50;
+
+/** A run of rows under one set's name ("Big Olympiad 1950"), each row titled without it; label null: whole titles. */
+export interface RowGroup<T> {
+  readonly label: string | null;
+  readonly rows: { readonly item: T; readonly title: string }[];
+}
+
+/**
+ * The rows a long list of problems shows: those whose title holds the query (any case), at most limit of them, in
+ * order, grouped under their set's name when two problems or more share it ("Big Olympiad 1950 · Problem 3" is
+ * "Problem 3" under "Big Olympiad 1950"), so no row repeats the set's name. matched counts every row that matches.
+ */
+export function problemGroups<T extends { readonly title: string }>(items: readonly T[], query: string, limit: number): { groups: RowGroup<T>[]; matched: number } {
+  const q = query.trim().toLowerCase();
+  const hits = q === "" ? items : items.filter((p) => p.title.toLowerCase().includes(q));
+  const prefixOf = (t: string): string | null => {
+    const i = t.lastIndexOf(" · ");
+    return i <= 0 ? null : t.slice(0, i);
+  };
+  const counts = new Map<string, number>();
+  for (const p of items) {
+    const k = prefixOf(p.title);
+    if (k !== null) counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  const groups: RowGroup<T>[] = [];
+  for (const item of hits.slice(0, Math.max(0, limit))) {
+    const k = prefixOf(item.title);
+    const label = k !== null && (counts.get(k) ?? 0) > 1 ? k : null;
+    const title = label === null ? item.title : item.title.slice(label.length + 3);
+    const last = groups.at(-1);
+    if (last !== undefined && last.label === label) last.rows.push({ item, title });
+    else groups.push({ label, rows: [{ item, title }] });
+  }
+  return { groups, matched: hits.length };
+}

@@ -151,7 +151,7 @@ export default tutorial({
     {
       beats: [
         {
-          say: "Proof practice: write your claim, and tap Check with Lean.",
+          say: "Proof practice: write one claim, and tap Check my claim.",
           do: async (page, kit) => {
             await kit.go("/course.html#/problem/p%2Fproof-1");
             const box = page.getByLabel("Your claim");
@@ -162,11 +162,11 @@ export default tutorial({
           },
         },
         {
-          say: "Lean says whether it holds, in its own words.",
+          say: "Lära says in plain words whether it holds.",
           hold: 900,
           do: async (page, kit) => {
-            await kit.until("Lean's line", async () => ((await page.textContent(".proof-answer .verdict")) ?? "") !== "");
-            await kit.see(".proof-answer .verdict");
+            await kit.until("the result line", async () => ((await page.textContent(".proof-answer .proof-result")) ?? "") !== "");
+            await kit.see(".proof-answer .proof-result");
           },
         },
       ],

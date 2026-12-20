@@ -175,7 +175,9 @@ function draw(): void {
 
 function setPlaying(on: boolean): void {
   playing = on;
-  play.textContent = on ? "Pause" : "Play";
+  // The round Play every player has (lara.css .play-btn): its sign shows what a press does, its name says it.
+  play.textContent = on ? "❚❚" : "▶";
+  play.setAttribute("aria-label", on ? "Pause" : "Play");
   clearInterval(ticker);
   if (on) {
     tickAt = performance.now();

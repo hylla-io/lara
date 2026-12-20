@@ -9,13 +9,13 @@
 import type { TutorBlockView } from "lara-delat";
 import { canvasIcon } from "./canvas-icons.ts";
 import { announce, el, getJson, postJson } from "./dom.ts";
-import { inlineMathNodes } from "./math-inline.ts";
+import { fitDisplayMath, inlineMathNodes } from "./math-inline.ts";
 import { type NoteRead, noteAskBody, noteStatePath, noteWhyNot, placeWords, readWho, sendsLine } from "./note-ask.ts";
 import { routeLine } from "./route-view.ts";
 import { needsMacWords } from "./transport.ts";
 import { mountSpeechButton } from "./speech-button.ts";
 import { pieceNode, type ReplyNames } from "./tutor-blocks.ts";
-import { API_TUTOR_ASK, askFailure, asTutorReply, asTutorState, followUps, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
+import { distinctTurns, humanWho, API_TUTOR_ASK, askFailure, asTutorReply, asTutorState, followUps, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
 
 /** Where the sheet asks: a page, or one of its sections, with what can be sent of it. */
 export interface NoteAt {
@@ -91,8 +91,11 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
     const section = at.section !== undefined;
     chip.textContent = placeWords(section);
     box.setAttribute("aria-label", "Your question about this " + (section ? "section" : "page"));
-    thread.replaceChildren(...turns.map((t, i) => turnNode(t, i === turns.length - 1)));
-    thread.hidden = turns.length === 0;
+    // A question asked again with the same answer shows once.
+    const shownTurns = distinctTurns(turns);
+    thread.replaceChildren(...shownTurns.map((t, i) => turnNode(t, i === shownTurns.length - 1)));
+    thread.hidden = shownTurns.length === 0;
+    requestAnimationFrame(() => fitDisplayMath(thread));
     const cannot = noteWhyNot(at.read, section);
     const shown = why ?? cannot;
     lede.textContent = shown ?? "";
@@ -111,8 +114,10 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
     const s = res.status === 200 ? asTutorState(res.body) : null;
     on = s?.on === true;
     turns = s?.turns ?? [];
-    who = readWho(res.body);
-    draw(s === null ? needsMacWords("The tutor cannot be reached just now. Try again in a moment.") : on ? null : (s.reason ?? "The tutor is not switched on on your Mac yet."));
+    // The model by its name, never its id.
+    const named = readWho(res.body);
+    who = named === null ? null : humanWho(named);
+    draw(s === null ? needsMacWords("The tutor cannot be reached just now. Try again in a moment.") : on ? null : (s.reason ?? "The tutor is not switched on yet."));
     thread.lastElementChild?.scrollIntoView({ block: "nearest" });
   };
 

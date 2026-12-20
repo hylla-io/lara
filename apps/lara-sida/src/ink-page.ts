@@ -69,6 +69,8 @@ import { handBox, reasonAsk, stepsList, textBlockContent } from "./canvas-extra-
 import { parseOpenness, readerName } from "./settings-data.ts";
 import { CORNER_KEY, mountShell } from "./shell.ts";
 import { createNoteTutor } from "./note-tutor.ts";
+import { createProjectsMenu } from "./projects-menu.ts";
+import { readByWords } from "./read-by.ts";
 import { noteExplainers, pageNote, sectionNote } from "./note-ask.ts";
 import { EXPLAINERS_PAGE, explainersCount, keptHash, makeHref } from "./explainer-data.ts";
 import { AS_READ_KEY, DEFAULT_HAND_CHOICE, forgetAsRead, HAND_CHOICE_KEY, parseAsRead, parseHandChoices, rememberAsRead } from "./canvas-hand.ts";
@@ -134,6 +136,10 @@ let explainerGraph: unknown = null;
 
 /** Opens the tutor at this page (null) or at one section, sending only its converted text. */
 function openNoteTutor(sectionId: string | null): void {
+  // A talk about this page is in its project: a quiet tag beside the place chip.
+  noteTutor.element.querySelector(".nt-head .proj-tag")?.remove();
+  const projectTagNode = projectsMenu.pageTag();
+  if (projectTagNode !== null) noteTutor.element.querySelector(".nt-head .nt-place")?.after(projectTagNode);
   const r = sectionId === null ? undefined : regions.get(sectionId);
   const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : menuButton;
   if (r === undefined) return noteTutor.open({ page, read: pageNote([...regions.values()]) }, sectionId === null ? menuButton : opener);
@@ -1583,7 +1589,7 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
   }
   const who: string[] = [];
   // The model that read it, as the reader named it (a fallback model when the first was busy), else the reader set up now.
-  if (r.strokeIds.length > 0 && res.kind !== "image" && (r.model !== undefined || reader?.ready)) who.push("Read by " + (r.model ?? (reader?.ready ? reader.name : "")) + ".");
+  if (r.strokeIds.length > 0 && res.kind !== "image" && (r.model !== undefined || reader?.ready)) who.push(r.model !== undefined ? readByWords(r.model, r.via, r.cost) : "Read by " + (reader?.ready ? reader.name : "") + ".");
   if (steps) who.push("Steps checked by the math service on your Mac. It says only whether each line follows.");
   if (res.kind === "image") who.push("Kept on your Mac as a picture; no model read it.");
   const settled = res.kind === "lean" && res.lean ? leanTruthBy(res.lean) : null;
@@ -3317,7 +3323,26 @@ const renameForm = el("form", { class: "field rename", attrs: { id: "rename-form
   el("button", { class: "btn quiet", text: "Cancel", attrs: { type: "button", id: "rename-cancel" } }),
 ]);
 renameForm.hidden = true;
-const pageHead = el("div", { class: "page-head" }, [renameButton, renameForm]);
+// Under the page's name, its project as a chip that opens Projects (projects-menu.ts).
+const projectsMenu = createProjectsMenu({
+  page,
+  pageName: () => pageLabel(current()),
+  get: getJson,
+  post: postJson,
+  announce,
+  say,
+  note: (words, actions) => {
+    if (shell.isOpen) shell.close();
+    showAppletNote(words, actions);
+  },
+  hideNote: () => hideAppletNote(),
+  changed: () => paintPages(),
+  showPages: () => {
+    pagesMore.open = true;
+  },
+  now: () => Date.now(),
+});
+const pageHead = el("div", { class: "page-head" }, [renameButton, renameForm, projectsMenu.chip, projectsMenu.view]);
 const pagesMore = el("details", { class: "more", attrs: { id: "pages" } }, [
   el("summary", {}, [canvasIcon("pages"), el("span", { class: "t" }, [el("b", { text: "Pages" }), pagesNote])]),
   el("div", { class: "body" }, [pageList]),
@@ -3414,7 +3439,7 @@ const notebookMore = el("details", { class: "more", attrs: { id: "nb-more" } }, 
     toolGrid,
     swatches,
     editRow,
-    el("ul", { class: "rows nb-rows" }, [el("li", {}, [toolsSwitch.row]), el("li", {}, [pageMore]), el("li", {}, [settingsMore])]),
+    el("ul", { class: "rows nb-rows" }, [el("li", {}, [toolsSwitch.row]), el("li", {}, [pageMore]), el("li", {}, [settingsMore]), el("li", {}, [projectsMenu.deleted])]),
   ]),
 ]);
 shell.top([pageHead]);
@@ -3706,9 +3731,12 @@ const DELETE_UNDO_MS = 8000;
 
 /** The pages, most recent first: a name each, sparse; its options (⋯, or a long press on the name) rename or delete it. */
 function paintPages(): void {
-  const shown = pages.filter((p) => p.id !== deleting?.id).sort((a, b) => b.updated - a.updated || b.created - a.created);
-  pageList.replaceChildren(...shown.map((p) => pageRow(p, shown.length)));
-  pagesNote.textContent = shown.length + (shown.length === 1 ? " page" : " pages");
+  const kept = pages.filter((p) => p.id !== deleting?.id);
+  // The Pages row lists the pages of the project the menu is in (projects-menu.ts).
+  const shown = kept.filter((p) => projectsMenu.holds(p.id)).sort((a, b) => b.updated - a.updated || b.created - a.created);
+  pageList.replaceChildren(...shown.map((p) => pageRow(p, kept.length)));
+  if (shown.length === 0) pageList.append(el("li", { class: "small muted page-none", text: "No pages in " + projectsMenu.currentName() + " yet. New page puts one here." }));
+  pagesNote.textContent = projectsMenu.pagesWords(shown.length);
   pageName.textContent = pageLabel(current());
   renameButton.setAttribute("aria-label", "This page: " + pageLabel(current()) + ". Rename");
   document.title = "Lära: " + pageLabel(current());
@@ -3860,6 +3888,8 @@ newPage.addEventListener("click", async () => {
   newPage.disabled = true;
   const answer = await postJson(API_PAGES, "{}");
   const made = ok(answer) ? parsePageReply(answer.body) : undefined;
+  // A new page lands in the project the menu is in; if that write fails, the page is in Notes and opens all the same.
+  if (made) await projectsMenu.placeNewPage(made.id);
   newPage.disabled = false;
   if (made) return location.assign("?page=" + encodeURIComponent(made.id));
   say(answer.status === 404 ? "Lära on your Mac cannot make new pages yet." : "The new page was not made. Try again.");
@@ -4262,7 +4292,7 @@ if (appletParts() !== null) {
   addEventListener("applet-sync", (e) => {
     const d = (e as CustomEvent<AppletStatus>).detail;
     if (device instanceof LogInk) device.noteStatus(d);
-    if ((d?.pulled ?? 0) > 0) void pullInk().then(() => Promise.all([refreshCanvas(), loadPages()]));
+    if ((d?.pulled ?? 0) > 0) void pullInk().then(() => Promise.all([refreshCanvas(), loadPages(), projectsMenu.load()]));
     sayFirstOpen(d ?? null);
     showSync();
   });
@@ -4283,7 +4313,7 @@ async function start(): Promise<void> {
     // A round now, so what other devices wrote comes in without waiting for the host's own.
     void applet.host.sync.now().catch(() => undefined);
   }
-  const [settingsAnswer, canvasAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(canvasPath(page)), pullInk(), loadPages(), loadReader()]);
+  const [settingsAnswer, canvasAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(canvasPath(page)), pullInk(), loadPages(), loadReader(), projectsMenu.load()]);
   if (ok(settingsAnswer)) {
     settingsOnServer = true;
     settings = parseSettings(settingsAnswer.body);

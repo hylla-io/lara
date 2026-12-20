@@ -80,8 +80,9 @@ export function deviceModel(purpose: "read" | "tutor", o: DeviceModelOptions): M
   const transport = connectionTransport({ host: connections, events: o.events, connection: o.connection });
   const inner =
     purpose === "read"
-      ? openAiChat({ transport, model: o.settings.readModel, providerOrder: READ_PROVIDERS, headers: { "x-title": APP_TITLE } })
-      : openAiChat({ transport, model: o.settings.tutorModel, stream: true, headers: { "x-title": APP_TITLE } });
+      ? openAiChat({ transport, model: o.settings.readModel, providerOrder: READ_PROVIDERS, headers: { "x-title": APP_TITLE }, openRouter: true })
+      : // The tutor too goes only to the allowed providers (uttag's allowed-providers.ts), in the reader's order.
+        openAiChat({ transport, model: o.settings.tutorModel, stream: true, providerOrder: READ_PROVIDERS, headers: { "x-title": APP_TITLE }, openRouter: true });
   const now = o.now ?? (() => Date.now());
   const capped = withDayTokens(inner, {
     read: async () => readUsage(await o.host.kv.get(KV_USAGE).catch(() => null)),

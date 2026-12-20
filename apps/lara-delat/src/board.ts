@@ -102,6 +102,9 @@ export interface CanvasRegion {
   readonly by?: "reader" | "person";
   /** The model that read it, when the reading named it (a reading made on a device does). */
   readonly model?: string;
+  /** Who served that reading, and what it cost in US dollars, when the reading said. */
+  readonly via?: string;
+  readonly cost?: number;
   /** Epoch milliseconds, as the writing device gave them. */
   readonly created: number;
   readonly changed: number;
@@ -163,6 +166,8 @@ interface LiveRegion {
   progress?: string;
   by?: "reader" | "person";
   model?: string;
+  via?: string;
+  cost?: number;
   created: number;
   changed: number;
   removed: boolean;
@@ -197,6 +202,8 @@ function toRegion(page: string, r: LiveRegion): CanvasRegion {
     ...(s.show !== undefined ? { show: s.show } : {}),
     ...(r.by !== undefined && r.result !== undefined ? { by: r.by } : {}),
     ...(r.model !== undefined && r.by === "reader" && r.result !== undefined ? { model: r.model } : {}),
+    ...(r.via !== undefined && r.by === "reader" && r.result !== undefined ? { via: r.via } : {}),
+    ...(r.cost !== undefined && r.by === "reader" && r.result !== undefined ? { cost: r.cost } : {}),
     created: r.created,
     changed: r.changed,
     ...(r.heads.size > 1 ? { conflict: { versions: [...r.heads.values()].sort(byTime).map(({ seq: _seq, ...v }) => v) } } : {}),
@@ -272,12 +279,18 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
         if (change.state === "converted" && change.result !== undefined) {
           if (change.model !== undefined) old.model = change.model;
           else delete old.model;
+          if (change.via !== undefined) old.via = change.via;
+          else delete old.via;
+          if (change.cost !== undefined) old.cost = change.cost;
+          else delete old.cost;
         }
         if (change.state === "ink") {
           delete old.result;
           delete old.image;
           delete old.by;
           delete old.model;
+          delete old.via;
+          delete old.cost;
         }
         if (change.state === "failed" && change.error !== undefined) old.error = change.error;
         else delete old.error;

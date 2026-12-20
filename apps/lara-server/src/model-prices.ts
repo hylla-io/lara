@@ -1,0 +1,82 @@
+/**
+ * The list price beside each model choice, from the price tables already in this repository and no
+ * other: the speech catalog's listener prices (packages/tal, catalog.ts, "read from the providers'
+ * pages on 2026-12-20") and the voices' prices (lara-rost, prices.ts, reported 2026-12-18 and
+ * marked unverified). A model on Claude Code runs on the person's subscription. Every other model's
+ * price is not known here, and is said so: a price is never made up.
+ */
+import { type FixerId, fixerOf, LISTENERS, type PriceModel } from "tal";
+import { DEFAULT_PRICES, parseVoiceId, PRICES_REPORTED, priceFor } from "lara-rost";
+
+/** The day packages/tal's catalog says its listener prices were read from the providers' pages. */
+export const LISTEN_PRICES_CHECKED = "2026-12-20";
+
+/** A price as Settings shows it beside a choice. */
+export interface PriceView {
+  /** "list": a figure from a table; "subscription": no charge per call; "free"; "unknown": not known. */
+  readonly kind: "list" | "subscription" | "free" | "unknown";
+  /** One short phrase: "$0.0045 a minute", "On your Claude subscription", "Free", "Price not known". */
+  readonly words: string;
+  /** The day the figure was read, for a list price. */
+  readonly checked?: string;
+  /** True when the figure was reported by a reader and not read from the provider by this code. */
+  readonly unverified?: boolean;
+}
+
+export const PRICE_NOT_KNOWN: PriceView = { kind: "unknown", words: "Price not known" };
+export const SUBSCRIPTION: PriceView = { kind: "subscription", words: "On your Claude subscription" };
+const FREE: PriceView = { kind: "free", words: "Free" };
+
+/** Dollars with as many places as the figure needs, never rounded to zero: $0.0045, $0.00045, $4. */
+export function priceDollars(usd: number): string {
+  if (usd === 0) return "$0";
+  if (usd >= 1) return "$" + (Number.isInteger(usd) ? String(usd) : usd.toFixed(2));
+  return "$" + String(Number(usd.toPrecision(2)));
+}
+
+function fromTal(p: PriceModel, checked: string): PriceView {
+  switch (p.per) {
+    case "free":
+      return FREE;
+    case "subscription":
+      return SUBSCRIPTION;
+    case "second":
+      return { kind: "list", words: priceDollars(p.usd * 60) + " a minute", checked };
+    case "minute":
+      return { kind: "list", words: priceDollars(p.usd) + " a minute", checked };
+    case "token":
+      return { kind: "list", words: priceDollars(p.inputPerMTokUsd) + " in, " + priceDollars(p.outputPerMTokUsd) + " out per million tokens", checked };
+    default:
+      return PRICE_NOT_KNOWN;
+  }
+}
+
+/** A chat or embedding model's price by where it runs: Claude Code is the subscription; nothing else has a figure in this repository. */
+export function chatPrice(route: string, _model: string): PriceView {
+  return route === "claude-code" ? SUBSCRIPTION : PRICE_NOT_KNOWN;
+}
+
+/** A listener's price from packages/tal's catalog. */
+export function listenPrice(id: string): PriceView {
+  const l = LISTENERS.find((x) => x.id === id);
+  return l === undefined ? PRICE_NOT_KNOWN : fromTal(l.price, LISTEN_PRICES_CHECKED);
+}
+
+/** The fixers a person can choose here: each needs nothing more than is set up on the Mac. */
+export const FIXERS: readonly FixerId[] = ["none", "keywords", "harness"];
+
+export function fixPrice(id: string): PriceView {
+  return (FIXERS as readonly string[]).includes(id) ? fromTal(fixerOf(id as FixerId).price, LISTEN_PRICES_CHECKED) : PRICE_NOT_KNOWN;
+}
+
+/** A voice's price from lara-rost's table ("openrouter:hexgrad/kokoro-82m:af_heart"); the Mac's own voices are free. */
+export function voicePrice(voice: string): PriceView {
+  const v = parseVoiceId(voice);
+  if (v === null) return PRICE_NOT_KNOWN;
+  if (v.provider === "mac") return FREE;
+  const p = priceFor(DEFAULT_PRICES, v.provider, v.model);
+  if (p === null) return PRICE_NOT_KNOWN;
+  return { kind: "list", words: priceDollars(p.usdPerMillionChars) + " per million characters", checked: p.reported, ...(p.unverified ? { unverified: true } : {}) };
+}
+
+export { PRICES_REPORTED as VOICE_PRICES_REPORTED };

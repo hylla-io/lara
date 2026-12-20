@@ -17,3 +17,6 @@ export {
   CONNECTION_HEADERS, type ConnectionHost, connectionTransport, type ConnectionTransportOptions, hostError, STREAM_CANCELLED, STREAM_EVENT, type StreamEvents,
 } from "./connection-transport.ts";
 export { DAY_CAP_MESSAGE, type DayCount, type DayTokensOptions, tokensToday, withDayTokens } from "./day-tokens.ts";
+export {
+  ALLOWED_PROVIDERS, checkedProviders, isOpenRouterUrl, OPENROUTER_HOST, PROVIDER_COMPANIES, type ProviderPurpose, providerNotAllowed, providerRefusal,
+} from "./allowed-providers.ts";

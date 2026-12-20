@@ -38,7 +38,7 @@ function fakeOpenRouter() {
     if (!String(url).endsWith("/chat/completions")) throw new Error("no network in the browser test");
     calls += 1;
     if (mode === "busy") return new Response(JSON.stringify({ error: { message: READ_MODEL + " is temporarily rate-limited upstream", code: 429, metadata: { provider_name: "Wafer" } } }), { status: 429, headers: { "retry-after": "1", "content-type": "application/json" } });
-    return new Response(JSON.stringify({ model: READ_MODEL, choices: [{ message: { role: "assistant", content: JSON.stringify(empty) } }], usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 } }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ model: READ_MODEL, provider: "wafer", choices: [{ message: { role: "assistant", content: JSON.stringify(empty) } }], usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 } }), { status: 200, headers: { "content-type": "application/json" } });
   }) as unknown as typeof globalThis.fetch;
   return { fetch, set: (m: "busy" | "ok") => void (mode = m), calls: () => calls };
 }
@@ -177,11 +177,11 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         assert((await plate.evaluate((e) => getComputedStyle(e).pointerEvents)) === "none", "the result takes the pen's pointer");
         assert((await page.locator("#overlay .result:not([hidden])").count()) === 0, "a card opened by itself");
         await page.screenshot({ path: join(shots, name + "-first-in-place.png") });
-        // One small handle opens the card: Show my ink, kept on the server for every device; More names the model.
+        // One small handle opens the card: Show my ink, kept on the server for every device; More names the model, who served it and what it cost.
         await openCard(page, r.id);
         const card = page.locator("#card-" + r.id);
         await card.locator("details.more > summary").click();
-        assert(((await card.locator("details.more").textContent()) ?? "").includes("Read by " + READ_MODEL + "."), "More does not name the model");
+        assert(((await card.locator("details.more").textContent()) ?? "").includes("Read by " + READ_MODEL + " via wafer · $0.0001."), "More does not say the model, who served it and what it cost: " + (await card.locator("details.more").textContent()));
         await page.screenshot({ path: join(shots, name + "-first-card.png") });
         await card.locator('[data-act="show-ink"]').click();
         await plate.waitFor({ state: "detached" });

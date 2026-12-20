@@ -28,6 +28,9 @@
     "apps/lara-delat": {
       "name": "lara-delat",
       "version": "0.0.0",
+      "dependencies": {
+        "parm": "workspace:*",
+      },
     },
     "apps/lara-larare": {
       "name": "lara-larare",
@@ -62,6 +65,8 @@
         "lara-sida": "workspace:*",
         "lara-yta": "workspace:*",
         "linje": "workspace:*",
+        "parm": "workspace:*",
+        "tal": "workspace:*",
         "uttag": "workspace:*",
       },
     },
@@ -78,6 +83,7 @@
         "lara-larare": "workspace:*",
         "lara-yta": "workspace:*",
         "linje": "workspace:*",
+        "parm": "workspace:*",
         "uttag": "workspace:*",
       },
     },

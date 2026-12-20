@@ -53,7 +53,7 @@ function deps(options: { env: Record<string, string>; calls: Call[]; json?: Reco
 }
 
 const specs = [
-  { name: "cheap", engine: "openrouter", model: "vendor/small-vl", providers: ["allowed-one"] },
+  { name: "cheap", engine: "openrouter", model: "vendor/small-vl", providers: ["together"] },
   { name: "mathpix", engine: "mathpix" },
 ];
 
@@ -76,7 +76,7 @@ describe("main", () => {
     expect(sent).not.toContain("own-page");
     expect(sent).not.toContain("x^2 = 4");
     const openrouter = JSON.parse(calls.find((c) => c.url.startsWith("https://openrouter.ai/"))!.body) as Record<string, unknown>;
-    expect(openrouter.provider).toEqual({ only: ["allowed-one"], allow_fallbacks: false });
+    expect(openrouter.provider).toEqual({ only: ["together"], allow_fallbacks: false });
     const report = d.written["/out/results.report.md"]!;
     expect(report).toContain("## No style sheet");
     expect(report).toContain("| mathpix | 1 | 0 | 100% |");

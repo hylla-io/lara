@@ -1,0 +1,432 @@
+/**
+ * GET and PUT /api/models: every job a model does, with where it runs, the chosen model and the
+ * short list to choose from, each with its list price, today's and this month's real spend, what is
+ * sent where in one plain line, and the provider order; and the person's change, checked strictly.
+ *
+ * A change is refused (400, with a plain reason) when its shape does not read, when it names a route
+ * the job does not take or this Mac cannot reach, or when it names a provider outside Lära's fixed
+ * list (uttag's allowed-providers.ts; the model client refuses one again at the call). A saved change
+ * is kept in data/models.json and in the shared log (models-store.ts), and used from the next call
+ * (search by meaning: from the next start). CONTRACT.md, "Models", lists the answers.
+ */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { applyModelsPatch, ContractError, isRecord, type JobChoice, type ModelChoices, type ModelJob, type ModelsPatch, readModelsPatch } from "lara-delat";
+import { ALLOWED_PROVIDERS, PROVIDER_COMPANIES, providerRefusal, STRIPPED_MODELS } from "uttag";
+import { LISTENERS, fixerOf, type FixerId } from "tal";
+import { CLAUDE_TUTOR_MODEL, type Effective, effectiveModels, type StartModels } from "./live-models.ts";
+import { chatPrice, FIXERS, fixPrice, listenPrice, PRICE_NOT_KNOWN, type PriceView, voicePrice } from "./model-prices.ts";
+import type { JobSpend } from "./model-spend.ts";
+import type { ModelsStore } from "./models-store.ts";
+
+export const API_MODELS = "/api/models";
+export const isModelsPath = (path: string): boolean => path === API_MODELS;
+export const modelsMethods = (): readonly string[] => ["GET", "PUT"];
+
+/** The reader's model of lara.example.json, offered beside what is configured. */
+export const EXAMPLE_READ_MODEL = "qwen/qwen3.8-27b";
+/** The embedding model of lara.example.json. */
+export const EXAMPLE_EMBED_MODEL = "google/gemini-embedding-2";
+
+export type ViewJob = ModelJob | "voice";
+
+export interface OptionView {
+  readonly model: string;
+  /** A name for a choice whose id is not a model id (listening, fixing). */
+  readonly name?: string;
+  readonly price: PriceView;
+  /** For listening and fixing: what this choice sends where. */
+  readonly sends?: string;
+}
+
+export interface RouteView {
+  readonly route: string;
+  readonly words: string;
+  /** The models offered on this route, the current one first when it is on it. */
+  readonly options: readonly OptionView[];
+  /** Whether any OpenAI-compatible id may be typed ("Other…"). */
+  readonly other: boolean;
+  /** What is sent where on this route, for a choice kept on one device; absent for a list of choices (each option says it). */
+  readonly sends?: string;
+}
+
+export interface JobView {
+  readonly job: ViewJob;
+  readonly title: string;
+  /** The routes this Mac can reach for the job; empty when it is not chosen here. */
+  readonly routes: readonly RouteView[];
+  readonly route: string | null;
+  /** Where it runs, in words: "On your Mac, through OpenRouter". */
+  readonly where: string;
+  readonly model: string | null;
+  /** The model in words for choices whose id is not a model id. */
+  readonly name?: string;
+  readonly price: PriceView;
+  /** What is sent where, in one plain line. */
+  readonly sends: string;
+  /** Reading only. */
+  readonly fallbacks?: readonly string[];
+  /** OpenRouter only: the order, and the allowed providers it may hold. */
+  readonly providers?: readonly string[];
+  readonly allowedProviders?: readonly string[];
+  readonly spend: JobSpend | null;
+  /** "list-price-subscription": Claude Code reports a list price for calls not billed one by one. */
+  readonly spendKind: "reported" | "list-price-subscription";
+  /** The person's own choice is saved (else it is how the Mac was started). */
+  readonly saved: boolean;
+  /** When a change is used: at once, or from the next start of Lära on the Mac. */
+  readonly applies: "now" | "next-start";
+  /** false for a job shown here but chosen elsewhere (the voice). */
+  readonly editable: boolean;
+}
+
+export interface ModelsView {
+  readonly v: 1;
+  readonly jobs: readonly JobView[];
+}
+
+/** What the Mac can reach, by name only: never a key. */
+export interface Reach {
+  readonly openrouter: boolean;
+  readonly openai: boolean;
+  readonly claudeCode: boolean;
+}
+
+export const TITLES: Readonly<Record<ViewJob, string>> = {
+  read: "Reading your handwriting",
+  tutor: "The tutor and the agent on the page",
+  explainer: "Making explainers",
+  meaning: "Search by meaning",
+  listen: "Listening",
+  fix: "Fixing what was heard",
+  voice: "The voice of explainers",
+};
+
+const ROUTE_WORDS: Readonly<Record<string, string>> = {
+  openrouter: "On your Mac, through OpenRouter",
+  "claude-code": "On your Mac, through Claude Code",
+  openai: "On your Mac, straight to OpenAI",
+  "same-as-tutor": "The tutor's choice",
+};
+
+const ROUTE_NAMES: Readonly<Record<string, string>> = { openrouter: "OpenRouter", "claude-code": "Claude Code", openai: "OpenAI", "same-as-tutor": "the tutor's choice" };
+
+const listWords = (items: readonly string[]): string => (items.length <= 1 ? (items[0] ?? "") : items.slice(0, -1).join(", ") + " or " + items[items.length - 1]);
+const companiesOf = (slugs: readonly string[]): string => listWords([...new Set(slugs.map((s) => PROVIDER_COMPANIES[s] ?? s))]);
+const unique = (xs: readonly (string | null | undefined)[]): string[] => [...new Set(xs.filter((x): x is string => typeof x === "string" && x !== ""))];
+
+function to(route: string, providers: readonly string[], purpose: "chat" | "embed"): string {
+  if (route === "claude-code") return "Anthropic, through Claude Code on your Mac";
+  if (route === "openai") return "OpenAI";
+  return companiesOf(providers.length > 0 ? providers : ALLOWED_PROVIDERS[purpose]) + ", through OpenRouter";
+}
+
+const chatOptions = (route: string, models: readonly string[]): OptionView[] => models.map((model) => ({ model, price: chatPrice(route, model) }));
+
+export interface ViewInput {
+  readonly start: StartModels;
+  readonly saved: ModelChoices;
+  readonly reach: Reach;
+  readonly spend: Readonly<Partial<Record<ViewJob, JobSpend | null>>>;
+  /** The voice chosen for explainers (lara-rost's voice.json), or null. */
+  readonly voice: string | null;
+  /** The tutor was on at the start, so a new choice of its model is used at once; else from the next start. */
+  readonly tutorLive?: boolean;
+}
+
+/** The whole view, from the start, the saved choices, what the Mac can reach and the ledgers' sums. Pure. */
+export function modelsView(input: ViewInput): ModelsView {
+  const eff = effectiveModels(input.start, input.saved);
+  const { start, reach, saved } = input;
+  const chatRoutes = (offer: (route: "openrouter" | "claude-code") => RouteView): RouteView[] =>
+    [...(reach.openrouter ? [offer("openrouter")] : []), ...(reach.claudeCode ? [offer("claude-code")] : [])];
+  const spendOf = (job: ViewJob): JobSpend | null => input.spend[job] ?? null;
+
+  // Reading.
+  const readOr = unique([eff.read.route === "openrouter" ? eff.read.model : null, start.read.route === "openrouter" ? start.read.model : null, ...start.read.fallbacks, ...eff.read.fallbacks, EXAMPLE_READ_MODEL]);
+  const readCc = unique([eff.read.route === "claude-code" ? eff.read.model : null, ...STRIPPED_MODELS]);
+  const read: JobView = {
+    job: "read",
+    title: TITLES.read,
+    routes: chatRoutes((route) => ({ route, words: ROUTE_WORDS[route]!, options: chatOptions(route, route === "openrouter" ? readOr : readCc), other: route === "openrouter" })),
+    route: eff.read.route,
+    where: ROUTE_WORDS[eff.read.route]!,
+    model: eff.read.model,
+    price: eff.read.model === null ? PRICE_NOT_KNOWN : chatPrice(eff.read.route, eff.read.model),
+    sends: "Your writing goes as a picture to " + to(eff.read.route, eff.read.providers, "chat") + ".",
+    allowedProviders: ALLOWED_PROVIDERS.chat,
+    ...(eff.read.route === "openrouter" ? { fallbacks: eff.read.fallbacks, providers: eff.read.providers.length > 0 ? eff.read.providers : ALLOWED_PROVIDERS.chat } : {}),
+    spend: spendOf("read"),
+    spendKind: eff.read.route === "claude-code" ? "list-price-subscription" : "reported",
+    saved: saved.read !== undefined,
+    applies: "now",
+    editable: true,
+  };
+
+  // The tutor (and the agent on the page, which asks it).
+  const tutorOr = unique([eff.tutor?.route === "openrouter" ? eff.tutor.model : null, start.tutor?.route === "openrouter" ? start.tutor.model : null, ...readOr]);
+  const chatJob = (job: "tutor" | "explainer", c: Effective["tutor"], sendsWhat: string): JobView => ({
+    job,
+    title: TITLES[job],
+    routes: [
+      ...(job === "explainer" ? [{ route: "same-as-tutor", words: ROUTE_WORDS["same-as-tutor"]!, options: [], other: false }] : []),
+      ...chatRoutes((route) => ({ route, words: ROUTE_WORDS[route]!, options: chatOptions(route, route === "openrouter" ? tutorOr : [CLAUDE_TUTOR_MODEL]), other: route === "openrouter" })),
+    ],
+    route: c?.route ?? null,
+    where: c === null ? "Off: no model is chosen" : ROUTE_WORDS[c.route]!,
+    model: c?.model ?? null,
+    price: c === null ? PRICE_NOT_KNOWN : chatPrice(c.route, c.model),
+    sends: c === null ? "Nothing is sent." : sendsWhat + " go to " + to(c.route, c.providers, "chat") + ".",
+    allowedProviders: ALLOWED_PROVIDERS.chat,
+    ...(c?.route === "openrouter" ? { providers: c.providers.length > 0 ? c.providers : ALLOWED_PROVIDERS.chat } : {}),
+    spend: spendOf(job),
+    spendKind: c?.route === "claude-code" ? "list-price-subscription" : "reported",
+    saved: saved[job] !== undefined,
+    applies: input.tutorLive === false ? "next-start" : "now",
+    editable: true,
+  });
+  const tutor = chatJob("tutor", eff.tutor, "Your question and the text you ask about");
+  const explainerSame = eff.explainer === "same-as-tutor";
+  const explainerBase = chatJob("explainer", explainerSame ? eff.tutor : (eff.explainer as Exclude<Effective["explainer"], "same-as-tutor">), "The question and the course's text");
+  const explainer: JobView = explainerSame
+    ? { ...explainerBase, route: "same-as-tutor", where: ROUTE_WORDS["same-as-tutor"]!, sends: eff.tutor === null ? "Nothing is sent." : "Made with the tutor's model: " + explainerBase.sends.charAt(0).toLowerCase() + explainerBase.sends.slice(1) }
+    : explainerBase;
+
+  // Search by meaning.
+  const m = eff.meaning;
+  const meaningRoutes: RouteView[] = start.meaning === null ? [] : [
+    ...(reach.openrouter ? [{ route: "openrouter", words: ROUTE_WORDS.openrouter!, options: chatOptions("openrouter", unique([m?.route === "openrouter" ? m.model : null, start.meaning?.route === "openrouter" ? start.meaning.model : null, EXAMPLE_EMBED_MODEL])), other: true }] : []),
+    ...(reach.openai ? [{ route: "openai", words: ROUTE_WORDS.openai!, options: chatOptions("openai", unique([m?.route === "openai" ? m.model : null, start.meaning?.route === "openai" ? start.meaning.model : null])), other: true }] : []),
+  ];
+  const meaning: JobView = {
+    job: "meaning",
+    title: TITLES.meaning,
+    routes: meaningRoutes,
+    route: m?.route ?? null,
+    where: start.meaning === null ? "Not set up on your Mac yet" : m === null ? "Off: no model is chosen" : ROUTE_WORDS[m.route]!,
+    model: m?.model ?? null,
+    price: m === null ? PRICE_NOT_KNOWN : chatPrice(m.route, m.model),
+    sends: m === null || start.meaning === null ? "Nothing is sent." : "Your notes' text and the sections you keep as pictures go to " + to(m.route, m.providers, "embed") + ", while search by meaning is on.",
+    allowedProviders: ALLOWED_PROVIDERS.embed,
+    ...(m?.route === "openrouter" ? { providers: m.providers.length > 0 ? m.providers : ALLOWED_PROVIDERS.embed } : {}),
+    spend: spendOf("meaning"),
+    spendKind: "reported",
+    saved: saved.meaning !== undefined,
+    applies: "next-start",
+    editable: start.meaning !== null,
+  };
+
+  // Listening and fixing, from packages/tal's catalog.
+  const NOT_IN_USE = "Not in use yet: Lära does not take speech yet, so nothing is listened to or sent. The choice opens here once it does.";
+  const listeners = LISTENERS.filter((l) => l.id !== "custom");
+  const heard = listeners.find((l) => l.id === eff.listen) ?? listeners[0]!;
+  const listen: JobView = {
+    job: "listen",
+    title: TITLES.listen,
+    routes: [{ route: "catalog", words: "", options: listeners.map((l) => ({ model: l.id, name: l.name, price: listenPrice(l.id), sends: l.sendsTo })), other: false }],
+    route: "catalog",
+    where: heard.capture === "system" ? "On this device" : "On your Mac, or this device's connection",
+    model: heard.id,
+    name: heard.name,
+    price: listenPrice(heard.id),
+    // Nothing in Lära takes speech yet (packages/tal is not wired): shown, priced, and not offered as a choice that would change nothing.
+    sends: NOT_IN_USE,
+    spend: spendOf("listen"),
+    spendKind: "reported",
+    saved: saved.listen !== undefined,
+    applies: "now",
+    editable: false,
+  };
+  const fixId = ((FIXERS as readonly string[]).includes(eff.fix) ? eff.fix : "none") as FixerId;
+  const fixer = fixerOf(fixId);
+  const fix: JobView = {
+    job: "fix",
+    title: TITLES.fix,
+    routes: [{ route: "catalog", words: "", options: FIXERS.map((id) => ({ model: id, name: fixerOf(id).name, price: fixPrice(id), sends: fixerOf(id).sendsTo })), other: false }],
+    route: "catalog",
+    where: fixId === "harness" ? ROUTE_WORDS["claude-code"]! : "No second call",
+    model: fixId,
+    name: fixer.name,
+    price: fixPrice(fixId),
+    sends: NOT_IN_USE,
+    spend: spendOf("fix"),
+    spendKind: fixId === "harness" ? "list-price-subscription" : "reported",
+    saved: saved.fix !== undefined,
+    applies: "now",
+    editable: false,
+  };
+
+  // The voice: shown with its price and spend; chosen where an explainer is played.
+  const v = input.voice;
+  const voiceProvider = v?.split(":")[0] ?? "";
+  const voice: JobView = {
+    job: "voice",
+    title: TITLES.voice,
+    routes: [],
+    route: null,
+    where: v === null ? "None chosen yet" : voiceProvider === "mac" ? "On your Mac" : voiceProvider === "openai" ? ROUTE_WORDS.openai! : "On your Mac, through OpenRouter",
+    model: v,
+    price: v === null ? PRICE_NOT_KNOWN : voicePrice(v),
+    sends: v === null || voiceProvider === "mac" ? "Nothing is sent: voices are chosen when you play an explainer." : "An explainer's words go to " + (voiceProvider === "openai" ? "OpenAI" : "OpenRouter") + " to be spoken. You choose the voice when you play an explainer.",
+    spend: spendOf("voice"),
+    spendKind: "reported",
+    saved: false,
+    applies: "now",
+    editable: false,
+  };
+  // Each route says what it would send where, so a choice kept on one device shows its own line.
+  const withSends = (j: JobView): JobView => ({
+    ...j,
+    routes: j.routes.map((r) => (r.route === "catalog" ? r : { ...r, sends: routeSends(j.job, r.route, j.route === r.route && j.providers !== undefined ? j.providers : []) })),
+  });
+  return { v: 1, jobs: [read, tutor, explainer, meaning, listen, fix, voice].map(withSends) };
+}
+
+/** What a job sends where on a route, in one plain line. */
+export function routeSends(job: ViewJob, route: string, providers: readonly string[]): string {
+  if (route === "same-as-tutor") return "Made with the tutor's model.";
+  if (job === "read") return "Your writing goes as a picture to " + to(route, providers, "chat") + ".";
+  if (job === "tutor") return "Your question and the text you ask about go to " + to(route, providers, "chat") + ".";
+  if (job === "explainer") return "The question and the course's text go to " + to(route, providers, "chat") + ".";
+  if (job === "meaning") return "Your notes' text and the sections you keep as pictures go to " + to(route, providers, "embed") + ", while search by meaning is on.";
+  return "";
+}
+
+/** OpenRouter's and OpenAI's ids: vendor/name with an optional :variant (OpenAI's own may have no vendor). */
+const OPENROUTER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+const OPENAI_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
+
+/** Why a patch may not be saved, in plain words, or null when it may. The shape is already checked (lara-delat). */
+export function patchRefusal(patch: ModelsPatch, reach: Reach): { error: "provider-not-allowed" | "bad-request"; message: string } | null {
+  const bad = (message: string) => ({ error: "bad-request" as const, message });
+  for (const [job, c] of Object.entries(patch) as [ModelJob, JobChoice | null][]) {
+    if (c === null) continue;
+    const routes: readonly string[] =
+      job === "read" || job === "tutor" ? ["openrouter", "claude-code"] : job === "explainer" ? ["same-as-tutor", "openrouter", "claude-code"] : job === "meaning" ? ["openrouter", "openai"] : [];
+    if (c.route !== undefined) {
+      if (!routes.includes(c.route)) return bad(TITLES[job] + " cannot use " + (ROUTE_NAMES[c.route] ?? c.route) + ".");
+      if (c.route === "openrouter" && !reach.openrouter) return bad("OpenRouter has no key on this Mac, so it cannot be chosen.");
+      if (c.route === "openai" && !reach.openai) return bad("OpenAI has no key on this Mac, so it cannot be chosen.");
+      if (c.route === "claude-code" && !reach.claudeCode) return bad("Claude Code is not set up on this Mac, so it cannot be chosen.");
+    }
+    if (job === "listen" || job === "fix") {
+      if (c.route !== undefined || c.providers !== undefined) return bad(TITLES[job] + " takes only a choice from its list.");
+      const ids = job === "listen" ? LISTENERS.filter((l) => l.id !== "custom").map((l) => l.id as string) : (FIXERS as readonly string[]);
+      if (c.model === undefined || !ids.includes(c.model)) return bad(TITLES[job] + " is one of: " + ids.join(", ") + ".");
+      continue;
+    }
+    if (c.providers !== undefined) {
+      if (c.route !== "openrouter") return bad("A provider order goes only with OpenRouter.");
+      if (c.providers.length === 0) return bad("Keep at least one provider in the order.");
+      const reason = providerRefusal(c.providers, job === "meaning" ? "embed" : "chat");
+      if (reason !== null) return { error: "provider-not-allowed", message: reason };
+    }
+    if (c.fallbacks !== undefined && c.route !== "openrouter") return bad("Fallback models go only with OpenRouter.");
+    if (c.model !== undefined) {
+      if (c.route === undefined) return bad("Name the route with the model.");
+      if (c.route === "same-as-tutor") return bad("The tutor's choice takes no model of its own.");
+      if (c.route === "claude-code") {
+        const allowed: readonly string[] = job === "read" ? STRIPPED_MODELS : [CLAUDE_TUTOR_MODEL];
+        if (!allowed.includes(c.model)) return bad("Through Claude Code, " + TITLES[job].toLowerCase() + " uses " + allowed.join(", ") + ".");
+      } else if (!(c.route === "openai" ? OPENAI_ID : OPENROUTER_ID).test(c.model)) return bad("A model id is like " + (job === "meaning" ? EXAMPLE_EMBED_MODEL : EXAMPLE_READ_MODEL) + ".");
+    } else if (c.route === "openrouter" || c.route === "openai") return bad("Name the model with the route.");
+    for (const f of c.fallbacks ?? []) if (!OPENROUTER_ID.test(f)) return bad("A model id is like " + EXAMPLE_READ_MODEL + ".");
+  }
+  return null;
+}
+
+export interface ModelsApiDeps {
+  readonly store: ModelsStore;
+  readonly start: StartModels;
+  readonly reach: () => Reach;
+  /** Today's and this month's spend of a job; null when it is not counted or cannot be read. */
+  readonly spend: (job: ViewJob, eff: Effective) => Promise<JobSpend | null>;
+  readonly voice: () => Promise<string | null>;
+  /** The tutor was on at the start (see ViewInput). */
+  readonly tutorLive?: boolean;
+  /** Told after a saved change, to use it from the next call. */
+  readonly applied: (eff: Effective) => void | Promise<void>;
+  readonly log: (line: string) => void;
+}
+
+export interface ModelsApi {
+  get(path: string): Promise<Response | null>;
+  put(path: string, raw: string): Promise<Response | null>;
+  /**
+   * Runs one request's work with the choices its device keeps for itself (the x-lara-models header,
+   * checked as strictly as a PUT; one that does not pass is ignored), so its calls go to its own models.
+   */
+  around<T>(request: Request, work: () => Promise<T>): Promise<T>;
+  /** The choices of the device whose request is being answered, or null for the shared ones. */
+  device(): Effective | null;
+}
+
+/** The header a page sends with the choices kept on its device only: a models patch as JSON. */
+export const DEVICE_MODELS_HEADER = "x-lara-models";
+const MAX_DEVICE_HEADER = 4096;
+
+const json = (status: number, value: unknown): Response => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+const problem = (status: number, error: string, message: string): Response => json(status, { error, message });
+
+export function createModelsApi(deps: ModelsApiDeps): ModelsApi {
+  const perDevice = new AsyncLocalStorage<Effective>();
+  let savedNow: ModelChoices | null = null;
+  const saved = async (): Promise<ModelChoices> => (savedNow ??= await deps.store.get());
+  const view = async (saved: ModelChoices): Promise<ModelsView> => {
+    const eff = effectiveModels(deps.start, saved);
+    const jobs: ViewJob[] = ["read", "tutor", "explainer", "meaning", "listen", "fix", "voice"];
+    const sums = await Promise.all(jobs.map((j) => deps.spend(j, eff).catch(() => null)));
+    const spend: Partial<Record<ViewJob, JobSpend | null>> = {};
+    jobs.forEach((j, i) => (spend[j] = sums[i] ?? null));
+    return modelsView({ start: deps.start, saved, reach: deps.reach(), spend, voice: await deps.voice().catch(() => null), ...(deps.tutorLive !== undefined ? { tutorLive: deps.tutorLive } : {}) });
+  };
+  return {
+    async get(path) {
+      if (!isModelsPath(path)) return null;
+      savedNow = await deps.store.get();
+      return json(200, await view(savedNow));
+    },
+    async put(path, raw) {
+      if (!isModelsPath(path)) return null;
+      let body: unknown;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        return problem(400, "bad-request", "the body is not JSON");
+      }
+      if (!isRecord(body) || !("patch" in body) || Object.keys(body).length !== 1) return problem(400, "bad-request", "send { patch }");
+      let patch: ModelsPatch;
+      try {
+        patch = readModelsPatch(body.patch, "patch");
+      } catch (e) {
+        if (e instanceof ContractError) return problem(400, "bad-request", e.message);
+        throw e;
+      }
+      const refused = patch.meaning !== undefined && deps.start.meaning === null ? { error: "bad-request", message: "Search by meaning is not set up on this Mac." } : patchRefusal(patch, deps.reach());
+      if (refused !== null) return problem(400, refused.error, refused.message);
+      const saved = await deps.store.patch(patch);
+      savedNow = saved;
+      try {
+        await deps.applied(effectiveModels(deps.start, saved));
+      } catch (e) {
+        deps.log("lara-server: a model choice was saved but could not be used yet: " + (e as Error).message);
+      }
+      return json(200, await view(saved));
+    },
+    async around(request, work) {
+      const raw = request.headers.get(DEVICE_MODELS_HEADER);
+      if (raw === null || raw.length > MAX_DEVICE_HEADER) return work();
+      let patch: ModelsPatch;
+      try {
+        // Search by meaning keeps one index per model on the Mac, so it is never chosen per device.
+        const { meaning: _shared, ...own } = readModelsPatch(JSON.parse(raw), "device") as Record<string, unknown>;
+        if (Object.keys(own).length === 0) return work();
+        patch = readModelsPatch(own, "device");
+      } catch {
+        return work();
+      }
+      if (patchRefusal(patch, deps.reach()) !== null) return work();
+      return perDevice.run(effectiveModels(deps.start, applyModelsPatch(await saved(), patch)), work);
+    },
+    device: () => perDevice.getStore() ?? null,
+  };
+}

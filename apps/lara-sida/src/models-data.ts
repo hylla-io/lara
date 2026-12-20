@@ -1,0 +1,297 @@
+/**
+ * The Models section of Settings, as plain data: GET /api/models read defensively, the words each job
+ * shows (where it runs, the model, its price, today's and this month's spend), the changes a person
+ * makes as patches for PUT /api/models, and the choices kept on this device only. The server decides
+ * what is offered and checks every change; nothing here invents a model or a price.
+ */
+import { dollars, modelWords, providerWords } from "./settings-data.ts";
+
+export const API_MODELS = "/api/models";
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (v: unknown, max = 300): string | null => (typeof v === "string" ? v.slice(0, max) : null);
+const strs = (v: unknown, max = 20): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, max).map((x) => x.slice(0, 200)) : []);
+
+export interface Price {
+  readonly kind: "list" | "subscription" | "free" | "unknown";
+  readonly words: string;
+  readonly checked: string | null;
+  readonly unverified: boolean;
+}
+export interface Option {
+  readonly model: string;
+  readonly name: string | null;
+  readonly price: Price;
+  readonly sends: string | null;
+}
+export interface RouteView {
+  readonly route: string;
+  readonly words: string;
+  readonly options: readonly Option[];
+  readonly other: boolean;
+  /** What this route sends where, for a choice kept on this device. */
+  readonly sends: string | null;
+}
+export interface Spend {
+  readonly usd: number | null;
+  readonly calls: number;
+  readonly unknownCalls: number;
+  /** Calls through Claude Code on the subscription: a list price, not a charge. */
+  readonly subscriptionCalls: number;
+}
+export interface JobView {
+  readonly job: string;
+  readonly title: string;
+  readonly routes: readonly RouteView[];
+  readonly route: string | null;
+  readonly where: string;
+  readonly model: string | null;
+  readonly name: string | null;
+  readonly price: Price;
+  readonly sends: string;
+  readonly fallbacks: readonly string[] | null;
+  readonly providers: readonly string[] | null;
+  readonly allowedProviders: readonly string[];
+  readonly spend: { readonly today: Spend; readonly month: Spend } | null;
+  readonly spendKind: "reported" | "list-price-subscription";
+  readonly saved: boolean;
+  readonly applies: "now" | "next-start";
+  readonly editable: boolean;
+}
+
+const NOT_KNOWN: Price = { kind: "unknown", words: "Price not known", checked: null, unverified: false };
+const KINDS = ["list", "subscription", "free", "unknown"] as const;
+
+function readPrice(v: unknown): Price {
+  if (!isObj(v)) return NOT_KNOWN;
+  const kind = (KINDS as readonly unknown[]).includes(v.kind) ? (v.kind as Price["kind"]) : "unknown";
+  return { kind, words: str(v.words, 80) ?? NOT_KNOWN.words, checked: str(v.checked, 20), unverified: v.unverified === true };
+}
+
+const count = (v: unknown): number => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : 0);
+function readSpend(v: unknown): Spend {
+  const o = isObj(v) ? v : {};
+  return { usd: typeof o.usd === "number" && Number.isFinite(o.usd) && o.usd >= 0 ? o.usd : null, calls: count(o.calls), unknownCalls: count(o.unknownCalls), subscriptionCalls: count(o.subscriptionCalls) };
+}
+
+function readJob(v: unknown): JobView | null {
+  if (!isObj(v)) return null;
+  const job = str(v.job, 20);
+  const title = str(v.title, 80);
+  if (job === null || title === null) return null;
+  const routes = Array.isArray(v.routes)
+    ? v.routes.filter(isObj).map((r) => ({
+        route: str(r.route, 30) ?? "",
+        words: str(r.words, 80) ?? "",
+        options: Array.isArray(r.options) ? r.options.filter(isObj).map((o) => ({ model: str(o.model, 200) ?? "", name: str(o.name, 80), price: readPrice(o.price), sends: str(o.sends, 400) })).filter((o) => o.model !== "") : [],
+        other: r.other === true,
+        sends: str(r.sends, 400),
+      }))
+    : [];
+  const s = isObj(v.spend) ? { today: readSpend(v.spend.today), month: readSpend(v.spend.month) } : null;
+  return {
+    job,
+    title,
+    routes,
+    route: str(v.route, 30),
+    where: str(v.where, 120) ?? "",
+    model: str(v.model, 200),
+    name: str(v.name, 80),
+    price: readPrice(v.price),
+    sends: str(v.sends, 400) ?? "",
+    fallbacks: Array.isArray(v.fallbacks) ? strs(v.fallbacks, 4) : null,
+    providers: Array.isArray(v.providers) ? strs(v.providers, 8) : null,
+    allowedProviders: strs(v.allowedProviders, 8),
+    spend: s,
+    spendKind: v.spendKind === "list-price-subscription" ? "list-price-subscription" : "reported",
+    saved: v.saved === true,
+    applies: v.applies === "next-start" ? "next-start" : "now",
+    editable: v.editable === true,
+  };
+}
+
+/** The jobs GET /api/models sent; [] when the answer does not read. */
+export function parseModels(v: unknown): JobView[] {
+  if (!isObj(v) || !Array.isArray(v.jobs)) return [];
+  return v.jobs.map(readJob).filter((j): j is JobView => j !== null);
+}
+
+/** A model as a person reads it: the catalog's name, or the id in words ("Qwen 3.8 27B"). */
+export const modelName = (model: string, name: string | null = null): string => name ?? (model.includes("/") ? modelWords(model) : model.charAt(0).toUpperCase() + model.slice(1));
+
+/** The price as shown beside a model: "$0.0045 a minute · checked 2026-12-20", "Price not known". */
+export function priceWords(p: Price): string {
+  if (p.kind !== "list" || p.checked === null) return p.words;
+  return p.words + " · " + (p.unverified ? "reported " + p.checked + ", unverified" : "checked " + p.checked);
+}
+
+/** One spend, as a person reads it: "$0.0002", or "nothing yet", with calls of unknown cost said apart. */
+function oneSpend(s: Spend): string {
+  if (s.calls === 0) return "nothing yet";
+  const known = s.usd === null ? "cost not reported" : dollars(s.usd);
+  return s.unknownCalls > 0 && s.usd !== null ? known + " + " + s.unknownCalls + " not reported" : known;
+}
+
+/** "Today $0.0002 · this month $0.01"; the calls on a subscription said to be at list price; null when nothing is counted. */
+export function spendWords(j: Pick<JobView, "spend">): string | null {
+  if (j.spend === null) return null;
+  const line = "Today " + oneSpend(j.spend.today) + " · this month " + oneSpend(j.spend.month);
+  const m = j.spend.month;
+  if (m.subscriptionCalls === 0) return line;
+  return line + (m.subscriptionCalls === m.calls ? " (list price; on your subscription)" : " (partly list price, on your subscription)");
+}
+
+/** The summary under a job's title: "Qwen 3.8 27B · On your Mac, through OpenRouter". */
+export function summaryWords(j: Pick<JobView, "model" | "name" | "where" | "route">): string {
+  if (j.model === null) return j.where;
+  return modelName(j.model, j.name) + (j.route === "catalog" ? "" : " · " + j.where);
+}
+
+/** The price of a model on a route, from what the server offered; "Price not known" for a typed one. */
+export function priceOf(j: JobView, route: string | null, model: string | null): Price {
+  if (model === null) return NOT_KNOWN;
+  if (route === j.route && model === j.model) return j.price;
+  return j.routes.find((r) => r.route === route)?.options.find((o) => o.model === model)?.price ?? NOT_KNOWN;
+}
+
+// ---- changes ---------------------------------------------------------------------------------------
+
+/** One job's choice, as PUT /api/models takes it. */
+export interface Choice {
+  readonly route?: string;
+  readonly model?: string;
+  readonly fallbacks?: readonly string[];
+  readonly providers?: readonly string[];
+}
+
+/** The choice the job shows now, whole, so a change to one part keeps the rest. */
+export function choiceOf(j: JobView): Choice | null {
+  if (j.route === "catalog") return j.model === null ? null : { model: j.model };
+  if (j.route === null) return null;
+  if (j.route === "same-as-tutor") return { route: "same-as-tutor" };
+  return {
+    route: j.route,
+    ...(j.model !== null ? { model: j.model } : {}),
+    ...(j.route === "openrouter" && j.fallbacks !== null && j.job === "read" ? { fallbacks: j.fallbacks } : {}),
+    ...(j.route === "openrouter" && j.providers !== null ? { providers: j.providers } : {}),
+  };
+}
+
+/** Moving to another route: its first model, and on OpenRouter the allowed providers in order. */
+export function routeChoice(j: JobView, route: string): Choice {
+  if (route === "same-as-tutor") return { route };
+  const first = j.routes.find((r) => r.route === route)?.options[0]?.model;
+  return { route, ...(first !== undefined ? { model: first } : {}), ...(route === "openrouter" && j.allowedProviders.length > 0 ? { providers: j.allowedProviders } : {}) };
+}
+
+/** Another model on the same route; the rest kept. */
+export function modelChoice(j: JobView, model: string): Choice {
+  const c = choiceOf(j) ?? {};
+  return j.route === "catalog" ? { model } : { ...c, model };
+}
+
+export function providersChoice(j: JobView, providers: readonly string[]): Choice {
+  return { ...(choiceOf(j) ?? {}), providers };
+}
+
+export function fallbacksChoice(j: JobView, fallbacks: readonly string[]): Choice {
+  return { ...(choiceOf(j) ?? {}), fallbacks };
+}
+
+/** The list with slug moved by delta (-1 up, +1 down); the same list at an end. */
+export function moveProvider(list: readonly string[], slug: string, delta: -1 | 1): string[] {
+  const i = list.indexOf(slug);
+  const k = i + delta;
+  if (i < 0 || k < 0 || k >= list.length) return [...list];
+  const out = [...list];
+  [out[i], out[k]] = [out[k]!, out[i]!];
+  return out;
+}
+
+/** The list with slug taken out, or added at the end; never empty, never outside the allowed list. */
+export function toggleProvider(list: readonly string[], allowed: readonly string[], slug: string): string[] {
+  if (!allowed.includes(slug)) return [...list];
+  if (list.includes(slug)) return list.length > 1 ? list.filter((s) => s !== slug) : [...list];
+  return [...list, slug];
+}
+
+/** A typed OpenAI-compatible id: vendor/name with an optional :variant, at most 200 characters. */
+export const isTypedModelId = (v: string): boolean => v.length <= 200 && /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(v);
+
+/** The words after a saved change. */
+export function savedWords(j: JobView): string {
+  return j.applies === "next-start" ? "Saved for all your devices. Lära on your Mac uses it from its next start." : "Saved for all your devices.";
+}
+
+export const providerName = providerWords;
+
+// ---- this device only -------------------------------------------------------------------------------
+
+/** Where this device keeps the choices it does not share. */
+export const LOCAL_KEY = "lara.models.thisDevice";
+
+/** The kept local choices, by job; what does not read is dropped. */
+export function readLocal(raw: string | null): Record<string, Choice> {
+  if (raw === null) return {};
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (!isObj(v)) return {};
+    const out: Record<string, Choice> = {};
+    for (const [job, c] of Object.entries(v)) {
+      if (!isObj(c)) continue;
+      const route = str(c.route, 30);
+      const model = str(c.model, 200);
+      out[job] = {
+        ...(route !== null ? { route } : {}),
+        ...(model !== null ? { model } : {}),
+        ...(Array.isArray(c.fallbacks) ? { fallbacks: strs(c.fallbacks, 4) } : {}),
+        ...(Array.isArray(c.providers) ? { providers: strs(c.providers, 8) } : {}),
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** The header the Mac reads a device's own choices from (lara-server's models-api.ts, "around"). */
+export const DEVICE_MODELS_HEADER = "x-lara-models";
+
+/**
+ * The header for one request: this device's own choices, on the Mac's /api/ requests only, or null
+ * when it keeps none. Search by meaning is never chosen per device (the Mac keeps one index per model).
+ * A browser only: Zephium refuses a call with any header but content-type and accept (transport.ts).
+ */
+export function deviceModelsHeaders(path: string, read: () => string | null): Record<string, string> | null {
+  if (!path.startsWith("/api/") || path === API_MODELS) return null;
+  let raw: string | null;
+  try {
+    raw = read();
+  } catch {
+    return null;
+  }
+  const { meaning: _shared, ...mine } = readLocal(raw);
+  return Object.keys(mine).length === 0 ? null : { [DEVICE_MODELS_HEADER]: JSON.stringify(mine) };
+}
+
+/** A job as this device shows it: its own choice over the shared one, with the price the server offered for it. */
+export function withLocal(j: JobView, local: Choice | undefined): JobView {
+  if (local === undefined) return j;
+  const route = local.route ?? j.route;
+  const model = local.model ?? j.model;
+  const r = j.routes.find((x) => x.route === route);
+  const opt = r?.options.find((o) => o.model === model);
+  return {
+    ...j,
+    route,
+    model,
+    name: opt?.name ?? (route === j.route && model === j.model ? j.name : null),
+    where: r !== undefined && r.words !== "" ? r.words : j.where,
+    price: priceOf(j, route, model),
+    // What is sent where follows this device's choice; never the shared one's line for another route or model.
+    sends: opt?.sends ?? (route === j.route && model === j.model ? j.sends : (r?.sends ?? "")),
+    providers: local.providers ?? (route === "openrouter" ? j.providers : null),
+    fallbacks: local.fallbacks ?? (route === "openrouter" ? j.fallbacks : null),
+  };
+}

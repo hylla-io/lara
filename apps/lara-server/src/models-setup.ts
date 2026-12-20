@@ -1,0 +1,81 @@
+/**
+ * The edges of the model choices on a running server: how it was started (the flags, LARA_TUTOR and
+ * the --embed settings, before any saved choice), search by meaning's settings with a saved choice
+ * over them, and what GET /api/models reads: the ledgers' sums, the chosen voice, and which routes
+ * this Mac can reach (by key names only; a key is never read out).
+ */
+import { join } from "node:path";
+import { readChoice, readLedger } from "lara-rost";
+import { tutorChoice } from "lara-larare";
+import { jsonlLedger } from "uttag";
+import { type Effective, startTutor, type StartModels } from "./live-models.ts";
+import type { EmbedSettings } from "./meaning.ts";
+import { explainerCalls, type JobSpend, jobSpend, ledgerSpent, tutorCalls, voiceSpent } from "./model-spend.ts";
+import type { Reach, ViewJob } from "./models-api.ts";
+import type { ReaderKind } from "./reader.ts";
+
+export interface StartInput {
+  readonly readerKind?: ReaderKind;
+  readonly readModel?: string | null;
+  readonly readFallbackModels?: readonly string[];
+  readonly providers?: readonly string[];
+  readonly embedSettings?: EmbedSettings | null;
+}
+
+/** How the Mac was started, from the server's options and LARA_TUTOR. */
+export function startModelsOf(o: StartInput, env: (name: string) => string | undefined): StartModels {
+  const tutorSet = (env("LARA_TUTOR") ?? "").trim() !== "";
+  const e = o.embedSettings ?? null;
+  return {
+    read: { route: o.readerKind ?? "openrouter", model: o.readModel ?? null, fallbacks: o.readFallbackModels ?? [], providers: o.providers ?? [] },
+    tutor: tutorSet ? startTutor(tutorChoice({ LARA_TUTOR: env("LARA_TUTOR"), LARA_TUTOR_PROVIDERS: env("LARA_TUTOR_PROVIDERS") })) : null,
+    meaning: e === null ? null : { route: e.spec.provider, model: e.spec.model, providers: e.providers },
+  };
+}
+
+/**
+ * The embedder's settings with the chosen model and providers over the started ones. The owner's
+ * price for the started model is dropped for another model: a price is never carried to a model it
+ * was not given for. With no embedder started, there is none.
+ */
+export function withMeaningChoice(started: EmbedSettings | null, chosen: Effective["meaning"]): EmbedSettings | null {
+  if (started === null || chosen === null) return started;
+  const same = chosen.route === started.spec.provider && chosen.model === started.spec.model;
+  return {
+    ...started,
+    spec: { provider: chosen.route, model: chosen.model },
+    providers: chosen.route === "openrouter" ? chosen.providers : [],
+    usdPerMillionTokens: same ? started.usdPerMillionTokens : null,
+  };
+}
+
+/** Which routes this Mac can reach: a key's name set in the environment, never its value. */
+export function reachOf(env: (name: string) => string | undefined): Reach {
+  const set = (name: string): boolean => (env(name) ?? "") !== "";
+  return { openrouter: set("OPENROUTER_API_KEY"), openai: set("OPENAI_API_KEY"), claudeCode: true };
+}
+
+/** Today's and this month's spend of each job, read from the ledgers in the data folder. */
+export function ledgerSpend(dataDir: string, now: () => number): (job: ViewJob) => Promise<JobSpend | null> {
+  const entries = (name: string) => jsonlLedger({ path: join(dataDir, name) }).entries();
+  return async (job) => {
+    switch (job) {
+      case "read":
+        return jobSpend(ledgerSpent(await entries("ledger.jsonl")), now());
+      case "tutor":
+        return jobSpend(ledgerSpent(await entries("ledger-tutor.jsonl"), tutorCalls), now());
+      case "explainer":
+        return jobSpend(ledgerSpent(await entries("ledger-tutor.jsonl"), explainerCalls), now());
+      case "meaning":
+        return jobSpend(ledgerSpent(await entries("ledger-embed.jsonl")), now());
+      case "voice":
+        return jobSpend(voiceSpent(await readLedger(join(dataDir, "rost", "ledger.jsonl"))), now());
+      default:
+        // Listening and fixing keep no ledger on the Mac yet.
+        return null;
+    }
+  };
+}
+
+/** The voice chosen for explainers (lara-rost's voice.json), or null. */
+export const chosenVoice = (dataDir: string) => async (): Promise<string | null> => (await readChoice(join(dataDir, "rost", "voice.json")))?.voice ?? null;

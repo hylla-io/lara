@@ -10,6 +10,7 @@
 import { ContractError, exactKeys, isSha256Hex } from "./entry.ts";
 import { firstRelation, latexRows } from "./latex-lines.ts";
 import { isSectionId } from "./sections.ts";
+import { applyModelsPatch, type ModelChoices, type ModelsPatch, readModelsPatch } from "./models.ts";
 
 export const KIND_CANVAS_REGION_SET = "canvas.region.set";
 export const KIND_CANVAS_REGION_REMOVE = "canvas.region.remove";
@@ -177,11 +178,14 @@ export interface CanvasView {
 export interface Settings {
   readonly ink: { readonly keep: InkKeep; readonly level: InkLevel };
   readonly chrome: { readonly mode: ChromeMode; readonly corner: ChromeCorner };
+  /** The person's model choices (models.ts); absent until one is made. */
+  readonly models?: ModelChoices;
 }
 
 export interface SettingsPatch {
   readonly ink?: { readonly keep?: InkKeep; readonly level?: InkLevel };
   readonly chrome?: { readonly mode?: ChromeMode; readonly corner?: ChromeCorner };
+  readonly models?: ModelsPatch;
 }
 
 /** Less ink is kept by default than a drawing app keeps: this runs in a browser. */
@@ -397,9 +401,13 @@ export function readView(v: unknown, where: string): CanvasView {
 
 /** A settings patch: each part given replaces that one setting; at least one setting. */
 export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
-  const r = exactKeys(v, where, [], ["ink", "chrome"]);
-  const out: { ink?: { keep?: InkKeep; level?: InkLevel }; chrome?: { mode?: ChromeMode; corner?: ChromeCorner } } = {};
+  const r = exactKeys(v, where, [], ["ink", "chrome", "models"]);
+  const out: { ink?: { keep?: InkKeep; level?: InkLevel }; chrome?: { mode?: ChromeMode; corner?: ChromeCorner }; models?: ModelsPatch } = {};
   let any = false;
+  if (r.models !== undefined) {
+    out.models = readModelsPatch(r.models, where + ".models");
+    any = true;
+  }
   if (r.ink !== undefined) {
     const i = exactKeys(r.ink, where + ".ink", [], ["keep", "level"]);
     out.ink = {};
@@ -434,7 +442,8 @@ export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
 
 /** The settings with a patch applied. Pure. */
 export function applySettingsPatch(settings: Settings, patch: SettingsPatch): Settings {
-  return { ink: { ...settings.ink, ...patch.ink }, chrome: { ...settings.chrome, ...patch.chrome } };
+  const models = patch.models !== undefined ? applyModelsPatch(settings.models ?? {}, patch.models) : settings.models;
+  return { ink: { ...settings.ink, ...patch.ink }, chrome: { ...settings.chrome, ...patch.chrome }, ...(models !== undefined ? { models } : {}) };
 }
 
 export function isRegionState(v: unknown): v is RegionState {

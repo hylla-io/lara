@@ -274,3 +274,10 @@ export {
   deviceResult, LEAN_NOTE_START, LINES_FORM, type ModelReading, READ_WORDS, BUSY_PROGRESS, busyWords, readFailureWords, type ReaderMessage, type ReaderModel, type ReaderPart, type ReaderReply, type Reading, readRegion, readTypedClaim, MAX_TYPED_CLAIM, TYPED_CLAIM_SYSTEM,
   type Want,
 } from "./reading.ts";
+// Projects (pärm) in the shared log.
+export { checkProjectPayload, foldProjects, isProjectKind, type ProjectCountsView, type ProjectItem, projectItems, projectOfItem, projectsReply, projectTargets } from "./projects.ts";
+// The person's model choices, synced as the "models" part of settings.set (models.ts).
+export {
+  applyModelsPatch, isChoiceModelId, isModelJob, isModelRoute, isProviderSlug, type JobChoice, MAX_FALLBACKS, MAX_MODEL_ID, MAX_PROVIDERS, type ModelChoices, MODEL_JOBS, MODEL_ROUTES,
+  type ModelJob, type ModelRoute, type ModelsPatch, readJobChoice, readModelChoices, readModelsPatch,
+} from "./models.ts";

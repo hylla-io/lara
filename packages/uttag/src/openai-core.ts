@@ -3,6 +3,7 @@ import { isModelError, ModelError, parseRetryAfter, withRequests } from "./error
 import { jsonInstruction, parseAndCheck } from "./json.ts";
 import { asRecord, numberOr } from "./record.ts";
 import { createSseReader } from "./sse.ts";
+import { checkedProviders } from "./allowed-providers.ts";
 import type { Transport } from "./transport.ts";
 import type { Message, Model, Request, Response } from "./types.ts";
 
@@ -47,6 +48,12 @@ export interface OpenAiChatOptions {
   readonly stream?: boolean;
   /** With stream: also send stream_options.include_usage, so the last event carries the usage. True when absent. */
   readonly streamUsage?: boolean;
+  /**
+   * The endpoint is OpenRouter: the provider lists are checked against Lära's allowed list
+   * (allowed-providers.ts) at each call, a list naming another provider is refused before
+   * anything is sent, and a call with no list is kept to the allowed ones.
+   */
+  readonly openRouter?: boolean;
 }
 
 /** A Model over an OpenAI-compatible Chat Completions endpoint, through the given transport. */
@@ -54,13 +61,13 @@ export function openAiChat(options: OpenAiChatOptions): Model {
   const mode = options.structuredOutput ?? "auto";
   const stream = options.stream === true;
 
-  async function send(request: Request, native: boolean): Promise<{ status: number; body: string; retryAfter?: string }> {
+  async function send(request: Request, native: boolean, routed: OpenAiChatOptions): Promise<{ status: number; body: string; retryAfter?: string }> {
     // Each piece of the answer's text as it arrives, for a page that shows progress; the reply is still read whole.
     const delta = stream && request.onDelta !== undefined ? deltaReader(request.onDelta) : undefined;
     return options.transport({
       path: "chat/completions",
       headers: { ...options.headers, "content-type": "application/json", ...(stream ? { accept: "text/event-stream" } : {}) },
-      body: JSON.stringify(buildBody(options, request, native)),
+      body: JSON.stringify(buildBody(routed, request, native)),
       stream,
       ...(delta !== undefined ? { onText: delta } : {}),
       ...(request.signal !== undefined ? { signal: request.signal } : {}),
@@ -74,13 +81,15 @@ export function openAiChat(options: OpenAiChatOptions): Model {
     },
     async complete(request) {
       const native = request.json !== undefined && mode !== "prompt";
+      // Checked before anything is sent; a refusal reaches no provider.
+      const routed: OpenAiChatOptions = options.openRouter === true ? { ...options, ...checkedProviders(options, "chat") } : options;
       let sent = 0;
       try {
         sent += 1;
-        let reply = await send(request, native);
+        let reply = await send(request, native, routed);
         if (native && mode === "auto" && refusedStructuredOutput(reply)) {
           sent += 1;
-          reply = await send(request, false);
+          reply = await send(request, false, routed);
         }
         if (reply.status < 200 || reply.status > 299) {
           const retryAfterMs = parseRetryAfter(reply.retryAfter);

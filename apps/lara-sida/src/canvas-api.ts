@@ -93,6 +93,9 @@ export interface Region {
   readonly show?: RegionShow;
   /** The model that read it, when the reader named one. */
   readonly model?: string;
+  /** Who served the reading, and what it cost in US dollars, when it said. */
+  readonly via?: string;
+  readonly cost?: number;
   readonly created: number;
   readonly changed: number;
   /** The result was changed on two devices apart: every version kept (lara-delat board.ts). */
@@ -339,6 +342,8 @@ export function parseRegion(v: unknown): Region | undefined {
   const progress = str(o.progress, 200);
   const show = oneOf(o.show, REGION_SHOWS);
   const model = str(o.model, 200);
+  const via = str(o.via, 64);
+  const cost = typeof o.cost === "number" && Number.isFinite(o.cost) && o.cost >= 0 ? o.cost : undefined;
   const conflict = parseConflict(o.conflict);
   return {
     id,
@@ -354,6 +359,8 @@ export function parseRegion(v: unknown): Region | undefined {
     ...(progress !== undefined && progress !== "" && state === "converting" ? { progress } : {}),
     ...(show !== undefined ? { show } : {}),
     ...(model !== undefined && model !== "" ? { model } : {}),
+    ...(via !== undefined && via !== "" ? { via } : {}),
+    ...(cost !== undefined ? { cost } : {}),
     created: num(o.created) ?? 0,
     changed: num(o.changed) ?? 0,
     ...(conflict ? { conflict } : {}),

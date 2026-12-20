@@ -19,6 +19,8 @@ import {
   HEADER_SIG,
   HEADER_TS,
   isChangeKind,
+  checkProjectPayload,
+  isProjectKind,
   isDeviceId,
   isNonce,
   isSha256Hex,
@@ -67,6 +69,8 @@ export function pathWithQuery(url: string): string {
 
 /** Checks an entry of a kind Lära knows; an unknown kind is kept as it is. */
 export function checkEntry(entry: Entry): void {
+  // A project entry (pärm) is checked by pärm's own reader.
+  if (isProjectKind(entry.kind)) return checkProjectPayload(entry.kind, entry.payload);
   if (!isChangeKind(entry.kind)) return;
   const change = readChange(entry.kind, entry.payload);
   if (change.kind === "stroke.add") {

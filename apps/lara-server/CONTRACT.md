@@ -400,7 +400,7 @@ The contract the page builder and this server hold to, word for word as it was g
 THE CANVAS CONTRACT both the server builder and the page builder hold to (the server builder writes it into apps/lara-server/CONTRACT.md word for word and may only ADD to it; all bodies JSON; errors { error, message }; every write needs the page's Origin and Content-Type application/json):
 - A canvas is a page id. Strokes stay as today (POST /api/strokes with linje stroke JSON v1 or v2, GET /api/strokes?page=); the page sends strokes already thinned.
 - GET /api/canvas?page=<id> -> { page, regions: Region[], portals: Portal[], view?: { x, y, zoom } }.
-- Region = { id, page, rect: { x, y, w, h } (canvas units), lasso?: [x, y][] , title?: string, state: "ink" | "converting" | "converted" | "failed", strokeIds: string[], image?: { blob: string (key), width, height }, result?: { kind: "text" | "latex" | "lean" | "graph" | "image", text?: string, latex?: string, lean?: { statement: string, checked: "yes" | "no" | "not-run", by?: string, errors?: string[] }, graph?: { nodes: [{ id, label }], edges: [{ from, to, label? }] }, note?: string, doubts?: [{ text, alternatives?: string[] }] }, error?: string, by?: "reader" | "person" (who made the converted result; kept by a later check, gone when the region goes back to ink), show?: "result" | "ink" | "both" | "hand" (how the person shows it, on every device; with none the result stands in place of the ink), progress?: string (only while converting: one line for the person, as "The reading service is busy. Trying again…"), model?: string (the model that read it, a fallback model when the first was busy), created, changed }.
+- Region = { id, page, rect: { x, y, w, h } (canvas units), lasso?: [x, y][] , title?: string, state: "ink" | "converting" | "converted" | "failed", strokeIds: string[], image?: { blob: string (key), width, height }, result?: { kind: "text" | "latex" | "lean" | "graph" | "image", text?: string, latex?: string, lean?: { statement: string, checked: "yes" | "no" | "not-run", by?: string, errors?: string[] }, graph?: { nodes: [{ id, label }], edges: [{ from, to, label? }] }, note?: string, doubts?: [{ text, alternatives?: string[] }] }, error?: string, by?: "reader" | "person" (who made the converted result; kept by a later check, gone when the region goes back to ink), show?: "result" | "ink" | "both" | "hand" (how the person shows it, on every device; with none the result stands in place of the ink), progress?: string (only while converting: one line for the person, as "The reading service is busy. Trying again…"), model?: string (the model that read it, a fallback model when the first was busy), via?: string (who served that reading, as the provider named it), cost?: number (what the reading cost in US dollars, the repair round counted, only when every call reported it), created, changed }.
 - PUT /api/canvas/region { page, region: { id, rect, lasso?, title?, strokeIds, show? } } -> { region } (create or change shape; state untouched; a PUT without show keeps the show kept before). DELETE /api/canvas/region/<id>?page= -> { ok: true }.
 - POST /api/canvas/region/<id>/convert { page, want: "text" | "latex" | "lean" | "graph" | "image" | "auto", png: string (base64 of a PNG, at most 6 MiB decoded), width, height } -> 202 { region } with state "converting"; the server stores the PNG as a blob, asks the reader model with that picture, and sets state "converted" with result, or "failed" with error; the page polls GET /api/canvas?page=. "image" keeps the PNG as the result with no model call. "lean" first reads LaTeX then asks the math service for a checked statement when it is ready, else checked "not-run". 503 { error: "no-reader" } when no reader is configured.
 - POST /api/canvas/region/<id>/result { page, result } -> { region } (the person corrects the result by hand).
@@ -581,7 +581,7 @@ with drop-after-convert is two: the state and the hide), so the canvas syncs lik
 kinds (lara-delat, each payload `v: 1` with optional `meta.seen`):
 - `canvas.region.set`: `{ v, page, region: { id, rect, lasso?, title?, strokeIds } }`, target `region:<page>/<id>`;
 - `canvas.region.remove`: `{ v, page, region: <id> }`, the same target;
-- `canvas.region.state`: `{ v, page, region: <id>, state, want?, image?, result?, error?, by?: "reader" | "person", base? }`,
+- `canvas.region.state`: `{ v, page, region: <id>, state, want?, image?, result?, error?, by?: "reader" | "person", model?, via?, cost?, base? }` (model, via and cost only with by "reader"; via 1 to 64 characters, cost 0 to 10 US dollars),
   the same target; `converting` carries `image`, `converted` `result`, `failed` `error`, and no
   state carries a field of another (`ink` carries none); `base` (with `converted` only, at most 16 entry ids)
   names the results this one replaces, the ones its writer had seen;
@@ -1073,3 +1073,103 @@ same `data/devices.json` (pair-route.ts). The answer holds the device's secret: 
 - At most 5 pairs a minute (a sliding window, for the whole server): then 429 `too-many` with `Retry-After`.
 - The page keeps the link only in memory and the shown elements, for 5 minutes or until Done, and draws its QR code
   with lara-sida's own encoder (`qr.ts`). Inside Zephium the section only says Lära is running inside Zephium.
+
+## Projects
+
+Projects (the package `parm`, "pärm") are what goes together: all the mathematics in one, personal
+notes in another. Their entries are ordinary entries of the change log, kinds `parm.project.set`,
+`parm.project.remove`, `parm.item.move` and `parm.pin.set` (packages/parm/README.md has the
+payloads). A device inside Zephium appends them to its host log and they arrive by `/sync/push`,
+where pärm's `readParm` checks each one (a payload it does not read refuses the push, as a bad
+stroke does). No store of its own and no migration: a log with no pärm entry is one project,
+Notes (id `notes`), holding every page. Removing a project never removes a page: while it is
+removed, its pages show in Notes; a restore brings back every one not moved since.
+
+### GET /api/projects
+
+→ 200
+
+```jsonc
+{
+  "v": 1,
+  "projects": [Project, ...],          // live, in order; Notes always there; archived ones flagged "archived": true
+  "removed": [RemovedProject, ...],    // latest first; "removed" is when (epoch ms); the page keeps them 30 days under "Recently deleted"
+  "placed": { "page:p1": "math" },     // only the items some move placed
+  "pins": { "math": ["calculus"] },    // course tracks pinned to a project
+  "counts": { "notes": { "page": 3, "explainer": 1, "tutor-talk": 2, "course-track": 0 }, ... },  // every live project
+  "items": { "page:p1": "math", "explainer:<id>": "math", "tutor-talk:note:p1": "math", ... },   // every known item's project
+  "from": { "explainer:<id>": "p1", "tutor-talk:note:p1": "p1" },  // the page an explainer or tutor talk was made from
+  "heads": { "parm.project:math/name": ["<entry id>"], ... },       // the base a write names
+  "conflicts": [ParmConflict, ...],
+  "overLimit": false,
+  "cursor": "<log cursor>"             // the log position this view was folded at
+}
+```
+
+The items counted are the pages (the change log), the kept explainers (one made at a note follows
+that note's page) and the tutor talks (one per place a question was asked at, named by the place's
+key: `note:<page>[/<section>]`, `concept:<id>`, `problem:<id>`, `unit:<id>`, or `anywhere`). A talk
+at a note follows its page; a talk with no page is in the first project that pins its course
+track, else in Notes. A move of the item itself wins over all of these.
+
+### POST /api/projects/entry
+
+Body `{ "v": 1, "kind": "parm.…", "payload": { … } }`, at most 16 KB (413 beyond).
+
+- 400 `bad-request`: not JSON, or not that shape.
+- 400 `bad-entry`: pärm's `readParm` refuses the payload; the message is its words.
+- 409 `refused`: pärm's `admit` refuses it against the log as it is ("A new project needs a name.",
+  "There are 200 projects already. Delete or merge one first.", "That project was deleted. Restore
+  it first.", "That project does not exist.", "That project is not deleted.").
+- 200 `{ "v": 1, "id": "<entry id>", "view": <as GET> }`: appended as device `mac-page` with the next
+  seq, and `meta.seen` set to the cursor the view was folded at (any `meta` sent is replaced), so a
+  write made apart from another device's stays a conflict, not lost.
+
+The page builds every write with pärm's builders (`newProject`, `setProject`, `removeProject`,
+`restoreProject`, `moveItem`, `undoMove`), which fill in the base from the view; it makes a new
+project's id itself (ten letters a-z), so a device can make one with the Mac away. Inside Zephium
+both paths are answered from the host log (lara-sida `applet-projects.ts`), with the pages only
+counted (the explainers and tutor talks are the Mac's).
+
+## Models
+
+The person's choice of model for each job: `GET /api/models` and `PUT /api/models` (lara-server
+`models-api.ts`, `models-store.ts`, `live-models.ts`; shapes in lara-delat `models.ts`).
+
+- `GET /api/models` → 200 `{ v: 1, jobs: [ … ] }`, one job each, in this order: `read` (reading
+  handwriting), `tutor` (the tutor, which also answers the agent on the page), `explainer`,
+  `meaning` (search by meaning), `listen`, `fix` (fixing what was heard), `voice` (shown only,
+  `editable: false`: it is chosen where an explainer is played). Each job:
+  `{ job, title, route, where, model, name?, price, sends, fallbacks?, providers?, allowedProviders?,
+  spend, spendKind, saved, applies, editable, routes: [ { route, words, options: [ { model, name?,
+  price, sends? } ], other, sends? } ] }`.
+  - `routes` are the ones this Mac can reach (OpenRouter and OpenAI by their key's name being set,
+    never its value); `other: true` lets any OpenAI-compatible id be typed.
+  - `price` is `{ kind: "list" | "subscription" | "free" | "unknown", words, checked?, unverified? }`,
+    only from the tables already in the repository (packages/tal's listener catalog, lara-rost's voice
+    prices); Claude Code is `subscription`; every other model is `"Price not known"`.
+  - `spend` is `{ today, month }`, each `{ usd | null, calls, unknownCalls }`, the costs the calls
+    reported in data/ledger.jsonl, ledger-tutor.jsonl (explainers by tag), ledger-embed.jsonl and
+    rost/ledger.jsonl; null for a job with no ledger (listening, fixing). Refused calls are left out.
+  - `applies`: `"now"` (used from the next call) or `"next-start"` (search by meaning, which keeps one
+    index per model; the tutor and explainers when the tutor was off at the start).
+- `PUT /api/models` `{ patch: { <job>: { route?, model?, fallbacks?, providers? } | null } }` (a job
+  given is replaced whole; null forgets it and the job is as the Mac was started) → 200 with the
+  view as GET. 400 `bad-request` when the shape does not read, a route is not the job's or not
+  reachable here, a model is not an id of its route (Claude Code: `sonnet`, `opus`, `haiku` for
+  reading, `opus` for the tutor), or a listening or fixing choice is not in its list. 400
+  `provider-not-allowed` when a provider is outside Lära's fixed list (uttag
+  `allowed-providers.ts`: chat to `wafer`, `sail-research`, `together`; embeddings to
+  `google-vertex`, `google-ai-studio`), with the reason in plain words. Nothing is saved then.
+- A saved patch is written to data/models.json (whole, atomically, mode 0600; model ids and provider
+  slugs only, never a key) and appended to the log as a `settings.set` whose patch has a `models`
+  part, so every device sees it; a newer `models` change arriving through sync wins over the file.
+  The choice over how the Mac was started is part by part: the saved choice, else the flags,
+  lara.local.json and LARA_TUTOR.
+- A device that keeps a choice for itself sends it with each /api/ request as the header
+  `x-lara-models` (a models patch as JSON, at most 4096 bytes; search by meaning is never per device).
+  It is checked as strictly as a PUT and, when it passes, that request's reading, tutor and explainer
+  calls use it; one that does not pass is ignored. Zephium's bridge carries no such header, so only a
+  browser sends it.
+- At the call itself, uttag refuses any OpenRouter provider outside the list (`provider-not-allowed`,
+  nothing sent) and keeps a call that names none to the allowed ones.

@@ -33,6 +33,10 @@ import {
 
 /** The longest name of the reader's model kept on a reading. */
 export const MAX_READER_MODEL = 200;
+/** The longest name of who served a reading. */
+export const MAX_READER_VIA = 64;
+/** The most one reading may say it cost, in US dollars: far above any real one. */
+export const MAX_READER_COST = 10;
 export const KIND_STROKE_ADD = "stroke.add";
 export const KIND_STROKE_HIDE = "stroke.hide";
 export const KIND_STROKE_SHOW = "stroke.show";
@@ -211,6 +215,10 @@ export type Change =
       readonly by?: "reader" | "person";
       /** With by "reader": the model that read it, as the provider named it (a reading made on a device names it). */
       readonly model?: string;
+      /** With by "reader": who served the reading, as the provider named it, when known. */
+      readonly via?: string;
+      /** With by "reader": what the reading cost in US dollars, as the provider reported it, when it did. */
+      readonly cost?: number;
       /** With converted: the ids of the results this one replaces, as the writing device saw them (see board.ts, conflicts). */
       readonly base?: readonly string[];
       readonly meta?: ChangeMeta;
@@ -391,7 +399,7 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       return withMeta({ kind, v: 1, page: page(p), region: readCanvasId(p.region, kind + ": region") }, meta(p.meta));
     }
     case "canvas.region.state": {
-      const p = exactKeys(payload, kind, ["v", "page", "region", "state"], ["want", "image", "result", "error", "progress", "by", "model", "base", "meta"]);
+      const p = exactKeys(payload, kind, ["v", "page", "region", "state"], ["want", "image", "result", "error", "progress", "by", "model", "via", "cost", "base", "meta"]);
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       if (!isRegionState(p.state)) throw new ContractError(kind + ": state must be ink, converting, converted or failed");
       checkStateFields(p.state, p, kind);
@@ -399,6 +407,8 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       if (p.error !== undefined && (typeof p.error !== "string" || p.error.length > MAX_REGION_ERROR)) throw new ContractError(kind + ": error must be text of at most " + MAX_REGION_ERROR + " characters");
       if (p.by !== undefined && p.by !== "reader" && p.by !== "person") throw new ContractError(kind + ': by must be "reader" or "person"');
       if (p.model !== undefined && (p.by !== "reader" || typeof p.model !== "string" || p.model === "" || p.model.length > MAX_READER_MODEL)) throw new ContractError(kind + ': model is the reader\'s model, 1 to ' + MAX_READER_MODEL + ' characters, with by "reader"');
+      if (p.via !== undefined && (p.by !== "reader" || typeof p.via !== "string" || p.via === "" || p.via.length > MAX_READER_VIA)) throw new ContractError(kind + ': via is who served the reading, 1 to ' + MAX_READER_VIA + ' characters, with by "reader"');
+      if (p.cost !== undefined && (p.by !== "reader" || typeof p.cost !== "number" || !Number.isFinite(p.cost) || p.cost < 0 || p.cost > MAX_READER_COST)) throw new ContractError(kind + ': cost is US dollars from 0 to ' + MAX_READER_COST + ', with by "reader"');
       const change = {
         kind,
         v: 1,
@@ -412,6 +422,8 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
         ...(p.progress !== undefined ? { progress: p.progress as string } : {}),
         ...(p.by !== undefined ? { by: p.by as "reader" | "person" } : {}),
         ...(p.model !== undefined ? { model: p.model as string } : {}),
+        ...(p.via !== undefined ? { via: p.via as string } : {}),
+        ...(p.cost !== undefined ? { cost: p.cost as number } : {}),
         ...(p.base !== undefined ? { base: p.state === "converted" ? readBase(p.base, kind) : refuseBase(kind) } : {}),
       } as const;
       return withMeta(change, meta(p.meta));

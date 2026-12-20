@@ -1,5 +1,6 @@
 import { abortedError, causeText, isModelError, ModelError, withRequests } from "./errors.ts";
 import { asRecord, numberOr } from "./record.ts";
+import { checkedProviders, isOpenRouterUrl } from "./allowed-providers.ts";
 import type { Usage } from "./types.ts";
 
 /** A picture to embed with a text, as base64 bytes; sent as a data URI in an image_url part. */
@@ -115,6 +116,7 @@ export function openAiEmbedder(options: OpenAiEmbedderOptions): Embedder {
   const url = `${options.baseUrl.replace(/\/+$/, "")}/embeddings`;
   const maxItems = options.maxBatchItems ?? DEFAULT_BATCH_ITEMS;
   const maxChars = options.maxBatchChars ?? DEFAULT_BATCH_CHARS;
+  const openRouter = isOpenRouterUrl(options.baseUrl);
   if (!Number.isInteger(maxItems) || maxItems < 1 || maxItems > OPENAI_MAX_BATCH_ITEMS) {
     throw new Error(`openAiEmbedder: maxBatchItems must be an integer from 1 to ${OPENAI_MAX_BATCH_ITEMS}`);
   }
@@ -126,7 +128,9 @@ export function openAiEmbedder(options: OpenAiEmbedderOptions): Embedder {
     const input = images.some((i) => i !== undefined) ? batch.map((text, i) => inputOf(text, images[i])) : batch;
     const body: Record<string, unknown> = { model: options.model, input, encoding_format: "float" };
     if (request.dimensions !== undefined) body.dimensions = request.dimensions;
-    if (options.allowedProviders !== undefined) body.provider = { only: [...options.allowedProviders], allow_fallbacks: false };
+    // OpenRouter's providers are checked against Lära's allowed list (allowed-providers.ts); none given keeps to it.
+    const only = openRouter ? checkedProviders({ allowedProviders: options.allowedProviders }, "embed").allowedProviders : options.allowedProviders;
+    if (only !== undefined) body.provider = { only: [...only], allow_fallbacks: false };
     const init: RequestInit = {
       method: "POST",
       headers: { ...options.headers, "content-type": "application/json", authorization: `Bearer ${key}` },
@@ -157,6 +161,8 @@ export function openAiEmbedder(options: OpenAiEmbedderOptions): Embedder {
       if (request.dimensions !== undefined && !(Number.isInteger(request.dimensions) && request.dimensions >= 1)) {
         throw new ModelError({ kind: "unsupported", message: "dimensions must be a positive integer" });
       }
+      // Checked before anything is sent; a refusal reaches no provider.
+      if (openRouter) checkedProviders({ allowedProviders: options.allowedProviders }, "embed");
       const starts = batchStarts(request.texts, maxItems, maxChars, pictureSizes(request));
       const vectors: Float32Array[] = [];
       const models = new Set<string>();

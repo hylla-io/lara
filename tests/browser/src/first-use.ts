@@ -73,6 +73,11 @@ async function fresh(page: Page, base: string, pg: string): Promise<void> {
   await page.locator("#ink").waitFor();
 }
 
+/** The page's own outbox is answered (the dot says saved): only then may a step leave the page. */
+async function allSaved(page: Page): Promise<void> {
+  await eventually("All saved", async () => (await page.getAttribute("#app", "data-sync")) === "saved");
+}
+
 interface Region {
   readonly id: string;
   readonly state: string;
@@ -186,6 +191,8 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         await card.locator('[data-act="show-ink"]').click();
         await plate.waitFor({ state: "detached" });
         await eventually("the show is kept on the server", async () => (await regions(page, base, pg))[0]?.show === "ink");
+        // The server has it before the page has its answer: leaving now would cut the PUT short.
+        await allSaved(page);
         await page.reload();
         await page.locator('#overlay .handle[aria-controls="card-' + r.id + '"]').waitFor();
         assert((await page.locator('#overlay [data-plate="' + r.id + '"]').count()) === 0, "after a reload the result covers the ink again");
@@ -193,6 +200,7 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         await page.locator("#card-" + r.id + ' [data-act="show-ink"]').click();
         await page.locator('#overlay [data-plate="' + r.id + '"]').waitFor();
         await eventually("back to the result on the server", async () => (await regions(page, base, pg))[0]?.show === "result");
+        await allSaved(page);
         noErrors(watch, "busy " + name);
       });
 

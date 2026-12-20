@@ -6,7 +6,7 @@
  * not jump when the pen lifts.
  */
 import { distance, lerpSample, type Point } from "./geometry.ts";
-import { centerlinePath, outlinePath } from "./outline.ts";
+import { centerlinePath, outlinePolygon, polygonToPath } from "./outline.ts";
 import type { StrokePath } from "./render.ts";
 import type { Device, Sample, StrokeMeta, Tool } from "./stroke.ts";
 import { type DevicePressure, easedSpeed, sampleWidthFor, type WidthProfile } from "./width.ts";
@@ -47,6 +47,19 @@ export interface LivePiece {
   readonly opacity: number;
 }
 
+export interface LiveBounds {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
+export interface LiveShape {
+  readonly polygon: readonly Point[];
+  readonly opacity: number;
+  readonly bounds: LiveBounds | undefined;
+}
+
 export interface LiveOutline {
   /** Takes the stroke's new samples; gives the ink that is now final, and only that. */
   push(samples: readonly Sample[]): LivePiece;
@@ -58,6 +71,19 @@ export interface LiveOutline {
   tail(predicted?: readonly Sample[]): LivePiece;
   /** The stroke's outline, equal to strokePath of the same samples with the same options. */
   finish(): StrokePath;
+  /**
+   * The whole outline as finish() would give it if the pen lifted now, after the `pending`
+   * samples (the newest reading not yet final, or a prediction): one path to fill each frame, so a
+   * stroke is drawn in one piece while the pen is down and the lift changes no pixel. Nothing is
+   * kept: push and finish go on as if it was never called.
+   */
+  current(pending?: readonly Sample[]): StrokePath;
+  /**
+   * current() as shapes, not text, for a page that draws every frame: the outline polygon (give it
+   * to outlineCommands for the very path finish() gives; polygonChange finds what moved since the
+   * last frame), the opacity and the bounds.
+   */
+  currentShape(pending?: readonly Sample[]): LiveShape;
   /** Elementary steps done so far: each sample taken, point made, width found and shape given out. */
   readonly work: number;
 }
@@ -192,20 +218,64 @@ export function createLiveOutline(tool: Tool, style: LiveOutlineStyle): LiveOutl
     return { discs, quads, opacity: alpha };
   };
 
+  /** push's steps without the piece: the samples taken, smoothed and resampled, the widths that are final found. */
+  const take = (samples: readonly Sample[]): void => {
+    for (const s of samples) {
+      work++;
+      const prev = pts[pts.length - 1];
+      // Only the newest sample is ever replaced, and nothing has used it but by its position.
+      if (prev !== undefined && prev.x === s.x && prev.y === s.y) pts[pts.length - 1] = s;
+      else pts.push(s);
+      // Segment i is final once pts[i + 2] is there: the curve reads that point's position only.
+      while (pts.length >= 3 && seg <= pts.length - 3) smoothSegment(seg++);
+    }
+    const from = halfs.length;
+    for (let i = from; i < out.length - 1; i++) widthAt(i);
+  };
+
+  /** finish's steps: the rest smoothed, the last point kept, the outline made. It changes the state; current() puts it back. */
+  const complete = (): LiveShape => {
+    const n = pts.length;
+    if (n < 3) for (const p of pts) feed(p);
+    else while (seg <= n - 2) smoothSegment(seg++);
+    // The resampler always keeps the last point, as resample() does.
+    let redo = halfs.length;
+    const last = fedLast;
+    const tailPoint = out[out.length - 1];
+    if (fedCount > 1 && last !== undefined && tailPoint !== undefined && (tailPoint.x !== last.x || tailPoint.y !== last.y || tailPoint.t !== last.t)) {
+      if (distance(tailPoint, last) < spacing * 1e-6) {
+        out[out.length - 1] = last;
+        redo = Math.min(redo, Math.max(0, out.length - 2));
+      } else out.push(last);
+    }
+    for (let i = redo; i < out.length; i++) widthAt(i);
+    let pad = -Infinity;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < out.length; i++) {
+      const p = out[i]!;
+      if (halfs[i]! > pad) pad = halfs[i]!;
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return {
+      polygon: outlinePolygon({ points: out, halfWidths: halfs }),
+      // Summed in order, as strokePath does, so the two agree to the last bit.
+      opacity: alphas.length === 0 ? 1 : alphas.reduce((a, b) => a + b, 0) / alphas.length,
+      bounds: out.length === 0 ? undefined : { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad },
+    };
+  };
+
+  const asPath = (s: LiveShape): StrokePath => ({ d: polygonToPath(s.polygon, { precision }), centerline: centerlinePath(pts, { precision }), opacity: s.opacity, bounds: s.bounds });
+
   return {
     push(samples) {
       if (finished) throw new Error("createLiveOutline: push after finish");
-      for (const s of samples) {
-        work++;
-        const prev = pts[pts.length - 1];
-        // Only the newest sample is ever replaced, and nothing has used it but by its position.
-        if (prev !== undefined && prev.x === s.x && prev.y === s.y) pts[pts.length - 1] = s;
-        else pts.push(s);
-        // Segment i is final once pts[i + 2] is there: the curve reads that point's position only.
-        while (pts.length >= 3 && seg <= pts.length - 3) smoothSegment(seg++);
-      }
-      const from = halfs.length;
-      for (let i = from; i < out.length - 1; i++) widthAt(i);
+      take(samples);
       const start = Math.max(0, drawn - 1);
       const p = piece(out.slice(start, halfs.length), halfs.slice(start, halfs.length), drawn > 0, opacity());
       drawn = halfs.length;
@@ -228,46 +298,56 @@ export function createLiveOutline(tool: Tool, style: LiveOutlineStyle): LiveOutl
     },
     finish() {
       if (finished) return finished;
-      const n = pts.length;
-      if (n < 3) for (const p of pts) feed(p);
-      else while (seg <= n - 2) smoothSegment(seg++);
-      // The resampler always keeps the last point, as resample() does.
-      let redo = halfs.length;
-      const last = fedLast;
-      const tailPoint = out[out.length - 1];
-      if (fedCount > 1 && last !== undefined && tailPoint !== undefined && (tailPoint.x !== last.x || tailPoint.y !== last.y || tailPoint.t !== last.t)) {
-        if (distance(tailPoint, last) < spacing * 1e-6) {
-          out[out.length - 1] = last;
-          redo = Math.min(redo, Math.max(0, out.length - 2));
-        } else out.push(last);
-      }
-      for (let i = redo; i < out.length; i++) widthAt(i);
-      let pad = -Infinity;
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (let i = 0; i < out.length; i++) {
-        const p = out[i]!;
-        if (halfs[i]! > pad) pad = halfs[i]!;
-        if (p.x < minX) minX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y > maxY) maxY = p.y;
-      }
-      finished = {
-        d: outlinePath({ points: out, halfWidths: halfs, precision }),
-        centerline: centerlinePath(pts, { precision }),
-        // Summed in order, as strokePath does, so the two agree to the last bit.
-        opacity: alphas.length === 0 ? 1 : alphas.reduce((a, b) => a + b, 0) / alphas.length,
-        bounds: out.length === 0 ? undefined : { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad },
-      };
+      finished = asPath(complete());
       return finished;
+    },
+    current(pending = []) {
+      if (finished) return finished;
+      return withPending(pending, () => {
+        const shape = complete();
+        return asPath(shape);
+      });
+    },
+    currentShape(pending = []) {
+      if (finished) throw new Error("createLiveOutline: currentShape after finish");
+      return withPending(pending, complete);
     },
     get work() {
       return work;
     },
   };
+
+  /** Runs `make` as if the pending samples were taken and the stroke ended, then puts every part of the state back. */
+  function withPending<T>(pending: readonly Sample[], make: () => T): T {
+    {
+      // Everything complete() and take() may change lies at or past `cut` (the last two points whose
+      // widths are known, and later); it is put back as it was, with the counters.
+      const cut = Math.max(0, Math.min(out.length, halfs.length) - 2);
+      const kept = {
+        out: out.slice(cut), eased: eased.slice(cut), halfs: halfs.slice(cut), alphas: alphas.slice(cut),
+        alphaSum, fedLast, fedCount, carried, seg, work, n: pts.length, lastPt: pts[pts.length - 1],
+      };
+      take(pending);
+      const path = make();
+      out.length = cut;
+      out.push(...kept.out);
+      eased.length = cut;
+      eased.push(...kept.eased);
+      halfs.length = cut;
+      halfs.push(...kept.halfs);
+      alphas.length = cut;
+      alphas.push(...kept.alphas);
+      alphaSum = kept.alphaSum;
+      fedLast = kept.fedLast;
+      fedCount = kept.fedCount;
+      carried = kept.carried;
+      seg = kept.seg;
+      work = kept.work;
+      pts.length = kept.n;
+      if (kept.lastPt !== undefined) pts[kept.n - 1] = kept.lastPt;
+      return path;
+    }
+  }
 }
 
 /** A live piece as SVG path text, for Path2D or a path element: discs as two arcs, bands as polygons. */

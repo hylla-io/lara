@@ -351,3 +351,69 @@ body.notebook .app { background: var(--page-paper, var(--paper)); }
 #deleted-projects .row .btn { flex: none; }
 .note-tutor .nt-head .chip:has(+ .proj-tag) { margin-right: 0; }
 .note-tutor .nt-head .proj-tag { margin-right: auto; }
+
+/* ---- the turnable page, temporary guides and the pen (notebook-sheet.ts, guides-view.ts) ---- */
+/* The sheet carries the canvases and the overlay; upright it is the stage, turned it is the square over its diagonal. */
+#sheet { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 50% 50%; }
+/* What stays upright on the screen while the page turns: the convert sheet. */
+#overlay-top { position: absolute; inset: 0; pointer-events: none; z-index: 12; }
+#overlay-top > * { pointer-events: auto; position: absolute; left: 0; top: 0; }
+#overlay-top > .region-sheet { width: min(380px, calc(100% - 16px)); margin: 0; max-height: calc(100% - 16px); overflow: auto; z-index: 20; }
+@container app (max-width: 599px) {
+  #overlay-top > .region-sheet { position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: 85%; transform: none; border-radius: var(--r-l) var(--r-l) 0 0; padding-bottom: calc(16px + var(--sab)); }
+}
+/* Shown only while the page is turned. */
+.upright-chip { position: absolute; z-index: 15; left: 50%; transform: translateX(-50%); top: calc(10px + var(--sat, 0px)); min-height: 44px; color: var(--accent); font-weight: 600; box-shadow: var(--shadow); }
+
+/* Asking for a box of guides: one drag over the page. */
+#overlay > .guides-capture { width: 100%; height: 100%; cursor: crosshair; touch-action: none; z-index: 8; background: transparent; }
+#overlay > .guides-hint { z-index: 9; left: 50%; top: 12px; transform: translateX(-50%); margin: 0; display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 14px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); color: var(--ink-2); }
+#overlay > .guides-hint .btn { min-height: 44px; }
+/* The box itself takes no pointer: the pen writes through it. Only its bar and its handles do. */
+#overlay > .guide-box { pointer-events: none; transform-origin: 0 0; z-index: 6; }
+#overlay > .guide-box[hidden] { display: none; }
+.guide-box > * { pointer-events: auto; }
+#overlay > .guide-bar { z-index: 7; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; width: max-content; max-width: min(36rem, calc(100vw - 24px)); padding: 6px 8px; border-radius: var(--r-l); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
+#overlay > .guide-bar[hidden] { display: none; }
+.guide-bar .seg button, .guide-bar .btn { min-height: 44px; }
+.guide-space { display: flex; align-items: center; gap: 4px; }
+.guide-pitch { min-width: 7.5em; text-align: center; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.guide-straight { display: flex; align-items: center; gap: 8px; }
+.guide-straight .t b { font-weight: 560; font-size: 14px; }
+.guide-handle { position: absolute; width: 44px; height: 44px; padding: 0; margin: 0; border: 0; border-radius: 50%; background: transparent; display: grid; place-items: center; touch-action: none; }
+.guide-handle::before { content: ""; width: 16px; height: 16px; border-radius: 4px; background: var(--surface); border: 2px solid var(--accent); box-shadow: var(--shadow); }
+.guide-handle:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
+.guide-move { left: -22px; top: -22px; cursor: move; }
+.guide-size { right: -22px; bottom: -22px; cursor: nwse-resize; }
+.guide-turn { right: -22px; top: -22px; cursor: grab; }
+.guide-turn::before { border-radius: 50%; }
+
+/* The switch's target 44 px tall, its track drawn inside (as on "My hand"). */
+.notebook .hand-switch { display: flex; align-items: center; gap: 14px; }
+.notebook .hand-switch .t { flex: 1; min-width: 0; }
+.notebook .hand-switch .t b { display: block; font-weight: 580; }
+.pen-ahead { margin-top: 12px; }
+.notebook .hand-switch .switch { height: 44px; margin: 0; background: transparent; }
+.notebook .hand-switch .switch::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 32px; border-radius: 16px; background: var(--line-2); }
+.notebook .hand-switch .switch[aria-checked="true"]::before { background: var(--ok); }
+.notebook .hand-switch .switch::after { top: 9px; }
+.notebook .hand-switch .switch:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 18px; }
+
+/* ≡ › More › Pen: training's "Pen and tip", here too. */
+.nb-pen .hand-label { display: block; font-weight: 560; margin: 12px 0 6px; }
+.nb-pen .seg button { min-height: 44px; }
+.nb-pen .hand-slider { display: grid; grid-template-columns: 1fr minmax(0, 6.5rem); grid-template-areas: "l n" "r r"; gap: 0 8px; align-items: center; }
+.nb-pen .hand-slider label { grid-area: l; }
+.nb-pen .hand-slider input[type="range"] { grid-area: r; width: 100%; min-height: 44px; accent-color: var(--accent); }
+.nb-pen .hand-slider .num { grid-area: n; text-align: right; font-size: 14px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.nb-pen .pen-pad { height: 160px; margin-top: 10px; background: var(--paper); border: 1px solid var(--line-2); border-radius: var(--r); touch-action: none; overflow: hidden; }
+.nb-pen .pen-pad svg { display: block; width: 100%; height: 100%; }
+.nb-pen .pen-pad line { vector-effect: non-scaling-stroke; fill: none; }
+.nb-pen .walk-base { stroke: var(--ink-3); stroke-width: 1.75; }
+.nb-pen .walk-x { stroke: color-mix(in srgb, var(--accent) 55%, var(--line-2)); stroke-width: 1.25; stroke-dasharray: 8 7; }
+.nb-pen .hand-ink { fill: var(--ink); }
+.writing-said { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.writing-said p { margin: 0; }
+.writing-said p:empty { display: none; }
+.writing-said .btn { min-height: 44px; }
+.guides-row { align-items: center; }

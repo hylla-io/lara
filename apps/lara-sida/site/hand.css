@@ -99,3 +99,10 @@ html.walk-open,html.walk-open body{overflow:hidden}
 .pen-row .hand-label{margin:6px 0}
 .pen-pad{height:200px;background:var(--paper);border:1px solid var(--line-2);border-radius:var(--r);touch-action:none;overflow:hidden}
 .pen-pad svg{display:block;width:100%;height:100%}
+
+/* "Draw a little ahead of the pen" and what a change to the pen did (writing-offer.ts). */
+.writing-said{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.writing-said p{margin:0}
+.writing-said p:empty{display:none}
+.writing-said .btn{min-height:44px}
+.pen-ahead{margin-top:12px}

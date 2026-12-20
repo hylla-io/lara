@@ -63,7 +63,10 @@ import { createExporter } from "./export.ts";
 import { createStudy } from "./study.ts";
 import { createStudyApi } from "./study-api.ts";
 import { createHandApi } from "./hand-api.ts";
-import { createHandStore } from "./hand.ts";
+import { checkedHand, createHandStore } from "./hand.ts";
+import { createHandTweakApi } from "./hand-tweak.ts";
+import { foldCapsFromInk, type Hand } from "handstil";
+import { strokeFromJson } from "linje";
 import { createSectionStore } from "./sections.ts";
 import { createSectionsApi } from "./sections-api.ts";
 import { createCanvasStore } from "./canvas.ts";
@@ -638,11 +641,32 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   let explainerDocs: () => Promise<ReturnType<typeof explainerSearchDocs>> = async () => [];
   const sectionsApi = createSectionsApi({ sections, log: stores.log, pages, searcher: search, concepts: () => concepts(), meaningSwitch: { get: () => switchFile.get(), set: (on) => switchFile.set(on) }, explainers: () => explainerDocs() });
   const math = mathDoor({ url: mathUrl, env, fetch: (u, init) => netFetch(u, init), timeout: (ms) => AbortSignal.timeout(ms), now });
+  // The hand store: the hand endpoints' (below), and the all-caps reading's measure of small and large capitals.
+  const handStore = createHandStore({
+    handFile: privateTextFile(join(options.dataDir, "hand.json")),
+    progressFile: privateTextFile(join(options.dataDir, "hand-progress.json")),
+    blobs: stores.sync.blobs,
+    log: stores.log,
+    now,
+    newId: () => crypto.randomUUID(),
+  });
   const converter = createConverter({
     canvas,
     model: () => (reader.ready ? reader.model : null),
     math,
     log,
+    capsFold: async (page, region, text) => {
+      const ids = new Set(region.strokeIds);
+      const strokes = (await stores.store.list(page)).strokes.filter((s) => ids.has(s.id)).map((s) => strokeFromJson(s));
+      let hand: Hand | undefined;
+      try {
+        const stored = await handStore.get();
+        hand = stored.hand === null ? undefined : checkedHand(stored.hand).hand;
+      } catch {
+        hand = undefined;
+      }
+      return foldCapsFromInk(text, strokes, hand ? { hand } : {});
+    },
     onConverted: () => search.changed(),
     ...(options.convertTimeoutMs !== undefined ? { timeoutMs: options.convertTimeoutMs } : {}),
   });
@@ -969,16 +993,17 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       models: modelsApi,
       projects,
       hand: createHandApi({
-        store: createHandStore({
-          handFile: privateTextFile(join(options.dataDir, "hand.json")),
-          progressFile: privateTextFile(join(options.dataDir, "hand-progress.json")),
-          blobs: stores.sync.blobs,
-          log: stores.log,
-          now,
-          newId: () => crypto.randomUUID(),
-        }),
+        store: handStore,
         reader,
         log,
+        // "Tell the agent" about a hand: the agent on the page's model (Settings › Models), its cost said after.
+        tweak: createHandTweakApi({
+          agent: () => {
+            const a = agentHere();
+            return a.model !== null ? { ready: true, model: a.model, kind: a.kind } : { ready: false, why: a.off ?? "no model is chosen for the agent on the page" };
+          },
+          log,
+        }),
       }),
       sections: sectionsApi,
       canvas: createCanvasApi({ canvas, converter, blobs: stores.sync.blobs, readerReady: () => reader.ready, onTextChanged: () => search.changed(), math, correct: notebook.correctRegion, log }),

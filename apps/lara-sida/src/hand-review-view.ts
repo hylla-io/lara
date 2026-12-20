@@ -16,6 +16,7 @@ import { API_HAND_TWEAK, parseTweakReply, tweakBody, tweakFailure } from "./hand
 import { charOfKey, ownKeys, type WalkRecord } from "./hand-walk.ts";
 import { send } from "./transport.ts";
 import { costWords } from "./tutor-data.ts";
+import { mountSpeechButton } from "./speech-button.ts";
 
 export interface HandHost {
   state(): TrainerState;
@@ -67,11 +68,11 @@ const strokeD = (s: Stroke, profile: WidthProfile): string => strokePath(s, { pr
 /** "Tell the agent": words to bounded tweaks, applied with a before and after and Undo. */
 function agentBox(host: HandHost, glyph: () => string | null): HTMLElement {
   const say = el("textarea", { attrs: { id: "agent-say", rows: "2", maxlength: "1000", placeholder: "the a is too round, more space between words" } });
-  // SPEECH MIC MOUNT POINT: when apps/lara-sida/src/speech-button.ts exists, mount it here, e.g. mountSpeechButton(mic, { into: say }).
-  const mic = el("span", { class: "agent-mic" });
   const ask = el("button", { class: "btn", text: "Ask", attrs: { type: "submit" } });
-  const form = el("form", { class: "field agent-form" }, [el("label", { class: "sr", text: "What should change in your hand?", attrs: { for: "agent-say" } }), say, mic, ask]);
-  const goes = el("p", { class: "goes small muted", text: "Your words and your hand's shapes go to the agent model you chose in Settings, through Lära on your Mac." });
+  const form = el("form", { class: "field agent-form" }, [el("label", { class: "sr", text: "What should change in your hand?", attrs: { for: "agent-say" } }), say, ask]);
+  // Say it instead of typing: the same microphone as every other box (speech-button.ts).
+  mountSpeechButton(say, { before: ask, after: form });
+  const goes = el("p", { class: "goes small muted", text: "Your words and your hand's shapes go to the model you chose for the agent on the page in Settings › Models, through Lära on your Mac. What it cost shows after." });
   const status = el("p", { class: "agent-status", attrs: { role: "status" } });
   const explain = el("p", { class: "agent-explain" });
   const list = el("ul", { class: "agent-tweaks small", attrs: { "aria-label": "What changed" } });

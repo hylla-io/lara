@@ -6,16 +6,19 @@ describe("the pen profile", () => {
   test("reads what it can and defaults the rest", () => {
     expect(parsePenProfile(null)).toEqual(DEFAULT_PEN);
     expect(parsePenProfile("not json")).toEqual(DEFAULT_PEN);
-    expect(parsePenProfile('{"tip":"pencil","width":4.2,"pressure":"firm","steady":2}')).toEqual({ tip: "pencil", width: 4, pressure: "firm", steady: 1 });
-    expect(parsePenProfile({ tip: "brush", width: 99, pressure: "hard", steady: -1 })).toEqual({ tip: "pen", width: 6, pressure: "even", steady: 0 });
+    expect(parsePenProfile('{"tip":"pencil","width":4.2,"pressure":"firm","steady":2}')).toEqual({ tip: "pencil", width: 4, pressure: "firm", steady: 1, predict: false });
+    expect(parsePenProfile({ tip: "brush", width: 99, pressure: "hard", steady: -1 })).toEqual({ tip: "pen", width: 6, pressure: "even", steady: 0, predict: false });
+    expect(parsePenProfile({ predict: true }).predict).toBe(true);
   });
 
   test("each tip is one of linje's width models", () => {
     expect(widthProfile("pen")).toBe(defaultProfiles.pen);
     expect(widthProfile("pencil")).toBe(defaultProfiles.pencil);
     const f = widthProfile("fineliner");
+    expect(f).toBe(defaultProfiles.marker);
     expect(f.maxScale - f.minScale).toBeLessThan(defaultProfiles.pen.maxScale - defaultProfiles.pen.minScale);
-    expect(strokeStyle({ ...DEFAULT_PEN, tip: "fineliner" }, "#000").tool).toBe("pen");
+    // The tip rides in the stroke's own meta, so it draws the same everywhere.
+    expect(strokeStyle({ ...DEFAULT_PEN, tip: "fineliner" }, "#000").tool).toBe("marker");
     expect(strokeStyle({ ...DEFAULT_PEN, tip: "pencil", width: 4 }, "#111")).toEqual({ tool: "pencil", color: "#111", baseWidth: 4, snap: false });
   });
 

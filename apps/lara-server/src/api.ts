@@ -7,7 +7,7 @@
 import { API_HIDE, API_SHOW, API_STROKES } from "lara-sida";
 import { type CanvasApi, canvasMethods, isCanvasPath, isConvertPath, MAX_CONVERT_BODY } from "./canvas-api.ts";
 import { API_EXPORT, type Exporter } from "./export.ts";
-import { API_HAND, API_HAND_ADVISE, type HandApi, isHandPath, MAX_HAND_BODY } from "./hand-api.ts";
+import { API_HAND, API_HAND_ADVISE, API_HAND_TWEAK, type HandApi, isHandPath, MAX_HAND_BODY } from "./hand-api.ts";
 import { isNotebookPath, type Notebook } from "./notebook.ts";
 import { API_SEARCH_MEANING, isSectionsPath, sectionMethods, type SectionsApi } from "./sections-api.ts";
 import { originAllowed } from "./rules.ts";
@@ -68,7 +68,7 @@ export function bodyLimit(path: string): number {
   if (isConvertPath(path)) return MAX_CONVERT_BODY;
   if (path === API_OPS) return MAX_OPS_BODY;
   if (path === API_PROJECTS_ENTRY) return MAX_PROJECT_BODY;
-  return path === API_HAND || path === API_HAND_ADVISE ? MAX_HAND_BODY : MAX_BODY;
+  return path === API_HAND || path === API_HAND_ADVISE || path === API_HAND_TWEAK ? MAX_HAND_BODY : MAX_BODY;
 }
 
 /** Writes after which the searchable text may have changed. */

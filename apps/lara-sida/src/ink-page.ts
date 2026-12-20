@@ -10,7 +10,7 @@
  * frame, which draws only the new piece of ink; a finished stroke is stamped once onto the
  * committed bitmap; the device keeps every stroke first and tells the server in the background.
  */
-import { createLiveOutline, type LivePiece, type Sample, type Stroke, type StrokePath, strokePath } from "linje";
+import { createLiveOutline, outlineCommands, polygonChange, type Sample, type Stroke, type StrokePath, strokePath } from "linje";
 import { createCaptureCore, type PenEvent, type PointerPoint, type PointerRecord } from "linje/pen";
 import {
   Board, centreOn, clampView, EMPTY_TRAIL, type Finger, fingerDown, fingerMove, fingerUp, fitRect, goBack, HOME,
@@ -39,7 +39,7 @@ import {
   CANVAS_PALM, type CanvasTool, canvasRecord, canvasStyle, escapeTarget, isCanvasTool, keyAction, type KeyRect, keyRectShape, keyRectStart, keyRectStep, type PointerRoute, routePointer, routesOnPenDown,
   sectionShape, viewAfterKey, viewCentre,
 } from "./canvas-input.ts";
-import { layerTransform, pieceEmpty, transformCss, transformFarOff } from "./canvas-layers.ts";
+import { layerTransform, transformCss, transformFarOff } from "./canvas-layers.ts";
 import { type CanvasColours, canvasColours, INK_CHOICES, inkChoice, inkColour, WIDTH_CHOICES, widthChoice } from "./canvas-look.ts";
 import { canvasIcon, type IconName } from "./canvas-icons.ts";
 import { type Box, type CardAsk, cardWidth, dotBox, fitScale, inPlaceScale, NARROW, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, wantedBox } from "./card-layout.ts";
@@ -87,6 +87,19 @@ import { isTextBlock, textBlockRect, textBlockResult, toggleHighlight } from "./
 import { stepsAnnouncement } from "./steps-check.ts";
 import { myHand } from "./stored-hand.ts";
 import { isPageId, parseSavedOutbox, parseStrokeList, saveOutboxText } from "./wire.ts";
+// The pen as training writes it, the turnable page and temporary guides (one block, for the merge).
+import { createRecentStrokes } from "linje/pen";
+import { createPenFeel, keptSample, type PenFeel, penStyle } from "./pen-feel.ts";
+import { browserLocal, createWritingStore, type Writing, type WritingSaid } from "./writing-settings.ts";
+import { mountSheet } from "./notebook-sheet.ts";
+import { azimuthOnSheet, pinchStep, type Pinch, type Sheet, settleAngle, sheetToStage, startPinch, tiltOnSheet, turnKey, viewKeeping } from "./notebook-turn.ts";
+import { angleWords } from "./surface-rotate.ts";
+import { mountPen } from "./hand-try-view.ts";
+import { mountGuides } from "./guides-view.ts";
+import { foldCapsFromInk } from "./hand-caps.ts";
+import { writingOffer } from "./writing-offer.ts";
+import { penWords } from "./pen-profile.ts";
+import { moveRigid, partOf, type Rigid, startingPitch } from "./notebook-guides.ts";
 
 const params = new URLSearchParams(location.search);
 const asked = params.get("page") ?? "p1";
@@ -256,9 +269,12 @@ function say(text: string): void {
 let origin = { left: 0, top: 0 };
 let canvasSize = { width: innerWidth, height: innerHeight };
 function measureCanvas(): void {
-  const r = canvasEl.getBoundingClientRect();
-  origin = { left: r.left, top: r.top };
-  canvasSize = { width: r.width || innerWidth, height: r.height || innerHeight };
+  // The stage (#main) is measured; the sheet on it is the stage upright, or the square over its diagonal turned.
+  sheet.measure();
+  const o = sheet.origin();
+  origin = { left: o.x, top: o.y };
+  const s = sheet.sheet();
+  canvasSize = { width: s.width, height: s.height };
   sizeDirty = true;
   requestFrame();
 }
@@ -370,8 +386,14 @@ const paper = must<HTMLCanvasElement>("#ink-paper");
 const liveEl = must<HTMLCanvasElement>("#ink-live");
 const marksEl = must<HTMLCanvasElement>("#ink-marks");
 const paperCtx = paper.getContext("2d")!;
-const liveCtx = liveEl.getContext("2d")!;
+// The live layer may be drawn out of step with the page's other paint (desynchronized), where the browser can: less wait from pen to ink.
+const liveCtx = (liveEl.getContext("2d", { desynchronized: true }) as CanvasRenderingContext2D | null) ?? liveEl.getContext("2d")!;
 const marksCtx = marksEl.getContext("2d")!;
+
+// The page can be turned to suit the hand (notebook-sheet.ts): the canvases and the overlay ride on one sheet.
+const sheet = mountSheet({ main: must<HTMLElement>("#main"), page, get: localGet, set: localSet, changed: (before, after, at) => sheetChanged(before, after, at), say: announce }, [paper, liveEl, marksEl, canvasEl, overlay]);
+/** The canvas's backing store: the screen's pixel ratio, at most 3 (a larger one costs memory and time for nothing seen). */
+const pixelRatio = (): number => Math.min(3, devicePixelRatio || 1);
 
 /** Each stroke's outline, made once: from the live outline at the lift, or from strokePath when first painted. */
 const paths = new WeakMap<Stroke, { d: string; opacity: number; path?: Path2D }>();
@@ -395,11 +417,19 @@ interface Live {
   clean: Stroke | null;
   /** For a move of the selection: where it began. */
   readonly from?: { x: number; y: number };
-  /** Ink only: the live outline, the samples it has taken, and its pieces drawn and still to draw. */
+  /**
+   * Ink only: the live outline, the pen's readings as kept (pressure curve, steadied; pen-feel.ts),
+   * how many of the kept readings the outline has taken, and where its last frame was drawn.
+   */
   readonly outline: ReturnType<typeof createLiveOutline> | null;
+  readonly feel: PenFeel | null;
   fed: number;
-  readonly drawn: LivePiece[];
-  readonly waiting: LivePiece[];
+  /** Something new to draw since the last frame. */
+  moved: boolean;
+  /** The box the last frame filled, in page units, to clear before the next. */
+  box: { minX: number; minY: number; maxX: number; maxY: number } | null;
+  /** The last frame's outline polygon: what changed since is what a frame draws again (linje's polygonChange). */
+  poly: readonly { x: number; y: number }[] | null;
   opacity: number;
 }
 const live = new Map<number, Live>();
@@ -461,7 +491,7 @@ function regionPath(r: Region): Path2D {
 
 /** Sets a context to draw canvas units at a view. */
 function toView(c: CanvasRenderingContext2D, v: View): void {
-  const k = (devicePixelRatio || 1) * v.scale;
+  const k = pixelRatio() * v.scale;
   c.setTransform(k, 0, 0, k, -v.x * k, -v.y * k);
 }
 
@@ -471,7 +501,7 @@ function clear(c: CanvasRenderingContext2D, el2: HTMLCanvasElement): void {
 }
 
 function resizeLayers(): void {
-  const dpr = devicePixelRatio || 1;
+  const dpr = pixelRatio();
   const { width, height } = size();
   for (const c of [paper, liveEl, marksEl]) {
     const w = Math.round(width * dpr);
@@ -521,6 +551,7 @@ function paintInk(r: Rect, hidden: ReadonlySet<string>): void {
   for (const s of board.strokes.inRect(r)) {
     if (hidden.has(s.meta.id)) continue;
     if (dragOffset !== null && selected.has(s.meta.id)) continue;
+    if (settling?.ids.has(s.meta.id)) continue;
     const p = pathOf(s);
     paperCtx.globalAlpha = p.opacity;
     paperCtx.fillStyle = shown(s.meta.color);
@@ -615,9 +646,33 @@ function paintRuling(c: CanvasRenderingContext2D, px: number, r: Rect = visibleR
   c.restore();
 }
 
+/**
+ * The stroke just lifted, when the live layer holds its last frame and nothing else: the stamp
+ * copies those pixels onto the paper (the screen showed the live layer over the paper, so the copy
+ * over the paper is the screen as it was), and the lift changes no pixel at all.
+ */
+let liftCopy: { stroke: Stroke; box: { minX: number; minY: number; maxX: number; maxY: number } } | null = null;
+/** The view the live layer last drew its ink at. */
+let liveDrawnAt: View | null = null;
+
 /** One finished stroke onto the paper, at the view the paper was drawn at: the same outline the live layer showed. */
 function stamp(s: Stroke): void {
   if (!board.strokes.has(s.meta.id)) return;
+  const copy = liftCopy !== null && liftCopy.stroke === s ? liftCopy : null;
+  if (copy !== null) liftCopy = null;
+  if (copy !== null && liveDrawnAt === view && paperView.x === view.x && paperView.y === view.y && paperView.scale === view.scale && paper.width === liveEl.width && paper.height === liveEl.height) {
+    const k = pixelRatio() * view.scale;
+    const x0 = Math.max(0, Math.floor((copy.box.minX - view.x) * k) - 2);
+    const y0 = Math.max(0, Math.floor((copy.box.minY - view.y) * k) - 2);
+    const x1 = Math.min(liveEl.width, Math.ceil((copy.box.maxX - view.x) * k) + 2);
+    const y1 = Math.min(liveEl.height, Math.ceil((copy.box.maxY - view.y) * k) + 2);
+    if (x1 > x0 && y1 > y0) {
+      paperCtx.setTransform(1, 0, 0, 1, 0, 0);
+      paperCtx.globalAlpha = 1;
+      paperCtx.drawImage(liveEl, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+    }
+    return;
+  }
   toView(paperCtx, paperView);
   const p = pathOf(s);
   paperCtx.globalAlpha = p.opacity;
@@ -626,55 +681,111 @@ function stamp(s: Stroke): void {
   paperCtx.globalAlpha = 1;
 }
 
-/** A live piece as a path: a disc at each point and a band between each pair, filled nonzero. */
-function piecePath(piece: LivePiece): Path2D {
-  const p = new Path2D();
-  for (const d of piece.discs) {
-    p.moveTo(d.x + d.r, d.y);
-    p.arc(d.x, d.y, d.r, 0, 2 * Math.PI);
-  }
-  for (const q of piece.quads) {
-    p.moveTo(q[0].x, q[0].y);
-    p.lineTo(q[1].x, q[1].y);
-    p.lineTo(q[2].x, q[2].y);
-    p.lineTo(q[3].x, q[3].y);
-    p.closePath();
-  }
-  return p;
-}
-
 const liveColour = (l: Live): string => shown(l.stroke.meta.color);
 
-/** The live layer: only the pieces that came since the last frame, unless it must be drawn again whole. */
+/** What the live outline has not taken as final: the newest reading, and the browser's guess ahead of it when the pen profile asks for one. */
+function pendingOf(l: Live): Sample[] {
+  const out: Sample[] = [];
+  if (l.feel?.pending) out.push(l.feel.pending);
+  if (penNow.predict && l.predicted.length > 0 && l.feel) for (const s of l.predicted) out.push(keptSample(s, penNow, l.stroke.meta.device));
+  return out;
+}
+
+/**
+ * The live layer, as training draws it: each frame, each stroke being written is one outline, the
+ * whole stroke so far (linje's currentShape(): the outline finish() would give if the pen lifted
+ * now), filled once at the ink's opacity. Only the box where the outline changed since the last
+ * frame (linje's polygonChange) is drawn again: cleared and clipped to whole device pixels, the
+ * whole outline filled inside it. Outside, the outline is what it was, so no pixel differs from
+ * drawing it all; and the lift changes no pixel, as the stamp is that very outline. A stroke
+ * cleaned into a shape is drawn whole from its clean stroke.
+ */
 function drawLive(): void {
-  if (liveDirty) {
+  const writing = [...live.values()].filter((l) => l.kind === "ink");
+  // Two strokes at once (fingers on a device with no pen) share the layer: it is drawn again whole.
+  const all = liveDirty || (writing.length > 1 && writing.some((l) => l.moved));
+  if (all) {
     liveDirty = false;
     clear(liveCtx, liveEl);
-    for (const l of live.values()) {
-      if (l.kind !== "ink") continue;
-      l.drawn.push(...l.waiting.splice(0));
-      toView(liveCtx, view);
-      liveCtx.fillStyle = liveColour(l);
-      if (l.clean) {
-        const sp = strokePath(l.clean);
-        l.opacity = sp.opacity;
-        liveCtx.fill(new Path2D(sp.d));
-      } else for (const piece of l.drawn) liveCtx.fill(piecePath(piece));
-    }
-  } else {
-    for (const l of live.values()) {
-      if (l.kind !== "ink" || l.waiting.length === 0) continue;
-      toView(liveCtx, view);
-      liveCtx.fillStyle = liveColour(l);
-      for (const piece of l.waiting) liveCtx.fill(piecePath(piece));
-      l.drawn.push(...l.waiting.splice(0));
-    }
   }
-  // The layer as a whole takes the ink's opacity, so pieces that overlap do not darken.
-  let opacity = 1;
-  for (const l of live.values()) if (l.kind === "ink") opacity = l.opacity;
-  const css = opacity >= 1 ? "" : opacity.toFixed(3);
-  if (liveEl.style.opacity !== css) liveEl.style.opacity = css;
+  const inks = writing.filter((l) => all || l.moved);
+  if (inks.length === 0) return;
+  const k = pixelRatio() * view.scale;
+  // A box in page units, as whole device pixels (a clip on a pixel's edge blends nothing).
+  const device = (b: { minX: number; minY: number; maxX: number; maxY: number }) => {
+    const x0 = Math.max(0, Math.floor((b.minX - view.x) * k) - 1);
+    const y0 = Math.max(0, Math.floor((b.minY - view.y) * k) - 1);
+    const x1 = Math.min(liveEl.width, Math.ceil((b.maxX - view.x) * k) + 1);
+    const y1 = Math.min(liveEl.height, Math.ceil((b.maxY - view.y) * k) + 1);
+    return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+  };
+  for (const l of inks) {
+    l.moved = false;
+    let path: Path2D | null = null;
+    let opacity = 1;
+    let bounds: Live["box"] = null;
+    let poly: Live["poly"] = null;
+    if (l.clean) {
+      const sp = strokePath(l.clean);
+      path = new Path2D(sp.d);
+      opacity = sp.opacity;
+      bounds = sp.bounds ?? null;
+    } else if (l.outline && l.feel) {
+      const shape = l.outline.currentShape(pendingOf(l));
+      path = polygonPath(shape.polygon);
+      opacity = shape.opacity;
+      bounds = shape.bounds ?? null;
+      poly = shape.polygon;
+    }
+    // Where to draw: everything (the old box and the new) when the layer was cleared, the stroke was
+    // cleaned, its opacity moved, or the change reaches the outline's start; else where it changed.
+    const change = !all && poly !== null && l.poly !== null && opacity === l.opacity ? polygonChange(l.poly, poly) : undefined;
+    if (change === null) {
+      l.poly = poly;
+      continue;
+    }
+    const boxes = (change === undefined ? [l.box, bounds] : [change]).filter((b): b is NonNullable<typeof b> => b !== null);
+    const rects = boxes.map(device).filter((r): r is NonNullable<typeof r> => r !== null);
+    liveCtx.save();
+    liveCtx.setTransform(1, 0, 0, 1, 0, 0);
+    if (!all) {
+      liveCtx.beginPath();
+      for (const r of rects) {
+        liveCtx.clearRect(r.x, r.y, r.w, r.h);
+        liveCtx.rect(r.x, r.y, r.w, r.h);
+      }
+      liveCtx.clip();
+    }
+    if (path) {
+      toView(liveCtx, view);
+      liveCtx.globalAlpha = opacity;
+      liveCtx.fillStyle = liveColour(l);
+      liveCtx.fill(path);
+    }
+    liveCtx.restore();
+    l.box = bounds;
+    l.poly = poly;
+    l.opacity = opacity;
+  }
+  liveDrawnAt = view;
+  liveCtx.globalAlpha = 1;
+  if (liveEl.style.opacity !== "") liveEl.style.opacity = "";
+}
+
+/** linje's outline polygon as a Path2D, the same numbers polygonToPath writes, with no text between. */
+function polygonPath(polygon: readonly { x: number; y: number }[]): Path2D {
+  const c = outlineCommands(polygon);
+  const p = new Path2D();
+  const xy = c.xy;
+  if (xy.length < 2) return p;
+  p.moveTo(xy[0]!, xy[1]!);
+  if (c.kind === "line") {
+    for (let i = 2; i < xy.length; i += 2) p.lineTo(xy[i]!, xy[i + 1]!);
+  } else {
+    for (let i = 2; i < xy.length; i += 4) p.quadraticCurveTo(xy[i]!, xy[i + 1]!, xy[i + 2]!, xy[i + 3]!);
+  }
+  p.closePath();
+  return p;
 }
 
 /** The marks layer, cleared and drawn each frame it is asked for. */
@@ -684,16 +795,11 @@ function drawMarks(): void {
   toView(marksCtx, view);
   const px = 1 / view.scale;
   const c = marksCtx;
+  // The guide boxes (guides-view.ts): this device's overlay, never in the ink and never in a picture.
+  guides.draw(c, px, colours);
+  drawSettle(c);
   for (const l of live.values()) {
-    if (l.kind === "ink" && l.outline && !l.clean) {
-      // The end that is not final yet, then where the browser expects the pen next.
-      const tail = l.outline.tail(l.predicted);
-      if (pieceEmpty(tail)) continue;
-      c.globalAlpha = tail.opacity;
-      c.fillStyle = liveColour(l);
-      c.fill(piecePath(tail));
-      c.globalAlpha = 1;
-    } else if (l.kind === "lasso" || l.kind === "section") {
+    if (l.kind === "lasso" || l.kind === "section") {
       c.strokeStyle = colours.accent;
       c.lineWidth = 1.5 * px;
       c.setLineDash([6 * px, 5 * px]);
@@ -792,9 +898,8 @@ function frame(now: number): void {
     }
   }
   drawLive();
-  let inkLive = false;
-  for (const l of live.values()) if (l.kind === "ink") inkLive = true;
-  if (marksDirty || inkLive || live.size > 0) drawMarks();
+  // While ink is written the marks layer is left alone: the stroke is all on the live layer.
+  if (marksDirty) drawMarks();
   if (overlayDirty) {
     overlayDirty = false;
     placeOverlay();
@@ -1097,6 +1202,7 @@ const clampN = (v: number, lo: number, hi: number): number => Math.min(hi, Math.
 
 function placeOverlay(): void {
   const { width, height } = size();
+  guides.place();
   const s = view.scale;
   for (const r of regions.values()) {
     const h = handles.get(r.id);
@@ -1130,7 +1236,8 @@ function placeOverlay(): void {
     const w = newText.el.offsetWidth || 320;
     newText.el.style.transform = "translate(" + clampN(at.x, 8, Math.max(8, width - w - 8)).toFixed(1) + "px," + clampN(at.y, 8, Math.max(8, height - 200)).toFixed(1) + "px)";
   }
-  if (menuEl && menuFor) {
+  if (menuEl && menuFor && menuEl.parentElement === sheet.top) placeTopMenu(menuEl, menuFor);
+  else if (menuEl && menuFor) {
     const h = handles.get(menuFor);
     const r = regions.get(menuFor);
     // On a phone the sheet is a bottom sheet (canvas.css); it is placed by the handle only on wider screens.
@@ -1349,7 +1456,8 @@ function openRegionMenu(id: string): void {
       closeRegionMenu(true);
     }
   });
-  overlay.append(menuEl);
+  // On a turned page the convert sheet stays upright on the screen (notebook-sheet.ts).
+  (sheet.angle() === 0 ? overlay : sheet.top).append(menuEl);
   handles.get(id)?.setAttribute("aria-expanded", "true");
   fillRegionMenu(id);
   placeOverlay();
@@ -2211,7 +2319,8 @@ async function convert(id: string, want: Want): Promise<void> {
   regions.set(id, { ...r, state: "converting" });
   renderOverlay();
   announce("Converting " + name + ".");
-  const answer = await postJson(convertPath(id), convertBody({ page, want, png: bytesToBase64(raster.png), width: raster.width, height: raster.height }));
+  // A person who writes in all caps gets ordinary case back (handstil foldCapsFromInk, on the Mac).
+  const answer = await postJson(convertPath(id), convertBody({ page, want, png: bytesToBase64(raster.png), width: raster.width, height: raster.height, allCaps: writingNow.allCaps }));
   const got = answer.status === 202 || ok(answer) ? parseRegionReply(answer.body) : undefined;
   if (!got) {
     regions.set(id, r);
@@ -2251,11 +2360,14 @@ async function convertAway(id: string, want: Want, r: Region, strokes: readonly 
   const host = applet.host as unknown as DeviceHost;
   const model = deviceModel("read", { host, events: globalThis, connection: state.connection, settings: state.settings });
   const keep = foldSettings(applet.board.entries()).ink.keep;
+  // All caps: the reading in ordinary case, by the sizes of the ink's letters (handstil), here on the device.
+  const capsHand = writingNow.allCaps ? await myHand().catch(() => null) : null;
+  const foldText = writingNow.allCaps ? (text: string): string => foldCapsFromInk(text, strokes, capsHand ? { hand: capsHand } : {}) : undefined;
   let outcome: Awaited<ReturnType<typeof convertOnDevice>>;
   try {
     outcome = await convertOnDevice(
       { model, append: (kind, payload) => applet.board.append(kind, payload), putBlob: (bytes) => applet.host.blobs.put(bytes) },
-      { page, region: id, want, png: raster.png, width: raster.width, height: raster.height, ...(keep === "drop-after-convert" ? { hideStrokes: r.strokeIds } : {}) },
+      { page, region: id, want, png: raster.png, width: raster.width, height: raster.height, ...(keep === "drop-after-convert" ? { hideStrokes: r.strokeIds } : {}), ...(foldText ? { foldText } : {}) },
     );
   } catch {
     regions.set(id, r);
@@ -2642,13 +2754,16 @@ function kindFor(t: CanvasTool, first: { x: number; y: number }): LiveKind {
   }
 }
 
-/** Gives the live outline the stroke's samples it has not had yet, and queues the new piece for the frame. */
+/** Takes the stroke's new readings as the pen profile keeps them; the outline gets those that are final, and the next frame draws the stroke. */
 function feed(l: Live, samples: readonly Sample[]): void {
-  if (!l.outline || l.clean || samples.length <= l.fed) return;
-  const piece = l.outline.push(samples.slice(l.fed));
-  l.fed = samples.length;
-  l.opacity = piece.opacity;
-  if (!pieceEmpty(piece)) l.waiting.push(piece);
+  if (!l.outline || !l.feel || l.clean) return;
+  l.feel.take(samples);
+  const fixed = l.feel.fixed;
+  if (fixed.length > l.fed) {
+    l.outline.push(fixed.slice(l.fed));
+    l.fed = fixed.length;
+  }
+  l.moved = true;
 }
 
 function onPen(events: readonly PenEvent[]): void {
@@ -2660,7 +2775,8 @@ function onPen(events: readonly PenEvent[]): void {
         const kind = kindFor(tool, first);
         const m = ev.stroke.meta;
         const outline = kind === "ink" ? createLiveOutline(m.tool, { baseWidth: m.baseWidth, seed: m.seed, device: m.device }) : null;
-        const l: Live = { kind, stroke: ev.stroke, predicted: [], clean: null, outline, fed: 0, drawn: [], waiting: [], opacity: 1, ...(kind === "move" ? { from: { x: first.x, y: first.y } } : {}) };
+        const feel = kind === "ink" ? createPenFeel(penNow, m.device) : null;
+        const l: Live = { kind, stroke: ev.stroke, predicted: [], clean: null, outline, feel, fed: 0, moved: true, box: null, poly: null, opacity: 1, ...(kind === "move" ? { from: { x: first.x, y: first.y } } : {}) };
         live.set(ev.pointerId, l);
         feed(l, ev.stroke.samples);
         if (kind === "erase") {
@@ -2674,7 +2790,11 @@ function onPen(events: readonly PenEvent[]): void {
         const l = live.get(ev.pointerId);
         if (!l) break;
         l.predicted = ev.predicted;
-        if (l.kind === "ink") feed(l, ev.stroke.samples);
+        if (l.kind === "ink") {
+          feed(l, ev.stroke.samples);
+          // A reading of the pen writing touches the live layer only: the marks stay as they are.
+          continue;
+        }
         else if (l.kind === "erase") eraseAt(ev.added);
         else if (l.kind === "move" && l.from) {
           const last = ev.added[ev.added.length - 1];
@@ -2703,6 +2823,8 @@ function onPen(events: readonly PenEvent[]): void {
         live.delete(ev.pointerId);
         if (hold?.pointerId === ev.pointerId) hold = null;
         liveDirty = true;
+        // A stroke just written is the writing run's: the next one near it, soon, is writing too, and a hold on it waits longer before it cleans up.
+        if (l?.kind === "ink") recentInk.note(ev.stroke, performance.now());
         if (l) finish(l, ev.stroke, ev.original);
         if (ev.reason === "orphaned" || ev.reason === "stale") releasePointer(ev.pointerId);
         break;
@@ -2737,9 +2859,10 @@ function onPen(events: readonly PenEvent[]): void {
       case "snap-end":
         break;
     }
+    marksDirty = true;
   }
   schedule();
-  redrawMarks();
+  requestFrame();
 }
 
 function finish(l: Live, stroke: Stroke, original: Stroke | undefined): void {
@@ -2747,14 +2870,26 @@ function finish(l: Live, stroke: Stroke, original: Stroke | undefined): void {
   switch (l.kind) {
     case "ink": {
       if (pts.length === 0) return;
-      if (l.outline && !l.clean && !original) {
-        // The outline the live layer drew, finished: equal to strokePath of the stroke, so the stamp
-        // is the very ink that was on screen.
+      let kept = stroke;
+      if (l.outline && l.feel && !l.clean && !original) {
+        // The readings as kept (pen-feel.ts): the outline takes the last one, and finishes. It is the
+        // outline the last frame drew, equal to strokePath of the kept stroke, so the stamp is the
+        // very ink that was on screen and the lift changes no pixel.
         feed(l, pts);
+        const last = l.feel.pending;
+        if (last) l.outline.push([last]);
+        // The stamp's path is built the way the live layer built its frames (from numbers, not text),
+        // so no engine's reading of the text can move a pixel at the lift.
+        const shape = l.outline.currentShape();
         const sp: StrokePath = l.outline.finish();
-        paths.set(stroke, { d: sp.d, opacity: sp.opacity });
+        kept = { ...stroke, samples: l.feel.all() };
+        paths.set(kept, { d: sp.d, opacity: sp.opacity, path: polygonPath(shape.polygon) });
+        // The live layer shows this very outline, alone: the stamp is a copy of its pixels.
+        const alone = [...live.values()].every((o) => o === l || o.kind !== "ink");
+        liftCopy = alone && l.poly !== null && l.box !== null && polygonChange(l.poly, shape.polygon) === null ? { stroke: kept, box: l.box } : null;
       }
-      commitInk(stroke, original);
+      commitInk(kept, original);
+      guides.inkWritten(kept);
       return;
     }
     case "erase":
@@ -2809,8 +2944,15 @@ function finish(l: Live, stroke: Stroke, original: Stroke | undefined): void {
   }
 }
 
+/** The strokes just written, for the writing run: a hold on a stroke written among them cleans it up only after a long hold (linje's run rule). */
+const recentInk = createRecentStrokes();
 const core = createCaptureCore({
-  style: () => canvasStyle(tool, view.scale, snapOn, { color: inkPick.stroke, widthFactor: widthPick.factor }),
+  style: () => {
+    const base = canvasStyle(tool, view.scale, snapOn, { color: inkPick.stroke, widthFactor: widthPick.factor });
+    // The Pen and the Pencil write as the pen profile says (tip, width), the same one training uses.
+    return tool === "pen" || tool === "pencil" ? { ...base, ...penStyle(tool, penNow, widthPick.factor, view.scale) } : base;
+  },
+  context: recentInk,
   seed: Math.floor(performance.timeOrigin + performance.now()) >>> 0,
   // Fingers reach the core only when this page routes them there: to draw on a device with no
   // pen, or to shape a snapped line while the Pencil holds it.
@@ -2837,16 +2979,20 @@ type SensorEvent = PointerEvent & { readonly altitudeAngle?: number; readonly az
 /** One reading, in the surface's pixels by the cached origin, with its place on the glass for the hold check. */
 function pointOf(e: SensorEvent): PointerPoint {
   const pen = e.pointerType === "pen";
+  // On a turned page the reading is turned back with it: its place, and the way the pen leans.
+  const at = sheet.onSheet(e.clientX, e.clientY);
+  const a = sheet.angle();
+  const tilt = pen ? tiltOnSheet(e.tiltX, e.tiltY, a) : null;
   return {
-    x: e.clientX - origin.left,
-    y: e.clientY - origin.top,
+    x: at.x,
+    y: at.y,
     screenX: e.clientX,
     screenY: e.clientY,
     timeStamp: e.timeStamp,
     pressure: e.pressure,
-    ...(pen ? { tiltX: e.tiltX, tiltY: e.tiltY, twist: e.twist } : {}),
+    ...(pen && tilt ? { tiltX: tilt.tiltX, tiltY: tilt.tiltY, twist: e.twist } : {}),
     ...(pen && typeof e.altitudeAngle === "number" ? { altitudeAngle: e.altitudeAngle } : {}),
-    ...(pen && typeof e.azimuthAngle === "number" ? { azimuthAngle: e.azimuthAngle } : {}),
+    ...(pen && typeof e.azimuthAngle === "number" ? { azimuthAngle: azimuthOnSheet(e.azimuthAngle, a) } : {}),
   };
 }
 
@@ -2886,7 +3032,7 @@ const touchIds = new Set<number>();
 const lastTouch = new Map<number, { x: number; y: number }>();
 
 function local(e: MouseEvent): { x: number; y: number } {
-  return { x: e.clientX - origin.left, y: e.clientY - origin.top };
+  return sheet.onSheet(e.clientX, e.clientY);
 }
 
 function markPen(time: number): void {
@@ -2906,6 +3052,61 @@ function startFinger(id: number, at: { x: number; y: number }, time: number): vo
 
 /** Where the view was when the first finger of a possible tap landed: a tap puts it back, so it never pans or zooms. */
 let tapView: View | null = null;
+/** And the page's turn then: a tap never turns it either. */
+let tapTurn = 0;
+/** Two fingers moving the page (notebook-turn.ts): pan, zoom and turn in one gesture. */
+let pinch: Pinch | null = null;
+/** Each touch's place on the screen, for the pinch (on the stage, upright, whatever the page's turn). */
+const touchClient = new Map<number, { x: number; y: number }>();
+
+/** The sheet turned or changed size: the page keeps its place under the given stage point (the centre by default). */
+function sheetChanged(before: Sheet, after: Sheet, at: { x: number; y: number } | undefined): void {
+  canvasSize = { width: after.width, height: after.height };
+  sizeDirty = true;
+  // Upright to upright (a resized window) the view keeps its top left, as it always has.
+  if (before.angle !== 0 || after.angle !== 0) setView(viewKeeping(view, before, after, sheet.stage(), at) as View);
+  overlayDirty = true;
+  if (menuEl !== null && menuFor !== null) {
+    // The convert sheet stays upright on the screen while the page turns.
+    const host = after.angle === 0 ? overlay : sheet.top;
+    if (menuEl.parentElement !== host) host.append(menuEl);
+  }
+  requestFrame();
+}
+
+/** A two-finger move: the pinch's view and turn. True when it took the move. */
+function pinchMove(): boolean {
+  if (fingers.size !== 2) return false;
+  const [ia, ib] = [...fingers.keys()];
+  const ca = touchClient.get(ia!);
+  const cb = touchClient.get(ib!);
+  if (!ca || !cb) return false;
+  const a = sheet.onStage(ca.x, ca.y);
+  const b = sheet.onStage(cb.x, cb.y);
+  pinch ??= startPinch(a, b, view, sheet.sheet(), sheet.stage());
+  const step = pinchStep(pinch, a, b, sheet.stage(), (s) => clampView({ ...view, scale: s }).scale);
+  pinch = step.pinch;
+  if (step.angle !== sheet.angle()) sheet.turn(step.angle);
+  setView(step.view as View);
+  return true;
+}
+
+/** The pinch ended: near upright the page stands upright, the turn is kept, and one finger left on the glass pans from here. */
+function pinchEnd(): void {
+  if (pinch === null) return;
+  pinch = null;
+  panTrail = [];
+  const ids = [...fingers.keys()];
+  const at = ids.length > 0 ? touchClient.get(ids[0]!) : undefined;
+  const settled = settleAngle(sheet.angle());
+  if (settled !== sheet.angle()) sheet.turn(settled, at ? sheet.onStage(at.x, at.y) : undefined);
+  sheet.keep();
+  gesture = NO_GESTURE;
+  for (const id of ids) {
+    const c = touchClient.get(id);
+    if (c) gesture = fingerDown(gesture, view, { id, ...sheet.onSheet(c.x, c.y) });
+  }
+}
 /** A tap just undid or redid: the lift that ended it starts no glide. */
 let tapFired = false;
 
@@ -2917,12 +3118,18 @@ let tapFired = false;
 function touchTap(e: PointerEvent, kind: "down" | "move" | "up" | "cancel"): void {
   if (kind === "down" && touchIds.size <= 1) {
     tapView = view;
+    tapTurn = sheet.angle();
     tapFired = false;
   }
   const result = taps.handle({ kind, pointerId: e.pointerId, pointerType: e.pointerType, x: e.clientX, y: e.clientY, time: e.timeStamp });
   if (!result) return;
   // The two fingers may have nudged the view: it goes back to where it was, and no glide follows.
   stopMotion();
+  pinch = null;
+  if (sheet.angle() !== tapTurn) {
+    sheet.turn(tapTurn);
+    sheet.keep();
+  }
   if (tapView !== null) setView(tapView);
   tapFired = true;
   (result.action === "undo" ? undo : redo)();
@@ -2973,6 +3180,7 @@ canvasEl.addEventListener("pointerdown", (e) => {
   if (e.pointerType === "touch") {
     touchIds.add(e.pointerId);
     lastTouch.set(e.pointerId, at);
+    touchClient.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (palm.touchDown(e.pointerId, e.timeStamp)) {
       // A finger shaping a snapped line is the one touch that may join the Pencil on the glass.
       const shaping = palm.penDownNow && [...live.values()].some((l) => l.clean !== null);
@@ -3042,6 +3250,7 @@ canvasEl.addEventListener("pointermove", (e) => {
   const at = local(e);
   if (e.pointerType === "touch") {
     lastTouch.set(e.pointerId, at);
+    touchClient.set(e.pointerId, { x: e.clientX, y: e.clientY });
     touchTap(e, "move");
   }
   if (agentUi?.pointerMove(e, toCanvas(view, at))) return;
@@ -3059,6 +3268,7 @@ canvasEl.addEventListener("pointermove", (e) => {
   }
   if (route === "finger") {
     fingers.set(e.pointerId, { id: e.pointerId, ...at });
+    if (pinchMove()) return;
     const step = fingerMove(gesture, { id: e.pointerId, ...at });
     gesture = step.gesture;
     setView(step.view);
@@ -3073,6 +3283,12 @@ function endPointer(e: PointerEvent, cancelled: boolean): void {
   if (e.pointerType === "touch") {
     lastTouch.delete(e.pointerId);
     touchIds.delete(e.pointerId);
+    if (route === "finger" && fingers.has(e.pointerId)) {
+      fingers.delete(e.pointerId);
+      pinchEnd();
+      fingers.set(e.pointerId, { id: e.pointerId, ...local(e) });
+    }
+    touchClient.delete(e.pointerId);
     if (route !== "palm") touchTap(e, cancelled ? "cancel" : "up");
     palm.touchUp(e.pointerId);
   }
@@ -3194,6 +3410,7 @@ document.addEventListener("keydown", (e) => {
     }
     if (target === "portal") return must<HTMLButtonElement>("#portal-cancel").click();
     if (target === "selection") return setSelection([]);
+    if (guides.asking || guides.box) return guides.close(true);
     return;
   }
   if (inField(e.target)) return;
@@ -3235,6 +3452,17 @@ document.addEventListener("keydown", (e) => {
   if (selected.size > 0 && onCanvas(e.target) && (e.key === "Delete" || e.key === "Backspace")) {
     e.preventDefault();
     return must<HTMLButtonElement>("#select-delete").click();
+  }
+  // Turning the page by keys: [ and ] (Shift: further), \ stands it upright.
+  if (onCanvas(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    const turned = turnKey(e.key, sheet.angle(), e.shiftKey);
+    if (turned !== null) {
+      e.preventDefault();
+      sheet.turn(turned);
+      sheet.keep();
+      announce("The page is " + angleWords(turned) + ".");
+      return;
+    }
   }
   const action = keyAction(e);
   if (!action) return;
@@ -4368,6 +4596,147 @@ document.addEventListener("visibilitychange", () => {
 // Leaving the page starts at once what idle time had not done, and sends the unsent with keepalive.
 addEventListener("pagehide", leavePage);
 
+// ---- how the person writes, temporary guides, the settle (one block, for the merge) -----------------
+
+/**
+ * The pen and "I write in all caps", one setting for every device with "Only on this device"
+ * (writing-settings.ts): training and the notebook read the same one. Read once here and again when
+ * it changes, never in a pointer handler.
+ */
+const writingStore = createWritingStore({
+  local: browserLocal(),
+  shared: () => settings.writing,
+  putShared: async (part) => {
+    settings = withSettingsPatch(settings, { writing: part });
+    localSet(SETTINGS_KEY, JSON.stringify(settings));
+    if (!settingsOnServer) return false;
+    const answer = await sendJson("PUT", API_SETTINGS, settingsBody({ writing: part }));
+    if (!ok(answer)) return false;
+    settings = parseSettings(answer.body);
+    localSet(SETTINGS_KEY, JSON.stringify(settings));
+    return true;
+  },
+});
+let writingNow: Writing = writingStore.now();
+let penNow = writingNow.pen;
+function writingChanged(): void {
+  writingNow = writingStore.now();
+  penNow = writingNow.pen;
+  penWordsEl.textContent = penWords(penNow);
+  if (penMore.open) penView.show();
+}
+
+// ≡ › More › Pen: the same view as training's "Pen and tip" (hand-try-view.ts), with its try pad.
+const penSaid = writingOffer(writingStore, () => writingChanged());
+const penBody = el("div", { class: "body nb-pen", attrs: { id: "nb-pen" } });
+const penWordsEl = el("span", { class: "muted small" });
+const penMore = el("details", { class: "more", attrs: { id: "pen-more" } }, [el("summary", {}, ["Pen ", penWordsEl]), penBody]);
+const penView = mountPen(penBody, {
+  pen: () => penNow,
+  setPen(p) {
+    void writingStore.set({ ...writingStore.now(), pen: p }).then((s: WritingSaid) => {
+      penSaid.said(s);
+      writingNow = writingStore.now();
+      penNow = writingNow.pen;
+      penWordsEl.textContent = penWords(penNow);
+    });
+    penNow = p;
+    penWordsEl.textContent = penWords(p);
+  },
+  below: penSaid.element,
+});
+penWordsEl.textContent = penWords(penNow);
+penMore.addEventListener("toggle", () => (penMore.open ? penView.show() : penView.hide()));
+notebookMore.querySelector("ul.nb-rows")?.append(el("li", {}, [penMore]));
+
+/** Strokes moved onto a guide, settling there: drawn moving on the marks layer for a moment, not yet on the paper. */
+let settling: { readonly ids: ReadonlySet<string>; readonly from: readonly Stroke[]; readonly move: Rigid; readonly start: number } | null = null;
+const SETTLE_MS = 220;
+
+/** A written line laid onto its guide: new strokes for the old, moved rigidly, as one step of the history. */
+function nudgeStrokes(strokes: readonly Stroke[], move: Rigid): void {
+  const placed = placedStrokes(board, strokes.map((s) => s.meta.id));
+  if (placed.length === 0) return;
+  const moved = placed.map(({ stroke }) => ({ stroke: { meta: { ...stroke.meta, id: randomId() }, samples: stroke.samples.map((q) => moveRigid(q, move)) } as Stroke }));
+  if (!reducedMotion()) settling = { ids: new Set(moved.map((m) => m.stroke.meta.id)), from: placed.map((p) => p.stroke), move, start: performance.now() };
+  board.do({ kind: "batch", ops: [{ kind: "remove", strokes: placed }, { kind: "add", strokes: moved }] });
+  if (settling) requestAnimationFrame(settleStep);
+}
+
+function settleStep(now: number): void {
+  const s = settling;
+  if (!s) return;
+  marksDirty = true;
+  requestFrame();
+  if (now - s.start < SETTLE_MS) {
+    requestAnimationFrame(settleStep);
+    return;
+  }
+  settling = null;
+  for (const id of s.ids) {
+    const st = board.strokes.get(id);
+    if (st) markStroke(st);
+  }
+}
+
+/** The settle's frame on the marks layer: the old ink part of the way to its guide. */
+function drawSettle(c: CanvasRenderingContext2D): void {
+  const s = settling;
+  if (!s) return;
+  const t = Math.min(1, (performance.now() - s.start) / SETTLE_MS);
+  const m = partOf(s.move, 1 - (1 - t) * (1 - t));
+  for (const st of s.from) {
+    const p = pathOf({ ...st, samples: st.samples.map((q) => moveRigid(q, m)) });
+    c.globalAlpha = p.opacity;
+    c.fillStyle = shown(st.meta.color);
+    c.fill(p.path);
+  }
+  c.globalAlpha = 1;
+}
+
+/** The convert sheet on a turned page: upright on the screen, beside where the section's dot shows. */
+function placeTopMenu(m: HTMLElement, id: string): void {
+  const r = regions.get(id);
+  const stage = sheet.stage();
+  if (!r || stage.width < 600) {
+    m.style.transform = "";
+    return;
+  }
+  const at = sheetToStage(toScreen(view, { x: r.rect.x + r.rect.w, y: r.rect.y }), sheet.sheet(), stage);
+  const w = m.offsetWidth || 380;
+  const mh = m.offsetHeight || 480;
+  const x = at.x + 30 + w <= stage.width - 8 ? at.x + 30 : clampN(at.x - w - 30, 8, Math.max(8, stage.width - w - 8));
+  const y = clampN(at.y - 8, 8, Math.max(8, stage.height - mh - 8));
+  m.style.transform = "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px)";
+}
+
+// Temporary guides (guides-view.ts): asked for from ≡ › Paper.
+const guides = mountGuides({
+  overlay,
+  toCanvas: (x, y) => toCanvas(view, sheet.onSheet(x, y)),
+  toScreen: (p) => toScreen(view, p),
+  scale: () => view.scale,
+  centre: () => viewCentre(view, size()),
+  redraw: () => redrawMarks(),
+  say: announce,
+  startPitch: async () => startingPitch(await myHand().catch(() => null)),
+  penDown: () => live.size > 0,
+  strokes: (ids) => ids.map((id) => board.strokes.get(id)).filter((s): s is Stroke => s !== undefined && s.shape === undefined),
+  nudge: (strokes, move) => nudgeStrokes(strokes, move),
+  focusCanvas: () => canvasEl.focus(),
+});
+const guidesButton = el("button", { class: "btn quiet", attrs: { type: "button", id: "guides-ask" } }, ["Guides for a part"]);
+guidesButton.addEventListener("click", (e) => {
+  shell.close();
+  // A key's click places the box at the middle of the view; a pointer's asks for a drag.
+  if (e.detail === 0) void guides.placeAtCentre();
+  else guides.ask();
+});
+paperMore.querySelector(".body")?.append(el("div", { class: "btns guides-row" }, [guidesButton, el("span", { class: "small muted", text: "Lines, a grid or dots in one box, gone when you are done. Never part of the page." })]));
+
+// The canvas's help says how to turn the page by keys.
+document.getElementById("canvas-help")?.append(" Two fingers twisting turn the page; [ and ] turn it by keys, and backslash stands it upright.");
+
 // ---- start ---------------------------------------------------------------------------------------------
 
 /** The view to open at: the place in the link, else the one this device kept, else the server's. */
@@ -4433,6 +4802,8 @@ async function start(): Promise<void> {
     settingsOnServer = true;
     settings = parseSettings(settingsAnswer.body);
     localSet(SETTINGS_KEY, JSON.stringify(settings));
+    // The pen and all caps another device may have changed.
+    writingChanged();
     pageTools = settings.chrome.mode === "standard";
     applyMode();
     // A page with no paper of its own takes the paper for new pages, which may have come from another device.
@@ -4507,6 +4878,7 @@ agentUi = createAgentPage({
   },
   client: pickAgentClient,
   pageText,
+  pageAt: (x, y) => toCanvas(view, sheet.onSheet(x, y)),
 });
 agentUi.element.querySelector(".nt-head")?.after(agentMode.element);
 canvasEl.dataset.view = "0.00,0.00,1.0000";

@@ -3,10 +3,10 @@
  * (1180x820) and phone (390x844) sizes, light and dark. Nothing leaves this Mac: the server's fetch
  * answers nothing, no model is called; the ledgers hold a few made-up calls so spend shows.
  * - At rest: one closed row per job (reading, the tutor, explainers, the agent on the page, search by meaning,
- *   listening, fixing, the voice), each with its model, where it runs and today's and this month's spend.
+ *   listening, fixing, the voice), each with its model and price once, and this month's spend when above zero.
  * - Listening and fixing show Settings › Speech's real choice, with one quiet link to change it there.
- * - Opened: where it runs, the model with its price ("Price not known" when no price is in the
- *   repository), the provider order within the allowed list, one plain line of what is sent where.
+ * - Opened: the model (its name only in the list) with its price once below ("Price not known" when no price is in
+ *   the repository), one plain line of what is sent where; where it runs and the provider order under one Details.
  * - A change is saved for every device (the server's GET says so); one quiet line offers "Only on
  *   this device", which puts the shared choice back, marks the row "This device", and offers "Use everywhere".
  * - "Other…" takes any OpenAI-compatible id; a provider outside Lära's list is refused by the server.
@@ -153,10 +153,10 @@ export async function modelsSteps(suite: Suite, browser: Browser, shots: string)
           assert(JSON.stringify(titles) === JSON.stringify(JOBS), "the jobs: " + titles.join(" | "));
           assert((await page.locator("#models-list details[open]").count()) === 0, "a row is open at rest");
           const readSummary = (await row(page, JOBS[0]!).locator(":scope > details > summary").textContent()) ?? "";
-          assert(readSummary.includes("Qwen 3.8 27B · On your Mac, through OpenRouter"), "the reading row: " + readSummary);
-          assert(readSummary.includes("Today $0.0005"), "the reader's today total: " + readSummary);
+          assert(readSummary.includes("Qwen 3.8 27B · price not known"), "the reading row: " + readSummary);
+          assert(readSummary.includes("Spent this month: under a cent"), "the reader's spend: " + readSummary);
           const tutorSummary = (await row(page, JOBS[1]!).locator(":scope > details > summary").textContent()) ?? "";
-          assert(tutorSummary.includes("Opus · On your Mac, through Claude Code") && tutorSummary.includes("list price; on your subscription"), "the tutor row: " + tutorSummary);
+          assert(tutorSummary.includes("Opus · on your Claude plan") && tutorSummary.includes("at list price, on your Claude plan"), "the tutor row: " + tutorSummary);
           assert((await page.locator("#models-sect .btn.primary").count()) === 0, "the section has a primary button");
           await page.locator("#models-sect").scrollIntoViewIfNeeded();
           await still(page);
@@ -167,12 +167,14 @@ export async function modelsSteps(suite: Suite, browser: Browser, shots: string)
           await row(page, JOBS[0]!).locator(":scope > details > summary").focus();
           await page.keyboard.press("Enter");
           await row(page, JOBS[0]!).locator("details[open]").waitFor();
-          const body = (await row(page, JOBS[0]!).locator(".body").textContent()) ?? "";
+          // Where it runs, the providers and Test wait under one Details.
+          await page.locator("#m-read-more > summary").click();
+          const body = (await row(page, JOBS[0]!).locator(".body").first().textContent()) ?? "";
           assert(body.includes("Where it runs") && body.includes("Price not known") && !body.includes("Price: Price"), "the open row: " + body);
           assert(body.includes("Your writing goes as a picture to Wafer, Sail Research or Together, through OpenRouter."), "the sends line: " + body);
           assert(body.includes("1. Wafer") && body.includes("2. Sail Research") && body.includes("3. Together"), "the provider order: " + body);
           const options = await page.locator("#m-read-model option").allTextContents();
-          assert(options.includes("Qwen 3.8 27B — Price not known") && options.at(-1) === "Other…", "the model list: " + options.join(" | "));
+          assert(options.includes("Qwen 3.8 27B") && options.at(-1) === "Other…", "the model list: " + options.join(" | "));
           await row(page, JOBS[0]!).scrollIntoViewIfNeeded();
           await still(page);
           await page.screenshot({ path: join(shots, "models-" + size + "-" + theme + "-reading-open.png") });
@@ -180,11 +182,11 @@ export async function modelsSteps(suite: Suite, browser: Browser, shots: string)
 
           // The agent on the page: the tutor's choice by default, a real choice of its own.
           const agentSummary = (await row(page, "The agent on the page").locator(":scope > details > summary").textContent()) ?? "";
-          assert(agentSummary.includes("The tutor's choice"), "the agent row: " + agentSummary);
+          assert(agentSummary.includes("same as the tutor"), "the agent row: " + agentSummary);
           // Listening: Speech's real choice and price; one editor for one setting, so a quiet link there and no second list.
           await row(page, "Listening").locator(":scope > details > summary").click();
           assert((await page.locator("#m-listen-model").count()) === 0, "listening has a second editor here");
-          const listening = (await row(page, "Listening").locator(".body").textContent()) ?? "";
+          const listening = (await row(page, "Listening").locator(".body").first().textContent()) ?? "";
           assert(!listening.includes("Not in use yet") && listening.includes("a minute"), "the listening row: " + listening);
           assert((await page.locator("#m-listen-change-in").textContent()) === "Change in Speech", "no link to Speech");
           await row(page, "Fixing what was heard").locator(":scope > details > summary").click();
@@ -192,7 +194,8 @@ export async function modelsSteps(suite: Suite, browser: Browser, shots: string)
           await page.locator("#m-listen-change-in").click();
           await eventually("the focus in Speech", async () => page.evaluate(() => document.activeElement?.closest("#speech-sect") !== null));
           await row(page, "The voice of explainers").locator(":scope > details > summary").click();
-          const voice = (await row(page, "The voice of explainers").locator(".body").textContent()) ?? "";
+          await row(page, "The voice of explainers").locator("details.m-more > summary").click();
+          const voice = (await row(page, "The voice of explainers").locator(".body").first().textContent()) ?? "";
           assert(voice.includes("$4 per million characters · reported 2026-12-18, unverified") && voice.includes("You choose the voice when you play an explainer."), "the voice row: " + voice);
           // The voice is named as a person reads it, never by its id.
           const voiceSummary = (await row(page, "The voice of explainers").locator(":scope > details > summary").textContent()) ?? "";
@@ -205,6 +208,7 @@ export async function modelsSteps(suite: Suite, browser: Browser, shots: string)
         await server.reset();
         const { page, watch } = await open(viewport, "light");
         await row(page, JOBS[0]!).locator(":scope > details > summary").click();
+        await page.locator("#m-read-more > summary").click();
         // Another provider order: Together asked first.
         await page.getByRole("button", { name: "Ask Together sooner" }).click();
         await eventually("the order saved", async () => JSON.stringify((await server.models()).find((j) => j.job === "read")?.providers) === JSON.stringify(["wafer", "together", "sail-research"]));
@@ -222,7 +226,7 @@ export async function modelsSteps(suite: Suite, browser: Browser, shots: string)
         const shared = (await server.models()).find((j) => j.job === "read")!;
         assert(shared.model === "qwen/qwen3.8-27b" && shared.providers?.[0] === "together", "the shared choice did not go back: " + JSON.stringify(shared));
         const summary = (await row(page, JOBS[0]!).locator(":scope > details > summary").textContent()) ?? "";
-        assert(summary.includes("Sonnet · On your Mac, through Claude Code"), "this device's choice is not shown: " + summary);
+        assert(summary.includes("Sonnet · on your Claude plan"), "this device's choice is not shown: " + summary);
         await still(page);
         await page.screenshot({ path: join(shots, "models-" + size + "-this-device.png") });
         await page.locator("#m-read-everywhere").click();
@@ -235,6 +239,7 @@ export async function modelsSteps(suite: Suite, browser: Browser, shots: string)
         await server.reset();
         const { page, watch } = await open(viewport, "light");
         await row(page, JOBS[1]!).locator(":scope > details > summary").click();
+        await page.locator("#m-tutor-more > summary").click();
         await page.locator("#m-tutor-route-openrouter").check();
         await eventually("the tutor on OpenRouter", async () => (await server.models()).find((j) => j.job === "tutor")?.model === "qwen/qwen3.8-27b");
         await page.locator("#m-tutor-model").selectOption("__other__");
@@ -290,6 +295,7 @@ export async function directRouteSteps(suite: Suite, browser: Browser, shots: st
 
           // Reading: both new routes offered, in plain words; Anthropic chosen by its radio.
           await page.locator("#m-read-d > summary").click();
+          await page.locator("#m-read-more > summary").click();
           assert((await page.locator("label[for='m-read-route-anthropic']").textContent()) === "On your Mac, straight to Anthropic", "no Anthropic route on the reading row");
           assert((await page.locator("label[for='m-read-route-openai']").textContent()) === "On your Mac, straight to OpenAI", "no OpenAI route on the reading row");
           await page.locator("#m-read-route-openai").check();
@@ -301,7 +307,7 @@ export async function directRouteSteps(suite: Suite, browser: Browser, shots: st
           const options = await page.locator("#m-read-model option").allTextContents();
           assert(
             JSON.stringify(options) ===
-              JSON.stringify(["Claude Opus 5.5 — $4 in, $20 out per million tokens · checked 2026-12-20", "Claude Sonnet 5.5 — $2 in, $10 out per million tokens · checked 2026-12-20", "Claude Haiku 5.5 — $0.1 in, $0.5 out per million tokens · checked 2026-12-20"]),
+              JSON.stringify(["Claude Opus 5.5", "Claude Sonnet 5.5", "Claude Haiku 5.5"]),
             "the Anthropic models: " + options.join(" | "),
           );
           // Opus 5.5 always thinks: no switch to show.
@@ -314,7 +320,7 @@ export async function directRouteSteps(suite: Suite, browser: Browser, shots: st
           await eventually("thinking on, saved", async () => (await server.job("read")).think?.on === true);
           await eventually("what thinking costs, as the docs say it", async () => ((await page.locator("#m-read-price").textContent()) ?? "").endsWith("Thinking is on: slower, and its thinking is paid as output tokens."));
           const summary = (await page.locator("#m-read-d > summary").textContent()) ?? "";
-          assert(summary.includes("Claude Haiku 5.5 · On your Mac, straight to Anthropic"), "the reading summary: " + summary);
+          assert(summary.includes("Claude Haiku 5.5 · $0.1 in, $0.5 out per million tokens"), "the reading summary: " + summary);
           // The Test: one picture to the fake endpoint, in Anthropic's documented shape, the key only in its header.
           server.asked.length = 0;
           await page.locator("#m-read-test").click();
@@ -331,6 +337,7 @@ export async function directRouteSteps(suite: Suite, browser: Browser, shots: st
 
           // The tutor straight to OpenAI: Astra always thinks, Luna has the switch.
           await page.locator("#m-tutor-d > summary").click();
+          await page.locator("#m-tutor-more > summary").click();
           await page.locator("#m-tutor-route-openai").check();
           await eventually("the tutor straight to OpenAI", async () => (await server.job("tutor")).model === "gpt-6.3-astra");
           await eventually("the tutor's sends line", async () => (await bodyOf(page, "tutor")).includes("Your question and the text you ask about go to OpenAI."));
@@ -341,7 +348,7 @@ export async function directRouteSteps(suite: Suite, browser: Browser, shots: st
           await page.locator("#m-tutor-think").click();
           await eventually("the tutor's thinking off, saved", async () => (await server.job("tutor")).think?.on === false);
           const tutorSummary = (await page.locator("#m-tutor-d > summary").textContent()) ?? "";
-          assert(tutorSummary.includes("GPT-6 Luna · On your Mac, straight to OpenAI"), "the tutor summary: " + tutorSummary);
+          assert(tutorSummary.includes("GPT-6 Luna · $") && tutorSummary.includes("per million tokens"), "the tutor summary: " + tutorSummary);
           await page.locator("#m-tutor-d").scrollIntoViewIfNeeded();
           await still(page);
           await page.screenshot({ path: join(shots, "models-" + size + "-" + theme + "-openai.png") });
@@ -349,9 +356,11 @@ export async function directRouteSteps(suite: Suite, browser: Browser, shots: st
 
           // Explainers and the agent take the same two routes.
           await page.locator("#m-explainer-d > summary").click();
+          await page.locator("#m-explainer-more > summary").click();
           await page.locator("#m-explainer-route-anthropic").check();
           await eventually("explainers straight to Anthropic", async () => (await server.job("explainer")).route === "anthropic");
           await page.locator("#m-agent-d > summary").click();
+          await page.locator("#m-agent-more > summary").click();
           await page.locator("#m-agent-route-openai").check();
           await eventually("the agent straight to OpenAI", async () => (await server.job("agent")).route === "openai");
 

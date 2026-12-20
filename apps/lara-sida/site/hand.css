@@ -1,11 +1,14 @@
 /* "My hand" (site/hand.html): the full-screen walk, the fitted shapes and their tools, Try it and the pen.
    Only this page loads it; it reads the house properties of lara.css. */
 
-/* ---- the walk: the writing surface edge to edge ---- */
+/* ---- the walk: a full-screen editor. The prompt's band across the top (✕ at its left, the turn at its right); the
+   writing surface under it, edge to edge, which no ink leaves and no panel covers the band of; the notebook's pill
+   (lara.css .toolpill) on the side away from the writing hand, along the bottom on a phone; Write again and Next at the
+   bottom right, where a line ends. ---- */
 html.walk-open,html.walk-open body{overflow:hidden}
-.walk{position:fixed;inset:0;z-index:60;background:var(--paper);color:var(--ink);overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.walk{position:fixed;inset:0;z-index:60;display:grid;grid-template-rows:auto minmax(0,1fr);background:var(--paper);color:var(--ink);overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .walk[hidden]{display:none}
-.walk-stage{position:absolute;inset:0;touch-action:none}
+.walk-stage{position:relative;grid-row:2;min-height:0;overflow:hidden;touch-action:none}
 .walk-sheet{position:absolute;transform-origin:50% 50%}
 .walk-guides,.walk-ink{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .walk-band{fill:color-mix(in srgb,var(--accent) 5%,transparent)}
@@ -15,62 +18,64 @@ html.walk-open,html.walk-open body{overflow:hidden}
 .walk-cap{stroke:var(--line-2);stroke-width:1}
 .walk-desc{stroke:var(--line-2);stroke-width:1;stroke-dasharray:2 7}
 .hand-ink{fill:var(--ink)}
-.walk-progress{position:absolute;top:0;left:0;right:0;height:3px;background:var(--line)}
+.walk-progress{position:absolute;z-index:3;top:0;left:0;right:0;height:3px;background:var(--line)}
 .walk-progress span{display:block;height:100%;width:0;background:var(--hand);transition:width .3s var(--ease)}
-.walk-top{position:absolute;top:calc(var(--sat) + 14px);left:72px;right:72px;text-align:center;pointer-events:none}
+/* the band: its own ground and a hairline under it; the words between the two corner controls */
+.walk-top{position:relative;z-index:2;grid-row:1;padding:calc(var(--sat) + 14px) 128px 12px;background:var(--paper);border-bottom:1px solid var(--line);text-align:center}
 .walk-say{margin:0;font-size:13px;color:var(--ink-3)}
-.walk-text{margin:2px 0 0;font-size:22px;font-weight:600;letter-spacing:.01em;outline:none;white-space:pre-line}
+.walk-text{width:fit-content;max-width:100%;margin:2px auto 0;font-size:22px;font-weight:600;letter-spacing:.01em;outline:none;white-space:pre-line;text-align:start}
 .walk-text.small-caps{font-variant:small-caps}
-.walk-text.lines{font-size:18px;line-height:1.3}
-/* the prompt stays readable over ink that the view has slid under it */
-.walk-say,.walk-text,.walk-why{width:fit-content;max-width:100%;margin-inline:auto;padding-inline:8px;border-radius:8px;background:color-mix(in srgb,var(--paper) 86%,transparent)}
+.walk-text.lines{font-size:19px;font-weight:560;line-height:1.35}
 .walk-text.math{font-family:var(--math)}
 .walk-why{margin:4px 0 0;font-size:14px;color:var(--unsure)}
-/* low in the corner on the side away from the writing hand, clear of the writing line in the middle */
-.walk-controls{position:absolute;bottom:calc(var(--sab) + 84px);display:flex;flex-direction:column-reverse;align-items:stretch;gap:12px}
-.walk[data-side=left] .walk-controls,.walk[data-side=left] .walk-turn{left:calc(var(--sal) + 12px)}
-.walk[data-side=right] .walk-controls,.walk[data-side=right] .walk-turn{right:calc(var(--sar) + 12px)}
-.walk-close{align-self:center;width:44px;height:44px;border-radius:50%;border:1px solid var(--line-2);background:var(--glass);color:var(--ink-2);font-size:17px;line-height:1}
-.walk-next,.walk-again{min-width:76px}
-.walk-again{background:var(--glass)}
-.walk-turn{position:absolute;bottom:calc(var(--sab) + 14px);display:flex;align-items:center;gap:8px}
-.walk[data-side=right] .walk-turn{flex-direction:row-reverse}
-.walk-handle{width:44px;height:44px;border-radius:50%;border:1px solid var(--line-2);background:var(--glass);color:var(--ink-2);display:grid;place-items:center;touch-action:none}
-.walk-handle .i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.walk-upright{background:var(--glass)}
+.walk-close{position:absolute;left:calc(var(--sal) + 12px);top:calc(var(--sat) + 10px);width:44px;height:44px;border-radius:50%;border:1px solid var(--line-2);background:var(--surface);color:var(--ink-2);font-size:17px;line-height:1}
+.walk-turn{position:absolute;right:calc(var(--sar) + 12px);top:calc(var(--sat) + 10px);display:flex;align-items:center;gap:8px}
+/* the turn, wherever a page turns: its icon and its word, and Upright a button beside it */
+.walk-handle,.pad-handle{display:inline-flex;align-items:center;gap:6px;height:44px;min-width:44px;padding:0 14px 0 11px;border-radius:22px;border:1px solid var(--line-2);background:var(--surface);color:var(--ink-2);font:inherit;font-size:15px;font-weight:560;touch-action:none}
+.walk-handle .i,.pad-handle .i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .walk button:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-/* the end of the walk: two quiet ways on, and the person's own text */
-.walk-end{pointer-events:auto;margin-top:12px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
-.walk-end .btn{background:var(--glass)}
-.walk-end[hidden],.walk-own[hidden]{display:none}
-.walk-own{pointer-events:auto;margin:12px auto 0;width:min(520px,100%);box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:12px;text-align:start;background:var(--paper);border:1px solid var(--line-2);border-radius:var(--r);box-shadow:0 8px 24px rgba(0,0,0,.14)}
-.walk-own label{font-size:14px}
-.walk-own textarea{width:100%;min-width:0;-webkit-user-select:text;user-select:text}
-.walk-own-status:empty{display:none}
-.walk-own .btns{margin:0}
-@media (max-width:600px){.walk-own .field{flex-wrap:wrap;justify-content:flex-end}.walk-own .field textarea{flex:1 1 100%}}
-@media (prefers-reduced-motion:reduce){.walk-progress span{transition:none}}
-
-/* ---- the walk's tools: one small cluster on the side away from the writing hand ---- */
-.walk-side{position:absolute;top:calc(var(--sat) + 76px)}
-.walk[data-side=left] .walk-side{left:calc(var(--sal) + 12px)}
-.walk[data-side=right] .walk-side{right:calc(var(--sar) + 12px)}
-.walk-tools{position:relative;display:flex;flex-direction:column;gap:var(--space-2)}
-.walk-tool{width:44px;height:44px;border-radius:50%;border:1px solid var(--line-2);background:var(--glass);color:var(--ink-2);display:grid;place-items:center;padding:0;touch-action:manipulation}
-.walk-tool[hidden]{display:none}
+/* the tools: the notebook's pill, its chosen tool the ink's own colour, as there */
+.walk .toolpill{z-index:4}
+.walk .toolpill[hidden],.walk-tool[hidden]{display:none}
 .walk-tool .i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-/* the chosen tool: a heavy ring and the ink's own colour, not colour alone */
-.walk-tool[aria-pressed=true]{border:2.5px solid var(--ink);color:var(--ink);background:var(--paper)}
-.walk-panel{position:absolute;top:0;width:min(340px,calc(100vw - 88px));padding:var(--space-3);background:var(--paper);border:1px solid var(--line-2);border-radius:var(--r);box-shadow:0 8px 24px rgba(0,0,0,.14);display:grid;gap:var(--space-2)}
-.walk[data-side=left] .walk-panel{left:56px}
-.walk[data-side=right] .walk-panel{right:56px}
+.walk .toolpill .tool[aria-expanded=true]{box-shadow:inset 0 0 0 2px var(--accent)}
+/* the pen's and the eraser's panels: below the band, beside the pill, never over the prompt */
+.walk-pops{position:absolute;z-index:5;top:calc(var(--band,0px) + 10px);left:calc(var(--sal) + 80px)}
+.walk[data-side=right] .walk-pops{left:auto;right:calc(var(--sar) + 80px)}
+.walk-panel{width:min(360px,calc(100vw - 104px));max-height:calc(100vh - var(--band,0px) - 24px);overflow:auto;box-sizing:border-box;padding:var(--space-3);background:var(--paper);border:1px solid var(--line-2);border-radius:var(--r);box-shadow:0 8px 24px rgba(0,0,0,.14);display:grid;gap:var(--space-2)}
 .walk-panel[hidden]{display:none}
 .walk-panel p{margin:0}
-.walk-panel .walk-range{grid-template-columns:1fr minmax(0,7rem);grid-template-areas:"l n" "r r";gap:0 var(--space-2)}
-.walk-panel .walk-range label{grid-area:l;font-size:14px}
-.walk-panel .walk-range input{grid-area:r}
-.walk-panel .walk-range .num{grid-area:n;text-align:right}
-.walk-toast{position:absolute;z-index:3;left:50%;top:calc(var(--sat) + 8px);margin:0;transform:translateX(-50%);padding:4px 14px;border-radius:999px;background:var(--surface);border:1px solid var(--line-2);box-shadow:var(--shadow);color:var(--ink);font-weight:550;font-size:15px;line-height:1.4;white-space:nowrap;pointer-events:none}
+/* the two at the bottom right: Write again, then Next, where a line ends */
+.walk-controls{position:absolute;z-index:4;right:calc(var(--sar) + 16px);bottom:calc(var(--sab) + 16px);display:flex;align-items:center;gap:8px}
+.walk-controls[hidden]{display:none}
+.walk-next{min-width:96px}
+.walk-again{background:var(--surface)}
+/* a phone: ✕ and the turn in a row above the prompt; the pill along the bottom on the tools' side, the two on the other */
+@media (max-width:599px){
+  .walk-top{padding:calc(var(--sat) + 62px) 16px 10px}
+  .walk .toolpill,.walk .toolpill[data-side=right]{top:auto;bottom:calc(var(--sab) + 12px);left:calc(var(--sal) + 12px);right:auto;transform:none;flex-direction:row}
+  .walk .toolpill[data-side=right]{left:auto;right:calc(var(--sar) + 12px)}
+  .walk .toolpill .sep{width:1px;height:auto;margin:8px 3px}
+  .walk-controls{flex-direction:column-reverse;align-items:stretch;bottom:calc(var(--sab) + 12px);right:calc(var(--sar) + 12px)}
+  .walk[data-side=right] .walk-controls{right:auto;left:calc(var(--sal) + 12px)}
+  .walk-pops,.walk[data-side=right] .walk-pops{top:auto;left:calc(var(--sal) + 12px);right:calc(var(--sar) + 12px);bottom:calc(var(--sab) + 74px)}
+  .walk-panel{width:100%;max-height:calc(100vh - var(--band,0px) - var(--sab) - 96px)}
+}
+/* the end of the walk: one centred block; the primary action, then two that go on writing, then your own text */
+.walk-done{grid-row:1/-1;align-self:center;justify-self:center;box-sizing:border-box;width:min(560px,100%);padding:24px 20px calc(var(--sab) + 24px);display:grid;justify-items:center;gap:16px;text-align:center}
+.walk-done[hidden]{display:none}
+.walk-done-h{margin:0;font-family:var(--serif,inherit);font-size:clamp(26px,4vw,34px);line-height:1.15;outline:none}
+.walk-done .btns{justify-content:center;margin:0}
+.walk-done .walk-see{min-width:200px}
+.walk-own{pointer-events:auto;margin:0;width:100%;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:12px;text-align:start;background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r)}
+.walk-own[hidden]{display:none}
+.walk-own label{font-size:15px}
+.walk-own textarea{width:100%;min-width:0;-webkit-user-select:text;user-select:text}
+.walk-own-status:empty{display:none}
+.walk-own .btns{margin:0;justify-content:flex-start}
+@media (max-width:600px){.walk-own .field{flex-wrap:wrap;justify-content:flex-end}.walk-own .field textarea{flex:1 1 100%}}
+@media (prefers-reduced-motion:reduce){.walk-progress span{transition:none}}
+.walk-toast{position:absolute;z-index:6;left:50%;top:calc(var(--band,0px) + 8px);margin:0;transform:translateX(-50%);padding:4px 14px;border-radius:999px;background:var(--surface);border:1px solid var(--line-2);box-shadow:var(--shadow);color:var(--ink);font-weight:550;font-size:15px;line-height:1.4;white-space:nowrap;pointer-events:none}
 .walk-toast.show{animation:walk-fade 1.6s ease-out both}
 @keyframes walk-fade{0%{opacity:0}15%{opacity:1}70%{opacity:1}100%{opacity:0}}
 .walk-eraser-ring{fill:color-mix(in srgb,var(--ink) 6%,transparent);stroke:var(--ink-2);stroke-width:1.25;vector-effect:non-scaling-stroke}
@@ -108,8 +113,6 @@ html.walk-open,html.walk-open body{overflow:hidden}
 .glyph-stage.editing{touch-action:none}
 .pad-sheet{position:absolute;inset:0;transform-origin:50% 50%}
 .pad-turn{display:flex;align-items:center;gap:8px}
-.pad-handle{width:44px;height:44px;padding:0;border-radius:50%;border:1px solid var(--line-2);background:var(--glass);color:var(--ink-2);display:grid;place-items:center;touch-action:none}
-.pad-handle .i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .pad-handle:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .glyph-sample{fill:none;stroke:var(--ink-3);stroke-opacity:.6;stroke-width:.012;stroke-linecap:round;stroke-linejoin:round}
 .glyph-fit{fill:none;stroke:var(--ink);stroke-width:.034;stroke-linecap:round;stroke-linejoin:round}
@@ -117,17 +120,35 @@ html.walk-open,html.walk-open body{overflow:hidden}
 .glyph-x{stroke:var(--line-2);stroke-width:.005;stroke-dasharray:.02 .02}
 .glyph-rub circle{fill:color-mix(in srgb,var(--bad) 22%,transparent)}
 .glyph-drawn path{fill:none;stroke:var(--accent);stroke-width:.03;stroke-linecap:round;stroke-linejoin:round}
-.glyph-redraw{display:grid;gap:10px}
+.glyph-redraw{display:grid;gap:12px;justify-items:start}
 .glyph-redraw p{margin:0}
+.glyph-redraw-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.glyph-redraw-tools .seg{margin:0}
 .hand-sliders{display:grid;gap:4px}
-.hand-slider{display:grid;grid-template-columns:minmax(0,10rem) minmax(0,1fr) minmax(0,8rem);align-items:center;gap:12px}
-.hand-slider input[type=range]{width:100%;min-height:44px;accent-color:var(--hand)}
-.hand-slider .num{font-size:14px;color:var(--ink-3);font-variant-numeric:tabular-nums}
-.agent .goes{margin:6px 0 0}
+/* one slider look on every hand page and in the walk's pen: the label above, its value at the right, one accent */
+.hand-slider{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"l n" "r r";gap:0 12px;align-items:center}
+.hand-slider label{grid-area:l;font-size:14px;color:var(--ink-2)}
+.hand-slider input[type=range]{grid-area:r;width:100%;min-height:44px;margin:0;accent-color:var(--accent)}
+.hand-slider .num{grid-area:n;font-size:14px;color:var(--ink-2);font-variant-numeric:tabular-nums;text-align:right}
+/* what is sent where: one line, and its details behind one disclosure */
+.sends{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;margin:6px 0 0}
+.sends-line{flex:1 1 16rem;margin:0;color:var(--ink-2)}
+.sends-more>summary{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 10px;border-radius:12px;cursor:pointer;list-style:none;color:var(--ink-2);font-size:14px;font-weight:560}
+.sends-more>summary::-webkit-details-marker{display:none}
+.sends-more>summary:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.sends-more[open]{flex-basis:100%}
+.sends-body{margin:0 0 8px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-s);background:var(--surface);color:var(--ink-2)}
+.sends-list{margin:0 0 6px;padding-left:18px}
+.sends-body p{margin:0}
+.sends-body a{display:inline-flex;align-items:center;min-height:44px}
 /* the ring on the box itself, not only on the field around it, so a keyboard user sees where typing goes */
 .agent-form textarea:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:10px}
 .agent-status:empty,.agent-explain:empty{display:none}
-.agent-result{display:grid;gap:10px;margin-top:10px}
+/* the reply: a card of its own, well apart from the box and its line, its cost and Undo at its foot */
+.agent-result{display:grid;gap:10px;margin-top:24px;padding:14px 16px;border:1px solid var(--line-2);border-radius:var(--r);background:var(--surface)}
+.agent-result>p{margin:0}
+.agent-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.agent-foot p{margin:0}
 .agent-tweaks{margin:0;padding-left:20px}
 .agent-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .agent-fig{margin:0;padding:8px;background:var(--paper);border:1px solid var(--line);border-radius:var(--r-s)}
@@ -136,12 +157,8 @@ html.walk-open,html.walk-open body{overflow:hidden}
 /* ---- try it ---- */
 .try-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,19rem);gap:24px;align-items:start}
 .try-side{display:grid;gap:4px;position:sticky;top:12px}
-.try-side .hand-slider{grid-template-columns:1fr minmax(0,6.5rem);grid-template-areas:"l n" "r r";gap:0 8px}
-.try-side .hand-slider label{grid-area:l}
-.try-side .hand-slider input{grid-area:r}
-.try-side .hand-slider .num{grid-area:n;text-align:right}
 .try-fig figcaption{margin-top:4px}
-@media (max-width:760px){.try-grid{grid-template-columns:1fr}.try-side{position:static}.hand-slider{grid-template-columns:1fr minmax(0,6.5rem);grid-template-areas:"l n" "r r";gap:0 8px}.hand-slider label{grid-area:l}.hand-slider input{grid-area:r}.hand-slider .num{grid-area:n;text-align:right}.agent-pair{grid-template-columns:1fr}}
+@media (max-width:760px){.try-grid{grid-template-columns:1fr}.try-side{position:static}.agent-pair{grid-template-columns:1fr}}
 
 /* ---- the pen ---- */
 .pen{display:grid;gap:10px}
@@ -155,3 +172,29 @@ html.walk-open,html.walk-open body{overflow:hidden}
 .writing-said p:empty{display:none}
 .writing-said .btn{min-height:44px}
 .pen-ahead{margin-top:12px}
+
+/* ---- the patterns of every hand page ---- */
+/* a button looks like one: the quiet ones get a frame too */
+.p-hand .btn.quiet,.walk .btn.quiet{border-color:var(--line-2)}
+/* a heading the page focused for a screen reader shows no ring: it is not a control */
+#start-h:focus,#place-h:focus{outline:none}
+/* a details row says its name, and its note under it, at every width */
+#place .more>summary .t{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;padding:6px 0}
+#place .more>summary .t b{font-weight:580}
+#place .more>summary .t span{font-weight:400}
+/* the size shown while a width or an eraser is dragged: in a bubble, so a thin line reads as its size, not as a speck */
+.size-preview[data-kind=pen]{box-shadow:0 0 0 24px var(--surface),0 0 0 25px var(--line-2),0 8px 24px 24px rgba(0,0,0,.12)}
+
+/* ---- from a photo: the photo whole at a size to read, each letter cropped from it, its state in an icon and a word ---- */
+#photo-part .photo-stage{display:block;width:min(100%,520px);margin:12px 0}
+#photo-part .photo-stage img{width:100%;height:auto;max-height:340px;object-fit:contain;background:var(--surface)}
+.traced-item{gap:8px 12px;padding:8px 10px}
+.traced-item .letter-crop,.traced-item>svg{flex:none;width:56px;height:56px;border-radius:8px;border:1px solid var(--line);background:#fff}
+.traced-item .t{display:flex;flex-direction:column;gap:2px;flex:1;min-width:8rem}
+.traced-state{display:inline-flex;align-items:center;gap:4px;font-size:14px;font-weight:560;color:var(--ink-2)}
+.traced-accepted{box-shadow:inset 4px 0 0 var(--ok)}
+.traced-accepted .traced-state .i{color:var(--ok)}
+.traced-rejected{opacity:1}
+.traced-rejected .letter-crop,.traced-rejected>svg{opacity:.45}
+.traced-item .btn[aria-pressed=true]{border-width:2px;border-color:var(--ink);background:var(--sunk)}
+.traced-item .btns{margin-left:auto}

@@ -40,8 +40,11 @@ export interface LeftOut {
 
 /** What POST /api/hand/trace answers. */
 export interface TraceResult {
-  /** handstil's TracedSample: { index, char, sample: { strokes, baseline, xHeight } }, in the trainer's units. */
-  readonly samples: readonly TracedSample[];
+  /**
+   * handstil's TracedSample: { index, char, sample: { strokes, baseline, xHeight } }, in the trainer's units, with the
+   * letter's box on the photo in fractions of the image, so the page can show each letter as it is on the photo.
+   */
+  readonly samples: readonly (TracedSample & { readonly box?: TracedChar["box"] })[];
   readonly left: readonly LeftOut[];
 }
 
@@ -165,7 +168,7 @@ export function toSamples(chars: readonly TracedChar[], options: { imageSize: { 
     strokes: c.paths.map((p) => p.map(([x, y]) => ({ x, y }))),
   }));
   const done = fromTraced(letters, { imageSize: options.imageSize, metrics: options.metrics ?? DEFAULT_METRICS });
-  return { samples: done.samples, left: done.problems.map((p) => ({ index: p.index, char: chars[p.index]?.char ?? "", problem: p.problem })) };
+  return { samples: done.samples.map((s) => (chars[s.index] === undefined ? s : { ...s, box: chars[s.index]!.box })), left: done.problems.map((p) => ({ index: p.index, char: chars[p.index]?.char ?? "", problem: p.problem })) };
 }
 
 export interface TraceInput {

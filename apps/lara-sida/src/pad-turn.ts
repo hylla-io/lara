@@ -115,9 +115,10 @@ export function mountPadTurn(o: PadTurnOptions): PadTurn {
 
   const icon = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", class: "i" });
   icon.append(svgEl("path", { d: "M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4" }));
+  // One look wherever a page turns (the walk's too): the handle says "Turn" beside its icon, and Upright is a button.
   const handle = el("button", { class: "pad-handle", attrs: { type: "button", role: "slider", "aria-label": o.name, "aria-valuemin": "-180", "aria-valuemax": "180", "aria-valuenow": "0", "aria-valuetext": "upright" } });
-  handle.append(icon);
-  const upright = el("button", { class: "btn quiet pad-upright", text: "Upright", attrs: { type: "button" } });
+  handle.append(icon, el("span", { class: "turn-word", text: "Turn", attrs: { "aria-hidden": "true" } }));
+  const upright = el("button", { class: "btn pad-upright", text: "Upright", attrs: { type: "button" } });
   upright.hidden = true;
   const element = el("div", { class: "pad-turn" }, [handle, upright]);
 

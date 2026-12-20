@@ -91,6 +91,8 @@ describe("the plan of a turn", () => {
     const p = planSpeech(wire(), speechEnv(wire(), { ...here, audioCapture: false }), 0);
     expect(p.listener.id).toBe("apple-dictation");
     expect(p.note?.startsWith(NO_MICROPHONE)).toBe(true);
+    // One short line: what is missing and what to do, in common words.
+    expect(NO_MICROPHONE).toBe("No microphone here. Use the keyboard's mic key.");
     // The Mac still fixes what the keyboard typed.
     expect(p.fixVia).toBe("mac");
     expect(p.config).toMatchObject({ system: true, fixing: true });

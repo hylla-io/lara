@@ -205,10 +205,11 @@ export async function readerRoomSteps(suite: Suite, browser: Browser, shots: str
           await row(page, "The tutor").locator(":scope > details > summary").click();
           assert((await page.locator("#m-tutor-think").getAttribute("aria-checked")) === "true", "the tutor's switch is not on");
           await row(page, "The tutor").locator(":scope > details > summary").click();
-          // Test, by keyboard: each call listed, the outcome said.
+          // Test, under Details, by keyboard: the outcome in one line, each call in the closed list of attempts.
+          await page.locator("#m-read-more > summary").click();
           await page.locator("#m-read-test").focus();
           await page.keyboard.press("Enter");
-          await eventually("the test's outcome", async () => ((await page.locator("#m-read-test-said").textContent()) ?? "").startsWith("The reader read the test picture right: 2+2=4."), 15_000);
+          await eventually("the test's outcome", async () => ((await page.locator("#m-read-test-said").textContent()) ?? "").startsWith("Works: read the test picture"), 15_000);
           const steps = await page.locator("#m-read-test-steps li").allTextContents();
           assert(steps.length === 2 && steps[0]!.includes("4000 tokens, 4000 thinking") && steps[0]!.includes("Ran out of room") && steps[1]!.includes("via Wafer") && steps[1]!.includes("Answered (thinking off)."), "the steps: " + steps.join(" | "));
           await namesAndTargets(page, "reading open with the test");

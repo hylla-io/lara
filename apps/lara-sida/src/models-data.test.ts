@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   base64url, CHANGE_IN, choiceOf, deviceModelsHeaders, deviceModelsPath, fallbacksChoice, isTypedModelId, type JobView, modelChoice, modelName, moveProvider, parseModels, priceWords, providersChoice, readLocal, routeChoice, savedWords, spendWords,
-  summaryWords, toggleProvider, withLocal, modelsFailedWords, awayModelWords,
+  summaryWords, toggleProvider, withLocal, modelsFailedWords, awayModelWords, priceShort,
 } from "./models-data.ts";
 
 const READ = {
@@ -48,11 +48,19 @@ describe("the models view as the page reads it", () => {
 
   test("words: the summary, the price with its day, and spend today and this month", () => {
     const j = read();
-    expect(summaryWords(j)).toBe("Qwen 3.8 27B · On your Mac, through OpenRouter");
-    expect(spendWords(j)).toBe("Today $0.0002 · this month $0.01 + 2 not reported");
-    expect(spendWords({ spend: { today: { usd: null, calls: 0, unknownCalls: 0, subscriptionCalls: 0 }, month: { usd: 0.4, calls: 3, unknownCalls: 0, subscriptionCalls: 3 } } })).toBe("Today nothing yet · this month $0.40 (list price; on your subscription)");
-    expect(spendWords({ spend: { today: { usd: 0.1, calls: 2, unknownCalls: 0, subscriptionCalls: 1 }, month: { usd: 0.1, calls: 2, unknownCalls: 0, subscriptionCalls: 1 } } })).toBe("Today $0.10 · this month $0.10 (partly list price, on your subscription)");
+    // At rest: the model and its price once; where it runs waits under Details.
+    expect(summaryWords(j)).toBe("Qwen 3.8 27B · price not known");
+    expect(summaryWords({ ...j, route: "same-as-tutor" })).toBe("Qwen 3.8 27B · same as the tutor");
+    expect(spendWords(j)).toBe("Spent this month: $0.01, and 2 not reported");
+    expect(spendWords({ spend: { today: { usd: null, calls: 0, unknownCalls: 0, subscriptionCalls: 0 }, month: { usd: 0.4, calls: 3, unknownCalls: 0, subscriptionCalls: 3 } } })).toBe("Spent this month: $0.40 at list price, on your Claude plan");
+    expect(spendWords({ spend: { today: { usd: 0.1, calls: 2, unknownCalls: 0, subscriptionCalls: 1 }, month: { usd: 0.1, calls: 2, unknownCalls: 0, subscriptionCalls: 1 } } })).toBe("Spent this month: $0.10, partly at list price on your Claude plan");
+    expect(spendWords({ spend: { today: { usd: 0.0002, calls: 1, unknownCalls: 0, subscriptionCalls: 0 }, month: { usd: 0.0002, calls: 1, unknownCalls: 0, subscriptionCalls: 0 } } })).toBe("Spent this month: under a cent");
+    // Nothing spent: no line at all, never "nothing yet".
+    expect(spendWords({ spend: { today: { usd: 0, calls: 0, unknownCalls: 0, subscriptionCalls: 0 }, month: { usd: 0, calls: 0, unknownCalls: 0, subscriptionCalls: 0 } } })).toBeNull();
     expect(spendWords({ spend: null })).toBeNull();
+    expect(priceShort({ kind: "list", words: "$0.0045 a minute", checked: "2026-12-20", unverified: false })).toBe("under a cent a minute");
+    expect(priceShort({ kind: "subscription", words: "On your Claude subscription", checked: null, unverified: false })).toBe("on your Claude plan");
+    expect(priceShort({ kind: "unknown", words: "Price not known", checked: null, unverified: false })).toBe("price not known");
     expect(priceWords({ kind: "list", words: "$0.0045 a minute", checked: "2026-12-20", unverified: false })).toBe("$0.0045 a minute · checked 2026-12-20");
     expect(priceWords({ kind: "list", words: "$4 per million characters", checked: "2026-12-18", unverified: true })).toBe("$4 per million characters · reported 2026-12-18, unverified");
     expect(priceWords({ kind: "unknown", words: "Price not known", checked: null, unverified: false })).toBe("Price not known");
@@ -154,7 +162,7 @@ describe("straight to Anthropic or OpenAI", () => {
 
   test("the row reads with its name, list price and sends-line; a change keeps Let it think and sends no provider list", () => {
     const j = onHaiku();
-    expect(summaryWords(j)).toBe("Claude Haiku 5.5 · On your Mac, straight to Anthropic");
+    expect(summaryWords(j)).toBe("Claude Haiku 5.5 · $0.1 in, $0.5 out per million tokens");
     expect(priceWords(j.price)).toBe("$0.1 in, $0.5 out per million tokens · checked 2026-12-20");
     expect(j.routes[2]!.options.map((o) => [o.model, o.think])).toEqual([["claude-opus-5-5", false], ["claude-haiku-5-5", true]]);
     expect(choiceOf(j)).toEqual({ route: "anthropic", model: "claude-haiku-5-5", think: false });

@@ -33,16 +33,20 @@ test("the day, the kept count and its words", () => {
   expect(localDay(new Date(2026, 11, 19, 0, 1).getTime())).toBe("2026-12-19");
   expect(readUsage({ day: "2026-12-18", tokens: 12.4 })).toEqual({ day: "2026-12-18", tokens: 12 });
   expect(readUsage({ day: "yesterday", tokens: 1 })).toBeNull();
-  expect(usageWords(12340, 200000)).toBe("Lära's count: 12,340 of 200,000 tokens used today. 187,660 left.");
-  expect(usageWords(250000, 200000)).toBe("Lära's count: 250,000 of 200,000 tokens used today. Lära sends nothing more today.");
-  expect(usageWords(0, 0)).toBe("Lära's count: 0 tokens used today. Lära's limit is 0, so nothing is sent.");
+  // The limit is the field above the line, so the line says only what is used: the limit is said once.
+  expect(usageWords(12340, 200000)).toBe("Used today: 12,340.");
+  expect(usageWords(250000, 200000)).toBe("Used today: 250,000. Nothing more is sent today.");
+  expect(usageWords(0, 0)).toBe("Nothing is sent: the limit is 0.");
 });
 
 test("the honest line: what Zephium counts, or that it caps nothing; never a cap in money", () => {
-  expect(hostCapWords(null)).toBe("This version of ro sets no cap on these calls, and there is no cap in money. Lära's own limit is the only stop.");
-  expect(hostCapWords({ tokensToday: 1500, tokenCap: 2000000, requestsToday: 3, requestCap: 0 })).toBe("ro's own count for this connection today: 1,500 of 2,000,000 tokens, 3 requests (no request cap set). It goes back to 0 at midnight. There is no cap in money.");
-  expect(hostCapWords({ tokensToday: 0, tokenCap: 0, requestsToday: 2, requestCap: 2000 })).toContain("0 tokens (no token cap set), 2 of 2,000 requests");
-  expect(NO_CONNECTION_LINE).toBe("Add a connection in ro's Settings › Applets to read handwriting with the Mac off.");
+  // ro's limit in one unit, said once; nothing when this ro counts nothing.
+  expect(hostCapWords(null)).toBe("");
+  expect(hostCapWords({ tokensToday: 1500, tokenCap: 2000000, requestsToday: 3, requestCap: 0 })).toBe("ro's own limit for this connection: 1,500 of 2,000,000 tokens used today.");
+  expect(hostCapWords({ tokensToday: 1234, tokenCap: 2000000, requestsToday: 7, requestCap: 2000 })).toBe("ro's own limit for this connection: 1,234 of 2,000,000 tokens used today.");
+  expect(hostCapWords({ tokensToday: 0, tokenCap: 0, requestsToday: 2, requestCap: 2000 })).toBe("ro's own limit for this connection: 2 of 2,000 requests used today.");
+  expect(hostCapWords({ tokensToday: 5, tokenCap: 0, requestsToday: 2, requestCap: 0 })).toBe("");
+  expect(NO_CONNECTION_LINE).toBe("To read handwriting with the Mac off, add a connection in ro under Settings › Applets.");
 });
 
 test("a failure in plain words, from the error's kind; nothing of the request is quoted", () => {

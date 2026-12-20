@@ -16,6 +16,7 @@
 import { emptyGraph } from "karta";
 import { askForExplainer, createTutor, type MakeOutcome, parseTutorState, type TutorReply, type TutorState, type Where } from "lara-larare/core";
 import type { Model } from "uttag/core";
+import { modelWords } from "./settings-data.ts";
 
 export const DEVICE_TUTOR_KEY = "lara.device.tutor";
 export const DEVICE_LEARNER = "me";
@@ -39,8 +40,36 @@ export function unavailableLines(place: DevicePlace): string[] {
   return lines;
 }
 
-/** What the page says above the tutor with the Mac off. */
-export const OFFLINE_TUTOR_LEDE = "The Mac is off. The tutor answers on this device from your question alone: it cannot see your course, books, progress or notes until the Mac is back, and it says so when that matters.";
+/** What the page says above the tutor with the Mac off: one line. */
+export const OFFLINE_TUTOR_LEDE = "The Mac is off. Answers can't use your notes.";
+
+/** A connection as a person knows it: the service it reaches ("OpenRouter"), else the name it was given in ro. */
+export function connectionWords(name: string, host: string | undefined): string {
+  const h = (host ?? "").toLowerCase().replace(/:\d+$/, "");
+  if (h === "openrouter.ai" || h.endsWith(".openrouter.ai")) return "OpenRouter";
+  if (h === "api.openai.com") return "OpenAI";
+  return name;
+}
+
+/**
+ * The plain line under the box with the Mac off, said once: the model by its name (never its id), the service, and
+ * the one daily limit, in the unit Settings uses. "Qwen 3.8 27B answers on this device, through OpenRouter. Up to
+ * 150,000 tokens a day."
+ */
+export function deviceTutorFooter(o: { readonly model: string; readonly connection: string; readonly host?: string | undefined; readonly capTokens: number }): string {
+  return modelWords(o.model) + " answers on this device, through " + connectionWords(o.connection, o.host) + ". Up to " + Math.round(o.capTokens).toLocaleString("en-US") + " tokens a day.";
+}
+
+/** With the Mac off and no connection to ask through: one line, ending in what to do. */
+export function macOffAdvice(kind: "no-connections" | "not-chosen"): string {
+  // The path stays on one line: "Settings › Applets" is one place.
+  return kind === "no-connections" ? "The Mac is off. To ask from this device, add a connection in ro's Settings\u00a0›\u00a0Applets." : "The Mac is off. To ask from this device, choose a connection in Settings.";
+}
+
+/** A daily cap reached on this device (Lära's or ro's), said once, with no unit and with when to ask again. */
+export function capReachedWords(failure: string): string {
+  return /for today; the cap resets at midnight/i.test(failure) ? "Today's limit is reached. Ask again after midnight." : failure;
+}
 export const OFFLINE_EXPLAIN_LINE = "The Mac is off. This explainer is made on this device from your question and the place's name alone, and kept on this device only.";
 
 /** The place as the tutor's where: a concept, problem or unit the empty map does not hold. */

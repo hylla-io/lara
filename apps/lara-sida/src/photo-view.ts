@@ -1,17 +1,22 @@
 /**
  * "From a photo": the person takes or chooses a photo, types what is written on it, and the
- * server's reader traces the letters. Each traced letter is listed with its own picture and accept
- * and reject (and drawn over the photo when the server says where it is); the writings left out are
- * listed with their reasons; only accepted ones go into the trainer as samples.
+ * server's reader traces the letters. Each traced letter is listed with its own crop of the photo
+ * (the traced shape when the server does not say where it is), its state in an icon and a word, and
+ * accept and reject; it is boxed on the photo too. The writings left out are listed with their
+ * reasons; only accepted ones go into the trainer as samples. What the photo is sent to is said once,
+ * beside the button that takes it (hand-sends.ts).
  *
- * The status line speaks only on a result (a photo opened, a tracing back, samples added), so each
- * accept or reject changes the summary line, which is not live, and is told by its button's state.
+ * One status line, spoken only on a result (a photo opened, a tracing back, samples added); each
+ * accept or reject is told by its button's state and the row's word, and the one primary action,
+ * Add, counts what it will add.
  */
 import { sampleThumb, type TrainerSample } from "handstil/trainer";
+import { canvasIcon } from "./canvas-icons.ts";
 import { el, must, ok, postJson } from "./dom.ts";
+import { mountSends } from "./hand-sends.ts";
 import { API_HAND_TRACE, handFailure, type LeftOut, parseTrace, traceBody } from "./hand-api.ts";
 import { dataUrlParts, photoSize } from "./photo.ts";
-import { acceptedSamples, decide, decisionSummary, type Decision, addedWords, leftOutWords, overlayPath, type TraceItem, traceItems, traceResult } from "./trace-samples.ts";
+import { acceptedSamples, decide, type Decision, addedWords, leftOutWords, overlayPath, type TraceItem, traceItems, traceResult } from "./trace-samples.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -62,11 +67,11 @@ export function initPhoto(target: PhotoTarget): void {
   const traceBtn = must<HTMLButtonElement>("#photo-trace");
   const next = must<HTMLElement>("#photo-next");
   const status = must<HTMLElement>("#photo-status");
-  const summary = must<HTMLElement>("#photo-summary");
   const list = must<HTMLUListElement>("#photo-letters");
   const leftPart = must<HTMLElement>("#photo-left-out-part");
   const leftList = must<HTMLUListElement>("#photo-left-out");
   const addBtn = must<HTMLButtonElement>("#photo-add");
+  must<HTMLElement>("#photo-sends").replaceWith(mountSends("read", "The photo goes to"));
 
   let photo: { mediaType: string; data: string; width: number; height: number } | null = null;
   let items: TraceItem[] = [];
@@ -124,6 +129,42 @@ export function initPhoto(target: PhotoTarget): void {
     return svg;
   }
 
+  /** The letter as it is on the photo: its box, with a margin, square, from the photo itself. Null when the server did not say where. */
+  function letterCrop(it: TraceItem): HTMLCanvasElement | null {
+    const box = it.place?.box;
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    if (box === undefined || w === 0 || h === 0) return null;
+    const side = Math.max(box.w * w, box.h * h) * 1.4;
+    const cx = (box.x + box.w / 2) * w;
+    const cy = (box.y + box.h / 2) * h;
+    // The part of the square inside the photo, drawn where it falls (Safari draws nothing for a source past the edge).
+    const x0 = Math.max(0, cx - side / 2);
+    const y0 = Math.max(0, cy - side / 2);
+    const x1 = Math.min(w, cx + side / 2);
+    const y1 = Math.min(h, cy + side / 2);
+    const px = 112;
+    const k = px / side;
+    const c = document.createElement("canvas");
+    c.width = px;
+    c.height = px;
+    c.className = "letter-crop";
+    c.setAttribute("role", "img");
+    c.setAttribute("aria-label", "“" + it.char + "” on your photo");
+    const g = c.getContext("2d");
+    if (g === null || x1 <= x0 || y1 <= y0) return null;
+    g.fillStyle = "#ffffff";
+    g.fillRect(0, 0, px, px);
+    g.drawImage(img, x0, y0, x1 - x0, y1 - y0, (x0 - (cx - side / 2)) * k, (y0 - (cy - side / 2)) * k, (x1 - x0) * k, (y1 - y0) * k);
+    return c;
+  }
+
+  const STATE: Readonly<Record<Decision, { icon: "check" | "x"; words: string } | null>> = {
+    accepted: { icon: "check", words: "Accepted" },
+    rejected: { icon: "x", words: "Rejected" },
+    undecided: null,
+  };
+
   function render(focusKey?: string): void {
     drawOverlay();
     list.replaceChildren(...items.map((it, n) => {
@@ -137,18 +178,23 @@ export function initPhoto(target: PhotoTarget): void {
         return b;
       };
       const noKey = it.key === undefined;
-      const words = "Letter " + (n + 1) + ": “" + it.char + "”" + (noKey ? ". The trainer does not ask for this character." : "");
       // A character the trainer does not ask for cannot be accepted, so it offers only Reject.
       const choices = [choice("Accept", "accepted", noKey), choice("Reject", "rejected", false)].filter((b): b is HTMLButtonElement => b !== null);
+      const state = STATE[it.decision];
       return el("li", { class: "row traced-item traced-" + it.decision }, [
-        letterPicture(it),
-        el("span", { class: "t", text: words }),
+        letterCrop(it) ?? letterPicture(it),
+        el("span", { class: "t" }, [
+          el("b", { text: "Letter " + (n + 1) + ": “" + it.char + "”" }),
+          ...(noKey ? [el("span", { class: "small muted", text: "Lära does not ask for this one." })] : []),
+          ...(state === null ? [] : [el("span", { class: "traced-state" }, [canvasIcon(state.icon, true), state.words])]),
+        ]),
         el("div", { class: "btns", attrs: { role: "group", "aria-label": "Letter " + (n + 1) } }, choices),
       ]);
     }));
+    const accepted = items.filter((i) => i.decision === "accepted").length;
     addBtn.hidden = items.length === 0;
-    addBtn.setAttribute("aria-disabled", String(!items.some((i) => i.decision === "accepted")));
-    summary.textContent = items.length > 0 ? decisionSummary(items) : "";
+    addBtn.setAttribute("aria-disabled", String(accepted === 0));
+    addBtn.textContent = accepted === 0 ? "Add letters to your hand" : "Add " + accepted + (accepted === 1 ? " letter" : " letters") + " to your hand";
     leftPart.hidden = leftOut.length === 0;
     leftList.replaceChildren(...leftOut.map((l) => el("li", { text: leftOutWords(l) })));
     if (focusKey) list.querySelector<HTMLElement>('[data-focus="' + CSS.escape(focusKey) + '"]')?.focus();

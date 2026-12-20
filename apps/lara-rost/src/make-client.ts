@@ -14,8 +14,10 @@ interface Row {
   provider: string;
   model: string | null;
   modelLabel: string;
+  modelName: string;
   voiceName: string;
   language: string;
+  accent: string;
   where: string;
   characters: number;
   price: { usdPerMillionChars: number; source: string; reported: string; unverified: boolean; note: string } | null;
@@ -44,10 +46,19 @@ interface Job {
 }
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
-const usd = (n: number): string => "$" + n.toFixed(4);
-/** A price as short as it stays exact to the tenth of a cent: $0.0110 is "$0.011", $0.0022 stays. */
+/** An exact price, for the receipt only: as short as it stays exact to the tenth of a cent ($0.0110 is "$0.011"). */
 const money = (n: number): string => "$" + n.toFixed(4).replace(/(\.\d{3})0$/, "$1");
-/** The status line: words always, and a tone the page shows as a glyph (busy, ok, warn, danger). */
+/** A price in plain words, as catalog.ts's priceWords says it (that module reaches the disk, so it is not bundled here). */
+const words = (usd: number): string => (usd <= 0 ? "Free" : usd < 0.01 ? "under a cent" : "about $" + usd.toFixed(2));
+const PLAY_GLYPH = "\u{25B6}\u{FE0E}";
+/** The page's own line under the Make button, for what is not about the sound: pricing, making, errors. */
+const note = (text: string, tone?: "busy" | "ok" | "warn" | "danger"): void => {
+  const s = $("note");
+  s.textContent = text;
+  if (tone === undefined) s.removeAttribute("data-tone");
+  else s.setAttribute("data-tone", tone);
+};
+/** The dock's status line, about the sound only: words always, and a tone the page shows as a glyph (busy, ok, warn, danger). */
 const say = (text: string, tone?: "busy" | "ok" | "warn" | "danger"): void => {
   const s = $("status");
   s.textContent = text;
@@ -91,11 +102,7 @@ function sceneChoice(): { scene?: number; sentences?: string[] } {
 
 async function loadVoices(): Promise<void> {
   voices = await call<Voices>("/api/voices");
-  const spent = " Spent today " + usd(voices.spentTodayUsd) + " of the $" + voices.capUsd.toFixed(2) + " daily cap.";
-  const none = voices.keys.every((k) => !k.set);
-  $("keys").textContent = none
-    ? "No paid voice key is set, so only this Mac's voices work." + spent
-    : "Keys: " + voices.keys.map((k) => k.variable + (k.set ? " is set" : " is not set")).join("; ") + "." + spent;
+  showKeys();
   const select = $("scene") as HTMLSelectElement;
   if (select.options.length === 0) {
     for (const s of voices.scenes) select.add(new Option(s.index + 1 + ". " + s.title, String(s.index)));
@@ -103,15 +110,16 @@ async function loadVoices(): Promise<void> {
   }
 }
 
-/** The small line under a voice's name: language, model, and the sample's price or the key it lacks. */
-function metaText(r: Row): string {
-  const parts = [r.language, r.modelLabel];
-  const s = samplePrices.get(r.voice);
-  if (!r.available && r.keyVariable !== null) parts.push("needs " + r.keyVariable);
-  else if (!r.free && s !== undefined) parts.push("sample " + money(s.estimateUsd));
-  // The id, last and small: the name above is the one a person reads.
-  if (!r.free) parts.push(r.voice);
-  return parts.join(" · ");
+/** One plain line above the steps: today's spending when there is any, and which voices are off and why. */
+function showKeys(): void {
+  const parts: string[] = [];
+  if (voices !== null && voices.spentTodayUsd > 0) parts.push("Spent today: " + words(voices.spentTodayUsd) + " of the $" + voices.capUsd.toFixed(2) + " daily limit.");
+  const off = new Set((current?.rows ?? []).filter((r) => !r.available).map((r) => r.provider));
+  if (off.has("openai") && off.has("openrouter")) parts.push("Paid voices are off: they need an OpenAI or OpenRouter key on the Mac.");
+  else if (off.has("openai")) parts.push("OpenAI voices are off: they need an OpenAI key on the Mac.");
+  else if (off.has("openrouter")) parts.push("Kokoro and Qwen3 TTS voices are off: they need an OpenRouter key on the Mac.");
+  $("keys").textContent = parts.join(" ");
+  $("keys").hidden = parts.length === 0;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = ""): HTMLElementTagNameMap[K] {
@@ -121,29 +129,35 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
   return e;
 }
 
-/** One voice, one compact row: name and details left, the scene's cost and the buttons right. */
+/** The small line under a voice's name: its accent in words, then its model, which a phone leaves out so nothing is cut. */
+function metaLine(r: Row): HTMLSpanElement {
+  const meta = el("span", "v-meta", r.accent);
+  meta.append(el("span", "v-model", " · " + r.modelName));
+  return meta;
+}
+
+/** One voice, one compact row: name and accent left, the scene's cost and the buttons right. */
 function voiceRow(r: Row, order: number, recommended: boolean): HTMLLIElement {
   const li = el("li", "h-row v-row");
   li.dataset.voice = r.voice;
   li.dataset.order = String(order);
   li.dataset.filter = filterKeys(r.provider, r.language, recommended);
   const main = el("div", "v-main");
-  main.append(el("span", "v-name", r.voiceName), el("span", "v-meta", metaText(r)));
-  const price = el("span", "v-price", r.free ? "Free" : (r.price?.unverified ? "~" : "") + money(r.estimateUsd));
-  if (r.price?.unverified) price.append(el("span", "h-sr", " (a price reported by a reader, not checked)"));
+  main.append(el("span", "v-name", r.voiceName), metaLine(r));
+  const price = el("span", "v-price", words(r.estimateUsd));
   const act = el("div", "v-act");
   const s = samplePrices.get(r.voice);
-  const samplePrice = r.free ? " (free)" : s === undefined ? "" : " for " + money(s.estimateUsd);
-  const sample = el("button", "h-btn h-btn--quiet", "Sample");
+  const samplePrice = s === undefined ? "" : ", " + words(s.estimateUsd);
+  const sample = el("button", "h-btn h-btn--quiet v-play");
+  sample.append(el("span", "", PLAY_GLYPH));
+  sample.firstElementChild?.setAttribute("aria-hidden", "true");
   sample.type = "button";
   sample.dataset.action = "sample";
-  sample.disabled = !r.available;
-  sample.setAttribute("aria-label", "Hear a sample of " + r.voiceName + ", " + r.modelLabel + samplePrice);
+  sample.setAttribute("aria-label", "Play a sample of " + r.voiceName + ", " + r.modelName + samplePrice);
   const use = el("button", "h-btn", "Use");
   use.type = "button";
   use.dataset.action = "use";
-  use.disabled = !r.available;
-  use.setAttribute("aria-label", "Use " + r.voiceName + ", " + r.modelLabel + ", for " + (r.free ? "free" : money(r.estimateUsd)));
+  use.setAttribute("aria-label", "Use " + r.voiceName + ", " + r.modelName + ", " + words(r.estimateUsd));
   act.append(sample, use);
   li.append(main, price, act);
   return li;
@@ -153,7 +167,8 @@ function renderPlan(plan: Plan): void {
   current = plan;
   const recommended = voices?.recommended ?? [];
   const rec = recommended.map((id) => plan.rows.find((r) => r.voice === id)).filter((r): r is Row => r !== undefined);
-  const ordered = [...rec.map((row) => ({ row, rec: true })), ...plan.rows.filter((r) => !recommended.includes(r.voice)).map((row) => ({ row, rec: false }))];
+  // A voice whose key is missing is not offered: the line above the steps says once which are off and why.
+  const ordered = [...rec.map((row) => ({ row, rec: true })), ...plan.rows.filter((r) => !recommended.includes(r.voice)).map((row) => ({ row, rec: false }))].filter((x) => x.row.available);
   rowsByVoice = new Map(plan.rows.map((r) => [r.voice, r]));
   const list = $("rows");
   list.replaceChildren(...ordered.map((x, i) => voiceRow(x.row, i, x.rec)));
@@ -166,7 +181,13 @@ function renderPlan(plan: Plan): void {
   showCounts($("others"), list);
   if (playing !== null) markPlaying(document, playing.voice, playing.name, playing.model);
   ($("others") as HTMLDetailsElement).open = chosen === null;
+  // Every voice at the same price in words ("under a cent"): said once above, not on every row.
+  const prices = new Set(ordered.map((x) => words(x.row.estimateUsd)));
+  const same = prices.size === 1 ? [...prices][0]! : null;
+  $("plan").classList.toggle("no-prices", same !== null);
+  $("plan-sum").textContent = same === null ? "Prices are for this whole scene." : same === "Free" ? "Every voice here is free." : "Each voice costs " + same + " for this scene.";
   $("plan").hidden = false;
+  showKeys();
   updateMake();
 }
 
@@ -174,16 +195,16 @@ let rowsByVoice = new Map<string, Row>();
 
 function updateMake(): void {
   const button = $("make") as HTMLButtonElement;
-  // What this scene is, and where its text would go with the voice to make with.
-  const scene = current === null ? "" : "This scene: " + current.sentences.length + " sentences, " + current.characters + " characters; prices are for all of it.";
-  $("plan-sum").textContent = scene + (chosen === null ? "" : " " + chosen.where);
+  // The details, behind About these prices: the scene's size and where the text would go with the voice to make with.
+  const scene = current === null ? "" : "This scene has " + current.sentences.length + " sentences, " + current.characters + " characters.";
+  $("plan-where").textContent = scene + (chosen === null ? "" : " " + chosen.where);
   if (chosen === null) {
     button.disabled = true;
     button.textContent = "Choose a voice below";
     return;
   }
   button.disabled = false;
-  button.textContent = chosen.free ? "Make with " + chosen.voiceName + " (free, on this Mac)" : "Make with " + chosen.voiceName + " for " + money(chosen.estimateUsd);
+  button.textContent = "Make with " + chosen.voiceName + " (" + (chosen.free ? "free" : words(chosen.estimateUsd)) + ")";
 }
 
 /** Makes this voice the one to make with: its row moves above the list, the one there before goes back. */
@@ -194,9 +215,9 @@ function use(r: Row): void {
   applyVoiceFilter(list, filterKey);
   showCounts($("others"), list);
   updateMake();
-  // The pressed Use button left with its row; focus goes to the button it filled in, without scrolling to it.
+  note("");
+  // The pressed Use button left with its row; focus goes to the button it filled in, which names the voice.
   $("make").focus({ preventScroll: true });
-  say(r.voiceName + " is the voice to make with. Its button is at the top of step 2.", "ok");
 }
 
 async function sample(r: Row, button: HTMLButtonElement): Promise<void> {
@@ -209,7 +230,7 @@ async function sample(r: Row, button: HTMLButtonElement): Promise<void> {
     say("Making a sample with " + r.voiceName + "...", "busy");
     // One player, in the dock: this press stops the voice before and marks this row, in place. Nothing scrolls,
     // nothing is redrawn, and focus stays on the pressed button.
-    playing = { voice: r.voice, name: r.voiceName, model: r.modelLabel };
+    playing = { voice: r.voice, name: r.voiceName, model: r.modelName };
     markPlaying(document, playing.voice, playing.name, playing.model);
     // No await before this: the player starts the audio element inside this tap, then plays the clip when it comes.
     await samplePlayer.play("a sample of " + r.voiceName, async () => {
@@ -226,15 +247,15 @@ async function sample(r: Row, button: HTMLButtonElement): Promise<void> {
 
 async function showPlan(): Promise<void> {
   try {
-    say("Pricing every voice for this scene...", "busy");
+    note("Pricing every voice for this scene...", "busy");
     const plan = await call<Plan>("/api/narration/plan", sceneChoice());
     const first = (plan.sentences[0] ?? "").slice(0, 300);
     const priced = await call<Plan>("/api/narration/plan", { sentences: [first] });
     samplePrices = new Map(priced.rows.map((x) => [x.voice, x]));
     renderPlan(plan);
-    say(chosen === null ? "Choose a voice under Other voices." : "Ready: " + chosen.voiceName + ". Other voices are below it.");
+    note(chosen === null ? "Choose a voice under Other voices." : "");
   } catch (e) {
-    say("Could not price the voices: " + (e as Error).message, "danger");
+    note("Could not price the voices: " + (e as Error).message, "danger");
   }
 }
 
@@ -259,7 +280,7 @@ async function make(): Promise<void> {
   $("making").hidden = false;
   try {
     const started = await call<{ id: string }>("/api/narration/make", { ...sceneChoice(), voice: row.voice, confirm: { estimateUsd: row.estimateUsd } });
-    say("Making the narration, one sentence at a time...", "busy");
+    note("Making the narration, one sentence at a time...", "busy");
     let job: Job;
     for (;;) {
       job = await call<Job>("/api/narration/" + started.id);
@@ -276,11 +297,11 @@ async function make(): Promise<void> {
     }
     if (job.state === "failed" || job.made === undefined) throw new Error(job.error ?? "the narration failed");
     play(sceneFor(plan), job.made.narration);
-    showReceipt(job.made.receipt);
-    say("Made. Press Play on the player to hear the scene.", "ok");
+    showReceipt(job.made.receipt, row);
+    note("Made. Press Play on the player to hear the scene.", "ok");
     await loadVoices();
   } catch (e) {
-    say("Not made: " + (e as Error).message, "danger");
+    note("Not made: " + (e as Error).message, "danger");
     // A changed estimate: show the new figures so the person can look again.
     const reason = (e as { body?: { reason?: string } }).body?.reason;
     if (reason === "estimate-changed") await showPlan();
@@ -299,40 +320,35 @@ function play(scene: Scene, narration: NarrationResult): void {
   });
 }
 
-function showReceipt(receipt: Record<string, unknown>): void {
+/** The receipt, closed: its summary names the voice and the cost in words; the exact figures are inside. */
+function showReceipt(receipt: Record<string, unknown>, row: Row): void {
   const dl = $("receipt-list");
   dl.replaceChildren();
-  const add = (term: string, value: string) => {
-    const dt = document.createElement("dt");
-    dt.textContent = term;
-    const dd = document.createElement("dd");
-    dd.textContent = value;
-    dl.append(dt, dd);
-  };
+  const add = (term: string, value: string) => dl.append(el("dt", "", term), el("dd", "", value));
   const n = (k: string) => Number(receipt[k] ?? 0);
-  add("Voice", String(receipt.voice));
+  const charged = n("chargedUsd");
+  $("receipt-h").textContent = "Receipt: " + row.voiceName + ", " + (receipt.chargedBasis === "free" ? "free" : words(charged));
+  add("Voice", row.voiceName + " (" + row.modelName + ")");
   add("Where the text went", String(receipt.where));
-  add("Characters sent", String(n("charactersSent")));
-  add("Clips made", String(n("clipsMade")));
-  add("Clips reused", String(n("clipsReused")));
-  add("Seconds of audio", n("secondsOfAudio").toFixed(1));
-  add("Estimate you confirmed", usd(n("estimateShownUsd")));
-  add("Charged", usd(n("chargedUsd")) + (receipt.chargedBasis === "estimate" ? " (an estimate: the provider reports no charge)" : receipt.chargedBasis === "free" ? " (free)" : " (as the provider reported)"));
-  add("Note", String(receipt.note));
+  add("Sentences", n("clipsMade") + " made, " + n("clipsReused") + " reused; " + n("charactersSent") + " characters sent");
+  add("Length", n("secondsOfAudio").toFixed(1) + " seconds");
+  add(
+    "Cost",
+    receipt.chargedBasis === "free" ? "Free" : money(charged) + (receipt.chargedBasis === "estimate" ? ", an estimate: the provider reports no charge for speech" : ", as the provider reported"),
+  );
   $("receipt").hidden = false;
 }
 
 $("show").addEventListener("click", () => void showPlan());
 $("refresh").addEventListener("click", () => {
-  say("Reading OpenRouter's public model list...", "busy");
+  note("Reading OpenRouter's public model list...", "busy");
   void call<{ updated: string[]; unchanged: { model: string; reason: string }[] }>("/api/prices/refresh", {})
     .then(async (r) => {
-      const left = r.unchanged.map((u) => u.model + " (" + u.reason + ")").join(", ");
       // The plan is priced again first, so its own status line does not cover what the refresh found.
       if (current !== null) await showPlan();
-      say("Prices read: " + (r.updated.length === 0 ? "none updated" : r.updated.join(", ") + " updated") + (left ? "; kept as before: " + left : "") + ".", "ok");
+      note("Prices read: " + (r.updated.length === 0 ? "none changed" : r.updated.length + " changed") + (r.unchanged.length === 0 ? "" : "; " + r.unchanged.length + " kept as before") + ".", "ok");
     })
-    .catch((e: unknown) => say("Prices not read: " + (e as Error).message, "danger"));
+    .catch((e: unknown) => note("Prices not read: " + (e as Error).message, "danger"));
 });
 $("make").addEventListener("click", () => void make());
 $("plan").addEventListener("click", (event) => {
@@ -352,8 +368,16 @@ $("plan").addEventListener("click", (event) => {
   if (button.dataset.action === "use") use(r);
   else if (button.dataset.action === "sample") void sample(r, button);
 });
+// A scene from the list is priced at once; pasted sentences are priced when the person asks.
 $("scene").addEventListener("change", () => {
-  $("paste-box").hidden = ($("scene") as HTMLSelectElement).value !== "paste";
-  $("plan").hidden = true;
+  const paste = ($("scene") as HTMLSelectElement).value === "paste";
+  $("paste-box").hidden = !paste;
+  $("plan").hidden = paste;
+  if (!paste) void showPlan();
 });
-void loadVoices().catch((e: unknown) => say("Could not read the voices: " + (e as Error).message, "danger"));
+void loadVoices()
+  .then(() => showPlan())
+  .catch((e: unknown) => {
+    $("keys").textContent = "Could not read the voices: " + (e as Error).message;
+    $("keys").hidden = false;
+  });

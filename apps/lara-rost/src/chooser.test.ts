@@ -39,18 +39,21 @@ test("the Host header must be the bound address and port", async () => {
   expect(hostHeaderFor("::1", 80)).toBe("[::1]:80");
 });
 
-test("the page has the three sentences, every group, unavailable keys by name, and a strict policy", async () => {
+test("the page has the sample, says once which voices are off and why in words, and has a strict policy", async () => {
   const { handle } = await setup();
   const response = await handle(get("/"));
   const html = await response.text();
   expect(html).toContain(SAMPLE_TEXT);
   expect(html).toContain("This Mac");
-  expect(html).toContain("nothing leaves the Mac");
-  expect(html).toContain("send the text to OpenAI or, through OpenRouter, only to Together");
-  expect(html).toContain("<code>OPENAI_API_KEY</code>");
-  expect(html).toContain("<code>OPENROUTER_API_KEY</code>");
+  expect(html).toContain("Nothing leaves the Mac.");
+  expect(html).toContain("The text goes to OpenRouter and from there only to Together.");
+  // A voice whose key is missing is not offered with dead buttons: one plain line says which are off and why.
+  expect(html.split("need an OpenAI or OpenRouter key on the Mac").length).toBe(2);
+  expect(html).not.toContain('data-voice="openai:tts-1:nova"');
   expect(html).toContain("Eddy (English (UK))");
-  expect(html).toContain('data-voice="openai:tts-1:nova" data-name="Nova" disabled');
+  // No variable name, model slug, locale code or four-decimal price is shown; ids live only in data attributes.
+  const visible = html.replace(/<[^>]*>/g, " ");
+  expect(visible).not.toMatch(/OPENAI_API_KEY|OPENROUTER_API_KEY|[a-z]+\/[a-z0-9.-]+|\ben_[A-Z]{2}\b|\$0\.\d{3}/);
   expect(html).toContain("No voice chosen yet.");
   const policy = response.headers.get("content-security-policy") ?? "";
   expect(policy).toContain("default-src 'none'");
@@ -116,11 +119,11 @@ test("choosing writes the settings file and the page shows it", async () => {
   const r = await handle(post("/api/choose", { voice: "mac:Samantha", speed: 1.1 }, { origin: `http://${HOST}` }));
   expect(r.status).toBe(200);
   expect(await readChoice(settingsPath)).toEqual({ voice: "mac:Samantha", speed: 1.1, chosenAt: "2026-12-18T12:00:00.000Z" });
-  expect(await (await handle(get("/"))).text()).toContain("Chosen voice: Samantha (macOS say), speed 1.1.");
+  expect(await (await handle(get("/"))).text()).toContain("Chosen voice: Samantha (Mac voice), speed 1.1.");
   expect((await handle(post("/api/choose", { voice: "mac:Nobody", speed: 1 }))).status).toBe(400);
 });
 
-test("the reader's ranked voices come first and are what the page opens on, each with its price", async () => {
+test("the reader's ranked voices that can speak come first and are what the page opens on, each with its price in words", async () => {
   const { handle } = await setup({ OPENROUTER_API_KEY: "k" });
   const html = await (await handle(get("/"))).text();
   const rows = [...html.matchAll(/<li class="h-row v-row" data-voice="([^"]+)" data-order="(\d+)" data-filter="([^"]*)"( hidden)?>([\s\S]*?)<\/li>/g)];
@@ -128,29 +131,30 @@ test("the reader's ranked voices come first and are what the page opens on, each
   expect(rec.map((m) => m[1])).toEqual([
     "openrouter:hexgrad/kokoro-82m:af_heart",
     "openrouter:hexgrad/kokoro-82m:bm_george",
-    "openai:gpt-4o-mini-tts:marin",
-    "openai:gpt-4o-mini-tts:cedar",
     "openrouter:qwen/qwen3-tts-1.7b:ryan",
     "openrouter:qwen/qwen3-tts-1.7b:serena",
     "mac:Samantha",
     "mac:Allison (Enhanced)",
   ]);
   // They come first, and only they are shown when the page opens.
-  expect(rec.map((m) => Number(m[2]))).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+  expect(rec.map((m) => Number(m[2]))).toEqual([0, 1, 2, 3, 4, 5]);
   expect(rows.filter((m) => m[4] === undefined).map((m) => m[1])).toEqual(rec.map((m) => m[1]));
   const section = rec.map((m) => m[5]).join("\n");
-  expect(section).toContain("$0.011");
-  expect(section).toContain("$0.054");
-  expect(section).toContain("Free");
-  expect(section).toContain("~$0.081<span class=\"h-sr\"> (an estimate)</span>");
-  expect(section).toContain("ends 6 Jan 2027");
-  // OpenAI has no key in this setup: its rows say so and their buttons are off.
-  expect(section).toContain("needs OPENAI_API_KEY");
-  expect(section).toContain('data-voice="openai:gpt-4o-mini-tts:marin" data-name="Marin" disabled');
-  // Each voice by the name a person reads; its id only in the small details line under it.
-  const names = rec.map((m) => /<span class="v-name">([^<]*)<\/span><span class="v-meta">([^<]*)<\/span>/.exec(m[5]!)!);
-  expect(names.map((n) => n[1])).toEqual(["Heart", "George", "Marin", "Cedar", "Ryan", "Serena", "Samantha", "Allison (Enhanced)"]);
-  expect(names[0]![2]).toBe("en_US · Kokoro 82M, served by Together · openrouter:hexgrad/kokoro-82m:af_heart");
+  expect(section).toContain('<span class="v-price">about $0.01</span>');
+  expect(section).toContain('<span class="v-price">about $0.05</span>');
+  expect(section).toContain('<span class="v-price">Free</span>');
+  // OpenAI has no key in this setup: its voices are not offered, and one line says so.
+  expect(section).not.toContain("openai:");
+  expect(html).toContain("OpenAI voices are off: they need an OpenAI key on the Mac.");
+  // Each model once, behind About these voices, with its price and the OpenAI end date.
+  expect(html).toContain("<dt>OpenAI</dt><dd>about $0.08 an explainer (an estimate).");
+  expect(html).toContain("OpenAI ends these voices on 6 January 2027.");
+  // Each voice by the name a person reads, its accent in words and its model (which a phone leaves out); the id in no text.
+  const names = rec.map((m) => /<span class="v-name">([^<]*)<\/span><span class="v-meta">([^<]*<span class="v-model">[^<]*)<\/span>/.exec(m[5]!)!);
+  expect(names.map((n) => n[1])).toEqual(["Heart", "George", "Ryan", "Serena", "Samantha", "Allison (Enhanced)"]);
+  expect(names[0]![2]).toBe('US English<span class="v-model"> · Kokoro');
+  expect(names[1]![2]).toBe('UK English<span class="v-model"> · Kokoro');
+  expect(names[2]![2]).toBe('Many languages<span class="v-model"> · Qwen3 TTS');
   expect(section).not.toContain('data-name="af_heart"');
   expect(recommendedVoices([])).toEqual([]);
 });

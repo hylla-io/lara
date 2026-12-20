@@ -5,7 +5,7 @@
  * what is offered and checks every change; nothing here invents a model or a price.
  */
 import { thinkWords } from "lara-delat";
-import { dollars, modelWords, providerWords } from "./settings-data.ts";
+import { costWords, modelWords, plainPrice, providerWords } from "./settings-data.ts";
 
 export const API_MODELS = "/api/models";
 
@@ -146,34 +146,42 @@ export function parseModels(v: unknown): JobView[] {
 }
 
 /** A model as a person reads it: the catalog's name, or the id in words ("Qwen 3.8 27B"). */
-export const modelName = (model: string, name: string | null = null): string => name ?? (model.includes("/") ? modelWords(model) : model.charAt(0).toUpperCase() + model.slice(1));
+export const modelName = (model: string, name: string | null = null): string => name ?? modelWords(model);
 
-/** The price as shown beside a model: "$0.0045 a minute · checked 2026-12-20", "Price not known". */
+/** The price with the day it was read, for Details: "$0.0045 a minute · checked 2026-12-20", "Price not known". */
 export function priceWords(p: Price): string {
   if (p.kind !== "list" || p.checked === null) return p.words;
   return p.words + " · " + (p.unverified ? "reported " + p.checked + ", unverified" : "checked " + p.checked);
 }
 
-/** One spend, as a person reads it: "$0.0002", or "nothing yet", with calls of unknown cost said apart. */
-function oneSpend(s: Spend): string {
-  if (s.calls === 0) return "nothing yet";
-  const known = s.usd === null ? "cost not reported" : dollars(s.usd);
-  return s.unknownCalls > 0 && s.usd !== null ? known + " + " + s.unknownCalls + " not reported" : known;
+/** The price said once, plainly: "free", "on your Claude plan", "price not known", "under a cent a minute", "$4 per million characters". */
+export function priceShort(p: Price): string {
+  if (p.kind === "free") return "free";
+  if (p.kind === "subscription") return "on your Claude plan";
+  if (p.kind === "unknown") return "price not known";
+  return plainPrice(p.words);
 }
 
-/** "Today $0.0002 · this month $0.01"; the calls on a subscription said to be at list price; null when nothing is counted. */
+/**
+ * What a job has cost, only when it has cost something this month: "Spent this month: $0.04", "Spent this month: under
+ * a cent"; calls on the Claude plan said to be at list price. Null when nothing was spent: no "nothing yet" lines.
+ */
 export function spendWords(j: Pick<JobView, "spend">): string | null {
-  if (j.spend === null) return null;
-  const line = "Today " + oneSpend(j.spend.today) + " · this month " + oneSpend(j.spend.month);
-  const m = j.spend.month;
+  const m = j.spend?.month;
+  if (m === undefined || m.calls === 0) return null;
+  if (m.usd === null) return m.unknownCalls > 0 ? "Spent this month: cost not reported" : null;
+  if (m.usd <= 0 && m.unknownCalls === 0) return null;
+  const line = "Spent this month: " + costWords(m.usd) + (m.unknownCalls > 0 ? ", and " + m.unknownCalls + " not reported" : "");
   if (m.subscriptionCalls === 0) return line;
-  return line + (m.subscriptionCalls === m.calls ? " (list price; on your subscription)" : " (partly list price, on your subscription)");
+  return line + (m.subscriptionCalls === m.calls ? " at list price, on your Claude plan" : ", partly at list price on your Claude plan");
 }
 
-/** The summary under a job's title: "Qwen 3.8 27B · On your Mac, through OpenRouter". */
-export function summaryWords(j: Pick<JobView, "model" | "name" | "where" | "route">): string {
+/** The line under a job's title, at rest: the model and its price, once: "Qwen 3.8 27B · price not known". */
+export function summaryWords(j: Pick<JobView, "model" | "name" | "where" | "route" | "price">): string {
   if (j.model === null) return j.where;
-  return modelName(j.model, j.name) + (j.route === "catalog" ? "" : " · " + j.where);
+  const name = modelName(j.model, j.name);
+  if (j.route === "same-as-tutor") return name + " · same as the tutor";
+  return name + " · " + priceShort(j.price);
 }
 
 /** The price of a model on a route, from what the server offered; "Price not known" for a typed one. */

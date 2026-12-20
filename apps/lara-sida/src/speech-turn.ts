@@ -10,7 +10,7 @@
  *   leaves the box), the part dictation typed is fixed, and the fix replaces only that part.
  */
 import { type AudioClip, type Capture, type FixOutcome, type Mic, type MicConfig, type MicEffect, type MicEvent, type MicView, START, step, type TranscribeResult, view } from "tal";
-import { dictatedPart } from "./speech-data.ts";
+import { dictatedPart, NO_MICROPHONE } from "./speech-data.ts";
 
 /** The text box the words go into. */
 export interface TurnField {
@@ -80,7 +80,7 @@ export function createTurns(deps: TurnDeps): Turns {
     if (started) return;
     capture = deps.capture();
     if (capture === null) {
-      send(mic.phase.at === "asking-permission" ? { type: "permission", granted: false } : { type: "capture-failed", reason: "The microphone is not available here yet." });
+      send(mic.phase.at === "asking-permission" ? { type: "permission", granted: false } : { type: "capture-failed", reason: NO_MICROPHONE });
       return;
     }
     started = true;

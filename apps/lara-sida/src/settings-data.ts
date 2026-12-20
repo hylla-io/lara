@@ -81,10 +81,25 @@ export function parseOpenness(value: unknown): Openness {
   return { reader, math, limits: cap !== null && spent !== null ? { maxUsdPerDay: cap, spentUsdToday: spent } : null, embeddings: parseEmbeddings(o.embeddings) };
 }
 
-/** Dollars as a person reads them: cents, or four places when the sum is under a cent. */
+/** Dollars as a person reads them: cents, or four places when the sum is under a cent (for the exact figures behind a Details). */
 export function dollars(usd: number): string {
   if (usd > 0 && usd < 0.01) return "$" + usd.toFixed(4);
   return "$" + usd.toFixed(2);
+}
+
+/**
+ * A cost as said at the top of a page: "free" for nothing, "under a cent" below one cent, else cents ("$0.04") or
+ * dollars ("$1.20"). Never "$0.0000": the exact figure waits behind a Details.
+ */
+export function costWords(usd: number): string {
+  if (usd <= 0) return "free";
+  if (usd < 0.01) return "under a cent";
+  return "$" + usd.toFixed(2);
+}
+
+/** A price phrase made plain: each "$0.0045" under a cent says "under a cent" ("$0.0045 a minute" is "under a cent a minute"). */
+export function plainPrice(words: string): string {
+  return words.replace(/\$(\d+(?:\.\d+)?)/g, (all, n: string) => (Number(n) > 0 && Number(n) < 0.01 ? "under a cent" : all));
 }
 
 export interface SpendFacts {
@@ -97,21 +112,54 @@ export interface SpendFacts {
 export function spendFacts(limits: { readonly maxUsdPerDay: number; readonly spentUsdToday: number }): SpendFacts {
   const { maxUsdPerDay: cap, spentUsdToday: spent } = limits;
   const percent = cap > 0 ? Math.min(100, Math.round((spent / cap) * 100)) : 100;
-  return { spent: dollars(spent), cap: dollars(cap), percent };
+  // At the top of the page a sum under a cent says so ("Under a cent of $1.00"), never "$0.0005".
+  return { spent: spent > 0 && spent < 0.01 ? "Under a cent" : dollars(spent), cap: dollars(cap), percent };
 }
+
+/**
+ * The one table of names, used everywhere a model, a provider or a connection is shown: a person reads
+ * "DeepSeek V4.1 Flash", "OpenRouter", "Google AI Studio", never an id or a slug. A name not in the table is made from
+ * its id by the rules below (modelWords, providerWords).
+ */
+export const MODEL_NAMES: Readonly<Record<string, string>> = {
+  "qwen/qwen3.8-27b": "Qwen 3.8 27B",
+  "deepseek/deepseek-v4.1-flash": "DeepSeek V4.1 Flash",
+  "google/gemini-embedding-2": "Gemini Embedding 2",
+  "openai/whisper-large-v3": "Whisper large v3",
+  opus: "Opus",
+  sonnet: "Sonnet",
+  haiku: "Haiku",
+};
+export const PROVIDER_NAMES: Readonly<Record<string, string>> = {
+  openrouter: "OpenRouter",
+  "claude-code": "Claude Code",
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  wafer: "Wafer",
+  "sail-research": "Sail Research",
+  together: "Together",
+  "google-vertex": "Google Vertex",
+  "google-ai-studio": "Google AI Studio",
+  google: "Google",
+};
+/** Makers' own spelling of their names, for a model or provider not in the tables. */
+const BRANDS: Readonly<Record<string, string>> = { deepseek: "DeepSeek", openai: "OpenAI", openrouter: "OpenRouter", gpt: "GPT", ai: "AI", tts: "TTS", api: "API" };
 
 const KIND_WORDS: Readonly<Record<string, string>> = { openrouter: "OpenRouter", "claude-code": "Claude Code" };
 
 /** The kind as a name: OpenRouter, Claude Code, or the server's own word for a kind this page does not know. */
 export const kindName = (kind: string): string => KIND_WORDS[kind] ?? kind;
 
-const cap = (w: string): string => (w === "" ? w : w.charAt(0).toUpperCase() + w.slice(1));
+const cap = (w: string): string => (w === "" ? w : (BRANDS[w.toLowerCase()] ?? w.charAt(0).toUpperCase() + w.slice(1)));
 
 /**
- * A model id as a person reads it: "qwen/qwen3.8-27b" is "Qwen 3.8 27B", "google/gemini-2.5-flash"
- * is "Gemini 2.5 Flash", "haiku" is "Haiku". The maker before the slash and a ":variant" are left out.
+ * A model id as a person reads it: "qwen/qwen3.8-27b" is "Qwen 3.8 27B", "deepseek/deepseek-v4.1-flash" is
+ * "DeepSeek V4.1 Flash", "google/gemini-2.5-flash" is "Gemini 2.5 Flash", "haiku" is "Haiku". The table above first;
+ * else the maker before the slash and a ":variant" are left out.
  */
 export function modelWords(id: string): string {
+  const known = MODEL_NAMES[id] ?? MODEL_NAMES[id.toLowerCase()];
+  if (known !== undefined) return known;
   const name = (id.split("/").pop() ?? id).split(":")[0] ?? "";
   const words = name
     .split(/[-_\s]+/)
@@ -119,20 +167,34 @@ export function modelWords(id: string): string {
     .flatMap((w) => {
       // A size such as 27b or 8x7b reads in capitals.
       if (/^\d+(\.\d+)?(x\d+)?[bmk]$/i.test(w)) return [w.toUpperCase().replace("X", "x")];
+      // A version as v4.1 is one word: "V4.1".
+      if (/^v\d[\d.]*$/i.test(w)) return ["V" + w.slice(1)];
       // Letters then a version, as qwen3.8: two words.
       const m = /^([a-z]+)(\d[\d.]*)$/i.exec(w);
       return m ? [cap(m[1]!), m[2]!] : [cap(w)];
     });
-  return words.length > 0 ? words.join(" ") : id;
+  // Two numbers in a row are one version: "claude-haiku-5-5" is "Claude Haiku 5.5".
+  const merged: string[] = [];
+  for (const w of words) {
+    const last = merged[merged.length - 1];
+    if (last !== undefined && /^\d+$/.test(w) && /^\d+(\.\d+)*$/.test(last)) merged[merged.length - 1] = last + "." + w;
+    else merged.push(w);
+  }
+  return merged.length > 0 ? merged.join(" ") : id;
 }
 
-/** A provider's routing name as a name: "wafer" is "Wafer", "google-vertex" is "Google Vertex". */
+/** A provider's routing name as a name: "wafer" is "Wafer", "google-ai-studio" is "Google AI Studio". */
 export const providerWords = (slug: string): string =>
+  PROVIDER_NAMES[slug] ??
+  PROVIDER_NAMES[slug.toLowerCase()] ??
   slug
     .split(/[-_\s/]+/)
     .filter((w) => w !== "")
     .map(cap)
     .join(" ");
+
+/** A connection in ro by its name: a known provider's name as the company writes it ("openrouter" is "OpenRouter"), else the person's own name for it. */
+export const connectionWords = (name: string): string => PROVIDER_NAMES[name.toLowerCase()] ?? name;
 
 /** "a", "a and b", "a, b and c". */
 const listWords = (items: readonly string[]): string => (items.length <= 1 ? (items[0] ?? "") : items.slice(0, -1).join(", ") + " and " + items[items.length - 1]);

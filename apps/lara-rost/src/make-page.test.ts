@@ -12,6 +12,11 @@ test("the page names the keys line, the steps, and loads nothing from elsewhere"
   for (const want of ['id="keys"', 'id="show"', 'id="plan-sum"', 'id="pin"', "Choose a voice below", '<details class="h-details others" id="others"><summary>Other voices</summary>', 'role="status"', '<html lang="en">']) {
     expect([want, html.includes(want)]).toEqual([want, true]);
   }
+  // One filled primary button: Make. Show voices is gone (a scene is priced when chosen); pasted text has a plain button.
+  expect(html.match(/h-btn--primary/g)?.length).toBe(1);
+  expect(html).toContain('<button type="button" class="h-btn" id="show">Price these sentences</button>');
+  // No variable name or price figure in the page itself.
+  expect(html).not.toMatch(/_API_KEY|\$0\./);
   // No table: one compact row per voice, made by the script. One short sentence under the title.
   expect(html).not.toContain("<table");
   expect(/<p class="h-lede">([^<]*)<\/p>/.exec(html)?.[1]?.split(". ").length).toBe(1);

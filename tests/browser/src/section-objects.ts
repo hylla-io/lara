@@ -17,7 +17,7 @@ import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
-import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
+import { assert, eventually, noErrors, settle, Suite, watchPage } from "./harness.ts";
 import { chooseTool, draw, openMenu } from "./notebook.ts";
 import { startServer } from "./server.ts";
 import { type PenPoint, penLine, penLoop } from "./strokes.ts";
@@ -451,6 +451,10 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
               if (r.url().includes("/api/strokes")) strokeBytes += b.length;
             }, () => undefined);
           });
+          // Opening a page only reads: not one write (a section saved back, a view kept) goes out for merely looking.
+          const writes: string[] = [];
+          const onWrite = (q: { method(): string; url(): string }): void => void (q.method() !== "GET" && writes.push(q.method() + " " + q.url()));
+          page.on("request", onWrite);
           await page.goto(base + "/?page=" + pg + "&at=0,0,1");
           await eventually("the first ink on the paper", async () => page.evaluate(() => performance.getEntriesByName("lara-first-ink").length > 0), 20_000);
           await page.waitForLoadState("networkidle");
@@ -459,6 +463,9 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           const line = "page open, 300 converted sections of " + per + " strokes and 40 loose: " + (bytes / 1024).toFixed(0) + " KB from /api/ (" + (strokeBytes / 1024).toFixed(0) + " KB of strokes), first ink at " + firstInk.toFixed(0) + " ms; " + label;
           console.log("measured " + line);
           assert(label === "Canvas, 40 strokes, 300 sections", "the page loaded more than the ink that shows: " + label);
+          assert(await settle(page), "the page did not settle after opening");
+          page.off("request", onWrite);
+          assert(writes.length === 0, "opening the page wrote: " + writes.join(" "));
           assert(strokeBytes < 400 * 1024, "the page's strokes took " + strokeBytes + " bytes: the hidden ink came with it");
           await page.screenshot({ path: join(shots, "objects-held-300-open.png") });
           // Show my ink: that section's ink is fetched then, and only it; hidden again, it leaves the page.
@@ -485,6 +492,8 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           await page.locator("#card-h0").waitFor({ state: "hidden" });
           // The toggle's last PUT is on the server before the page is left (else leaving cancels it).
           await eventually("the result shown again, on the server", async () => (await regions(page, base, pg)).find((x) => x.id === "h0")?.show === "result", 15_000);
+          // The server holding it is not the page holding its answer: until the answer is in, the page says "saving", and leaving cancels the PUT.
+          assert(await settle(page), "the toggle's save was still unanswered on the page");
 
           // In the thick of the page (a section with sections all round it): no card button and no select action moves the view.
           await page.goto(base + "/?page=" + pg + "&at=1410,1145,1");
@@ -577,12 +586,12 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
             await page.goto(base + "/settings.html");
             await page.locator("#storage-kept").waitFor({ state: "visible" });
             const kept = (await page.textContent("#storage-kept-size")) ?? "";
-            assert(/^[\d.]+ (KB|MB) of 200 MB$/.test(kept), "the kept ink reads " + JSON.stringify(kept));
+            assert(/^[\d.]+ (KB|MB)$/.test(kept), "the kept ink reads " + JSON.stringify(kept));
             const line = (await page.textContent("#storage-kept-line")) ?? "";
             assert(/^(The original ink of \d+ converted sections?, kept out of sight\.( .+)?|No original ink is kept now: .+)$/.test(line), "the kept line reads " + JSON.stringify(line));
             const rows = await page.locator("#storage-rows dt").allTextContents();
             assert(JSON.stringify(rows) === JSON.stringify(["Notes", "Pictures", "Previews", "Explainers"]), "the rows are " + rows.join(", "));
-            assert((await page.textContent("#ink-cap-words")) === "200 MB, about 140 pages of writing", "the cap reads " + (await page.textContent("#ink-cap-words")));
+            assert((await page.textContent("#ink-cap-value")) === "200 MB" && (await page.textContent("#ink-cap-words")) === "About 140 pages of writing.", "the cap reads " + (await page.textContent("#ink-cap-value")) + " / " + (await page.textContent("#ink-cap-words")));
             for (const id of ["#ink-cap", "#ink-original"]) {
               const b = (await page.locator(id).boundingBox())!;
               assert(b.height >= 44, id + " is lower than 44 points: " + b.height);
@@ -603,7 +612,7 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
               await eventually("200 MB kept again", async () => (await settingsNow()).cap === 200);
               await page.selectOption("#ink-original", "1y");
               await eventually("a year kept", async () => (await settingsNow()).original === "1y");
-              assert((await page.textContent("#storage-said")) === "Original ink is kept for 1 year after converting.", "said " + (await page.textContent("#storage-said")));
+              assert((await page.textContent("#storage-said")) === "Saved.", "said " + (await page.textContent("#storage-said")));
               await page.selectOption("#ink-original", "30d");
               await eventually("30 days again", async () => (await settingsNow()).original === "30d");
               // A choice that keeps less asks once, with what it removes now (the Mac's preview, given here); Keep it changes nothing.
@@ -632,7 +641,7 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
               await page.locator("#ink-confirm").waitFor({ state: "visible" });
               await page.click("#ink-confirm-yes");
               await eventually("Do not keep it kept once asked", async () => (await settingsNow()).original === "0d");
-              await page.locator("#storage-said", { hasText: "Original ink is removed once converted, from a day from now." }).waitFor();
+              await page.locator("#storage-said", { hasText: "Saved. Converted ink goes a day from now." }).waitFor();
               await page.unroute(preview);
               await page.selectOption("#ink-original", "30d");
               await eventually("30 days once more", async () => (await settingsNow()).original === "30d");

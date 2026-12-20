@@ -10,6 +10,7 @@
  * result shown and the host's log holding the reader's canvas.region.state entry; the tutor's answer
  * streamed; with no connection, the one calm line; the Settings section.
  */
+import { rawIn } from "./settings-look.ts";
 import type { Browser, Page } from "playwright";
 import { join } from "node:path";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
@@ -17,7 +18,7 @@ import { chooseTool, draw, openCard } from "./notebook.ts";
 import { penLine } from "./strokes.ts";
 
 const UNREACHABLE = "the applet's server cannot be reached; check that Tailscale is on";
-const NO_CONNECTION_LINE = "Add a connection in ro's Settings › Applets to read handwriting with the Mac off.";
+const NO_CONNECTION_LINE = "To read handwriting with the Mac off, add a connection in ro under Settings › Applets.";
 /** Zephium's fixed words over a daily cap (BRIDGE.md), and the same sentence as the person reads it. */
 const OVER_CAP = "connections.request: this connection has made its requests for today; the cap resets at midnight, this device's time";
 const OVER_CAP_SHOWN = "This connection has made its requests for today; the cap resets at midnight, this device's time.";
@@ -195,6 +196,77 @@ async function hostPage(browser: Browser, state: HostState, viewport: { width: n
 
 const states = (s: HostState) => s.entries.filter((e) => e.kind === "canvas.region.state").map((e) => e.payload as Record<string, unknown>);
 
+// ---- the tutor with the Mac off: how it looks (its steps are the tutor and over-cap steps below) ----------------
+
+/** Words a person should never read: a model's id, a key's name, a lowercase service slug, a test fixture, "$0.0000". */
+const RAW_WORDS = [/\b[a-z0-9.-]+\/[a-z0-9.:-]+\b/, /\b[A-Z][A-Z0-9]*_API_KEY\b/, /\bopenrouter\b/, /\bfake-/, /\$0\.0000/];
+const rawWords = (text: string): string[] => RAW_WORDS.map((r) => r.exec(text)?.[0] ?? "").filter((w) => w !== "");
+
+/** The lowest contrast of the visible text matching sel against what is behind it, and the visible filled (primary) buttons. */
+async function tutorLooks(page: Page, sel: string): Promise<{ contrast: number; primaries: number }> {
+  return page.evaluate((sel) => {
+    const rgb = (s: string): number[] => {
+      const m = /rgba?\(([^)]+)\)/.exec(s);
+      const p = m === null ? [0, 0, 0, 0] : m[1]!.split(/[ ,/]+/).filter((x) => x !== "").map(Number);
+      return [p[0]!, p[1]!, p[2]!, p[3] ?? 1];
+    };
+    const lum = (c: number[]): number => {
+      const f = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * f(c[0]!) + 0.7152 * f(c[1]!) + 0.0722 * f(c[2]!);
+    };
+    const behind = (e: Element | null): number[] => {
+      for (let x = e; x !== null; x = x.parentElement) {
+        const c = rgb(getComputedStyle(x).backgroundColor);
+        if (c[3]! > 0.5) return c;
+      }
+      return rgb(getComputedStyle(document.body).backgroundColor);
+    };
+    const shown = (e: Element) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).visibility !== "hidden";
+    let contrast = 21;
+    for (const e of document.querySelectorAll(sel)) {
+      if (!shown(e)) continue;
+      const a = lum(rgb(getComputedStyle(e).color));
+      const b = lum(behind(e));
+      contrast = Math.min(contrast, (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05));
+    }
+    const primaries = [...document.querySelectorAll(".btn.primary")].filter(shown).length;
+    return { contrast, primaries };
+  }, sel);
+}
+
+/** The colours have settled (a change of light or dark eases in): no animation or transition is running. */
+const settled = (page: Page): Promise<unknown> => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
+
+/** One line of text: the element is no taller than one line and its padding. */
+async function oneLine(page: Page, sel: string): Promise<boolean> {
+  return page.locator(sel).evaluate((e) => {
+    const s = getComputedStyle(e);
+    return e.getBoundingClientRect().height <= parseFloat(s.lineHeight) * 1.5 + parseFloat(s.paddingTop) + parseFloat(s.paddingBottom) + parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth);
+  });
+}
+
+/** The tutor page with the Mac off, as a demanding eye checks it: one line, a plain footer, the box on the text column. */
+async function checkMacOffTutor(page: Page, width: number): Promise<void> {
+  const lede = (await page.textContent("#lede")) ?? "";
+  assert(lede === "The Mac is off. Answers can't use your notes.", "the Mac-off line: " + lede);
+  assert(await oneLine(page, "#lede"), "the Mac-off line is more than one line");
+  const goes = (await page.textContent(".xr-under .goes")) ?? "";
+  assert(/^Qwen 3\.8 27B answers on this device, through OpenRouter\. Up to [\d,]+ tokens a day\.$/.test(goes), "the footer: " + goes);
+  const body = await page.locator("body").innerText();
+  const raw = rawWords(body);
+  assert(raw.length === 0, "the page shows words no one should read: " + raw.join(", "));
+  assert(body.split("The Mac is off").length === 2, "the Mac-off line is said more than once");
+  assert(body.split("tokens a day").length === 2, "the limit is said more than once");
+  // The box's left edge on the text column (the title's), and fully on screen.
+  const h1 = (await page.locator(".tutor-page h1").boundingBox())!;
+  const field = (await page.locator("#ask-form .field").boundingBox())!;
+  assert(Math.abs(field.x - h1.x) <= 2, "the box starts at " + field.x + ", the text column at " + h1.x);
+  assert(field.x >= 0 && field.x + field.width <= width, "the box is cut off: " + JSON.stringify(field));
+  const look = await tutorLooks(page, "#lede, .xr-under .goes, #thread .body");
+  assert(look.contrast >= 4.5, "text contrast " + look.contrast.toFixed(2));
+  assert(look.primaries === 1, "primary buttons shown: " + look.primaries);
+}
+
 export async function deviceModelSteps(suite: Suite, browser: Browser, base: string, shots: string): Promise<void> {
   for (const [name, viewport] of [["ipad", IPAD], ["phone", PHONE]] as const) {
     await suite.step(name + ": Mac off and a connection chosen: a marked section is read on the device, and the host's log holds the reader's entry", async () => {
@@ -236,7 +308,7 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       await close();
     });
 
-    await suite.step(name + ": Mac off: the tutor's answer streams in on the device and says what it cannot see", async () => {
+    await suite.step(name + ": Mac off: the tutor's answer streams in on the device; one line says the Mac is off, the footer names the model plainly", async () => {
       const state = new HostState();
       state.kv.set("lara.device.connection", JSON.stringify("openrouter"));
       const { page, close, raw } = await hostPage(browser, state, viewport);
@@ -252,13 +324,19 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       assert(sent.stream && sent.body.stream === true, "the tutor did not stream");
       assert(JSON.stringify(sent.body.messages).includes("Not available to you this time"), "the tutor was not told what it cannot see");
       assert(state.kv.has("lara.device.tutor"), "the conversation was not kept on the device");
-      await page.screenshot({ path: join(shots, name + "-device-tutor.png") });
+      await checkMacOffTutor(page, viewport.width);
+      assert(!(await page.isVisible("#mac-next")), "a next step shows while the tutor can answer");
+      await page.screenshot({ path: join(shots, name + "-light-device-tutor.png") });
+      await page.emulateMedia({ colorScheme: "dark" });
+      await settled(page);
+      await checkMacOffTutor(page, viewport.width);
+      await page.screenshot({ path: join(shots, name + "-dark-device-tutor.png") });
       assert(raw.length === 0, "the page reached /api/ without the host: " + raw.join(", "));
       noErrors(watch, name + " device tutor");
       await close();
     });
 
-    await suite.step(name + ": Mac off and over Zephium's daily cap: the tutor shows Zephium's one sentence as it is", async () => {
+    await suite.step(name + ": Mac off and over the daily cap: one plain line, the question kept; with no connection, one line and the next step", async () => {
       const state = new HostState();
       state.kv.set("lara.device.connection", JSON.stringify("openrouter"));
       state.refusal = OVER_CAP;
@@ -268,11 +346,53 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       await eventually("the Mac-off line", async () => ((await page.textContent("#lede")) ?? "").includes("The Mac is off."));
       await page.fill("#q", "What is a slope?");
       await page.keyboard.press("Enter");
-      await eventually("the sentence is shown", async () => ((await page.textContent("#off-words").catch(() => "")) ?? "") === OVER_CAP_SHOWN);
+      // Zephium's sentence (OVER_CAP_SHOWN) is said in plain words, with no unit and with when to ask again.
+      await eventually("the cap line is shown", async () => ((await page.textContent("#off-words").catch(() => "")) ?? "") === "Today's limit is reached. Ask again after midnight.");
+      assert(OVER_CAP_SHOWN.includes("midnight"), "the host's words changed");
       assert(await page.isVisible("#off"), "the sentence is hidden");
       assert(state.outside.length === 0, "something was sent over the cap");
       assert((await page.inputValue("#q")) === "What is a slope?", "the question was lost");
-      await page.screenshot({ path: join(shots, name + "-device-over-cap.png") });
+      // "Show me" sits in the footer's line, or starts the next line on the footer's left edge: never floating apart.
+      await page.locator("#explain").waitFor({ state: "visible" });
+      const goes = (await page.locator(".xr-under .goes").boundingBox())!;
+      const show = (await page.locator("#explain").boundingBox())!;
+      const sameRow = show.y < goes.y + goes.height && goes.y < show.y + show.height;
+      assert(sameRow || Math.abs(show.x - goes.x) <= 3, "Show me floats apart from the footer: " + JSON.stringify({ goes, show }));
+      assert(show.height >= 44 && show.x + show.width <= viewport.width, "Show me is small or cut off: " + JSON.stringify(show));
+      await checkMacOffTutor(page, viewport.width);
+      await page.screenshot({ path: join(shots, name + "-light-device-over-cap.png") });
+      await page.emulateMedia({ colorScheme: "dark" });
+      await settled(page);
+      await checkMacOffTutor(page, viewport.width);
+      await page.screenshot({ path: join(shots, name + "-dark-device-over-cap.png") });
+      await page.emulateMedia({ colorScheme: "light" });
+      // No connection chosen: one line ending in what to do, and that step as the one control.
+      state.kv.delete("lara.device.connection");
+      await page.reload();
+      await eventually("the choose line", async () => ((await page.textContent("#lede")) ?? "") === "The Mac is off. To ask from this device, choose a connection in Settings.");
+      const go = page.locator("#mac-next-go");
+      await go.waitFor({ state: "visible" });
+      assert(((await go.textContent()) ?? "") === "Choose a connection" && (await go.getAttribute("href")) === "/settings.html", "the next step: " + (await go.textContent()));
+      assert(!(await page.isVisible("#ask-form")), "the question box shows though nothing can be asked");
+      // No connection at all: the line names where to add one, once, and the step is to try again.
+      state.connections = [];
+      await page.reload();
+      await eventually("the add line", async () => /^The Mac is off\. To ask from this device, add a connection in ro's Settings\s›\sApplets\.$/.test((await page.textContent("#lede")) ?? ""));
+      await go.waitFor({ state: "visible" });
+      assert(((await go.textContent()) ?? "") === "Try again", "the next step: " + (await go.textContent()));
+      const goBox = (await go.boundingBox())!;
+      assert(goBox.height >= 44 && goBox.width >= 44, "the next step is under 44 points: " + JSON.stringify(goBox));
+      const body = await page.locator("body").innerText();
+      assert(body.split(/Settings\s›\sApplets/).length === 2, "the instruction is said more than once");
+      assert(rawWords(body).length === 0, "the page shows words no one should read: " + rawWords(body).join(", "));
+      await go.focus();
+      assert(await go.evaluate((e) => e.matches(":focus-visible") || getComputedStyle(e).outlineStyle !== "none"), "the next step shows no focus");
+      await page.screenshot({ path: join(shots, name + "-light-device-tutor-no-connection.png") });
+      await page.emulateMedia({ colorScheme: "dark" });
+      await settled(page);
+      await page.screenshot({ path: join(shots, name + "-dark-device-tutor-no-connection.png") });
+      await go.click();
+      await eventually("asked again", async () => ((await page.textContent("#lede")) ?? "").startsWith("The Mac is off."));
       noErrors(watch, name + " device over cap");
       await close();
     });
@@ -309,6 +429,9 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       await page.locator("#away-conns input").first().waitFor();
       await page.check("#away-conn-work");
       await eventually("the choice is kept in kv", async () => state.kv.get("lara.device.connection") === JSON.stringify("work"));
+      // A known connection by its company's name; the person's own name as it is.
+      assert(((await page.textContent('label[for="away-conn-openrouter"] b')) ?? "") === "OpenRouter" && ((await page.textContent('label[for="away-conn-work"] b')) ?? "") === "work", "the connections' names");
+      assert(((await page.textContent("#away-said")) ?? "") === "Saved.", "the choice is echoed: " + (await page.textContent("#away-said")));
       // The Mac off is no fault: Models says so, and lists this device's models under it, each named by its job, once.
       await eventually("the Mac-off line in Models", async () => (await page.isVisible("#models-failed")) && ((await page.textContent("#models-failed")) ?? "") === "The Mac is off. These are the models this device uses.");
       await eventually("this device's models under it", async () => (await page.locator("#models-away > #away-read-d").count()) === 1 && (await page.locator("#models-away > #away-tutor-d").count()) === 1);
@@ -342,13 +465,22 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       await page.fill("#away-cap", "150,000");
       await page.press("#away-cap", "Tab");
       await eventually("the cap is kept", async () => state.kv.get("lara.device.capTokens") === "150000");
-      await eventually("Lära's count is shown, named as Lära's", async () => ((await page.textContent("#away-used")) ?? "").startsWith("Lära's count: 0 of 150,000 tokens used today"));
-      // Zephium's own count and cap, from connections.usage.
+      // The limit is the field, shown with its thousands mark; the line under it says only what is used, and Saved.
+      await eventually("the count is shown", async () => ((await page.textContent("#away-used")) ?? "") === "Used today: 0.");
+      assert((await page.inputValue("#away-cap")) === "150,000", "the field reads " + (await page.inputValue("#away-cap")));
+      assert(((await page.textContent("#away-said")) ?? "") === "Saved.", "the limit is said again: " + (await page.textContent("#away-said")));
+      // ro's own limit, in one unit, said once.
       const zephium = (await page.textContent("#away-spend")) ?? "";
-      assert(zephium.startsWith("ro's own count for this connection today: 1,234 of 2,000,000 tokens, 7 of 2,000 requests.") && zephium.includes("There is no cap in money"), "Zephium's line is " + JSON.stringify(zephium));
-      assert(((await page.textContent('label[for="away-cap"]')) ?? "").includes("Lära's own limit"), "the cap is not named as Lära's");
+      assert(zephium === "ro's own limit for this connection: 1,234 of 2,000,000 tokens used today.", "ro's line is " + JSON.stringify(zephium));
+      assert(((await page.textContent('label[for="away-cap"]')) ?? "").includes("Daily limit, in tokens"), "the limit's label");
+      const awayText = await page.locator("#away-sect").innerText();
+      assert(awayText.split("150,000").length === 1 && rawIn(awayText).length === 0, "the section repeats the limit or shows raw words: " + awayText);
       await page.locator("#away-sect").scrollIntoViewIfNeeded();
-      await page.screenshot({ path: join(shots, name + "-device-settings.png") });
+      await page.screenshot({ path: join(shots, name + "-light-device-settings.png") });
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
+      await page.screenshot({ path: join(shots, name + "-dark-device-settings.png") });
+      await page.emulateMedia({ colorScheme: "light" });
       // The Mac answers, but badly: that is said, and the device's models stay in reach under When the Mac is off.
       state.macModels = { status: 500, body: JSON.stringify({ error: "store", message: "the models could not be read" }) };
       await page.reload();

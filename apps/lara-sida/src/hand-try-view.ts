@@ -16,7 +16,7 @@ import { inkPath, svgEl } from "./hand-ink.ts";
 import { mathInHand } from "./hand-math.ts";
 import type { HandHost } from "./hand-review-view.ts";
 import { writtenSvg } from "./hand-review-view.ts";
-import { type PenProfile, PEN_PRESSURES, penWords, PRESSURE_WORDS, strokeStyle } from "./pen-profile.ts";
+import { type PenProfile, PEN_PRESSURES, PRESSURE_WORDS, strokeStyle } from "./pen-profile.ts";
 import { penPanel } from "./tool-panels.ts";
 import { mountPadTurn, type PadTurn, sheetOffset, strokeOnSheet } from "./pad-turn.ts";
 
@@ -28,27 +28,39 @@ interface Control {
   readonly id: SettingId;
   readonly label: string;
   readonly step: number;
-  readonly words: (v: number) => string;
+  /** Five words from the low end of the range to the high, said for where the value sits: no units, no figures. */
+  readonly scale?: readonly [string, string, string, string, string];
+  /** Words of its own, where a figure is a plain word ("5° forward"). */
+  readonly words?: (v: number) => string;
 }
 
 const CONTROLS: readonly Control[] = [
-  { id: "letterGap", label: "Space between letters", step: 0.005, words: (v) => v.toFixed(3) + " em" },
-  { id: "wordGap", label: "Space between words", step: 0.01, words: (v) => v.toFixed(2) + " em" },
-  { id: "size", label: "Size", step: 1, words: (v) => Math.round(v) + "" },
-  { id: "slant", label: "Slant", step: 0.5, words: (v) => v + "°" },
-  { id: "baselineWander", label: "Drift off the line", step: 0.002, words: (v) => v.toFixed(3) + " em" },
-  { id: "jitterScale", label: "Looseness", step: 0.05, words: (v) => (v === 0 ? "as neat as can be" : v.toFixed(2) + " times") },
+  { id: "letterGap", label: "Space between letters", step: 0.005, scale: ["Very close", "Close", "Medium", "Wide", "Very wide"] },
+  { id: "wordGap", label: "Space between words", step: 0.01, scale: ["Very close", "Close", "Medium", "Wide", "Very wide"] },
+  { id: "size", label: "Size", step: 1, scale: ["Very small", "Small", "Medium", "Large", "Very large"] },
+  { id: "slant", label: "Slant", step: 0.5, words: (v) => (v === 0 ? "Upright" : Math.abs(v) + "° " + (v > 0 ? "forward" : "back")) },
+  { id: "baselineWander", label: "Drift off the line", step: 0.002, scale: ["None", "A little", "Some", "A lot", "Very much"] },
+  { id: "jitterScale", label: "Looseness", step: 0.05, scale: ["Very neat", "Neat", "Natural", "Loose", "Very loose"] },
 ];
+
+/** A value in words: the control's own, or the scale's word for where it sits in the range. */
+export function controlWords(c: Pick<Control, "scale" | "words">, v: number, range: { readonly min: number; readonly max: number }): string {
+  if (c.words) return c.words(v);
+  const scale = c.scale ?? ["", "", "", "", ""];
+  const f = (v - range.min) / Math.max(1e-9, range.max - range.min);
+  return scale[Math.max(0, Math.min(4, Math.floor(f * 5)))]!;
+}
 
 export function mountTry(root: HTMLElement, host: HandHost): { show(): void } {
   let seed = 7;
   const line = el("figure", { class: "try-fig" });
   const para = el("figure", { class: "try-fig" });
   const maths = el("figure", { class: "try-fig" });
-  const again = el("button", { class: "btn", text: "Write it again", attrs: { type: "button" } });
-  const undo = el("button", { class: "btn quiet", text: "Undo", attrs: { type: "button" } });
-  const rows = CONTROLS.map((c) => {
-    const spec = SETTINGS.find((s) => s.id === c.id)!;
+  const again = el("button", { class: "btn", text: "Write again", attrs: { type: "button" } });
+  const undo = el("button", { class: "btn", text: "Undo", attrs: { type: "button" } });
+  const rows = CONTROLS.map((ctl) => {
+    const spec = SETTINGS.find((s) => s.id === ctl.id)!;
+    const c = { ...ctl, words: (v: number): string => controlWords(ctl, v, spec) };
     const input = el("input", { attrs: { type: "range", id: "try-" + c.id, min: String(spec.min), max: String(spec.max), step: String(c.step) } });
     const out = el("span", { class: "num", attrs: { "aria-hidden": "true" } });
     input.addEventListener("input", () => {
@@ -101,15 +113,12 @@ export function mountTry(root: HTMLElement, host: HandHost): { show(): void } {
   return { show: draw };
 }
 
-/** The pen in one plain line, its width in points. */
-const summaryWords = (p: PenProfile): string => penWords(p) + ". Training and the notebook write with this pen.";
-
 const inkLine = (s: Stroke, profile: WidthProfile | undefined): string => strokePath(s, profile ? { profile } : {}).d;
 
 export interface PenHost {
   pen(): PenProfile;
   setPen(p: PenProfile): void;
-  /** Shown under the pen's summary: what a change did and its one offer (writing-offer.ts). */
+  /** Shown under the pad: what a change did and its one offer (writing-offer.ts). */
   readonly below?: HTMLElement;
   /**
    * The pad turns as the walk's page does (pad-turn.ts), from this angle, and a turn is kept here.
@@ -135,7 +144,6 @@ export function mountPen(root: HTMLElement, host: PenHost): { show(): void; hide
     setPen(p, done) {
       livePen = done ? null : p;
       if (done) set(p);
-      else summary.textContent = summaryWords(p);
     },
   });
   const press = seg("Pressure", PEN_PRESSURES, PRESSURE_WORDS, (pressure) => set({ ...host.pen(), pressure }));
@@ -154,23 +162,21 @@ export function mountPen(root: HTMLElement, host: PenHost): { show(): void; hide
   // A pad that turns holds a sheet that turns inside it; the strokes are kept upright on the sheet.
   const padSheet = host.turn ? el("div", { class: "pad-sheet" }, [padSvg]) : null;
   pad.append(padSheet ?? padSvg);
-  const clear = el("button", { class: "btn quiet", text: "Clear", attrs: { type: "button" } });
+  const clear = el("button", { class: "btn", text: "Clear", attrs: { type: "button" } });
   let turn: PadTurn | null = null;
   if (host.turn && padSheet) {
     const keep = host.turn;
     pad.classList.add("pad-stage");
     turn = mountPadTurn({ stage: pad, sheet: padSheet, keys: root, name: "Turn the pad", keep: (a) => keep.set(a), placed: () => redraw() });
   }
-  const summary = el("p", { class: "small muted", attrs: { role: "status" } });
+  // The controls show the pen as it is: no line repeats them; what a change did is said under the pad (host.below).
   root.replaceChildren(
     tipWidth.element,
     press.box,
     el("div", { class: "hand-slider" }, [el("label", { text: "Steady the line", attrs: { for: "pen-steady" } }), steady, steadyOut]),
-    el("p", { class: "small muted", text: "More steady smooths a shaky line; less draws every wobble at once, as written." }),
     aheadRow,
     pad,
     el("div", { class: "btns" }, [...(turn ? [turn.element] : []), clear]),
-    summary,
     ...(host.below ? [host.below] : []),
   );
   let strokes: Stroke[] = [];
@@ -205,7 +211,6 @@ export function mountPen(root: HTMLElement, host: PenHost): { show(): void; hide
     steadyOut.textContent = s;
     steady.setAttribute("aria-valuetext", s);
     ahead.setAttribute("aria-checked", String(p.predict));
-    summary.textContent = summaryWords(p);
   }
   clear.addEventListener("click", () => {
     strokes = [];

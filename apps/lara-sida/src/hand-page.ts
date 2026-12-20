@@ -14,7 +14,7 @@ import { writeAllCaps } from "./hand-caps.ts";
 import { type Edited, type Snapshot, undo as undoEdit } from "./hand-edit.ts";
 import { mountReview } from "./hand-review-view.ts";
 import { createHandSaver, LOCAL_KEY, type SaveState, saveStateText } from "./hand-save.ts";
-import { FITTED_BY, FITTED_SHAPE, handTitle, handTrail, type HandRoute, keyLabel, PLACE_LABEL, routeOf, startOffer } from "./hand-steps.ts";
+import { handTitle, handTrail, type HandRoute, keyLabel, LETTERS_LEDE, PLACE_LABEL, routeOf, startOffer } from "./hand-steps.ts";
 import { mountPen, mountTry } from "./hand-try-view.ts";
 import { mountWalk } from "./hand-walk-view.ts";
 import { addSamples, ownKeys, progressOf, progressText, publishedHand, readWalk, retrainLetters, startOver, walkPlan, walkTrainer, type WalkRecord } from "./hand-walk.ts";
@@ -298,8 +298,8 @@ const penView = mountPen(must<HTMLElement>("#pen"), {
 capsSwitches[0]?.closest(".hand-switch")?.after(capsSaid.element);
 
 const LEDE: Readonly<Record<string, string>> = {
-  hand: "Each shape " + FITTED_BY + " fitted from your writing. Open one to tweak it, or tell the agent what looks wrong.",
-  try: "Your hand writing a line, a paragraph and maths. Change the spacing beside it.",
+  hand: LETTERS_LEDE,
+  try: "Your hand writing a line, a paragraph and maths.",
   pen: "How the pen writes, in training and in the notebook, on all your devices.",
 };
 
@@ -320,8 +320,9 @@ function show(moved: boolean): void {
   drawRestart();
   if (route.place === "start") drawStart();
   else {
-    placeEyebrow.textContent = route.place === "hand" && route.key !== null ? FITTED_SHAPE : "";
-    placeEyebrow.hidden = placeEyebrow.textContent === "";
+    // No eyebrow over a letter: the trail already says where it is (My hand › Letters › a).
+    placeEyebrow.textContent = "";
+    placeEyebrow.hidden = true;
     placeHeading.textContent = route.place === "hand" && route.key !== null ? letterHeading(route.key) : PLACE_LABEL[route.place];
     placeLede.textContent = route.place === "hand" && route.key !== null ? "" : (LEDE[route.place] ?? "");
     placeLede.hidden = placeLede.textContent === "";

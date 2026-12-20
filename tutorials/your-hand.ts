@@ -16,7 +16,7 @@ export default tutorial({
   id: "your-hand",
   title: "Your hand, letter by letter",
   summary: "See each letter Lära fitted from your writing, change its shape, fix one part, and try your hand.",
-  tryIt: { href: "/hand.html#hand", label: "Open Your hand" },
+  tryIt: { href: "/hand.html#hand", label: "Open Letters" },
   device: "ipad",
   poster: 2,
   async setup(page, kit) {
@@ -50,7 +50,7 @@ export default tutorial({
     {
       beats: [
         {
-          say: "Your hand shows each letter Lära fitted from your writing.",
+          say: "Letters shows each letter Lära fitted from your writing.",
           hold: 300,
           do: async (page, kit) => {
             await kit.see(page.locator(".glyph-chip").first().locator(".."));
@@ -106,16 +106,16 @@ export default tutorial({
     {
       beats: [
         {
-          say: "To fix one part, tap Rub out and redraw.",
+          say: "To fix one part, tap Erase and redraw.",
           do: async (page, kit) => {
-            await kit.tap(page.getByRole("button", { name: "Rub out and redraw" }));
+            await kit.tap(page.getByRole("button", { name: "Erase and redraw" }));
             await page.locator(".glyph-redraw:not([hidden])").waitFor();
             // The whole of the redraw in sight, Use this too: the page moves up just enough.
             await page.locator(".glyph-redraw .btns").evaluate((e) => e.scrollIntoView({ block: "nearest", behavior: "instant" as ScrollBehavior }));
           },
         },
         {
-          say: "Rub out the part that is wrong.",
+          say: "Erase the part that is wrong.",
           do: async (page, kit) => {
             // One part of the letter's curve is rubbed out, then drawn again along the same curve, so the letter stays whole.
             part = await alongFit(kit, 0.3, 0.55);
@@ -127,7 +127,7 @@ export default tutorial({
         {
           say: "Draw it again, and tap Use this.",
           do: async (page, kit) => {
-            await kit.tap(page.getByRole("button", { name: "Draw", exact: true }));
+            await kit.tap(page.getByRole("button", { name: "Pen", exact: true }));
             // Played faster: the same curve as the rub, drawn while nothing is said.
             await acrossAt(kit, 2, ".glyph-fig", ...part);
             await kit.until("drawn again", async () => (await page.locator(".glyph-drawn path").count()) === 1);

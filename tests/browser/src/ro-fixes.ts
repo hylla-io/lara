@@ -215,7 +215,7 @@ export async function roFixesSteps(suite: Suite, browser: Browser, base: string,
       const { page, ctx } = await strictHostPage(browser, models.base, host, IPAD);
       const watch = watchPage(page);
       await page.goto(models.base + "/settings.html");
-      await page.locator("#speech-body .speech-sum").waitFor({ timeout: 10000 });
+      await page.locator("#speech-listeners").waitFor({ timeout: 10000 });
       await page.click("#speech-more > summary");
       const len = page.locator("#speech-len");
       await len.waitFor({ state: "visible" });

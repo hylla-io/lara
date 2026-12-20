@@ -225,7 +225,8 @@ export async function meaningSteps(suite: Suite, browser: Browser, shots: string
         await page.click("#setup > summary");
         await sw.click();
         await eventually("the switch is on", async () => (await sw.getAttribute("aria-checked")) === "true");
-        await page.locator("#meaning-said", { hasText: "Search by meaning is on." }).waitFor();
+        // The switch says it is on; no line repeats it.
+        assert(((await page.textContent("#meaning-said")) ?? "") === "", "a line repeats the switch: " + (await page.textContent("#meaning-said")));
         await eventually(
           "notes and concepts indexed",
           async () => {

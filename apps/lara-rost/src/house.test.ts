@@ -35,9 +35,9 @@ test("both pages link the house style first, and the make page serves it under /
   expect(chooser).toContain('<body class="h-app">');
   const make = renderMakePage();
   expect(make.indexOf('href="/make/house.css"')).toBeLessThan(make.indexOf('href="/make/app.css"'));
-  // the player sits in the stage frame, the receipt is a card
-  expect(make).toMatch(/<figure class="h-stage[^"]*"><div id="player"/);
-  expect(make).toContain('id="receipt" class="h-card');
+  // the player sits in the stage frame, the receipt is a closed disclosure
+  expect(make).toMatch(/<figure class="h-stage[^"]*"[^>]*><div id="player"/);
+  expect(make).toContain('<details id="receipt" class="h-details receipt" hidden>');
   const page = createMakePage({ check: accessCheck({ host: "127.0.0.1", port: 4557 }), script: "" });
   const r = page(new Request("http://127.0.0.1:4557/make/house.css", { headers: { host: "127.0.0.1:4557" } })) as Response;
   expect(r.headers.get("content-type")).toContain("text/css");

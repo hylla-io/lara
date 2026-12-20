@@ -11,6 +11,7 @@ import { onTheLine, promptText, stored, writeCurrent } from "./hand.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { openExamples } from "./paj.ts";
 import { checkKeyboard } from "./keyboard.ts";
+import { contrastAtLeast, noOverlap, noRawWords, noRingOnFocusedHeading, primaries, seenTimes, shotName } from "./hand-look.ts";
 
 const SIZES = [
   ["ipad", { width: 1180, height: 820 }, "light"],
@@ -24,6 +25,29 @@ const TWEAKS = {
   tweaks: [{ glyph: "LETTER", tweak: "wider", steps: 1 }, { glyph: null, tweak: "word-gap", steps: 1 }],
   cost: { usd: 0.0123, calls: 1, unknownCalls: 0, kind: "reported" },
 };
+
+/** The Mac's models as Settings shows them, for the two boxes that send: the agent on the page and the reader. */
+const MODELS = {
+  jobs: ["agent", "read"].map((job) => ({
+    job,
+    title: job === "agent" ? "The agent on the page" : "Reading your handwriting",
+    routes: [],
+    route: "openrouter",
+    where: "On your Mac, through OpenRouter",
+    model: job === "agent" ? "anthropic/claude-sonnet-5.5" : "qwen/qwen3.8-27b",
+    name: job === "agent" ? "Claude Sonnet 5.5" : null,
+    price: { kind: "list", words: "$3 in, $15 out per million tokens", checked: "2026-12-01" },
+    sends: job === "agent" ? "Your words and your hand's shapes go to Anthropic through OpenRouter." : "Your writing goes as a picture to Alibaba through OpenRouter.",
+    allowedProviders: [],
+    spend: null,
+    saved: true,
+    applies: "now",
+    editable: true,
+  })),
+};
+
+/** Text that must read on its ground on every hand page. */
+const READ = ".small, .muted, .lede, .eyebrow, .hand-slider label, .num, .sends-line, .row .t span, .traced-state, .walk-say";
 
 const noSideways = async (page: Page, where: string): Promise<void> => {
   const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
@@ -65,7 +89,8 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
     const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2, colorScheme });
     const page = await ctx.newPage();
     const watch = watchPage(page);
-    const shot = (what: string, full = true) => page.screenshot({ path: join(shots, name + "-" + what + ".png"), animations: "disabled", fullPage: full });
+    const shot = (what: string, full = true) => page.screenshot({ path: join(shots, shotName(viewport, colorScheme, what)), animations: "disabled", fullPage: full });
+    await page.route("**/api/models", (r) => (r.request().method() === "GET" ? r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(MODELS) }) : r.fallback()));
     const h1 = async (): Promise<string> => (await page.textContent("#place-h")) ?? "";
 
     await suite.step("hand " + name + ": the start: one action and three rows; which hand and all caps are not repeated there", async () => {
@@ -79,11 +104,18 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       await shot("hand-start");
       // Plain Lära on the start: handstil is named only over the one letter open.
       assert(!(await page.locator("#start").innerText()).includes("handstil"), "the start names handstil");
+      await noRawWords(page, "hand start");
+      await contrastAtLeast(page, READ, "hand start");
       await checkKeyboard(page, "hand start " + name);
-      for (const [href, heading] of [["#hand", "Your hand"], ["#try", "Try it"], ["#pen", "Pen and tip"]] as const) {
+      for (const [href, heading] of [["#hand", "Letters"], ["#try", "Try it"], ["#pen", "Pen and tip"]] as const) {
         await page.click('#start a.row[href="' + href + '"]');
         await eventually(heading, async () => (await h1()) === heading);
         assert((await page.locator(".bar .crumbs").innerText()).includes("My hand"), "the trail lost its way up");
+        // One name for each place: the trail never says it twice (My hand › Letters, not My hand › Your hand).
+        const crumbs = (await page.locator(".bar .crumbs").innerText()).split(/\s*›\s*|\n/).map((s) => s.trim()).filter((s) => s !== "");
+        assert(new Set(crumbs).size === crumbs.length && !crumbs.includes("Your hand"), "the trail: " + crumbs.join(" › "));
+        // The page put its focus on the heading, for a screen reader: no ring shows on it.
+        await noRingOnFocusedHeading(page, "#place-h", heading);
         await page.goBack();
         await page.locator("#start:not([hidden])").waitFor();
       }
@@ -142,6 +174,11 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       assert(seen.xh > 10 && seen.bottom > seen.base - seen.xh && seen.bottom < seen.base + seen.xh * 1.2, "the ink is not on the line: " + JSON.stringify(seen));
       await bigEnough(page, "the walk");
       await noSideways(page, "the walk");
+      // The prompt's band is its own: no ink, no tool and no button lies over it.
+      await noOverlap(page, ".walk-top", ".walk-ink path, #walk .toolpill, .walk-controls, .walk-pops > :not([hidden])", "the walk");
+      await noOverlap(page, "#walk .toolpill", ".walk-controls, .walk-line .walk-base", "the walk");
+      await primaries(page, 1, "the walk", "#walk");
+      await contrastAtLeast(page, READ, "the walk");
       await shot("hand-walk", false);
       const word = await promptText(page);
       await changed("the next prompt", () => promptText(page), () => page.click(".walk-next"));
@@ -156,17 +193,31 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
     await suite.step("hand " + name + ": a letter: the shape Lära (handstil) fitted over the writings; lean, undo, rub out and redraw", async () => {
       await page.goto(base + "/hand.html#hand");
       await page.locator(".glyph-chip").first().waitFor();
-      await noSideways(page, "your hand");
-      await bigEnough(page, "your hand");
+      await noSideways(page, "letters");
+      await bigEnough(page, "letters");
+      // What the box below sends, and where, is said once, by the model's name; the rest is behind Details.
+      await eventually("the model named", async () => /Claude Sonnet 5\.5/.test((await page.textContent(".agent .sends-line")) ?? ""));
+      await seenTimes(page, "Claude Sonnet 5.5", 1, "letters");
+      await seenTimes(page, /go(es)? to/, 1, "letters");
+      await noRawWords(page, "letters");
+      await contrastAtLeast(page, READ, "letters");
+      await primaries(page, 0, "letters");
       await shot("hand-hand");
-      // handstil is named once, on the letter's page; Your hand says plain Lära.
-      assert(!(await page.locator("body").innerText()).includes("handstil"), "Your hand names handstil");
+      // The details open on request: the route and the price list are there, and the way to change them.
+      await page.locator(".agent .sends-more summary").click();
+      const details = await page.locator(".agent .sends-body").innerText();
+      assert(/OpenRouter/.test(details) && /per million tokens/.test(details) && /Settings › Models/.test(details), "the details: " + details);
+      await page.locator(".agent .sends-more summary").click();
+      // "Lära (handstil)" is said once, where the fitted shapes are first shown, and on no letter's page.
+      await seenTimes(page, "Lära (handstil)", 1, "letters");
+      await seenTimes(page, "handstil", 1, "letters");
       letter = (await page.locator(".glyph-chip").first().textContent()) ?? "";
       await page.locator(".glyph-chip").first().click();
       await eventually("the letter", async () => (await h1()) === "Your " + letter);
-      assert((await page.textContent("#place-eyebrow")) === "The shape Lära (handstil) fitted", "the eyebrow: " + (await page.textContent("#place-eyebrow")));
-      const named = (await page.locator("body").innerText()).split("handstil").length - 1;
-      assert(named === 1, "the letter's page names handstil " + named + " times");
+      assert(await page.locator("#place-eyebrow").isHidden(), "an eyebrow over the letter: " + (await page.textContent("#place-eyebrow")));
+      await seenTimes(page, "handstil", 0, "a letter");
+      const crumbs = (await page.locator(".bar .crumbs").innerText()).split(/\s*›\s*|\n/).map((s) => s.trim()).filter((s) => s !== "");
+      assert(crumbs.at(-1) === letter && crumbs.includes("Letters") && !crumbs.includes("Your hand"), "the trail: " + crumbs.join(" › "));
       assert((await page.locator(".glyph-fig .glyph-fit").count()) > 0 && (await page.locator(".glyph-fig .glyph-sample").count()) > 0, "the writings or the fitted shape are not drawn");
       // One writing is covered by its own fit: the words never promise a grey line that cannot show.
       const writings = Number(/(\d+) writings/.exec((await page.locator(".glyph-fig").getAttribute("aria-label")) ?? "")?.[1] ?? 1);
@@ -174,6 +225,7 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       assert(writings === 1 ? !key.includes("grey") && key.includes("one writing") : key.includes("grey"), "the figure's words with " + writings + " writing(s): " + key);
       await bigEnough(page, "a letter");
       await noSideways(page, "a letter");
+      await contrastAtLeast(page, READ, "a letter");
       await shot("hand-letter");
       const fig = (): Promise<string> => page.locator(".glyph-fig").innerHTML();
       await page.focus("#glyph-slant");
@@ -185,14 +237,15 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       const undoBtn = page.locator(".hand-letter .btn", { hasText: /^Undo$/ });
       while (await undoBtn.isVisible()) await undoBtn.click();
       await eventually("undone", async () => ((await stored(page, base)).progress?.walk?.patches?.[letter] ?? []).length === 0, 10_000);
-      await page.getByRole("button", { name: "Rub out and redraw" }).click();
+      await page.getByRole("button", { name: "Erase and redraw" }).click();
       await page.locator(".glyph-redraw:not([hidden])").waitFor();
+      await primaries(page, 1, "erase and redraw");
       await page.evaluate(drag, { selector: ".glyph-fig", pointerType: "mouse" as const, id: 61, from: [0.3, 0.45], to: [0.7, 0.55] });
-      assert((await page.locator(".glyph-rub circle").count()) > 2, "rubbing out left no mark");
-      await page.getByRole("button", { name: "Draw", exact: true }).click();
+      assert((await page.locator(".glyph-rub circle").count()) > 2, "erasing left no mark");
+      await page.getByRole("button", { name: "Pen", exact: true }).click();
       await page.evaluate(drag, { selector: ".glyph-fig", pointerType: "pen" as const, id: 62, from: [0.3, 0.5], to: [0.7, 0.4] });
       assert((await page.locator(".glyph-drawn path").count()) === 1, "the redrawn part is not drawn");
-      await bigEnough(page, "rub out and redraw");
+      await bigEnough(page, "erase and redraw");
       await shot("hand-redraw");
       await page.getByRole("button", { name: "Use this" }).click();
       await eventually("the patch kept", async () => ((await stored(page, base)).progress?.walk?.patches?.[letter] ?? []).some((p) => typeof p === "object" && p !== null && "rubbed" in p), 10_000);
@@ -209,12 +262,28 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       assert((await page.locator(".agent-fig svg").count()) === 2, "no before and after");
       assert((await page.textContent(".agent-cost")) === "This cost about $0.01.", "the cost line: " + (await page.textContent(".agent-cost")));
       await eventually("the tweak kept", async () => ((await stored(page, base)).progress?.walk?.handEdits ?? []).length > 0, 10_000);
-      await bigEnough(page, "tell the agent");
-      await noSideways(page, "tell the agent");
+      // The reply is a card of its own, well apart from the line above it, with its Undo inside; the status says nothing more.
+      const line = (await page.locator(".agent .sends").boundingBox())!;
+      const card = (await page.locator(".agent-result").boundingBox())!;
+      assert(card.y - (line.y + line.height) >= 20, "the reply sits " + (card.y - (line.y + line.height)).toFixed(0) + " px under the line above it");
+      assert((await page.locator(".agent-result").getByRole("button", { name: "Undo this" }).count()) === 1, "Undo is not in the reply's card");
+      assert(((await page.textContent(".agent-status")) ?? "") === "", "the status repeats the card: " + (await page.textContent(".agent-status")));
+      await bigEnough(page, "describe a change");
+      await noSideways(page, "describe a change");
+      await noRawWords(page, "describe a change");
+      await contrastAtLeast(page, READ, "describe a change");
       await shot("hand-agent");
       await page.getByRole("button", { name: "Undo this" }).click();
       await page.locator(".agent-result").waitFor({ state: "hidden" });
       await eventually("the tweak undone", async () => ((await stored(page, base)).progress?.walk?.handEdits ?? []).length === 0, 10_000);
+      await page.unroute("**/api/hand/tweak");
+      // A cost under a cent is said in words, never as $0.0040.
+      await page.route("**/api/hand/tweak", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ...TWEAKS, cost: { ...TWEAKS.cost, usd: 0.004 }, tweaks: TWEAKS.tweaks.map((t) => ({ ...t, glyph: t.glyph === null ? null : letter })) }) }));
+      await page.getByRole("button", { name: "Ask" }).click();
+      await eventually("the small cost", async () => (await page.textContent(".agent-cost")) === "This cost under a cent.");
+      await noRawWords(page, "a cost under a cent");
+      await page.getByRole("button", { name: "Undo this" }).click();
+      await page.locator(".agent-result").waitFor({ state: "hidden" });
       await page.unroute("**/api/hand/tweak");
       // No agent model: the box says so, and the tools above still work.
       await page.route("**/api/hand/tweak", (r) => r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "no-agent", message: "the agent is not set up: no model chosen" }) }));
@@ -225,8 +294,8 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       assert(seen.length === 0, "tell the agent: " + seen.join("; "));
     });
 
-    await suite.step("hand " + name + ": Write it again opens the walk on that letter alone", async () => {
-      await page.getByRole("button", { name: "Write it again" }).click();
+    await suite.step("hand " + name + ": Write again opens the walk on that letter alone", async () => {
+      await page.getByRole("button", { name: "Write again" }).click();
       await page.locator("#walk:not([hidden])").waitFor();
       assert((await promptText(page)) === [letter, letter, letter].join(" "), "the walk asks for " + (await promptText(page)));
       await page.click(".walk-close");
@@ -240,11 +309,16 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       assert((await page.locator(".try-fig svg").count()) === 3, "not three pictures");
       await noSideways(page, "try it");
       await bigEnough(page, "try it");
+      // The spacing in words, not in units: "Wide", not "0.040 em" or "1.00 times".
+      const values = await page.locator("#try .num").allTextContents();
+      assert(values.length === 6 && values.every((v) => !/\bem\b|times|^\d+$/.test(v)), "the values: " + values.join(" | "));
+      await contrastAtLeast(page, READ, "try it");
+      await primaries(page, 0, "try it");
       await shot("hand-try");
       const figs = (): Promise<string> => page.locator(".try-figs").innerHTML();
       await page.focus("#try-wordGap");
       await changed("the word gap", figs, () => page.keyboard.press("ArrowRight"));
-      await changed("written again", figs, () => page.getByRole("button", { name: "Write it again" }).click());
+      await changed("written again", figs, () => page.getByRole("button", { name: "Write again" }).click());
       await page.locator("#try .btn", { hasText: /^Undo$/ }).click();
       await checkKeyboard(page, "try it " + name);
       noErrors(watch, "try it " + name);
@@ -269,6 +343,15 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       });
       await noSideways(page, "pen");
       await bigEnough(page, "pen");
+      // The controls show the pen as it is: no line under them says it again.
+      await seenTimes(page, "write with this pen", 0, "pen");
+      await seenTimes(page, "More steady smooths", 0, "pen");
+      // Line thickness, not "Width": one name per size.
+      assert((await page.textContent("#pen .size-label")) === "Line thickness", "the pen's size reads " + (await page.textContent("#pen .size-label")));
+      // One accent for every slider: the dragged one's fill is the ranges' accent.
+      const accents = await page.evaluate(() => ({ fill: getComputedStyle(document.querySelector("#pen .size-fill")!).backgroundColor, range: getComputedStyle(document.querySelector("#pen-steady")!).accentColor }));
+      assert(accents.fill === accents.range, "two accents on the pen's sliders: " + JSON.stringify(accents));
+      await contrastAtLeast(page, READ, "pen");
       await shot("hand-pen");
       await page.getByRole("button", { name: "Clear" }).click();
       await eventually("cleared", async () => (await page.locator(".pen-pad path").count()) === 0);

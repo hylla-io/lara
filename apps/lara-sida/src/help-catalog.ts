@@ -408,7 +408,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Talk instead of typing: the words land in the box, names from your page spelled right.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "0fff8dd4bddd08bced1a37eeda39b44dee3ff691b572d99144db712c460eb9da",
+    "hash": "ee8ef3d6dfbf7df02b5ea6b684ff97082660dda4e5c53a08a6d2572b773ed964",
     "estimateMs": 47938,
     "tryIt": {
       "href": "/settings.html#speech-sect",
@@ -528,8 +528,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Teach Lära your handwriting, word by word, so typed math can be shown in your own hand.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "5cac6516597e99d7f8173e2a60347af12cc70f795e5e7e162df2223d09ec9b57",
-    "estimateMs": 80424,
+    "hash": "3a71ac5a815754054170e239b1dfad3bbf1ac281bef2574994661229343d3e2d",
+    "estimateMs": 80788,
     "tryIt": {
       "href": "/hand.html",
       "label": "Open My hand"
@@ -541,7 +541,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Lära starts with the right hand and ordinary letters",
-        "say": "Lära starts with the right hand and ordinary letters. Change them any time under Your hand."
+        "say": "Lära starts with the right hand and ordinary letters. Change them any time under Letters."
       },
       {
         "title": "Tap Start training",
@@ -573,7 +573,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Stop whenever you like",
-        "say": "Stop whenever you like. The cross under Next stops here, and shows your hand, built from what you wrote."
+        "say": "Stop whenever you like. The cross at the top left stops here, and shows your hand, built from what you wrote."
       }
     ]
   },
@@ -584,16 +584,16 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "See each letter Lära fitted from your writing, change its shape, fix one part, and try your hand.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "5060ee82c1f91ced221465486f1a3fa82fb4ab91a8f146ae87424532d756c2e6",
-    "estimateMs": 36845,
+    "hash": "023e02936681a8a1cdc61eae4d6479e1518a1bd5891fc078f50613fd8f3fd912",
+    "estimateMs": 35755,
     "tryIt": {
       "href": "/hand.html#hand",
-      "label": "Open Your hand"
+      "label": "Open Letters"
     },
     "steps": [
       {
-        "title": "Your hand shows each letter Lära fitted from your writing",
-        "say": "Your hand shows each letter Lära fitted from your writing."
+        "title": "Letters shows each letter Lära fitted from your writing",
+        "say": "Letters shows each letter Lära fitted from your writing."
       },
       {
         "title": "Tap a letter to open it",
@@ -604,8 +604,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Lean, Roundness and Size change it. Undo takes each change back."
       },
       {
-        "title": "To fix one part, tap Rub out and redraw",
-        "say": "To fix one part, tap Rub out and redraw. Rub out the part that is wrong. Draw it again, and tap Use this."
+        "title": "To fix one part, tap Erase and redraw",
+        "say": "To fix one part, tap Erase and redraw. Erase the part that is wrong. Draw it again, and tap Use this."
       },
       {
         "title": "Try it shows a line, a paragraph and maths in your hand",
@@ -617,10 +617,10 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "id": "settings",
     "number": 14,
     "title": "Settings: models and costs",
-    "summary": "Choose the model for each job, see each price, and what leaves this computer.",
+    "summary": "Choose the model for each job, see each price, and what leaves this device.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "c6760a541f52f208c031bc68b6399c3bda6eaf5667e288cdf773e41a88a60d9b",
+    "hash": "ebcef92f534e5283524f8dcccbe213a7673d67fd11756aff07e5446c7b01bb48",
     "estimateMs": 52550,
     "tryIt": {
       "href": "/settings.html#models-sect",
@@ -636,8 +636,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Under Models, you choose the model for each job. Open the tutor, and it shows its price."
       },
       {
-        "title": "Reading, too, says where it runs",
-        "say": "Reading, too, says where it runs. One plain line says what is sent, and where."
+        "title": "Reading's Details say where it runs",
+        "say": "Reading's Details say where it runs. One plain line says what is sent, and where."
       },
       {
         "title": "Lära sends work only to the US and European companies…",

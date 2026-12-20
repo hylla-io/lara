@@ -64,8 +64,10 @@ test("trace runs the model's letters through handstil's fromTraced: samples in t
     chars.map((c) => ({ char: c.char, line: c.line, box: { x: c.box.x, y: c.box.y, width: c.box.w, height: c.box.h }, strokes: c.paths.map((p) => dedupe(p).map(([x, y]) => ({ x, y }))) })),
     { imageSize: { width: 1000, height: 500 }, metrics: (validateHand(HAND) as Hand).metrics },
   );
-  expect(JSON.parse(JSON.stringify(want.samples))).toEqual(r.body.samples as unknown[]);
-  const samples = r.body.samples as Array<{ index: number; char: string; sample: { strokes: unknown[]; baseline: number; xHeight: number } }>;
+  const samples = r.body.samples as Array<{ index: number; char: string; box?: unknown; sample: { strokes: unknown[]; baseline: number; xHeight: number } }>;
+  expect(JSON.parse(JSON.stringify(want.samples))).toEqual(samples.map(({ box: _box, ...s }) => s));
+  // Each sample says where its letter is on the photo, so the page can show the letter as it is there.
+  expect(samples.map((x) => x.box)).toEqual(samples.map((x) => chars[x.index]!.box));
   expect(samples.map((x) => [x.index, x.char])).toEqual([[0, "a"], [1, "b"], [3, "a"]]);
   expect(samples.every((x) => x.sample.strokes.length > 0 && x.sample.xHeight > 0)).toBe(true);
   expect(r.body.left).toEqual([{ index: 2, char: "c", problem: want.problems[0]!.problem }]);
@@ -88,7 +90,7 @@ test("trace measures letters in handstil's default metrics when no hand is store
   const s = await setup([reply({ chars: [char("x", 0.1)] })], { stored: false });
   const r = await s.post("/api/hand/trace", { image: PNG });
   const want = fromTraced([{ char: "x", line: 0, box: { x: 0.1, y: 0.1, width: 0.1, height: 0.2 }, strokes: [dedupe(char("x", 0.1).paths[0]!).map(([x, y]) => ({ x: x!, y: y! }))] }], { imageSize: { width: 1000, height: 500 }, metrics: DEFAULT_METRICS });
-  expect(r.body.samples).toEqual(JSON.parse(JSON.stringify(want.samples)));
+  expect((r.body.samples as Array<{ box?: unknown }>).map(({ box: _box, ...s }) => s)).toEqual(JSON.parse(JSON.stringify(want.samples)));
 });
 
 test("a malformed trace gets one repair round naming its problems, then 502 reader-failed", async () => {

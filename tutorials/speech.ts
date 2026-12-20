@@ -60,7 +60,7 @@ export default tutorial({
           do: async (page, kit) => {
             await kit.until("a second of listening", async () => ((await page.textContent(line("#note-tutor"))) ?? "").startsWith("Listening 0:01"));
             // The part that says where the voice goes and what it costs.
-            await kit.see('#note-tutor [data-speech="where"]', "about");
+            await kit.see('#note-tutor [data-speech="where"]', "to Together");
           },
         },
       ],
@@ -89,7 +89,7 @@ export default tutorial({
           say: "What it cost is said after, in the same line.",
           hold: 300,
           do: async (_page, kit) => {
-            await kit.see(line("#note-tutor"), "Cost");
+            await kit.see(line("#note-tutor"), "cent");
           },
         },
       ],

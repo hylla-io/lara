@@ -29,6 +29,7 @@ import { type DeviceHost, deviceState } from "./device-models.ts";
 import { inApplet, macReachable } from "./transport.ts";
 import { parseAgentState, parseTurnReply } from "./agent-data.ts";
 import { APP_TITLE, type DeviceSettings, KV_USAGE, localDay, READ_PROVIDERS, readUsage } from "./device-settings.ts";
+import { modelWords } from "./settings-data.ts";
 
 /** The device's log as the engine needs it (LogBoard fits). */
 export interface DeviceLog {
@@ -174,5 +175,6 @@ export async function pickAgentClient(): Promise<AgentClient> {
   const s = await deviceState(host);
   const choice = s.kind === "ready" ? deviceAgentChoice(foldSettings(applet.board.entries()).models, s.settings.tutorModel) : null;
   const model = s.kind === "ready" && choice !== null && host.connections !== undefined ? deviceAgentModel({ host: { kv: host.kv, connections: host.connections }, events: globalThis, connection: s.connection, settings: s.settings, choice }) : null;
-  return deviceAgentClient({ board: applet.board, model, who: choice !== null ? choice.model : "this device" });
+  // Named as a person reads it ("Qwen 3.8 27B"), never by its id.
+  return deviceAgentClient({ board: applet.board, model, who: choice !== null ? modelWords(choice.model) : "this device" });
 }

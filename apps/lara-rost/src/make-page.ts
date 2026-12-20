@@ -6,6 +6,7 @@ import { SILENT_WAV_BYTES } from "@hylla-io/paj";
 import { join } from "node:path";
 import { DOCK_CSS, dockHtml } from "./dock.ts";
 import { FAVICON_LINKS, HOUSE_CSS, houseBar } from "./house.ts";
+import { VOICES_FIX_CSS } from "./page.ts";
 import { filterChips, VOICE_LIST_CSS } from "./voice-filter.ts";
 import type { RequestCheck } from "./narration-api.ts";
 
@@ -26,52 +27,62 @@ ${houseBar("make")}
 ${dockHtml("sample")}
 <main id="main" class="h-page is-wide">
 <h1 class="h-title">Make narration</h1>
-<p class="h-lede">Pick a scene and a voice; the cost shows before anything is made.</p>
-<p id="keys" class="h-status is-bar keys">Reading which keys are set...</p>
+<p class="h-lede">Pick a scene and a voice, and see the cost before anything is made.</p>
+<p id="keys" class="h-hint keys" hidden></p>
 <section class="h-card step" aria-labelledby="scene-h"><h2 class="h-h2" id="scene-h"><span class="step-n" aria-hidden="true">1</span>The scene</h2>
 <div class="h-inline"><label class="h-label" for="scene">Scene</label><select class="h-select" id="scene"></select></div>
-<div id="paste-box" class="h-field paste" hidden><label for="pasted">Your sentences, one per line</label><textarea class="h-textarea" id="pasted" rows="5"></textarea></div>
-<div class="h-btn-row step-actions"><button type="button" class="h-btn h-btn--primary" id="show">Show voices</button></div>
-<p class="refresh-line"><button type="button" class="h-btn h-btn--quiet" id="refresh">Refresh prices<span class="h-sr"> from openrouter.ai; no key is sent</span></button></p>
+<div id="paste-box" class="h-field paste" hidden><label for="pasted">Your sentences, one per line</label><textarea class="h-textarea" id="pasted" rows="5"></textarea>
+<div class="h-btn-row step-actions"><button type="button" class="h-btn" id="show">Price these sentences</button></div></div>
 </section>
 <section id="plan" class="h-card step" aria-labelledby="plan-h" hidden><h2 class="h-h2" id="plan-h"><span class="step-n" aria-hidden="true">2</span>Voice</h2>
 <p class="h-hint" id="plan-sum"></p>
 <ul class="h-rows v-list v-pin" id="pin" aria-label="The voice to make with"></ul>
 <button type="button" id="make" class="h-btn h-btn--primary h-btn--lg primary" disabled>Choose a voice below</button>
+<p id="note" class="h-status page-note" role="status" aria-live="polite"></p>
 <details class="h-details others" id="others"><summary>Other voices</summary>
 ${filterChips(null)}
 <ul class="h-rows v-list" id="rows" aria-label="Other voices"></ul>
+</details>
+<details class="h-details about" id="about"><summary>About these prices</summary>
+<p class="h-hint" id="plan-where"></p>
+<p class="refresh-line"><button type="button" class="h-btn h-btn--quiet" id="refresh">Refresh prices<span class="h-sr"> from openrouter.ai; no key is sent</span></button></p>
 </details>
 </section>
 <section id="making" class="step" aria-labelledby="making-h" hidden><h2 class="h-h2" id="making-h">Progress</h2>
 <progress id="progress" class="h-progress" value="0" max="1" aria-label="Sentences made"></progress>
 <ol id="progress-list" class="h-rows progress-list"></ol>
-<figure class="h-stage player-frame"><div id="player" class="h-stage-body is-bare"></div><figcaption><strong>The scene</strong><span>with the narration just made</span></figcaption></figure>
-<section id="receipt" class="h-card receipt" aria-labelledby="receipt-h" hidden><h2 class="h-h2" id="receipt-h">Receipt</h2><dl id="receipt-list" class="h-dl"></dl></section>
+<figure class="h-stage player-frame" aria-label="The scene with the narration just made"><div id="player" class="h-stage-body is-bare"></div></figure>
+<details id="receipt" class="h-details receipt" hidden><summary id="receipt-h">Receipt</summary><dl id="receipt-list" class="h-dl"></dl></details>
 </section>
 </main><script type="module" src="/make/app.js"></script></body></html>`;
 }
 
 /** What only this page needs on top of the house style; served as /make/app.css. */
 export const MAKE_CSS = `
-.keys { margin-top: 20px; }
+.keys { margin-top: 16px; }
 .step { margin-top: 20px; }
 .step .h-h2 { display: flex; align-items: center; gap: 12px; }
 .step-n { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--sunk); color: var(--ink-2); font: 650 13px/1 var(--sans); flex: none; }
 .step-actions, .paste { margin-top: 14px; }
 .refresh-line { margin: 8px 0 0; }
+.about .h-hint { margin: 4px 10px 0; }
 #plan-sum { margin-top: 6px; }
 .v-pin:empty { display: none; }
 .v-pin [data-action="use"] { display: none; }
 .primary { margin-top: 14px; max-width: 100%; }
-.others { margin-top: 16px; }
+.page-note { margin-top: 8px; }
+.page-note:empty { display: none; }
+.others { margin-top: 12px; }
+.no-prices .v-price { display: none; }
 #making { margin-top: 24px; }
 .progress-list { margin-top: 12px; }
 .progress-list li { display: flex; align-items: center; min-height: 44px; padding: 0 10px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .player-frame { margin-top: 18px; }
-.receipt { margin-top: 18px; }
+.receipt { margin-top: 12px; }
+.receipt .h-dl { margin: 4px 10px 0; }
 ${VOICE_LIST_CSS}
-${DOCK_CSS}`;
+${DOCK_CSS}
+${VOICES_FIX_CSS}`;
 
 /** Bundles the page's script from make-client.ts and paj, from files on this Mac. */
 export async function buildMakeScript(): Promise<string> {

@@ -50,9 +50,12 @@ describe("the reader with the Mac off", () => {
     expect(view.steps.map((s, i) => stepLine(s, i + 1))).toEqual([
       // The call that failed is named by the model asked; the answer by the model that wrote it.
       "1. Qwen 3.8 27B · under 1 s · 4000 tokens, 4000 thinking · $0.0019 · Ran out of room: it used all 4000 tokens and wrote no answer (thinking off).",
-      "2. Deepseek V 4.1 Flash via Wafer · under 1 s · 221 tokens, 0 thinking · $0.0002 · Answered (thinking off).",
+      "2. DeepSeek V4.1 Flash via Wafer · under 1 s · 221 tokens, 0 thinking · $0.0002 · Answered (thinking off).",
     ]);
-    expect(checkWords(view)).toBe("The reader read the test picture right: 2+2=4. The test cost $0.0021.");
+    // One line, never at odds with itself: the attempt that ran out of room waits in the closed list.
+    expect(checkWords(view)).toBe("Works: read the test picture in under 1 s, under a cent.");
+    expect(checkWords({ ok: false, words: "The reader answered, but its answer could not be understood. Your ink is safe. Try again.", steps: [], costUsd: 0 })).toBe("Could not read it: the reader answered, but its answer could not be understood. Try again.");
+    expect(checkWords({ ok: false, words: "", steps: [], costUsd: null })).toBe("Could not read it: no reason was given. Try again.");
   });
 
   test("with no connection chosen, Test says so and sends nothing", async () => {

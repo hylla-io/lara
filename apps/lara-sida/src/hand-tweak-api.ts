@@ -7,7 +7,7 @@
 import { checkTweaks, type Hand, type Tweak } from "handstil";
 import type { CostView } from "lara-delat";
 import { serverError } from "./server-words.ts";
-import { asCost } from "./tutor-data.ts";
+import { asCost, costWords } from "./tutor-data.ts";
 
 export const API_HAND_TWEAK = "/api/hand/tweak";
 export const MAX_TWEAK_SAY = 1000;
@@ -29,6 +29,14 @@ export function parseTweakReply(value: unknown, hand: Hand): TweakReply | undefi
   if (!Array.isArray(o.tweaks) || checkTweaks(hand, o.tweaks).length > 0) return undefined;
   const tweaks = (o.tweaks as Record<string, unknown>[]).map((t): Tweak => ({ glyph: typeof t.glyph === "string" ? t.glyph : null, tweak: t.tweak as Tweak["tweak"], steps: t.steps as number }));
   return { tweaks, explain: typeof o.explain === "string" ? o.explain.replace(/\s+/g, " ").trim().slice(0, 600) : "", cost: asCost(o.cost) };
+}
+
+/**
+ * What one ask cost, after it: "This cost about $0.02.", and a cost under a cent said so in words ("This cost under a
+ * cent."), never as $0.0040. Null when nothing was counted.
+ */
+export function tweakCostWords(c: CostView | null): string | null {
+  return costWords(c)?.replace(/about (?:less than \$0\.01|\$0\.00\d*)/, "under a cent") ?? null;
 }
 
 /** One plain sentence for a tweak request that did not work. */

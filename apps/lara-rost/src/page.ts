@@ -1,5 +1,5 @@
 /** The chooser page, its script and its styles: built on the server, escaped, nothing loaded from elsewhere. */
-import { KEY_VARS, recommendedVoices, type VoiceGroup, type VoiceInfo, voiceLabel } from "./catalog.ts";
+import { accentName, LEAVES, modelName, priceWords, recommendedVoices, type VoiceGroup, type VoiceInfo, voiceLabel } from "./catalog.ts";
 import { DOCK_CSS, dockHtml, markPlaying, wireDock } from "./dock.ts";
 import { FAVICON_LINKS, houseBar } from "./house.ts";
 import { BLOCKED } from "./sound.ts";
@@ -16,61 +16,72 @@ export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-/** The row's price: the figure for one explainer, short; an estimate is marked "~" and says so to a screen reader. */
+/** The row's price for one explainer, in words: "Free", "under a cent", "about $0.05". */
 function priceShort(v: VoiceInfo): string {
-  if (v.usdPerExplainer === 0) return "Free";
-  const usd = `$${v.usdPerExplainer.toFixed(3)}`;
-  return v.priceKnown ? usd : `~${usd}<span class="h-sr"> (an estimate)</span>`;
+  return escapeHtml(priceWords(v.usdPerExplainer));
 }
 
-/** A voice's name as a person reads it ("Heart", not "af_heart"); the id is in its details line. */
+/** A voice's name as a person reads it ("Heart", not "af_heart"); ids stay in data attributes only. */
 export const voiceName = (v: Pick<VoiceInfo, "id">): string => voiceLabel(v.id);
 
-/** The small line under a voice's name: its language and model, what stops it being used, and last its id. */
+/** A voice's model in words ("Kokoro", "Qwen3 TTS", "OpenAI", "Mac voice"). */
+export const voiceModel = (v: Pick<VoiceInfo, "provider" | "model">): string => modelName(v.provider, v.model);
+
+/** The small line under a voice's name: its accent in words, then its model, which a phone leaves out so nothing is cut. */
 function meta(v: VoiceInfo): string {
-  const parts = [v.language, v.modelLabel];
-  if (v.provider !== "mac" && !v.available) parts.push(`needs ${KEY_VARS[v.provider]}`);
-  if (v.provider === "openai") parts.push("ends 6 Jan 2027");
-  if (v.provider !== "mac") parts.push(v.id);
-  return parts.join(" · ");
+  return `${escapeHtml(accentName(v.language))}<span class="v-model"> · ${escapeHtml(voiceModel(v))}</span>`;
 }
+
+const PLAY_GLYPH = "\u{25B6}\u{FE0E}";
 
 function actions(v: VoiceInfo): string {
   const name = escapeHtml(voiceName(v));
   const id = escapeHtml(v.id);
-  const model = escapeHtml(v.modelLabel);
-  const off = v.available ? "" : " disabled";
-  return `<button type="button" class="h-btn h-btn--quiet" data-action="play" data-voice="${id}" data-name="${name}" data-model="${model}"${off}>Play<span class="h-sr"> ${name}, ${model}</span></button><button type="button" class="h-btn" data-action="choose" data-voice="${id}" data-name="${name}"${off}>Choose<span class="h-sr"> ${name}, ${model}</span></button>`;
+  const model = escapeHtml(voiceModel(v));
+  return `<button type="button" class="h-btn h-btn--quiet v-play" data-action="play" data-voice="${id}" data-name="${name}" data-model="${model}" aria-label="Play ${name}, ${model}"><span aria-hidden="true">${PLAY_GLYPH}</span></button><button type="button" class="h-btn" data-action="choose" data-voice="${id}" data-name="${name}">Choose<span class="h-sr"> ${name}, ${model}</span></button>`;
 }
 
-/** One voice, one compact row: name and details left, price and buttons right. Hidden when the first chip leaves it out. */
+/** One voice, one compact row: name and accent left, price and buttons right. Hidden when the first chip leaves it out. */
 function voiceRow(v: VoiceInfo, order: number, recommended: boolean): string {
   const filter = filterKeys(v.provider, v.language, recommended);
   const hidden = rowShown(filter, FIRST_FILTER) ? "" : " hidden";
-  return `<li class="h-row v-row" data-voice="${escapeHtml(v.id)}" data-order="${order}" data-filter="${filter}"${hidden}><div class="v-main"><span class="v-name">${escapeHtml(voiceName(v))}</span><span class="v-meta">${escapeHtml(meta(v))}</span></div><span class="v-price">${priceShort(v)}</span><div class="v-act">${actions(v)}</div></li>`;
+  return `<li class="h-row v-row" data-voice="${escapeHtml(v.id)}" data-order="${order}" data-filter="${filter}"${hidden}><div class="v-main"><span class="v-name">${escapeHtml(voiceName(v))}</span><span class="v-meta">${meta(v)}</span></div><span class="v-price">${priceShort(v)}</span><div class="v-act">${actions(v)}</div></li>`;
 }
 
-/** Every voice once, recommended first, the person's own taken out to sit above the list. */
+/** Every voice that can speak now, once, recommended first; a voice whose key is missing is said once above the list, not shown. */
 function orderedVoices(groups: readonly VoiceGroup[]): { voice: VoiceInfo; recommended: boolean }[] {
   const rec = recommendedVoices(groups).slice(0, MAX_RECOMMENDED).map((r) => r.voice);
   const recIds = new Set(rec.map((v) => v.id));
-  return [...rec.map((voice) => ({ voice, recommended: true })), ...groups.flatMap((g) => g.voices).filter((v) => !recIds.has(v.id)).map((voice) => ({ voice, recommended: false }))];
+  return [...rec.map((voice) => ({ voice, recommended: true })), ...groups.flatMap((g) => g.voices).filter((v) => !recIds.has(v.id)).map((voice) => ({ voice, recommended: false }))].filter((x) => x.voice.available);
 }
 
 export function choiceText(choice: VoiceChoice | null, groups: readonly VoiceGroup[]): string {
   if (choice === null) return "No voice chosen yet.";
   const name = groups.flatMap((g) => g.voices).find((v) => v.id === choice.voice);
-  const label = name === undefined ? voiceLabel(choice.voice) : `${voiceName(name)} (${name.modelLabel})`;
-  return `Chosen voice: ${label}, speed ${choice.speed}.`;
+  const label = name === undefined ? voiceLabel(choice.voice) : `${voiceName(name)} (${voiceModel(name)})`;
+  return `Chosen voice: ${label}, ${choice.speed === 1 ? "normal speed" : `speed ${choice.speed}`}.`;
 }
 
-/** Where the text goes, said once for the whole list; then the keys that would turn on the voices now off. */
-const WHERE_LINE = "This Mac's voices are free and nothing leaves the Mac; the others send the text to OpenAI or, through OpenRouter, only to Together.";
-function whereAndKeys(groups: readonly VoiceGroup[]): string {
-  const missing = groups.filter((g) => g.missingKey !== null);
-  const list = missing.map((g) => `<code>${escapeHtml(g.missingKey ?? "")}</code>`).join(" and ");
-  const keys = missing.length === 0 ? "" : ` ${list} ${missing.length === 1 ? "is" : "are"} not set, so the voices that need ${missing.length === 1 ? "it" : "them"} are off.`;
-  return `<p class="h-hint keys-line">${escapeHtml(WHERE_LINE)}${keys}</p>`;
+/** The one plain line for voices that are off: which, and what turns them on. Empty when every voice can speak. */
+export function offLine(groups: readonly VoiceGroup[]): string {
+  const off = new Set(groups.filter((g) => g.provider !== "mac" && !g.available && g.voices.length > 0).map((g) => g.provider));
+  if (off.has("openai") && off.has("openrouter")) return "Paid voices are off: they need an OpenAI or OpenRouter key on the Mac.";
+  if (off.has("openai")) return "OpenAI voices are off: they need an OpenAI key on the Mac.";
+  if (off.has("openrouter")) return "Kokoro and Qwen3 TTS voices are off: they need an OpenRouter key on the Mac.";
+  return "";
+}
+
+/** Each model once, behind one disclosure: its price for an explainer and where the text goes. */
+function aboutVoices(groups: readonly VoiceGroup[]): string {
+  const seen = new Map<string, VoiceInfo>();
+  for (const g of groups) for (const v of g.voices) if (!seen.has(voiceModel(v))) seen.set(voiceModel(v), v);
+  if (seen.size === 0) return "";
+  const rows = [...seen].map(([model, v]) => {
+    const price = v.usdPerExplainer === 0 ? "Free" : `${priceWords(v.usdPerExplainer)} an explainer${v.priceKnown ? "" : " (an estimate)"}`;
+    const ends = v.provider === "openai" ? " OpenAI ends these voices on 6 January 2027." : "";
+    return `<dt>${escapeHtml(model)}</dt><dd>${escapeHtml(`${price}. ${LEAVES[v.provider]}${ends}`)}</dd>`;
+  });
+  return `<details class="h-details about"><summary>About these voices</summary><p class="h-hint">Prices are for a three-minute explainer.</p><dl class="h-dl">${rows.join("")}</dl></details>`;
 }
 
 export function renderPage(groups: readonly VoiceGroup[], choice: VoiceChoice | null): string {
@@ -80,6 +91,7 @@ export function renderPage(groups: readonly VoiceGroup[], choice: VoiceChoice | 
   const pinned = rows.filter((x) => x.voice.id === yours);
   const listed = rows.filter((x) => x.voice.id !== yours);
   const counts = filterCounts(listed.map((x) => filterKeys(x.voice.provider, x.voice.language, x.recommended)));
+  const off = offLine(groups);
   const speeds = SPEEDS.map((s) => `<option value="${s}"${s === 1 ? " selected" : ""}>${s === 1 ? "1 (normal)" : String(s)}</option>`).join("");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark">
@@ -89,15 +101,16 @@ ${houseBar("choose")}
 ${dockHtml("player")}
 <main class="h-page is-wide">
 <h1 class="h-title">Choose a narration voice</h1>
-<p class="h-lede">Play a voice, then choose the one Lära narrates with; prices are for a three-minute explainer.</p>
+<p class="h-lede">Play a voice, then choose the one Lära reads with.</p>
 <div id="voices">
 <section class="yours" aria-labelledby="current"><p id="current" class="h-hint choice" aria-live="polite">${escapeHtml(choiceText(choice, groups))}</p>
 <ul class="h-rows v-list v-pin" id="pin">${pinned.map((x) => voiceRow(x.voice, x.order, x.recommended)).join("")}</ul></section>
 <section class="h-section list" aria-labelledby="list-h"><h2 class="h-h2" id="list-h">Voices</h2>
 ${filterChips(counts)}
-${whereAndKeys(groups)}
+${off === "" ? "" : `<p class="h-hint off-line">${escapeHtml(off)}</p>`}
 <ul class="h-rows v-list" id="list">${listed.map((x) => voiceRow(x.voice, x.order, x.recommended)).join("\n")}</ul></section>
 </div>
+${aboutVoices(groups)}
 <details class="h-details sample"><summary>Sample text and speed</summary>
 <div class="h-field"><label for="text">Sample text (at most ${MAX_SAMPLE_CHARS} characters)</label>
 <textarea class="h-textarea" id="text" rows="3" maxlength="${MAX_SAMPLE_CHARS}">${escapeHtml(SAMPLE_TEXT)}</textarea></div>
@@ -108,17 +121,42 @@ ${whereAndKeys(groups)}
 }
 
 /** What only this page needs on top of the house style; served as /app.css, so the policy needs no inline style. */
+/**
+ * Both voice pages: the bar and the dock are opaque and above the list, so no row shows through them; the dock's
+ * status keeps to one line, so the dock never grows over the page; Play is a round icon button; a phone leaves the
+ * model out of a row's small line, so nothing is cut. Unlayered, so it wins over the house layers.
+ */
+export const VOICES_FIX_CSS = `
+.h-app .h-bar { z-index: 30; background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.h-app .dock { z-index: 29; height: var(--dock-h); min-height: 0; box-sizing: border-box; background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.dock-in { height: 100%; padding-top: 0; padding-bottom: 0; }
+.dock-name, .dock-status { line-height: 1.3; }
+.dock-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.dock-status::before { display: inline-block; vertical-align: -2px; margin-right: 6px; }
+.dock-status[data-tone="warn"]::before { display: inline-grid; }
+.dock-status:not([data-tone])::before { display: none; }
+.dock:has(#dock-toggle:disabled) .dock-name { color: var(--ink-3); font-weight: 450; }
+.dock-toggle:disabled { display: none; }
+.v-play { width: 44px; min-width: 44px; padding: 0 !important; border-radius: 50%; }
+.v-play span { font-size: 15px; line-height: 1; }
+.v-price { white-space: nowrap; }
+@media (max-width: 599px) { .v-model { display: none; } .v-pin .v-model { display: inline; } }
+`;
+
 export const PAGE_CSS = `
 .choice { margin: 20px 0 0; }
 .v-pin:empty { display: none; }
 .v-pin [data-action="choose"] { display: none; }
 .list { margin-top: 24px; }
-.keys-line { margin-top: 10px; }
-.sample { margin-top: 24px; }
+.off-line { margin-top: 12px; }
+.about, .sample { margin-top: 24px; }
+.about .h-hint { margin: 4px 10px 8px; }
+.about .h-dl { margin: 0 10px; }
 .sample .h-field { margin-top: 8px; }
 .sample .h-inline { margin-top: 10px; }
 ${VOICE_LIST_CSS}
-${DOCK_CSS}`;
+${DOCK_CSS}
+${VOICES_FIX_CSS}`;
 
 /** The page's behaviour. Plain browser script, sent as text; it reaches only this server. */
 export const PAGE_JS = `

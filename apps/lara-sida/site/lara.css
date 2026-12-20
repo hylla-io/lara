@@ -958,3 +958,20 @@ span.bmath{display:block}
 
 /* ============ the spacing scale: every gap is one of these (the notebook's panel follows it; tests/browser notebook-tools.ts) ============ */
 :root{--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--row-h:48px}
+
+/* ---- the tutor page: the Mac off as one quiet line, its next step, and the composer on the text column ---- */
+.tutor-page .lede.mac-off{font-size:14px;line-height:1.4;color:var(--ink-2);background:var(--sunk);border:1px solid var(--line);border-radius:var(--r);padding:10px 14px;margin-top:14px;max-width:none}
+.tutor-page .mac-next{margin:16px 0 0}
+.tutor-page .mac-next[hidden]{display:none}
+.p-tutor .composer .inner{max-width:728px;padding:0 16px}
+@container app (max-width:599px){.p-tutor .composer .inner{padding:0 2px}}
+.p-tutor .composer .xr-under{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;margin-top:6px}
+.p-tutor .composer .xr-under .goes{margin:0;flex:0 1 auto}
+.p-tutor .composer .xr-under #explain{min-height:44px;padding:0;border:0;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+.p-tutor .composer .xr-under #explain[hidden]{display:none}
+
+/* ---- one slider look: the Pen and Eraser panels' dragged size (size-slider.ts) drawn as the hand pages' ranges are
+   (hand.css .hand-slider): a thin track, the fill in the one accent, a plain white thumb; the label over it centred ---- */
+.size-track{width:4px;background:var(--line-2)}
+.size-thumb{background:#fff;border:1px solid var(--line-2);box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.size-label{max-width:6.5em;text-align:center;line-height:1.2}

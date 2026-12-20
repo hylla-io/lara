@@ -14,6 +14,51 @@ export type Command =
   | { readonly kind: "devices"; readonly dataDir: string | null }
   | { readonly kind: "revoke"; readonly id: string; readonly dataDir: string | null };
 
+/** The flag a test harness gives the server so it can never outlive the process that started it. */
+export const EXIT_WITH_PARENT_FLAG = "--exit-when-stdin-closes";
+
+/** Takes the flag out of argv (off unless given), so the rest parses as before. */
+export function takeExitWithParent(argv: readonly string[]): { readonly argv: string[]; readonly on: boolean } {
+  return { argv: argv.filter((a) => a !== EXIT_WITH_PARENT_FLAG), on: argv.includes(EXIT_WITH_PARENT_FLAG) };
+}
+
+/**
+ * Calls onGone once when the parent is gone, by two independent signs: stdin (a pipe the parent
+ * holds the write end of) reaches its end, which the OS does however the parent dies, SIGKILL
+ * included; or the parent's process id changes (the child was handed to init). Returns a stop.
+ */
+export function watchParent(edges: {
+  readonly stdin: ReadableStream<Uint8Array>;
+  readonly ppid: () => number;
+  readonly onGone: () => void;
+  readonly pollMs: number;
+}): () => void {
+  let fired = false;
+  const gone = (): void => {
+    if (fired) return;
+    fired = true;
+    edges.onGone();
+  };
+  const first = edges.ppid();
+  const timer = setInterval(() => {
+    if (edges.ppid() !== first) gone();
+  }, edges.pollMs);
+  const reader = edges.stdin.getReader();
+  void (async () => {
+    try {
+      for (;;) if ((await reader.read()).done) break;
+    } catch {
+      // A broken pipe is the parent gone as well.
+    }
+    gone();
+  })();
+  return () => {
+    fired = true;
+    clearInterval(timer);
+    void reader.cancel().catch(() => undefined);
+  };
+}
+
 export function parseCommand(argv: readonly string[]): Command {
   const [first, ...rest] = argv;
   if (first === "up") {

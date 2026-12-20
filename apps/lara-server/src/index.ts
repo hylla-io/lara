@@ -25,7 +25,7 @@ import { type Applet, appletFile, buildApplet, readTree, servedManifest } from "
 import { rangeResponse } from "./range.ts";
 import { nodeBlobFiles, openBlobStore } from "./blobs.ts";
 import { type ChangeLog, nodeLogFiles, openChangeLog } from "./changelog.ts";
-import { deviceRegistryAt, parseCommand, runDeviceCommand } from "./cli.ts";
+import { deviceRegistryAt, parseCommand, runDeviceCommand, takeExitWithParent, watchParent } from "./cli.ts";
 import { privateTextFile } from "./files.ts";
 import { DEFAULT_MATH_URL, mathDoor } from "./math.ts";
 import { checkMathUrl } from "./math-url.ts";
@@ -1193,12 +1193,15 @@ function announce(args: ServerArgs, running: RunningServer): void {
 
 if (import.meta.main) {
   let command;
+  const taken = takeExitWithParent(process.argv.slice(2));
   try {
-    command = parseCommand(process.argv.slice(2));
+    command = parseCommand(taken.argv);
   } catch (e) {
     console.error((e as Error).message);
     process.exit(2);
   }
+  // Only a test harness gives the flag; the owner's own runs never do. SIGTERM takes the same stop as always.
+  if (taken.on) watchParent({ stdin: Bun.stdin.stream(), ppid: () => process.ppid, onGone: () => process.kill(process.pid, "SIGTERM"), pollMs: 1000 });
   const defaultData = join(import.meta.dir, "..", "data");
   if (command.kind !== "serve" && command.kind !== "up") {
     try {

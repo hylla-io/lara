@@ -28,6 +28,9 @@
     "apps/lara-delat": {
       "name": "lara-delat",
       "version": "0.0.0",
+      "dependencies": {
+        "ordna": "workspace:*",
+      },
     },
     "apps/lara-larare": {
       "name": "lara-larare",

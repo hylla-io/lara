@@ -16,7 +16,7 @@ import type { Model, Request } from "../../../packages/uttag/src/index.ts";
 import { builtCourse, courseGraph } from "../../../apps/lara-server/src/course-fixture.ts";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
 import { FAKE_EXPLAINER } from "./explainers.ts";
-import { writeAll, writeOnce } from "./hand.ts";
+import { stored, writeAndNext } from "./hand.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 
 const GIST = "The value $\\lim_{x \\to a} f(x)$ that a function approaches, as $2 \\cdot 3$ is six.";
@@ -254,40 +254,28 @@ export async function fixesSteps(suite: Suite, browser: Browser, shots: string):
         noErrors(watch, "lim " + name);
       });
 
-      await suite.step("fixes " + name + ": My hand saves by itself; Start over is behind More, asks once, and clears a letter or the whole hand", async () => {
-        await page.goto(base + "/hand.html#train");
-        await page.locator(".box.now .hs-pad").waitFor();
-        const more = page.locator(".hand-restart > summary");
-        const filled = page.locator(".hand-boxes .box.filled");
-        await writeOnce(page, 0);
-        await eventually("a box filled", async () => (await filled.count()) === 1);
-        await more.click();
-        const letter = page.locator(".hand-restart .btn", { hasText: /^Start over with .$/ });
-        await letter.click();
-        const words = page.locator(".hand-restart-ask p");
-        assert(/^Clear what you wrote for .\? It cannot be undone\.$/.test((await words.innerText()).trim()), "the confirm says " + (await words.innerText()));
+      await suite.step("fixes " + name + ": My hand saves by itself; Start over sits in the hand's settings, asks once, and clears the whole hand", async () => {
+        await page.goto(base + "/hand.html#walk");
+        await page.locator("#walk:not([hidden])").waitFor();
+        await writeAndNext(page);
+        await page.click(".walk-close");
+        await page.locator("#walk").waitFor({ state: "hidden" });
+        await eventually("saved by itself", async () => Object.values((await stored(page, base)).progress?.entries ?? {}).some((e) => e.status === "accepted"), 10_000);
+        const chips = page.locator(".glyph-chip");
+        const n = await chips.count();
+        assert(n > 0, "no shape on Your hand after writing a word");
+        await page.locator("details.more", { hasText: "Settings for your hand" }).locator("summary").click();
+        await page.getByRole("button", { name: "Start over with the whole hand" }).click();
+        const words = page.locator("#restart-words");
+        assert(/^Clear all \d+ shapes? you trained\? It cannot be undone\.$/.test((await words.innerText()).trim()), "the confirm says " + (await words.innerText()));
         await shot("hand-start-over-ask", true);
-        await page.locator(".hand-restart-ask .btn", { hasText: "Keep them" }).click();
-        assert((await filled.count()) === 1, "Keep them cleared the box");
-        await letter.click();
-        await page.locator(".hand-restart-ask .btn", { hasText: /^Clear .$/ }).click();
-        await eventually("the letter cleared", async () => (await filled.count()) === 0);
-        await writeAll(page);
-        const count = page.locator("#letters-h .count");
-        await eventually("one letter trained", async () => /^1 of/.test((await count.textContent()) ?? ""));
-        await eventually("saved by itself", async () => {
-          const stored = (await (await page.request.get(base + "/api/hand")).json()) as { progress?: { entries?: Record<string, { status?: string }> } | null };
-          return Object.values(stored.progress?.entries ?? {}).some((e) => e.status === "accepted");
-        }, 10_000);
-        await more.click();
-        await page.locator(".hand-restart .btn", { hasText: "Start over with the whole hand" }).click();
-        assert(/^Clear all 1 letter you trained\? It cannot be undone\.$/.test((await words.innerText()).trim()), "the confirm says " + (await words.innerText()));
-        await page.locator(".hand-restart-ask .btn", { hasText: "Clear the whole hand" }).click();
-        await eventually("no letter trained", async () => /^0 of/.test((await count.textContent()) ?? ""));
-        await eventually("the cleared hand is saved", async () => {
-          const stored = (await (await page.request.get(base + "/api/hand")).json()) as { progress?: { entries?: Record<string, { status?: string }> } | null };
-          return !Object.values(stored.progress?.entries ?? {}).some((e) => e.status === "accepted");
-        }, 10_000);
+        await page.getByRole("button", { name: "Keep them" }).click();
+        assert((await chips.count()) === n, "Keep them cleared shapes");
+        await page.getByRole("button", { name: "Start over with the whole hand" }).click();
+        await page.getByRole("button", { name: "Clear the whole hand" }).click();
+        await eventually("no shape left", async () => (await chips.count()) === 0);
+        await eventually("the cleared hand is saved", async () => !Object.values((await stored(page, base)).progress?.entries ?? {}).some((e) => e.status === "accepted"), 10_000);
+        assert(await page.locator("#restart").isHidden(), "Start over shows on an empty hand");
         await shot("hand-cleared", true);
         noErrors(watch, "start over " + name);
       });

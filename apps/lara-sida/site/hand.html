@@ -13,6 +13,7 @@
 <link rel="manifest" href="/brand/lara.webmanifest">
 <title>My hand · Lära</title>
 <link rel="stylesheet" href="/lara.css">
+<link rel="stylesheet" href="/hand.css">
 <script src="/assets/theme-boot.js"></script>
 <script type="module" src="/assets/hand-page.js"></script>
 </head>
@@ -25,27 +26,55 @@
     <div class="head">
       <p class="eyebrow"><span class="dot"></span><span id="start-gist">Loading your hand…</span></p>
       <h1 id="start-h" tabindex="-1">My hand</h1>
-      <p class="lede">Lära learns how you write each letter, then writes back in your hand.</p>
+      <p class="lede">Write words and lines as you always do. Lära, with handstil, learns your hand from them and writes back in it.</p>
     </div>
-    <div class="btns sect"><a class="btn primary lg" id="start-train" href="#train">Start with a</a></div>
+    <div class="btns sect"><a class="btn primary lg" id="start-train" href="#walk">Start training</a></div>
+    <div class="sect hand-setup">
+      <div class="hand-choice">
+        <p class="hand-label" id="handed-l">You write with your</p>
+        <div class="seg" role="group" aria-labelledby="handed-l"><button type="button" data-handed="right" aria-pressed="true">Right hand</button><button type="button" data-handed="left" aria-pressed="false">Left hand</button></div>
+      </div>
+      <div class="change hand-switch">
+        <span class="t"><b id="caps-l">I write in all caps</b><span class="small muted">Your small letters are smaller capitals. Lära reads them as ordinary text.</span></span>
+        <button type="button" class="switch" role="switch" aria-checked="false" aria-labelledby="caps-l" data-all-caps></button>
+      </div>
+    </div>
     <ul class="rows sect" aria-label="Your hand">
-      <li><a class="row" href="#variations"><span class="t"><b>Variations</b><span>How your hand looks, drawn back</span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a></li>
-      <li><a class="row" href="#tune"><span class="t"><b>Tune in words</b><span>Say what looks wrong; keep each change or not</span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a></li>
+      <li><a class="row" href="#hand"><span class="t"><b>Your hand</b><span>Each shape as fitted; tweak it, or tell the agent</span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a></li>
+      <li><a class="row" href="#try"><span class="t"><b>Try it</b><span>A line, a paragraph and maths in your hand</span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a></li>
+      <li><a class="row" href="#pen"><span class="t"><b>Pen and tip</b><span id="pen-row-words">Pen, 3 px</span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a></li>
     </ul>
     <p id="hand-note" class="small muted"></p>
   </section>
 
-  <section id="steps" aria-labelledby="step-h" hidden>
+  <section id="place" aria-labelledby="place-h" hidden>
     <div class="head">
-      <nav class="seg" aria-label="My hand"><a href="#train" data-step-link="train">Train</a><a href="#variations" data-step-link="variations">Variations</a><a href="#tune" data-step-link="tune">Tune in words</a></nav>
-      <p class="eyebrow hand-eyebrow" id="step-eyebrow"></p>
-      <h1 id="step-h" tabindex="-1"></h1>
-      <p class="lede" id="step-lede"></p>
+      <p class="eyebrow" id="place-eyebrow"></p>
+      <h1 id="place-h" tabindex="-1"></h1>
+      <p class="lede" id="place-lede"></p>
     </div>
-
-    <div id="trainer"></div>
-
-    <details class="more" id="photo-part" data-part="train">
+    <div id="review" data-place="hand"></div>
+    <details class="more" data-place="hand">
+      <summary>Settings for your hand <span class="muted small">which hand, all caps</span></summary>
+      <div class="body hand-setup">
+        <div class="hand-choice">
+          <p class="hand-label" id="handed-l2">You write with your</p>
+          <div class="seg" role="group" aria-labelledby="handed-l2"><button type="button" data-handed="right" aria-pressed="true">Right hand</button><button type="button" data-handed="left" aria-pressed="false">Left hand</button></div>
+        </div>
+        <div class="change hand-switch">
+          <span class="t"><b id="caps-l2">I write in all caps</b><span class="small muted">Your small letters are smaller capitals.</span></span>
+          <button type="button" class="switch" role="switch" aria-checked="false" aria-labelledby="caps-l2" data-all-caps></button>
+        </div>
+        <div class="hand-restart" id="restart" hidden>
+          <div class="btns"><button type="button" class="btn quiet" id="restart-all">Start over with the whole hand</button></div>
+          <div class="hand-restart-ask" id="restart-ask" hidden>
+            <p id="restart-words" role="status"></p>
+            <div class="btns"><button type="button" class="btn" id="restart-yes">Clear the whole hand</button><button type="button" class="btn quiet" id="restart-no">Keep them</button></div>
+          </div>
+        </div>
+      </div>
+    </details>
+    <details class="more" id="photo-part" data-place="hand">
       <summary><svg class="i sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></svg>From a photo instead <span class="muted small">a page you wrote by hand</span></summary>
       <div class="body">
         <p class="muted">Lära finds the letters on the photo and you accept or reject each one. Lära on your Mac sends the photo to a model that reads handwriting.</p>
@@ -65,26 +94,16 @@
           <h3 id="photo-left-out-heading" class="sect-h">Left out</h3>
           <ul id="photo-left-out" class="hand-list small muted" aria-labelledby="photo-left-out-heading"></ul>
         </div>
-        <div class="btns"><button type="button" class="btn" id="photo-add" hidden>Add the accepted letters to the trainer</button></div>
+        <div class="btns"><button type="button" class="btn" id="photo-add" hidden>Add the accepted letters to your hand</button></div>
       </div>
     </details>
-
-    <section id="advise-part" data-part="tune" aria-label="Ask the agent">
-      <form id="advise-form" class="sect">
-        <label class="sr" for="advise-say">What should change in your hand?</label>
-        <div class="field"><textarea id="advise-say" rows="3" maxlength="2000" placeholder="the tail of y is too long, and my a varies too much"></textarea><button type="submit" class="btn primary" id="advise-ask">Ask</button></div>
-        <p class="goes small muted">Your words and your letter shapes go to the agent, through Lära on your Mac.</p>
-      </form>
-      <p id="advise-status" class="muted" role="status"></p>
-      <p id="advise-explain" class="advise-explain"></p>
-      <ol id="advise-list" class="hand-list advise-list" aria-label="Proposed changes"></ol>
-      <div class="btns"><button type="button" class="btn quiet" id="advise-undo" hidden>Undo the last change</button></div>
-      <p class="small muted">The shapes you wrote are never changed.</p>
-    </section>
+    <div id="try" data-place="try"></div>
+    <div id="pen" class="pen" data-place="pen"></div>
   </section>
 </main>
 </div>
 </div>
+<section id="walk" hidden></section>
 <p id="announce" class="sr" role="status"></p>
 </body>
 </html>

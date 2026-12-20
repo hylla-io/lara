@@ -99,3 +99,37 @@ export {
   withVariation,
 } from "./adjust.ts";
 export { describeGlyph, describeHand, glyphDistance, type GlyphSummary, type HandSummary } from "./describe.ts";
+
+// ---- training from words, roles and tweaks ----------------------------------------------------
+export {
+  fitSpacing,
+  type LetterPiece,
+  pieceStrokes,
+  type SegmentBox,
+  type SegmentGuides,
+  type Segmentation,
+  segmentWriting,
+  type SegmentMode,
+  type SegmentOptions,
+  type SpacingFit,
+  type SpacingSample,
+  type Unsure,
+} from "./segment.ts";
+export { isMathKey, MATH_PREFIX, mathKey, mathView, scaleGlyph, type ScriptOptions, smallRatio, textKeyOf, withScript } from "./roles.ts";
+export {
+  checkTweaks,
+  GLYPH_TWEAKS,
+  type GlyphTweak,
+  HAND_TWEAKS,
+  type HandTweak,
+  MAX_STEPS,
+  MAX_TWEAKS,
+  patchGlyph,
+  type RubOut,
+  type Tweak,
+  tweakAdjustments,
+  type TweakName,
+  TWEAK_SCHEMA,
+  TWEAK_WORDS,
+  tweakWords,
+} from "./tweak.ts";

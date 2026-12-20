@@ -167,6 +167,17 @@ file and karta `Source`). Every model is passed in; tests use fakes.
   a group, matched by section and label. A problem whose first notes say the book's text lacks its mathematics
   ("the supplied text prints only the numbers") is not asked again. Its own logs,
   `statements-sections-savant-calls.jsonl` and `statements-sections-sonnet-calls.jsonl`; the plan counts it exactly.
+- Statements from the book's source (`statementsFrom` in a book of course.json, `openstax/statements-from-source.ts`): after the
+  statement repair, a problem that still only names its exercise is posed in the book's own words, by rule, with no call,
+  from an items file the OpenStax converter wrote (below). Its label and chapter (and, where the book numbers again in each
+  section, its section) find the item: "Exercise 54" an exercise, "Example 7", "Try It #2", "Checkpoint 7.4", a bare "7.8"
+  (a checkpoint or an example: the words choose, a tie is not guessed), a range "10–13" (each, under their shared
+  instruction). The statement is the group's instruction ("For the following exercises, ...") and the item, mathematics in
+  LaTeX, then a second block with the licence's attribution; the problem is marked redistributable. Only a book course.json
+  marks redistributable under a licence that allows it is read so (karta's `sourceMayShare`); any other is refused, as its
+  words may only be paraphrased. A found item whose words share none (by their first five letters) with the old statement
+  is not used: the number may name another exercise than stage B meant, so it stays in held.json with the book's text.
+  Ids, concept ties, answers, hints and solutions stay.
 - Stage C: the library join already here, then `mergeLibrary`. A generalisation whose link the graph already holds
   is applied, not refused as the same edge given twice. With `"joinHeldByRule": true` in course.json, a held "same"
   verdict is joined with no call when both concepts have one name and kind and their definitions share a term with
@@ -229,6 +240,36 @@ by rule; Savant is not called. `plan-curriculum` prints stage D read-only: each 
 call with its tokens, and the total. `run` refuses without `--yes-spend-up-to`, needs all five prices,
 refuses when the expected cost is over the cap, and wraps both models in `withLimits` over one ledger,
 `course-ledger.jsonl`, with that dollar cap and the plan's worst-case call count.
+
+## OpenStax books from their source
+
+OpenStax publishes each book's source as CNXML with MathML in a public repository (Precalculus 2e in
+`openstax/osbooks-college-algebra-bundle`, Calculus Volumes 1 to 3 in `openstax/osbooks-calculus-bundle`). Text
+extracted from the PDF loses the formulas; the source keeps them. `openstax/` reads it with no dependency:
+
+- `xml.ts`: a small tolerant XML reader. `mathml.ts`: MathML to LaTeX for the subset the books use; an element it does
+  not know keeps its content and is counted, a character with no LaTeX is kept and counted, an approximation is counted.
+- `cnxml.ts`: a collection and its modules to Markdown ("#" a chapter, "##" a section) with $…$ LaTeX, and every
+  numbered item (example, Try It, checkpoint, exercise) as data with its number as printed. CNXML numbers nothing, so the
+  book's rule is reproduced: "precalculus" style counts examples, Try Its, figures, tables and section exercises again in
+  each section, and the chapter's review exercises and practice test from 1; "calculus" style prints examples,
+  checkpoints, figures, tables and numbered equations as chapter.n and counts exercises through the chapter, on into its
+  review exercises. Sections of another edition that shares the modules (`coreq-skills`) are left out.
+- `check-numbers.ts`: checks those numbers against the old PDF text, where an item's first words survived.
+- `source-items.ts`: the items file, with the licence record: repository, commit, collection, licence as the
+  collection states it, and the attribution OpenStax asks for ("Access for free at openstax.org").
+
+```sh
+bun apps/lara-bok/src/openstax/cli.ts convert --bundle <repository folder> --collection precalculus-2e --style precalculus \
+  --repository https://github.com/openstax/osbooks-college-algebra-bundle --commit <sha> --out <folder> [--pdf-text <old .txt>]
+bun apps/lara-bok/src/openstax/cli.ts use-source --library <course folder> --book <source id> --items <path from the course folder> [--join-held-by-rule]
+```
+
+`convert` writes `<slug>.md`, `<slug>.items.json` and `<slug>.source.json` and prints the coverage and, with
+`--pdf-text`, the numbering check. `use-source` sets the book's `statementsFrom` and its licence record from the items
+file (redistributable when the licence allows it), after copying course.json to `course.pre-openstax.bak.json`. A
+corrected licence record changes what stage B's replay accepts (no copy check), so the stages after the join ask again:
+`course plan` counts it. Fixtures: `fixtures/openstax/`, written for this repository.
 
 ## Command line
 

@@ -1,116 +1,220 @@
 /**
- * The "My hand" page: it opens on its calm start with no error; in the Train step five writings of
- * one letter, as synthesised pen events in the writing box (the box to write in, of five), give a
- * fitted shape, and the Variations step shows six fresh writings; the per-letter variation slider
- * redraws them; every control is reached by keyboard with a name; and the hand is saved to the server.
- * (hand-pages.ts presses every control of the page at iPad and phone sizes.)
+ * "My hand": the calm start, the full-screen walk (a word written with synthesised Pencil events,
+ * Next, a palm on Next while the Pencil is down doing nothing, the page turned and the writing
+ * kept upright, two fingers twisting it), and stopping early to see the hand built from what was
+ * written. (hand-pages.ts presses every control at iPad and phone sizes, light and dark.)
+ *
+ * Run alone: bun src/hand.ts [--shots <folder>]
  */
-import type { Page } from "playwright";
-import { assert, eventually, noErrors, type Suite } from "./harness.ts";
+import { mkdir, mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Page, webkit } from "playwright";
+import { BUILTIN_HAND, write } from "../../../packages/handstil/src/index.ts";
+import { assert, eventually, noErrors, Suite, type Suite as SuiteType, watchPage } from "./harness.ts";
 import { checkKeyboard } from "./keyboard.ts";
-import { type PenPoint, penLine, playStroke } from "./strokes.ts";
+import { startServer } from "./server.ts";
+import { type PenPoint, playMany } from "./strokes.ts";
 
-const PAD = ".box.now .hs-pad";
-let nextPointer = 500;
+let nextPointer = 700;
 
-/** Runs in the page: the writing box's x-line and baseline, from the guide lines it draws. */
-function padGuides(selector: string): { xLine: number; baseline: number; width: number } {
-  const pad = document.querySelector(selector);
-  if (!pad) throw new Error("no " + selector);
-  const base = pad.querySelector("line.hs-guide-base");
-  const lines = [...pad.querySelectorAll("line.hs-guide")].map((l) => Number(l.getAttribute("y1")));
-  const baseline = Number(base?.getAttribute("y1"));
-  const above = lines.filter((y) => y < baseline).sort((a, b) => b - a);
-  return { xLine: above[0] ?? baseline - 60, baseline, width: pad.getBoundingClientRect().width };
+/** Runs in the page: the walk's lines in the sheet's units, and how the sheet shows on the stage. */
+function walkGeometry(): { baseline: number; xHeight: number; size: number; m: [number, number, number, number, number, number]; text: string } {
+  const stage = document.querySelector(".walk-stage")!.getBoundingClientRect();
+  const guides = document.querySelector("#walk .walk-guides") as SVGSVGElement;
+  const base = Number(document.querySelector("#walk .walk-base")?.getAttribute("y1"));
+  const x = Number(document.querySelector("#walk .walk-x")?.getAttribute("y1"));
+  const vb = (guides.getAttribute("viewBox") ?? "0 0 0 0").split(" ").map(Number);
+  const c = guides.getScreenCTM()!;
+  return { baseline: base, xHeight: base - x, size: vb[2] ?? 0, m: [c.a, c.b, c.c, c.d, c.e - stage.left, c.f - stage.top], text: document.querySelector("#walk-text")?.textContent ?? "" };
 }
 
-/**
- * One small "o"-like loop with a short stem, sitting between the x-line and the baseline; `k`
- * moves it a little, so three writings are alike but not the same.
- */
-export function letterStrokes(guides: { xLine: number; baseline: number; width?: number }, k: number): PenPoint[][] {
-  const h = guides.baseline - guides.xLine;
-  const cx = (guides.width ?? 240) / 2 - h / 6 + k * 2;
-  const cy = guides.xLine + h / 2;
-  const loop: PenPoint[] = [];
-  for (let i = 0; i <= 24; i++) {
-    const a = -Math.PI / 2 + (i / 24) * 2 * Math.PI;
-    loop.push({ x: cx + (h / 2.4 + k) * Math.cos(a), y: cy + (h / 2) * Math.sin(a), pressure: 0.4 + 0.2 * Math.sin(a) ** 2 });
+/** The prompt written in the built-in hand on the walk's lines, centred, as strokes in the stage's pixels. */
+export async function promptStrokes(page: Page, text?: string): Promise<PenPoint[][]> {
+  const g = await page.evaluate(walkGeometry);
+  const what = text ?? g.text;
+  const size = g.xHeight / BUILTIN_HAND.metrics.xHeight;
+  const probe = write(what, BUILTIN_HAND, { seed: 9, x: 0, y: g.baseline, size, settings: { jitterScale: 0.4 } });
+  const right = Math.max(...probe.strokes.flatMap((s) => s.samples.map((q) => q.x)));
+  const w = write(what, BUILTIN_HAND, { seed: 9, x: g.size / 2 - right / 2, y: g.baseline, size, settings: { jitterScale: 0.4 } });
+  // Where each sheet point shows on screen, as the page itself draws it (turned or not).
+  const [a, b, c, d, e, f] = g.m;
+  return w.strokes.map((s) => s.samples.map((q) => ({ x: a * q.x + c * q.y + e, y: b * q.x + d * q.y + f, pressure: Math.max(0.15, Math.min(0.9, q.pressure)) })));
+}
+
+/** Writes the current prompt on the walk's surface with the Pencil. */
+export async function writeCurrent(page: Page, text?: string): Promise<void> {
+  const strokes = await promptStrokes(page, text);
+  await page.evaluate(playMany, { selector: ".walk-stage", strokes, firstPointerId: nextPointer });
+  nextPointer += strokes.length + 1;
+  await page.locator(".walk-again:visible").waitFor();
+}
+
+export const promptText = async (page: Page): Promise<string> => (await page.textContent("#walk-text")) ?? "";
+
+/** Writes the current prompt and presses Next; resolves when the next prompt shows. */
+export async function writeAndNext(page: Page): Promise<string> {
+  const before = await promptText(page);
+  await writeCurrent(page);
+  await page.click(".walk-next");
+  await eventually("the next prompt", async () => (await promptText(page)) !== before);
+  return before;
+}
+
+type Stored = { progress?: { entries?: Record<string, { status?: string; samples?: { baseline: number; xHeight: number; strokes: { samples: { x: number; y: number }[] }[] }[] }>; walk?: { patches?: Record<string, unknown[]>; handEdits?: unknown[]; setup?: { allCaps?: boolean } } } | null };
+export async function stored(page: Page, base: string): Promise<Stored> {
+  return (await (await page.request.get(base + "/api/hand")).json()) as Stored;
+}
+
+/** Runs in the page: pointer events of one kind on an element, with a click after a touch, as a finger makes. */
+function fire(args: { selector: string; type: string; pointerType: "pen" | "touch"; pointerId: number; x?: number; y?: number; click?: boolean }): void {
+  const t = document.querySelector(args.selector)!;
+  const r = t.getBoundingClientRect();
+  const x = r.left + (args.x ?? r.width / 2);
+  const y = r.top + (args.y ?? r.height / 2);
+  t.dispatchEvent(new PointerEvent(args.type, { bubbles: true, cancelable: true, composed: true, pointerId: args.pointerId, pointerType: args.pointerType, isPrimary: args.pointerType === "pen", button: args.type === "pointermove" ? -1 : 0, buttons: args.type === "pointerup" ? 0 : 1, pressure: args.type === "pointerup" ? 0 : 0.5, width: 30, height: 30, clientX: x, clientY: y }));
+  if (args.click) t.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y }));
+}
+
+/** Each letter of a word, as stored, stands on its own baseline (letters with tails and tall f aside). */
+export async function onTheLine(page: Page, base: string, word: string): Promise<void> {
+  const entries = (await stored(page, base)).progress?.entries ?? {};
+  for (const k of [...word].filter((ch) => /[a-z]/.test(ch) && !"gjpqyf".includes(ch))) {
+    const s = entries[k]?.samples?.at(-1);
+    if (s === undefined) continue;
+    const bottom = Math.max(...s.strokes.flatMap((st) => st.samples.map((q) => q.y)));
+    assert(Math.abs(bottom - s.baseline) < s.xHeight * 0.35, k + " is not on its line: its foot is " + (bottom - s.baseline).toFixed(1) + " px off");
   }
-  const stem = penLine([cx + h / 2.4 + k, guides.xLine], [cx + h / 2.4 + k, guides.baseline], 10);
-  return [loop, stem];
 }
 
-export async function writeOnce(page: Page, k: number): Promise<void> {
-  const guides = await page.evaluate(padGuides, PAD);
-  for (const points of letterStrokes(guides, k)) {
-    await page.evaluate(playStroke, { selector: PAD, points, pointerType: "pen" as const, pointerId: nextPointer++ });
-  }
-  await page.getByRole("button", { name: /^Keep box \d+$/ }).click();
-  // A writing far from the others is held as a slip; these three are meant alike, so keep it.
-  const keep = page.getByRole("button", { name: "Keep anyway" });
-  if (await keep.isVisible()) await keep.click();
-}
-
-const variations = (page: Page) => page.locator(".hand-vary-row svg");
-
-/** Writes the current letter until its five boxes are full. */
-export async function writeAll(page: Page): Promise<void> {
-  for (let k = 0; k < 8 && (await page.getByRole("button", { name: /^Keep box \d+$/ }).isVisible()); k++) await writeOnce(page, k % 3);
-}
-
-export async function handSteps(suite: Suite, page: Page, base: string, watch: { take(): string[] }): Promise<void> {
-  await suite.step("hand: /hand.html opens on its start with no error", async () => {
+export async function handSteps(suite: SuiteType, page: Page, base: string, watch: { take(): string[] }): Promise<void> {
+  await suite.step("hand: /hand.html opens on its calm start: one primary action and two plain choices", async () => {
     await page.goto(base + "/hand.html");
-    await page.locator("#start-train").waitFor();
+    await eventually("the gist", async () => !((await page.textContent("#start-gist")) ?? "").startsWith("Loading"));
     await page.waitForLoadState("networkidle");
-    assert(await page.locator("#steps").isHidden(), "the steps show before one is asked for");
+    assert((await page.locator(".btn.primary:visible").count()) === 1, "the start has more or less than one primary action");
+    assert((await page.textContent("#start-train")) === "Start training", "the action: " + (await page.textContent("#start-train")));
+    assert(await page.locator("#start [data-all-caps]").isVisible(), "no all-caps switch at the start");
+    assert((await page.locator('#start [data-handed="right"]').getAttribute("aria-pressed")) === "true", "right-handed is not the default");
     noErrors(watch, "opening /hand.html");
   });
 
-  await suite.step("hand: five writings of one letter fill its boxes, give a fitted shape and six variations", async () => {
+  await suite.step("hand: the walk fills the screen with the prompt, its lines, and only Next and ✕ on the left", async () => {
     await page.click("#start-train");
-    await page.locator(PAD).waitFor();
-    const heading = (await page.textContent("#step-h")) ?? "";
-    assert(/^Write the letter [a-z], five times$/.test(heading), "the first letter asked for is not a small letter: " + heading);
-    await writeAll(page);
-    assert((await page.locator(".hand-boxes .box.filled").count()) === 5, "five boxes are not filled");
-    await page.locator('.hs-compare svg[aria-label^="Fitted ideal of"]').waitFor({ state: "attached" });
-    await page.click('[data-step-link="variations"]');
-    await eventually("six variations", async () => (await variations(page).count()) === 6);
-    const name = await page.locator(".hand-vary-row").getAttribute("aria-label");
-    assert(name !== null && /fresh writings of/.test(name), "the variations have no name: " + String(name));
-    noErrors(watch, "writing five samples");
+    await page.locator("#walk:not([hidden])").waitFor();
+    const box = await page.locator("#walk").boundingBox();
+    const view = page.viewportSize()!;
+    assert(box !== null && box.width === view.width && box.height === view.height, "the walk does not fill the screen");
+    assert((await promptText(page)) === "the", "the first prompt is " + (await promptText(page)));
+    assert((await page.locator(".walk-guides line").count()) === 4, "not four guide lines");
+    const shown = await page.locator("#walk button:visible").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim() ?? ""));
+    assert(JSON.stringify(shown) === JSON.stringify(["Stop here and see my hand", "Next", "Turn the page"]), "the walk shows " + shown.join(", "));
+    const next = await page.locator(".walk-next").boundingBox();
+    assert(next !== null && next.x + next.width < view.width / 4, "Next is not on the side away from a right hand");
+    assert(await page.locator("#app").evaluate((a) => (a as HTMLElement).inert), "the page under the walk is not inert");
+    noErrors(watch, "opening the walk");
   });
 
-  await suite.step("hand: the per-letter variation slider redraws the variations", async () => {
-    const before = await page.locator(".hand-vary-row").innerHTML();
-    const slider = page.getByLabel(/^How much .+ varies$/);
-    assert(!(await slider.isDisabled()), "the variation slider is off after a fit");
-    const now = Number(await slider.inputValue());
-    const next = now >= 2 ? 0.5 : now + 1;
-    await slider.evaluate((el, v) => {
-      const input = el as HTMLInputElement;
-      input.value = String(v);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    }, next);
-    await eventually("the variations redrawn", async () => (await page.locator(".hand-vary-row").innerHTML()) !== before);
-    assert((await variations(page).count()) === 6, "the redraw lost variations");
-    noErrors(watch, "moving the variation slider");
-  });
-
-  await suite.step("hand: the hand is saved to the server", async () => {
-    await eventually("a hand on the server", async () => {
-      const res = await page.request.get(base + "/api/hand");
-      const body = (await res.json()) as { hand?: unknown; progress?: unknown };
-      return res.ok() && body.hand !== null && body.hand !== undefined && body.progress !== null;
+  await suite.step("hand: a written word is taken in, Again shows, and Next asks for the next word", async () => {
+    await writeCurrent(page);
+    assert((await page.locator(".walk-ink path").count()) > 2, "the writing did not draw");
+    await page.click(".walk-again");
+    await eventually("Again cleared the writing", async () => (await page.locator(".walk-ink path").count()) === 0);
+    assert(await page.locator(".walk-again").isHidden(), "Again shows with nothing written");
+    const was = await writeAndNext(page);
+    assert(was === "the" && (await promptText(page)) === "and", "the walk went from " + was + " to " + (await promptText(page)));
+    await eventually("t, h and e saved as trained", async () => {
+      const e = (await stored(page, base)).progress?.entries ?? {};
+      return ["t", "h", "e"].every((k) => e[k]?.status === "accepted");
     }, 10_000);
-    await eventually("the sync dot says saved", async () => /All saved/.test((await page.getAttribute(".menu-btn", "aria-label")) ?? ""));
-    noErrors(watch, "saving the hand");
+    noErrors(watch, "writing a word");
   });
 
-  await suite.step("hand: every control is reached by keyboard and has a name", async () => {
-    await checkKeyboard(page, "hand");
-    noErrors(watch, "hand keyboard");
+  await suite.step("hand: a palm on Next while the Pencil is down, or just after it lifts, does nothing", async () => {
+    const before = await promptText(page);
+    await page.evaluate(fire, { selector: ".walk-stage", type: "pointerdown", pointerType: "pen" as const, pointerId: 901, x: 200, y: 300 });
+    await page.evaluate(fire, { selector: ".walk-next", type: "pointerdown", pointerType: "touch" as const, pointerId: 902 });
+    await page.evaluate(fire, { selector: ".walk-next", type: "pointerup", pointerType: "touch" as const, pointerId: 902, click: true });
+    await page.evaluate(fire, { selector: ".walk-stage", type: "pointerup", pointerType: "pen" as const, pointerId: 901, x: 200, y: 300 });
+    await page.evaluate(fire, { selector: ".walk-next", type: "pointerdown", pointerType: "touch" as const, pointerId: 903 });
+    await page.evaluate(fire, { selector: ".walk-next", type: "pointerup", pointerType: "touch" as const, pointerId: 903, click: true });
+    assert((await promptText(page)) === before, "a palm pressed Next: " + (await promptText(page)));
+    // The Pencil's own dot is cleared; the keyboard always works.
+    await page.click(".walk-again");
+    await page.focus(".walk-next");
+    await page.keyboard.press("Enter");
+    await eventually("Next by the keyboard", async () => (await promptText(page)) !== before);
+    noErrors(watch, "a palm on Next");
   });
+
+  await suite.step("hand: the page turns by its handle and by a two-finger twist, and writing on it is kept upright", async () => {
+    await page.focus(".walk-handle");
+    for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
+    assert((await page.getAttribute(".walk-handle", "aria-valuenow")) === "30", "the handle did not turn the page to 30°");
+    assert(/rotate\(30deg\)/.test((await page.locator(".walk-sheet").getAttribute("style")) ?? ""), "the sheet is not turned");
+    assert(await page.locator(".walk-upright").isVisible(), "no Upright on a turned page");
+    const word = await writeAndNext(page);
+    await eventually("the turned writing saved", async () => {
+      const e = (await stored(page, base)).progress?.entries ?? {};
+      return [...word].every((k) => e[k]?.status === "accepted");
+    }, 10_000);
+    // Each letter sits on its baseline as written: kept upright, not along the turned line.
+    await onTheLine(page, base, word);
+    await page.click(".walk-upright");
+    await eventually("upright again", async () => (await page.getAttribute(".walk-handle", "aria-valuenow")) === "0");
+    // Two fingers twist it.
+    const at = (id: number, type: string, x: number, y: number) => page.evaluate(fire, { selector: ".walk-stage", type, pointerType: "touch" as const, pointerId: id, x, y });
+    await at(911, "pointerdown", 300, 400);
+    await at(912, "pointerdown", 500, 400);
+    await at(912, "pointermove", 500, 450);
+    await at(912, "pointermove", 490, 520);
+    await at(911, "pointerup", 300, 400);
+    await at(912, "pointerup", 490, 520);
+    const turned = Number(await page.getAttribute(".walk-handle", "aria-valuenow"));
+    assert(turned > 20 && turned < 60, "two fingers did not twist the page: " + turned);
+    await page.click(".walk-upright");
+    noErrors(watch, "turning the page");
+  });
+
+  await suite.step("hand: the walk's controls are reached by keyboard with names", async () => {
+    await checkKeyboard(page, "the walk");
+    noErrors(watch, "walk keyboard");
+  });
+
+  await suite.step("hand: ✕ stops here and shows the hand built from what was written", async () => {
+    await page.click(".walk-close");
+    await page.locator("#walk").waitFor({ state: "hidden" });
+    assert(new URL(page.url()).hash === "#hand", "✕ went to " + page.url());
+    assert((await page.textContent("#place-h")) === "Your hand", "the heading: " + (await page.textContent("#place-h")));
+    const chips = await page.locator(".glyph-chip").allTextContents();
+    for (const c of ["t", "h", "e"]) assert(chips.includes(c), "the hand has no " + c + ": " + chips.join(" "));
+    assert(await page.locator(".hand-line svg path").first().isVisible(), "no line written in the hand");
+    assert(!(await page.locator("#app").evaluate((a) => (a as HTMLElement).inert)), "the page stayed inert");
+    await checkKeyboard(page, "your hand");
+    noErrors(watch, "stopping early");
+  });
+}
+
+if (import.meta.main) {
+  const i = process.argv.indexOf("--shots");
+  const shots = i >= 0 ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-hand-shots-"));
+  await mkdir(shots, { recursive: true });
+  const server = await startServer();
+  const browser = await webkit.launch({ headless: true });
+  const suite = new Suite();
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1024, height: 1366 }, hasTouch: true, deviceScaleFactor: 2 });
+    const page = await ctx.newPage();
+    const watch = watchPage(page);
+    await handSteps(suite, page, server.base, watch);
+    await ctx.close();
+    const { handPagesSteps } = await import("./hand-pages.ts");
+    await handPagesSteps(suite, browser, server.base, shots, { explainers: false });
+  } finally {
+    await browser.close();
+    await server.stop();
+  }
+  console.log("shots: " + shots);
+  console.log(suite.failed.length === 0 ? "all " + suite.outcomes.length + " steps passed" : suite.failed.length + " of " + suite.outcomes.length + " steps failed");
+  process.exit(suite.failed.length === 0 ? 0 : 1);
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { BUILTIN_HAND, createGlyphSource } from "handstil";
+import { BUILTIN_HAND, createGlyphSource, type Hand } from "handstil";
 import { roughGlyphs } from "kvot";
 import { kvotGlyphs, mathInHand, penLine } from "./hand-math.ts";
 
@@ -51,4 +51,17 @@ test("a pen line starts and ends where it is asked to", () => {
   expect(s.samples[0]).toMatchObject({ x: 0, y: 0 });
   expect(s.samples.at(-1)).toMatchObject({ x: 10, y: 0 });
   expect(s.samples.every((q, i) => i === 0 || q.t > s.samples[i - 1]!.t)).toBe(true);
+});
+
+test("a maths x is drawn in its maths shape; a symbol without one keeps its text shape", () => {
+  const x = BUILTIN_HAND.glyphs.x![0]!;
+  const mathX = { ...x, paths: x.paths.map((p) => p.map((q) => ({ ...q, x: q.x + 0.2 }))) };
+  const hand: Hand = { ...BUILTIN_HAND, glyphs: { ...BUILTIN_HAND.glyphs, "math:x": [mathX] } };
+  const xs = (h: Hand) => mathInHand({ latex: "x+y", hand: h, seed: 1, em: 40 }).strokes.map((s) => s.samples[0]!.x);
+  const plain = xs(BUILTIN_HAND);
+  const own = xs(hand);
+  expect(own[0]).not.toBe(plain[0]);
+  expect(own.length).toBe(plain.length);
+  // The text x is untouched by the maths one.
+  expect(hand.glyphs.x).toBe(BUILTIN_HAND.glyphs.x!);
 });

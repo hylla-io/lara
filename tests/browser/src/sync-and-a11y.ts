@@ -25,7 +25,7 @@ import { courseServer } from "./course.ts";
 import { funTopicFiles } from "./fun-topics.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { checkKeyboard } from "./keyboard.ts";
-import { writeOnce } from "./hand.ts";
+import { writeAndNext } from "./hand.ts";
 import { startServer } from "./server.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
@@ -396,14 +396,16 @@ export async function a11ySteps(suite: Suite, browser: Browser, base: string, sh
         await p.locator("#note-tutor").waitFor({ state: "visible" });
       }, scope: "#note-tutor" },
       { name: "Settings: ro and When the Mac is off", base, path: "/settings.html", ready: async (p) => void (await p.locator("#zephium-sect").waitFor()), scope: null },
-      { name: "My hand More", base, path: "/hand.html#train", ready: async (p) => {
-        await p.locator(".box.now .hs-pad").waitFor();
-        // More shows once something is written: one sample of the first letter.
-        await writeOnce(p, 0);
-        await p.locator(".hand-boxes .box.filled").first().waitFor();
-        await p.locator(".hand-restart > summary").click();
-        await p.locator(".hand-restart .btn").first().waitFor();
+      { name: "My hand settings", base, path: "/hand.html#walk", ready: async (p) => {
+        await p.locator("#walk:not([hidden])").waitFor();
+        // Start over shows once something is written: one word of the walk.
+        await writeAndNext(p);
+        await p.click(".walk-close");
+        await p.locator("#walk").waitFor({ state: "hidden" });
+        await p.locator("details.more", { hasText: "Settings for your hand" }).locator("summary").click();
+        await p.locator("#restart-all").waitFor();
       }, scope: null },
+      { name: "My hand walk", base, path: "/hand.html#walk", ready: async (p) => void (await p.locator("#walk:not([hidden]) .walk-next").waitFor()), scope: null },
     ];
     for (const [size, viewport] of SIZES) {
       for (const scheme of ["light", "dark"] as const) {

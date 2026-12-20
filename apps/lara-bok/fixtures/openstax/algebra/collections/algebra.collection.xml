@@ -1,0 +1,25 @@
+<col:collection xmlns="http://cnx.rice.edu/collxml" xmlns:md="http://cnx.rice.edu/mdml" xmlns:col="http://cnx.rice.edu/collxml">
+  <metadata mdml-version="0.5">
+    <md:title>Fixture Algebra</md:title>
+    <md:license url="http://creativecommons.org/licenses/by-nc-sa/4.0/">Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International</md:license>
+    <md:slug>fixture-algebra</md:slug>
+  </metadata>
+  <col:content>
+    <col:module document="m0"/>
+    <col:subcollection>
+      <md:title>Lines</md:title>
+      <col:content>
+        <col:module document="m10"/>
+        <col:module document="m11"/>
+        <col:module document="m12"/>
+      </col:content>
+    </col:subcollection>
+    <col:subcollection>
+      <md:title>Powers</md:title>
+      <col:content>
+        <col:module document="m20"/>
+        <col:module document="m21"/>
+      </col:content>
+    </col:subcollection>
+  </col:content>
+</col:collection>

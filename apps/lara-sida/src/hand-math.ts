@@ -2,9 +2,10 @@
  * Math in a person's hand: kvot lays the formula out with metrics from handstil's glyph source,
  * so fractions, powers and roots sit where they belong, and each placed glyph is then drawn
  * by the same source. Rules and root signs become pen lines. A symbol the hand lacks is kept
- * as text at its place. Plain data, no DOM.
+ * as text at its place. A symbol the person trained as maths (a "math:" glyph) is drawn in its maths
+ * shape, so a maths x need not be a text x; one with no maths shape uses its text shape. Plain data, no DOM.
  */
-import { createGlyphSource, type GlyphSource as HandGlyphs, type Hand } from "handstil";
+import { createGlyphSource, type GlyphSource as HandGlyphs, type Hand, mathView } from "handstil";
 import { type GlyphSource, layoutMath, parseTolerant, roughGlyphs } from "kvot";
 import { createRandom, hashSeed, type Stroke, type WidthProfile } from "linje";
 
@@ -57,7 +58,7 @@ export function penLine(points: readonly { x: number; y: number }[], options: { 
 export function mathInHand(options: { readonly latex: string; readonly hand: Hand; readonly seed: number; readonly em: number; readonly pad?: number }): HandMath {
   const { em, seed } = options;
   const pad = options.pad ?? 6;
-  const source = createGlyphSource({ hand: options.hand, seed });
+  const source = createGlyphSource({ hand: mathView(options.hand), seed });
   const { tree } = parseTolerant(options.latex);
   const layout = layoutMath(tree, { glyphs: kvotGlyphs(source), display: true });
   const X = (x: number): number => pad + x * em;

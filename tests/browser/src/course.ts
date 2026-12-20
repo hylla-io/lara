@@ -6,14 +6,14 @@
  * tutor is off on a test server, and then nothing offers to ask it; its "on" state and replies
  * come from a route, since no model is called. The map always fits: no node past the edge.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { builtCourse } from "../../../apps/lara-server/src/course-fixture.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { checkKeyboard } from "./keyboard.ts";
-import { freePort, quietEnv } from "./server.ts";
+import { freePort, launchServer, quietEnv } from "./server.ts";
 
 const REPO = join(import.meta.dir, "..", "..", "..");
 
@@ -23,29 +23,8 @@ export async function courseServer(): Promise<{ base: string; data: string; stop
   // The tutor stays off whatever this Mac's environment says: no model is ever called.
   const env = quietEnv(process.env);
   for (const k of Object.keys(env)) if (k.startsWith("LARA_TUTOR")) delete env[k];
-  const child = Bun.spawn(["bun", join(REPO, "apps/lara-server/src/index.ts"), "--port", String(port), "--data", data], { cwd: REPO, env, stdout: "pipe", stderr: "pipe" });
-  let text = "";
-  const pump = async (s: ReadableStream<Uint8Array>): Promise<void> => {
-    const d = new TextDecoder();
-    for await (const c of s) text += d.decode(c);
-  };
-  void pump(child.stdout);
-  void pump(child.stderr);
-  const base = "http://127.0.0.1:" + port;
-  const stop = async (): Promise<void> => {
-    process.kill(child.pid, "SIGTERM");
-    await child.exited;
-    await rm(data, { recursive: true, force: true });
-  };
-  const until = Date.now() + 30_000;
-  while (!text.includes(base + "/")) {
-    if (child.exitCode !== null || Date.now() > until) {
-      await stop().catch(() => {});
-      throw new Error("lara-server did not start:\n" + text);
-    }
-    await Bun.sleep(100);
-  }
-  return { base, data, stop };
+  const server = await launchServer(port, data, env);
+  return { base: server.base, data, stop: server.stop };
 }
 
 async function fillCourse(data: string): Promise<void> {

@@ -25,6 +25,7 @@ export const USAGE = [
   "                             the page's Origin must be https, and answers carry Strict-Transport-Security; needs --allow-host)",
   "         [--applet-icon]   (the applet manifest names its icon, brand/icon-applet-512.png; off: a Zephium that refuses",
   "                             unknown manifest keys would stop refreshing the copy)",
+  "         [--speech-daily-seconds <n>] [--speech-daily-usd <usd>]   (speech to text's cap a day, in seconds of audio and dollars; absent: no cap)",
   "       bun apps/lara-server/src/index.ts up [the flags above] [--no-math]",
   "         (also starts the math service from services/fundera with uv, on a free port, and stops it on exit)",
   "       bun apps/lara-server/src/index.ts pair --base https://<mac>.<tailnet>.ts.net[:port] [--label <name>] [--data <folder>]",
@@ -81,6 +82,9 @@ export interface ServerArgs {
   readonly convertTimeoutMs: number;
   /** The applet manifest names its icon file (the key "icon"); off by default (--applet-icon). */
   readonly appletIcon: boolean;
+  /** Speech to text's cap a day: seconds of audio sent to a listener, and dollars; null: no cap (--speech-daily-seconds, --speech-daily-usd). */
+  readonly speechDailySeconds: number | null;
+  readonly speechDailyUsd: number | null;
 }
 
 /** The time limit of one canvas conversion when --convert-timeout is not given. */
@@ -149,6 +153,8 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   let macVoices = false;
   let behindHttps = false;
   let appletIcon = false;
+  let speechDailySeconds: number | null = null;
+  let speechDailyUsd: number | null = null;
   let embed: EmbedSpec | null = null;
   let embedMaxUsdPerDay = DEFAULT_EMBED_MAX_USD_PER_DAY;
   let embedDimensions: number | null = null;
@@ -251,6 +257,15 @@ export function parseArgs(args: readonly string[]): ServerArgs {
       case "--applet-icon":
         appletIcon = true;
         break;
+      case "--speech-daily-seconds": {
+        const v = value(++i, "--speech-daily-seconds");
+        if (!/^[1-9][0-9]{0,5}$/.test(v)) throw new Error("--speech-daily-seconds " + v + ": not a whole number of seconds from 1\n" + USAGE);
+        speechDailySeconds = Number(v);
+        break;
+      }
+      case "--speech-daily-usd":
+        speechDailyUsd = usd("--speech-daily-usd", value(++i, "--speech-daily-usd"));
+        break;
       case "--embed": {
         const v = value(++i, "--embed");
         embed = parseEmbedSpec(v);
@@ -295,7 +310,7 @@ export function parseArgs(args: readonly string[]): ServerArgs {
   if (reader === "claude-code" && readFallbackModels.length > 0) throw new Error("--read-fallback-model goes with an OpenRouter reader, not --reader claude-code\n" + USAGE);
   if (reader === "claude-code" && providers.length > 0) throw new Error("--provider routes OpenRouter; it does not go with --reader claude-code\n" + USAGE);
   if (embedProviders.length > 0 && embed?.provider !== "openrouter") throw new Error("--embed-provider routes OpenRouter; give --embed openrouter:<model> with it\n" + USAGE);
-  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes, reader, readModel, readFallbackModels, providers, maxUsdPerDay, estimateUsdPerCall, allowRemoteMath, noExport, macVoices, behindHttps, embed, embedProviders, embedDimensions, embedMaxUsdPerDay, embedUsdPerMillionTokens, convertTimeoutMs, appletIcon };
+  return { port, tailscale, allowHosts, dev, dataDir, help, tlsCert, tlsKey, maxPages, maxBytes, reader, readModel, readFallbackModels, providers, maxUsdPerDay, estimateUsdPerCall, allowRemoteMath, noExport, macVoices, behindHttps, embed, embedProviders, embedDimensions, embedMaxUsdPerDay, embedUsdPerMillionTokens, convertTimeoutMs, appletIcon, speechDailySeconds, speechDailyUsd };
 }
 
 /**

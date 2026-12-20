@@ -1,5 +1,6 @@
 import { fetchTransport } from "./fetch-transport.ts";
 import { openAiChat } from "./openai-core.ts";
+import { isOpenRouterUrl } from "./allowed-providers.ts";
 import type { Model } from "./types.ts";
 
 export { buildBody, openAiChat, type OpenAiChatOptions, streamedBody } from "./openai-core.ts";
@@ -70,5 +71,7 @@ export function openAiCompatible(options: OpenAiCompatibleOptions): Model {
     ...(options.sendTemperature !== undefined ? { sendTemperature: options.sendTemperature } : {}),
     ...(options.stream !== undefined ? { stream: options.stream } : {}),
     ...(options.streamUsage !== undefined ? { streamUsage: options.streamUsage } : {}),
+    // OpenRouter's providers are checked against Lära's allowed list at each call (allowed-providers.ts).
+    ...(isOpenRouterUrl(options.baseUrl) ? { openRouter: true } : {}),
   });
 }

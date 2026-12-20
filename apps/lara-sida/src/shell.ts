@@ -8,6 +8,7 @@ import { pageLabel, parsePageList } from "./api.ts";
 import { blobPath, type Fallback, parseSearch, searchPath } from "./canvas-api.ts";
 import { courseHref } from "./course-data.ts";
 import { EXPLAINERS_PAGE, keptHash } from "./explainer-data.ts";
+import { API_PROJECTS, pageProjectNames, parseProjects } from "./projects-data.ts";
 import { inlineMathNodes } from "./math-inline.ts";
 import { mathSvg } from "./math-view.ts";
 import { getJson } from "./dom.ts";
@@ -129,7 +130,7 @@ export interface HitRow {
 export const HITS_SHOWN = 8;
 
 /** The rows the panel lists for a search answer, each a link into the notebook. */
-export function hitRows(answer: unknown, pages: unknown): readonly HitRow[] {
+export function hitRows(answer: unknown, pages: unknown, projects: ReadonlyMap<string, string> = new Map()): readonly HitRow[] {
   // A page is named by its title; one not (yet) in the list is never named by its id.
   const names = new Map(parsePageList(pages).map((p) => [p.id, p.title.trim() === "" ? "Untitled page" : pageLabel(p)] as const));
   return parseSearch(answer)
@@ -137,7 +138,8 @@ export function hitRows(answer: unknown, pages: unknown): readonly HitRow[] {
     .map((h) => ({
       title: h.snippet !== "" ? h.snippet : "A marked picture",
       // Found by meaning alone, the words may not be in it: the row says so.
-      where: (names.get(h.page) ?? "A page of your notebook") + (h.by === "meaning" ? " · by meaning" : "") + (h.pictureLeftOut ? " · picture not searched" : ""),
+      // The page's project, once there is more than Notes (projects-data.ts pageProjectNames).
+      where: (names.get(h.page) ?? "A page of your notebook") + (projects.has(h.page) ? " · " + projects.get(h.page)! : "") + (h.by === "meaning" ? " · by meaning" : "") + (h.pictureLeftOut ? " · picture not searched" : ""),
       href: "/?page=" + encodeURIComponent(h.page) + (h.region ? "&region=" + encodeURIComponent(h.region) : ""),
       page: h.page,
       ...(h.region ? { region: h.region } : {}),
@@ -539,7 +541,7 @@ export function mountShell(options: ShellOptions): Shell {
     hitNote.textContent = "Searching…";
     // Always "both": the server sends nothing out unless search by meaning is switched on in Settings.
     // The page list each time, so a page made since the last search is named by its title too.
-    const [answer, list] = await Promise.all([getJson(searchPath(q, "both")), getJson("/api/pages")]);
+    const [answer, list, projectsAnswer] = await Promise.all([getJson(searchPath(q, "both")), getJson("/api/pages"), getJson(API_PROJECTS)]);
     if (mine !== asked) return;
     const pages = list.status === 200 ? list.body : null;
     if (answer.status !== 200) {
@@ -551,7 +553,7 @@ export function mountShell(options: ShellOptions): Shell {
       return;
     }
     const parsed = parseSearch(answer.body);
-    const rows = hitRows(answer.body, pages);
+    const rows = hitRows(answer.body, pages, pageProjectNames(projectsAnswer.status === 200 ? parseProjects(projectsAnswer.body) : null));
     const concepts = conceptRows(answer.body);
     const explainers = explainerRows(answer.body);
     const total = parsed.hits.length;

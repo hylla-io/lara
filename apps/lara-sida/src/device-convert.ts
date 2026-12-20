@@ -29,7 +29,7 @@ export interface DeviceConvertJob {
   readonly hideStrokes?: readonly string[];
 }
 
-export type DeviceConvertOutcome = { readonly ok: true; readonly result: RegionResult; readonly model: string | null } | { readonly ok: false; readonly error: string };
+export type DeviceConvertOutcome = { readonly ok: true; readonly result: RegionResult; readonly model: string | null; readonly via?: string; readonly cost?: number } | { readonly ok: false; readonly error: string };
 
 export const TOO_LARGE = "the reader's answer is too large to keep; mark a smaller region";
 
@@ -68,14 +68,22 @@ export async function convertOnDevice(deps: DeviceConvertDeps, job: DeviceConver
       void deps.append("canvas.region.state", { ...base, state: "converting", want: job.want, image, progress: BUSY_PROGRESS }).catch(() => undefined);
     };
     const read = await readRegion({ model, want: job.want, base64: base64(job.png), onRetry, ...(deps.signal ? { signal: deps.signal } : {}) });
-    outcome = read.ok ? { ok: true, result: deviceResult(read.reading), model: read.model !== "" ? read.model.slice(0, 200) : null } : { ok: false, error: overCap ?? read.error };
+    outcome = read.ok
+      ? {
+          ok: true,
+          result: deviceResult(read.reading),
+          model: read.model !== "" ? read.model.slice(0, 200) : null,
+          ...(read.provider !== undefined ? { via: read.provider.slice(0, 64) } : {}),
+          ...(read.costUsd !== undefined && read.costUsd <= 10 ? { cost: read.costUsd } : {}),
+        }
+      : { ok: false, error: overCap ?? read.error };
   }
   if (!outcome.ok) {
     await deps.append("canvas.region.state", { ...base, state: "failed", error: outcome.error });
     return outcome;
   }
   try {
-    await deps.append("canvas.region.state", { ...base, state: "converted", result: outcome.result as unknown as Json, by: "reader", ...(outcome.model !== null ? { model: outcome.model } : {}) });
+    await deps.append("canvas.region.state", { ...base, state: "converted", result: outcome.result as unknown as Json, by: "reader", ...(outcome.model !== null ? { model: outcome.model } : {}), ...(outcome.via !== undefined ? { via: outcome.via } : {}), ...(outcome.cost !== undefined ? { cost: outcome.cost } : {}) });
   } catch {
     // Too large for one entry (256 KB), as the Mac refuses it too.
     await deps.append("canvas.region.state", { ...base, state: "failed", error: TOO_LARGE });

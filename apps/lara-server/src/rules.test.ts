@@ -50,6 +50,8 @@ test("flags, case by case", () => {
     embedUsdPerMillionTokens: null,
     convertTimeoutMs: 120_000,
     appletIcon: false,
+    speechDailySeconds: null,
+    speechDailyUsd: null,
   };
   const cases: Array<[string[], unknown]> = [
     [["--embed", "openai:text-embedding-3-small"], { ...base, embed: { provider: "openai", model: "text-embedding-3-small" } }],
@@ -101,6 +103,10 @@ test("flags, case by case", () => {
     [["--no-export"], { ...base, noExport: true }],
     [["--mac-voices"], { ...base, macVoices: true }],
     [["--applet-icon"], { ...base, appletIcon: true }],
+    [["--speech-daily-seconds", "1800", "--speech-daily-usd", "0.5"], { ...base, speechDailySeconds: 1800, speechDailyUsd: 0.5 }],
+    [["--speech-daily-seconds", "0"], "error"],
+    [["--speech-daily-seconds", "1.5"], "error"],
+    [["--speech-daily-usd", "-1"], "error"],
     [["--reader", "claude-code"], { ...base, reader: "claude-code" }],
     [["--reader", "claude-code", "--read-model", "haiku"], { ...base, reader: "claude-code", readModel: "haiku" }],
     [["--reader", "openrouter"], base],

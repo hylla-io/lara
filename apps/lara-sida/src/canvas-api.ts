@@ -93,6 +93,9 @@ export interface Region {
   readonly show?: RegionShow;
   /** The model that read it, when the reader named one. */
   readonly model?: string;
+  /** Who served the reading, and what it cost in US dollars, when it said. */
+  readonly via?: string;
+  readonly cost?: number;
   readonly created: number;
   readonly changed: number;
   /** The result was changed on two devices apart: every version kept (lara-delat board.ts). */
@@ -139,9 +142,17 @@ export type InkKeep = "keep" | "drop-after-convert" | "never-store";
 export type InkLevel = "least" | "default" | "full";
 export type ChromeCorner = "tl" | "tr" | "bl" | "br";
 
+/** The paper new pages start on, for every device (lara-delat canvas.ts PaperDefault). */
+export interface PaperDefault {
+  readonly colour: "auto" | "white" | "cream" | "grey" | "dark" | "black";
+  readonly style: "plain" | "dots" | "lines" | "grid";
+}
+
 export interface Settings {
   readonly ink: { readonly keep: InkKeep; readonly level: InkLevel };
   readonly chrome: { readonly mode: "zen" | "standard"; readonly corner: ChromeCorner };
+  /** Absent until chosen. */
+  readonly paper?: PaperDefault;
 }
 
 export const DEFAULT_SETTINGS: Settings = { ink: { keep: "keep", level: "default" }, chrome: { mode: "zen", corner: "tr" } };
@@ -339,6 +350,8 @@ export function parseRegion(v: unknown): Region | undefined {
   const progress = str(o.progress, 200);
   const show = oneOf(o.show, REGION_SHOWS);
   const model = str(o.model, 200);
+  const via = str(o.via, 64);
+  const cost = typeof o.cost === "number" && Number.isFinite(o.cost) && o.cost >= 0 ? o.cost : undefined;
   const conflict = parseConflict(o.conflict);
   return {
     id,
@@ -354,6 +367,8 @@ export function parseRegion(v: unknown): Region | undefined {
     ...(progress !== undefined && progress !== "" && state === "converting" ? { progress } : {}),
     ...(show !== undefined ? { show } : {}),
     ...(model !== undefined && model !== "" ? { model } : {}),
+    ...(via !== undefined && via !== "" ? { via } : {}),
+    ...(cost !== undefined ? { cost } : {}),
     created: num(o.created) ?? 0,
     changed: num(o.changed) ?? 0,
     ...(conflict ? { conflict } : {}),
@@ -429,6 +444,10 @@ export function parseSettings(v: unknown): Settings {
   const o = rec(v);
   const ink = rec(o?.ink);
   const chrome = rec(o?.chrome);
+  const p = rec(o?.paper);
+  const colour = oneOf(p?.colour, ["auto", "white", "cream", "grey", "dark", "black"] as const);
+  const style = oneOf(p?.style, ["plain", "dots", "lines", "grid"] as const);
+  const paper: PaperDefault | undefined = colour !== undefined && style !== undefined ? { colour, style } : undefined;
   const d = DEFAULT_SETTINGS;
   return {
     ink: {
@@ -439,6 +458,7 @@ export function parseSettings(v: unknown): Settings {
       mode: oneOf(chrome?.mode, ["zen", "standard"] as const) ?? d.chrome.mode,
       corner: oneOf(chrome?.corner, ["tl", "tr", "bl", "br"] as const) ?? d.chrome.corner,
     },
+    ...(paper !== undefined ? { paper } : {}),
   };
 }
 
@@ -525,6 +545,14 @@ export const viewBody = (page: string, view: CanvasView): string => JSON.stringi
 export interface SettingsPatch {
   readonly ink?: Partial<Settings["ink"]>;
   readonly chrome?: Partial<Settings["chrome"]>;
+  /** null forgets the paper for new pages. */
+  readonly paper?: PaperDefault | null;
+}
+
+/** The settings with a patch applied, as the server folds them (lara-delat applySettingsPatch). Pure. */
+export function withSettingsPatch(s: Settings, patch: SettingsPatch): Settings {
+  const paper = patch.paper === undefined ? s.paper : (patch.paper ?? undefined);
+  return { ink: { ...s.ink, ...patch.ink }, chrome: { ...s.chrome, ...patch.chrome }, ...(paper !== undefined ? { paper } : {}) };
 }
 
 export const settingsBody = (patch: SettingsPatch): string => JSON.stringify({ patch });

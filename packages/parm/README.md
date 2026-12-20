@@ -94,7 +94,8 @@ projectOf(fold(log), { kind: "page", id: "p1" });                    // "math" a
 
 ## CONTRACT
 
-The server and API shape is a proposal, not wired yet: [docs/api.md](docs/api.md). In short:
+Wired: lara-server answers it (apps/lara-server/CONTRACT.md, "Projects", which is the contract now);
+[docs/api.md](docs/api.md) was the proposal. In short:
 `GET /api/projects` answers the folded view as JSON; `POST /api/projects/entry` takes one
 `{v: 1, kind, payload}`, checks it with `readParm` and `admit`, appends it to the change log and
 answers the new view. A device inside Zephium appends the same entries to the host log and syncs

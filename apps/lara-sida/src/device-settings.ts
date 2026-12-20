@@ -5,6 +5,8 @@
  * Pure: the page reads and writes kv (device-models.ts).
  */
 
+import { ALLOWED_PROVIDERS } from "uttag/core";
+
 export const KV_CONNECTION = "lara.device.connection";
 export const KV_READ_MODEL = "lara.device.readModel";
 export const KV_TUTOR_MODEL = "lara.device.tutorModel";
@@ -14,7 +16,8 @@ export const DEVICE_KEYS = [KV_CONNECTION, KV_READ_MODEL, KV_TUTOR_MODEL, KV_CAP
 
 /** The reader's model and providers of lara.example.json, the settings the Mac reads with. */
 export const DEFAULT_READ_MODEL = "qwen/qwen3.8-27b";
-export const READ_PROVIDERS: readonly string[] = ["wafer", "sail-research", "together"];
+/** Lära's allowed chat providers, in this order (uttag allowed-providers.ts is the one list). */
+export const READ_PROVIDERS: readonly string[] = ALLOWED_PROVIDERS.chat;
 /**
  * The tutor's model with the Mac off. No OpenRouter tutor model is named anywhere in the repo's
  * settings or examples (LARA_TUTOR's examples are "vendor/model"), so the reader's model, the one

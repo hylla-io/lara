@@ -7,9 +7,10 @@
  * This module checks the parts; kinds.ts reads the entries. The server uses the same readers for
  * what the page sends, so one rule holds in both places.
  */
-import { ContractError, exactKeys, isSha256Hex } from "./entry.ts";
+import { ContractError, exactKeys, isRecord, isSha256Hex, type Json } from "./entry.ts";
 import { firstRelation, latexRows } from "./latex-lines.ts";
 import { isSectionId } from "./sections.ts";
+import { applyModelsPatch, type ModelChoices, type ModelsPatch, readModelsPatch } from "./models.ts";
 
 export const KIND_CANVAS_REGION_SET = "canvas.region.set";
 export const KIND_CANVAS_REGION_REMOVE = "canvas.region.remove";
@@ -177,11 +178,37 @@ export interface CanvasView {
 export interface Settings {
   readonly ink: { readonly keep: InkKeep; readonly level: InkLevel };
   readonly chrome: { readonly mode: ChromeMode; readonly corner: ChromeCorner };
+  /** The person's model choices (models.ts); absent until one is made. */
+  readonly models?: ModelChoices;
+  /** The paper new pages start on, for every device; absent until chosen ("Use for new pages"). */
+  readonly paper?: PaperDefault;
+  /**
+   * Settings › Speech as the Mac keeps them (tal's settings shape), so a device with the Mac off uses the same. Read
+   * here only as a small JSON object; the Mac and the page check it with tal and Lära's provider rule before use.
+   */
+  readonly speech?: SpeechPart;
+}
+
+/** The speech part: a JSON object of at most MAX_SPEECH_PART characters. */
+export type SpeechPart = { readonly [key: string]: Json };
+export const MAX_SPEECH_PART = 4096;
+
+/** The paper's colours and rulings, as the page names them (lara-sida paper.ts holds the same lists, tested equal). */
+export const PAPER_COLOUR_IDS = ["auto", "white", "cream", "grey", "dark", "black"] as const;
+export const PAPER_STYLES = ["plain", "dots", "lines", "grid"] as const;
+export interface PaperDefault {
+  readonly colour: (typeof PAPER_COLOUR_IDS)[number];
+  readonly style: (typeof PAPER_STYLES)[number];
 }
 
 export interface SettingsPatch {
   readonly ink?: { readonly keep?: InkKeep; readonly level?: InkLevel };
   readonly chrome?: { readonly mode?: ChromeMode; readonly corner?: ChromeCorner };
+  readonly models?: ModelsPatch;
+  /** The paper for new pages; null forgets it (each device's own, else the app's). */
+  readonly paper?: PaperDefault | null;
+  /** Settings › Speech, whole; null forgets it (the Mac's file, else the owner's default). */
+  readonly speech?: SpeechPart | null;
 }
 
 /** Less ink is kept by default than a drawing app keeps: this runs in a browser. */
@@ -397,9 +424,28 @@ export function readView(v: unknown, where: string): CanvasView {
 
 /** A settings patch: each part given replaces that one setting; at least one setting. */
 export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
-  const r = exactKeys(v, where, [], ["ink", "chrome"]);
-  const out: { ink?: { keep?: InkKeep; level?: InkLevel }; chrome?: { mode?: ChromeMode; corner?: ChromeCorner } } = {};
+  const r = exactKeys(v, where, [], ["ink", "chrome", "models", "paper", "speech"]);
+  const out: { ink?: { keep?: InkKeep; level?: InkLevel }; chrome?: { mode?: ChromeMode; corner?: ChromeCorner }; models?: ModelsPatch; paper?: PaperDefault | null; speech?: SpeechPart | null } = {};
   let any = false;
+  if (r.speech !== undefined) {
+    if (r.speech !== null && (!isRecord(r.speech) || JSON.stringify(r.speech).length > MAX_SPEECH_PART)) throw new ContractError(where + ".speech must be an object of at most " + MAX_SPEECH_PART + " characters as JSON");
+    out.speech = r.speech as SpeechPart | null;
+    any = true;
+  }
+  if (r.paper !== undefined) {
+    if (r.paper === null) out.paper = null;
+    else {
+      const p = exactKeys(r.paper, where + ".paper", ["colour", "style"], []);
+      if (!oneOf(PAPER_COLOUR_IDS, p.colour)) throw new ContractError(where + ".paper.colour must be one of " + PAPER_COLOUR_IDS.join(", "));
+      if (!oneOf(PAPER_STYLES, p.style)) throw new ContractError(where + ".paper.style must be one of " + PAPER_STYLES.join(", "));
+      out.paper = { colour: p.colour, style: p.style };
+    }
+    any = true;
+  }
+  if (r.models !== undefined) {
+    out.models = readModelsPatch(r.models, where + ".models");
+    any = true;
+  }
   if (r.ink !== undefined) {
     const i = exactKeys(r.ink, where + ".ink", [], ["keep", "level"]);
     out.ink = {};
@@ -428,13 +474,16 @@ export function readSettingsPatch(v: unknown, where: string): SettingsPatch {
       any = true;
     }
   }
-  if (!any) throw new ContractError(where + " changes nothing; give ink.keep, ink.level, chrome.mode or chrome.corner");
+  if (!any) throw new ContractError(where + " changes nothing; give ink.keep, ink.level, chrome.mode, chrome.corner, models, paper or speech");
   return out;
 }
 
 /** The settings with a patch applied. Pure. */
 export function applySettingsPatch(settings: Settings, patch: SettingsPatch): Settings {
-  return { ink: { ...settings.ink, ...patch.ink }, chrome: { ...settings.chrome, ...patch.chrome } };
+  const models = patch.models !== undefined ? applyModelsPatch(settings.models ?? {}, patch.models) : settings.models;
+  const paper = patch.paper === undefined ? settings.paper : (patch.paper ?? undefined);
+  const speech = patch.speech === undefined ? settings.speech : (patch.speech ?? undefined);
+  return { ink: { ...settings.ink, ...patch.ink }, chrome: { ...settings.chrome, ...patch.chrome }, ...(models !== undefined ? { models } : {}), ...(paper !== undefined ? { paper } : {}), ...(speech !== undefined ? { speech } : {}) };
 }
 
 export function isRegionState(v: unknown): v is RegionState {

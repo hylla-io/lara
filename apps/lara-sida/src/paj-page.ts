@@ -29,6 +29,7 @@ import { inlineMathNodes, plainTitle, setInlineText } from "./math-inline.ts";
 import { asCost, costWords } from "./tutor-data.ts";
 import { mathSvg } from "./math-view.ts";
 import { mountShell } from "./shell.ts";
+import { filterExplainers, loadProjects, madeFromTag } from "./explainer-projects.ts";
 import { inApplet, needsMacWords } from "./transport.ts";
 import { appletParts } from "./applet-boot.ts";
 import { type DeviceHost, deviceModel, deviceState } from "./device-models.ts";
@@ -241,6 +242,7 @@ function hideAll(): void {
   app.classList.remove("stage-app");
   for (const v of [listView, makeView, readView, stageView]) v.hidden = true;
   confirmBox.hidden = true;
+  for (const old of document.querySelectorAll(".xr-proj")) old.remove();
   shell.views(null);
   shell.tools([]);
 }
@@ -282,6 +284,12 @@ async function showList(concept: string | null, moved: boolean, mine0: number): 
   listView.hidden = false;
   mine.replaceChildren(...rows.map((r) => row(keptHash(r.id), r.title, r.gist, { "data-explainer": r.id })), ...here.map((d) => row(keptHash(d.id), d.doc.title, d.doc.gist, { "data-explainer": d.id })));
   mine.hidden = rows.length + here.length === 0;
+  // Projects: the list narrowed to one under View, when its explainers are in two projects or more.
+  if (concept === null && rows.length > 0) {
+    const projects = await loadProjects();
+    if (mine0 !== shown) return;
+    filterExplainers(shell, mine, projects);
+  }
   const waiting = waitingWords(waits);
   mineNone.textContent = waiting ?? "";
   if (concept === null) {
@@ -373,6 +381,15 @@ async function showKept(id: string, as: ExplainerView, moved: boolean, mine0: nu
     askDelete(doc);
   });
   shell.tools([del], "This explainer");
+  // Made from a page: its project, as a quiet tag under the explainer.
+  void loadProjects().then((projects) => {
+    const tag = madeFromTag(projects, id);
+    if (tag === null || mine0 !== shown) return;
+    for (const old of document.querySelectorAll(".xr-proj")) old.remove();
+    const line = el("p", { class: "xr-proj" }, [tag]);
+    if (as === "read") readMore.prepend(line);
+    else stageView.insertBefore(line, stageCost);
+  });
   if (as === "read") {
     readView.hidden = false;
     readNode(doc);

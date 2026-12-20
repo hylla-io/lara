@@ -19,6 +19,8 @@
  * line (NEEDS_MAC) instead of waiting.
  */
 
+import { deviceModelsHeaders, LOCAL_KEY } from "./models-data.ts";
+
 /** The line a page shows when it needs the Mac and the Mac does not answer. */
 export const NEEDS_MAC = "This needs the Mac. It is not reachable right now.";
 /** Longer than the host's own 60 s, so the host's words come first. */
@@ -42,6 +44,8 @@ export interface SendInit {
   readonly timeoutMs?: number;
   /** Only through the host: ask for the answer as bytes (bodyBase64) even when it is text. */
   readonly binary?: boolean;
+  /** Only in a browser: a multipart body (a recording); the host carries text only, so a page inside Zephium sends JSON instead. */
+  readonly form?: FormData;
 }
 
 /** The part of appletHost this file uses (the whole contract: apps/lara-applet/src/host.ts). */
@@ -64,6 +68,8 @@ export interface TransportDeps {
   readonly fetch: (path: string, init?: RequestInit) => Promise<Response>;
   readonly setTimeout: (fn: () => void, ms: number) => unknown;
   readonly clearTimeout: (id: unknown) => void;
+  /** Headers this device adds to its own requests in a browser: the model choices it keeps for itself (models-data.ts). */
+  readonly deviceHeaders?: (path: string) => Readonly<Record<string, string>> | null;
 }
 
 export interface Transport {
@@ -132,6 +138,7 @@ export function createTransport(deps: TransportDeps): Transport {
   };
 
   const viaHost = async (host: HostRequester, path: string, init: SendInit): Promise<Response> => {
+    if (init.form !== undefined) return jsonAnswer(400, "applet-refused", "a form cannot go through the host");
     askSync(host);
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(init.headers ?? {})) if (PASSED.includes(k.toLowerCase())) headers[k.toLowerCase()] = v;
@@ -168,9 +175,12 @@ export function createTransport(deps: TransportDeps): Transport {
         if (local === null) return viaHost(host, path, init);
         return local((init.method ?? "GET").toUpperCase(), path, init.body).then((answer) => answer ?? viaHost(host, path, init));
       }
-      // A browser: fetch exactly as the page asked, nothing added.
-      const { timeoutMs: _t, binary: _b, ...rest } = init;
-      return deps.fetch(path, Object.keys(rest).length === 0 ? undefined : (rest as RequestInit));
+      // A browser: fetch as the page asked; only this device's own model choices are added, when it keeps any.
+      const { timeoutMs: _t, binary: _b, form, ...rest } = init;
+      const mine = deps.deviceHeaders?.(path) ?? null;
+      const sent = mine === null ? rest : { ...rest, headers: { ...rest.headers, ...mine } };
+      if (form !== undefined) return deps.fetch(path, { ...(sent as RequestInit), body: form });
+      return deps.fetch(path, Object.keys(sent).length === 0 ? undefined : (sent as RequestInit));
     },
     inApplet: () => deps.host() !== null,
     macReachable: () => (deps.host() === null ? null : reachable),
@@ -193,6 +203,7 @@ const page = createTransport({
   fetch: (path, init) => ((globalThis as { LARA_APPLET_ONLY?: boolean }).LARA_APPLET_ONLY === true ? Promise.reject(new TypeError("this bundle reaches its server only through appletHost")) : init === undefined ? fetch(path) : fetch(path, init)),
   setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
   clearTimeout: (id) => globalThis.clearTimeout(id as ReturnType<typeof setTimeout>),
+  deviceHeaders: (path) => deviceModelsHeaders(path, () => globalThis.localStorage?.getItem(LOCAL_KEY) ?? null),
 });
 
 // A sync round's end tells how the Mac was (Zephium fires applet-sync on window).

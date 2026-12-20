@@ -31,7 +31,16 @@ async function region(page: Page, base: string, pg: string, id: string, rect: { 
 }
 
 export async function explainSceneSteps(suite: Suite, browser: Browser, shots: string): Promise<void> {
-  const server = await liveServer();
+  // The real explainers come from the repository's data folder (livecheck.ts): without it, one failed step says so.
+  let server: Awaited<ReturnType<typeof liveServer>>;
+  try {
+    server = await liveServer();
+  } catch (e) {
+    await suite.step("explain scenes: its server starts with the six real explainers from data/explainers", async () => {
+      throw new Error("could not start: " + (e as Error).message);
+    });
+    return;
+  }
   try {
     for (const [name, viewport] of [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const) {
       const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2 });

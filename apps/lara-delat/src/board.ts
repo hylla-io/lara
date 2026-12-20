@@ -98,10 +98,13 @@ export interface CanvasRegion {
   readonly progress?: string;
   /** How it is shown once converted, the same on every device; absent means the default (the result in place of the ink). */
   readonly show?: RegionShape["show"];
-  /** Who made the converted result: the reader, or the person (a typed or corrected result). */
-  readonly by?: "reader" | "person";
+  /** Who made the converted result: the reader, the person (a typed or corrected result), or the agent on the page. */
+  readonly by?: "reader" | "person" | "agent";
   /** The model that read it, when the reading named it (a reading made on a device does). */
   readonly model?: string;
+  /** Who served that reading, and what it cost in US dollars, when the reading said. */
+  readonly via?: string;
+  readonly cost?: number;
   /** Epoch milliseconds, as the writing device gave them. */
   readonly created: number;
   readonly changed: number;
@@ -114,7 +117,7 @@ export interface ResultVersion {
   /** The entry's id; a write that names it in its base replaces it. */
   readonly id: string;
   readonly result: RegionResult;
-  readonly by?: "reader" | "person";
+  readonly by?: "reader" | "person" | "agent";
   readonly device: string;
   /** Epoch milliseconds, as the writing device gave them. */
   readonly time: number;
@@ -161,8 +164,10 @@ interface LiveRegion {
   result?: RegionResult;
   error?: string;
   progress?: string;
-  by?: "reader" | "person";
+  by?: "reader" | "person" | "agent";
   model?: string;
+  via?: string;
+  cost?: number;
   created: number;
   changed: number;
   removed: boolean;
@@ -196,7 +201,9 @@ function toRegion(page: string, r: LiveRegion): CanvasRegion {
     ...(r.progress !== undefined && r.state === "converting" ? { progress: r.progress } : {}),
     ...(s.show !== undefined ? { show: s.show } : {}),
     ...(r.by !== undefined && r.result !== undefined ? { by: r.by } : {}),
-    ...(r.model !== undefined && r.by === "reader" && r.result !== undefined ? { model: r.model } : {}),
+    ...(r.model !== undefined && (r.by === "reader" || r.by === "agent") && r.result !== undefined ? { model: r.model } : {}),
+    ...(r.via !== undefined && r.by === "reader" && r.result !== undefined ? { via: r.via } : {}),
+    ...(r.cost !== undefined && r.by === "reader" && r.result !== undefined ? { cost: r.cost } : {}),
     created: r.created,
     changed: r.changed,
     ...(r.heads.size > 1 ? { conflict: { versions: [...r.heads.values()].sort(byTime).map(({ seq: _seq, ...v }) => v) } } : {}),
@@ -272,12 +279,18 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
         if (change.state === "converted" && change.result !== undefined) {
           if (change.model !== undefined) old.model = change.model;
           else delete old.model;
+          if (change.via !== undefined) old.via = change.via;
+          else delete old.via;
+          if (change.cost !== undefined) old.cost = change.cost;
+          else delete old.cost;
         }
         if (change.state === "ink") {
           delete old.result;
           delete old.image;
           delete old.by;
           delete old.model;
+          delete old.via;
+          delete old.cost;
         }
         if (change.state === "failed" && change.error !== undefined) old.error = change.error;
         else delete old.error;

@@ -1,0 +1,16 @@
+<col:collection xmlns="http://cnx.rice.edu/collxml" xmlns:md="http://cnx.rice.edu/mdml" xmlns:col="http://cnx.rice.edu/collxml">
+  <metadata mdml-version="0.5">
+    <md:title>Fixture Calculus</md:title>
+    <md:license url="http://creativecommons.org/licenses/by-nc-sa/4.0/">Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International</md:license>
+  </metadata>
+  <col:content>
+    <col:subcollection>
+      <md:title>Limits</md:title>
+      <col:content>
+        <col:module document="m30"/>
+        <col:module document="m31"/>
+        <col:module document="m32"/>
+      </col:content>
+    </col:subcollection>
+  </col:content>
+</col:collection>

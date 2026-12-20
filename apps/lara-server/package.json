@@ -16,6 +16,7 @@
     "linje": "workspace:*",
     "lara-sida": "workspace:*",
     "lara-delat": "workspace:*",
+    "parm": "workspace:*",
     "blicka": "workspace:*",
     "uttag": "workspace:*",
     "kvot": "workspace:*",
@@ -24,6 +25,7 @@
     "lara-yta": "workspace:*",
     "lara-larare": "workspace:*",
     "lara-bok": "workspace:*",
-    "lara-rost": "workspace:*"
+    "lara-rost": "workspace:*",
+    "tal": "workspace:*"
   }
 }

@@ -14,9 +14,11 @@
     "handstil": "workspace:*",
     "blicka": "workspace:*",
     "lara-delat": "workspace:*",
+    "parm": "workspace:*",
     "karta": "workspace:*",
     "lara-yta": "workspace:*",
     "lara-larare": "workspace:*",
-    "uttag": "workspace:*"
+    "uttag": "workspace:*",
+    "tal": "workspace:*"
   }
 }

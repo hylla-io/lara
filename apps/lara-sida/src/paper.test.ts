@@ -1,5 +1,38 @@
 import { expect, test } from "bun:test";
-import { contrast, INK_CONTRAST, isDark, PAPER_COLOURS, paperBg, paperOf, parsePaperChoice, parseRgb, shownInk } from "./paper.ts";
+import { PAPER_COLOUR_IDS, PAPER_STYLES, readSettingsPatch } from "lara-delat";
+import { PAPERS } from "./canvas-prefs.ts";
+import { parseSettings, withSettingsPatch } from "./canvas-api.ts";
+import { contrast, INK_CONTRAST, isDark, PAPER_COLOURS, paperBg, paperForNew, paperOf, parsePaperChoice, parseRgb, shownInk } from "./paper.ts";
+
+test("the paper for new pages: this device's own, else the synced one, else none", () => {
+  const mine = { colour: "black", style: "grid" } as const;
+  const synced = { colour: "cream", style: "lines" } as const;
+  expect(paperForNew(mine, synced)).toEqual(mine);
+  expect(paperForNew(null, synced)).toEqual(synced);
+  expect(paperForNew(null, undefined)).toBeNull();
+  // A page with no paper of its own takes the synced one.
+  expect(paperOf(null, paperForNew(null, synced), "plain")).toEqual(synced);
+});
+
+test("the synced paper: the contract's lists are the page's, it reads, and null forgets it", () => {
+  expect([...PAPER_COLOUR_IDS]).toEqual(PAPER_COLOURS.map((c) => c.id));
+  expect([...PAPER_STYLES].sort()).toEqual([...PAPERS].sort());
+  expect(readSettingsPatch({ paper: { colour: "cream", style: "lines" } }, "patch")).toEqual({ paper: { colour: "cream", style: "lines" } });
+  expect(() => readSettingsPatch({ paper: { colour: "pink", style: "lines" } }, "patch")).toThrow("patch.paper.colour must be one of");
+  expect(() => readSettingsPatch({ paper: { colour: "cream" } }, "patch")).toThrow("patch.paper lacks style");
+  const s = parseSettings({ ink: { keep: "keep", level: "default" }, chrome: { mode: "zen", corner: "tr" }, paper: { colour: "dark", style: "dots" } });
+  expect(s.paper).toEqual({ colour: "dark", style: "dots" });
+  expect(parseSettings({ paper: { colour: "x", style: "dots" } }).paper).toBeUndefined();
+  expect(withSettingsPatch(s, { paper: null }).paper).toBeUndefined();
+  expect(withSettingsPatch(s, { ink: { level: "full" } }).paper).toEqual({ colour: "dark", style: "dots" });
+});
+
+test("the synced speech part: a small JSON object, or null to forget it", () => {
+  expect(readSettingsPatch({ speech: { listener: "apple-dictation" } }, "patch")).toEqual({ speech: { listener: "apple-dictation" } });
+  expect(readSettingsPatch({ speech: null }, "patch")).toEqual({ speech: null });
+  expect(() => readSettingsPatch({ speech: "x" }, "patch")).toThrow("patch.speech must be an object");
+  expect(() => readSettingsPatch({ speech: { big: "x".repeat(5000) } }, "patch")).toThrow("at most 4096");
+});
 
 test("ink keeps its colour where it stands out, and is turned light on dark paper", () => {
   const navy = "#1d2a4a";

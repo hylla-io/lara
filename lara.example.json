@@ -35,5 +35,9 @@
   },
   "applet": {
     "icon": false
+  },
+  "speech": {
+    "dailySeconds": 1800,
+    "dailyUsd": 0.5
   }
 }

@@ -48,8 +48,16 @@ function listControls(): Control[] {
     if (e.tagName === "SUMMARY" && e.parentElement?.tagName !== "DETAILS") return false;
     return visible(e);
   });
-  const keyed = all.map((e, i) => {
-    const key = e.getAttribute("data-kb") ?? "kb" + i;
+  // A control that appeared since an earlier listing gets a key no other control holds (a key is never reused).
+  const used = new Set(all.map((e) => e.getAttribute("data-kb")).filter((k): k is string => k !== null));
+  let next = 0;
+  const fresh = (): string => {
+    while (used.has("kb" + next)) next++;
+    used.add("kb" + next);
+    return "kb" + next;
+  };
+  const keyed = all.map((e) => {
+    const key = e.getAttribute("data-kb") ?? fresh();
     e.setAttribute("data-kb", key);
     return { e, key, name: nameOf(e) };
   });

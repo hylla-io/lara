@@ -392,7 +392,7 @@ export async function a11ySteps(suite: Suite, browser: Browser, base: string, sh
       { name: "tutor side sheet", base, path: "/?page=a11y", ready: async (p) => {
         await p.locator("#ink").waitFor();
         await p.click(".menu-btn");
-        await p.click("#ask-page");
+        await p.click("#agent-open");
         await p.locator("#note-tutor").waitFor({ state: "visible" });
       }, scope: "#note-tutor" },
       { name: "Settings: Zephium and When the Mac is off", base, path: "/settings.html", ready: async (p) => void (await p.locator("#zephium-sect").waitFor()), scope: null },
@@ -446,7 +446,7 @@ export async function a11ySteps(suite: Suite, browser: Browser, base: string, sh
         await page.locator("#ink").waitFor();
         await page.click(".menu-btn");
         const menu = await moving("#shell-menu");
-        await page.click("#ask-page");
+        await page.click("#agent-open");
         await page.locator("#note-tutor").waitFor({ state: "visible" });
         const sheet = await moving("#note-tutor");
         await page.goto(course.base + "/paj.html#x/device-a11y-0001");

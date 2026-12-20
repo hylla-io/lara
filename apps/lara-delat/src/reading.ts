@@ -28,6 +28,8 @@ export interface ReaderReply {
   readonly json?: unknown;
   readonly usage: { readonly inputTokens: number; readonly outputTokens: number; readonly costUsd?: number };
   readonly model: string;
+  /** Who served the reply, as the provider names it (uttag's Response.provider), when known. */
+  readonly provider?: string;
 }
 /** Any client with this shape: uttag's Model, blicka's Model. */
 export interface ReaderModel {
@@ -294,7 +296,8 @@ function providerOf(e: Error): string | undefined {
   return typeof name === "string" && /^[\p{L}\p{N} .\-]{1,60}$/u.test(name.trim()) ? name.trim() : undefined;
 }
 
-export type Reading = { readonly ok: true; readonly reading: ModelReading; readonly model: string } | { readonly ok: false; readonly error: string };
+/** provider: who served the last reply, when known; costUsd: what every call of the reading cost together, when each said. */
+export type Reading = { readonly ok: true; readonly reading: ModelReading; readonly model: string; readonly provider?: string; readonly costUsd?: number } | { readonly ok: false; readonly error: string };
 
 /**
  * Reads one picture (PNG, base64) as the wanted kind through the model, with the one repair round.
@@ -311,10 +314,15 @@ export async function readRegion(input: { model: ReaderModel; want: Exclude<Want
     ],
   };
   let model = "";
+  let provider: string | undefined;
+  // The cost of the whole reading, the repair round counted; unknown when any call did not say.
+  let cost: number | undefined = 0;
   const naming: ReaderModel = {
     complete: async (request) => {
       const reply = await input.model.complete(request);
       model = reply.model;
+      provider = reply.provider;
+      cost = cost !== undefined && typeof reply.usage.costUsd === "number" && Number.isFinite(reply.usage.costUsd) ? cost + reply.usage.costUsd : undefined;
       return reply;
     },
   };
@@ -331,7 +339,7 @@ export async function readRegion(input: { model: ReaderModel; want: Exclude<Want
       ...(input.signal ? { signal: input.signal } : {}),
       ...(input.onRetry ? { onRetry: input.onRetry } : {}),
     });
-    return { ok: true, reading, model };
+    return { ok: true, reading, model, ...(provider !== undefined && provider !== "" ? { provider } : {}), ...(cost !== undefined ? { costUsd: cost } : {}) };
   } catch (e) {
     // uttag's ModelError, read by its shape so this file needs no uttag.
     return { ok: false, error: readFailureWords(e) };

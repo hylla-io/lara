@@ -77,7 +77,17 @@ async function region(page: Page, base: string, pg: string, id: string, rect: { 
 const sideways = (page: Page): Promise<number> => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 
 export async function liveCheckSteps(suite: Suite, browser: Browser, shots: string): Promise<void> {
-  const server = await liveServer();
+  // The six real explainers live in the repository's data folder, which a fresh checkout does not have: that is one
+  // failed step that says so, not a crash that stops every step after it.
+  let server: Awaited<ReturnType<typeof liveServer>>;
+  try {
+    server = await liveServer();
+  } catch (e) {
+    await suite.step("livecheck: its server starts with the six real explainers from data/explainers", async () => {
+      throw new Error("could not start: " + (e as Error).message);
+    });
+    return;
+  }
   try {
     for (const [name, viewport] of [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const) {
       const ctx = await browser.newContext({ viewport, hasTouch: true, deviceScaleFactor: 2, colorScheme: name === "ipad" ? "light" : "dark" });

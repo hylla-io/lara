@@ -62,7 +62,10 @@ describe("Settings › Zephium, as data", () => {
   });
 
   test("only a pairing link is taken from the answer", () => {
+    expect(linkOf({ link: "ro-applet://pair?v=1" })).toBe("ro-applet://pair?v=1");
+    // A server from before the rename still answers the old form; the page shows it as it came.
     expect(linkOf({ link: "zephium-applet://pair?v=1" })).toBe("zephium-applet://pair?v=1");
+    expect(linkOf({ link: "https://pair?v=1" })).toBeNull();
     expect([linkOf({ link: "javascript:alert(1)" }), linkOf(null), linkOf({})]).toEqual([null, null, null]);
   });
 });

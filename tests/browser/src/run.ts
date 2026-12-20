@@ -49,6 +49,7 @@ import { a11yLog, a11ySteps, proofLeanSteps, syncConflictSteps } from "./sync-an
 import { brandSteps } from "./brand.ts";
 import { speechSteps } from "./speech.ts";
 import { projectSteps } from "./projects.ts";
+import { roFixesSteps } from "./ro-fixes.ts";
 
 const IPAD = { width: 1024, height: 1366 };
 const PHONE = { width: 390, height: 844 };
@@ -228,6 +229,9 @@ async function main(): Promise<number> {
     await speechSteps(suite, browser, shots);
     // 19. Projects in the notebook's menu, and the Explainers list by project; last, as it moves pages out of Notes.
     await projectSteps(suite, browser, server.base, shots);
+    // 20. The host renamed to ro, and the iPad's rough spots: this device's own choices in ro's kv and in the path, the
+    // .seg contrast, the agent's heading, History view and a formula's full stop, Models' open row, a late delete.
+    await roFixesSteps(suite, browser, server.base, shots);
   } finally {
     await browser.close();
     await server.stop();

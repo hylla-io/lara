@@ -76,7 +76,7 @@ export interface DeviceModelOptions {
  */
 export function deviceModel(purpose: "read" | "tutor", o: DeviceModelOptions): Model {
   const connections = connectionsOf(o.host);
-  if (connections === null) throw new Error("this Zephium has no outside connections");
+  if (connections === null) throw new Error("this version of ro has no outside connections");
   const transport = connectionTransport({ host: connections, events: o.events, connection: o.connection });
   const inner =
     purpose === "read"

@@ -29,7 +29,7 @@ export const MAX_CAP_TOKENS = 100_000_000;
 /** Who Lära says it is to an OpenRouter-style endpoint (x-title, a header the host passes; plain ASCII). */
 export const APP_TITLE = "Lara";
 
-export const NO_CONNECTION_LINE = "Add a connection in Zephium's Settings › Applets to read handwriting with the Mac off.";
+export const NO_CONNECTION_LINE = "Add a connection in ro's Settings › Applets to read handwriting with the Mac off.";
 export const CHOOSE_CONNECTION_LINE = "Choose a connection in Lära's Settings, under “When the Mac is off”, to read handwriting with the Mac off.";
 export const CAP_USED_LINE = "Today's tokens for the Mac-off models are used up. Raise the number in Settings, or wait until tomorrow.";
 
@@ -96,10 +96,10 @@ export function usageWords(used: number, cap: number): string {
 
 /** What Zephium itself counts for the connection (connections.usage), when this Zephium has it. */
 export function hostCapWords(u: { tokensToday: number; tokenCap: number; requestsToday: number; requestCap: number } | null): string {
-  if (u === null) return "This Zephium sets no cap on these calls, and there is no cap in money. Lära's own limit is the only stop.";
+  if (u === null) return "This version of ro sets no cap on these calls, and there is no cap in money. Lära's own limit is the only stop.";
   const tokens = u.tokenCap > 0 ? fmt(u.tokensToday) + " of " + fmt(u.tokenCap) + " tokens" : fmt(u.tokensToday) + " tokens (no token cap set)";
   const requests = u.requestCap > 0 ? fmt(u.requestsToday) + " of " + fmt(u.requestCap) + " requests" : fmt(u.requestsToday) + " requests (no request cap set)";
-  return "Zephium's own count for this connection today: " + tokens + ", " + requests + ". It goes back to 0 at midnight. There is no cap in money.";
+  return "ro's own count for this connection today: " + tokens + ", " + requests + ". It goes back to 0 at midnight. There is no cap in money.";
 }
 
 /**
@@ -120,10 +120,10 @@ export function deviceFailure(e: unknown): string {
   if (kind === "aborted") return "Stopped.";
   if (kind === "provider-error") {
     const status = (e as { status?: unknown }).status;
-    if (status === 401 || status === 403) return "The connection's key was not accepted. Check it in Zephium's Settings › Applets.";
+    if (status === 401 || status === 403) return "The connection's key was not accepted. Check it in ro's Settings › Applets.";
     if (status === 429) return "The connection is busy or out of credit. Try again in a moment.";
     return "The model could not answer just now. Try again in a moment.";
   }
-  if (/too many/.test(message)) return "Zephium is busy with other calls. Try again in a moment.";
+  if (/too many/.test(message)) return "ro is busy with other calls. Try again in a moment.";
   return "The connection could not be reached. Check the network and try again.";
 }

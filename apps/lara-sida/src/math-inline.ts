@@ -8,7 +8,7 @@
  * only a money amount ("$5 and $7", "costs $3.50 today"); "$7x + 9$", "$3$" and "$2 \cdot 3$" are formulas.
  */
 import { type InlinePart, splitInlineMath, textToSpeech } from "kvot";
-import { mathSvg } from "./math-view.ts";
+import { mathSvg, trailingBlank } from "./math-view.ts";
 
 export { type InlinePart, splitInlineMath };
 
@@ -43,7 +43,16 @@ export function inlineMathNodes(text: string, em = 17): Node[] {
     }
     const keep = document.createElement("span");
     keep.className = "nobr";
-    keep.append(drawn, glued);
+    // The punctuation sits against the formula's ink, as after a word: the picture's blank on its right is taken
+    // back, less the hair a letter leaves before a full stop (and the 1 px .imath.inl's margin already takes).
+    const pull = svg === null ? 0 : Math.max(0, trailingBlank(svg) - 2);
+    if (pull > 0) {
+      const tail = document.createElement("span");
+      tail.className = "glued";
+      tail.style.marginLeft = (-pull).toFixed(2) + "px";
+      tail.textContent = glued;
+      keep.append(drawn, tail);
+    } else keep.append(drawn, glued);
     out.push(keep);
   }
   return out;

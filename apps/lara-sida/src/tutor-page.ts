@@ -310,7 +310,7 @@ async function startOnDevice(): Promise<boolean> {
   if (applet === null) return false;
   const s = await deviceState(applet.host as unknown as DeviceHost);
   if (s.kind !== "ready") {
-    lede.textContent = needsMacWords("The tutor cannot be reached just now.") + " " + (s.kind === "no-connections" ? "Add a connection in Zephium's Settings › Applets to ask the tutor with the Mac off." : "Choose a connection in Lära's Settings, under “When the Mac is off”, to ask the tutor with the Mac off.");
+    lede.textContent = needsMacWords("The tutor cannot be reached just now.") + " " + (s.kind === "no-connections" ? "Add a connection in ro's Settings › Applets to ask the tutor with the Mac off." : "Choose a connection in Lära's Settings, under “When the Mac is off”, to ask the tutor with the Mac off.");
     on = false;
     turns = [];
     form.hidden = true;

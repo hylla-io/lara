@@ -366,8 +366,9 @@ export interface ModelsApi {
   get(path: string): Promise<Response | null>;
   put(path: string, raw: string): Promise<Response | null>;
   /**
-   * Runs one request's work with the choices its device keeps for itself (the x-lara-models header,
-   * checked as strictly as a PUT; one that does not pass is ignored), so its calls go to its own models.
+   * Runs one request's work with the choices its device keeps for itself (the x-lara-models header, or the
+   * lara-models query field from inside ro; checked as strictly as a PUT; one that does not pass is ignored),
+   * so its calls go to its own models.
    */
   around<T>(request: Request, work: () => Promise<T>): Promise<T>;
   /** The choices of the device whose request is being answered, or null for the shared ones. */
@@ -377,6 +378,30 @@ export interface ModelsApi {
 /** The header a page sends with the choices kept on its device only: a models patch as JSON. */
 export const DEVICE_MODELS_HEADER = "x-lara-models";
 const MAX_DEVICE_HEADER = 4096;
+/**
+ * The same choices as a query field, for a page inside ro, whose bridge sends no header but content-type and accept
+ * (BRIDGE.md, "request"): the JSON as unpadded base64url, so the path stays plain URL characters. The header wins.
+ */
+export const DEVICE_MODELS_QUERY = "lara-models";
+
+/** The device's choices as the request carries them: the header, else the query field decoded; null when neither reads. */
+export function deviceModelsRaw(request: Request): string | null {
+  const header = request.headers.get(DEVICE_MODELS_HEADER);
+  if (header !== null) return header;
+  let field: string | null;
+  try {
+    field = new URL(request.url).searchParams.get(DEVICE_MODELS_QUERY);
+  } catch {
+    return null;
+  }
+  if (field === null || field.length > Math.ceil((MAX_DEVICE_HEADER * 4) / 3) || !/^[A-Za-z0-9_-]+$/.test(field)) return null;
+  try {
+    const bin = atob(field.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (field.length % 4)) % 4));
+    return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+  } catch {
+    return null;
+  }
+}
 
 const json = (status: number, value: unknown): Response => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 const problem = (status: number, error: string, message: string): Response => json(status, { error, message });
@@ -427,7 +452,7 @@ export function createModelsApi(deps: ModelsApiDeps): ModelsApi {
       return json(200, await view(saved));
     },
     async around(request, work) {
-      const raw = request.headers.get(DEVICE_MODELS_HEADER);
+      const raw = deviceModelsRaw(request);
       if (raw === null || raw.length > MAX_DEVICE_HEADER) return work();
       let patch: ModelsPatch;
       try {

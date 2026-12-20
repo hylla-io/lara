@@ -79,7 +79,7 @@ describe("pairing from Settings", () => {
     const again = await t.call(API_PAIR, { body: { label: "iPad" } });
     expect(parsePairLink(again.body.link).device).not.toBe(link.device);
     expect(t.logs.join("\n")).not.toContain(link.secret);
-    expect(t.logs.join("\n")).not.toContain("zephium-applet");
+    expect(t.logs.join("\n")).not.toContain("ro-applet");
   });
 
   test("a pair that did not come from the page itself is refused", async () => {
@@ -242,7 +242,7 @@ describe("pairing through the running server", () => {
       const stored = JSON.parse(await readFile(join(dataDir, "devices.json"), "utf8")) as { devices: unknown[] };
       expect(stored.devices.length).toBe(2);
       expect(logs.join("\n")).not.toContain(link.secret);
-      expect(logs.join("\n")).not.toContain("zephium-applet");
+      expect(logs.join("\n")).not.toContain("ro-applet");
     } finally {
       server.stop();
       await rm(dataDir, { recursive: true, force: true });

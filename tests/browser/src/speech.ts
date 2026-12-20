@@ -149,8 +149,21 @@ export async function speechSteps(suite: Suite, browser: Browser, shots: string)
           await talk(page, "#note-tutor");
           assert((await mic.getAttribute("aria-pressed")) === "true", "the mic is not pressed while listening");
           const said = await lineOf(page, "#note-tutor");
-          assert(said === "Listening 0:01 of 2:00. Your voice and this page's names go to Together, through OpenRouter; the words and the names go to DeepSeek V4.1 Flash. About $0.0009 for 2 minutes, plus fixing.", "the first turn's line: " + said);
+          assert(said === "Listening 0:01 of 2:00.", "the first turn's line: " + said);
+          // One or two lines: the time, then where the voice goes and about what it costs; the whole line on a tap.
+          const where = page.locator('#note-tutor [data-speech="where"]');
+          assert(((await where.textContent()) ?? "") === "to Together · about $0.0009 + fixing", "the short where-and-cost: " + (await where.textContent()));
+          const lineBox = await page.locator('#note-tutor [data-speech="line"]').boundingBox();
+          const lineHeight = await page.locator('#note-tutor [data-speech="line"] .t').evaluate((e) => parseFloat(getComputedStyle(e).lineHeight));
+          assert(lineBox !== null && lineBox.height <= 2 * 44 + 8, "the listening line is more than two lines tall: " + JSON.stringify(lineBox) + " line " + lineHeight);
+          assert(!(await page.locator('#note-tutor [data-speech="more"]').isVisible()), "the whole line shows before a tap");
           await page.screenshot({ path: join(shots, name + "-" + scheme + "-speech-tutor-listening.png") });
+          await where.click();
+          await page.locator('#note-tutor [data-speech="more"]').waitFor({ state: "visible" });
+          const more = (await page.textContent('#note-tutor [data-speech="more"]')) ?? "";
+          assert(more === "Your voice and this page's names go to Together, through OpenRouter; the words and the names go to DeepSeek V4.1 Flash. About $0.0009 for 2 minutes, plus fixing.", "the whole line: " + more);
+          assert((await where.getAttribute("aria-expanded")) === "true", "the tap does not say it is open");
+          await page.screenshot({ path: join(shots, name + "-" + scheme + "-speech-tutor-listening-details.png") });
           await mic.click();
           await eventually("the fixed words in the box", async () => (await page.inputValue("#note-q")) === FIXED);
           await eventually("the cost line", async () => /^Done\. 1 fix\. Cost: \$0\.000035\.$/.test(await lineOf(page, "#note-tutor")));

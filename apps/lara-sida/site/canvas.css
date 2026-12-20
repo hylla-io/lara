@@ -316,7 +316,6 @@ body.notebook .app { background: var(--page-paper, var(--paper)); }
 .agent-sheet .msg .body p { margin: 0 0 6px; }
 .agent-sheet .agent-cost, .agent-sheet .agent-problems { margin: 6px 0 0; }
 .agent-sheet .nt-lede.bad { color: var(--bad); }
-.agent-sheet .agent-history-box { flex: none; max-height: 38%; overflow: auto; }
 .agent-sheet .agent-history { margin: 0; padding: 0; list-style: none; }
 .agent-sheet .agent-history li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; border-top: 1px solid var(--line); }
 .agent-sheet .agent-history li span { min-width: 0; }
@@ -351,3 +350,14 @@ body.notebook .app { background: var(--page-paper, var(--paper)); }
 #deleted-projects .row .btn { flex: none; }
 .note-tutor .nt-head .chip:has(+ .proj-tag) { margin-right: 0; }
 .note-tutor .nt-head .proj-tag { margin-right: auto; }
+
+/* ---- the agent's History as a view of its own (agent-page.ts): opened, it takes the conversation's place, with Back ---- */
+.agent-sheet .nt-thread { min-height: 6em; }
+.agent-sheet .nt-head .agent-history-open { min-height: 44px; }
+.agent-sheet .agent-history-open[aria-expanded="true"] { display: none; }
+.agent-sheet .agent-history-view { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.agent-sheet .agent-history-view[hidden] { display: none; }
+.agent-sheet .agent-history-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.agent-sheet .agent-history-head h3 { margin: 0; font-size: 16px; }
+.agent-sheet .agent-history-head .btn { min-height: 44px; }
+.agent-sheet.history-open > :is(#agent-thread, .agent-quick, #agent-form, #agent-sends, .speech-line) { display: none; }

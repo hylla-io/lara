@@ -38,8 +38,8 @@ const sameAt = (a: NoteAt | null, b: NoteAt): boolean => a !== null && a.page ==
 
 export function createNoteTutor(root: HTMLElement): NoteTutor {
   const chip = el("span", { class: "chip nt-place" });
-  const close = el("button", { class: "btn icon quiet", attrs: { type: "button", "aria-label": "Close the tutor", "data-act": "close-tutor" } }, [canvasIcon("close", true)]);
-  const head = el("div", { class: "nt-head" }, [el("h2", { text: "Tutor", attrs: { id: "note-tutor-h" } }), chip, close]);
+  const close = el("button", { class: "btn icon quiet", attrs: { type: "button", "aria-label": "Close the agent", "data-act": "close-tutor" } }, [canvasIcon("close", true)]);
+  const head = el("div", { class: "nt-head" }, [el("h2", { text: "Agent", attrs: { id: "note-tutor-h" } }), chip, close]);
   const lede = el("p", { class: "nt-lede", attrs: { role: "status" } });
   const thread = el("ol", { class: "thread nt-thread", attrs: { "aria-label": "Conversation" } });
   const box = el("textarea", { attrs: { id: "note-q", rows: "2", maxlength: "2000", autocomplete: "off", enterkeyhint: "send" } });

@@ -87,7 +87,7 @@ type Drag = { readonly id: number; readonly item: Item; readonly from: { x: numb
 export function createAgentPage(host: AgentHost): AgentPage {
   // ---- the sheet ---------------------------------------------------------------------------------
   const close = el("button", { class: "btn icon quiet", attrs: { type: "button", "aria-label": "Close the agent", "data-act": "close-agent" } }, [canvasIcon("close", true)]);
-  const head = el("div", { class: "nt-head" }, [el("h2", { text: "Agent", attrs: { id: "agent-h" } }), close]);
+  const head = el("div", { class: "nt-head" }, [el("h2", { text: "Agent", attrs: { id: "agent-h" } })]);
   const modelLine = el("p", { class: "small agent-model", attrs: { id: "agent-model" } });
   const sendsLine = el("p", { class: "small muted goes", attrs: { id: "agent-sends" } });
   const lede = el("p", { class: "nt-lede", attrs: { role: "status", id: "agent-lede" } });
@@ -104,8 +104,17 @@ export function createAgentPage(host: AgentHost): AgentPage {
   const sendButton = el("button", { class: "btn primary", text: "Send", attrs: { type: "submit", id: "agent-send" } });
   const form = el("form", { class: "field nt-form", attrs: { id: "agent-form" } }, [box, sendButton]);
   const historyList = el("ol", { class: "rows agent-history", attrs: { "aria-label": "What changed on this page, newest last" } });
-  const history = el("details", { class: "more agent-history-box", attrs: { id: "agent-history" } }, [el("summary", {}, ["History ", el("span", { class: "muted small", text: "what changed, by you and the agent" })]), el("div", { class: "body" }, [historyList])]);
-  const sheet = el("aside", { class: "note-tutor p-tutor agent-sheet", attrs: { id: "agent-sheet", "aria-labelledby": "agent-h" } }, [head, modelLine, lede, thread, quick, form, sendsLine, history]);
+  // History is a view of its own: opened, it takes the conversation's place (so neither is cut short), with Back.
+  // In the head, beside Close, so it is in reach however long the conversation and however small the sheet.
+  const history = el("button", { class: "btn quiet agent-history-open", text: "History", attrs: { type: "button", id: "agent-history-open", "aria-controls": "agent-history", "aria-expanded": "false", title: "What changed on this page, by you and the agent" } });
+  head.append(history, close);
+  const historyBack = el("button", { class: "btn quiet", attrs: { type: "button", id: "agent-history-back", "data-act": "history-back" } }, ["‹ Back to the conversation"]);
+  const historyView = el("section", { class: "agent-history-view", attrs: { id: "agent-history", "aria-labelledby": "agent-history-h" } }, [
+    el("div", { class: "agent-history-head" }, [historyBack, el("h3", { text: "History", attrs: { id: "agent-history-h" } })]),
+    historyList,
+  ]);
+  historyView.hidden = true;
+  const sheet = el("aside", { class: "note-tutor p-tutor agent-sheet", attrs: { id: "agent-sheet", "aria-labelledby": "agent-h" } }, [head, modelLine, lede, thread, quick, form, sendsLine, historyView]);
   sheet.hidden = true;
   host.app.append(sheet);
   // Talk to the agent: the words land in the box; the page's converted text helps spell its names.
@@ -578,8 +587,22 @@ export function createAgentPage(host: AgentHost): AgentPage {
 
   // ---- the sheet's own events --------------------------------------------------------------------
 
+  /** History in the conversation's place, or the conversation again; the focus goes to the control that comes back. */
+  const showHistory = (on: boolean, focus = true): void => {
+    sheet.classList.toggle("history-open", on);
+    historyView.hidden = !on;
+    history.setAttribute("aria-expanded", String(on));
+    if (!focus) return;
+    if (on) historyBack.focus({ preventScroll: true });
+    else if (!history.hidden) history.focus({ preventScroll: true });
+    else close.focus({ preventScroll: true });
+  };
+  history.addEventListener("click", () => showHistory(true));
+  historyBack.addEventListener("click", () => showHistory(false));
+
   const shut = (): void => {
     if (sheet.hidden) return;
+    showHistory(false, false);
     sheet.hidden = true;
     host.app.classList.remove("tutor-open");
     const back = opener;
@@ -601,7 +624,9 @@ export function createAgentPage(host: AgentHost): AgentPage {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      shut();
+      // Escape in History goes back to the conversation first; then it closes the sheet.
+      if (!historyView.hidden) showHistory(false);
+      else shut();
     }
   });
 

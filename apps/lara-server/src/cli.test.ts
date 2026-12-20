@@ -24,7 +24,7 @@ test("pair prints the link once; devices never prints the secret; revoke", async
   const lines: string[] = [];
   const opts = { devices, out: (l: string) => lines.push(l), randomBytes: (n: number) => new Uint8Array(n).fill(n), now: () => 0 };
   expect(await runDeviceCommand({ kind: "pair", base: "https://m.t.ts.net", label: "iPad", dataDir: null }, opts)).toBe(0);
-  const link = lines.find((l) => l.startsWith("zephium-applet://"))!;
+  const link = lines.find((l) => l.startsWith("ro-applet://"))!;
   const { device, secret } = parsePairLink(link);
   lines.length = 0;
   await runDeviceCommand({ kind: "devices", dataDir: null }, opts);

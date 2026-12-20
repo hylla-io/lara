@@ -1,17 +1,17 @@
 /**
- * Settings › Zephium: one button makes a pairing link for Zephium on this device (POST /api/pair),
- * and shows it as a tap that opens Zephium (where Zephium registers the link), a copy for its
- * Settings › Applets, and a QR code for another device. The link holds a device's secret: it lives
+ * Settings › Lära in ro: one button makes a pairing link for ro on this device (POST /api/pair),
+ * and shows it as a tap that opens ro (on iPhone and iPad, where ro registers the link), a copy for
+ * its Settings › Applets, and a QR code for another device. (ro was called Zephium; ids keep that.) The link holds a device's secret: it lives
  * only in this module's memory and the shown elements, and is cleared after LINK_SHOWN_MS, on Done,
  * or when the page goes away. It is never put in storage, the address, or the console.
- * Below, closed: the paired devices, each with Remove. Inside Zephium the section says only that.
+ * Below, closed: the paired devices, each with Remove. Inside ro the section says only that.
  */
 import { el, must } from "./dom.ts";
 import { qrSvg } from "./qr.ts";
 import { inApplet, send } from "./transport.ts";
 import {
   ADD_WORDS, addedWords, API_DEVICES, API_PAIR, cleanLabel, defaultLabel, deviceKind, GONE_WORDS, INSIDE_WORDS, LINK_SHOWN_MS, linkOf, PAIR_HEADER, pairedDevices,
-  type PairedDevice, pairFailedWords, QR_LABEL, seenWords, tapOpensZephium,
+  type PairedDevice, pairFailedWords, PASTE_WORDS, QR_LABEL, seenWords, tapOpensZephium, whereWords,
 } from "./zephium-pair-data.ts";
 
 async function call(method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number | null; body: unknown }> {
@@ -53,10 +53,12 @@ export function mountZephiumPair(): void {
   const devices = must<HTMLDetailsElement>("#zephium-devices");
   const list = must<HTMLUListElement>("#zephium-list");
   const listSaid = must<HTMLElement>("#zephium-list-said");
+  const where = must<HTMLElement>("#zephium-where");
 
   add.textContent = ADD_WORDS;
   const kind = deviceKind(navigator);
   const taps = tapOpensZephium(kind);
+  where.textContent = whereWords(kind);
   let link: string | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -111,7 +113,7 @@ export function mountZephiumPair(): void {
     form.hidden = true;
     open.hidden = !taps;
     if (taps) open.href = got;
-    // One primary action: the tap where it opens Zephium, else the copy.
+    // One primary action: the tap where it opens ro, else the copy.
     copy.className = taps ? "btn lg" : "btn primary lg";
     made.hidden = false;
     said.textContent = "The link is ready for " + label + ". It is shown for 5 minutes.";
@@ -124,7 +126,7 @@ export function mountZephiumPair(): void {
     if (link === null) return;
     try {
       await navigator.clipboard.writeText(link);
-      said.textContent = "Copied. Paste it in Zephium: Settings › Applets.";
+      said.textContent = "Copied. " + PASTE_WORDS + ".";
     } catch {
       // Without the clipboard, the link is put in a field, selected, for the person to copy.
       copied.value = link;
@@ -158,7 +160,7 @@ export function mountZephiumPair(): void {
     const end = el("span", { class: "btns" }, [remove]);
     const li = el("li", { class: "row" }, [el("span", { class: "t" }, [el("b", { text: d.label }), el("span", { text: addedWords(d.pairedAt) + " · " + seenWords(d.lastSeen, Date.now()) })]), end]);
     remove.addEventListener("click", () => {
-      const ask = el("span", { class: "small", text: "Remove " + d.label + "? Zephium there stops reaching Lära." });
+      const ask = el("span", { class: "small", text: "Remove " + d.label + "? ro there stops reaching Lära." });
       const yes = el("button", { class: "btn primary", text: "Remove", attrs: { type: "button" } });
       const no = el("button", { class: "btn quiet", text: "Keep", attrs: { type: "button" } });
       end.replaceChildren(ask, yes, no);

@@ -52,7 +52,7 @@ export {
   signedHeaders,
   verify,
 } from "./sign.ts";
-export { buildPairLink, checkBase, newPairing, PAIR_PREFIX, type Pairing, parsePairLink } from "./pair.ts";
+export { buildPairLink, checkBase, newPairing, OLD_PAIR_PREFIX, PAIR_PREFIX, type Pairing, parsePairLink } from "./pair.ts";
 export { APPLET_FILES_PREFIX, buildManifest, isAppletPath, type Manifest, type ManifestFile, MANIFEST_PATH, validateManifest } from "./manifest.ts";
 export {
   type Change,

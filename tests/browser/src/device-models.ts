@@ -17,7 +17,7 @@ import { chooseTool, draw, openCard } from "./notebook.ts";
 import { penLine } from "./strokes.ts";
 
 const UNREACHABLE = "the applet's server cannot be reached; check that Tailscale is on";
-const NO_CONNECTION_LINE = "Add a connection in Zephium's Settings › Applets to read handwriting with the Mac off.";
+const NO_CONNECTION_LINE = "Add a connection in ro's Settings › Applets to read handwriting with the Mac off.";
 /** Zephium's fixed words over a daily cap (BRIDGE.md), and the same sentence as the person reads it. */
 const OVER_CAP = "connections.request: this connection has made its requests for today; the cap resets at midnight, this device's time";
 const OVER_CAP_SHOWN = "This connection has made its requests for today; the cap resets at midnight, this device's time.";
@@ -313,7 +313,7 @@ export async function deviceModelSteps(suite: Suite, browser: Browser, base: str
       await eventually("Lära's count is shown, named as Lära's", async () => ((await page.textContent("#away-used")) ?? "").startsWith("Lära's count: 0 of 150,000 tokens used today"));
       // Zephium's own count and cap, from connections.usage.
       const zephium = (await page.textContent("#away-spend")) ?? "";
-      assert(zephium.startsWith("Zephium's own count for this connection today: 1,234 of 2,000,000 tokens, 7 of 2,000 requests.") && zephium.includes("There is no cap in money"), "Zephium's line is " + JSON.stringify(zephium));
+      assert(zephium.startsWith("ro's own count for this connection today: 1,234 of 2,000,000 tokens, 7 of 2,000 requests.") && zephium.includes("There is no cap in money"), "Zephium's line is " + JSON.stringify(zephium));
       assert(((await page.textContent('label[for="away-cap"]')) ?? "").includes("Lära's own limit"), "the cap is not named as Lära's");
       await page.locator("#away-sect").scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(shots, name + "-device-settings.png") });

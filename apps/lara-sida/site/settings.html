@@ -70,7 +70,7 @@
 
   <section class="sect" id="away-sect" aria-labelledby="away-h" hidden>
     <h2 class="sect-h" id="away-h">When the Mac is off</h2>
-    <p class="small muted">With the Mac off, Lära can read handwriting, answer as the tutor and make explainers on this device, through a connection you added in Zephium. Its key stays in Zephium. Checking maths with SymPy and Lean waits for the Mac.</p>
+    <p class="small muted">With the Mac off, Lära can read handwriting, answer as the tutor and make explainers on this device, through a connection you added in ro. Its key stays in ro. Checking maths with SymPy and Lean waits for the Mac.</p>
     <div class="note" id="away-none" role="status" hidden><p id="away-none-words"></p></div>
     <div id="away-set" hidden>
       <fieldset class="choices">
@@ -86,7 +86,7 @@
       </div>
       <div class="field"><input id="away-tutor" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="away-said"></div>
       <div class="set">
-        <label class="t" for="away-cap"><b>Lära's own limit: tokens a day</b><span>Lära counts each answer's tokens and stops at this number. 0 sends nothing. Zephium keeps its own count and cap too.</span></label>
+        <label class="t" for="away-cap"><b>Lära's own limit: tokens a day</b><span>Lära counts each answer's tokens and stops at this number. 0 sends nothing. ro keeps its own count and cap too.</span></label>
       </div>
       <div class="field"><input id="away-cap" type="text" inputmode="numeric" autocomplete="off" aria-describedby="away-used away-said"></div>
       <p class="num" id="away-used"></p>
@@ -96,20 +96,20 @@
   </section>
 
   <section class="sect" id="zephium-sect" aria-labelledby="zephium-h">
-    <h2 class="sect-h" id="zephium-h">Zephium</h2>
+    <h2 class="sect-h" id="zephium-h">Lära in ro</h2>
     <style>#zephium-sect .zp-gap{margin:12px 0 0}#zephium-qr{width:min(264px,100%);margin:12px 0 0;border-radius:12px;overflow:hidden;border:1px solid var(--line)}#zephium-qr svg{display:block;width:100%;height:auto}#zephium-made .btns+p{margin:8px 0 0}#zephium-devices{margin-top:20px}#zephium-list .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 0}#zephium-name-form label{display:block;font-weight:560;margin:0 0 6px}#zephium-qr-toggle{padding:0;min-width:0;text-decoration:underline;text-underline-offset:3px}#zephium-done{margin-top:12px}</style>
     <p id="zephium-inside" hidden></p>
     <div id="zephium-browser">
-      <p class="small muted">Use Lära as an applet inside the Zephium app.</p>
-      <button class="btn primary lg zp-gap" type="button" id="zephium-add">Add Lära to Zephium on this device</button>
+      <p class="small muted">Use Lära as an applet inside the ro browser on your iPhone or iPad.</p>
+      <button class="btn primary lg zp-gap" type="button" id="zephium-add">Add Lära to ro on this device</button>
       <form id="zephium-name-form" class="zp-gap" hidden>
         <label for="zephium-name">Name for this device</label>
         <div class="field"><input id="zephium-name" type="text" maxlength="64" autocomplete="off" spellcheck="false"></div>
         <div class="btns zp-gap"><button class="btn primary" type="submit" id="zephium-make">Make the link</button><button class="btn quiet" type="button" id="zephium-cancel">Cancel</button></div>
       </form>
       <div id="zephium-made" class="zp-gap" hidden>
-        <div class="btns"><a class="btn primary lg" id="zephium-open">Open in Zephium</a><button class="btn lg" type="button" id="zephium-copy">Copy the link</button></div>
-        <p class="small">Paste it in Zephium: Settings › Applets</p>
+        <div class="btns"><a class="btn primary lg" id="zephium-open">Open in ro</a><button class="btn lg" type="button" id="zephium-copy">Copy the link</button></div>
+        <p class="small" id="zephium-where">Paste it in ro: Settings › Applets</p>
         <div class="field zp-gap" id="zephium-link-box" hidden><input id="zephium-link-text" type="text" readonly aria-label="The pairing link"></div>
         <button class="btn quiet zp-gap" type="button" id="zephium-qr-toggle" aria-expanded="false" aria-controls="zephium-qr">Show a code for another device</button>
         <div id="zephium-qr" hidden></div>

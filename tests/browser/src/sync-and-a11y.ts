@@ -395,7 +395,7 @@ export async function a11ySteps(suite: Suite, browser: Browser, base: string, sh
         await p.click("#agent-open");
         await p.locator("#note-tutor").waitFor({ state: "visible" });
       }, scope: "#note-tutor" },
-      { name: "Settings: Zephium and When the Mac is off", base, path: "/settings.html", ready: async (p) => void (await p.locator("#zephium-sect").waitFor()), scope: null },
+      { name: "Settings: ro and When the Mac is off", base, path: "/settings.html", ready: async (p) => void (await p.locator("#zephium-sect").waitFor()), scope: null },
       { name: "My hand More", base, path: "/hand.html#train", ready: async (p) => {
         await p.locator(".box.now .hs-pad").waitFor();
         // More shows once something is written: one sample of the first letter.

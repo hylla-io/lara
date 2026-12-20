@@ -28,7 +28,7 @@ const JOBS = ["Reading your handwriting", "The tutor", "Making explainers", "The
 /** Not a key: the server only checks that one is set, and its fetch answers nothing. */
 const FAKE_KEY = "browser-test-placeholder";
 
-async function startModelsServer() {
+export async function startModelsServer() {
   const data = await mkdtemp(join(tmpdir(), "lara-browser-models-"));
   const now = Date.now();
   const line = (o: object) => JSON.stringify(o) + "\n";

@@ -614,11 +614,14 @@ const drawQueue: string[] = [];
 let drawing = 0;
 /** Kept previews being fetched and loaded. */
 let fetching = 0;
+/** Tiles the watcher has not yet reported on: until it does, whether each starts a fetch is not known, so the page is busy. */
+const unseen = new Set<Element>();
 /** Previews drawn here this visit, by note, as an address an image can show. */
 const drawn = new Map<string, string>();
 
 function watchThumbs(): void {
   watcher?.disconnect();
+  unseen.clear();
   const seen = (box: HTMLElement): void => {
     watcher?.unobserve(box);
     void showThumb(box);
@@ -628,9 +631,17 @@ function watchThumbs(): void {
     return;
   }
   watcher = new IntersectionObserver((items) => {
-    for (const it of items) if (it.isIntersecting) seen(it.target as HTMLElement);
+    for (const it of items) {
+      unseen.delete(it.target);
+      if (it.isIntersecting) seen(it.target as HTMLElement);
+    }
+    busy();
   }, { rootMargin: "200px" });
-  for (const box of grid.querySelectorAll<HTMLElement>(".lib-thumb")) watcher.observe(box);
+  for (const box of grid.querySelectorAll<HTMLElement>(".lib-thumb")) {
+    unseen.add(box);
+    watcher.observe(box);
+  }
+  busy();
 }
 
 async function showThumb(box: HTMLElement): Promise<void> {
@@ -687,9 +698,9 @@ function pump(): void {
   busy();
 }
 
-/** Said on the page while previews are being drawn, kept or fetched, so a test can wait for the quiet before it leaves. */
+/** Said on the page while previews are being drawn, kept or fetched, or tiles wait for the watcher's first report, so a test can wait for the quiet before it leaves. */
 function busy(): void {
-  document.documentElement.toggleAttribute("data-library-drawing", drawing > 0 || drawQueue.length > 0 || fetching > 0);
+  document.documentElement.toggleAttribute("data-library-drawing", drawing > 0 || drawQueue.length > 0 || fetching > 0 || unseen.size > 0);
 }
 
 const localText = (key: string): string | null => {

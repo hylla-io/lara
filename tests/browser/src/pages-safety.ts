@@ -14,7 +14,7 @@
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { HostState, hostPage } from "./applet-log.ts";
-import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
+import { assert, eventually, gotoWhileBusy, noErrors, type Suite, watchPage } from "./harness.ts";
 import { closeMenu, draw, openMenu, openRow, PANEL } from "./notebook.ts";
 
 const LIBRARY_READY = "html[data-library-ready]";
@@ -219,16 +219,46 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
     await suite.step("pages: a delete still in flight when the page is left is written all the same", async () => {
       const here = pageOf(page)!;
       const away = await makePage(page, base, "Leave at once");
-      await open(page, base + "/?page=" + away);
-      await openRow(page, "page-more");
-      await page.click("#page-delete-here");
-      // Left at once, without waiting for the answer.
-      await page.goto(base + "/hand.html");
-      assert(here !== away, "the same page twice");
-      await eventually("the server holds the delete", async () => (await listed(page, base)).removed.some((p) => p.id === away));
-      // The request sent with keepalive outlives the page; the browser reports it as cancelled for the page that went.
-      const seen = watch.take().filter((l) => !/^request failed: POST \S+\/api\/pages\/[a-z0-9-]+\/remove cancelled$/.test(l));
-      assert(seen.length === 0, "leaving during a delete:\n" + seen.join("\n"));
+      // The page is served through a gate that holds the delete's answer until the page has gone, so the delete is
+      // surely in flight when the page is left; the gate passes it on to the server only then.
+      let leave = (): void => {};
+      const left = new Promise<void>((r) => (leave = r));
+      let held = 0;
+      const gate = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(req) {
+          const u = new URL(req.url);
+          const body = req.method === "GET" || req.method === "HEAD" ? null : await req.arrayBuffer();
+          if (/\/api\/pages\/[^/]+\/remove$/.test(u.pathname)) {
+            held += 1;
+            await left;
+          }
+          const headers = new Headers(req.headers);
+          headers.delete("host");
+          // The gate stands in for the server: a write from its page is a write from the server's own page.
+          if (headers.has("origin")) headers.set("origin", base);
+          return fetch(base + u.pathname + u.search, { method: req.method, headers, body, redirect: "manual" });
+        },
+      });
+      const gated = "http://127.0.0.1:" + gate.port;
+      try {
+        await open(page, gated + "/?page=" + away);
+        await openRow(page, "page-more");
+        await page.click("#page-delete-here");
+        await eventually("the delete sent", async () => held === 1);
+        // Left at once, without waiting for the answer (page.goto would wait for the page to be quiet: the delete answered).
+        await gotoWhileBusy(page, gated + "/hand.html");
+        leave();
+        assert(here !== away, "the same page twice");
+        await eventually("the server holds the delete", async () => (await listed(page, base)).removed.some((p) => p.id === away));
+        // The request sent with keepalive outlives the page; the browser reports it as cancelled for the page that went.
+        const seen = watch.take().filter((l) => !/^request failed: POST \S+\/api\/pages\/[a-z0-9-]+\/remove cancelled$/.test(l));
+        assert(seen.length === 0, "leaving during a delete:\n" + seen.join("\n"));
+      } finally {
+        leave();
+        await gate.stop(true);
+      }
     });
     await ctx.close();
 

@@ -78,10 +78,10 @@ async function settleAll(step: string): Promise<void> {
  * page's own marks: not saving, not drawing, not loading), so no step can hand the next one a "request … cancelled".
  * A step needs no wait of its own for that; it still asserts what it means to.
  */
-const wrapped = new WeakSet<Page>();
+const wrapped = new WeakMap<Page, Page["goto"]>();
 function leaveOnlyQuiet(page: Page): void {
   if (wrapped.has(page)) return;
-  wrapped.add(page);
+  wrapped.set(page, page.goto.bind(page));
   const p = page as unknown as Record<"goto" | "reload" | "close", (...a: unknown[]) => Promise<unknown>>;
   for (const name of ["goto", "reload", "close"] as const) {
     const real = p[name].bind(page);
@@ -90,6 +90,14 @@ function leaveOnlyQuiet(page: Page): void {
       return real(...args);
     };
   }
+}
+
+/**
+ * Leaves the page now, its own requests still out: only for a step whose point is leaving early (a delete still in
+ * flight). Every other step leaves through page.goto, which waits for the quiet first.
+ */
+export function gotoWhileBusy(page: Page, url: string, options?: Parameters<Page["goto"]>[1]): ReturnType<Page["goto"]> {
+  return (wrapped.get(page) ?? page.goto.bind(page))(url, options);
 }
 
 /** Collects what went wrong on a page; take() empties it. */

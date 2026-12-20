@@ -146,8 +146,18 @@ export async function liveCheckSteps(suite: Suite, browser: Browser, shots: stri
         await eventually("eight step chips", async () => (await chips.count()) === 8);
         // Chapters: short titles, never a cut sentence; a formula in a chip is the chip's size; the row fades where it has more.
         for (const c of (await chips.allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())) assert(c.length <= 36 && !/\b(the|a|an|of|is|for|to|as|by)$/i.test(c), "a chip reads as a cut sentence: " + c);
-        const chipMath = await page.locator(".paj-chips button svg").evaluateAll((ss) => ss.map((s) => s.getBoundingClientRect().height / parseFloat(getComputedStyle(s.closest("button")!).fontSize)));
-        assert(chipMath.every((k) => k > 0.8), "a chip's maths is drawn small: " + chipMath.map((k) => k.toFixed(2)).join(", "));
+        // The formula's own em against the chip's words: its largest glyph's font size, scaled as the picture is shown. A
+        // box's height is no measure: a bare "$x$" is as large as the words and still lower than a line of them.
+        const chipMath = await page.locator(".paj-chips button svg").evaluateAll((ss) =>
+          ss.map((s) => {
+            const svg = s as SVGSVGElement;
+            const shown = svg.getBoundingClientRect().height / svg.viewBox.baseVal.height;
+            const glyph = Math.max(...[...svg.querySelectorAll("text")].map((t) => parseFloat(getComputedStyle(t).fontSize)));
+            return (glyph * shown) / parseFloat(getComputedStyle(svg.closest("button")!).fontSize);
+          }),
+        );
+        assert(chipMath.length > 0, "no chip draws maths");
+        assert(chipMath.every((k) => k > 0.95 && k < 1.1), "a chip's maths is not the size of its words: " + chipMath.map((k) => k.toFixed(2)).join(", "));
         const fade = await page.locator(".paj-chips ol").evaluate((o) => ({ over: o.scrollWidth > o.clientWidth + 2, right: o.hasAttribute("data-more-right"), cls: o.classList.contains("fade-x") }));
         assert(fade.cls && fade.right === fade.over, "the chip row does not fade where it has more: " + JSON.stringify(fade));
         assert(await chips.first().isVisible(), "the step chips are hidden");

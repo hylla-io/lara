@@ -12,8 +12,9 @@
  * - "Other…" takes any OpenAI-compatible id; a provider outside Lära's list is refused by the server.
  * - Every control in the section has a name and a 44 px target; the keyboard opens a row.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, shotsDir } from "./test-tmp.ts";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
@@ -30,7 +31,7 @@ const JOBS = ["Reading your handwriting", "The tutor", "Making explainers", "The
 const FAKE_KEY = "browser-test-placeholder";
 
 export async function startModelsServer() {
-  const data = await mkdtemp(join(tmpdir(), "lara-browser-models-"));
+  const data = await tempDir("lara-browser-models-");
   const now = Date.now();
   const line = (o: object) => JSON.stringify(o) + "\n";
   // A few made-up calls today, so spend shows; costs as a provider reports them.
@@ -227,7 +228,7 @@ if (import.meta.main) {
   const { webkit } = await import("playwright");
   const { Suite } = await import("./harness.ts");
   const i = process.argv.indexOf("--shots");
-  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-browser-shots-"));
+  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await shotsDir("lara-browser-shots-");
   await mkdir(shots, { recursive: true });
   const browser = await webkit.launch({ headless: true });
   const suite = new Suite();

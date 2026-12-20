@@ -1,13 +1,16 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from "bun:test";
+import { rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import { APPLET_ICON_PATH, startServer } from "./index.ts";
+
+afterAll(removeTempDirs);
 
 const FIVE = ["v", "name", "version", "entry", "files"];
 
 async function withServer(appletIcon: boolean | undefined, body: (base: string) => Promise<void>): Promise<void> {
-  const dataDir = await mkdtemp(join(tmpdir(), "lara-brand-server-"));
+  const dataDir = await tempDir("lara-brand-server-");
   const server = await startServer({ port: 0, tailscale: false, allowHosts: [], dev: false, dataDir, log: () => undefined, env: () => undefined, ...(appletIcon === undefined ? {} : { appletIcon }) });
   try {
     await body("http://127.0.0.1:" + server.port);

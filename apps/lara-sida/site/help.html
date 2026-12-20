@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf9f6">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111214">
+<meta name="apple-mobile-web-app-title" content="Lära">
+<link rel="icon" type="image/svg+xml" href="/brand/icon-small.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png">
+<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
+<link rel="manifest" href="/brand/lara.webmanifest">
+<title>Help · Lära</title>
+<link rel="stylesheet" href="/lara.css">
+<link rel="stylesheet" href="/help.css">
+<script src="/assets/theme-boot.js"></script>
+<script type="module" src="/assets/help-page.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<div class="app p-settings" id="app">
+<div class="view" id="main" tabindex="-1">
+<main class="page help" id="help">
+  <section id="help-list-view" aria-labelledby="help-h">
+    <div class="head">
+      <h1 id="help-h">Help</h1>
+      <p class="lede">Short videos of Lära at work. Each one can also be read as text.</p>
+    </div>
+    <p class="note" id="help-not-made" role="status" hidden></p>
+    <ul class="rows" id="help-list" aria-labelledby="help-h"></ul>
+  </section>
+
+  <section id="help-one" aria-labelledby="help-one-h" hidden>
+    <div class="head">
+      <h1 id="help-one-h"></h1>
+      <p class="lede" id="help-one-line"></p>
+    </div>
+
+    <div id="help-watch" hidden>
+      <figure class="tut-stage" id="tut-stage">
+        <video id="tut-video" playsinline preload="metadata" aria-describedby="tut-cc-note"></video>
+        <img id="tut-still" alt="" hidden>
+        <p class="tut-cap" id="tut-cap" aria-hidden="true" hidden></p>
+      </figure>
+      <p class="sr" id="tut-cc-note">The narration is also on this page as text: Read as text.</p>
+      <div class="tut-bar">
+        <button class="btn primary" type="button" id="tut-play">Play</button>
+        <input type="range" id="tut-pos" min="0" max="1000" step="100" value="0" aria-label="Position">
+        <span class="num small" id="tut-time" aria-hidden="true">0:00</span>
+      </div>
+      <div class="tut-opts">
+        <div class="set">
+          <span class="t"><b id="tut-cc-label">Captions</b></span>
+          <button class="switch" type="button" role="switch" id="tut-cc" aria-checked="true" aria-labelledby="tut-cc-label"></button>
+        </div>
+        <div class="set">
+          <span class="t"><b id="tut-speed-label">Speed</b></span>
+          <div class="seg" role="group" aria-labelledby="tut-speed-label" id="tut-speed"></div>
+        </div>
+      </div>
+      <section class="sect" aria-labelledby="tut-ch-h">
+        <h2 class="sect-h" id="tut-ch-h">Chapters</h2>
+        <ol class="rows tut-chapters" id="tut-chapters" aria-labelledby="tut-ch-h"></ol>
+      </section>
+      <button class="btn" type="button" id="tut-to-read">Read as text</button>
+    </div>
+
+    <div id="help-read" hidden>
+      <p class="note" id="help-read-note" role="status" hidden></p>
+      <ol class="tut-steps" id="tut-steps"></ol>
+      <button class="btn" type="button" id="tut-to-watch" hidden>Watch the video</button>
+    </div>
+  </section>
+  <div id="tut-loaders" hidden></div>
+</main>
+</div>
+</div>
+</body>
+</html>

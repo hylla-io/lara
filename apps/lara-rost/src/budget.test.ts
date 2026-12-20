@@ -1,10 +1,13 @@
-import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from "bun:test";
+import { mkdir, stat, writeFile } from "node:fs/promises";
+
 import { dirname, join } from "node:path";
 import { CapError, createSpendingCap, dayOf, readLedger } from "./budget.ts";
 import { fixedClock } from "./testing/fakes.ts";
 import type { PaidSpeaker } from "./types.ts";
+
+afterAll(removeTempDirs);
 
 function paid(usdPerChar: number): PaidSpeaker & { calls: number; fail: boolean } {
   const s = {
@@ -23,7 +26,7 @@ function paid(usdPerChar: number): PaidSpeaker & { calls: number; fail: boolean 
 }
 
 const req = (n: number) => ({ text: "x".repeat(n), voice: "nova", format: "mp3" as const });
-const ledgerIn = async () => join(await mkdtemp(join(tmpdir(), "rost-budget-")), "sub", "ledger.jsonl");
+const ledgerIn = async () => join(await tempDir("rost-budget-"), "sub", "ledger.jsonl");
 
 test("records each paid call and refuses, before calling, what would pass the cap", async () => {
   const ledgerPath = await ledgerIn();
@@ -65,7 +68,7 @@ test("the cap is per day and holds across restarts: every run today counts, yest
 });
 
 test("a ledger that cannot be written after a paid call keeps the clip and the cost, and reports the fault", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "rost-budget-"));
+  const dir = await tempDir("rost-budget-");
   const blocker = join(dir, "not-a-folder");
   await writeFile(blocker, "x");
   const reported: string[] = [];

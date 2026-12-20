@@ -11,8 +11,9 @@
  * - An explainer made from the section links back to it ("Explainers: 1" in its card's More), and is found in search
  *   by meaning, under Explainers.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./test-tmp.ts";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+
 import { dirname, join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { builtCourse } from "../../../apps/lara-server/src/course-fixture.ts";
@@ -38,7 +39,7 @@ const axis = (i: number, lean = 0): Float32Array => {
 };
 
 async function agentServer() {
-  const data = await mkdtemp(join(tmpdir(), "lara-note-agent-browser-"));
+  const data = await tempDir("lara-note-agent-browser-");
   for (const [name, text] of builtCourse().files) {
     const path = join(data, "course", name);
     await mkdir(dirname(path), { recursive: true });

@@ -5,8 +5,9 @@
  * with the sound; a new visit finds it made; Change voice opens the chooser, a sample plays in the small player that
  * stays at the top, a chip sorts, and Choose changes the voice the line offers.
  */
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./test-tmp.ts";
+import { rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import type { Model } from "../../../packages/uttag/src/index.ts";
@@ -38,7 +39,7 @@ const KEY = { OPENROUTER_API_KEY: "fake-key-for-the-browser-test" };
 export async function startVoiceServer(given: boolean | VoiceServerOptions = true): Promise<VoiceServer> {
   const opts: VoiceServerOptions = typeof given === "boolean" ? { withKey: given } : given;
   const withKey = opts.withKey ?? true;
-  const data = await mkdtemp(join(tmpdir(), "lara-voice-browser-"));
+  const data = await tempDir("lara-voice-browser-");
   await opts.seed?.(data);
   // About two seconds of silence a sentence, and the fake probe says two seconds: captions move every two seconds.
   const mp3 = silentMp3(77);

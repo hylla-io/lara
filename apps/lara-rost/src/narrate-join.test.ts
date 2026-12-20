@@ -1,12 +1,15 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+
 import { join } from "node:path";
 import type { Joiner } from "./join.ts";
 import { narrate, type SpeakFn } from "./narrate.ts";
 
+afterAll(removeTempDirs);
+
 test("with a joiner, the scene file and its marks follow the joined parts", async () => {
-  const out = join(await mkdtemp(join(tmpdir(), "rost-narrate-join-")), "out");
+  const out = join(await tempDir("rost-narrate-join-"), "out");
   const speak: SpeakFn = async (_voice, text) => ({ clip: { audio: new TextEncoder().encode(text), mediaType: "audio/mp4", seconds: 9 }, format: "m4a" });
   const joiner: Joiner = async (parts, format) => {
     expect(format).toBe("m4a");

@@ -83,6 +83,28 @@ model through OpenRouter. A voice sends an explainer's captions to OpenAI, or to
 Together. With the Mac off, a tablet does the same through the connection you chose on it. Lära has no telemetry: it
 sends nothing about how you use it, to us or anyone.
 
+## Tutorials
+
+Lära ships with short narrated videos of itself (≡ → Help). They are generated, never made by hand: each tutorial is
+one script, `tutorials/<id>.ts`, whose steps hold their narration as text and drive the real pages in headless WebKit
+on a fixture server with fake models (no model is called, nothing is paid). `bun run tutorials` plays every script,
+records it (Playwright's video; with ffmpeg on the Mac, a small H.264 file), paces each step to its narration, and
+writes per tutorial a video, a poster, a still for each step, the narration, captions (WebVTT) and a manifest into
+`apps/lara-sida/site/help/media`. The Help page reads them from there; with none made it lists every tutorial as
+text and says how to make them. The same scripts run in the browser suite on every change, without recording, so a
+screen change that breaks a tutorial fails the suite.
+
+- `bun run tutorials`: all of them, with silent narration (free). `--only <id>` for some.
+- `bun run tutorials --cost`: how many characters the real narration would send, and its price, before any call.
+- `bun run tutorials --voice openrouter:hexgrad/kokoro-82m:af_heart`: real narration from lara-rost, within its daily
+  cap. Clips are cached by sentence in `tutorials/.cache`, so an unchanged sentence is never paid for again.
+- `bun run tutorials --text`: only the Help page's text (`apps/lara-sida/src/help-catalog.ts`).
+- By default the media are not kept in git; `--commit` lets them in (the media folder's `.gitignore` says which).
+
+The rule: **a pull request that changes a screen re-runs `bun run tutorials`.** `bun test` fails when the Help text
+differs from the scripts, and, once media are made, when a tutorial's media were made from an older script
+("tutorial 5 (The agent on the page) is out of date: run bun run tutorials").
+
 ## Roadmap
 
 Not built yet:

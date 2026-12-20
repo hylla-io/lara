@@ -1,9 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readFile, rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import type { Model, Request as ModelRequest } from "uttag";
 import { API_SPEECH, API_SPEECH_FIX, API_SPEECH_SETTINGS, API_SPEECH_TRANSCRIBE, createSpeechRoute, type FixChoice, isSpeechPath, keptSettings, loggedSpeech, MAX_TRANSCRIBE_BODY, ownSettings, promptOf, readTerms, settingsProblems, type SpeechRouteDeps, todayTotals } from "./speech-route.ts";
+
+afterAll(removeTempDirs);
 
 const BASE = "http://127.0.0.1";
 const AUDIO = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 77, 52, 65, 32]);
@@ -31,7 +34,7 @@ function upstream(replies: { status: number; body: unknown; headers?: Record<str
 let dir = "";
 let clock = new Date(2026, 11, 20, 10, 0, 0).getTime();
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "lara-speech-"));
+  dir = await tempDir("lara-speech-");
   clock = new Date(2026, 11, 20, 10, 0, 0).getTime();
 });
 afterEach(async () => {

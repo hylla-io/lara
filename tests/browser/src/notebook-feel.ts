@@ -20,8 +20,9 @@
  *
  * Run alone: bun src/notebook-feel.ts [--shots <folder>] [--only perf|lift|pen|turn|guides|caps]
  */
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, shotsDir } from "./test-tmp.ts";
+import { mkdir, rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
@@ -37,7 +38,7 @@ import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
 export const feelLog: string[] = [];
 
 export async function feelServer(reader?: BlickaModel) {
-  const data = await mkdtemp(join(tmpdir(), "lara-feel-browser-"));
+  const data = await tempDir("lara-feel-browser-");
   const running = await startLara({
     port: 0, tailscale: false, allowHosts: [], dev: false, dataDir: data, log: () => undefined,
     env: () => undefined,
@@ -692,7 +693,7 @@ export async function feelSteps(suite: Suite, browser: Browser, shots: string, o
 if (import.meta.main) {
   const argv = process.argv.slice(2);
   const i = argv.indexOf("--shots");
-  const shots = i >= 0 ? argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-feel-shots-"));
+  const shots = i >= 0 ? argv[i + 1]! : await shotsDir("lara-feel-shots-");
   await mkdir(shots, { recursive: true });
   const only = argv.indexOf("--only") >= 0 ? argv[argv.indexOf("--only") + 1] : null;
   const browser = await webkit.launch({ headless: true });

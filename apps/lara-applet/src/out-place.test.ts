@@ -1,8 +1,11 @@
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
 import { afterAll, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { realpath, rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import { checkOutPlace, type GitRunner } from "./out-place.ts";
+
+afterAll(removeTempDirs);
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -25,14 +28,14 @@ function fakeGit(root: string | null, ignored: readonly string[], tracked: reado
 }
 
 test("outside a work tree, an out folder is fine, even one not made yet", async () => {
-  const d = await realpath(await mkdtemp(join(tmpdir(), "lara-applet-out-")));
+  const d = await realpath(await tempDir("lara-applet-out-"));
   roots.push(d);
   const r = await checkOutPlace(join(d, "new", "bundle"), fakeGit(null, []).git);
   expect(r).toEqual({ ok: true, path: join(d, "new", "bundle") });
 });
 
 test("inside a work tree, only an ignored, untracked path is fine", async () => {
-  const d = await realpath(await mkdtemp(join(tmpdir(), "lara-applet-out-")));
+  const d = await realpath(await tempDir("lara-applet-out-"));
   roots.push(d);
   expect((await checkOutPlace(join(d, "dist", "applet"), fakeGit(d, ["dist"]).git)).ok).toBe(true);
   const notIgnored = await checkOutPlace(join(d, "apps", "x"), fakeGit(d, ["dist"]).git);

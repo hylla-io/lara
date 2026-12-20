@@ -8,8 +8,9 @@
  * - Settings › Models: "Let it think" on the reading and tutor rows (a switch, by keyboard), its price words when on,
  *   and the reading row's Test listing each call; light and dark.
  */
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, shotsDir } from "./test-tmp.ts";
+import { readFile, rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
@@ -47,7 +48,7 @@ function fakeOpenRouter() {
 }
 
 async function roomServer() {
-  const data = await mkdtemp(join(tmpdir(), "lara-reader-room-browser-"));
+  const data = await tempDir("lara-reader-room-browser-");
   const reader = fakeOpenRouter();
   const env: Record<string, string> = { OPENROUTER_API_KEY: "test-key-not-a-key", LARA_TUTOR: "openrouter:vendor/tutor-model", LARA_TUTOR_PROVIDERS: "wafer,together" };
   const running = await startLara({ port: 0, tailscale: false, allowHosts: [], dev: false, dataDir: data, log: () => undefined, env: (n) => env[n], readModel: READ_MODEL, providers: PROVIDERS, fetch: reader.fetch });
@@ -234,7 +235,7 @@ if (import.meta.main) {
   const { Suite } = await import("./harness.ts");
   const { mkdir } = await import("node:fs/promises");
   const i = process.argv.indexOf("--shots");
-  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-browser-shots-"));
+  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await shotsDir("lara-browser-shots-");
   await mkdir(shots, { recursive: true });
   const browser = await webkit.launch({ headless: true });
   const suite = new Suite();

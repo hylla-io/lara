@@ -1,12 +1,15 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, describe, expect, test } from "bun:test";
+import { readFile, rm, writeFile } from "node:fs/promises";
+
 import { join } from "node:path";
 import { HEADER_DEVICE, HEADER_NONCE, HEADER_SIG, HEADER_TS, parsePairLink, sign } from "lara-delat";
 import { createDeviceRegistry, type DeviceFiles } from "./devices.ts";
 import { startServer } from "./index.ts";
 import { API_DEVICES, API_PAIR, createPairRoute, isPairPath, NO_HTTPS_NAME, NOT_FROM_PAGE, PAIR_HEADER, pairBase, rateLimit, replayLastSeen, SIGNED_REFUSED, TOO_MANY } from "./pair-route.ts";
 import type { Door } from "./rules.ts";
+
+afterAll(removeTempDirs);
 
 const NAME = "mac.tail1.ts.net";
 const DOOR: Door = { host: NAME, scheme: "https", hsts: true };
@@ -158,7 +161,7 @@ describe("pairing from Settings", () => {
     const id = (await t.call(API_PAIR, { body: { label: "iPad" } })).body.device.id as string;
     seen.set(id, 1_766_000_123_000);
     expect((await t.call(API_DEVICES)).body[0].lastSeen).toBe(1_766_000_123_000);
-    const dir = await mkdtemp(join(tmpdir(), "lara-pair-seen-"));
+    const dir = await tempDir("lara-pair-seen-");
     try {
       const path = join(dir, "replay.json");
       expect((await replayLastSeen(path)()).size).toBe(0);
@@ -204,7 +207,7 @@ describe("pairing from Settings", () => {
 
 describe("pairing through the running server", () => {
   test("Host and Origin checks hold, a signed device cannot pair, and the secret is in no log line", async () => {
-    const dataDir = await mkdtemp(join(tmpdir(), "lara-pair-server-"));
+    const dataDir = await tempDir("lara-pair-server-");
     const logs: string[] = [];
     const server = await startServer({ port: 0, tailscale: false, allowHosts: [NAME], behindHttps: true, dev: false, dataDir, log: (l) => void logs.push(l), env: () => undefined });
     try {

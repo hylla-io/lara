@@ -1,12 +1,15 @@
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import { emptyGraph } from "karta";
 import { fileStore, loadState, memoryStore, saveState } from "./state.ts";
 import type { JobState } from "./types.ts";
 
-const dir = await mkdtemp(join(tmpdir(), "lara-bok-state-"));
+afterAll(removeTempDirs);
+
+const dir = await tempDir("lara-bok-state-");
 afterAll(() => rm(dir, { recursive: true, force: true }));
 
 const state: JobState = {

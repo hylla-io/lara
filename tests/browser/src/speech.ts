@@ -12,8 +12,9 @@
  * - No microphone here: the calm line, and Apple dictation's hint.
  * - Settings › Speech shows each choice with its price, the hour's estimate, today's spend and this device's facts.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./test-tmp.ts";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+
 import { dirname, join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { builtCourse } from "../../../apps/lara-server/src/course-fixture.ts";
@@ -50,7 +51,7 @@ interface Outside {
 }
 
 async function speechServer() {
-  const data = await mkdtemp(join(tmpdir(), "lara-speech-browser-"));
+  const data = await tempDir("lara-speech-browser-");
   for (const [name, text] of builtCourse().files) {
     const path = join(data, "course", name);
     await mkdir(dirname(path), { recursive: true });

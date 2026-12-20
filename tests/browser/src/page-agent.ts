@@ -11,8 +11,9 @@
  * - The History lists what changed, by whom; "Go back to here" takes back every later turn.
  * - With no model, Tidy still works, by rule, and the sheet says so.
  */
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./test-tmp.ts";
+import { rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
@@ -62,7 +63,7 @@ export function fakeAgent(): Model & { asked: string[] } {
 }
 
 async function agentServer(model: Model | null) {
-  const data = await mkdtemp(join(tmpdir(), "lara-page-agent-browser-"));
+  const data = await tempDir("lara-page-agent-browser-");
   const running = await startLara({
     port: 0, tailscale: false, allowHosts: [], dev: false, dataDir: data, log: () => undefined,
     env: () => undefined,

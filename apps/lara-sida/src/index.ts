@@ -151,7 +151,7 @@ const appDir = join(import.meta.dir, "..");
 
 export const siteLayout: SiteLayout = {
   staticRoot: join(appDir, "site"),
-  entrypoints: [join(appDir, "src", "ink-page.ts"), join(appDir, "src", "paj-page.ts"), join(appDir, "src", "course-page.ts"), join(appDir, "src", "tutor-page.ts"), join(appDir, "src", "hand-page.ts"), join(appDir, "src", "settings-page.ts"), join(appDir, "src", "theme-boot.ts")],
+  entrypoints: [join(appDir, "src", "ink-page.ts"), join(appDir, "src", "paj-page.ts"), join(appDir, "src", "course-page.ts"), join(appDir, "src", "tutor-page.ts"), join(appDir, "src", "hand-page.ts"), join(appDir, "src", "settings-page.ts"), join(appDir, "src", "theme-boot.ts"), join(appDir, "src", "help-page.ts")],
   watch: [join(appDir, "src"), join(appDir, "..", "..", "packages")],
   // The design mock-ups are for a person at the Mac, not for the iPad copy.
   appletSkip: ["design"],

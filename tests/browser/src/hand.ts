@@ -6,8 +6,9 @@
  *
  * Run alone: bun src/hand.ts [--shots <folder>]
  */
-import { mkdir, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { shotsDir } from "./test-tmp.ts";
+import { mkdir } from "node:fs/promises";
+
 import { join } from "node:path";
 import { type Page, webkit } from "playwright";
 import { BUILTIN_HAND, write } from "../../../packages/handstil/src/index.ts";
@@ -199,7 +200,7 @@ export async function handSteps(suite: SuiteType, page: Page, base: string, watc
 
 if (import.meta.main) {
   const i = process.argv.indexOf("--shots");
-  const shots = i >= 0 ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-hand-shots-"));
+  const shots = i >= 0 ? process.argv[i + 1]! : await shotsDir("lara-hand-shots-");
   await mkdir(shots, { recursive: true });
   const server = await startServer();
   const browser = await webkit.launch({ headless: true });

@@ -501,6 +501,7 @@ const TYPES: Readonly<Record<string, string>> = {
   wav: "audio/wav",
   m4a: "audio/mp4",
   mp3: "audio/mpeg",
+  jpg: "image/jpeg", webm: "video/webm", mp4: "video/mp4", vtt: "text/vtt; charset=utf-8",
 };
 
 /**

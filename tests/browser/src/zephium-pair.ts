@@ -9,8 +9,9 @@
  * - Paired devices, closed by default, lists the device; Remove asks, then removes it.
  * - Inside Zephium (a fake appletHost) the section says one line and offers nothing.
  */
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, shotsDir } from "./test-tmp.ts";
+import { readFile, rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { parsePairLink } from "../../../apps/lara-delat/src/pair.ts";
@@ -29,7 +30,7 @@ const WARNING = "This link lets one device read and write your notebook. Do not 
 const GONE = "The link is cleared from this page. Make a new one when you need it.";
 
 async function startPairServer() {
-  const data = await mkdtemp(join(tmpdir(), "lara-browser-pair-"));
+  const data = await tempDir("lara-browser-pair-");
   const running = await startLara({
     port: 0,
     tailscale: false,
@@ -210,7 +211,7 @@ if (import.meta.main) {
   const { Suite } = await import("./harness.ts");
   const { mkdir } = await import("node:fs/promises");
   const i = process.argv.indexOf("--shots");
-  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-browser-shots-"));
+  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await shotsDir("lara-browser-shots-");
   await mkdir(shots, { recursive: true });
   const browser = await webkit.launch({ headless: true });
   const suite = new Suite();

@@ -4,9 +4,10 @@
  * read for a device that writes in all caps reads large capitals as capitals and small ones as
  * small letters. Fake models only; nothing leaves the Mac.
  */
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import type { Model as BlickaModel } from "blicka";
 import { BUILTIN_HAND, withScript, write } from "handstil";
@@ -14,6 +15,8 @@ import { strokeToJson } from "linje";
 import { fakeModel, type FakeStep } from "uttag";
 import { type RunningServer, startServer } from "./index.ts";
 import { pngBytes, toBase64 } from "./test-fakes.ts";
+
+afterAll(removeTempDirs);
 
 let dir = "";
 let server: RunningServer;
@@ -25,7 +28,7 @@ const tweakReply = { explain: "Your a is flatter.", tweaks: [{ glyph: "a", tweak
 const agentModel = fakeModel([{ text: JSON.stringify(tweakReply), json: tweakReply, usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.0042 } }]);
 
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), "lara-hand-wiring-"));
+  dir = await tempDir("lara-hand-wiring-");
   server = await startServer({
     port: 0, tailscale: false, allowHosts: [], dev: false, dataDir: dir, log: () => undefined,
     env: () => undefined,

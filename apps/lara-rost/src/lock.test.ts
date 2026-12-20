@@ -1,10 +1,13 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir, removeTempDirs } from "./test-tmp.ts";
+import { afterAll, expect, test } from "bun:test";
+import { readdir, readFile, writeFile } from "node:fs/promises";
+
 import { join } from "node:path";
 import { acquireLock, type LockOptions, withLock } from "./lock.ts";
 
-const lockIn = async () => join(await mkdtemp(join(tmpdir(), "rost-lock-")), "x.lock");
+afterAll(removeTempDirs);
+
+const lockIn = async () => join(await tempDir("rost-lock-"), "x.lock");
 
 /** A clock the test moves by hand, and a sleep that runs a step each time a holder has to wait. */
 function edges(startMs = Date.parse("2026-12-18T12:00:00.000Z")) {
@@ -101,7 +104,7 @@ test("a release after a stale break leaves the new holder's lock alone", async (
 });
 
 test("a folder that cannot hold the lock is an error, not a wait", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "rost-lock-"));
+  const dir = await tempDir("rost-lock-");
   await writeFile(join(dir, "file"), "x");
   const { state, options } = edges();
   await expect(acquireLock(join(dir, "file", "x.lock"), options)).rejects.toThrow();

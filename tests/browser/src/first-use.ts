@@ -15,8 +15,9 @@
  * - Pages: the page's name heads the menu with "All saved"; New page; the list most recent first;
  *   a page's options rename it and delete it, with Undo.
  */
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./test-tmp.ts";
+import { readFile, rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { startServer as startLara } from "../../../apps/lara-server/src/index.ts";
@@ -44,7 +45,7 @@ function fakeOpenRouter() {
 }
 
 async function firstUseServer() {
-  const data = await mkdtemp(join(tmpdir(), "lara-first-use-browser-"));
+  const data = await tempDir("lara-first-use-browser-");
   const reader = fakeOpenRouter();
   const running = await startLara({
     port: 0, tailscale: false, allowHosts: [], dev: false, dataDir: data, log: () => undefined,

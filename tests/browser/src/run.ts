@@ -6,8 +6,9 @@
  *
  *   bun run browser [--shots <folder>]
  */
-import { mkdir, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { shotsDir } from "./test-tmp.ts";
+import { mkdir } from "node:fs/promises";
+
 import { join } from "node:path";
 import { type Browser, type BrowserContextOptions, webkit } from "playwright";
 import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
@@ -69,7 +70,7 @@ async function context(browser: Browser, options: BrowserContextOptions) {
 
 async function main(): Promise<number> {
   const given = shotsArg(process.argv.slice(2));
-  const shots = given ?? (await mkdtemp(join(tmpdir(), "lara-browser-shots-")));
+  const shots = given ?? (await shotsDir("lara-browser-shots-"));
   await mkdir(shots, { recursive: true });
   const server = await startServer();
   console.log("lara-server " + server.base + " (pid " + server.pid + ")");
@@ -241,6 +242,7 @@ async function main(): Promise<number> {
     // 20. The host renamed to ro, and the iPad's rough spots: this device's own choices in ro's kv and in the path, the
     // .seg contrast, the agent's heading, History view and a formula's full stop, Models' open row, a late delete.
     await roFixesSteps(suite, browser, server.base, shots);
+    await (await import("./tutorials.ts")).tutorialSteps(suite, browser, shots);
     // 21. The reader out of room, on its own server with a fake OpenRouter: thinking off asked again, the ledger's real
     // costs, the one sentence, and Settings › Models' Let it think and Test.
     await readerRoomSteps(suite, browser, shots);

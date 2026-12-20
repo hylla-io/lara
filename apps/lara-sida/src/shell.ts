@@ -14,6 +14,7 @@ import { mathSvg } from "./math-view.ts";
 import { getJson } from "./dom.ts";
 import { inApplet, mediaSrc } from "./transport.ts";
 import { applyTheme, store, stored, THEME_KEY } from "./theme.ts";
+import { helpRow } from "./help-row.ts";
 
 export { applyTheme, parseTheme, setTheme, THEME_KEY, type ThemeChoice, themeChoice, THEMES } from "./theme.ts";
 
@@ -400,6 +401,7 @@ export function mountShell(options: ShellOptions): Shell {
     }),
   );
   panel.append(topSlot, syncLine, form, hitNote, conceptList, explainerList, hitList, viewBox, toolsBox, make("h2", { id: "shell-go-h" }, ["Go to"]), places);
+  panel.append(helpRow());
 
   // the live words for corner moves
   const said = make("p", { class: "sr", role: "status" });

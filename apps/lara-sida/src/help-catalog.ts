@@ -28,7 +28,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Write with the Pencil, mark it, and turn it into typed math.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "869cb11d05ca6f750ea0d28fac5dacf2e54dcaad8fe7b54c16eee58c1c0a2175",
+    "hash": "64748e5c4089ae82b960562fcd51f81208ea72afbaf8ebd52a9b4328e87f92b3",
     "steps": [
       {
         "title": "This is your notebook",
@@ -56,7 +56,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "Your ink is kept",
-        "say": "Your ink is kept. Tap the small dot to open the section's card. Show my ink brings your writing back."
+        "say": "Your ink is kept. Tap the section. A small handle appears. Tap it to open the card. Show my ink brings your writing back."
       },
       {
         "title": "Tap it once more, and the typed math is back",
@@ -274,11 +274,11 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Ask the tutor about a section, or have it made into a short explainer.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "fe07b8a5d39acc16a811b2a7e571eb989cf35588f7ecb7f83ccfb278d35c455d",
+    "hash": "bb1b249aa4c851d0fb7dadc70bd123a8672d64ece4639835b77e8f12190f96f2",
     "steps": [
       {
         "title": "This section was converted to text",
-        "say": "This section was converted to text. Tap its dot to open its card."
+        "say": "This section was converted to text. Tap the section. A small handle appears. Tap it."
       },
       {
         "title": "Open More, then tap Ask about this",

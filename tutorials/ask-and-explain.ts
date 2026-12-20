@@ -18,9 +18,9 @@ export default tutorial({
   },
   steps: [
     {
-      say: "This section was converted to text. Tap its dot to open its card.",
+      say: "This section was converted to text. Tap the section. A small handle appears. Tap it.",
       do: async (_page, kit) => {
-        await kit.tap('#overlay .handle[aria-controls="card-' + SID + '"]');
+        await kit.openHandle('#overlay .handle[aria-controls="card-' + SID + '"]');
         await kit.see("#card-" + SID);
       },
     },
@@ -54,7 +54,7 @@ export default tutorial({
         await kit.tap('#note-tutor [data-act="close-tutor"]');
         await page.locator("#note-tutor").waitFor({ state: "hidden" });
         const card = page.locator("#card-" + SID);
-        if (!(await card.isVisible())) await kit.tap('#overlay .handle[aria-controls="card-' + SID + '"]');
+        if (!(await card.isVisible())) await kit.openHandle('#overlay .handle[aria-controls="card-' + SID + '"]');
         if (!(await card.locator("details.more").evaluate((d) => (d as HTMLDetailsElement).open))) await kit.tap(card.locator("details.more > summary"));
         await kit.tap(card.locator('[data-act="explain"]'));
         await page.waitForURL(/\/paj\.html#make\?/);

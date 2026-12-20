@@ -39,6 +39,11 @@ export interface Kit {
   hold(points: readonly (readonly [number, number])[], what: string, done: () => Promise<boolean>, options?: { readonly label?: string; readonly on?: string }): Promise<void>;
   /** Drags a slider's thumb to a fraction of its width from the left (0 to 1), as a finger does. */
   slide(target: Target, fraction: number): Promise<void>;
+  /**
+   * Opens a converted section's card as a person does: a finger taps the section (just inside its top-right corner,
+   * where its handle sits), the frame and its one handle appear, then the handle is tapped.
+   */
+  openHandle(handle: string): Promise<void>;
   /** Waits until the target shows (and holds the text), then rings it so the eye goes there. */
   see(target: Target, text?: string | RegExp): Promise<void>;
   /** Waits for a state; fails with the words given when it does not come. */
@@ -331,6 +336,20 @@ export function createKit(page: Page, options: KitOptions): Kit {
         await page.waitForTimeout(700);
         await page.evaluate(showChip, null);
       }
+    },
+    async openHandle(handle) {
+      const h = page.locator(handle).first();
+      await h.waitFor({ state: "attached" });
+      if (await h.evaluate((e) => e.classList.contains("rest"))) {
+        const at0 = await h.evaluate((e) => {
+          const r = e.getBoundingClientRect();
+          const o = document.querySelector("#ink")!.getBoundingClientRect();
+          return [r.left + r.width / 2 - 12 - o.left, r.top + r.height / 2 + 12 - o.top] as [number, number];
+        });
+        await kit.fingers([at0]);
+        await until("the section's handle to appear", () => h.evaluate((e) => !e.classList.contains("rest")), 3000);
+      }
+      await kit.tap(h);
     },
     async hold(points, what, done, options = {}) {
       await until("the palm window to pass", () => page.evaluate(() => performance.now() - ((window as unknown as { __tutPenUp?: number }).__tutPenUp ?? -1e9) > 700), 3000);

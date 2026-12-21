@@ -1,5 +1,5 @@
 /** The chooser page, its script and its styles: built on the server, escaped, nothing loaded from elsewhere. */
-import { aboutCost } from "lara-delat/words";
+import { aboutCost } from "ord";
 import { accentName, LEAVES, modelName, recommendedVoices, type VoiceGroup, type VoiceInfo, voiceLabel } from "./catalog.ts";
 import { DOCK_CSS, dockHtml, markPlaying, wireDock } from "./dock.ts";
 import { FAVICON_LINKS, houseBar } from "./house.ts";
@@ -17,7 +17,7 @@ export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-/** The row's price for one explainer, in words (lara-delat's aboutCost): "free", "under a cent", "about $0.05". */
+/** The row's price for one explainer, in words (ord's aboutCost): "free", "under a cent", "about $0.05". */
 function priceShort(v: VoiceInfo): string {
   return escapeHtml(aboutCost(v.usdPerExplainer));
 }

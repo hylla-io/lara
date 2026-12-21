@@ -5,10 +5,10 @@
   "description": "The part of the Lära applet that the page and the server both use: the sync contract, signing, pairing and the kinds of change.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./words": "./src/words.ts"
+    ".": "./src/index.ts"
   },
   "dependencies": {
+    "ord": "workspace:*",
     "ordna": "workspace:*",
     "parm": "workspace:*"
   }

@@ -30,6 +30,7 @@
       "name": "lara-delat",
       "version": "0.0.0",
       "dependencies": {
+        "ord": "workspace:*",
         "ordna": "workspace:*",
         "parm": "workspace:*",
       },
@@ -49,7 +50,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@hylla-io/paj": "workspace:*",
-        "lara-delat": "workspace:*",
+        "ord": "workspace:*",
       },
     },
     "apps/lara-server": {
@@ -138,6 +139,10 @@
     },
     "packages/linje": {
       "name": "linje",
+      "version": "0.0.0",
+    },
+    "packages/ord": {
+      "name": "ord",
       "version": "0.0.0",
     },
     "packages/ordna": {
@@ -251,6 +256,8 @@
     "lara-yta": ["lara-yta@workspace:apps/lara-yta"],
 
     "linje": ["linje@workspace:packages/linje"],
+
+    "ord": ["ord@workspace:packages/ord"],
 
     "ordna": ["ordna@workspace:packages/ordna"],
 

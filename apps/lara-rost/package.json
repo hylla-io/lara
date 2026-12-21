@@ -9,6 +9,6 @@
   },
   "dependencies": {
     "@hylla-io/paj": "workspace:*",
-    "lara-delat": "workspace:*"
+    "ord": "workspace:*"
   }
 }

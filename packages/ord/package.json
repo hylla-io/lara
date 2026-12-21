@@ -1,0 +1,10 @@
+{
+  "name": "ord",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Display words for every surface: a model, a provider, a connection and a cost as a person reads them. Pure, no dependencies.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

@@ -3,7 +3,7 @@
  * /api routes, shows every voice with its cost for this scene and where the text goes, makes the narration only
  * with the estimate on the button the person pressed, and plays the scene with paj's player and the made audio.
  */
-import { aboutCost } from "lara-delat/words";
+import { aboutCost } from "ord";
 import { createAutoNarrator, mountPlayer, withNarration, type MountedPlayer, type NarrationResult, type Scene } from "@hylla-io/paj";
 import { demoScenes } from "@hylla-io/paj/demo";
 import { markPlaying, wireDock } from "./dock.ts";
@@ -49,7 +49,7 @@ interface Job {
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 /** An exact price, for the receipt only: as short as it stays exact to the tenth of a cent ($0.0110 is "$0.011"). */
 const money = (n: number): string => "$" + n.toFixed(4).replace(/(\.\d{3})0$/, "$1");
-/** A price in plain words: lara-delat's one cost function, as every page says one. */
+/** A price in plain words: ord's one cost function, as every page says one. */
 const words = aboutCost;
 const PLAY_GLYPH = "\u{25B6}\u{FE0E}";
 /** The page's own line under the Make button, for what is not about the sound: pricing, making, errors. */

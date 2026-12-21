@@ -11,21 +11,20 @@ export interface StorageFacts {
     readonly bytes: number;
     readonly pinnedBytes: number;
     readonly sections: number;
-    /** Erased ink (undone or rubbed out) kept by the same choices: part of bytes. */
-    readonly erasedBytes: number;
-    readonly erasedStrokes: number;
     readonly cap: InkCap;
     readonly original: InkOriginal;
     readonly next: { readonly at: number; readonly page: string; readonly title: string } | null;
   };
+  /** Ink undone or rubbed out, part of notes; no choice here removes it. Null from an older Lära. */
+  readonly erasedInk: { readonly bytes: number } | null;
   readonly notes: { readonly bytes: number; readonly pages: number };
   readonly pictures: { readonly bytes: number };
   readonly previews: { readonly bytes: number };
   readonly explainers: { readonly bytes: number; readonly count: number };
-  /** The change log as it was before removed ink was given back, kept a while (lara-server changelog.ts); null for none. */
+  /** The change log as it was before removed ink and deleted notes were given back, kept a while (lara-server changelog.ts); null for none. */
   readonly backup: { readonly bytes: number; readonly until: number } | null;
-  /** With ?original=&cap=: what those choices would remove now (erased: strokes of erased ink). */
-  readonly preview: { readonly sections: number; readonly bytes: number; readonly erased: number } | null;
+  /** With ?original=&cap=: what those choices would remove now. */
+  readonly preview: { readonly sections: number; readonly bytes: number } | null;
 }
 
 const rec = (v: unknown): Record<string, unknown> | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
@@ -42,13 +41,14 @@ export function parseStorage(v: unknown): StorageFacts | null {
   const original = (INK_ORIGINALS as readonly unknown[]).includes(k.original) ? (k.original as InkOriginal) : "30d";
   const e = rec(o.explainers);
   return {
-    keptInk: { bytes: size(k.bytes), pinnedBytes: size(k.pinnedBytes), sections: size(k.sections), erasedBytes: size(k.erasedBytes), erasedStrokes: size(k.erasedStrokes), cap, original, next },
+    keptInk: { bytes: size(k.bytes), pinnedBytes: size(k.pinnedBytes), sections: size(k.sections), cap, original, next },
+    erasedInk: rec(o.erasedInk) === undefined ? null : { bytes: size(rec(o.erasedInk)?.bytes) },
     notes: { bytes: size(rec(o.notes)?.bytes), pages: size(rec(o.notes)?.pages) },
     pictures: { bytes: size(rec(o.pictures)?.bytes) },
     previews: { bytes: size(rec(o.previews)?.bytes) },
     explainers: { bytes: size(e?.bytes), count: size(e?.count) },
     backup: rec(o.backup) === undefined ? null : { bytes: size(rec(o.backup)?.bytes), until: size(rec(o.backup)?.until) },
-    preview: rec(o.preview) === undefined ? null : { sections: size(rec(o.preview)?.sections), bytes: size(rec(o.preview)?.bytes), erased: size(rec(o.preview)?.erased) },
+    preview: rec(o.preview) === undefined ? null : { sections: size(rec(o.preview)?.sections), bytes: size(rec(o.preview)?.bytes) },
   };
 }
 
@@ -63,18 +63,12 @@ export function keepsLess(before: { original?: InkOriginal; cap?: InkCap }, next
 }
 
 /** The question asked before a choice that keeps less: what it removes, from the Mac's preview (null: the Mac did not say). */
-export function keepsLessWords(preview: { readonly sections: number; readonly bytes: number; readonly erased?: number } | null): string {
+export function keepsLessWords(preview: { readonly sections: number; readonly bytes: number } | null): string {
   const after = " It goes from every device a day from now; until then, changing this back keeps it.";
   if (preview === null) return "This may remove kept original ink for good, and Lära on your Mac cannot say how much just now." + after;
-  const erased = preview.erased ?? 0;
-  if (preview.sections === 0 && erased === 0) return "This removes no kept original ink now; later ink goes sooner.";
-  const strokes = erased + (erased === 1 ? " erased stroke" : " erased strokes");
-  if (preview.sections === 0) return "This removes " + strokes + " (" + sizeWords(preview.bytes) + ") for good." + after;
-  return "This removes the kept original ink of " + preview.sections + (preview.sections === 1 ? " section" : " sections") + (erased > 0 ? " and " + strokes : "") + " (" + sizeWords(preview.bytes) + ") for good." + after;
+  if (preview.sections === 0) return "This removes no kept original ink now; later ink goes sooner.";
+  return "This removes the kept original ink of " + preview.sections + (preview.sections === 1 ? " section" : " sections") + " (" + sizeWords(preview.bytes) + ") for good." + after;
 }
-
-/** Whether a preview says a choice removes nothing now. */
-export const removesNothing = (preview: { readonly sections: number; readonly erased?: number }): boolean => preview.sections === 0 && (preview.erased ?? 0) === 0;
 
 /** A size in plain words: "340 KB", "1.4 MB", "12 MB", "1.2 GB". */
 export function sizeWords(bytes: number): string {
@@ -125,8 +119,6 @@ export function dayWords(at: number, now: number, offsetMinutes = 0): string {
   return "on " + date.getUTCDate() + " " + MONTHS[date.getUTCMonth()];
 }
 
-const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
-
 /** A date in words: "3 January". */
 function dateWords(at: number): string {
   const d = new Date(at);
@@ -135,11 +127,8 @@ function dateWords(at: number): string {
 
 /** One line under the kept ink: what is kept and when the next goes. */
 export function keptLine(k: StorageFacts["keptInk"], now: number, offsetMinutes = 0): string {
-  const erased = k.erasedStrokes > 0 ? k.erasedStrokes + (k.erasedStrokes === 1 ? " erased stroke" : " erased strokes") : "";
-  if (k.sections === 0 && erased === "") return "No original ink is kept now: converted sections keep it only until it is due to go.";
-  const next0 = k.next !== null ? " The next goes " + dayWords(k.next.at, now, offsetMinutes) + ", from " + k.next.title + "." : "";
-  if (k.sections === 0) return capital(erased) + ", kept out of sight." + next0;
-  const of = k.sections + (k.sections === 1 ? " converted section" : " converted sections") + (erased !== "" ? " and " + erased : "");
+  if (k.sections === 0) return "No original ink is kept now: converted sections keep it only until it is due to go.";
+  const of = k.sections + (k.sections === 1 ? " converted section" : " converted sections");
   const pinned = k.pinnedBytes > 0 ? " " + sizeWords(k.pinnedBytes) + " of it you keep with Keep this ink; that never goes." : "";
   const next = k.next !== null ? " The next goes " + dayWords(k.next.at, now, offsetMinutes) + ", from " + k.next.title + "." : k.original === "forever" ? " Nothing goes by time; past Keep at most, the oldest goes first." : "";
   return "The original ink of " + of + ", kept out of sight." + pinned + next;
@@ -150,9 +139,11 @@ export function storageRows(f: StorageFacts): { readonly id: string; readonly ti
   const plural = (n: number, one: string, many: string): string => n + " " + (n === 1 ? one : many);
   return [
     { id: "notes", title: "Notes", size: sizeWords(f.notes.bytes), note: "Everything written on " + plural(f.notes.pages, "page", "pages") + ", with what it was turned into; the kept ink is part of it." },
+    // Kept whatever is chosen above, so its size stands apart from the original ink's; the page's own list is shorter than what is kept.
+    ...(f.erasedInk !== null ? [{ id: "erased", title: "Erased ink", size: sizeWords(f.erasedInk.bytes), note: "Ink you undo or rub out stays on your Mac, as part of your notes. A page's Erased ink list offers the last 30 days." }] : []),
     { id: "pictures", title: "Pictures", size: sizeWords(f.pictures.bytes), note: "Sections kept as pictures." },
     { id: "previews", title: "Previews", size: sizeWords(f.previews.bytes), note: "The small pictures of your notes in the Library." },
     { id: "explainers", title: "Explainers", size: sizeWords(f.explainers.bytes), note: plural(f.explainers.count, "explainer", "explainers") + " the tutor made for you." },
-    ...(f.backup !== null ? [{ id: "backup", title: "Earlier notes", size: sizeWords(f.backup.bytes), note: "Your notes as they were before removed ink was given back to the disk, kept until " + dateWords(f.backup.until) + " in case it was removed by mistake." }] : []),
+    ...(f.backup !== null ? [{ id: "backup", title: "Earlier notes", size: sizeWords(f.backup.bytes), note: "Your notes as they were before removed ink, and notes you deleted for good, were cleared from the disk. Kept until " + dateWords(f.backup.until) + " in case that was a mistake." }] : []),
   ];
 }

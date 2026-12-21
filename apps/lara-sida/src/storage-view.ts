@@ -7,7 +7,7 @@
 import { API_SETTINGS, DEFAULT_INK_CAP, INK_CAPS, type InkCap, type InkOriginal, parseSettings, settingsBody } from "./canvas-api.ts";
 import { el, getJson, must, ok, sendJson } from "./dom.ts";
 import { ORIGINAL_CHOICES } from "./section-objects.ts";
-import { API_STORAGE, capPages, capWords, keepsLess, keepsLessWords, keptLine, keptShare, parseStorage, removesNothing, sizeWords, storageRows } from "./storage-data.ts";
+import { API_STORAGE, capPages, capWords, keepsLess, keepsLessWords, keptLine, keptShare, parseStorage, sizeWords, storageRows } from "./storage-data.ts";
 
 export function mountStorage(): { load(): Promise<void> } {
   const original = must<HTMLSelectElement>("#ink-original");
@@ -50,7 +50,7 @@ export function mountStorage(): { load(): Promise<void> } {
     if (patch.cap !== undefined) q.set("cap", String(patch.cap));
     const got = await getJson(API_STORAGE + "?" + q.toString());
     const preview = ok(got) ? (parseStorage(got.body)?.preview ?? null) : null;
-    if (preview !== null && removesNothing(preview)) return true;
+    if (preview !== null && preview.sections === 0) return true;
     answer?.(false);
     askWords.textContent = keepsLessWords(preview);
     ask.hidden = false;

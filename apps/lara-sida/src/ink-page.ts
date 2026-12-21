@@ -93,6 +93,8 @@ import { routeDetails } from "./route-view.ts";
 import { noteExplainers, pageNote, sectionNote } from "./note-ask.ts";
 import { micIcon, mountSpeechButton, type SpeechButton } from "./speech-button.ts";
 import { EXPLAINERS_PAGE, explainersCount, keptHash, makeHref } from "./explainer-data.ts";
+import { lostHereWords, sectionsKey, unsentKey, WAITING_KEY } from "./purged-notes.ts";
+import { purgedNotes, thisDevice } from "./purged-notes-here.ts";
 import { AS_READ_KEY, DEFAULT_HAND_CHOICE, forgetAsRead, HAND_CHOICE_KEY, parseAsRead, parseHandChoices, rememberAsRead } from "./canvas-hand.ts";
 import {
   clearQuestion, FINGER_KEY, fingerDraws, INK_KEY, ONE_FINGER_PAN_KEY, PAPER_KEY, paperMarks, paperStep, parseFinger, parseOneFingerPan, parsePaper, parsePenInUse, PEN_IN_USE_KEY, MEASURES_KEY, SETTINGS_KEY, touchPenSeen, WIDTH_KEY,
@@ -141,8 +143,10 @@ if (asked === null || !isPageId(asked)) {
 const page: string = asked!;
 /** This page is being deleted from here: nothing more is drawn for its preview (the server refuses one for a deleted page). */
 let deletedHere = false;
+/** This device in words: "this iPad". */
+const deviceWord = thisDevice();
 /** Where an older version of this page kept unsent changes; read once, then moved to the device store. */
-const queueKey = "lara-unsent:" + page;
+const queueKey = unsentKey(page);
 const PEN_SEEN_KEY = "lara-pen-seen";
 const BACK_KEY = "lara-portal-back";
 
@@ -1148,6 +1152,7 @@ function setView(next: View): void {
 }
 
 function keepView(): void {
+  if (pageGoneNow()) return;
   void device?.keepView({ x: view.x, y: view.y, zoom: view.scale }, support !== "strokes-only");
 }
 
@@ -1925,6 +1930,12 @@ function cardPlace(r: Region, mode: ShowMode): "over" | "beside" | null {
   return resultPlace(r, mode) ?? (r.state === "converted" && r.result ? "beside" : null);
 }
 
+/** Which of what this device keeps by section id is this page's, so it can go with the page (purged-notes.ts). */
+function noteSections(): void {
+  const mine = [...regions.keys()].filter((id) => id in showModes || id in handChoices || id in asRead);
+  localSet(sectionsKey(page), mine.length > 0 ? JSON.stringify(mine) : null);
+}
+
 /**
  * How a converted section is shown, kept on the region for every device (canvas.region.set with
  * show): through the outbox like any change to it, and on this device at once.
@@ -1935,6 +1946,7 @@ function setShow(id: string, m: ShowMode, focusAct: string): void {
   const name = nameOf(r);
   showModes = { ...showModes, [id]: m };
   localSet(SHOW_KEY, JSON.stringify(showModes));
+  noteSections();
   const next = { ...r, show: m };
   regions.set(id, next);
   void putRegion(next);
@@ -2113,6 +2125,7 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
           onChange: (choice) => {
             handChoices = { ...handChoices, [r.id]: choice };
             localSet(HAND_CHOICE_KEY, JSON.stringify(handChoices));
+            noteSections();
           },
         }),
       );
@@ -2467,6 +2480,7 @@ async function saveResult(id: string, result: RegionResult, reason: CorrectionRe
     if (before.strokeIds.length > 0 && before.result?.kind === "text" && before.result.text !== undefined && before.result.text !== result.text) {
       asRead = rememberAsRead(asRead, id, before.result.text);
       localSet(AS_READ_KEY, JSON.stringify(asRead));
+      noteSections();
     }
     regions.set(id, { ...before, result });
     renderOverlay();
@@ -2482,6 +2496,7 @@ async function saveResult(id: string, result: RegionResult, reason: CorrectionRe
     if (before && before.strokeIds.length > 0 && before.result?.kind === "text" && before.result.text !== undefined && before.result.text !== result.text) {
       asRead = rememberAsRead(asRead, id, before.result.text);
       localSet(AS_READ_KEY, JSON.stringify(asRead));
+      noteSections();
     }
     regions.set(id, got);
     renderOverlay();
@@ -3018,9 +3033,6 @@ function pictureOf(image: { blob: string; width: number; height: number }, alt: 
 
 // ---- inside Zephium: conversions asked for while the Mac was away --------------------------------
 
-/** Where the sections asked to convert while the Mac was away are remembered, on this device. */
-const WAITING_KEY = "lara.convert.waiting";
-
 interface Waiting {
   readonly page: string;
   readonly region: string;
@@ -3142,7 +3154,10 @@ async function refreshCanvas(): Promise<void> {
   const changed = stateChanges(before, c.regions);
   // A new reading by the reader is the new "as written".
   for (const r of changed) if (r.state === "converted" && r.id in asRead) asRead = forgetAsRead(asRead, r.id);
-  if (changed.length > 0) localSet(AS_READ_KEY, Object.keys(asRead).length > 0 ? JSON.stringify(asRead) : null);
+  if (changed.length > 0) {
+    localSet(AS_READ_KEY, Object.keys(asRead).length > 0 ? JSON.stringify(asRead) : null);
+    noteSections();
+  }
   for (const id of [...regions.keys()]) if (!unsaved.has(id)) regions.delete(id);
   for (const r of c.regions) if (!unsaved.has(r.id)) regions.set(r.id, r);
   // A selected section that is gone (deleted, or a copy undone) leaves the selection too.
@@ -5101,12 +5116,45 @@ async function loadPages(): Promise<void> {
   if (ok(answer)) {
     const got = parsePagesAnswer(answer.body);
     // A page no entry names yet is listed as it is opened; a deleted page never is (it shows its banner instead).
-    const known = got.pages.some((p) => p.id === page) || got.removed.some((p) => p.id === page);
+    const purged = got.purged.includes(page);
+    const known = purged || got.pages.some((p) => p.id === page) || got.removed.some((p) => p.id === page);
+    const cleared = got.purged.length > 0 ? clearPurged(got.purged) : null;
     pages = known ? got.pages : [current(), ...got.pages];
-    pageSafety.setDeleted(got.removed);
+    if (cleared === null) pageSafety.setDeleted(got.removed);
+    else {
+      // No ink is taken from here on, whatever the clean-up still has to do.
+      if (purged) pageSafety.setDeleted(got.removed, { lost: null });
+      const lost = await cleared;
+      pageSafety.setDeleted(got.removed, purged ? { lost } : null);
+    }
   }
   paintPages();
 }
+
+/**
+ * Notes deleted for good on the Mac: what this device kept of them goes (purged-notes.ts). What had never reached the Mac
+ * is said in the Library, or here when it is this page: resolves those words, or null. This page's own ink and undo steps
+ * go from the screen by opening it again, empty.
+ */
+async function clearPurged(purged: readonly string[]): Promise<string | null> {
+  const titles = new Map(pages.flatMap((p) => (p.title.trim() !== "" ? [[p.id, p.title.trim()] as const] : [])));
+  const lost = await pageWork(purgedNotes.take(purged, titles));
+  if (!purged.includes(page)) return null;
+  // Once: a device whose store cannot be cleared keeps the banner over what it still holds, never a page that reloads for ever.
+  if ((board.strokes.size > 0 || regions.size > 0) && sessionGet(EMPTIED_KEY) !== page) {
+    sessionSet(EMPTIED_KEY, page);
+    deletedHere = true;
+    location.reload();
+    return null;
+  }
+  if (!lost.some((l) => l.page === page)) return purgedHereWords;
+  void purgedNotes.said(page);
+  return (purgedHereWords = lostHereWords(deviceWord));
+}
+/** The page opened again to empty it, in this tab. */
+const EMPTIED_KEY = "lara-purged-emptied";
+/** Said on this page's banner for as long as it is open; the device's own record of it is then done with. */
+let purgedHereWords: string | null = null;
 
 newPage.addEventListener("click", async () => {
   newPage.disabled = true;
@@ -5184,7 +5232,6 @@ const keeper = new InkKeeper({
   },
   changed: () => showSync(),
 });
-const deviceWord = /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? "this iPad" : "this device";
 
 board.listen((op) => {
   const mark = agentUi?.replay(op, replaying) ?? "none";
@@ -5455,17 +5502,12 @@ async function openDevice(): Promise<void> {
       acked: () => {
         if (pullFailed) void pullInk();
       },
+      // Deleted for good on the Mac while something of it waited here, this page or another.
+      purged: (gone) => void (gone === page ? loadPages() : clearPurged([gone])),
       conflict: (_page, ids) => {
         if (conflictSaid) return;
         conflictSaid = true;
         say(ids.length + (ids.length === 1 ? " stroke differs" : " strokes differ") + " from the copy on your Mac. Yours stay on " + deviceWord + ".");
-      },
-      purged: (_page, ids) => {
-        // A redo of ink the Mac removed for good (Settings › Storage): it leaves the page and the history, so it is
-        // never offered again; nothing failed.
-        quietly(() => board.forget(ids));
-        void device?.forget(ids);
-        announce("That ink was removed for good, as Settings › Storage says. It cannot come back.");
       },
       notStored: (_page, ids) => {
         // The server keeps no ink: from now on it lives only on this screen. Said once.
@@ -6281,6 +6323,7 @@ async function start(): Promise<void> {
   for (const b of toolButtons) if (b.dataset.tool === "section" || b.dataset.tool === "text") b.setAttribute("aria-disabled", String(!canKeepSections()));
   for (const b of toolButtons) if (b.dataset.tool === "portal") b.setAttribute("aria-disabled", String(support !== "canvas"));
   must<HTMLButtonElement>("#convert-view").setAttribute("aria-disabled", String(support !== "canvas"));
+  if (support === "canvas") noteSections();
   // Sections marked and never filled are not kept on the page (one step: Undo brings them back).
   dropEmptySections();
   renderOverlay();

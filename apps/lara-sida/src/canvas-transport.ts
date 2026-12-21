@@ -145,6 +145,7 @@ export function httpTransport(fetchFn: FetchLike): SyncTransport {
         const results = parseResults(json(text));
         return results ? { kind: "results", results } : { kind: "unreachable" };
       }
+      if (reply.status === 409 && codeOf(text) === "page-purged") return { kind: "purged" };
       // A proxy's or the server's own trouble passes; a refusal of the request itself does not.
       if (reply.status >= 500 || reply.status === 408 || reply.status === 429) return { kind: "unreachable" };
       return { kind: "refused", reason: refusalReason({ status: reply.status, body: text }) };
@@ -159,6 +160,7 @@ export function httpTransport(fetchFn: FetchLike): SyncTransport {
       const text = await reply.text().catch(() => "");
       if (reply.status >= 200 && reply.status < 300) return { kind: "ok", body: text };
       if (reply.status === 507) return { kind: "full" };
+      if (reply.status === 409 && codeOf(text) === "page-purged") return { kind: "purged" };
       if (reply.status >= 500 || reply.status === 408 || reply.status === 429) return { kind: "unreachable" };
       return { kind: "refused", reason: refusalReason({ status: reply.status, body: text }) };
     },

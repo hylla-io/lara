@@ -28,7 +28,7 @@
 import { applySettingsPatch, type CanvasRect, type CanvasView, DEFAULT_SETTINGS, KIND_SETTINGS_SET, type LassoPoint, type PortalFrom, type PortalShape, type PortalTo, type RegionImage, type RegionResult, type RegionShape, type RegionState, type Settings } from "./canvas.ts";
 import { entryTargets, type LoggedEntry } from "./conflicts.ts";
 import type { Entry, Json } from "./entry.ts";
-import { changeOf, isChangeKind, isPurgedStub, isPurgedStubAdd, KIND_HAND_SAVE, purgedStub, KIND_PAGE_CREATE, KIND_PAGE_REMOVE, KIND_PAGE_RENAME, KIND_SECTION_ADD, KIND_SECTION_REMOVE, KIND_SECTION_SET, KIND_STROKE_PURGE, readChange } from "./kinds.ts";
+import { changeOf, isChangeKind, isPurgedStub, isPurgedStubAdd, KIND_HAND_SAVE, purgedStub, KIND_PAGE_CREATE, KIND_PAGE_REMOVE, KIND_PAGE_RENAME, KIND_SECTION_ADD, KIND_SECTION_REMOVE, KIND_PURGED, KIND_SECTION_SET, KIND_STROKE_PURGE, readChange } from "./kinds.ts";
 import { isPageMark, pageLives, writerOrder } from "./page-life.ts";
 import { compareSections, contentFields, type ExplainerContent, type InkContent, type SectionContent, type SectionKind, type SectionShow, type TextContent } from "./sections.ts";
 
@@ -615,6 +615,8 @@ interface PageFold {
   heads: Map<string, TitleVersion & { seq: number }>;
   replaced: Set<string>;
   removed: boolean;
+  /** Whether some entry of the page is more than the stub of one deleted for good (purge.ts). */
+  real: boolean;
 }
 
 /** A removed page, for "Recently deleted": its summary and when it was removed. */
@@ -628,16 +630,24 @@ export function foldPages(options: { rows: readonly PageRow[]; titled: readonly 
   return foldPageList(options).pages;
 }
 
+/** Every page a log names: the live ones, the removed ones, and the ids of those deleted for good (purge.ts). */
+export interface PageList {
+  readonly pages: PageSummary[];
+  readonly removed: RemovedPage[];
+  /** Ids alone, so a device can clear what it keeps of them; nothing else is left to say. */
+  readonly purged: string[];
+}
+
 /**
  * The live pages and the removed ones, from rows and the page entries: create and rename for the titles, and remove
  * entries for their upto (page-life.ts; a remove not given counts as one without). Newest page first. Pure.
  */
-export function foldPageList(options: { rows: readonly PageRow[]; titled: readonly Entry[] }): { pages: PageSummary[]; removed: RemovedPage[] } {
+export function foldPageList(options: { rows: readonly PageRow[]; titled: readonly Entry[] }): PageList {
   const lives = pageLives(options.rows, options.titled.filter((e) => isPageMark(e.kind)));
   const byPage = new Map<string, PageFold>();
   const fold = (page: string, time: number): PageFold => {
     let f = byPage.get(page);
-    if (!f) byPage.set(page, (f = { created: time, updated: time, title: null, added: new Set(), hidden: new Set(), toggled: new Map(), purged: new Set(), heads: new Map(), replaced: new Set(), removed: false }));
+    if (!f) byPage.set(page, (f = { created: time, updated: time, title: null, added: new Set(), hidden: new Set(), toggled: new Map(), purged: new Set(), heads: new Map(), replaced: new Set(), removed: false, real: false }));
     return f;
   };
   const titles = new Map<string, Entry>();
@@ -645,6 +655,7 @@ export function foldPageList(options: { rows: readonly PageRow[]; titled: readon
   for (const row of options.rows) {
     if (row.page === null) continue;
     const f = fold(row.page, row.time);
+    if (row.kind !== KIND_PURGED) f.real = true;
     f.created = Math.min(f.created, row.time);
     f.updated = Math.max(f.updated, row.time);
     const prefix = "stroke:" + row.page + "/";
@@ -681,13 +692,15 @@ export function foldPageList(options: { rows: readonly PageRow[]; titled: readon
     const conflict = f.heads.size > 1 ? { conflict: { versions: [...f.heads.values()].sort(byTime).map(({ seq: _seq, ...v }) => v) } } : {};
     const summary: PageSummary = { id, title: f.title ?? id, created: f.created, updated: f.updated, strokes, ...conflict };
     const life = lives.get(id);
-    // Deleted for good: in neither list (purge.ts).
-    if (life?.purged === true) continue;
+    // Deleted for good: in neither list (purge.ts). Stubs alone are the same page to a device whose pull has not reached
+    // the purge yet: never a blank note named by its id.
+    if (life?.purged === true || !f.real) continue;
     if (life?.removed === true) removed.push({ ...summary, removed: life.removedAt ?? f.updated });
     else out.push(summary);
   }
   const order = (a: PageSummary, b: PageSummary): number => b.created - a.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  return { pages: out.sort(order), removed: removed.sort((a, b) => b.removed - a.removed || order(a, b)) };
+  const purged = [...lives].flatMap(([id, l]) => (l.purged === true ? [id] : [])).sort();
+  return { pages: out.sort(order), removed: removed.sort((a, b) => b.removed - a.removed || order(a, b)), purged };
 }
 
 /** The names of a page no rename has replaced yet: what a device that renames it now has seen, so its base. */
@@ -711,7 +724,7 @@ export function foldPagesOf(entries: readonly LoggedEntry[]): PageSummary[] {
 export const isTitledKind = (kind: string): boolean => kind === KIND_PAGE_CREATE || kind === KIND_PAGE_RENAME || isPageMark(kind);
 
 /** The live and removed pages of a whole log of entries. */
-export function foldPageListOf(entries: readonly LoggedEntry[]): { pages: PageSummary[]; removed: RemovedPage[] } {
+export function foldPageListOf(entries: readonly LoggedEntry[]): PageList {
   const rows = pageRowsOf(entries);
   const titled = entries.filter(({ entry }) => isTitledKind(entry.kind) && pageOfEntry(entry) !== null).map((e) => e.entry);
   return foldPageList({ rows, titled });

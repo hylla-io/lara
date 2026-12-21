@@ -12,10 +12,6 @@
  * - Then the size rule: while the rest is over the cap, the oldest unpinned ink goes first (by when its kept time
  *   started, then page, then section id, so every run picks the same).
  *
- * - Erased ink (what undo or the eraser hid, and no redo brought back) goes by the same two rules, its time counted from
- *   when it was hid, and counts toward "Keep at most" with the kept ink. It is kept at least ERASED_MIN_MS whatever
- *   the setting, so Undo and Redo of the day's work always find it.
- *
  * Pure: the clock and the sizes are given.
  */
 import { capBytes, type InkCap, type InkOriginal, originalDays } from "./canvas.ts";
@@ -34,8 +30,6 @@ export interface KeptSection {
   readonly bytes: number;
   /** "Keep this ink": never goes. */
   readonly pinned: boolean;
-  /** Erased ink: the strokes one hide took (region is then the hide entry's id, converted its time). Absent: a section's original ink. */
-  readonly erased?: readonly string[];
 }
 
 /** One section whose ink goes now, and why. */
@@ -45,8 +39,6 @@ export interface PurgeDue {
   readonly why: "time" | "size";
   /** Whole days it was kept. */
   readonly days: number;
-  /** Erased ink: the strokes that go. */
-  readonly erased?: readonly string[];
 }
 
 export interface KeepPlan {
@@ -55,9 +47,6 @@ export interface KeepPlan {
   readonly keptBytes: number;
   readonly pinnedBytes: number;
   readonly sections: number;
-  /** The erased ink left (part of keptBytes): its bytes and its strokes. */
-  readonly erasedBytes: number;
-  readonly erasedStrokes: number;
   /** When the next ink goes by the time rule, after these purges; null when none will (forever, or only pinned ink). */
   readonly next: { readonly at: number; readonly page: string; readonly region: string } | null;
 }
@@ -70,51 +59,35 @@ export function keptSince(o: { readonly converted: number; readonly reconverted?
   return Math.max(o.converted, o.reconverted ?? o.converted, o.restored ?? o.converted);
 }
 
-/** Erased ink is kept at least this long, whatever the setting ("Do not keep it" too): Undo and Redo still find it. */
-export const ERASED_MIN_MS = DAY_MS;
-
 const sinceOf = (k: KeptSection): number => k.since ?? k.converted;
-/** Erased ink younger than ERASED_MIN_MS: neither rule takes it yet. */
-const tooYoung = (k: KeptSection, now: number): boolean => k.erased !== undefined && now - sinceOf(k) < ERASED_MIN_MS;
-const due = (k: KeptSection, days: number | null): number | null => (days === null ? null : sinceOf(k) + (k.erased !== undefined ? Math.max(days * DAY_MS, ERASED_MIN_MS) : days * DAY_MS));
-const dueWhy = (k: KeptSection, days: number): PurgeDue => ({ page: k.page, region: k.region, why: "time", days, ...(k.erased !== undefined ? { erased: k.erased } : {}) });
 const byAge = (a: KeptSection, b: KeptSection): number => sinceOf(a) - sinceOf(b) || (a.page < b.page ? -1 : a.page > b.page ? 1 : a.region < b.region ? -1 : a.region > b.region ? 1 : 0);
 
 /** The purges due now under both rules, and what is kept after them. */
 export function keepPlan(kept: readonly KeptSection[], rules: { readonly original: InkOriginal; readonly cap: InkCap }, now: number): KeepPlan {
   const days = originalDays(rules.original);
   const ageDays = (k: KeptSection): number => Math.max(0, Math.floor((now - sinceOf(k)) / DAY_MS));
-  const dueList: PurgeDue[] = [];
+  const due: PurgeDue[] = [];
   const rest: KeptSection[] = [];
   for (const k of [...kept].sort(byAge)) {
-    const at = due(k, days);
-    if (!k.pinned && at !== null && now >= at) dueList.push(dueWhy(k, days!));
+    if (!k.pinned && days !== null && now - sinceOf(k) >= days * DAY_MS) due.push({ page: k.page, region: k.region, why: "time", days: days });
     else rest.push(k);
   }
   let total = rest.reduce((n, k) => n + k.bytes, 0);
   const cap = capBytes(rules.cap);
   const left: KeptSection[] = [];
   for (const k of rest) {
-    if (cap !== null && total > cap && !k.pinned && !tooYoung(k, now)) {
-      dueList.push({ page: k.page, region: k.region, why: "size", days: ageDays(k), ...(k.erased !== undefined ? { erased: k.erased } : {}) });
+    if (cap !== null && total > cap && !k.pinned) {
+      due.push({ page: k.page, region: k.region, why: "size", days: ageDays(k) });
       total -= k.bytes;
     } else left.push(k);
   }
   const pinnedBytes = left.filter((k) => k.pinned).reduce((n, k) => n + k.bytes, 0);
-  const erased = left.filter((k) => k.erased !== undefined);
-  // The next to go by time: the soonest due of what is left (erased ink keeps its least time).
-  let next: KeepPlan["next"] = null;
-  for (const k of left) {
-    const at = k.pinned ? null : due(k, days);
-    if (at !== null && (next === null || at < next.at)) next = { at, page: k.page, region: k.region };
-  }
+  const oldest = days === null ? undefined : left.find((k) => !k.pinned);
   return {
-    due: dueList,
+    due,
     keptBytes: total,
     pinnedBytes,
-    sections: left.length - erased.length,
-    erasedBytes: erased.reduce((n, k) => n + k.bytes, 0),
-    erasedStrokes: erased.reduce((n, k) => n + k.erased!.length, 0),
-    next,
+    sections: left.length,
+    next: oldest === undefined || days === null ? null : { at: sinceOf(oldest) + days * DAY_MS, page: oldest.page, region: oldest.region },
   };
 }

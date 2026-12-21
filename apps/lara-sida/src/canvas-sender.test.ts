@@ -94,19 +94,3 @@ test("an empty answer is a failure, not a success that spins", async () => {
   await clock.advance(1000);
   expect(sender.depth).toBe(0);
 });
-
-test("a redo of ink the Mac removed for good is let go: not queued, not refused, and the page is told", async () => {
-  const store = new MemoryDeviceStore();
-  const server = new FakeServer();
-  const clock = new FakeClock();
-  const purged: string[] = [];
-  const refused: string[] = [];
-  const sender = new OutboxSender({ store, transport: server, clock, random: () => 0.5, events: { purged: (_p, ids) => purged.push(...ids), refused: (es) => refused.push(...es.map((e) => e.refused ?? "")) } });
-  server.scripted.push({ kind: "results", results: [{ id: "a", ok: false, error: "purged", message: "this ink was removed for good" }] });
-  sender.accept(await queued(store, [{ page: "p1", op: { op: "show", id: "a" } }]));
-  await clock.advance(1000);
-  expect(purged).toEqual(["a"]);
-  expect(refused).toEqual([]);
-  expect(sender.depth).toBe(0);
-  expect(await store.loadOutbox()).toEqual([]);
-});

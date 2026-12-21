@@ -4,7 +4,7 @@
  * write is one transaction, so a stroke and its outbox entry are kept together or not at all.
  * Browser only; the logic around it is tested with MemoryDeviceStore.
  */
-import type { DeviceStore, DeviceWrite, KeptInk, KeptView, OutboxEntry } from "./canvas-store.ts";
+import { type DeviceStore, type DeviceWrite, type KeptInk, type KeptView, type OutboxEntry, unsentOn } from "./canvas-store.ts";
 
 const DB_NAME = "lara-canvas";
 const DB_VERSION = 1;
@@ -76,6 +76,21 @@ export async function openIdbStore(): Promise<DeviceStore | null> {
       const tx = db.transaction("meta", "readonly");
       const v = (await done(tx.objectStore("meta").get("view:" + page))) as KeptView | undefined;
       return v && typeof v.x === "number" && typeof v.y === "number" && typeof v.zoom === "number" ? v : null;
+    },
+    async forgetPages(pages) {
+      if (pages.length === 0) return [];
+      const gone = new Set(pages);
+      const tx = db.transaction(["ink", "outbox", "meta"], "readwrite");
+      const outbox = tx.objectStore("outbox");
+      const mine = ((await done(outbox.getAll())) as OutboxEntry[]).filter((e) => gone.has(e.page));
+      for (const e of mine) outbox.delete(e.key);
+      for (const p of gone) {
+        tx.objectStore("ink").delete(IDBKeyRange.bound([p, ""], [p, LAST]));
+        tx.objectStore("meta").delete("cursor:" + p);
+        tx.objectStore("meta").delete("view:" + p);
+      }
+      await finished(tx);
+      return unsentOn(mine, gone);
     },
     async dropOutbox(keys) {
       const real = keys.filter((k) => k > 0);

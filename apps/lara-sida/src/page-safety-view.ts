@@ -5,6 +5,7 @@
  * - "Erased ink", inside ≡ › More: this page's ink hidden by undo or the eraser, by time ("2 strokes, 3 minutes ago"),
  *   each with Bring back. Read when opened.
  * - The deleted page's banner: a page opened by its link after it was deleted says so, with Restore, and takes no ink.
+ *   One deleted for good says that instead, with the Library alone: there is nothing to restore.
  *
  * Nothing here is on the canvas at rest: the banner shows only on a deleted page.
  */
@@ -31,8 +32,11 @@ export interface PageSafety {
   readonly erased: HTMLDetailsElement;
   /** The deleted page's banner, for the page; hidden unless this page is deleted. */
   readonly banner: HTMLElement;
-  /** The deleted pages as GET /api/pages gave them; the banner shows when this page is one. */
-  setDeleted(list: readonly DeletedPage[]): void;
+  /**
+   * The deleted pages as GET /api/pages gave them; the banner shows when this page is one. purged: this page was deleted
+   * for good, and lost is what to say of writing here that went with it, or null.
+   */
+  setDeleted(list: readonly DeletedPage[], purged?: { readonly lost: string | null } | null): void;
   /** Whether this page is deleted now: no ink is taken. */
   readonly gone: boolean;
 }
@@ -42,9 +46,12 @@ const ok = (a: Answer): boolean => a.status !== null && a.status >= 200 && a.sta
 export function mountPageSafety(deps: PageSafetyDeps): PageSafety {
   // ---- the banner ----
   const restoreHere = el("button", { class: "btn primary", text: "Restore", attrs: { type: "button", "data-act": "page-restore-here" } });
+  const toLibrary = el("a", { class: "btn quiet", text: "Library", attrs: { href: deps.library, "data-act": "page-gone-library" } });
+  const goneHead = el("b", { text: "This page was deleted.", attrs: { id: "page-gone-h" } });
+  const goneWords = el("span", { class: "small muted", text: "Its ink is kept. Restore it to write here." });
   const banner = el("section", { class: "page-gone", attrs: { id: "page-gone", role: "region", "aria-labelledby": "page-gone-h" } }, [
-    el("div", { class: "t" }, [el("b", { text: "This page was deleted.", attrs: { id: "page-gone-h" } }), el("span", { class: "small muted", text: "Its ink is kept. Restore it to write here." })]),
-    el("div", { class: "btns" }, [restoreHere, el("a", { class: "btn quiet", text: "Library", attrs: { href: deps.library, "data-act": "page-gone-library" } })]),
+    el("div", { class: "t" }, [goneHead, goneWords]),
+    el("div", { class: "btns" }, [restoreHere, toLibrary]),
   ]);
   banner.hidden = true;
   let gone = false;
@@ -60,12 +67,20 @@ export function mountPageSafety(deps: PageSafetyDeps): PageSafety {
   }
   restoreHere.addEventListener("click", () => void restore(deps.page, "This page"));
 
-  function setDeleted(list: readonly DeletedPage[]): void {
+  function setDeleted(list: readonly DeletedPage[], purged: { readonly lost: string | null } | null = null): void {
     const was = gone;
-    gone = list.some((p) => p.id === deps.page);
+    const said = goneWords.textContent;
+    gone = purged !== null || list.some((p) => p.id === deps.page);
+    if (purged !== null) {
+      goneHead.textContent = "This page was deleted for good.";
+      goneWords.textContent = purged.lost ?? "It cannot be brought back.";
+      restoreHere.hidden = true;
+      // The one thing left to do here.
+      toLibrary.className = "btn primary";
+    }
     banner.hidden = !gone;
     document.documentElement.toggleAttribute("data-page-gone", gone);
-    if (gone && !was) deps.announce("This page was deleted. Restore it to write here.");
+    if (gone && (!was || goneWords.textContent !== said)) deps.announce(purged !== null ? "This page was deleted for good. " + goneWords.textContent : "This page was deleted. Restore it to write here.");
   }
 
   // ---- Erased ink ----
@@ -86,8 +101,7 @@ export function mountPageSafety(deps: PageSafetyDeps): PageSafety {
     }
     const groups = erasedRows(parseErased(answer.body), deps.now());
     // What undo or the eraser took, newest first: said once, over the list.
-    // Kept as Settings › Storage says (lara-delat ink-keep.ts): the list holds what is still kept.
-    erasedSaid.textContent = groups.length === 0 ? "No erased ink is kept on this page." : "What undo or the eraser took, newest first. It is kept as Settings › Storage says.";
+    erasedSaid.textContent = groups.length === 0 ? "No ink erased on this page in the last 30 days." : "What undo or the eraser took in the last 30 days, newest first.";
     erasedList.replaceChildren(
       ...groups.map((g) => {
         const words = erasedWords(g, deps.now());

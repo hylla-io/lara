@@ -84,23 +84,3 @@ describe("board", () => {
     expect(() => new History(-1)).toThrow(RangeError);
   });
 });
-
-test("forget: strokes gone for good leave the board and both stacks; nothing offers them again", () => {
-  const b = new Board();
-  const a = strokeOf("a", line([0, 0], [10, 0], 5));
-  const c = strokeOf("c", line([0, 10], [10, 10], 5));
-  b.do({ kind: "add", strokes: [{ stroke: a }] });
-  b.do({ kind: "add", strokes: [{ stroke: c }] });
-  // Both undone: "c" waits to be redone, then "a".
-  expect(b.undo()).toBe(true);
-  expect(b.undo()).toBe(true);
-  // "a" was removed for good meanwhile: the redo of it is gone, the redo of "c" stays.
-  expect(b.forget(["a"])).toBe(false);
-  expect(b.redo()).toBe(true);
-  expect(ids(b)).toEqual(["c"]);
-  expect(b.redo()).toBe(false);
-  // On the board, it leaves the board too, and its undo goes.
-  expect(b.forget(["c"])).toBe(true);
-  expect(ids(b)).toEqual([]);
-  expect(b.undo()).toBe(false);
-});

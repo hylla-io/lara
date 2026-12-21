@@ -294,7 +294,7 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
       const row = (await p.locator("#lib-deleted-list .lib-bin-row", { has: p.locator('[aria-label="Restore Long ago"]') }).innerText()).replace(/\s+/g, " ");
       assert(row.includes("Deleted 6 weeks ago"), "the row says: " + row);
       const intro = (await p.textContent("#lib-bin-intro")) ?? "";
-      assert(intro === "Deleted notes and projects stay here until you restore them.", "the line over the list says: " + intro);
+      assert(intro === "Deleted notes and projects stay here until you restore them or delete them for good.", "the line over the list says: " + intro);
       const said = await p.locator("#lib-main").innerText();
       assert(!/30 days|stay here for|Goes (in|today|tomorrow)|more days?\b/.test(said), "Recently deleted claims a time it keeps: " + said);
       await still(p);

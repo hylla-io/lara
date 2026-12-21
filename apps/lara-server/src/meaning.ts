@@ -145,6 +145,8 @@ export interface Searcher {
   changed(): void;
   /** The person switched meaning on (index now) or off (stop at once: nothing more is sent). */
   switched(on: boolean): void;
+  /** Takes these items out of the index and its files, switched on or not; nothing is sent (purge-derived.ts). */
+  forget(gone: (item: string) => boolean): Promise<void>;
   status(): IndexStatus;
   /** Resolves when no update is waiting or running; for tests and a clean stop. */
   idle(): Promise<void>;
@@ -499,6 +501,7 @@ export function wordSearcher(): Searcher {
     },
     changed: () => undefined,
     switched: () => undefined,
+    forget: async () => undefined,
     status: () => ({ notes: 0, concepts: 0, pictures: "none", updating: false }),
     idle: async () => undefined,
   };
@@ -570,6 +573,24 @@ export interface MeaningDeps {
   readonly schedule: Schedule;
   readonly log: (line: string) => void;
   readonly debounceMs?: number;
+}
+
+/** The index without the items gone names, or null when it holds none of them. */
+export function withoutItems(index: VectorIndex, gone: (item: string) => boolean): VectorIndex | null {
+  const items = index.items.filter((i) => !gone(i.id));
+  return items.length === index.items.length ? null : { ...index, items };
+}
+
+/** Takes the items out of a stored index no searcher has open; false when it held none (or does not read: it is then never used either). */
+export async function forgetInFiles(files: IndexFiles, gone: (item: string) => boolean): Promise<boolean> {
+  const stored = await files.read();
+  if (stored === null) return false;
+  const read = decodeIndex(stored.header, stored.body);
+  const left = read.ok ? withoutItems(read.value, gone) : null;
+  if (left === null) return false;
+  const { header, body } = encodeIndex(left);
+  await files.write(header, body);
+  return true;
 }
 
 /** Opens the stored index (a damaged one or one of another model or size starts again) and returns the searcher. */
@@ -659,6 +680,10 @@ export async function meaningSearcher(deps: MeaningDeps): Promise<Searcher> {
     }
   };
 
+  const idle = async (): Promise<void> => {
+    while (running !== null) await running;
+  };
+
   const start = (): void => {
     cancel = null;
     if (running !== null) {
@@ -714,8 +739,27 @@ export async function meaningSearcher(deps: MeaningDeps): Promise<Searcher> {
       }
       return { notes, concepts, pictures: picturesRefused ? "left-out" : picturesSent ? "sent" : "none", updating: running !== null };
     },
-    async idle() {
-      while (running !== null) await running;
+    idle,
+    async forget(gone) {
+      // An update running now may have read the note before it went: it is waited for, and no other starts meanwhile.
+      await idle();
+      const forgetting = async (): Promise<void> => {
+        // Files this searcher would not open (another size, say) may hold it all the same.
+        if (index === undefined) return void (await forgetInFiles(deps.files, gone));
+        const left = withoutItems(index, gone);
+        if (left === null) return;
+        const { header, body } = encodeIndex(left);
+        await deps.files.write(header, body);
+        index = left;
+      };
+      running = forgetting().finally(() => {
+        running = null;
+        if (again) {
+          again = false;
+          start();
+        }
+      });
+      await running;
     },
     async search({ docs, concepts, explainers, query, mode, limit }) {
       const on = await enabled();

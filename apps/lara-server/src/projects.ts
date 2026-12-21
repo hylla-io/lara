@@ -85,7 +85,7 @@ export function knownItems(pages: readonly PageSummary[], explainers: readonly E
 }
 
 export interface ProjectsDeps {
-  readonly log: Pick<ChangeLog, "select" | "appendLocal" | "head">;
+  readonly log: Pick<ChangeLog, "select" | "appendLocal" | "head" | "rows">;
   /** The items to count, read for each answer. */
   readonly known: () => Promise<ProjectItem[]>;
   readonly now: () => number;
@@ -121,12 +121,25 @@ export function createProjectsRoute(deps: ProjectsDeps): ProjectsRoute {
       const purge = PROJECT_PURGE.exec(path);
       if (purge !== null) {
         const id = decodeURIComponent(purge[1]!);
-        const { view } = await folded();
-        if (view.byId.has(id)) return refuse(409, "project-live", "Only a deleted project can be deleted for good. Delete it first.");
-        if (!view.removed.some((p) => p.id === id)) return refuse(404, "not-found", "no deleted project has this id");
-        // The project's own entries read as stubs from now on; its notes show in Notes, as while it was removed.
-        await deps.log.appendLocal((turn) => (turn.ownerPurged(projectOwner(id)) ? [] : [{ id: deps.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: deps.now(), kind: KIND_PROJECT_PURGE, payload: { v: 1, project: id, meta: { seen: cursorAt(turn.head) } } as Json }]));
-        return json(200, { v: 1, view: await reply() });
+        for (;;) {
+          // Decided on entries read before, used only when no pärm entry landed since (checked in the write turn): a
+          // restore that lands just before it wins, and the project is not deleted for good.
+          const entries = await deps.log.select(isParmRow);
+          const last = entries.at(-1)?.at ?? 0;
+          const view = foldProjects(entries);
+          let done = null as "purged" | "live" | "unknown" | null;
+          await deps.log.appendLocal((turn) => {
+            if (deps.log.rows().some((r) => r.at > last && isParmRow(r))) return [];
+            if (view.byId.has(id)) return (done = "live"), [];
+            if (turn.ownerPurged(projectOwner(id)) || !view.removed.some((p) => p.id === id)) return (done = "unknown"), [];
+            done = "purged";
+            // The project's own entries read as stubs from now on; its notes show in Notes, as while it was removed.
+            return [{ id: deps.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: deps.now(), kind: KIND_PROJECT_PURGE, payload: { v: 1, project: id, meta: { seen: cursorAt(turn.head) } } as Json }];
+          });
+          if (done === "live") return refuse(409, "project-live", "Only a deleted project can be deleted for good. Delete it first.");
+          if (done === "unknown") return refuse(404, "not-found", "no deleted project has this id");
+          if (done !== null) return json(200, { v: 1, view: await reply() });
+        }
       }
       if (path !== API_PROJECTS_ENTRY) return null;
       if (raw.length > MAX_PROJECT_BODY) return refuse(413, "too-large", "a project entry is at most " + MAX_PROJECT_BODY + " bytes");

@@ -3,11 +3,16 @@
  * - Recently deleted: each row keeps Restore as its one action; its ⋯ ("Options for …") holds Delete for good, which
  *   asks once in plain words what goes, with Keep it focused; Escape and Keep it keep everything and give the focus back
  *   to the ⋯; Delete for good takes the row away, here and on the Mac, and the focus goes to the next row.
+ * - A double tap on the row that asks never deletes, on phone and iPad, with the menu opened downward, upward, or at the
+ *   top of the screen: the question stands, Keep it (or nothing) lies under the finger, and no tap answers it until every
+ *   pointer is let go and the page has been quiet.
  * - After it, a restore and a second purge are refused, and a live note cannot be deleted for good.
  * - A deleted project: the same, and its notes stay.
  * - Inside ro (a fake appletHost): when the Mac's purge arrives in the host's log, the row leaves the list and the
- *   board keeps no stroke of the note.
- * - Settings › Storage says in one line that erased ink goes by the same choices.
+ *   board keeps no stroke of the note; what only this device had is said once in the Library, by the note's name.
+ * - In a browser with writing the Mac never had: the note open says it was deleted for good, with no Restore, empty, and
+ *   nothing of it stays in the browser's own store or keys; another note's stays.
+ * - Settings › Storage says how much erased ink there is, and that it stays.
  * - Every target is at least 44 px. Screenshots: the row's options and the question, 1180x820 and 390x844, light and dark.
  */
 import { join } from "node:path";
@@ -18,6 +23,9 @@ import { draw } from "./notebook.ts";
 import { startServer } from "./server.ts";
 import { penLine } from "./strokes.ts";
 
+/** The question takes an answer by tap now (library-page.ts askPurge, tap-settle.ts). */
+const SETTLED = '#lib-menu[data-settled="true"]';
+const COPY_LINE = "Your Mac keeps a safety copy for about a month.";
 const LIBRARY_READY = "html[data-library-ready]";
 const IPAD = { width: 1180, height: 820 };
 const PHONE = { width: 390, height: 844 };
@@ -96,12 +104,15 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
       await p.click('#lib-menu [data-act="purge"]');
       await p.locator('#lib-menu [data-act="purge-yes"]').waitFor();
       assert((await p.getAttribute("#lib-menu", "role")) === "alertdialog", "the question is a " + (await p.getAttribute("#lib-menu", "role")));
-      const words = (await p.textContent("#lib-purge-words")) ?? "";
-      assert(words === "This note and its 2 strokes are removed from this Mac and every device. This cannot be undone.", "the question says: " + words);
+      const words = await p.locator("#lib-purge-words p").allTextContents();
+      const asked = ["This note and its 2 strokes leave Lära on your Mac now, and your other devices when they next sync. This cannot be undone.", "Ink written on another device and not synced yet is lost too.", COPY_LINE];
+      assert(JSON.stringify(words) === JSON.stringify(asked), "the question says: " + words.join(" | "));
       assert((await p.textContent("#lib-purge-h")) === "Delete Vectors for good?", "the question's head: " + (await p.textContent("#lib-purge-h")));
       assert((await focused(p)).startsWith("purge-keep|"), "the focus is on " + (await focused(p)) + ", not Keep it");
       await tall(p, '#lib-menu [data-act="purge-keep"]', "Keep it");
       await tall(p, '#lib-menu [data-act="purge-yes"]', "Delete for good");
+      await p.locator(SETTLED).waitFor();
+      assert((await p.getAttribute('#lib-menu [data-act="purge-yes"]', "aria-disabled")) === null, "Delete for good stays off after the quiet");
       await still(p);
       await p.screenshot({ path: join(shots, "purge-ask-ipad-light.png") });
       // Escape keeps everything, and the focus is back on the row's ⋯.
@@ -124,7 +135,7 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
       await p.keyboard.press("Enter");
       await p.locator('#lib-menu [data-act="purge"]').waitFor();
       await p.keyboard.press("Enter");
-      await p.locator('#lib-menu [data-act="purge-yes"]').waitFor();
+      await p.locator(SETTLED).waitFor();
       await p.click('#lib-menu [data-act="purge-yes"]');
       await p.locator('#lib-deleted-list [aria-label="Restore Vectors"]').waitFor({ state: "detached" });
       await eventually("gone from the Mac's lists", async () => {
@@ -158,19 +169,22 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
       await openBin(p, base);
       await p.click('#lib-deleted-list [aria-label="Options for Geometry"]');
       await p.click('#lib-menu [data-act="purge"]');
-      const words = (await p.textContent("#lib-purge-words")) ?? "";
-      assert(words === "This project is removed from this Mac and every device. Its notes stay, in Notes. This cannot be undone.", "the question says: " + words);
+      const words = await p.locator("#lib-purge-words p").allTextContents();
+      assert(JSON.stringify(words) === JSON.stringify(["This project leaves Lära on your Mac now, and your other devices when they next sync. Its notes stay, in Notes. This cannot be undone.", COPY_LINE]), "the question says: " + words.join(" | "));
+      await p.locator(SETTLED).waitFor();
       await p.click('#lib-menu [data-act="purge-yes"]');
       await p.locator('#lib-deleted-list [aria-label="Restore Geometry"]').waitFor({ state: "detached" });
       await eventually("gone from the Mac", async () => !(await read()).removed.some((x) => x.id === "geo"));
       noErrors(w, "a project");
     });
 
-    await suite.step("Settings › Storage says in one line that erased ink goes by the same choices", async () => {
+    await suite.step("Settings › Storage says how much erased ink there is, that it stays on the Mac, and what the page's list offers", async () => {
       await p.goto(base + "/settings.html");
-      await p.locator("#storage-kept").waitFor({ state: "visible" });
-      const line = (await p.textContent("#storage-erased-rule")) ?? "";
-      assert(line === "Ink you undo or rub out is kept the same way, from when it went, and at least a day.", "Storage says: " + line);
+      await p.locator("#storage-rows").waitFor({ state: "visible" });
+      const rows = await p.locator("#storage-rows dt").allTextContents();
+      assert(rows.includes("Erased ink"), "the rows are " + rows.join(", "));
+      const all = (await p.textContent("#storage-rows")) ?? "";
+      assert(all.includes("Ink you undo or rub out stays on your Mac, as part of your notes. A page's Erased ink list offers the last 30 days."), "Storage says: " + all);
       await p.locator("#storage-sect").evaluate((e) => e.scrollIntoView({ block: "start" }));
       await still(p);
       await p.screenshot({ path: join(shots, "purge-storage-ipad-light.png") });
@@ -192,6 +206,7 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
         await q.screenshot({ path: join(shots, "purge-options-" + name + ".png") });
         await q.click('#lib-menu [data-act="purge"]');
         await q.locator('#lib-menu [data-act="purge-yes"]').waitFor();
+        await q.locator(SETTLED).waitFor();
         if (viewport === PHONE) assert(await q.locator("#lib-menu.sheet").isVisible(), "on the phone the question is not a sheet");
         assert((await focused(q)).startsWith("purge-keep|"), "the focus is on " + (await focused(q)));
         await tall(q, '#lib-menu [data-act="purge-keep"]', "Keep it");
@@ -204,6 +219,199 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
         noErrors(qw, name);
         await c.close();
       }
+    });
+
+    await suite.step("the question names a device the Mac has not heard from since the note was deleted, on iPad and phone, and stays on the screen", async () => {
+      for (const [name, viewport] of [["ipad", IPAD], ["phone", PHONE]] as const) {
+        const c = await browser.newContext({ viewport, deviceScaleFactor: 2, hasTouch: true });
+        const q = await c.newPage();
+        const qw = watchPage(q);
+        await q.route("**/api/devices", (r) => r.fulfill({ json: [{ id: "a", label: "iPad", pairedAt: 1, revoked: false, lastSeen: Date.now() - 26 * 3_600_000 }, { id: "b", label: "iPhone", pairedAt: 1, revoked: false, lastSeen: Date.now() + 60_000 }] }));
+        await openBin(q, base);
+        const heard = q.waitForResponse("**/api/devices");
+        await q.click('#lib-deleted-list [aria-label="Options for Kept note"]');
+        await (await heard).finished();
+        await q.click('#lib-menu [data-act="purge"]');
+        await q.locator(SETTLED).waitFor();
+        const words = await q.locator("#lib-purge-words p").allTextContents();
+        assert(/^Ink written on another device and not synced yet is lost too\. iPad has not synced since (yesterday|\d+ \w+)\.$/.test(words[1] ?? ""), "the question says: " + words.join(" | "));
+        assert(words[2] === COPY_LINE + " ro's own record on a paired device keeps it longer.", "the question says: " + words.join(" | "));
+        const box = (await q.locator("#lib-menu").boundingBox())!;
+        assert(box.y >= 0 && box.y + box.height <= viewport.height + 1, "the question leaves the screen: " + JSON.stringify(box));
+        await still(q);
+        await q.screenshot({ path: join(shots, "purge-ask-device-" + name + ".png") });
+        await q.keyboard.press("Escape");
+        noErrors(qw, "a device not heard from, " + name);
+        await c.close();
+      }
+    });
+
+    await suite.step("a double tap on Delete for good… deletes nothing: Keep it, or nothing, lies under the finger, and no tap answers until all is quiet", async () => {
+      for (const [name, viewport] of [["ipad", IPAD], ["phone", PHONE]] as const) {
+        const c = await browser.newContext({ viewport, deviceScaleFactor: 2, hasTouch: true });
+        const q = await c.newPage();
+        const qw = watchPage(q);
+        const ids: string[] = [];
+        for (let i = 1; i <= 14; i++) {
+          const id = await makeNote(q, base, name + " " + String(i).padStart(2, "0"), 0);
+          await remove(q, base, id);
+          ids.push(id);
+        }
+        await openBin(q, base);
+        const posts: string[] = [];
+        q.on("request", (r) => void (r.method() === "POST" && r.url().endsWith("/purge") && posts.push(r.url())));
+        /** The options of the first, a middle or the last row on the screen opened, then two taps at the row that asks. */
+        const twice = async (where: "top" | "middle" | "bottom", how: "touch" | "mouse"): Promise<void> => {
+          const label = await q.evaluate((at) => {
+            const seen = [...document.querySelectorAll<HTMLElement>('#lib-deleted-list [data-act="bin-options"]')].filter((e) => e.getBoundingClientRect().top >= 0 && e.getBoundingClientRect().bottom <= innerHeight);
+            const mid = (e: HTMLElement): number => Math.abs(e.getBoundingClientRect().top - innerHeight / 2);
+            const e = at === "top" ? seen[0]! : at === "bottom" ? seen.at(-1)! : [...seen].sort((a, b) => mid(a) - mid(b))[0]!;
+            return e.getAttribute("aria-label")!;
+          }, where);
+          await q.locator('#lib-deleted-list [aria-label="' + label + '"]').click();
+          const ask = q.locator('#lib-menu [data-act="purge"]');
+          await ask.waitFor();
+          await still(q);
+          const b = (await ask.boundingBox())!;
+          const at = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+          const what = name + " " + where + " " + how;
+          if (how === "touch") {
+            await q.touchscreen.tap(at.x, at.y);
+            await q.touchscreen.tap(at.x, at.y);
+          } else await q.mouse.dblclick(at.x, at.y);
+          await q.locator('#lib-menu [data-act="purge-yes"]').waitFor();
+          const under = await q.evaluate(({ x, y }) => {
+            const e = document.elementFromPoint(x, y);
+            return (e?.closest("[data-act]")?.getAttribute("data-act") ?? "") + (e?.closest("#lib-menu") !== null ? " in the question" : "");
+          }, at);
+          if (viewport === PHONE || where === "middle") assert(under === "purge-keep in the question", what + ": under the finger is " + JSON.stringify(under));
+          assert(!under.startsWith("purge-yes"), what + ": Delete for good lies under the finger");
+          await q.locator(SETTLED).waitFor();
+          assert(await q.locator('#lib-menu [data-act="purge-yes"]').isVisible(), what + ": the second tap closed the question");
+          assert(posts.length === 0, what + ": the double tap deleted for good");
+          const box = (await q.locator("#lib-menu").boundingBox())!;
+          assert(box.y >= 0 && box.y + box.height <= viewport.height + 1, what + ": the question leaves the screen: " + JSON.stringify(box));
+          if (where !== "middle") await q.screenshot({ path: join(shots, "purge-ask-" + name + "-" + where + ".png") });
+          // After the quiet the same point keeps it, by one tap.
+          await q.click('#lib-menu [data-act="purge-keep"]');
+          await q.locator("#lib-menu").waitFor({ state: "hidden" });
+        };
+        for (const where of ["middle", "bottom", "top"] as const) for (const how of ["touch", "mouse"] as const) await twice(where, how);
+        // A tap on Delete for good itself, before the quiet, is no answer either.
+        await q.locator('#lib-deleted-list [aria-label="Options for ' + name + ' 07"]').click();
+        await q.click('#lib-menu [data-act="purge"]');
+        const early = await q.evaluate(() => {
+          const yes = document.querySelector<HTMLElement>('#lib-menu [data-act="purge-yes"]')!;
+          const was = document.querySelector<HTMLElement>("#lib-menu")!.dataset.settled;
+          yes.click();
+          return was;
+        });
+        assert(early === "false", "the question took an answer at once: " + early);
+        await q.locator(SETTLED).waitFor();
+        assert(posts.length === 0, name + ": a tap before the quiet deleted for good");
+        await q.keyboard.press("Escape");
+        const left = (await listed(q, base)).removed.map((x) => x.id);
+        assert(ids.every((id) => left.includes(id)), name + ": a note is gone from Recently deleted");
+        noErrors(qw, "double taps on " + name);
+        // Then the answer, given on purpose, is taken: the fourteen go, and the next step starts clean.
+        for (const id of ids) assert((await q.request.post(base + "/api/pages/" + id + "/purge", { data: {}, headers: { Origin: base } })).ok(), "a purge was refused");
+        await c.close();
+      }
+    });
+
+    await suite.step("in a browser with ink the Mac never had: the open note says it was deleted for good, empty and with no Restore; nothing of it stays here, all of another note does", async () => {
+      const c = await browser.newContext({ viewport: IPAD, deviceScaleFactor: 2, hasTouch: true });
+      const q = await c.newPage();
+      const other = await makeNote(q, base, "Stays", 1);
+      const gone = await makeNote(q, base, "Goes", 1);
+      const waiting = await makeNote(q, base, "Waits", 1);
+      const qw = watchPage(q);
+      const store = () =>
+        q.evaluate(
+          () =>
+            new Promise<{ ink: string[]; outbox: string[]; meta: string[] }>((resolve, reject) => {
+              const open = indexedDB.open("lara-canvas", 1);
+              open.onerror = () => reject(new Error("the store does not open"));
+              open.onsuccess = () => {
+                const tx = open.result.transaction(["ink", "outbox", "meta"], "readonly");
+                const ink = tx.objectStore("ink").getAll();
+                const outbox = tx.objectStore("outbox").getAll();
+                const meta = tx.objectStore("meta").getAllKeys();
+                tx.oncomplete = () => {
+                  open.result.close();
+                  resolve({ ink: ink.result.map((x: { page: string }) => x.page), outbox: outbox.result.map((x: { page: string }) => x.page), meta: meta.result.map(String) });
+                };
+              };
+            }),
+        );
+      const mine = (id: string) => q.evaluate((page) => Object.keys(localStorage).filter((k) => k.includes(page) || (k !== "lara.purged" && (localStorage.getItem(k) ?? "").includes(page))), id);
+      // Two notes with a stroke each that waits on this device: the Mac does not take changes meanwhile.
+      const ops = /\/api\/ops$/;
+      await q.route(ops, (r) => r.abort());
+      for (const id of [waiting, gone]) {
+        await q.goto(base + "/?page=" + id);
+        await q.locator("#ink").waitFor();
+        await q.evaluate((page) => localStorage.setItem("lara-paper:" + page, '{"colour":"auto","style":"grid"}'), id);
+        await draw(q, penLine([200, 500], [600, 520]));
+        await eventually("the stroke waits here", async () => (await store()).outbox.includes(id));
+      }
+      for (const id of [waiting, gone]) {
+        await remove(q, base, id);
+        assert((await q.request.post(base + "/api/pages/" + id + "/purge", { data: {}, headers: { Origin: base } })).ok(), "the purge was refused");
+      }
+      await q.unroute(ops);
+      await q.evaluate(() => void dispatchEvent(new Event("online")));
+      const banner = q.locator("#page-gone");
+      await banner.waitFor({ state: "visible" });
+      await eventually("the banner's words", async () => ((await banner.textContent()) ?? "").includes("This page was deleted for good.It cannot be brought back. What you wrote here on this device had not reached the Mac, so it is gone too."));
+      assert(await q.locator('[data-act="page-restore-here"]').isHidden(), "a page deleted for good offers Restore");
+      await eventually("no ink on the page", async () => ((await q.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 0 strokes"));
+      assert(await q.locator("#refused.note").isHidden(), "the lost stroke is listed as refused by the Mac");
+      await still(q);
+      await q.screenshot({ path: join(shots, "purge-page-ipad-light.png") });
+      await q.setViewportSize(PHONE);
+      await q.emulateMedia({ colorScheme: "dark" });
+      await still(q);
+      await q.screenshot({ path: join(shots, "purge-page-phone-dark.png") });
+      await q.setViewportSize(IPAD);
+      await q.emulateMedia({ colorScheme: "light" });
+      await eventually("nothing of either note in this browser's store", async () => {
+        const s = await store();
+        return ![...s.ink, ...s.outbox, ...s.meta].some((k) => k.includes(gone) || k.includes(waiting));
+      });
+      for (const id of [gone, waiting]) assert((await mine(id)).length === 0, "kept of a note deleted for good: " + (await mine(id)).join(", "));
+      const s = await store();
+      assert(s.ink.includes(other) && s.meta.includes("cursor:" + other), "another note's ink left this browser: " + JSON.stringify(s));
+      // The other note that lost writing is said in the Library, once, until it is read.
+      await openBin(q, base);
+      await q.locator("#lib-lost").waitFor({ state: "visible" });
+      const lost = await q.locator("#lib-lost p").allTextContents();
+      assert(lost.length === 1 && lost[0] === "“Waits” was deleted for good on your Mac. What you wrote on it on this device had not reached the Mac, so it is gone too.", "the Library says: " + lost.join(" | "));
+      await tall(q, '#lib-lost [data-act="lost-read"]', "OK", true);
+      await still(q);
+      await q.screenshot({ path: join(shots, "purge-lost-ipad-light.png") });
+      await q.setViewportSize(PHONE);
+      await q.emulateMedia({ colorScheme: "dark" });
+      await still(q);
+      await q.screenshot({ path: join(shots, "purge-lost-phone-dark.png") });
+      await q.setViewportSize(IPAD);
+      await q.emulateMedia({ colorScheme: "light" });
+      await q.click('#lib-lost [data-act="lost-read"]');
+      await q.locator("#lib-lost").waitFor({ state: "hidden" });
+      await openBin(q, base);
+      await q.waitForLoadState("networkidle");
+      assert(await q.locator("#lib-lost").isHidden(), "the loss is said again after it was read");
+      // The address opened again is no new, blank page.
+      await q.goto(base + "/?page=" + gone);
+      await banner.waitFor({ state: "visible" });
+      await draw(q, penLine([200, 300], [600, 320]));
+      await q.waitForLoadState("networkidle");
+      const l = await listed(q, base);
+      assert(![...l.pages, ...l.removed].some((x) => x.id === gone || x.id === waiting), "a note deleted for good is listed again");
+      // The changes held back above, and the Mac's 409 for a note that is gone, are this step's own; nothing else went wrong.
+      const wrong = qw.take().filter((e) => !/^request failed: POST \S+\/api\/ops /.test(e) && !/^error status: 409 POST \S+\/api\/ops$/.test(e) && !/status of 409/.test(e));
+      assert(wrong.length === 0, "a browser with writing not sent:\n" + wrong.join("\n"));
+      await c.close();
     });
 
     await suite.step("inside ro: when the Mac's purge arrives in the host's log, the row leaves Recently deleted and no stroke of the note stays", async () => {
@@ -222,10 +430,17 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
       await q.goto(base + "/?deleted=1");
       await q.locator(LIBRARY_READY).waitFor({ state: "attached" });
       await q.locator('#lib-deleted-list [aria-label="Restore ro-gone"]').waitFor();
-      add("page.purge", { v: 1, page: "ro-gone" });
+      add("page.purge", { v: 1, page: "ro-gone", upto: {} });
       await q.reload();
       await q.locator(LIBRARY_READY).waitFor({ state: "attached" });
       await q.locator('#lib-deleted-list [aria-label="Restore ro-gone"]').waitFor({ state: "detached" });
+      // The Mac held none of this device's strokes (upto): the Library says so, and says it once.
+      await q.locator("#lib-lost").waitFor({ state: "visible" });
+      const said = await q.locator("#lib-lost p").allTextContents();
+      assert(said.length === 1 && said[0]!.endsWith("What you wrote on it on this device had not reached the Mac, so it is gone too."), "the Library says: " + said.join(" | "));
+      await q.click('#lib-lost [data-act="lost-read"]');
+      await q.locator("#lib-lost").waitFor({ state: "hidden" });
+      assert(![...state.kv.keys()].some((k) => k.includes("ro-gone")), "ro's keys still name the note: " + [...state.kv.keys()].join(", "));
       const cached = await q.evaluate(
         () =>
           new Promise<string>((resolve) => {

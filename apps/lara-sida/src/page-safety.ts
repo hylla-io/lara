@@ -22,7 +22,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const restorePagePath = (id: string): string => "/api/pages/" + encodeURIComponent(id) + "/restore";
 export const erasedPath = (id: string): string => "/api/pages/" + encodeURIComponent(id) + "/erased";
 export const showPath = (id: string): string => "/api/pages/" + encodeURIComponent(id) + "/show";
-/** Delete for good: a deleted note, from the Mac and every device (lara-delat purge.ts). */
+/** Delete for good: a deleted note, out of Lära on the Mac and on every device (lara-delat purge.ts). */
 export const purgePagePath = (id: string): string => "/api/pages/" + encodeURIComponent(id) + "/purge";
 
 /** A page deleted: its summary and when. */
@@ -32,7 +32,7 @@ export interface DeletedPage extends PageInfo {
 }
 
 /** GET /api/pages: the live pages and the deleted ones (an older server sends no removed: none then). */
-export function parsePagesAnswer(value: unknown): { pages: PageInfo[]; removed: DeletedPage[] } {
+export function parsePagesAnswer(value: unknown): { pages: PageInfo[]; removed: DeletedPage[]; purged: string[] } {
   const obj = typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   const pages = (Array.isArray(obj.pages) ? obj.pages : []).map(parsePage).filter((p): p is PageInfo => p !== undefined);
   const removed: DeletedPage[] = [];
@@ -41,7 +41,8 @@ export function parsePagesAnswer(value: unknown): { pages: PageInfo[]; removed: 
     if (p === undefined || typeof r !== "object" || r === null) continue;
     removed.push({ ...p, removed: epochMs((r as Record<string, unknown>).removed) });
   }
-  return { pages, removed };
+  const purged = (Array.isArray(obj.purged) ? obj.purged : []).filter((v): v is string => typeof v === "string" && isPageId(v));
+  return { pages, removed, purged };
 }
 
 export type PageChoice = { readonly open: string } | { readonly make: true };

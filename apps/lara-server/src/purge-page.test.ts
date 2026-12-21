@@ -136,43 +136,6 @@ test("compaction: every line of the page becomes its stub, every other line stay
   expect(new TextDecoder().decode(s.files.data.get(LOG)!)).not.toContain("Algebra");
 });
 
-test("the daily sweep compacts for a page deleted for good whatever its size, and sets its pictures aside until the copy goes", async () => {
-  const dir = tempDirSync("lara-purge-blobs-");
-  const blobs = await openBlobStore({ files: nodeBlobFiles(join(dir, "blobs")) });
-  const png = encode("not a real picture, only bytes");
-  const hash = new Bun.CryptoHasher("sha256").update(png).digest("hex");
-  await blobs.put(hash, png);
-  let pending = true;
-  let ran = 0;
-  const timer: SweepTimer & { run?: () => void } = { set: (run) => ((timer.run = run), 1), clear: () => undefined };
-  const daily = startDailySweep({
-    sweep: async () => 0,
-    compact: {
-      reclaimable: () => COMPACT_AT_BYTES - 1,
-      pending: () => pending,
-      run: async () => ((ran += 1), (pending = false), { before: 10, after: 5, blobs: [hash] }),
-      retire: async (h) => void (await blobs.retire(h, 1_000)),
-      tidy: async () => void (await blobs.tidy(1_000 + 30 * 86_400_000, 30 * 86_400_000)),
-    },
-    timer,
-    log: () => undefined,
-  });
-  // Set aside at 1 000, and the tidy of the same run is 30 days on: it goes then, not before.
-  await blobs.retire([], 0);
-  await daily.runNow();
-  daily.stop();
-  expect(ran).toBe(1);
-  expect(blobs.size(hash)).toBeNull();
-  expect(readdirSync(join(dir, "blobs")).filter((n) => n.startsWith(RETIRED_PREFIX))).toEqual([]);
-  // A younger set-aside folder stays.
-  const fresh = await openBlobStore({ files: nodeBlobFiles(join(dir, "blobs2")) });
-  await fresh.put(hash, png);
-  expect(await fresh.retire([hash], 5_000)).toBe(1);
-  expect(await fresh.tidy(5_000 + 29 * 86_400_000, 30 * 86_400_000)).toBe(0);
-  expect(readdirSync(join(dir, "blobs2", RETIRED_PREFIX + 5000))).toEqual([hash]);
-  expect(await fresh.tidy(5_000 + 30 * 86_400_000, 30 * 86_400_000)).toBe(1);
-});
-
 // ---- across sync ------------------------------------------------------------------------------------
 
 async function server() {
@@ -258,6 +221,9 @@ test("a device away during the purge: its late write and late restore are kept a
   expect(list.removed).toEqual([]);
   // Both devices, once synced, keep no byte of the page, and list it nowhere.
   await round(s, one, d1);
+  // The device that wrote unseen knows its writing went, by the note's name; the other lost nothing.
+  expect(d2.board.takeLost().map((l) => [l.page, l.strokes])).toEqual([["alg", 1]]);
+  expect(d1.board.takeLost()).toEqual([]);
   for (const d of [d1, d2]) {
     const pl = foldPageListOf(d.board.entries());
     expect(pl.pages.map((p) => p.id)).toEqual(["bio"]);
@@ -268,6 +234,29 @@ test("a device away during the purge: its late write and late restore are kept a
     // A write on it from the device itself is refused at once.
     await expect(d.board.append("stroke.add", { v: 1, page: "alg", stroke: strokeJson("again") })).rejects.toBeInstanceOf(PagePurgedError);
   }
+});
+
+test("a new device pulling page by page, given the stubs before the purge, never lists the note as a blank one", async () => {
+  const s = await mac();
+  const a = await s.pages.create({ title: "Algebra" });
+  await s.strokes.add(a.id, stroke("a1"));
+  await s.pages.create({ title: "Biology" });
+  await s.pages.remove(a.id);
+  await s.pages.purge(a.id);
+  await s.raw.compactPurged();
+  let after = cursorAt(0);
+  const got: Entry[] = [];
+  for (;;) {
+    const part = await s.raw.pull({ device: "new", after, limit: 1 });
+    got.push(...part.entries);
+    after = part.cursor;
+    const seen = foldPageListOf(got.map((entry, i) => ({ at: i + 1, entry })));
+    expect(seen.pages.map((p) => p.title).filter((t) => t !== "Biology")).toEqual([]);
+    expect(seen.removed).toEqual([]);
+    if (!part.more) break;
+  }
+  expect(got.length).toBeGreaterThanOrEqual(5);
+  expect(foldPageListOf(got.map((entry, i) => ({ at: i + 1, entry }))).purged).toEqual([a.id]);
 });
 
 test("a device cannot delete for good: its page.purge, project.purge, or a stub of a live page is not stored and not said held", async () => {

@@ -36,6 +36,8 @@ export interface NotebookDeps {
   readonly spentToday: () => Promise<number>;
   /** Search by meaning's facts for GET /api/config (CONTRACT.md, "Config"); left out when absent. */
   readonly embeddings?: () => Promise<unknown>;
+  /** Told after a page is deleted for good, to clear what was made from it (purge-derived.ts). */
+  readonly purged?: () => void;
   readonly log: (line: string) => void;
 }
 
@@ -249,7 +251,9 @@ export function createNotebook(deps: NotebookDeps): Notebook {
       if (purge) {
         const done = await deps.pages.purge(purge[1]!);
         if (done === "live") return problem(409, "page-live", "Only a deleted note can be deleted for good. Delete it first.");
-        return done === "purged" ? json(200, { ok: true }) : problem(404, "not-found", "no deleted page has this id");
+        if (done !== "purged") return problem(404, "not-found", "no deleted page has this id");
+        deps.purged?.();
+        return json(200, { ok: true });
       }
       if (!isJson) return problem(400, "bad-request", "the body is not JSON");
       if (path === API_PAGES) {

@@ -84,6 +84,30 @@ export function parseRecord(text: string | null): ExplainerRecord | null {
   return { v: 1, id: v.id, madeAt: v.madeAt, model: v.model, for: { place: place.place, question: question as string | null }, doc: doc.value, ...(voice === null ? {} : { voice }), ...(sources.length > 0 ? { sources } : {}) };
 }
 
+/**
+ * Drops the copied note text of every kept explainer made from one of these pages (purge-derived.ts). The explainer, its
+ * question and the place's name stay, as he kept them; its text is asked for again only from a note that is still there.
+ */
+export async function forgetNoteText(files: ExplainerFiles, pages: ReadonlySet<string>): Promise<void> {
+  for (const id of await files.ids()) {
+    await writing(files, async () => {
+      const text = await files.read(id);
+      const place = parseRecord(text)?.for.place ?? null;
+      if (place === null || !("note" in place) || place.note.text === "" || !pages.has(place.note.page)) return;
+      const raw = JSON.parse(text!) as { for: { place: { note: object } } };
+      await files.write(id, JSON.stringify({ ...raw, for: { ...raw.for, place: { note: { ...raw.for.place.note, text: "" } } } }) + "\n");
+    });
+  }
+}
+
+/** The last change of kept records asked for, by their folder's files: a change reads its file afresh, after the one before. */
+const writes = new WeakMap<object, Promise<unknown>>();
+function writing<T>(files: ExplainerFiles, run: () => Promise<T>): Promise<T> {
+  const next = (writes.get(files) ?? Promise.resolve()).then(run);
+  writes.set(files, next.catch(() => undefined));
+  return next;
+}
+
 /** Where the records live: one file each. Tests pass a memory one. */
 export interface ExplainerFiles {
   ids(): Promise<string[]>;
@@ -354,7 +378,6 @@ export function explainerVoiceStore(files: ExplainerFiles): {
   write(id: string, ref: ExplainerVoiceRef): Promise<void>;
   voiced(): Promise<(readonly string[])[]>;
 } {
-  let turn: Promise<unknown> = Promise.resolve();
   return {
     async read(id) {
       if (!isExplainerId(id)) return null;
@@ -364,14 +387,12 @@ export function explainerVoiceStore(files: ExplainerFiles): {
     async write(id, ref) {
       if (!isExplainerId(id)) return;
       // One write at a time, each reading the file afresh, so two plays never lose a field.
-      const run = turn.then(async () => {
+      await writing(files, async () => {
         const text = await files.read(id);
         if (parseRecord(text) === null) return;
         const raw = JSON.parse(text!) as Record<string, unknown>;
         await files.write(id, JSON.stringify({ ...raw, voice: { narration: ref.narration, voice: ref.voice, sentences: [...ref.sentences] } }) + "\n");
       });
-      turn = run.catch(() => undefined);
-      await run;
     },
     async voiced() {
       const ids = await files.ids();

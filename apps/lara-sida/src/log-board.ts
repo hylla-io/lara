@@ -9,7 +9,7 @@
  * Entries this page appended are known by id, so reading them again later adds nothing.
  */
 import { strokeFromJson } from "linje";
-import { isPageMark, isPageRemoved, isPageWriteKind, ownerOf, PageRemovedError, pageRowsOf, purgedOwners, purgedRefusal, stubbedKind, stubPurged, stubPurgedOwners } from "lara-delat";
+import { isPageMark, isPageRemoved, isPageWriteKind, type LostNote, lostNotes, ownerOf, PageRemovedError, pageRowsOf, purgedOwners, purgedRefusal, stubbedKind, stubPurged, stubPurgedOwners } from "lara-delat";
 import { checkLibraryPayload, isLibraryKind } from "lara-delat";
 import { checkProjectPayload, ContractError, type Entry, foldCanvas, isChangeKind, isProjectKind, isPurgedStub, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, pageOfEntry, payloadBytes, readChange, titleHeads } from "lara-delat";
 
@@ -129,6 +129,8 @@ export class LogBoard {
   #opened: Promise<{ fromCache: boolean }> | null = null;
   #reading: Promise<number> | null = null;
   readonly #listeners = new Set<() => void>();
+  /** Pages deleted for good with writing of this device the Mac never had, seen as they became stubs. */
+  #lost: LostNote[] = [];
   /** The meta.seen of new entries: the server cursor this device has pulled to, when known. */
   seen: string | null = null;
 
@@ -146,6 +148,11 @@ export class LogBoard {
   /** The last local order read from the log. */
   get cursor(): number {
     return this.#cursor;
+  }
+
+  /** What went with a page deleted for good that only this device had, once: the page says it (purged-notes.ts). */
+  takeLost(): LostNote[] {
+    return this.#lost.splice(0);
   }
 
   /** Told after entries come in or go out. */
@@ -242,6 +249,7 @@ export class LogBoard {
 
   /** What was removed or deleted for good as its stub, so no byte of it stays in the board or its cache. */
   #stub(): void {
+    this.#lost.push(...lostNotes(this.#entries));
     const stubbed = stubPurgedOwners(stubPurged(this.#entries));
     if (stubbed !== this.#entries) this.#entries = stubbed.slice();
   }

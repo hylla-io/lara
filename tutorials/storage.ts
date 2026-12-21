@@ -110,7 +110,7 @@ export default tutorial({
     {
       beats: [
         {
-          say: "Ink you undo or rub out is kept by these same choices.",
+          say: "Ink you undo or rub out stays on your Mac.",
           do: async (page, kit) => {
             await kit.go("/?page=" + PAGE);
             await page.locator("#ink").waitFor();
@@ -138,6 +138,13 @@ export default tutorial({
             await moreOpen(kit);
             await kit.tap("#erased-ink > summary");
             await page.locator('#erased-list [data-act="erased-back"]').first().waitFor();
+          },
+        },
+        {
+          say: "It lists what went in the last 30 days.",
+          hold: 300,
+          do: async (page, kit) => {
+            await kit.see(page.locator("#erased-ink").getByText(/in the last 30 days/).first());
           },
         },
         {

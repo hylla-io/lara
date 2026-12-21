@@ -220,12 +220,6 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
         };
         for (const p of planned) {
           if (p.kind !== "stroke.add") {
-            // A redo of ink removed for good (Settings › Storage) brings nothing back: answered "purged", so the page
-            // lets the stroke go and offers it no more (lara-sida canvas-sender.ts), never an error.
-            if (p.kind === "stroke.show" && turn.purged("stroke:" + page + "/" + p.id)) {
-              results[p.at] = refused(p.id, "purged", "this ink was removed for good, as Settings › Storage says; it cannot come back");
-              continue;
-            }
             // Hides and shows in a row are one entry, in their order; the fold reads it the same.
             if (toggle === null || toggle.kind !== p.kind) {
               flush();

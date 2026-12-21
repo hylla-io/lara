@@ -78,6 +78,23 @@ export interface DeviceWrite {
   readonly view?: { readonly page: string; readonly view: KeptView };
 }
 
+/** Writing of a page that was still waiting to be sent when the page was forgotten (forgetPages). */
+export interface UnsentLost {
+  readonly page: string;
+  /** Strokes among it. */
+  readonly strokes: number;
+}
+
+/** What of these outbox entries is a person's writing on each of the pages: ink and sections, not where the page was scrolled. */
+export function unsentOn(entries: readonly NewEntry[], pages: ReadonlySet<string>): UnsentLost[] {
+  const lost = new Map<string, number>();
+  for (const e of entries) {
+    if (!pages.has(e.page) || (e.op.op === "canvas" && e.op.key.startsWith("view:"))) continue;
+    lost.set(e.page, (lost.get(e.page) ?? 0) + (e.op.op === "add" ? 1 : 0));
+  }
+  return [...lost].map(([page, strokes]) => ({ page, strokes }));
+}
+
 export interface DeviceStore {
   /** Every stroke of a page, hidden ones too, and the page's cursor. */
   loadPage(page: string): Promise<{ ink: KeptInk[]; cursor: string | null }>;
@@ -91,6 +108,8 @@ export interface DeviceStore {
   refuseOutbox(key: number, reason: string): Promise<void>;
   /** The view this device last kept for a page, or null. */
   loadView(page: string): Promise<KeptView | null>;
+  /** Drops all it holds of these pages (deleted for good on the Mac): ink, unsent changes, cursor and view. Resolves the writing among the unsent. */
+  forgetPages(pages: readonly string[]): Promise<UnsentLost[]>;
   /** True when what is written outlives a reload (IndexedDB); false for memory only. */
   readonly lasting: boolean;
 }
@@ -147,6 +166,15 @@ export class MemoryDeviceStore implements DeviceStore {
   async loadView(page: string): Promise<KeptView | null> {
     const v = this.#view.get(page);
     return v ? copy(v) : null;
+  }
+
+  async forgetPages(pages: readonly string[]): Promise<UnsentLost[]> {
+    const gone = new Set(pages);
+    const lost = unsentOn([...this.#outbox.values()], gone);
+    for (const [k, v] of this.#ink) if (gone.has(v.page)) this.#ink.delete(k);
+    for (const [k, v] of this.#outbox) if (gone.has(v.page)) this.#outbox.delete(k);
+    for (const p of gone) (this.#cursor.delete(p), this.#view.delete(p));
+    return lost;
   }
 
   async dropOutbox(keys: readonly number[]): Promise<void> {

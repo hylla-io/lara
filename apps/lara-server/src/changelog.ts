@@ -22,11 +22,15 @@
  * owner but the purge becomes its stub (kind "purged", the same at, id, device, seq and time). The log reads such lines
  * as stubs from the moment the purge is held, and stores a later entry of that owner only as its stub, so nothing of it
  * is read, pulled or stored again; the compaction only gives the disk its bytes back. The pictures only those lines
- * named are said in Compacted.blobs, for the caller to set aside.
+ * named are given to the caller to set aside (compactPurged's setAside) before the new file takes the old one's place, so
+ * a stop between the two never leaves them in the store for good.
  *
  * The old file is kept: just before the rename it gets a second name, changes.jsonl.before-<ms> (a hard link, so
  * no byte is copied), and stays for 30 days (BACKUP_KEEP_MS). One such copy at most: while one is younger than
- * that, no compaction runs, so a purge that should not have happened can still be undone from it.
+ * that, no compaction of removed ink runs, so a purge that should not have happened can still be undone from it.
+ * What was deleted for good does not wait for that copy: its lines alone are compacted then, and those lines, as they
+ * were, are kept in changes.jsonl.removed-<ms> for the same 30 days. So a note deleted for good is out of the log at the
+ * next daily sweep, and out of every safety copy 30 days later; tidyCopies removes the copies once they are that old.
  */
 import { link, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -77,6 +81,15 @@ export interface LogFiles {
 export const BACKUP_KEEP_MS = 30 * 86_400_000;
 /** The name of the kept copy, before the time (epoch ms) of the compaction that made it. */
 export const BACKUP_PREFIX = "changes.jsonl.before-";
+/** The lines a compaction took out while a whole copy was still young, as they were; before the time (epoch ms). */
+export const REMOVED_PREFIX = "changes.jsonl.removed-";
+const COPY_PREFIXES: readonly string[] = [BACKUP_PREFIX, REMOVED_PREFIX];
+/** The time in a kept copy's name; NaN for a name that is no copy's, or whose time does not read. */
+function copyTime(name: string): number {
+  const p = COPY_PREFIXES.find((x) => name.startsWith(x));
+  const at = p === undefined || name.length === p.length ? Number.NaN : Number(name.slice(p.length));
+  return Number.isSafeInteger(at) ? at : Number.NaN;
+}
 
 const syncFolder = async (dir: string): Promise<void> => {
   try {
@@ -203,7 +216,7 @@ export interface Compacted {
   readonly waitUntil?: number;
   /** The blobs (pictures, previews) the stubbed lines of pages or projects deleted for good named and no line left names. */
   readonly blobs?: readonly string[];
-  /** The time in the name of the copy this compaction kept (BACKUP_PREFIX + at), when it kept one. */
+  /** The time in the name of the copy this compaction kept (BACKUP_PREFIX or REMOVED_PREFIX + at), when it kept one. */
   readonly copiedAt?: number;
 }
 
@@ -260,9 +273,17 @@ export interface ChangeLog {
   /**
    * Rewrites the file with every purged stroke's add as a stub (see the top of this file), in the
    * write turn. Does nothing when nothing is to be reclaimed. A failure before the rename leaves
-   * the old file as it was and the log usable.
+   * the old file as it was and the log usable. setAside is given the blobs freed and the kept copy's time, before the
+   * new file is in place; when it fails, nothing is compacted.
    */
-  compactPurged(): Promise<Compacted>;
+  compactPurged(options?: { readonly setAside?: (blobs: readonly string[], at: number) => Promise<unknown> }): Promise<Compacted>;
+  /**
+   * Removes the kept copies 30 days old or older; resolves how many went. blobs, given, runs first, with every blob a
+   * line of the log names now (a line of what was deleted for good names none), the time and how long a copy is kept: the
+   * pictures set aside then go by the same rule as the copies. All in the write turn, so no line that names a blob lands
+   * while they go.
+   */
+  tidyCopies(blobs?: (named: ReadonlySet<string>, now: number, keepMs: number) => Promise<unknown>): Promise<number>;
   /** The bytes compactPurged() would give back now, from the index alone. */
   reclaimable(): number;
   /** Whether lines of a page or project deleted for good still hold what they carried: a compaction is due for them. */
@@ -303,6 +324,17 @@ function rangesMissing(seqs: ReadonlySet<number>): [number, number][] {
 function purgedText(at: number, entry: unknown, owner: string): string | null {
   if (!isRecord(entry) || entry.kind === "purged" || typeof entry.kind !== "string") return null;
   return JSON.stringify({ at, entry: purgedEntry(entry as unknown as Entry, owner) });
+}
+
+/** Byte arrays, one after the other. */
+function joined(parts: readonly Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
 }
 
 /** Every 64-hex-digit string a line names: the blobs it may point at (a picture, a preview, the hand). */
@@ -553,27 +585,38 @@ export async function openChangeLog(options: {
   /** A stroke.add not yet a stub whose stroke a stroke.purge names, or a line of an owner deleted for good. */
   const reclaimableRow = (row: Row): boolean => row.pending || (row.stubBytes > 0 && row.targets.length === 1 && purgedTargets.has(row.targets[0]!));
 
-  const compact = async (): Promise<Compacted> => {
+  const compact = async (setAside?: (blobs: readonly string[], at: number) => Promise<unknown>): Promise<Compacted> => {
     if (stale) await load();
     const before = size;
-    const picked = rows.filter(reclaimableRow);
+    let picked = rows.filter(reclaimableRow);
     if (picked.length === 0) return { before, after: before, stubbed: 0 };
     const { writeAll, rename: move, link: keep, remove } = files;
     if (writeAll === undefined || move === undefined) throw new Error("these log files cannot be rewritten, so the log is not compacted");
     // The copy the last compaction kept: while it is young, nothing is compacted; once old, it goes after this one.
     let oldCopies: string[] = [];
     let copy: string | null = null;
+    let copyAt = 0;
+    /** A whole copy is still young: only what was deleted for good goes, and the copy kept is of its lines alone. */
+    let linesOnly = false;
     if (backup !== null) {
       if (keep === undefined || remove === undefined) throw new Error("these log files cannot keep a copy of the log, so the log is not compacted");
       const t = backup.now();
-      oldCopies = (await files.list(dirname(path))).filter((n) => n.startsWith(BACKUP_PREFIX));
+      const names = await files.list(dirname(path));
+      oldCopies = names.filter((n) => n.startsWith(BACKUP_PREFIX));
       // A name whose time does not read, or reads later than now (a clock set back), counts as young.
-      const young = oldCopies.map((n) => Number(n.slice(BACKUP_PREFIX.length))).filter((at) => !Number.isSafeInteger(at) || at > t || t - at < backup.keepMs);
+      const young = oldCopies.map(copyTime).filter((at) => Number.isNaN(at) || at > t || t - at < backup.keepMs);
       if (young.length > 0) {
-        const until = Math.max(...young.map((at) => (Number.isSafeInteger(at) ? at + backup.keepMs : Number.MAX_SAFE_INTEGER)));
-        return { before, after: before, stubbed: 0, waitUntil: until };
+        const until = Math.max(...young.map((at) => (Number.isNaN(at) ? Number.MAX_SAFE_INTEGER : at + backup.keepMs)));
+        picked = picked.filter((row) => row.pending);
+        if (picked.length === 0) return { before, after: before, stubbed: 0, waitUntil: until };
+        linesOnly = true;
+        oldCopies = [];
       }
-      copy = join(dirname(path), BACKUP_PREFIX + t);
+      // Never the name of a copy already there: it would take its place.
+      const taken = new Set(names.map(copyTime));
+      copyAt = t;
+      while (taken.has(copyAt)) copyAt += 1;
+      copy = join(dirname(path), (linesOnly ? REMOVED_PREFIX : BACKUP_PREFIX) + copyAt);
     }
     const raw = (await files.readAll(path)) ?? new Uint8Array();
     if (raw.length !== size) {
@@ -582,6 +625,7 @@ export async function openChangeLog(options: {
     }
     // Rows are in file order, so the new file is the old bytes with each picked line swapped for its stub.
     const parts: Uint8Array[] = [];
+    const lines: Uint8Array[] = [];
     let from = 0;
     /** The blobs the lines of owners deleted for good named. */
     const named = new Set<string>();
@@ -595,14 +639,17 @@ export async function openChangeLog(options: {
         throw new Error("the change log does not match its index at entry " + row.id + "; nothing was compacted");
       }
       parts.push(raw.subarray(from, row.offset), encoder.encode(text));
+      if (linesOnly) lines.push(raw.subarray(row.offset, row.offset + row.bytes), encoder.encode("\n"));
       from = row.offset + row.bytes;
     }
     parts.push(raw.subarray(from));
-    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-    let o = 0;
-    for (const p of parts) {
-      out.set(p, o);
-      o += p.length;
+    const out = joined(parts);
+    // A blob some line still names (another page's picture, a copy's, the hand) stays.
+    let blobs: string[] = [];
+    if (named.size > 0) {
+      const still = new Set<string>();
+      hashesIn(decoder.decode(out), still);
+      blobs = [...named].filter((h) => !still.has(h)).sort();
     }
     try {
       await writeAll.call(files, temp, out);
@@ -611,14 +658,18 @@ export async function openChangeLog(options: {
       await files.remove?.(temp).catch(() => undefined);
       throw e;
     }
-    if (copy !== null) {
-      try {
-        // The old file keeps a second name; the rename below then leaves it whole under that name.
-        await keep!.call(files, path, copy);
-      } catch (e) {
-        await files.remove?.(temp).catch(() => undefined);
-        throw e;
+    try {
+      if (copy !== null) {
+        // The old file keeps a second name, and the rename below leaves it whole under that name; or its lines alone are kept.
+        if (linesOnly) await writeAll.call(files, copy, joined(lines));
+        else await keep!.call(files, path, copy);
       }
+      // Set aside before the rename: a stop from here on leaves them aside, to go with the copy, never in the store for good.
+      if (blobs.length > 0) await setAside?.(blobs, copy !== null ? copyAt : Date.now());
+    } catch (e) {
+      await files.remove?.(temp).catch(() => undefined);
+      if (copy !== null) await files.remove?.(copy).catch(() => undefined);
+      throw e;
     }
     try {
       await move.call(files, temp, path);
@@ -634,14 +685,42 @@ export async function openChangeLog(options: {
     indexAll(out);
     // The new copy is in place: the ones older than the keep time go now, so one copy at most is kept.
     for (const n of oldCopies) await remove!.call(files, join(dirname(path), n)).catch(() => undefined);
-    // A blob some line still names (another page's picture, a copy's, the hand) stays.
-    let blobs: string[] = [];
-    if (named.size > 0) {
-      const still = new Set<string>();
-      hashesIn(decoder.decode(out), still);
-      blobs = [...named].filter((h) => !still.has(h)).sort();
+    return { before, after: out.length, stubbed: picked.length, ...(named.size > 0 ? { blobs } : {}), ...(copy !== null ? { copiedAt: copyAt } : {}) };
+  };
+
+  /** Every blob a line of the file names, but those of what was deleted for good and not compacted yet. */
+  const namedNow = async (): Promise<Set<string>> => {
+    if (stale) await load();
+    const raw = (await files.readAll(path)) ?? new Uint8Array();
+    if (raw.length !== size) {
+      stale = true;
+      throw new Error("the change log is not the size its index says; nothing was tidied");
     }
-    return { before, after: out.length, stubbed: picked.length, ...(named.size > 0 ? { blobs } : {}), ...(copy !== null ? { copiedAt: Number(copy.slice(copy.lastIndexOf(BACKUP_PREFIX) + BACKUP_PREFIX.length)) } : {}) };
+    const out = new Set<string>();
+    let from = 0;
+    for (const row of rows) {
+      if (!row.pending) continue;
+      hashesIn(decoder.decode(raw.subarray(from, row.offset)), out);
+      from = row.offset + row.bytes;
+    }
+    hashesIn(decoder.decode(raw.subarray(from)), out);
+    return out;
+  };
+
+  const tidy = async (blobs?: (named: ReadonlySet<string>, now: number, keepMs: number) => Promise<unknown>): Promise<number> => {
+    if (backup === null || files.remove === undefined) return 0;
+    const t = backup.now();
+    // First, so that a failure there leaves the copies for another day.
+    if (blobs !== undefined) await blobs(await namedNow(), t, backup.keepMs);
+    let n = 0;
+    for (const name of await files.list(dirname(path))) {
+      const at = copyTime(name);
+      // A time that does not read, or reads later than now, stays.
+      if (Number.isNaN(at) || at > t || t - at < backup.keepMs) continue;
+      await files.remove(join(dirname(path), name));
+      n += 1;
+    }
+    return n;
   };
 
   return {
@@ -693,7 +772,8 @@ export async function openChangeLog(options: {
     head: () => rows.at(-1)?.at ?? 0,
     bytes: () => size,
     pages: () => pages.size,
-    compactPurged: () => serial(compact),
+    compactPurged: (o) => serial(() => compact(o?.setAside)),
+    tidyCopies: (blobs) => serial(() => tidy(blobs)),
     reclaimable: () => {
       let n = 0;
       for (const row of rows) if (reclaimableRow(row)) n += Math.max(0, row.bytes - row.stubBytes);

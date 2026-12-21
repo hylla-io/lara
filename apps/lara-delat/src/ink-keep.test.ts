@@ -68,35 +68,3 @@ test("the size rule takes the ink whose kept time started first: a restored page
   const p = keepPlan(kept, { original: "forever", cap: 50 }, 60 * DAY);
   expect(p.due).toEqual([{ page: "p1", region: "older", why: "size", days: 50 }]);
 });
-
-const erased = (region: string, at: number, mb: number, ids: string[] = [region + "-s"]): KeptSection => ({ page: "p1", region, converted: at, since: at, bytes: mb * MB, pinned: false, erased: ids });
-
-test("erased ink: the same time rule, from when it was erased, and it is said apart from the sections", () => {
-  const now = 100 * DAY;
-  const p = keepPlan([erased("h-old", 60 * DAY, 2, ["a", "b"]), erased("h-new", 90 * DAY, 1), k("sec", 90 * DAY, 3)], { original: "30d", cap: "none" }, now);
-  expect(p.due).toEqual([{ page: "p1", region: "h-old", why: "time", days: 30, erased: ["a", "b"] }]);
-  expect([p.keptBytes, p.sections, p.erasedBytes, p.erasedStrokes]).toEqual([4 * MB, 1, 1 * MB, 1]);
-  expect(p.next).toEqual({ at: 120 * DAY, page: "p1", region: "h-new" });
-});
-
-test("erased ink is kept at least a day whatever the setting, by the time rule and the size rule", () => {
-  const now = 100 * DAY;
-  const young = erased("young", now - DAY + 1, 100);
-  const day = erased("day", now - DAY, 1);
-  // Do not keep it: what was erased a day ago goes; what was erased since stays, and is the next to go.
-  const p = keepPlan([young, day], { original: "0d", cap: "none" }, now);
-  expect(p.due.map((d) => d.region)).toEqual(["day"]);
-  expect(p.next).toEqual({ at: now + 1, page: "p1", region: "young" });
-  // Far over the cap, the young one still stays, and the older kept ink goes first.
-  const q = keepPlan([young, k("sec", 50 * DAY, 10)], { original: "forever", cap: 50 }, now);
-  expect(q.due.map((d) => [d.region, d.why])).toEqual([["sec", "size"]]);
-  expect(q.keptBytes).toBe(100 * MB);
-});
-
-test("over the cap, erased ink and kept ink go together, oldest first", () => {
-  const now = 100 * DAY;
-  const p = keepPlan([k("s1", 10 * DAY, 30), erased("e1", 5 * DAY, 30), erased("e2", 20 * DAY, 30)], { original: "forever", cap: 50 }, now);
-  expect(p.due.map((d) => d.region)).toEqual(["e1", "s1"]);
-  expect(p.due[0]!.erased).toEqual(["e1-s"]);
-  expect([p.keptBytes, p.erasedStrokes, p.sections]).toEqual([30 * MB, 1, 0]);
-});

@@ -145,6 +145,8 @@ export interface TutorRoute {
   /** null when the path is not this route. */
   get(path: string, query?: URLSearchParams): Promise<Response | null>;
   post(path: string, raw: string): Promise<Response | null>;
+  /** Drops the talks asked at any part of these pages, their hint levels too (purge-derived.ts); every other talk stays. */
+  forgetNotes(pages: ReadonlySet<string>): Promise<void>;
 }
 
 export const isTutorPath = (path: string): boolean => path === API_TUTOR || path === API_TUTOR_ASK;
@@ -266,5 +268,21 @@ export function createTutorRoute(deps: TutorRouteDeps): TutorRoute {
   return {
     get: async (path, query) => (path === API_TUTOR ? status(query) : null),
     post: async (path, raw) => (path === API_TUTOR_ASK ? ask(raw) : null),
+    async forgetNotes(pages) {
+      const run = turn.then(async () => {
+        const read = parseTutorState(await saved(), LEARNER);
+        if (!read.ok) return;
+        const { state } = read;
+        const ofNote = (key: string): boolean => key.startsWith("note:") && pages.has(key.slice("note:".length).split("/", 1)[0]!);
+        const turns = state.turns.filter((t) => !(t.where?.kind === "note" && pages.has(t.where.page)));
+        const hints = Object.fromEntries(Object.entries(state.hints).filter(([key]) => !ofNote(key)));
+        if (turns.length === state.turns.length && Object.keys(hints).length === Object.keys(state.hints).length) return;
+        await deps.sessionFile.write(JSON.stringify({ ...state, turns, hints }) + "\n");
+        // The open tutor holds the talk as it was: the next question reads it from the file.
+        current = null;
+      });
+      turn = run.catch(() => undefined);
+      await run;
+    },
   };
 }

@@ -250,12 +250,14 @@ export {
 } from "./board.ts";
 export { displayLatex, firstRelation, latexRows, ROW_ENVIRONMENTS } from "./latex-lines.ts";
 // Pages: live or removed, Recently deleted, erased ink, and the last-writer order (page-life.ts).
-export { foldPageList, foldPageListOf, isTitledKind, type RemovedPage } from "./board.ts";
+export { foldPageList, foldPageListOf, isTitledKind, type PageList, type RemovedPage } from "./board.ts";
 export { KIND_PAGE_PURGE, KIND_PAGE_RESTORE, KIND_PROJECT_PURGE, KIND_PURGED, MAX_UPTO } from "./kinds.ts";
 // Deleting a page or a project for good, and the stubs of what was theirs (purge.ts).
 export {
   asStub,
   isPurgeKind,
+  type LostNote,
+  lostNotes,
   ownerOf,
   PAGE_PURGED_WORDS,
   pageOwner,
@@ -273,7 +275,6 @@ export {
 } from "./purge.ts";
 // The stub a purged stroke's add keeps once the server has reclaimed its bytes (kinds.ts).
 export { isPurgedStub, isPurgedStubAdd, purgedStub } from "./kinds.ts";
-export { ERASED_MIN_MS } from "./ink-keep.ts";
 export {
   ERASED_DAYS,
   type ErasedGroup,

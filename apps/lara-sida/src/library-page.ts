@@ -32,7 +32,7 @@ import { deviceKeep } from "./device-keep.ts";
 import { type Answer, announce, el, getJson, ok, postJson, reducedMotion, sendJson } from "./dom.ts";
 import {
   ALL, API_LIBRARY, API_LIBRARY_PIN, API_LIBRARY_THUMB, BIN_PAGE, binIntro, binSlice, changedWords, chosenWords, continueOf, duplicatePath, EMPTY_LIBRARY, emptyWords, type Found, foundWords, gridMove, isBlankNote, type Layout, LAYOUT_WORDS, type LibraryInfo,
-  libraryHref, needsThumb, type Note, noteCounts, noteName, noteHref, notesOf, notesWords, parseLibrary, parseViewPrefs, PLACE_KEY, placeName, placeOf, purgeFailWords, purgeWords, searchNotes, shelfList, shelfOf, sideProjects, type SortBy, SORT_WORDS,
+  libraryHref, needsThumb, type Note, noteCounts, noteName, noteHref, notesOf, notesWords, parseLibrary, parseViewPrefs, PLACE_KEY, type OtherDevice, parseDevices, placeName, placeOf, purgeFailWords, purgeWords, searchNotes, shelfList, shelfOf, sideProjects, type SortBy, SORT_WORDS,
   showMoreWords, stillShown, thumbPath, toggled, VIEW_KEY, type ViewPrefs, viewPrefsText,
 } from "./library-data.ts";
 import { makeThumb, type ThumbSnapshot } from "./library-thumbs.ts";
@@ -44,6 +44,10 @@ import {
   deletedProjects, projectById, type ProjectsState, purgeProjectPath, renameProject, undoPageMove,
 } from "./projects-data.ts";
 import { projectIcon } from "./projects-view.ts";
+import { type LostHere, lostWords } from "./purged-notes.ts";
+import { purgedNotes, thisDevice } from "./purged-notes-here.ts";
+import { questionTop, settleTaps, type TapSettle } from "./tap-settle.ts";
+import { API_DEVICES } from "./zephium-pair-data.ts";
 import { icon as placeIcon, shownPlaces } from "./shell.ts";
 import { applyTheme, THEME_KEY } from "./theme.ts";
 import { inApplet, macReachable, mediaSrc } from "./transport.ts";
@@ -165,7 +169,16 @@ const binIntroLine = el("p", { class: "small muted", attrs: { id: "lib-bin-intro
 const bin = el("section", { class: "lib-bin-box", attrs: { id: "lib-bin" } }, [binIntroLine, binList]);
 bin.hidden = true;
 const tools = head.querySelector<HTMLElement>(".lib-tools")!;
-const main = el("main", { class: "lib-main", attrs: { id: "lib-main", "aria-labelledby": "lib-title" } }, [head, status, retry, grid, empty, bin]);
+const lostWordsBox = el("div", { class: "t", attrs: { role: "status" } });
+const lostRead = el("button", { class: "btn", text: "OK", attrs: { type: "button", "data-act": "lost-read" } });
+const lostBox = el("div", { class: "lib-lost", attrs: { id: "lib-lost" } }, [lostWordsBox, lostRead]);
+lostBox.hidden = true;
+lostRead.addEventListener("click", () => {
+  void purgedNotes.said();
+  paintLost([]);
+  title.focus({ preventScroll: true });
+});
+const main = el("main", { class: "lib-main", attrs: { id: "lib-main", "aria-labelledby": "lib-title" } }, [head, lostBox, status, retry, grid, empty, bin]);
 
 // ---- choosing several, the toast, the options ------------------------------------------------------
 
@@ -236,8 +249,17 @@ async function load(): Promise<void> {
 /** GET /api/pages read: the live notes, and the deleted ones for Recently deleted. */
 function tookPages(body: unknown): void {
   const got = parsePagesAnswer(body);
+  // Deleted for good on the Mac: what this device kept of them goes, and what never reached the Mac is said (purged-notes.ts).
+  const names = new Map([...pages, ...removed].flatMap((p) => (p.title.trim() !== "" ? [[p.id, p.title.trim()] as const] : [])));
+  void pageWork(purgedNotes.take(got.purged, names)).then(paintLost, () => undefined);
   pages = notesOf(got.pages, projects, library);
   removed = got.removed;
+}
+
+/** The notes that went with writing of this device the Mac never had: a line each, until it is read. */
+function paintLost(lost: readonly LostHere[]): void {
+  lostBox.hidden = lost.length === 0;
+  lostWordsBox.replaceChildren(...lost.map((l) => el("p", { text: lostWords(l, thisDevice()) })));
 }
 
 /** The pages again, after a delete or a restore. */
@@ -422,35 +444,72 @@ async function restoreNote(id: string, name: string): Promise<void> {
   binList.querySelector<HTMLElement>("button")?.focus();
 }
 
+/** The devices paired with ro, as the Mac last listed them: the question names one it has not heard from (library-data.ts purgeWords). */
+let devices: OtherDevice[] = [];
+async function readDevices(): Promise<void> {
+  const answer = await getJson(API_DEVICES);
+  if (ok(answer)) devices = parseDevices(answer.body);
+}
+
 /** A row's ⋯: Delete for good, the one thing besides Restore. */
 function openBinMenu(i: BinItem, anchor: HTMLElement): void {
   hideToast();
   menuReturn = anchor;
   const name = binName(i);
+  // Read again as the options open, so the question has it; it never changes once it is asked.
+  void readDevices();
   showMenu([el("p", { class: "lib-menu-h", text: name }), item("Delete for good…", "purge", () => askPurge(i, anchor), { class: "lib-item danger" })], "Options for " + name, anchor);
 }
+
+/** The open question's guard against the tap that opened it (tap-settle.ts), or null. */
+let settling: TapSettle | null = null;
 
 /**
  * Asks once, in plain words, what goes: Keep it has the focus, so Enter or a slip keeps everything; Escape keeps it too.
  * The question is an alert dialog in the menu's place, and the focus goes back to the row's ⋯ when it closes.
+ *
+ * A second tap of the tap that asked can never delete: Keep it lies where the tapped row was, and until every pointer is
+ * let go and the page has been quiet a moment (menu data-settled) no tap answers at all.
  */
 function askPurge(i: BinItem, anchor: HTMLElement): void {
+  const row = menu.querySelector<HTMLElement>('[data-act="purge"]')?.getBoundingClientRect() ?? anchor.getBoundingClientRect();
   const name = binName(i);
-  const words = el("p", { class: "lib-purge-words", text: purgeWords(i.kind === "note" ? { kind: "note", strokes: i.page.strokes } : { kind: "project" }), attrs: { id: "lib-purge-words" } });
+  const lines = purgeWords(i.kind === "note" ? { kind: "note", strokes: i.page.strokes, removed: i.page.removed } : { kind: "project" }, { devices, now: Date.now() });
+  const words = el("div", { class: "lib-purge-words", attrs: { id: "lib-purge-words" } }, lines.map((l) => el("p", { text: l })));
   const keep = el("button", { class: "btn", text: "Keep it", attrs: { type: "button", "data-act": "purge-keep" } });
-  const yes = el("button", { class: "btn danger", text: "Delete for good", attrs: { type: "button", "data-act": "purge-yes" } });
-  keep.addEventListener("click", () => closeMenu());
+  const yes = el("button", { class: "btn danger", text: "Delete for good", attrs: { type: "button", "data-act": "purge-yes", "aria-disabled": "true" } });
+  const settled = (): boolean => settling?.settled === true;
+  keep.addEventListener("click", (e) => {
+    // A key's press counts at once (detail 0): it only ever keeps.
+    if (e.detail === 0 || settled()) closeMenu();
+  });
   yes.addEventListener("click", () => {
+    if (!settled()) return;
     yes.disabled = true;
     keep.disabled = true;
     void purgeItem(i);
   });
   const head = el("p", { class: "lib-menu-h lib-purge-h", text: "Delete " + name + " for good?", attrs: { id: "lib-purge-h" } });
-  showMenu([head, el("div", { class: "lib-menu-form lib-purge" }, [words, el("div", { class: "btns" }, [keep, yes])])], "Delete " + name + " for good?", anchor);
+  const buttons = el("div", { class: "lib-purge-btns" }, [yes, keep]);
+  showMenu([head, el("div", { class: "lib-purge" }, [words, buttons])], "Delete " + name + " for good?", anchor);
   menu.setAttribute("role", "alertdialog");
   menu.removeAttribute("aria-label");
   menu.setAttribute("aria-labelledby", "lib-purge-h");
   menu.setAttribute("aria-describedby", "lib-purge-words");
+  if (!isPhone()) {
+    const box = menu.getBoundingClientRect();
+    const k = keep.getBoundingClientRect();
+    const at = questionTop({ row, keepAt: k.top + k.height / 2 - box.top, height: box.height, viewport: innerHeight });
+    if (at !== null) menu.style.top = at.top + "px";
+  }
+  // Wherever it could open: never the deleting button under the tap that asked.
+  const y = yes.getBoundingClientRect();
+  if (y.top < row.bottom && y.bottom > row.top) buttons.replaceChildren(keep, yes);
+  menu.dataset.settled = "false";
+  settling = settleTaps(document, () => {
+    menu.dataset.settled = "true";
+    yes.removeAttribute("aria-disabled");
+  });
   keep.focus({ preventScroll: true });
 }
 
@@ -854,8 +913,16 @@ function placeMenu(anchor: HTMLElement, at?: { x: number; y: number }): void {
   menu.style.top = Math.max(8, Math.min(innerHeight - h - 8, y + h > innerHeight - 8 && at === undefined ? r.top - h - 4 : y)) + "px";
 }
 
+/** A question's guard ends with it: the menu is a menu again. */
+function stopSettling(): void {
+  settling?.stop();
+  settling = null;
+  delete menu.dataset.settled;
+}
+
 function closeMenu(returnFocus = true): void {
   if (menu.hidden) return;
+  stopSettling();
   menu.hidden = true;
   scrim.hidden = true;
   menu.replaceChildren();
@@ -873,6 +940,7 @@ function item(label: string, act: string, run: () => void, extra: Readonly<Recor
 
 function showMenu(nodes: Node[], label: string, anchor: HTMLElement, at?: { x: number; y: number }): void {
   if (menu.hidden) menuOpens++;
+  stopSettling();
   menu.replaceChildren(...nodes);
   // A menu, unless a question stands in its place (askPurge).
   menu.setAttribute("role", "menu");
@@ -903,7 +971,10 @@ menu.addEventListener("focusout", (e) => {
   const to = e.relatedTarget;
   if (to instanceof Node && !menu.contains(to)) closeMenu(false);
 });
-scrim.addEventListener("click", () => closeMenu());
+scrim.addEventListener("click", () => {
+  // The second tap of the one that asked may land beside the question: it leaves it open.
+  if (settling === null || settling.settled) closeMenu();
+});
 
 function noteById(id: string): Note | undefined {
   return pages.find((n) => n.id === id);

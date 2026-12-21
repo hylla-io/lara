@@ -41,7 +41,7 @@ import {
   type Section,
 } from "lara-delat";
 import { type LogBoard, PayloadError } from "./log-board.ts";
-import { erasedGroups, foldPageListOf, isPagePurged, PagePurgedError, PageRemovedError, pageRowsOf, ProjectPurgedError, removeUpto } from "lara-delat";
+import { ERASED_DAYS, erasedGroups, foldPageListOf, isPagePurged, PagePurgedError, PageRemovedError, pageRowsOf, ProjectPurgedError, removeUpto } from "lara-delat";
 import { answerProjects, isProjectsRoute } from "./applet-projects.ts";
 import { answerLibrary, isLibraryRoute } from "./applet-library.ts";
 
@@ -329,8 +329,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApi {
           if (erased) {
             const id = erased[1]!;
             if (!isPageId(id)) return problem(404, "not-found", "no page has this id");
-            // What is still kept: the Mac removes erased ink by Settings › Storage, and the purge syncs here.
-            return json(200, { page: id, erased: erasedGroups(pageRowsOf(await entries()), id) });
+            return json(200, { page: id, erased: erasedGroups(pageRowsOf(await entries()), id, Date.now() - ERASED_DAYS * 24 * 60 * 60 * 1000) });
           }
           if (path === "/api/hand") return getHand();
           const page = query.get("page") ?? "";

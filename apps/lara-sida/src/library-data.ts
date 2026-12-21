@@ -236,16 +236,60 @@ function defaultDate(ms: number, withYear: boolean): string {
  * where its notes wait, once (the toast and the row do not).
  */
 export function binIntro(hasProject: boolean): string {
-  return "Deleted notes and projects stay here until you restore them." + (hasProject ? " A deleted project's notes stay in Notes." : "");
+  return "Deleted notes and projects stay here until you restore them or delete them for good." + (hasProject ? " A deleted project's notes stay in Notes." : "");
 }
 
-/** What Delete for good asks, once, in plain words: what goes, from where, and that it cannot be undone. */
-export function purgeWords(item: { readonly kind: "note"; readonly strokes: number } | { readonly kind: "project" }): string {
-  const end = " removed from this Mac and every device. This cannot be undone.";
-  if (item.kind === "project") return "This project is removed from this Mac and every device. Its notes stay, in Notes. This cannot be undone.";
+/** A device paired with ro, as the Mac lists it (GET /api/devices); seen: when the Mac last heard from it, or null. */
+export interface OtherDevice {
+  readonly label: string;
+  readonly seen: number | null;
+}
+
+/** The devices still paired, from the Mac's list; none when it does not read. */
+export function parseDevices(value: unknown): OtherDevice[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((d): OtherDevice[] => {
+    if (typeof d !== "object" || d === null) return [];
+    const { label, revoked, lastSeen } = d as Record<string, unknown>;
+    if (typeof label !== "string" || label.trim() === "" || revoked === true) return [];
+    return [{ label: label.trim(), seen: typeof lastSeen === "number" && Number.isFinite(lastSeen) ? lastSeen : null }];
+  });
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/** "14:05 today", "yesterday", "3 January", with the year when it is another; by this device's own day. */
+function sinceWords(at: number, now: number): string {
+  const d = new Date(at);
+  const n = new Date(now);
+  const days = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86_400_000);
+  if (days <= 0) return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0") + " today";
+  if (days === 1) return "yesterday";
+  return d.getDate() + " " + MONTHS[d.getMonth()] + (d.getFullYear() === n.getFullYear() ? "" : " " + d.getFullYear());
+}
+
+/** At most this many devices are named one by one. */
+const NAMED_DEVICES = 3;
+
+/**
+ * What Delete for good asks, once, a line for each thing a person should know: what goes, from where and when, and that
+ * it cannot be undone; that ink not synced yet goes too, naming each device not heard from since the note was deleted;
+ * and what stays behind for a while (lara-server CONTRACT.md, "Deleted for good": at most 32 days while the Mac runs
+ * Lära; the log ro keeps on a device is ro's own, and Lära cannot clear it).
+ */
+export function purgeWords(
+  item: { readonly kind: "note"; readonly strokes: number; readonly removed: number } | { readonly kind: "project" },
+  o: { readonly devices: readonly OtherDevice[]; readonly now: number },
+): string[] {
+  const goes = " Lära on your Mac now, and your other devices when they next sync.";
+  const copy = "Your Mac keeps a safety copy for about a month." + (o.devices.length > 0 ? " ro's own record on a paired device keeps it longer." : "");
+  if (item.kind === "project") return ["This project leaves" + goes + " Its notes stay, in Notes. This cannot be undone.", copy];
   const n = Math.max(0, Math.floor(item.strokes));
-  if (n === 0) return "This note is" + end;
-  return "This note and its " + (n === 1 ? "one stroke" : n.toLocaleString("en-US") + " strokes") + " are" + end;
+  const what = n === 0 ? "This note leaves" : "This note and its " + (n === 1 ? "one stroke" : n.toLocaleString("en-US") + " strokes") + " leave";
+  const behind = o.devices.filter((d) => d.seen === null || d.seen < item.removed);
+  const named = behind.slice(0, NAMED_DEVICES).map((d) => d.label + (d.seen === null ? " has not synced yet." : " has not synced since " + sinceWords(d.seen, o.now) + "."));
+  const rest = behind.length - named.length;
+  if (rest > 0) named.push(rest === 1 ? "One more device has not synced either." : rest + " more devices have not synced either.");
+  return [what + goes + " This cannot be undone.", ["Ink written on another device and not synced yet is lost too.", ...named].join(" "), copy];
 }
 
 /** Why Delete for good did not happen, in plain words, from the answer's status and error code. */

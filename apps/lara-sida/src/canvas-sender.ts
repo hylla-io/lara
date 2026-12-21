@@ -22,6 +22,8 @@ export type PostAnswer =
   | { readonly kind: "full" }
   /** 413: the batch is too big; smaller batches may pass. */
   | { readonly kind: "too-large" }
+  /** 409 page-purged: the page was deleted for good on the Mac, so nothing for it is ever taken again. */
+  | { readonly kind: "purged" }
   /** The whole batch was refused for a reason that sending again will not change. */
   | { readonly kind: "refused"; readonly reason: string };
 
@@ -30,6 +32,7 @@ export type CanvasAnswer =
   | { readonly kind: "ok"; readonly body: string }
   | { readonly kind: "unreachable" }
   | { readonly kind: "full" }
+  | { readonly kind: "purged" }
   | { readonly kind: "refused"; readonly reason: string };
 
 export interface OpsTransport {
@@ -51,10 +54,10 @@ export interface SenderEvents {
   conflict?(page: string, ids: readonly string[]): void;
   /** Adds the server will not keep because its settings say never store ink. */
   notStored?(page: string, ids: readonly string[]): void;
-  /** Shows (a redo) of ink the Mac removed for good: it cannot come back, and the page lets it go. */
-  purged?(page: string, ids: readonly string[]): void;
   /** Entries refused for good; they stay listed until dismissed. */
   refused?(entries: readonly OutboxEntry[]): void;
+  /** The page was deleted for good on the Mac: these, all that waited for it, are dropped; they are not refusals to copy out. */
+  purged?(page: string, dropped: readonly OutboxEntry[]): void;
   /** Anything that changes the sync mark. */
   change?(): void;
   /** A canvas call the server took, with its reply's body. */
@@ -258,6 +261,9 @@ export class OutboxSender {
           this.#pump();
         }, backoffMs(this.#failures, this.#random()));
         break;
+      case "purged":
+        await this.#purge(entry.page);
+        break;
       case "refused":
         await this.#refuse([entry], [answer.reason]);
         this.#failures = 0;
@@ -296,6 +302,9 @@ export class OutboxSender {
           this.#pump();
         }, backoffMs(this.#failures, this.#random()));
         break;
+      case "purged":
+        await this.#purge(page);
+        break;
       case "too-large":
       case "refused":
         if (entries.length > 1) {
@@ -320,7 +329,6 @@ export class OutboxSender {
     const acked: string[] = [];
     const conflict: string[] = [];
     const notStored: string[] = [];
-    const purged: string[] = [];
     entries.forEach((e, i) => {
       const r = results[i];
       // A missing answer leaves the change queued; it goes again with the next batch.
@@ -334,10 +342,6 @@ export class OutboxSender {
       } else if (r.error === "ink-not-stored") {
         done.push(e);
         notStored.push(opId(e.op));
-      } else if (r.error === "purged") {
-        // A redo of ink removed for good: nothing to send again, nothing refused; the page lets the stroke go.
-        done.push(e);
-        purged.push(opId(e.op));
       } else {
         refused.push(e);
         reasons.push(r.message ?? r.error);
@@ -354,7 +358,21 @@ export class OutboxSender {
     if (acked.length > 0) this.#events.acked?.(page, acked);
     if (conflict.length > 0) this.#events.conflict?.(page, conflict);
     if (notStored.length > 0) this.#events.notStored?.(page, notStored);
-    if (purged.length > 0) this.#events.purged?.(page, purged);
+  }
+
+  /** Everything that waits for a page deleted for good goes, in one step: none of it can ever be sent. */
+  async #purge(page: string): Promise<void> {
+    const dropped = [...this.#queue, ...this.#refused].filter((e) => e.page === page);
+    this.#queue = this.#queue.filter((e) => e.page !== page);
+    this.#refused = this.#refused.filter((e) => e.page !== page);
+    for (const e of dropped) {
+      this.#text.delete(e.key);
+      this.#tried.delete(e.key);
+    }
+    this.#failures = 0;
+    this.#failure = null;
+    // Told first: the page reads what the store still holds of it, and clears that itself (purged-notes.ts).
+    this.#events.purged?.(page, dropped);
   }
 
   async #refuse(entries: readonly OutboxEntry[], reasons: readonly string[]): Promise<void> {

@@ -24,7 +24,7 @@ import { INK_ORIGINAL, type InkCap, type InkOriginal, isInkCap, MANIFEST_PATH, t
 import { type Applet, appletFile, buildApplet, readTree, servedManifest } from "./applet.ts";
 import { rangeResponse } from "./range.ts";
 import { nodeBlobFiles, openBlobStore } from "./blobs.ts";
-import { BACKUP_KEEP_MS, BACKUP_PREFIX, type ChangeLog, nodeLogFiles, openChangeLog } from "./changelog.ts";
+import { BACKUP_KEEP_MS, BACKUP_PREFIX, REMOVED_PREFIX, type ChangeLog, nodeLogFiles, openChangeLog } from "./changelog.ts";
 import { deviceRegistryAt, parseCommand, runDeviceCommand, takeExitWithParent, watchParent } from "./cli.ts";
 import { privateTextFile } from "./files.ts";
 import { DEFAULT_MATH_URL, mathDoor } from "./math.ts";
@@ -71,7 +71,8 @@ import { strokeFromJson } from "linje";
 import { createSectionStore } from "./sections.ts";
 import { createSectionsApi } from "./sections-api.ts";
 import { createCanvasStore } from "./canvas.ts";
-import { folderBytes, logBackup, startDailySweep, type StorageReport, storageReport } from "./storage.ts";
+import { derivedCleaner } from "./purge-derived.ts";
+import { erasedInkSize, folderBytes, logBackup, startDailySweep, type StorageReport, storageReport } from "./storage.ts";
 import { createCanvasApi } from "./canvas-api.ts";
 import { checkTypedClaim, createConverter, DEFAULT_CONVERT_TIMEOUT_MS } from "./convert.ts";
 import { type ConceptDoc, type EmbedSettings, indexFolder, makeEmbedder, meaningSearcher, meaningSwitch, type Meter, nodeIndexFiles, type Searcher, wordSearcher } from "./meaning.ts";
@@ -82,7 +83,7 @@ import { createCourse, createCourseApi, courseReader, nodeCourseFiles } from "./
 import { nodeFigureShelf } from "./course-figures.ts";
 import { localStatementsGraph } from "./set-text.ts";
 import { createTutorRoute, larareTutorMaker, TUTOR_MAX_CALLS_PER_DAY, tutorSessionFile, tutorWhoWords, type UnitPlace } from "./tutor-route.ts";
-import { createExplainersRoute, explainerSearchDocs, explainerVoiceStore, nodeExplainerFiles } from "./explainers.ts";
+import { createExplainersRoute, explainerSearchDocs, forgetNoteText, explainerVoiceStore, nodeExplainerFiles } from "./explainers.ts";
 import { createProjectsRoute, knownItems, tutorTalks } from "./projects.ts";
 import { createLibraryRoute } from "./library.ts";
 import { tutorChoice, tutorModel } from "lara-larare";
@@ -644,6 +645,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     search: (input) => searcher.search(input),
     changed: () => searcher.changed(),
     switched: (on) => searcher.switched(on),
+    forget: (gone) => searcher.forget(gone),
     status: () => searcher.status(),
     idle: () => searcher.idle(),
   };
@@ -745,8 +747,20 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       indexed: { notes: status.notes, concepts: status.concepts, pictures: status.pictures, updating: status.updating },
     };
   };
+  // What was made from a note, cleared once it is deleted for good; the tutor and the explainers are made below.
+  const explainerFiles = nodeExplainerFiles(join(options.dataDir, "explainers"));
+  let forgetTalks: (pages: ReadonlySet<string>) => Promise<void> = async () => undefined;
+  const cleanDerived = derivedCleaner({
+    dataDir: options.dataDir,
+    log: stores.sync.log,
+    search: { folder: embedded.ok && embedSettings !== null ? indexFolder(embedSettings.spec.model, embedSettings.dimensions) : null, forget: (gone) => search.forget(gone) },
+    tutor: (gone) => forgetTalks(gone),
+    explainers: (gone) => forgetNoteText(explainerFiles, gone),
+    say: log,
+  });
   const notebook = createNotebook({
     pages,
+    purged: () => void cleanDerived(),
     readings,
     reader,
     math,
@@ -869,9 +883,10 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     log,
     ...(tutorCost !== undefined ? { cost: tutorCost } : {}),
   });
+  forgetTalks = (gone) => tutor.forgetNotes(gone);
   // Explainers go through the tutor's own model, so its ledger and its daily cap count them too.
   const explainers = createExplainersRoute({
-    files: nodeExplainerFiles(join(options.dataDir, "explainers")),
+    files: explainerFiles,
     model: tutorAt === null ? null : liveExplainer.model,
     offReason: tutorOff,
     graph: tutorGraph,
@@ -1013,34 +1028,35 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   };
   const storage = (query?: URLSearchParams): Promise<StorageReport> =>
     storageReport({
-      backup: () => logBackup(join(options.dataDir, "log"), BACKUP_PREFIX, BACKUP_KEEP_MS),
+      backup: () => logBackup(join(options.dataDir, "log"), [BACKUP_PREFIX, REMOVED_PREFIX], BACKUP_KEEP_MS),
       ...(choice(query) !== null ? { preview: () => canvas.purgePreview(choice(query)!) } : {}),
       keptInk: () => canvas.keptInk(),
+      erasedInk: () => erasedInkSize(stores.sync.log.rows()),
       notes: () => ({ bytes: stores.sync.log.bytes(), pages: stores.sync.log.pages() }),
       pictures: () => blobKeys("canvas.region.state", (p) => (p.image as { blob?: unknown } | undefined)?.blob),
       previews: () => blobKeys("library.thumb", (p) => p.blob),
       explainers: () => folderBytes(join(options.dataDir, "explainers"), ".json"),
       titleOf: async (id) => (await pages.list()).find((p) => p.id === id)?.title ?? null,
     });
-  /** When the last compaction ran: the blobs it freed wait in a folder of that name. */
-  let lastCompact = now();
   // Once a day the Mac removes the kept ink that is due, and gives its bytes back to the disk (storage.ts).
   const sweep = startDailySweep({
     sweep: () => canvas.sweepInk(),
     compact: {
       reclaimable: () => stores.sync.log.reclaimable(),
       pending: () => stores.sync.log.purgePending(),
-      run: async () => {
-        const c = await stores.sync.log.compactPurged();
-        // The pictures and previews of what was deleted for good: set aside under the time of the log's own copy.
-        lastCompact = c.copiedAt ?? now();
-        return c;
+      // The pictures and previews of what was deleted for good: set aside under the time of the log's own copy, and gone with it.
+      run: () => stores.sync.log.compactPurged({ setAside: (blobs, at) => stores.sync.blobs.retire(blobs, at) }),
+      tidy: async () => {
+        await stores.sync.log.tidyCopies(async (named, at, keepMs) => {
+          if (stores.sync.blobs.hasAside()) await stores.sync.blobs.tidy(at, keepMs, named);
+        });
+        await cleanDerived();
       },
-      retire: async (blobs) => void (await stores.sync.blobs.retire(blobs, lastCompact)),
-      tidy: async () => void (await stores.sync.blobs.tidy(now(), BACKUP_KEEP_MS)),
     },
     log,
   });
+  // A purge the server stopped in the middle of clearing up after is finished now.
+  void cleanDerived();
   const floor = await openReplayFloor({ files: privateTextFile(join(options.dataDir, "replay.json")) });
   const listeners: ReturnType<typeof Bun.serve>[] = [];
   const watchers: FSWatcher[] = [];
@@ -1117,7 +1133,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     narration: createNarrationRoute({
       dir: join(resolve(options.dataDir), "rost"),
       // A made voice stays with its explainer: its narration is kept in the explainer's own file.
-      explainers: explainerVoiceStore(nodeExplainerFiles(join(options.dataDir, "explainers"))),
+      explainers: explainerVoiceStore(explainerFiles),
       env,
       clock: () => new Date(now()),
       log,

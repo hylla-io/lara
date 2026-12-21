@@ -3,7 +3,7 @@ import { DEFAULT_PROJECT } from "parm";
 import type { SearchHit } from "./canvas-api.ts";
 import {
   ALL, BIN_PAGE, binIntro, binSlice, changedWords, showMoreWords, isBlankNote, newNoteTitle, chosenWords, compareNotes, emptyWords, foundWords, gridMove, libraryHref, needsThumb, type Note, noteCounts, noteHref, noteName, notesOf, parseLibrary, parseViewPrefs, placeName, placeOf, searchNotes,
-  continueOf, purgeFailWords, purgeWords, shelfList, shelfOf, sideProjects, stillShown, titleMatches, toggled, unusedFirstPage, viewPrefsText, wordsOf,
+  continueOf, parseDevices, purgeFailWords, purgeWords, shelfList, shelfOf, sideProjects, stillShown, titleMatches, toggled, unusedFirstPage, viewPrefsText, wordsOf,
 } from "./library-data.ts";
 import { parseProjects } from "./projects-data.ts";
 
@@ -207,8 +207,8 @@ test("Continue: the note last opened here while it is live, else the most recent
 });
 
 test("Recently deleted claims no days: the Mac keeps every deleted note and project until it is restored", () => {
-  expect(binIntro(false)).toBe("Deleted notes and projects stay here until you restore them.");
-  expect(binIntro(true)).toBe("Deleted notes and projects stay here until you restore them. A deleted project's notes stay in Notes.");
+  expect(binIntro(false)).toBe("Deleted notes and projects stay here until you restore them or delete them for good.");
+  expect(binIntro(true)).toBe("Deleted notes and projects stay here until you restore them or delete them for good. A deleted project's notes stay in Notes.");
   for (const w of [binIntro(false), binIntro(true)]) expect(w).not.toMatch(/\d|days?\b/);
 });
 
@@ -229,11 +229,39 @@ test("a blank note (no ink, no kept preview) is told apart from one whose previe
 });
 
 test("Delete for good asks once, in plain words, what goes, from where, and that it cannot be undone", () => {
-  expect(purgeWords({ kind: "note", strokes: 12 })).toBe("This note and its 12 strokes are removed from this Mac and every device. This cannot be undone.");
-  expect(purgeWords({ kind: "note", strokes: 1 })).toBe("This note and its one stroke are removed from this Mac and every device. This cannot be undone.");
-  expect(purgeWords({ kind: "note", strokes: 0 })).toBe("This note is removed from this Mac and every device. This cannot be undone.");
-  expect(purgeWords({ kind: "note", strokes: 12_400 })).toContain("12,400 strokes");
-  expect(purgeWords({ kind: "project" })).toBe("This project is removed from this Mac and every device. Its notes stay, in Notes. This cannot be undone.");
+  const now = new Date(2027, 1, 9, 12, 30).getTime();
+  const alone = { devices: [], now };
+  expect(purgeWords({ kind: "note", strokes: 12, removed: now }, alone)).toEqual([
+    "This note and its 12 strokes leave Lära on your Mac now, and your other devices when they next sync. This cannot be undone.",
+    "Ink written on another device and not synced yet is lost too.",
+    "Your Mac keeps a safety copy for about a month.",
+  ]);
+  expect(purgeWords({ kind: "note", strokes: 1, removed: now }, alone)[0]).toContain("This note and its one stroke leave Lära");
+  expect(purgeWords({ kind: "note", strokes: 0, removed: now }, alone)[0]).toStartWith("This note leaves Lära on your Mac now,");
+  expect(purgeWords({ kind: "note", strokes: 12_400, removed: now }, alone)[0]).toContain("12,400 strokes");
+  expect(purgeWords({ kind: "project" }, alone)).toEqual([
+    "This project leaves Lära on your Mac now, and your other devices when they next sync. Its notes stay, in Notes. This cannot be undone.",
+    "Your Mac keeps a safety copy for about a month.",
+  ]);
+  // A device not heard from since the note was deleted is named, with since when; one heard from after it is not.
+  const at = (month: number, day: number, h = 0, m = 0, year = 2027): number => new Date(year, month, day, h, m).getTime();
+  const devices = parseDevices([
+    { id: "a", label: "iPad", pairedAt: 1, revoked: false, lastSeen: at(1, 9, 9, 5) },
+    { id: "b", label: "iPhone", pairedAt: 1, revoked: false, lastSeen: at(1, 9, 11) },
+    { id: "c", label: "Old iPad", pairedAt: 1, revoked: true, lastSeen: 5 },
+    { id: "d", label: "", revoked: false },
+    7,
+  ]);
+  expect(devices.map((d) => d.label)).toEqual(["iPad", "iPhone"]);
+  const removed = at(1, 9, 10);
+  const ask = (list: typeof devices) => purgeWords({ kind: "note", strokes: 2, removed }, { devices: list, now });
+  expect(ask(devices)[1]).toBe("Ink written on another device and not synced yet is lost too. iPad has not synced since 09:05 today.");
+  expect(ask(devices)[2]).toBe("Your Mac keeps a safety copy for about a month. ro's own record on a paired device keeps it longer.");
+  expect(ask([{ label: "iPad", seen: at(1, 8, 23) }])[1]).toEndWith("iPad has not synced since yesterday.");
+  expect(ask([{ label: "iPad", seen: at(0, 3) }, { label: "iPhone", seen: null }])[1]).toEndWith("iPad has not synced since 3 January. iPhone has not synced yet.");
+  expect(ask([{ label: "iPad", seen: at(11, 30, 0, 0, 2026) }])[1]).toEndWith("since 30 December 2026.");
+  expect(ask(["A", "B", "C", "D", "E"].map((label) => ({ label, seen: null })))[1]).toEndWith("C has not synced yet. 2 more devices have not synced either.");
+  expect(parseDevices({ error: "x" })).toEqual([]);
   expect(purgeFailWords(null, null)).toBe("Lära on your Mac is not answering, so nothing was deleted. Try again when it is back.");
   expect(purgeFailWords(404, "not-found")).toBe("That is not in Recently deleted any more.");
   expect(purgeFailWords(409, "page-live")).toBe("That is not deleted any more, so it was kept.");

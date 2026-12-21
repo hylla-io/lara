@@ -4,7 +4,7 @@ import type { Entry, Json } from "./entry.ts";
 import { changeOf, readChange } from "./kinds.ts";
 import { pageLives } from "./page-life.ts";
 import { pageRowsOf, foldPageListOf } from "./board.ts";
-import { asStub, ownerOf, purgedOwners, stubPurgedOwners } from "./purge.ts";
+import { asStub, lostNotes, ownerOf, purgedOwners, stubPurgedOwners } from "./purge.ts";
 
 let n = 0;
 const e = (kind: string, payload: Record<string, Json>, o: Partial<Entry> = {}): LoggedEntry => {
@@ -46,6 +46,32 @@ test("a purge is the last word on a page's life, whatever its order among remove
   const list = foldPageListOf([e("page.create", { page: "alg", title: "Algebra" }), rm, purge, restore, e("page.create", { page: "bio", title: "Biology" })]);
   expect(list.pages.map((p) => p.id)).toEqual(["bio"]);
   expect(list.removed).toEqual([]);
+  // Its id is given, so a device can clear what it keeps of it.
+  expect(list.purged).toEqual(["alg"]);
+});
+
+test("a page of stubs alone, whose purge has not been pulled yet, is in no list: never a blank note named by its id", () => {
+  const stubs = [e("purged", { page: "alg" }), e("purged", { page: "alg" })];
+  const bio = e("page.create", { page: "bio", title: "Biology" });
+  expect(foldPageListOf([...stubs, bio])).toMatchObject({ pages: [{ id: "bio" }], removed: [], purged: [] });
+  // One real entry among them, and it is a page.
+  expect(foldPageListOf([...stubs, e("stroke.add", { page: "alg", stroke: { v: 1, id: "s1" } })]).pages.map((p) => p.id)).toEqual(["alg"]);
+});
+
+test("a purge says which writes the Mac held; what this device wrote past them is lost, told by note and strokes", () => {
+  const add = (page: string, id: string, device: string, seq: number) => e("stroke.add", { page, stroke: { v: 1, id } }, { device, seq });
+  const made = e("page.create", { page: "alg", title: "Algebra" }, { device: "mac-page", seq: 1 });
+  const held = add("alg", "s1", "ipad", 4);
+  const late = [add("alg", "s2", "ipad", 5), add("alg", "s3", "ipad", 6), e("section.add", { page: "alg", section: "t" }, { device: "ipad", seq: 7 })];
+  const purge = e("page.purge", { page: "alg", upto: { "mac-page": 1, ipad: 4 } });
+  expect(readChange("page.purge", purge.entry.payload)).toMatchObject({ upto: { "mac-page": 1, ipad: 4 } });
+  expect(lostNotes([made, held, ...late, purge])).toEqual([{ page: "alg", title: "Algebra", strokes: 2 }]);
+  // Nothing past it, another note, a view or a preview: nothing lost.
+  expect(lostNotes([made, held, purge, add("bio", "s9", "ipad", 8), e("canvas.view.set", { page: "alg" }, { device: "ipad", seq: 9 })])).toEqual([]);
+  // Once they are stubs there is nothing more to say, so it is told once.
+  expect(lostNotes(stubPurgedOwners([made, held, ...late, purge]))).toEqual([]);
+  // A device the Mac had never heard from: all it wrote is lost.
+  expect(lostNotes([add("alg", "n1", "phone", 1), purge])).toEqual([{ page: "alg", title: null, strokes: 1 }]);
 });
 
 test("a device's board: every entry of what a purge names becomes its stub, the purge stays, everything else is the same object", () => {

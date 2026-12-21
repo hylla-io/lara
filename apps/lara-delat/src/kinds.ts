@@ -199,8 +199,8 @@ export type Change =
       readonly meta?: ChangeMeta;
     }
   | { readonly kind: "page.restore"; readonly v: 1; readonly page: string; readonly meta?: ChangeMeta }
-  /** A removed page deleted for good (purge.ts). */
-  | { readonly kind: "page.purge"; readonly v: 1; readonly page: string; readonly meta?: ChangeMeta }
+  /** A removed page deleted for good (purge.ts); upto as in page.remove: the writes the Mac held, so a device can say which of its own never reached it. */
+  | { readonly kind: "page.purge"; readonly v: 1; readonly page: string; readonly upto?: Readonly<Record<string, number>>; readonly meta?: ChangeMeta }
   /** A removed project deleted for good (purge.ts). */
   | { readonly kind: "project.purge"; readonly v: 1; readonly project: string; readonly meta?: ChangeMeta }
   /** What is left of an entry of a page or project deleted for good: exactly one of page and project. */
@@ -399,13 +399,13 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       if (typeof p.title !== "string" || p.title.length > MAX_TITLE) throw new ContractError(kind + ": title must be text of at most " + MAX_TITLE + " characters");
       return withMeta({ kind, v: 1, page: page(p), title: p.title, ...(p.base !== undefined ? { base: readBase(p.base, kind) } : {}) }, meta(p.meta));
     }
-    case "page.remove": {
+    case "page.remove":
+    case "page.purge": {
       const p = exactKeys(payload, kind, ["v", "page"], ["upto", "meta"]);
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       return withMeta({ kind, v: 1, page: page(p), ...(p.upto !== undefined ? { upto: readUpto(p.upto, kind) } : {}) }, meta(p.meta));
     }
-    case "page.restore":
-    case "page.purge": {
+    case "page.restore": {
       const p = exactKeys(payload, kind, ["v", "page"], ["meta"]);
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       return withMeta({ kind, v: 1, page: page(p) }, meta(p.meta));

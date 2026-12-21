@@ -8,13 +8,17 @@
  *
  * The sweep: once a day the Mac removes the kept ink that is due (canvas.ts sweepInk), then, when the purged strokes'
  * bytes are worth it, gives them back to the disk (changelog.ts compactPurged). A page or project deleted for good
- * makes the compaction due whatever its size; the pictures and previews only its lines named are then set aside with
- * the log's own copy (blobs.ts retire) and go when that copy does. The clock and the timer are given, so a
- * test runs a day with no wait.
+ * makes the compaction due whatever its size; the pictures and previews only its lines named are set aside with
+ * the log's own copy (blobs.ts retire). Every day the copies 30 days old go, and those pictures with them (tidy). The
+ * clock and the timer are given, so a test runs a day with no wait.
+ *
+ * - erasedInk: the ink undo or the eraser hid (lara-delat erasedGroups). It stays in the log, on every page, whatever
+ *   the choices above: no sweep takes it, and it counts toward none of them. Its size is said so nobody has to guess.
  */
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import type { InkCap, InkOriginal } from "lara-delat";
+import { erasedGroups, type InkCap, type InkOriginal } from "lara-delat";
+import type { IndexRow } from "./changelog.ts";
 
 /** The bytes and the number of files in a folder (not its subfolders); 0 for a folder that is not there. */
 export async function folderBytes(dir: string, end = ""): Promise<{ bytes: number; count: number }> {
@@ -46,29 +50,50 @@ export interface StorageReport {
     readonly bytes: number;
     readonly pinnedBytes: number;
     readonly sections: number;
-    /** Erased ink (undone or rubbed out) kept by the same rules: part of bytes. */
-    readonly erasedBytes: number;
-    readonly erasedStrokes: number;
     readonly cap: InkCap;
     readonly original: InkOriginal;
     /** When the next kept ink goes by the kept time, and from which note; null when none will. */
     readonly next: { readonly at: number; readonly page: string; readonly title: string } | null;
   };
+  /** Ink undone or rubbed out, part of notes: never removed by a choice here, and no part of keptInk. */
+  readonly erasedInk?: { readonly bytes: number; readonly strokes: number };
   readonly notes: { readonly bytes: number; readonly pages: number };
   readonly pictures: { readonly bytes: number };
   readonly previews: { readonly bytes: number };
   readonly explainers: { readonly bytes: number; readonly count: number };
-  /** The change log as it was before the last time removed ink was given back, kept for a while (changelog.ts). */
+  /** The change log as it was before removed ink and deleted notes were given back, kept for a while (changelog.ts). */
   readonly backup: { readonly bytes: number; readonly until: number } | null;
-  /** With ?original=&cap=: what those choices would remove now (erased: strokes of erased ink, when any). */
-  readonly preview?: { readonly sections: number; readonly bytes: number; readonly erased?: number };
+  /** With ?original=&cap=: what those choices would remove now. */
+  readonly preview?: { readonly sections: number; readonly bytes: number };
 }
 
-/** The copy of the change log a compaction kept in the log folder (changelog.ts BACKUP_PREFIX): its size and when it may go. */
-export async function logBackup(dir: string, prefix: string, keepMs: number): Promise<{ bytes: number; until: number } | null> {
+/** The bytes and strokes of the ink undo or the eraser hid, on every page the log still holds, from its index alone. */
+export function erasedInkSize(rows: readonly IndexRow[]): { bytes: number; strokes: number } {
+  const byPage = new Map<string, IndexRow[]>();
+  const size = new Map<string, number>();
+  for (const r of rows) {
+    if (r.page === null || !r.kind.startsWith("stroke.")) continue;
+    const list = byPage.get(r.page);
+    if (list === undefined) byPage.set(r.page, [r]);
+    else list.push(r);
+    if (r.kind === "stroke.add") for (const t of r.targets) if (!size.has(t)) size.set(t, r.bytes);
+  }
+  let bytes = 0;
+  let strokes = 0;
+  for (const [page, list] of byPage) {
+    for (const g of erasedGroups(list, page)) {
+      strokes += g.ids.length;
+      for (const id of g.ids) bytes += size.get("stroke:" + page + "/" + id) ?? 0;
+    }
+  }
+  return { bytes, strokes };
+}
+
+/** The copies of the change log compactions kept in the log folder (changelog.ts BACKUP_PREFIX, REMOVED_PREFIX): their size and when the last may go. */
+export async function logBackup(dir: string, prefixes: readonly string[], keepMs: number): Promise<{ bytes: number; until: number } | null> {
   let names: string[];
   try {
-    names = (await readdir(dir)).filter((n) => n.startsWith(prefix));
+    names = (await readdir(dir)).filter((n) => prefixes.some((p) => n.startsWith(p)));
   } catch {
     return null;
   }
@@ -77,7 +102,7 @@ export async function logBackup(dir: string, prefix: string, keepMs: number): Pr
   for (const n of names) {
     try {
       bytes += (await stat(join(dir, n))).size;
-      const at = Number(n.slice(prefix.length));
+      const at = Number(n.slice(prefixes.find((p) => n.startsWith(p))!.length));
       until = Math.max(until, Number.isSafeInteger(at) ? at + keepMs : 0);
     } catch {
       // Gone since it was listed.
@@ -87,16 +112,9 @@ export async function logBackup(dir: string, prefix: string, keepMs: number): Pr
 }
 
 export interface StorageDeps {
-  readonly keptInk: () => Promise<{
-    readonly keptBytes: number;
-    readonly pinnedBytes: number;
-    readonly sections: number;
-    readonly erasedBytes: number;
-    readonly erasedStrokes: number;
-    readonly cap: InkCap;
-    readonly original: InkOriginal;
-    readonly next: { readonly at: number; readonly page: string } | null;
-  }>;
+  readonly keptInk: () => Promise<{ readonly keptBytes: number; readonly pinnedBytes: number; readonly sections: number; readonly cap: InkCap; readonly original: InkOriginal; readonly next: { readonly at: number; readonly page: string } | null }>;
+  /** Left out of the report when absent. */
+  readonly erasedInk?: () => { readonly bytes: number; readonly strokes: number };
   readonly notes: () => { readonly bytes: number; readonly pages: number };
   readonly pictures: () => Promise<number>;
   readonly previews: () => Promise<number>;
@@ -104,7 +122,7 @@ export interface StorageDeps {
   /** A page's name, or null when the page has none (the id is said then). */
   readonly titleOf: (page: string) => Promise<string | null>;
   readonly backup?: () => Promise<{ readonly bytes: number; readonly until: number } | null>;
-  readonly preview?: () => Promise<{ readonly sections: number; readonly bytes: number; readonly erased?: number }>;
+  readonly preview?: () => Promise<{ readonly sections: number; readonly bytes: number }>;
 }
 
 export async function storageReport(deps: StorageDeps): Promise<StorageReport> {
@@ -112,7 +130,8 @@ export async function storageReport(deps: StorageDeps): Promise<StorageReport> {
   const next = k.next === null ? null : { at: k.next.at, page: k.next.page, title: (await deps.titleOf(k.next.page)) ?? k.next.page };
   return {
     v: 1,
-    keptInk: { bytes: k.keptBytes, pinnedBytes: k.pinnedBytes, sections: k.sections, erasedBytes: k.erasedBytes, erasedStrokes: k.erasedStrokes, cap: k.cap, original: k.original, next },
+    keptInk: { bytes: k.keptBytes, pinnedBytes: k.pinnedBytes, sections: k.sections, cap: k.cap, original: k.original, next },
+    ...(deps.erasedInk !== undefined ? { erasedInk: deps.erasedInk() } : {}),
     notes: deps.notes(),
     pictures: { bytes: pictures },
     previews: { bytes: previews },
@@ -147,15 +166,14 @@ export function startDailySweep(o: {
   readonly sweep: () => Promise<number>;
   /**
    * The purged bytes compaction would give back, and the compaction itself; absent: no compaction. pending: a page or
-   * project deleted for good waits for it (then it runs whatever the bytes). retire: the blobs a compaction freed, set
-   * aside with the log's copy made at that time; tidy: what was set aside longer ago than the copy is kept goes.
+   * project deleted for good waits for it (then it runs whatever the bytes). tidy: the safety copies old enough go, every
+   * day, whether or not anything was compacted.
    */
   readonly compact?: {
     readonly reclaimable: () => number;
     readonly pending?: () => boolean;
-    readonly run: () => Promise<{ readonly before: number; readonly after: number; readonly waitUntil?: number; readonly blobs?: readonly string[] }>;
-    readonly retire?: (blobs: readonly string[]) => Promise<void>;
-    readonly tidy?: () => Promise<void>;
+    readonly run: () => Promise<{ readonly before: number; readonly after: number; readonly waitUntil?: number }>;
+    readonly tidy?: () => Promise<unknown>;
   };
   readonly timer?: SweepTimer;
   readonly every?: number;
@@ -173,11 +191,15 @@ export function startDailySweep(o: {
       if (o.compact !== undefined && (o.compact.reclaimable() >= COMPACT_AT_BYTES || o.compact.pending?.() === true)) {
         const c = await o.compact.run();
         if (c.waitUntil === undefined) o.log("lara-server: the change log gave back " + Math.max(0, c.before - c.after) + " bytes of removed ink");
-        if (c.blobs !== undefined && c.blobs.length > 0) await o.compact.retire?.(c.blobs);
       }
-      await o.compact?.tidy?.();
     } catch (e) {
       o.log("lara-server: the daily sweep of kept ink failed: " + (e as Error).message);
+    }
+    try {
+      // Apart from the rest: old safety copies go on their day whatever became of today's compaction.
+      await o.compact?.tidy?.();
+    } catch (e) {
+      o.log("lara-server: the old safety copies could not be cleared: " + (e as Error).message);
     }
   };
   const runNow = (): Promise<void> => (running ??= once().finally(() => (running = null)));

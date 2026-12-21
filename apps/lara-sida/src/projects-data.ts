@@ -11,7 +11,7 @@ import {
 
 export const API_PROJECTS = "/api/projects";
 export const API_PROJECTS_ENTRY = "/api/projects/entry";
-/** Delete for good: a deleted project, from the Mac and every device (lara-delat purge.ts); its notes stay, in Notes. */
+/** Delete for good: a deleted project, out of Lära on the Mac and on every device (lara-delat purge.ts); its notes stay, in Notes. */
 export const purgeProjectPath = (id: string): string => "/api/projects/" + encodeURIComponent(id) + "/purge";
 
 export interface Counts {

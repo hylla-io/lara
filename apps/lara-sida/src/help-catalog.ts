@@ -176,8 +176,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Projects and notes: move, pin, search, delete, and restore from Recently deleted.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "8a94bca19e11f5c1046000c4116c21d930d786fd7db4b8ea2a19fa3fd69c01eb",
-    "estimateMs": 50013,
+    "hash": "3d3b5740ea33869b33cb9cc554128f83eb17c7e4a38137d76e3cbe8447d634d8",
+    "estimateMs": 49286,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -212,8 +212,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "Delete takes a note away at once."
       },
       {
-        "title": "Deleted notes wait 30 days in Recently deleted",
-        "say": "Deleted notes wait 30 days in Recently deleted. Tap Restore. The note is back in its project."
+        "title": "Deleted notes wait in Recently deleted",
+        "say": "Deleted notes wait in Recently deleted. Tap Restore. The note is back in its project."
       }
     ]
   },

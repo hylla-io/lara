@@ -36,6 +36,8 @@ body.library{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sa
 .lib-bin-h{margin:var(--space-4) 0 var(--space-1)}
 .lib-bin-h:first-child{margin-top:0}
 .lib-bin-none{padding:var(--space-3) 0}
+.lib-bin-more{padding:var(--space-3) 0}
+.lib-bin-more .btn{min-height:44px}
 .lib-proj-new .i{color:var(--ink-3)}
 .lib-proj-form{margin:var(--space-1) 0;align-items:center}
 .lib-proj-form input{min-height:40px}

@@ -149,14 +149,15 @@ answer holds are read from the file.
 
 - `GET /api/pages` → 200 `{ pages: PageSummary[], removed: RemovedPage[] }`, newest first. `PageSummary` is
   `{ id, title, created, updated, strokes }` (times in epoch ms, strokes = visible count); `RemovedPage` is a
-  `PageSummary` with `removed`, when it was deleted (epoch ms), latest deleted first. The page shows the removed ones
-  of the last 30 days under Recently deleted, at the foot of the Library's projects (and under ≡ › More inside a note). The applet's own server answers the same (applet-api.ts).
+  `PageSummary` with `removed`, when it was deleted (epoch ms), latest deleted first. The page shows every removed one
+  under Recently deleted, at the foot of the Library's projects, newest first, a page of rows at a time: this server
+  keeps a removed page's entries, so none is left out. The applet's own server answers the same (applet-api.ts).
 - `POST /api/pages`, body `{ title?: string }` → 200 `{ page: PageSummary }`; 400 `bad-request`; 507 `full`.
 - `POST /api/pages/<id>/rename`, body `{ title: string }` → 200 `{ page }`; 400 `bad-request`; 404 `not-found`.
-- `POST /api/pages/<id>/remove`, no body → 200 `{ ok: true }`; 404 `not-found`. Writes one `page.remove`
+- `POST /api/pages/<id>/remove`, no body (an empty body is taken; any body is not read) → 200 `{ ok: true }`; 404 `not-found`. Writes one `page.remove`
   entry with `upto` (below); the page leaves `pages` for `removed`, and its strokes stay in the log. The page
   sends this at once and offers Undo, which is a restore.
-- `POST /api/pages/<id>/restore`, no body → 200 `{ ok: true }`; 404 `not-found` when no removed page has the id.
+- `POST /api/pages/<id>/restore`, no body (an empty body is taken; any body is not read) → 200 `{ ok: true }`; 404 `not-found` when no removed page has the id.
   Writes one `page.restore` entry.
 - `GET /api/pages/<id>/erased` → 200 `{ page, erased: [{ id, time, ids }] }`: the page's hides still standing from the
   last 30 days, newest first; `id` is the hide entry's, `ids` the strokes it hid that no later show brought back
@@ -1206,7 +1207,7 @@ removed, its pages show in Notes; a restore brings back every one not moved sinc
 {
   "v": 1,
   "projects": [Project, ...],          // live, in order; Notes always there; archived ones flagged "archived": true
-  "removed": [RemovedProject, ...],    // latest first; "removed" is when (epoch ms); the page keeps them 30 days under "Recently deleted"
+  "removed": [RemovedProject, ...],    // latest first; "removed" is when (epoch ms); the page lists every one under "Recently deleted"
   "placed": { "page:p1": "math" },     // only the items some move placed
   "pins": { "math": ["calculus"] },    // course tracks pinned to a project
   "counts": { "notes": { "page": 3, "explainer": 1, "tutor-talk": 2, "course-track": 0 }, ... },  // every live project

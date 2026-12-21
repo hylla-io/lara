@@ -30,6 +30,8 @@ import {
   inkKept,
   type KeepPlan,
   keepPlan,
+  keptSince,
+  KIND_PAGE_RESTORE,
   type KeptSection,
   isChangeKind,
   isPageId,
@@ -242,8 +244,11 @@ export function createCanvasStore(options: {
     // A device's clock may be behind: a section's converted time counts from no earlier than the newest time the Mac
     // itself had written before that result arrived (its arrival is later than that), so a wrong clock never ages ink.
     const floors = new Map<number, number>();
+    /** Each page's last restore, by the same floor: a restore gives its kept ink the full time again (keptSince). */
+    const restored = new Map<string, number>();
     let macTime = 0;
     for (const r of rows) {
+      if (r.kind === KIND_PAGE_RESTORE && r.page !== null) restored.set(r.page, Math.max(restored.get(r.page) ?? 0, r.time, macTime));
       if (r.page !== null && CANVAS_KINDS.has(r.kind)) lastAt.set(r.page, r.at);
       if (r.kind === "stroke.add") for (const t of r.targets) if (!bytes.has(t)) bytes.set(t, inkBytes(r));
       if (r.kind === "canvas.region.state" && r.time < macTime) floors.set(r.at, macTime);
@@ -266,7 +271,7 @@ export function createCanvasStore(options: {
         if (r.result?.kind === "image" && (r.image === undefined || (options.blobHeld !== undefined && !options.blobHeld(r.image.blob)))) continue;
         let n = 0;
         for (const id of r.strokeIds) n += bytes.get("stroke:" + page + "/" + id) ?? 0;
-        out.push({ page, region: r.id, converted: r.converted!, bytes: n, pinned: r.keepInk === true });
+        out.push({ page, region: r.id, converted: r.converted!, since: keptSince({ converted: r.converted!, reconverted: r.reconverted, restored: restored.get(page) }), bytes: n, pinned: r.keepInk === true });
         strokes.set(page + "/" + r.id, r.strokeIds);
       }
     }

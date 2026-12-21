@@ -4384,7 +4384,7 @@ const canvasNote = el("p", { class: "small muted", attrs: { id: "canvas-note" } 
 canvasNote.hidden = true;
 const convertViewButton = el("button", { class: "btn", text: "Convert everything in view", attrs: { type: "button", id: "convert-view" } });
 const clearButton = el("button", { class: "btn quiet danger", text: "Clear this page", attrs: { type: "button", id: "clear-page", "aria-expanded": "false", "aria-controls": "clear-ask" } });
-// Deletes this page at once, with Undo (deletePage); it stays under Recently deleted for 30 days.
+// Deletes this page at once, with Undo (deletePage); it stays under Recently deleted until it is restored.
 const deleteHereButton = el("button", { class: "btn quiet danger", text: "Delete this page", attrs: { type: "button", id: "page-delete-here" } });
 const clearQuestionLine = el("p", { attrs: { id: "clear-question" } });
 const clearAsk = el("div", { class: "note bad clear-ask", attrs: { id: "clear-ask", role: "group", "aria-labelledby": "clear-question" } }, [

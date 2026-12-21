@@ -123,6 +123,43 @@ test("a page in the trash keeps its kept ink, and a picture keeps its ink until 
   expect(await s.canvas.sweepInk()).toBe(1);
   expect(await purged(s.log)).toEqual(["pic"]);
   expect(await pages.restore(p.id)).toBe(true);
+  // Restored past its kept time: the restore gives it the full day again, then it goes.
+  expect(await s.canvas.sweepInk()).toBe(0);
+  s.clock.t += DAY_MS;
+  expect(await s.canvas.sweepInk()).toBe(1);
+});
+
+test("a page restored late gives its kept ink the full time again: restored on day 45, nothing goes until day 75", async () => {
+  const s = await setup({ guard: { afterStartMs: 0, holdMs: 0 } });
+  const pages = createPageStore({ log: s.log, now: () => s.clock.t, newId: s.newId });
+  const day0 = s.clock.t;
+  const p = await pages.create({ title: "Late" });
+  await s.section(p.id, "kept");
+  s.clock.t = day0 + 1 * DAY_MS;
+  expect(await pages.remove(p.id)).toBe(true);
+  // In the trash past the kept time (30 days, the default): its ink waits.
+  s.clock.t = day0 + 45 * DAY_MS;
+  expect(await s.canvas.sweepInk()).toBe(0);
+  expect(await pages.restore(p.id)).toBe(true);
+  // Restored on day 45: not purged at the next sweep, nor on any day before 75.
+  expect(await s.canvas.sweepInk()).toBe(0);
+  expect((await s.canvas.keptInk()).next).toEqual({ at: day0 + 75 * DAY_MS, page: p.id, region: "kept" });
+  s.clock.t = day0 + 75 * DAY_MS - 1;
+  expect(await s.canvas.sweepInk()).toBe(0);
+  s.clock.t = day0 + 75 * DAY_MS;
+  expect(await s.canvas.sweepInk()).toBe(1);
+  expect(await purged(s.log)).toEqual(["kept"]);
+});
+
+test("a convert again restarts the kept time of a section's ink", async () => {
+  const s = await setup({ guard: { afterStartMs: 0, holdMs: 0 } });
+  const day0 = s.clock.t;
+  await s.section("p1", "a");
+  s.clock.t = day0 + 20 * DAY_MS;
+  await s.canvas.setState("p1", "a", { state: "converted", result: { kind: "text", text: "again" }, by: "reader" });
+  s.clock.t = day0 + 49 * DAY_MS;
+  expect(await s.canvas.sweepInk()).toBe(0);
+  s.clock.t = day0 + 50 * DAY_MS;
   expect(await s.canvas.sweepInk()).toBe(1);
 });
 

@@ -231,12 +231,19 @@ export function createNotebook(deps: NotebookDeps): Notebook {
   const post = async (path: string, raw: string): Promise<Response | null> => {
     if (path.startsWith(API_MATH)) return math(path.slice(API_MATH.length), raw);
     let body: unknown;
+    let isJson = true;
     try {
       body = JSON.parse(raw);
     } catch {
-      return problem(400, "bad-request", "the body is not JSON");
+      isJson = false;
     }
     try {
+      // Remove and restore read no body: one sent without a body (or with any) is answered the same.
+      const remove = /^\/api\/pages\/([^/]+)\/remove$/.exec(path);
+      if (remove) return (await deps.pages.remove(remove[1]!)) ? json(200, { ok: true }) : problem(404, "not-found", "no page has this id");
+      const restore = /^\/api\/pages\/([^/]+)\/restore$/.exec(path);
+      if (restore) return (await deps.pages.restore(restore[1]!)) ? json(200, { ok: true }) : problem(404, "not-found", "no deleted page has this id");
+      if (!isJson) return problem(400, "bad-request", "the body is not JSON");
       if (path === API_PAGES) {
         if (!isRecord(body)) return problem(400, "bad-request", "send a JSON object");
         const page = await deps.pages.create(body.title === undefined ? {} : { title: body.title as string });
@@ -248,10 +255,6 @@ export function createNotebook(deps: NotebookDeps): Notebook {
         const page = await deps.pages.rename({ id: rename[1]!, title: body.title as string });
         return page === null ? problem(404, "not-found", "no page has this id") : json(200, { page });
       }
-      const remove = /^\/api\/pages\/([^/]+)\/remove$/.exec(path);
-      if (remove) return (await deps.pages.remove(remove[1]!)) ? json(200, { ok: true }) : problem(404, "not-found", "no page has this id");
-      const restore = /^\/api\/pages\/([^/]+)\/restore$/.exec(path);
-      if (restore) return (await deps.pages.restore(restore[1]!)) ? json(200, { ok: true }) : problem(404, "not-found", "no deleted page has this id");
       const show = /^\/api\/pages\/([^/]+)\/show$/.exec(path);
       if (show) {
         if (!isRecord(body)) return problem(400, "bad-request", "send { ids }");

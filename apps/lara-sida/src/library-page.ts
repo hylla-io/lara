@@ -9,7 +9,7 @@
  * A note's ⋯ (or a long press, or a right click, or the context menu key) holds Rename, Move to
  * project…, Duplicate, Pin and Delete. A delete is written at once (page.remove, as the notebook
  * writes it) and Undo restores it (page.restore); a deleted note, and a deleted project, stays under
- * "Recently deleted" at the foot of the side column for 30 days, with Restore. Select chooses several
+ * "Recently deleted" at the foot of the side column, with Restore, until it is restored (the Mac keeps every one). Select chooses several
  * to move or delete. A tile dragged onto a project moves it there. The keyboard reaches all of it:
  * arrows move in the grid, Enter opens, F2 renames, Delete deletes with Undo.
  *
@@ -23,15 +23,15 @@ import { API_PAGES, parsePageReply, removePagePath, renameBody, renamePath } fro
 import { canvasPath, parseCanvas, parseSearch, parseSettings, searchPath } from "./canvas-api.ts";
 import { PAPER_KEY, parsePaper, SETTINGS_KEY } from "./canvas-prefs.ts";
 import { parseShowModes, SHOW_KEY, shownAs } from "./canvas-regions.ts";
-import { type DeletedPage, LAST_PAGE_KEY, parsePagesAnswer, recentlyDeletedPages, restorePagePath } from "./page-safety.ts";
+import { type DeletedPage, deletedAgoWords, deletedPages, LAST_PAGE_KEY, parsePagesAnswer, restorePagePath } from "./page-safety.ts";
 import { canvasColours, inkColour } from "./canvas-look.ts";
 import { canvasIcon } from "./canvas-icons.ts";
 import { deviceKeep } from "./device-keep.ts";
 import { type Answer, announce, el, getJson, ok, postJson, reducedMotion, sendJson } from "./dom.ts";
 import {
-  ALL, API_LIBRARY, API_LIBRARY_PIN, API_LIBRARY_THUMB, binIntro, changedWords, chosenWords, continueOf, duplicatePath, EMPTY_LIBRARY, emptyWords, type Found, foundWords, goesWords, gridMove, isBlankNote, type Layout, LAYOUT_WORDS, type LibraryInfo,
+  ALL, API_LIBRARY, API_LIBRARY_PIN, API_LIBRARY_THUMB, BIN_PAGE, binIntro, binSlice, changedWords, chosenWords, continueOf, duplicatePath, EMPTY_LIBRARY, emptyWords, type Found, foundWords, gridMove, isBlankNote, type Layout, LAYOUT_WORDS, type LibraryInfo,
   libraryHref, needsThumb, type Note, noteCounts, noteName, noteHref, notesOf, notesWords, parseLibrary, parseViewPrefs, PLACE_KEY, placeName, placeOf, searchNotes, shelfList, shelfOf, sideProjects, type SortBy, SORT_WORDS,
-  stillShown, thumbPath, toggled, VIEW_KEY, type ViewPrefs, viewPrefsText,
+  showMoreWords, stillShown, thumbPath, toggled, VIEW_KEY, type ViewPrefs, viewPrefsText,
 } from "./library-data.ts";
 import { makeThumb, type ThumbSnapshot } from "./library-thumbs.ts";
 import { newNoteTitle } from "./library-data.ts";
@@ -39,7 +39,7 @@ import { PAPER_NEW_KEY, paperBg, paperForNew, paperKey, paperOf, parsePaperChoic
 import { colourPicker, iconPicker, projectWriteFailure } from "./projects-edit.ts";
 import {
   API_PROJECTS, API_PROJECTS_ENTRY, archiveProject, bringBack, COLOUR_WORDS, colourProject, deleteProject, entryBody, ICON_WORDS, iconProject, makeProject, movePage, parseEntryReply, parseProjects,
-  projectById, type ProjectsState, recentlyDeleted, renameProject, undoPageMove,
+  deletedProjects, projectById, type ProjectsState, renameProject, undoPageMove,
 } from "./projects-data.ts";
 import { projectIcon } from "./projects-view.ts";
 import { icon as placeIcon, shownPlaces } from "./shell.ts";
@@ -85,10 +85,12 @@ let loadFailed: Answer | null = null;
 let place = ALL;
 let prefs: ViewPrefs = parseViewPrefs(deviceKeep.get(VIEW_KEY));
 let lastNote: string | null = deviceKeep.get(LAST_PAGE_KEY);
-/** Notes deleted in the last 30 days (GET /api/pages), for Recently deleted. */
+/** Every deleted note (GET /api/pages), for Recently deleted. */
 let removed: DeletedPage[] = [];
 /** Recently deleted is in view in place of a project's notes. */
 let binOpen = false;
+/** How many rows Recently deleted shows; "Show more" adds BIN_PAGE. */
+let binLimit = BIN_PAGE;
 let selecting = false;
 let chosen = new Set<string>();
 let query = "";
@@ -345,41 +347,54 @@ function paintSide(): void {
   else binButton.removeAttribute("aria-current");
 }
 
-// ---- Recently deleted: notes (page-safety.ts) and projects (projects-data.ts), 30 days, with Restore --------
+// ---- Recently deleted: every deleted note (page-safety.ts) and project (projects-data.ts), with Restore ------
 
 type BinItem = { readonly kind: "note"; readonly page: DeletedPage } | { readonly kind: "project"; readonly id: string; readonly name: string; readonly removed: number };
 
 function binItems(): BinItem[] {
-  const now = Date.now();
-  const notes: BinItem[] = recentlyDeletedPages(removed, now).map((p) => ({ kind: "note", page: p }));
-  const gone: BinItem[] = projects === null ? [] : recentlyDeleted(projects, now).map((p) => ({ kind: "project", id: p.id, name: p.name, removed: p.removed }));
+  const notes: BinItem[] = deletedPages(removed).map((p) => ({ kind: "note", page: p }));
+  const gone: BinItem[] = projects === null ? [] : deletedProjects(projects).map((p) => ({ kind: "project", id: p.id, name: p.name, removed: p.removed }));
   return [...notes, ...gone];
 }
 
 function paintBin(): void {
-  const items = binItems();
-  // The days kept are said once, over the list; a row says only when it goes, once that is sooner than the whole stay.
+  const all = binItems();
+  // A long list a page at a time: the first rows, then Show more (library-data.ts binSlice).
+  const { shown: items, more } = binSlice(all, binLimit);
+  // Each row says when it was deleted; nothing says when it goes, as nothing goes on its own.
   const row = (name: string, removedAt: number, act: string, run: (b: HTMLButtonElement) => void): HTMLLIElement => {
-    const words = goesWords(removedAt, Date.now());
+    const words = deletedAgoWords(removedAt, Date.now());
     const back = el("button", { class: "btn", text: "Restore", attrs: { type: "button", "data-act": act, "aria-label": "Restore " + name } });
     back.addEventListener("click", () => {
       back.disabled = true;
       run(back);
     });
-    return el("li", { class: "lib-bin-row" }, [el("span", { class: "t" }, [el("b", { text: name }), ...(words === null ? [] : [el("span", { class: "small muted", text: words })])]), back]);
+    return el("li", { class: "lib-bin-row" }, [el("span", { class: "t" }, [el("b", { text: name }), el("span", { class: "small muted", text: words })]), back]);
   };
   const notes = items.filter((i): i is Extract<BinItem, { kind: "note" }> => i.kind === "note");
   const gone = items.filter((i): i is Extract<BinItem, { kind: "project" }> => i.kind === "project");
   const both = notes.length > 0 && gone.length > 0;
-  binIntroLine.textContent = binIntro(gone.length > 0);
-  binIntroLine.hidden = items.length === 0;
+  binIntroLine.textContent = binIntro(all.some((i) => i.kind === "project"));
+  binIntroLine.hidden = all.length === 0;
   binList.replaceChildren(
     ...(both ? [el("li", { class: "lib-bin-h", text: "Notes", attrs: { "aria-hidden": "true" } })] : []),
     ...notes.map((i) => row(noteName(i.page.title), i.page.removed, "note-restore", () => void restoreNote(i.page.id, noteName(i.page.title)))),
     ...(both ? [el("li", { class: "lib-bin-h", text: "Projects", attrs: { "aria-hidden": "true" } })] : []),
     ...gone.map((i) => row(i.name, i.removed, "project-restore", () => void restoreProject(i.id, i.name))),
   );
-  if (items.length === 0) binList.append(el("li", { class: "lib-bin-none small muted", text: "Nothing deleted in the last 30 days." }));
+  if (all.length === 0) binList.append(el("li", { class: "lib-bin-none small muted", text: "Nothing deleted." }));
+  if (more > 0) {
+    const next = el("button", { class: "btn quiet", text: showMoreWords(more), attrs: { type: "button", "data-act": "bin-more" } });
+    next.addEventListener("click", () => {
+      const first = items.length;
+      binLimit += BIN_PAGE;
+      paintBin();
+      // The focus goes to the first row the button brought in, not back to the top.
+      binList.querySelectorAll<HTMLElement>(".lib-bin-row button")[first]?.focus();
+      announce(binSlice(binItems(), binLimit).more === 0 ? "All deleted items shown." : "More deleted items shown.");
+    });
+    binList.append(el("li", { class: "lib-bin-more" }, [next]));
+  }
 }
 
 async function restoreNote(id: string, name: string): Promise<void> {
@@ -411,6 +426,7 @@ function openBin(): void {
     found = null;
   }
   binOpen = true;
+  binLimit = BIN_PAGE;
   const phone = isPhone();
   const href = "/?deleted=1";
   if (phone && !inside) {
@@ -971,7 +987,7 @@ async function pin(n: Note, pinned: boolean): Promise<void> {
 
 /**
  * Deletes notes at once, as the notebook does (page.remove, carrying what it has seen, so a write made unseen on
- * another device keeps the note); Undo restores them (page.restore). They stay under Recently deleted for 30 days.
+ * another device keeps the note); Undo restores them (page.restore). They stay under Recently deleted until restored.
  * Deleting the last note of a project leaves it empty: the Library makes no note in its place.
  */
 async function deleteNotes(ids: string[]): Promise<void> {

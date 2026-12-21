@@ -384,8 +384,9 @@ export function createLocalApi(deps: LocalApiDeps): LocalApi {
           return id === null ? problem(404, "not-found", "no region has this id") : setResult(id, path, raw);
         }
         const parsed = parse(raw);
-        if (!parsed.ok) return problem(400, "bad-request", "the body is not JSON");
-        const body = parsed.body;
+        // Remove and restore read no body: one sent without a body is answered as the Mac's server answers it.
+        if (!parsed.ok && !PAGE_REMOVE.test(path) && !PAGE_RESTORE.test(path)) return problem(400, "bad-request", "the body is not JSON");
+        const body = parsed.ok ? parsed.body : undefined;
         if (path === "/api/pages") {
           if (!isRecord(body)) return problem(400, "bad-request", "send a JSON object");
           const t = body.title === undefined ? "Untitled" : title(body.title);

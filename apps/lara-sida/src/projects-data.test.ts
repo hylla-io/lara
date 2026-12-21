@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { foldProjects, type Json, type LoggedEntry, projectsReply } from "lara-delat";
 import {
-  archivedCount, colourProject, renameProject, countWords, deletedWords, deleteProject, listedProjects, makeProject, movePage, newProjectId, pageProjectNames, parseEntryReply, parseProjects,
-  projectById, projectOfKey, RECENTLY_DELETED_DAYS, recentlyDeleted, undoPageMove, usesProjects,
+  archivedCount, colourProject, renameProject, countWords, deletedProjects, deleteProject, listedProjects, makeProject, movePage, newProjectId, pageProjectNames, parseEntryReply, parseProjects,
+  projectById, projectOfKey, undoPageMove, usesProjects,
 } from "./projects-data.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -74,19 +74,17 @@ test("counts in words", () => {
   expect(countWords({ page: 0, explainer: 1, "tutor-talk": 0, "course-track": 0 })).toBe("No pages, 1 explainer");
 });
 
-test("recently deleted: kept 30 days, said plainly", () => {
+test("recently deleted: every deleted project, however old, latest first", () => {
   const now = 100 * DAY;
   const log = [
     e("parm.project.set", { v: 1, project: "a", name: "A", base: [] }, 1),
     e("parm.project.set", { v: 1, project: "b", name: "B", base: [] }, 1),
   ];
   log.push(e("parm.project.remove", { v: 1, project: "a", base: [log[0]!.entry.id] }, now - 2 * DAY));
-  log.push(e("parm.project.remove", { v: 1, project: "b", base: [log[1]!.entry.id] }, now - (RECENTLY_DELETED_DAYS + 1) * DAY));
+  log.push(e("parm.project.remove", { v: 1, project: "b", base: [log[1]!.entry.id] }, now - 31 * DAY));
   const s = state(log);
-  const kept = recentlyDeleted(s, now);
-  expect(kept.map((p) => p.id)).toEqual(["a"]);
-  expect(deletedWords(kept[0]!, now)).toBe("Deleted 2 days ago; kept 28 more days");
-  expect(deletedWords({ ...kept[0]!, removed: now }, now)).toBe("Deleted today; kept 30 more days");
+  // b was deleted 31 days ago: still listed, with its Restore, as pärm still holds it.
+  expect(deletedProjects(s).map((p) => p.id)).toEqual(["a", "b"]);
 });
 
 test("projects are named in search only once there is more than Notes", () => {

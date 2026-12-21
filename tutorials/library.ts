@@ -163,7 +163,7 @@ export default tutorial({
     {
       beats: [
         {
-          say: "Deleted notes wait 30 days in Recently deleted.",
+          say: "Deleted notes wait in Recently deleted.",
           do: async (page, kit) => {
             await page.fill("#lib-search", "");
             await page.locator("#lib-search").press("Enter");

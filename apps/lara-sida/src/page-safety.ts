@@ -5,7 +5,10 @@
  *   deleted or being deleted; none left, a fresh page is made.
  * - startPage: the page to continue: the one last opened on this device if it is live, else the most recently changed
  *   live page, else a new one. Never a removed page. The Library's Continue tile (library-data.ts continueOf).
- * - Recently deleted: removed pages for 30 days, latest first (GET /api/pages gives { pages, removed }).
+ * - Recently deleted: every removed page, latest first (GET /api/pages gives { pages, removed }). The Mac's server is the
+ *   one place that says how long a removed page is kept, and it keeps every one (its entries stay in the log), so the
+ *   list leaves none out: a page there has Restore, however long ago it was deleted. Each row says when ("Deleted 3
+ *   weeks ago"), never a time it goes.
  * - Erased ink: a page's hides still standing, "2 strokes, 3 minutes ago".
  */
 import { epochMs, type PageInfo, parsePage } from "./api.ts";
@@ -13,8 +16,6 @@ import { isPageId } from "./wire.ts";
 
 /** Where this device keeps the page last opened (deviceKeep: the host's kv inside ro, localStorage in a browser). */
 export const LAST_PAGE_KEY = "lara-last-page";
-/** How long a deleted page stays under Recently deleted. */
-export const RECENTLY_DELETED_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const restorePagePath = (id: string): string => "/api/pages/" + encodeURIComponent(id) + "/restore";
@@ -57,9 +58,19 @@ export function startPage(o: { readonly asked: string | null; readonly live: rea
   return nextPageAfterDelete(o.live, new Set());
 }
 
-/** Deleted pages kept for a restore: removed within the last 30 days, latest first. */
-export function recentlyDeletedPages(removed: readonly DeletedPage[], now: number): DeletedPage[] {
-  return removed.filter((p) => now - p.removed <= RECENTLY_DELETED_DAYS * DAY_MS).sort((a, b) => b.removed - a.removed);
+/** Every deleted page, for a restore, latest first: the server keeps them all, so none is left out (see the head). */
+export function deletedPages(removed: readonly DeletedPage[]): DeletedPage[] {
+  return [...removed].sort((a, b) => b.removed - a.removed || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** When a note or project was deleted: "Deleted just now", "Deleted yesterday", "Deleted 3 weeks ago", "Deleted 2 years ago". */
+export function deletedAgoWords(removed: number, now: number): string {
+  const days = Math.floor(Math.max(0, now - removed) / DAY_MS);
+  if (days < 14) return "Deleted " + agoWords(removed, now);
+  if (days < 60) return "Deleted " + Math.floor(days / 7) + " weeks ago";
+  if (days < 365) return "Deleted " + Math.floor(days / 30) + " months ago";
+  const years = Math.floor(days / 365);
+  return "Deleted " + (years === 1 ? "1 year ago" : years + " years ago");
 }
 
 /** "just now", "3 minutes ago", "2 hours ago", "yesterday", "4 days ago". */

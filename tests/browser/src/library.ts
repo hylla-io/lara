@@ -856,12 +856,13 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
         assert(d3.red && d3.clear, "the Select bar's Delete is not red words on no fill: " + JSON.stringify(d3));
         await p.click("#lib-select");
 
-        // Recently deleted: the kept days said once, over the list; a row says only when it goes, once that is sooner.
+        // Recently deleted: no kept days claimed (the Mac keeps them all); each row says when it was deleted.
         await openLibrary(p, base + "/?deleted=1");
         await p.locator('#lib-deleted-list [data-act="project-restore"]').first().waitFor();
         await settledShot(p, name("deleted"));
         const binText = await p.locator("#lib-main").innerText();
-        assert((await timesIn(p, "#lib-main", "30")) === 1, "Recently deleted says 30 days more than once: " + binText);
+        assert((await timesIn(p, "#lib-main", "until you restore them")) === 1, "Recently deleted's line over the list: " + binText);
+        assert(!/30 days|stay here for|Goes (in|today|tomorrow)|more days?\b/.test(binText), "Recently deleted claims a time it keeps: " + binText);
         assert((await timesIn(p, "#lib-main", "in Notes")) === 1, "Recently deleted says where a project's notes are more than once: " + binText);
         assert(!binText.includes("Restore puts"), "the line over the list explains Restore, which its button says");
         if (size === "ipad") assert((await headStyle(p, ".lib-bin-h")) === (await headStyle(p, "#lib-go-h")), "Recently deleted's headers differ from Go to: " + (await headStyle(p, ".lib-bin-h")));

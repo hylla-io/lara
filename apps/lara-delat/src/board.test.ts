@@ -130,3 +130,18 @@ test("Keep this ink is kept for every device: a set without it leaves the last c
   const let_go = [...moved, e("canvas.region.set", { v: 1, page: "p1", region: { ...shape, keepInk: false } })];
   expect(foldCanvas(let_go, "p1").regions[0]).not.toHaveProperty("keepInk");
 });
+
+test("a convert again restarts the kept time (reconverted), in any arrival order; Back to my ink clears it", () => {
+  const shape = { id: "r1", rect: { x: 0, y: 0, w: 1, h: 1 }, strokeIds: ["a"] };
+  const set = e("canvas.region.set", { v: 1, page: "p1", region: shape }, 1);
+  const first = e("canvas.region.state", { v: 1, page: "p1", region: "r1", state: "converted", result: { kind: "text", text: "x" } }, 100);
+  const again = e("canvas.region.state", { v: 1, page: "p1", region: "r1", state: "converted", result: { kind: "text", text: "y" } }, 700);
+  expect(foldCanvas([set, first], "p1").regions[0]).not.toHaveProperty("reconverted");
+  expect(foldCanvas([set, first, again], "p1").regions[0]).toMatchObject({ converted: 100, reconverted: 700 });
+  // Arrived the other way round: the latest result still counts.
+  const swapped = foldCanvas([set, again, first], "p1").regions[0]!;
+  expect(Math.max(swapped.converted!, swapped.reconverted ?? 0)).toBe(700);
+  const back = foldCanvas([set, first, again, e("canvas.region.state", { v: 1, page: "p1", region: "r1", state: "ink" }, 800)], "p1").regions[0];
+  expect(back).not.toHaveProperty("converted");
+  expect(back).not.toHaveProperty("reconverted");
+});

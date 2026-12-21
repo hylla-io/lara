@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { keepPlan, type KeptSection } from "./ink-keep.ts";
+import { keepPlan, type KeptSection, keptSince } from "./ink-keep.ts";
 
 const DAY = 86_400_000;
 const MB = 1_000_000;
@@ -40,4 +40,31 @@ test("both rules: the time rule first, then the size rule on what is left; the s
   ]);
   expect(keepPlan([...kept].reverse(), { original: "1y", cap: 200 }, now)).toEqual(p);
   expect(p.next).toEqual({ at: 390 * DAY + 365 * DAY, page: "p1", region: "y" });
+});
+
+test("the kept time starts at the latest of the first conversion, a convert again, and the page's last restore", () => {
+  expect(keptSince({ converted: 5 * DAY })).toBe(5 * DAY);
+  expect(keptSince({ converted: 5 * DAY, reconverted: 9 * DAY })).toBe(9 * DAY);
+  expect(keptSince({ converted: 5 * DAY, restored: 45 * DAY })).toBe(45 * DAY);
+  expect(keptSince({ converted: 5 * DAY, reconverted: 50 * DAY, restored: 45 * DAY })).toBe(50 * DAY);
+  // A restore before the conversion (an older remove and restore) changes nothing.
+  expect(keptSince({ converted: 5 * DAY, restored: 1 * DAY })).toBe(5 * DAY);
+});
+
+test("a page restored on day 45 gives its kept ink the full 30 days again: nothing is due until day 75", () => {
+  const since = keptSince({ converted: 0, restored: 45 * DAY });
+  const kept = [{ ...k("late", 0, 1), since }];
+  const rules = { original: "30d" as const, cap: "none" as const };
+  expect(keepPlan(kept, rules, 45 * DAY).due).toEqual([]);
+  expect(keepPlan(kept, rules, 75 * DAY - 1).due).toEqual([]);
+  expect(keepPlan(kept, rules, 45 * DAY).next).toEqual({ at: 75 * DAY, page: "p1", region: "late" });
+  expect(keepPlan(kept, rules, 75 * DAY).due).toEqual([{ page: "p1", region: "late", why: "time", days: 30 }]);
+  // Without the restore the same ink was due on day 30.
+  expect(keepPlan([k("late", 0, 1)], rules, 45 * DAY).due.map((d) => d.region)).toEqual(["late"]);
+});
+
+test("the size rule takes the ink whose kept time started first: a restored page's ink is not the first to go", () => {
+  const kept = [{ ...k("restored", 0, 30), since: 50 * DAY }, k("older", 10 * DAY, 30)];
+  const p = keepPlan(kept, { original: "forever", cap: 50 }, 60 * DAY);
+  expect(p.due).toEqual([{ page: "p1", region: "older", why: "size", days: 50 }]);
 });

@@ -9,6 +9,8 @@
  *   deleted, then My hand, then Library: Continue is a live page, the deleted one is not listed, and nothing is
  *   written on it.
  * - Erased ink: ink undone can be brought back after the page was left.
+ * - A page deleted 45 days ago (by the page's clock) is still under Recently deleted, says "Deleted 6 weeks ago", sits
+ *   behind Show more in a long list, and Restore brings it back; no line claims a time it is kept.
  * Screenshots: the banner and the menu's Recently deleted and Erased ink, 1180x820 and 390x844, light and dark.
  */
 import { join } from "node:path";
@@ -22,6 +24,9 @@ import { startServer } from "./server.ts";
 import { penLine } from "./strokes.ts";
 
 const IPAD = { width: 1180, height: 820 };
+const DAY_MS = 86_400_000;
+/** Rows Recently deleted shows before Show more (lara-sida library-data.ts BIN_PAGE). */
+const BIN_ROWS = 50;
 const PHONE = { width: 390, height: 844 };
 
 const pageOf = (page: Page): string | null => new URL(page.url()).searchParams.get("page");
@@ -260,6 +265,47 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
         await gate.stop(true);
       }
     });
+    await suite.step("pages: a page deleted long ago is still under Recently deleted, says when, a long list shows more, and Restore brings it back", async () => {
+      const old = await makePage(page, base, "Long ago");
+      const gone = await page.request.post(base + "/api/pages/" + old + "/remove", { data: {}, headers: { Origin: base } });
+      assert(gone.ok(), "remove answered " + gone.status());
+      // Deleted after it: more than one page of rows, so "Long ago" is behind Show more.
+      for (let i = 0; i < BIN_ROWS; i++) {
+        const id = await makePage(page, base, "Later " + i);
+        const r = await page.request.post(base + "/api/pages/" + id + "/remove", { data: {}, headers: { Origin: base } });
+        assert(r.ok(), "remove answered " + r.status());
+      }
+      const later = await browser.newContext({ viewport: IPAD, hasTouch: true, deviceScaleFactor: 2, colorScheme: "light" });
+      const p = await later.newPage();
+      const w = watchPage(p);
+      // 45 days on by the page's clock: past the 30 days the list once kept, while the Mac still holds the page.
+      await p.clock.setFixedTime(Date.now() + 45 * DAY_MS);
+      await p.goto(base + "/?deleted=1");
+      await p.locator(LIBRARY_READY).waitFor({ state: "attached" });
+      const restore = p.locator('#lib-deleted-list [data-act="note-restore"][aria-label="Restore Long ago"]');
+      const more = p.locator('#lib-deleted-list [data-act="bin-more"]');
+      await more.waitFor();
+      assert((await restore.count()) === 0, "the oldest row is shown before Show more");
+      assert((await p.locator("#lib-deleted-list .lib-bin-row").count()) === BIN_ROWS, "the first page of rows: " + (await p.locator("#lib-deleted-list .lib-bin-row").count()));
+      await more.click();
+      await restore.waitFor();
+      await more.waitFor({ state: "detached" });
+      // Each row says when it was deleted; the line over the list claims no days; nothing says when a row goes.
+      const row = (await p.locator("#lib-deleted-list .lib-bin-row", { has: p.locator('[aria-label="Restore Long ago"]') }).innerText()).replace(/\s+/g, " ");
+      assert(row.includes("Deleted 6 weeks ago"), "the row says: " + row);
+      const intro = (await p.textContent("#lib-bin-intro")) ?? "";
+      assert(intro === "Deleted notes and projects stay here until you restore them.", "the line over the list says: " + intro);
+      const said = await p.locator("#lib-main").innerText();
+      assert(!/30 days|stay here for|Goes (in|today|tomorrow)|more days?\b/.test(said), "Recently deleted claims a time it keeps: " + said);
+      await still(p);
+      await p.screenshot({ path: join(shots, "pages-recently-deleted-long-ago.png") });
+      await restore.click();
+      await eventually("restored on the server", async () => (await listed(p, base)).pages.some((x) => x.id === old));
+      await restore.waitFor({ state: "detached" });
+      noErrors(w, "a page deleted long ago");
+      await later.close();
+    });
+
     await ctx.close();
 
     await suite.step("pages inside ro: a page deleted, My hand, Library: Continue is a live page, and nothing is written on the deleted one", async () => {

@@ -5,9 +5,12 @@
  *
  * - Kept ink is the original ink of a converted section whose result stands in its place (canvas.ts inkKept).
  * - Pinned ink ("Keep this ink") counts toward the total and never goes.
+ * - The kept time counts from the latest of: the section's first conversion, a later result (a convert again; "Back to
+ *   my ink" starts it over, as the next result is a first one), and its page's last restore (keptSince). So a page
+ *   restored late gives its kept ink the full time again, never a purge at the next sweep.
  * - The time rule first: ink kept longer than the kept days goes.
- * - Then the size rule: while the rest is over the cap, the oldest unpinned ink goes first (by when it was first
- *   converted, then page, then section id, so every run picks the same).
+ * - Then the size rule: while the rest is over the cap, the oldest unpinned ink goes first (by when its kept time
+ *   started, then page, then section id, so every run picks the same).
  *
  * Pure: the clock and the sizes are given.
  */
@@ -19,8 +22,10 @@ const DAY_MS = 86_400_000;
 export interface KeptSection {
   readonly page: string;
   readonly region: string;
-  /** When it was first converted, epoch milliseconds: the kept time counts from here. */
+  /** When it was first converted, epoch milliseconds. */
   readonly converted: number;
+  /** When its kept time started (keptSince), epoch milliseconds; absent: converted. */
+  readonly since?: number;
   /** Its strokes' bytes as the Mac's log holds them. */
   readonly bytes: number;
   /** "Keep this ink": never goes. */
@@ -46,16 +51,25 @@ export interface KeepPlan {
   readonly next: { readonly at: number; readonly page: string; readonly region: string } | null;
 }
 
-const byAge = (a: KeptSection, b: KeptSection): number => a.converted - b.converted || (a.page < b.page ? -1 : a.page > b.page ? 1 : a.region < b.region ? -1 : a.region > b.region ? 1 : 0);
+/**
+ * When a section's kept time starts: the latest of its first conversion, a later result (a convert again), and its
+ * page's last restore. Pure.
+ */
+export function keptSince(o: { readonly converted: number; readonly reconverted?: number | undefined; readonly restored?: number | undefined }): number {
+  return Math.max(o.converted, o.reconverted ?? o.converted, o.restored ?? o.converted);
+}
+
+const sinceOf = (k: KeptSection): number => k.since ?? k.converted;
+const byAge = (a: KeptSection, b: KeptSection): number => sinceOf(a) - sinceOf(b) || (a.page < b.page ? -1 : a.page > b.page ? 1 : a.region < b.region ? -1 : a.region > b.region ? 1 : 0);
 
 /** The purges due now under both rules, and what is kept after them. */
 export function keepPlan(kept: readonly KeptSection[], rules: { readonly original: InkOriginal; readonly cap: InkCap }, now: number): KeepPlan {
   const days = originalDays(rules.original);
-  const ageDays = (k: KeptSection): number => Math.max(0, Math.floor((now - k.converted) / DAY_MS));
+  const ageDays = (k: KeptSection): number => Math.max(0, Math.floor((now - sinceOf(k)) / DAY_MS));
   const due: PurgeDue[] = [];
   const rest: KeptSection[] = [];
   for (const k of [...kept].sort(byAge)) {
-    if (!k.pinned && days !== null && now - k.converted >= days * DAY_MS) due.push({ page: k.page, region: k.region, why: "time", days: days });
+    if (!k.pinned && days !== null && now - sinceOf(k) >= days * DAY_MS) due.push({ page: k.page, region: k.region, why: "time", days: days });
     else rest.push(k);
   }
   let total = rest.reduce((n, k) => n + k.bytes, 0);
@@ -74,6 +88,6 @@ export function keepPlan(kept: readonly KeptSection[], rules: { readonly origina
     keptBytes: total,
     pinnedBytes,
     sections: left.length,
-    next: oldest === undefined || days === null ? null : { at: oldest.converted + days * DAY_MS, page: oldest.page, region: oldest.region },
+    next: oldest === undefined || days === null ? null : { at: sinceOf(oldest) + days * DAY_MS, page: oldest.page, region: oldest.region },
   };
 }

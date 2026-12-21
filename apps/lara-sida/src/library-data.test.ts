@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { DEFAULT_PROJECT } from "parm";
 import type { SearchHit } from "./canvas-api.ts";
 import {
-  ALL, binIntro, changedWords, goesWords, isBlankNote, newNoteTitle, chosenWords, compareNotes, emptyWords, foundWords, gridMove, libraryHref, needsThumb, type Note, noteCounts, noteHref, noteName, notesOf, parseLibrary, parseViewPrefs, placeName, placeOf, searchNotes,
+  ALL, BIN_PAGE, binIntro, binSlice, changedWords, showMoreWords, isBlankNote, newNoteTitle, chosenWords, compareNotes, emptyWords, foundWords, gridMove, libraryHref, needsThumb, type Note, noteCounts, noteHref, noteName, notesOf, parseLibrary, parseViewPrefs, placeName, placeOf, searchNotes,
   continueOf, shelfList, shelfOf, sideProjects, stillShown, titleMatches, toggled, unusedFirstPage, viewPrefsText, wordsOf,
 } from "./library-data.ts";
 import { parseProjects } from "./projects-data.ts";
@@ -206,21 +206,20 @@ test("Continue: the note last opened here while it is live, else the most recent
   expect(continueOf([], "a")).toBeNull();
 });
 
-test("Recently deleted says the kept days once: the line over the list says 30; a row says only when it goes, and only once that differs", () => {
-  const DAY = 86_400_000;
-  const now = 100 * DAY;
-  expect(binIntro(false)).toBe("Deleted notes and projects stay here for 30 days.");
-  expect(binIntro(true)).toBe("Deleted notes and projects stay here for 30 days. A deleted project's notes stay in Notes.");
-  // Deleted today: the whole stay is left, which the line above says; the row says nothing more.
-  expect(goesWords(now, now)).toBeNull();
-  expect(goesWords(now - DAY + 1, now)).toBeNull();
-  expect(goesWords(now - DAY, now)).toBe("Goes in 29 days");
-  expect(goesWords(now - 28 * DAY, now)).toBe("Goes in 2 days");
-  expect(goesWords(now - 29 * DAY, now)).toBe("Goes tomorrow");
-  expect(goesWords(now - 30 * DAY, now)).toBe("Goes today");
-  // A clock behind the delete reads as today, not as more than 30 days.
-  expect(goesWords(now + DAY, now)).toBeNull();
-  for (const d of [0, 1, 15, 29, 30]) expect(goesWords(now - d * DAY, now) ?? "").not.toContain("30");
+test("Recently deleted claims no days: the Mac keeps every deleted note and project until it is restored", () => {
+  expect(binIntro(false)).toBe("Deleted notes and projects stay here until you restore them.");
+  expect(binIntro(true)).toBe("Deleted notes and projects stay here until you restore them. A deleted project's notes stay in Notes.");
+  for (const w of [binIntro(false), binIntro(true)]) expect(w).not.toMatch(/\d|days?\b/);
+});
+
+test("a long Recently deleted is shown a page at a time: the first rows, then Show more", () => {
+  const items = Array.from({ length: 120 }, (_, i) => i);
+  expect(binSlice(items, BIN_PAGE)).toEqual({ shown: items.slice(0, 50), more: 70 });
+  expect(binSlice(items, 2 * BIN_PAGE).more).toBe(20);
+  expect(binSlice(items, 3 * BIN_PAGE)).toEqual({ shown: items, more: 0 });
+  expect(binSlice([], BIN_PAGE)).toEqual({ shown: [], more: 0 });
+  expect(showMoreWords(70)).toBe("Show 50 more");
+  expect(showMoreWords(20)).toBe("Show 20 more");
 });
 
 test("a blank note (no ink, no kept preview) is told apart from one whose preview is still to come", () => {

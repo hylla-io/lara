@@ -118,7 +118,8 @@ test("a remove the other device had seen still removes; that device then refuses
   expect([text.status, text.body.error]).toEqual([409, "page-removed"]);
   expect((await pagesOf(a)).removed.map((p) => p.id)).toEqual([x]);
   // Restore on A: the page is live on A, the server and B.
-  expect((await call(a.api, "POST", "/api/pages/" + x + "/restore", {})).status).toBe(200);
+  // Sent with no body, as the Mac's server takes it too.
+  expect((await call(a.api, "POST", "/api/pages/" + x + "/restore")).status).toBe(200);
   expect((await call(a.api, "POST", "/api/pages/" + x + "/restore", {})).status).toBe(404);
   await sync(a, s.log);
   await sync(b, s.log);
@@ -186,7 +187,8 @@ test("the server refuses stroke, region, text, rename and the agent on a removed
       expect(body.message).toContain("This page was deleted");
     }
     expect((await (await fetch(base + "/api/strokes?page=" + x)).json()).strokes).toHaveLength(1);
-    expect((await post("/api/pages/" + x + "/restore", {})).status).toBe(200);
+    // Restore sent with no body at all: taken, not refused as "the body is not JSON".
+    expect((await fetch(base + "/api/pages/" + x + "/restore", { method: "POST", headers: { "Content-Type": "application/json", Origin: base } })).status).toBe(200);
     expect((await post("/api/ops", { page: x, ops: [{ op: "add", stroke: strokeJson("a3", 60) }] })).status).toBe(200);
     expect((await (await fetch(base + "/api/strokes?page=" + x)).json()).strokes).toHaveLength(2);
   } finally {

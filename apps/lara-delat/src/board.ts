@@ -170,8 +170,10 @@ export interface CanvasRegion {
   readonly conflict?: ResultConflict;
   /** "Keep this ink": the person keeps its original ink past the kept time. */
   readonly keepInk?: boolean;
-  /** When it was first converted (epoch milliseconds): the kept time of its original ink counts from here; converting again restarts nothing. */
+  /** When it was first converted (epoch milliseconds). */
   readonly converted?: number;
+  /** When a later result was last written (a convert again), epoch milliseconds: the kept time of its original ink counts from here (ink-keep.ts keptSince). */
+  readonly reconverted?: number;
   /** Its original ink was removed for good after this many days (a stroke.purge naming it); why "size": to keep within "Keep at most". */
   readonly inkRemoved?: { readonly days: number; readonly why?: "size" };
 }
@@ -236,6 +238,7 @@ interface LiveRegion {
   changed: number;
   removed: boolean;
   converted?: number;
+  reconverted?: number;
   inkRemoved?: { days: number; why?: "size" };
   /** Result versions not replaced yet, by entry id. */
   heads: Map<string, ResultVersion & { seq: number }>;
@@ -268,6 +271,7 @@ function toRegion(page: string, r: LiveRegion): CanvasRegion {
     ...(s.show !== undefined ? { show: s.show } : {}),
     ...(s.keepInk === true ? { keepInk: true } : {}),
     ...(r.converted !== undefined ? { converted: r.converted } : {}),
+    ...(r.reconverted !== undefined ? { reconverted: r.reconverted } : {}),
     ...(r.inkRemoved !== undefined ? { inkRemoved: r.inkRemoved } : {}),
     ...(r.by !== undefined && r.result !== undefined ? { by: r.by } : {}),
     ...(r.model !== undefined && (r.by === "reader" || r.by === "agent") && r.result !== undefined ? { model: r.model } : {}),
@@ -357,8 +361,12 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
           if (!old.heads.has(entry.id)) break;
         } else if (change.state === "ink") old.heads.clear();
         old.state = change.state;
-        // The kept time of the original ink counts from the first result; converting again restarts nothing.
-        if (change.state === "converted" && change.result !== undefined && old.converted === undefined) old.converted = t;
+        // The kept time of the original ink counts from the first result, or from a later one (a convert again): the
+        // latest of them, in any arrival order (ink-keep.ts keptSince).
+        if (change.state === "converted" && change.result !== undefined) {
+          if (old.converted === undefined) old.converted = t;
+          else if (t > old.converted && (old.reconverted === undefined || t > old.reconverted)) old.reconverted = t;
+        }
         if (change.image !== undefined) old.image = change.image;
         if (change.state === "converted" && change.result !== undefined) old.result = change.result;
         if (change.state === "converted" && change.by !== undefined) old.by = change.by;
@@ -373,6 +381,7 @@ export function foldCanvas(entries: readonly LoggedEntry[], page: string): Folde
         if (change.state === "ink") {
           // Back to my ink: the ink is the section again, so a later result keeps it for the full time anew.
           delete old.converted;
+          delete old.reconverted;
           delete old.result;
           delete old.image;
           delete old.by;

@@ -213,7 +213,7 @@ export {
   stepLines,
   type StepVerdict,
 } from "./canvas.ts";
-export { type KeepPlan, keepPlan, type KeptSection, type PurgeDue } from "./ink-keep.ts";
+export { type KeepPlan, keepPlan, type KeptSection, keptSince, type PurgeDue } from "./ink-keep.ts";
 export {
   type BoardStroke,
   type Canvas,

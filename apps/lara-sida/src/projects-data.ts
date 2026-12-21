@@ -11,9 +11,6 @@ import {
 
 export const API_PROJECTS = "/api/projects";
 export const API_PROJECTS_ENTRY = "/api/projects/entry";
-/** How long a deleted project stays under More, "Recently deleted". */
-export const RECENTLY_DELETED_DAYS = 30;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface Counts {
   readonly page: number;
@@ -136,16 +133,9 @@ export function countWords(c: Counts | undefined): string {
   return parts.join(", ");
 }
 
-/** Deleted projects still kept for a restore: removed within the last 30 days, latest first. */
-export function recentlyDeleted(s: ProjectsState, now: number): RemovedProject[] {
-  return s.view.removed.filter((p) => now - p.removed <= RECENTLY_DELETED_DAYS * DAY_MS);
-}
-
-/** "Deleted 3 days ago", "Deleted today": when, and how long a restore stays. */
-export function deletedWords(p: RemovedProject, now: number): string {
-  const days = Math.floor((now - p.removed) / DAY_MS);
-  const left = RECENTLY_DELETED_DAYS - days;
-  return (days <= 0 ? "Deleted today" : days === 1 ? "Deleted yesterday" : "Deleted " + days + " days ago") + "; kept " + left + (left === 1 ? " more day" : " more days");
+/** Every deleted project, for a restore, latest first: pärm keeps each one (its remove is undone by a restore), so none is left out. */
+export function deletedProjects(s: ProjectsState): RemovedProject[] {
+  return [...s.view.removed].sort((a, b) => b.removed - a.removed || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /** Whether to name projects at all: only once there is more than the one, Notes. */

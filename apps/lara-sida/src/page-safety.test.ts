@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PageInfo } from "./api.ts";
-import { agoWords, erasedWords, nextPageAfterDelete, parseErased, parsePagesAnswer, recentlyDeletedPages, startPage } from "./page-safety.ts";
+import { agoWords, deletedAgoWords, deletedPages, erasedWords, nextPageAfterDelete, parseErased, parsePagesAnswer, startPage } from "./page-safety.ts";
 
 const page = (id: string, updated: number): PageInfo => ({ id, title: "", created: updated, updated, strokes: 0 });
 const DAY = 24 * 60 * 60 * 1000;
@@ -31,14 +31,36 @@ test("GET /api/pages reads { pages, removed }; an older answer has none removed"
   expect(parsePagesAnswer({ pages: [] }).removed).toEqual([]);
 });
 
-test("Recently deleted keeps 30 days, latest first", () => {
-  const now = 100 * DAY;
+test("Recently deleted lists every deleted page, however old, latest first: the server keeps them all", () => {
+  const now = 1000 * DAY;
   const removed = [
     { ...page("old", 1), removed: now - 31 * DAY },
     { ...page("a", 1), removed: now - 2 * DAY },
+    { ...page("ancient", 1), removed: now - 900 * DAY },
     { ...page("b", 1), removed: now - 3 * 60_000 },
   ];
-  expect(recentlyDeletedPages(removed, now).map((p) => p.id)).toEqual(["b", "a"]);
+  expect(deletedPages(removed).map((p) => p.id)).toEqual(["b", "a", "old", "ancient"]);
+});
+
+test("a deleted row says when it was deleted, never when it goes", () => {
+  const now = 1000 * DAY;
+  const said = [0, 3 * 60_000, DAY, 13 * DAY, 14 * DAY, 21 * DAY, 59 * DAY, 60 * DAY, 200 * DAY, 365 * DAY, 800 * DAY].map((ago) => deletedAgoWords(now - ago, now));
+  expect(said).toEqual([
+    "Deleted just now",
+    "Deleted 3 minutes ago",
+    "Deleted yesterday",
+    "Deleted 13 days ago",
+    "Deleted 2 weeks ago",
+    "Deleted 3 weeks ago",
+    "Deleted 8 weeks ago",
+    "Deleted 2 months ago",
+    "Deleted 6 months ago",
+    "Deleted 1 year ago",
+    "Deleted 2 years ago",
+  ]);
+  // A clock behind the delete reads as just now.
+  expect(deletedAgoWords(now + DAY, now)).toBe("Deleted just now");
+  for (const w of said) expect(w).not.toMatch(/goes|kept|more day/i);
 });
 
 test("erased ink reads newest first and says how much and when", () => {

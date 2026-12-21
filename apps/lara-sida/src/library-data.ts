@@ -7,7 +7,7 @@
 import { DEFAULT_PROJECT, type Project } from "parm";
 import type { PageInfo } from "./api.ts";
 import type { SearchHit } from "./canvas-api.ts";
-import { RECENTLY_DELETED_DAYS, startPage } from "./page-safety.ts";
+import { startPage } from "./page-safety.ts";
 import { projectById, projectOfKey, type ProjectsState } from "./projects-data.ts";
 
 export const API_LIBRARY = "/api/library";
@@ -202,7 +202,6 @@ export function emptyWords(projectName: string | null): string {
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
 
 /** When a note was last changed, in plain words: "Changed just now", "Changed 5 minutes ago", "Changed yesterday", "Changed 3 Dec". */
 export function changedWords(at: number, now: number, date: (ms: number, withYear: boolean) => string = defaultDate): string {
@@ -232,20 +231,25 @@ function defaultDate(ms: number, withYear: boolean): string {
 // ---- Recently deleted -----------------------------------------------------------------------------
 
 /**
- * The one line over Recently deleted. It says the kept days once; a row says only when it goes, and only when that differs
- * from the whole stay. When a project is there, the line says where its notes wait, once (the toast and the row do not).
+ * The one line over Recently deleted. The Mac keeps every deleted note and project (page-safety.ts), so it names no
+ * days; each row says when it was deleted (page-safety.ts deletedAgoWords). When a project is there, the line says
+ * where its notes wait, once (the toast and the row do not).
  */
 export function binIntro(hasProject: boolean): string {
-  return "Deleted notes and projects stay here for " + RECENTLY_DELETED_DAYS + " days." + (hasProject ? " A deleted project's notes stay in Notes." : "");
+  return "Deleted notes and projects stay here until you restore them." + (hasProject ? " A deleted project's notes stay in Notes." : "");
 }
 
-/** A row's line in Recently deleted: when it goes, in days; null while it has the whole stay left (the line above says it). */
-export function goesWords(removed: number, now: number): string | null {
-  const days = Math.floor(Math.max(0, now - removed) / DAY);
-  const left = Math.max(0, RECENTLY_DELETED_DAYS - days);
-  if (left >= RECENTLY_DELETED_DAYS) return null;
-  return left === 0 ? "Goes today" : left === 1 ? "Goes tomorrow" : "Goes in " + left + " days";
+/** How many rows Recently deleted shows at first, and how many more each "Show more" adds. */
+export const BIN_PAGE = 50;
+
+/** The rows of Recently deleted shown now: the first limit, and how many wait behind "Show more". */
+export function binSlice<T>(items: readonly T[], limit: number): { readonly shown: T[]; readonly more: number } {
+  const n = Math.max(0, Math.min(items.length, limit));
+  return { shown: items.slice(0, n), more: items.length - n };
 }
+
+/** The "Show more" button's words: the next page's size, or what is left when that is fewer. */
+export const showMoreWords = (more: number): string => "Show " + Math.min(more, BIN_PAGE) + " more";
 
 // ---- search --------------------------------------------------------------------------------------
 

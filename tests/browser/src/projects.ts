@@ -229,9 +229,10 @@ export async function projectSteps(suite: Suite, browser: Browser, base: string,
       await page.click("#lib-deleted");
       const restore = page.locator('#lib-deleted-list [data-act="project-restore"][aria-label="Restore Matematik ' + name + '"]');
       await restore.waitFor({ state: "visible" });
-      // Each fact once: the days kept and where the project's notes wait, in the line over the list; the row adds nothing.
+      // Each fact once: that it stays until restored, and where the project's notes wait, in the line over the list.
       const said = await page.locator("#lib-main").innerText();
-      assert(said.split("30").length - 1 === 1, "Recently deleted says 30 days more than once: " + said);
+      assert(said.split("until you restore them").length - 1 === 1, "Recently deleted's line over the list: " + said);
+      assert(!/30 days|stay here for|Goes (in|today|tomorrow)|more days?\b/.test(said), "Recently deleted claims a time it keeps: " + said);
       assert(said.split("in Notes").length - 1 === 1, "Recently deleted says where the notes are more than once: " + said);
       await checkKeyboard(page, "recently deleted " + name);
       await still(page);

@@ -80,13 +80,13 @@ const DAY_MS = 86_400_000;
 
 /**
  * Whether a converted section's original ink is due to be removed for good at now: its result stands in place of the
- * ink (shown as the result, or in the person's hand), it was first converted at least the kept days ago, the person did
+ * ink (shown as the result, or in the person's hand), its last result (first or again) is at least the kept days old, the person did
  * not keep it, and it still has ink and none was removed. Pure: the clock is given.
  */
 export function inkPurgeDue(region: HeldRegion, original: InkOriginal, now: number): boolean {
   const days = originalDays(original);
   if (days === null || !inkKept(region) || region.keepInk === true) return false;
-  return now - region.converted! >= days * DAY_MS;
+  return now - Math.max(region.converted!, region.reconverted ?? 0) >= days * DAY_MS;
 }
 
 /** What inkKept and inkPurgeDue read of a section. */
@@ -97,6 +97,7 @@ export interface HeldRegion {
   readonly show?: RegionShow | undefined;
   readonly keepInk?: boolean | undefined;
   readonly converted?: number | undefined;
+  readonly reconverted?: number | undefined;
   readonly inkRemoved?: unknown;
 }
 

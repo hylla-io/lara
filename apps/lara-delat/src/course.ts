@@ -76,6 +76,10 @@ export interface ProblemRef {
   done: boolean;
   /** A problem of a problem set: its kind, so a page can list puzzles and olympiad problems apart from a book's problems. */
   set?: "puzzle" | "olympiad";
+  /** An item of its book the course's reading did not list: a page lists it apart, only on request ("More from the book"). */
+  extra?: boolean;
+  /** It leans on a figure of the book the course does not hold: listed after the others, and said on its row. */
+  figure?: boolean;
 }
 
 /** Where a problem set's problem comes from, and whether its text was read from his own copy. */
@@ -275,6 +279,8 @@ export interface ProblemBody {
    * from the book.
    */
   quoted?: { where: string };
+  /** It leans on a figure of the book the course does not hold: a page says so once, where the statement has no figure note of its own. */
+  figure?: boolean;
   done: boolean;
   tries: number;
   /** A problem set's problem: its source, and where its statement was read. */

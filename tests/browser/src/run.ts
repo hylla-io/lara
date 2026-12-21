@@ -39,6 +39,7 @@ import { notebookMenuSteps } from "./notebook-menu.ts";
 import { bigCourseSteps } from "./big-course.ts";
 import { courseSteps } from "./course.ts";
 import { creditSteps } from "./credit.ts";
+import { bookProblemSteps } from "./book-problems.ts";
 import { plainAndSearchSteps } from "./plain-and-search.ts";
 import { meaningSteps } from "./meaning.ts";
 import { startServer, type TestServer } from "./server.ts";
@@ -103,6 +104,8 @@ export const UNITS: readonly Unit[] = [
   unit("course", (c) => courseSteps(c.suite, c.browser, c.shots)),
   // The credit of a book's text on every page that shows it, on its own server: iPad and phone, light and dark.
   unit("credit", (c) => creditSteps(c.suite, c.browser, c.shots)),
+  // The books' problems posed from their items: listed, checked, hinted and flagged as a learner meets them; iPad and phone, light and dark.
+  unit("book-problems", (c) => bookProblemSteps(c.suite, c.browser, c.shots)),
   // A big course on its own server: a small home, a long track as closed units, a map that fits.
   unit("big-course", (c) => bigCourseSteps(c.suite, c.browser, c.shots)),
   // My hand and Explainers on the shell, iPad and phone: every control pressed.

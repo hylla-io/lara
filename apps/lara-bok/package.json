@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "karta": "workspace:*",
+    "kvot": "workspace:*",
     "uttag": "workspace:*"
   }
 }

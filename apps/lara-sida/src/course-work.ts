@@ -5,8 +5,8 @@
  * it is earned. Course text goes in as text, never as HTML.
  */
 import type { AnswerReply, CourseBlock, GameBody, ProblemBody, SetSource } from "lara-delat";
-import { blocksView } from "./content-views.ts";
-import { API_COURSE_ANSWER, API_COURSE_HINT, answerInput, asAnswer, asHint, bookPlace, GAME_WORDS, hintsLeft, nextRoute, routeHash, sendFailure, tutorHref, verdictWords } from "./course-data.ts";
+import { blocksView, figureNote } from "./content-views.ts";
+import { API_COURSE_ANSWER, API_COURSE_HINT, holdsFigure, answerInput, asAnswer, asHint, bookPlace, GAME_WORDS, hintsLeft, nextRoute, routeHash, sendFailure, tutorHref, verdictWords } from "./course-data.ts";
 import { el, postJson } from "./dom.ts";
 import { creditBox } from "./credit-view.ts";
 import { API_COURSE_LEAN, CHECK_WITH_LEAN, CLAIM_HINT, CLAIM_LABEL, claimResult, leanBody } from "./proof-lean.ts";
@@ -155,7 +155,12 @@ export function drawProblem(p: ProblemBody, ctx: WorkContext): Node[] {
   const credit = !p.from && p.book?.credit ? creditBox([p.book.credit], p.quoted ? "quoted" : "based", p.quoted?.where ?? (place !== "" ? place : null)) : null;
   const bookLine = credit !== null ? [credit] : !p.from && p.book ? [el("p", { class: "small muted problem-from", text: "From " + (place !== "" ? p.book.title + ", " + place : p.book.title) })] : [];
   const card = el("section", { class: "index problem-card plain", attrs: { "aria-labelledby": titleId } }, [
-    el("div", { class: "q" }, [...(p.from ? setStatement(p.statement, p.from) : blocksView(p.statement, p.book?.credit ?? null)), ...bookLine]),
+    el("div", { class: "q" }, [
+      ...(p.from ? setStatement(p.statement, p.from) : blocksView(p.statement, p.book?.credit ?? null)),
+      // A statement that leans on the book's figure but holds no placeholder for it says once that the figure is not here.
+      ...(p.figure === true && !holdsFigure(p.statement) ? [el("p", {}, [figureNote(p.book?.credit ?? null)])] : []),
+      ...bookLine,
+    ]),
   ]);
   const out: Node[] = [head, card];
   let checkButton: HTMLElement | null = null;

@@ -32,6 +32,16 @@ describe("versioned JSON", () => {
     expect(r.ok ? [] : r.faults.map((f) => f.message)).toEqual(['lin/p1: "line" must be a number']);
   });
 
+  test("a problem's book item survives a round trip, and a kind the books do not print is named", () => {
+    const g = linearAlgebra();
+    g.problems[0]!.item = { ref: "m1#ex-3", kind: "exercise", label: "Exercise 3", where: "section 1.1", added: true, figure: true };
+    expect(parseGraph(toJson(g))).toEqual({ ok: true, value: g });
+    const bad = JSON.parse(toJson(g)) as { problems: { item: Record<string, unknown> }[] };
+    bad.problems[0]!.item.kind = "project";
+    const r = parseGraph(JSON.stringify(bad));
+    expect(r.ok ? [] : r.faults.map((f) => f.message)).toEqual(['lin/p1: "kind" is "project"; allowed: example, try-it, checkpoint, exercise']);
+  });
+
   test("a source's credit survives a round trip, and a credit field that is not text is named", () => {
     const g = linearAlgebra();
     const id = g.sources[0]!.id;

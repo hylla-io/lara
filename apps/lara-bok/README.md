@@ -229,6 +229,7 @@ bun apps/lara-bok/src/cli.ts course run --library <folder> --repair-statements -
 bun apps/lara-bok/src/cli.ts course run --library <folder> --from D --yes-spend-up-to <usd> --sonnet-usd-in <p> --sonnet-usd-out <p> [--sonnet-notional-cap <usd>]
 bun apps/lara-bok/src/cli.ts course plan-curriculum --library <folder> [--sonnet-usd-in <p> --sonnet-usd-out <p>]
 bun apps/lara-bok/src/cli.ts course credit --library <folder>
+bun apps/lara-bok/src/cli.ts course openstax-problems --library <folder> [--dry-run]
 ```
 
 `credit` writes each source's credit into the built `course-graph.json` in place, with no model and no call:
@@ -237,6 +238,19 @@ record beside an OpenStax book's items file (`<slug>.source.json`) and from the 
 (`licenceName`, `licenceUrl`, `url`, `publisher`, `changes`; a problem set's `link` is its address). Nothing
 else in the graph changes; the first change keeps the old graph as `course-graph.pre-credit.bak.json`, and a second
 run changes nothing. A course run writes the same credit as it writes the graph (`course/credit.ts`).
+
+`openstax-problems` makes the OpenStax books' problems workable from their items files, in place, with no model
+and no call (`openstax/book-problems.ts`): a problem that only pointed at the book ("Exercise 9–18: …") is found
+by its chapter, section, kind and number and posed in the book's words, a range or list split into one problem an
+exercise (the first keeps the id; the others get an id from their item); the book's worked solution becomes hints,
+one step at a time, and its answer a check where it is one number or one expression; the items the course never
+listed are added where a rule ties them to a concept for sure (same instruction group as a listed problem, the
+example right before a Try It or checkpoint, a section with one concept, or a concept name the item's words share),
+marked so a page lists them only on request; an item leaning on a figure is marked so practice picks it last.
+Formulas are mended where the source cut a bracket off (`openstax/math-edges.ts`, also used by the converter).
+It releases the thin-statement holds of the problems it posed, prints what it did by book, keeps the graph and
+`held.json` as they were in `.pre-openstax-problems.<day>.bak.json` beside them, and with `--dry-run` writes
+nothing. A course run does the same as it writes the graph.
 
 `plan` lists every call per stage and model with token and cost guesses (prices only from the flags)
 and the caps, and sends nothing. Stage C is estimated from the library's real concept counts when it exists

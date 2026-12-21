@@ -19,6 +19,7 @@ import { repairStatements, type StatementsOwed } from "./statements.ts";
 import { answersOfCallLog, type Tidied, tidyConcepts } from "./titles.ts";
 import { readItemsFile, type SourceItemsFile } from "../openstax/source-items.ts";
 import { applySourceStatements } from "../openstax/statements-from-source.ts";
+import { bookProblems, releaseHeld } from "../openstax/book-problems.ts";
 import { creditGraph, loadedCredits } from "./credit.ts";
 
 const parseJson = (text: string | null): unknown => {
@@ -362,7 +363,22 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
   held.push(...games.held);
 
   // Each book's credit rides with the graph to every page that shows its text (credit.ts).
-  const courseGraph = creditGraph(cur.graph ?? ready, loadedCredits(o.course)).graph;
+  const credited = creditGraph(cur.graph ?? ready, loadedCredits(o.course)).graph;
+  // The OpenStax books' problems posed from their items, split, given the book's work, and their unlisted items added (book-problems.ts): by rule, no call.
+  const itemBooks = o.course.books.flatMap((b) => {
+    const file = o.course.sourceItems?.get(b.source.id);
+    return file === undefined ? [] : [{ source: credited.sources.find((s) => s.id === b.source.id) ?? b.source, file }];
+  });
+  const posed = bookProblems(credited, itemBooks);
+  const courseGraph = posed.graph;
+  if (itemBooks.length > 0) {
+    const released = releaseHeld(held, posed.posed);
+    held.splice(0, held.length, ...released.held);
+    const r = posed.reports;
+    const n = (f: (x: (typeof r)[number]) => number): number => r.reduce((k, x) => k + f(x), 0);
+    say("Problems from the books' items: " + n((x) => x.stubsResolved) + " of " + n((x) => x.stubs) + " that only pointed at their book posed, " + n((x) => x.ranges) + " ranges split, "
+      + n((x) => x.added.example + x.added["try-it"] + x.added.checkpoint + x.added.exercise) + " never listed added; " + released.released.length + " held entries released");
+  }
   await o.store.write(files.graph, toJson(courseGraph));
   if (cur.curriculum !== null) await o.store.write(files.curriculum, JSON.stringify(cur.curriculum, null, 2) + "\n");
   await o.store.write(files.games, JSON.stringify(games.games, null, 2) + "\n");

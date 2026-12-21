@@ -16,13 +16,13 @@ import type { ConceptBody, CourseBlock, CourseView, CreditView, GameForm, Master
 import {
   API_COURSE_ANSWER, asAnswer, bookPlace, courseHref, DEPTHS, type Depth, fitMap, GAME_WORDS, hashWithView, knowWords, linePath, type MapNode, modelOf, masteryWords, nextAction, nextRoute,
   otherStop, percent, practiseTarget, recallNumbers, relatedOf, type Route, routeHash, type Screen, sendFailure, sentence, splitMath, stateClass, type Stop, stopsOf,
-  summaryAfterGist, todayLede, splitFigures, FIGURE_NOTE, FIGURE_SEE, problemGroups, PROBLEM_PAGE, trackWords, tutorHref, VIEW_LABELS, type ViewId, waitingWords, walkStart, aboutWords, asTopicProblems, asUnitRows, topicCountWords, topicPath, unitPath,
+  summaryAfterGist, todayLede, splitFigures, FIGURE_NOTE, FIGURE_SEE, MORE_FROM_BOOKS, NEEDS_FIGURE, problemGroups, PROBLEM_PAGE, trackWords, tutorHref, VIEW_LABELS, type ViewId, waitingWords, walkStart, aboutWords, asTopicProblems, asUnitRows, topicCountWords, topicPath, unitPath,
 } from "./course-data.ts";
 import { el, getJson, postJson, reducedMotion } from "./dom.ts";
 import { API_EXPLAINERS, asExplainerList, asKeptExplainer, conceptExplainersHref, explainersCount, foldKept, makeHref } from "./explainer-data.ts";
 import { tutorPlaceHref } from "./tutor-data.ts";
 import { mathSvg } from "./math-view.ts";
-import { emSized } from "./math-inline.ts";
+import { emSized, inlineMathNodes } from "./math-inline.ts";
 import { creditBox } from "./credit-view.ts";
 import { distinctCredits } from "./credit-data.ts";
 
@@ -81,7 +81,8 @@ const dot = (cls: string): HTMLElement => el("span", { class: "state" + (cls ? "
 function rowLink(href: string, title: string, note: string, opts: { state?: string; end?: Node } = {}): HTMLLIElement {
   const parts: Node[] = [];
   if (opts.state !== undefined) parts.push(dot(opts.state));
-  const t = el("span", { class: "t" }, [el("b", {}, textNodes(title))]);
+  // A formula in a row's title sits in its line of words, sized to them (a book's problem is often named by its formula).
+  const t = el("span", { class: "t" }, [el("b", {}, inlineMathNodes(title))]);
   if (note !== "") t.append(el("span", { text: note }));
   parts.push(t, opts.end ?? chevron());
   return el("li", {}, [el("a", { class: "row", attrs: { href } }, parts)]);
@@ -123,7 +124,7 @@ function booksList(books: readonly { readonly title: string; readonly places: re
  * the first PROBLEM_PAGE shown with "Show more", and a filter once there are more than a page. 1,000 rows are not
  * drawn at once.
  */
-export function problemList(ps: readonly { readonly id: string; readonly title: string; readonly done: boolean }[]): HTMLElement {
+export function problemList(ps: readonly { readonly id: string; readonly title: string; readonly done: boolean; readonly figure?: boolean }[]): HTMLElement {
   const wrap = el("div", { class: "paged" });
   const box = el("div");
   let limit = PROBLEM_PAGE;
@@ -133,7 +134,8 @@ export function problemList(ps: readonly { readonly id: string; readonly title: 
     const { groups, matched } = problemGroups(ps, query, limit);
     box.replaceChildren(...groups.flatMap((g) => [
       ...(g.label === null ? [] : [el("p", { class: "more-h group-label", text: g.label })]),
-      el("ul", { class: "rows" }, g.rows.map((r) => rowLink(link({ kind: "problem", id: r.item.id }), r.title, "", r.item.done ? { end: el("span", { class: "mark ok", text: "done" }) } : {}))),
+      // A problem that leans on a figure the course does not hold says so on its row, quietly; it is listed last.
+      el("ul", { class: "rows" }, g.rows.map((r) => rowLink(link({ kind: "problem", id: r.item.id }), r.title, r.item.figure === true ? NEEDS_FIGURE : "", r.item.done ? { end: el("span", { class: "mark ok", text: "done" }) } : {}))),
     ]));
     if (matched === 0) box.replaceChildren(el("p", { class: "muted", text: "No problem matches." }));
     const left = matched - Math.min(limit, matched);
@@ -182,7 +184,7 @@ export function textNodes(text: string): Node[] {
 }
 
 /** A figure the course does not hold: a quiet note, with the book's address when it is known. */
-function figureNote(book: CreditView | null): HTMLElement {
+export function figureNote(book: CreditView | null): HTMLElement {
   const see = book?.url != null && /^https?:\/\//iu.test(book.url)
     ? el("a", { text: FIGURE_SEE, attrs: { href: book.url, target: "_blank", rel: "noopener noreferrer", "aria-label": "See the figure in " + book.title + " (opens in a new tab)" } })
     : document.createTextNode(FIGURE_SEE);
@@ -512,9 +514,12 @@ function readConcept(c: ConceptBody, trackName: string | null, ctx: ViewContext)
     const note = [c.needs.length > 0 ? c.needs.length + " before" : "", c.opens.length > 0 ? c.opens.length + " after" : ""].filter((x) => x !== "").join(", ");
     out.push(more(label, note, body));
   }
-  // Problems that use it: the books' own first, then puzzles and olympiad problems, each a short closed group, its count first.
+  // Problems that use it: the books' own first, then the books' items the course did not list (on request only), then
+  // puzzles and olympiad problems, each a short closed group, its count first.
+  const own = c.problems.filter((p) => p.set === undefined);
   const kinds: [string, ConceptBody["problems"]][] = [
-    ["Problems from your books", c.problems.filter((p) => p.set === undefined)], ["Puzzles", c.problems.filter((p) => p.set === "puzzle")], ["Olympiad problems", c.problems.filter((p) => p.set === "olympiad")],
+    ["Problems from your books", own.filter((p) => p.extra !== true)], [MORE_FROM_BOOKS, own.filter((p) => p.extra === true)],
+    ["Puzzles", c.problems.filter((p) => p.set === "puzzle")], ["Olympiad problems", c.problems.filter((p) => p.set === "olympiad")],
   ];
   for (const [label, ps] of kinds) {
     if (ps.length === 0) continue;

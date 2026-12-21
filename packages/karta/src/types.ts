@@ -132,6 +132,30 @@ export interface Problem {
   redistributable?: boolean;
   /** For a problem of a problem set: where its text sits in the learner's own copy. */
   local?: LocalText;
+  /** For a problem posed from its book's structured source: the numbered item of the book it is. */
+  item?: BookItem;
+}
+
+export const BOOK_ITEM_KINDS = ["example", "try-it", "checkpoint", "exercise"] as const;
+export type BookItemKind = (typeof BOOK_ITEM_KINDS)[number];
+
+/**
+ * The numbered item of a book a problem is (an example, a Try It, a checkpoint, an exercise), as its
+ * structured source names it: where it is, what the book prints as its label, and two marks a page
+ * reads to rank and list it.
+ */
+export interface BookItem {
+  /** The item's place in the source, the same at every conversion: its module and element id ("m49301#fs-id1165"). */
+  ref: string;
+  kind: BookItemKind;
+  /** As the book prints it: "Example 7", "Try It #3", "Checkpoint 1.12", "Exercise 54". */
+  label: string;
+  /** Where it is, as a credit line says it: "section 1.1" or "chapter 3". */
+  where: string;
+  /** The course's reading of the book did not list it: a page shows it only on request. */
+  added?: boolean;
+  /** Its statement leans on a figure the course does not hold: practice picks it last. */
+  figure?: boolean;
 }
 
 /**

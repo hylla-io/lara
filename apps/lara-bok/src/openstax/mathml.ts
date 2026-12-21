@@ -135,7 +135,8 @@ export function toLatex(node: XmlNode, tally: Tally): string {
     return k === undefined ? "" : toLatex(k, tally);
   };
   const variant = el.attrs.mathvariant;
-  const styled = (s: string): string => (variant === "bold" || variant === "bold-italic" ? "\\mathbf{" + s.trim() + "}" : variant === "double-struck" ? "\\mathbb{" + s.trim() + "}" : s);
+  // A bracket has no bold or double-struck form a reader needs: it stays a plain bracket, so it pairs.
+  const styled = (s: string): string => /^\s*[()[\]|]\s*$/u.test(s) ? s : (variant === "bold" || variant === "bold-italic" ? "\\mathbf{" + s.trim() + "}" : variant === "double-struck" ? "\\mathbb{" + s.trim() + "}" : s);
   tally.converted++;
   switch (el.local) {
     case "math": case "mrow": case "mpadded": case "maction": case "merror":
@@ -234,13 +235,13 @@ export function toLatex(node: XmlNode, tally: Tally): string {
     }
     case "mtable": {
       const rows = elementKids(el).filter((r) => r.local === "mtr" || r.local === "mlabeledtr");
-      const cells = rows.map((r) => elementKids(r).filter((c) => c.local === "mtd").map((c) => toLatex(c, tally).trim()));
+      const cells = rows.map((r) => elementKids(r).filter((c) => c.local === "mtd").map((c) => trimLatex(toLatex(c, tally))));
       const cols = Math.max(1, ...cells.map((r) => r.length));
       for (const r of rows) tally.converted += 1 + elementKids(r).length;
       return "\\begin{array}{" + "l".repeat(cols) + "}" + cells.map((r) => r.join(" & ")).join(" \\\\ ") + "\\end{array}";
     }
     case "mtr": case "mlabeledtr":
-      return elementKids(el).map((c) => toLatex(c, tally).trim()).join(" & ");
+      return elementKids(el).map((c) => trimLatex(toLatex(c, tally))).join(" & ");
     case "mtd":
       return kidsLatex();
     case "mfenced": {
@@ -284,8 +285,18 @@ export function toLatex(node: XmlNode, tally: Tally): string {
   }
 }
 
+/**
+ * LaTeX with its spaces at either end cut, and a control space cut with them: "x\\ " trimmed is
+ * "x", never "x\\", whose lone backslash would take the next character.
+ */
+export function trimLatex(s: string): string {
+  const t = s.trim();
+  const lone = /\\+$/u.exec(t)?.[0].length ?? 0;
+  return lone % 2 === 1 ? t.slice(0, -1).trimEnd() : t;
+}
+
 /** A math element as LaTeX, spaces tidied; display when the element says so. */
 export function mathToLatex(math: XmlElement, tally: Tally): { latex: string; display: boolean } {
-  const latex = toLatex(math, tally).replace(/\s+/gu, " ").replace(/ ([}_^)\],.;:!?'])/gu, "$1").replace(/([{(\[]) /gu, "$1").trim();
-  return { latex, display: math.attrs.display === "block" };
+  const latex = toLatex(math, tally).replace(/\s+/gu, " ").replace(/ ([}_^)\],.;:!?'])/gu, "$1").replace(/([{(\[]) /gu, "$1");
+  return { latex: trimLatex(latex), display: math.attrs.display === "block" };
 }

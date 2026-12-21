@@ -1,5 +1,5 @@
 import {
-  ANSWER_KINDS, ASSERTER_KINDS, BLOCK_KINDS, CONCEPT_KINDS, EDGE_KINDS, EVIDENCE, FORMAT, FORMAT_VERSION, LICENCES,
+  ANSWER_KINDS, ASSERTER_KINDS, BLOCK_KINDS, BOOK_ITEM_KINDS, CONCEPT_KINDS, EDGE_KINDS, EVIDENCE, FORMAT, FORMAT_VERSION, LICENCES,
   type Fault, type Graph, type Result,
 } from "./types.ts";
 
@@ -266,6 +266,16 @@ class Shape {
         for (const k of ["set", "key", "file"]) this.str(local, k, id);
         this.num(local, "line", id);
         this.str(local, "heading", id, true);
+      }
+    }
+    const item = p.item;
+    if (item !== undefined) {
+      if (!isObject(item)) this.fail(id, `"item" must be an object`);
+      else {
+        for (const k of ["ref", "label", "where"]) this.str(item, k, id);
+        this.oneOf(item, "kind", id, BOOK_ITEM_KINDS);
+        this.bool(item, "added", id, true);
+        this.bool(item, "figure", id, true);
       }
     }
     const a = p.answer;

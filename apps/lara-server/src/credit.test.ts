@@ -37,6 +37,12 @@ describe("a statement in the book's own words", () => {
     expect(quotedStatement(problem([words, attribution]), ox)).toEqual({ statement: [words], where: "section 1.1, Example 7" });
   });
 
+  test("posed from the book's item: its item says where, and the statement is whole", () => {
+    const p = { ...problem([words]), item: { ref: "m1#e7", kind: "example" as const, label: "Example 7", where: "section 1.1" } };
+    expect(quotedStatement(p, ox)).toEqual({ statement: [words], where: "section 1.1, Example 7" });
+    expect(quotedStatement({ ...p, redistributable: false }, ox)).toBeNull();
+  });
+
   test.each([
     ["a statement Lära wrote", problem([words, attribution], false)],
     ["one block alone", problem([attribution])],

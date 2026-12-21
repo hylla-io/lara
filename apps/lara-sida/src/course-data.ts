@@ -276,6 +276,13 @@ export function splitFigures(text: string): ({ readonly text: string } | { reado
 }
 export const FIGURE_NOTE = "Figure not shown here.";
 export const FIGURE_SEE = "See the book.";
+/** A problem's row when it leans on a figure the course does not hold. */
+export const NEEDS_FIGURE = "Needs the book's figure";
+/** A concept's closed group of its books' items the course did not list: opened only on request. */
+export const MORE_FROM_BOOKS = "More from your books";
+/** Whether a statement already says where a figure is not shown (a placeholder in its text). */
+export const holdsFigure = (blocks: readonly object[]): boolean =>
+  blocks.some((b) => "kind" in b && b.kind === "text" && "text" in b && typeof b.text === "string" && splitFigures(b.text).some((p) => "figure" in p));
 
 /**
  * Course text split into plain words and LaTeX between $…$, $$…$$, \(…\) or \[…\]: the pages' one splitter (kvot

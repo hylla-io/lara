@@ -95,11 +95,14 @@ export function readCredits(v: unknown): CreditView[] {
 }
 
 /**
- * A problem posed in its book's own words (lara-bok statements-from-source.ts) ends with a text block "From <title>,
- * <where>: <the attribution>". Its statement without that block, and where in the book it is; null for any other
- * problem, whose statement is left as it is.
+ * A problem posed in its book's own words: from the book's structured source (lara-bok book-problems.ts), its item
+ * says where it is ("section 1.1, Example 7"); by the older pass (statements-from-source.ts) it ends with a text block
+ * "From <title>, <where>: <the attribution>". Its statement without that block, and where in the book it is; null for
+ * any other problem, whose statement is left as it is.
  */
 export function quotedStatement(p: Problem, source: Source | undefined): { statement: Block[]; where: string } | null {
+  // Posed from the book's structured source (lara-bok book-problems.ts): its item says where, and no attribution is in the statement.
+  if (p.item !== undefined && p.redistributable === true && source !== undefined) return { statement: p.statement, where: p.item.where + ", " + p.item.label };
   if (p.redistributable !== true || source === undefined || p.statement.length < 2) return null;
   const last = p.statement.at(-1)!;
   const lead = "From " + source.title + ", ";

@@ -14,6 +14,7 @@ import { type Held, heldSummary } from "./pieces.ts";
 import { type BookProgress, courseProgress } from "./progress.ts";
 import { statementsGuess } from "./statements.ts";
 import { CREDIT_BACKUP, CREDIT_FIELDS, creditCourse } from "./credit.ts";
+import { openstaxProblemsCourse } from "./openstax-problems.ts";
 
 /** The most one Savant request may take: a reasoning model reading half a million tokens took over five minutes. */
 export const DEFAULT_CALL_TIMEOUT_SECONDS = 1200;
@@ -50,6 +51,14 @@ export const COURSE_USAGE = [
   "      file) and the fields course.json gives a source (licenceName, licenceUrl, url, publisher, changes; a problem set's link).",
   "      Changes nothing else in the graph; the first change keeps the graph as it was in " + CREDIT_BACKUP + ". Run again, it",
   "      changes nothing. No model, no call; sends nothing.",
+  "  lara-bok course openstax-problems --library <course folder> [--dry-run]",
+  "      Makes the OpenStax books' problems workable from their own items files, in the built course-graph.json: each problem that only",
+  "      pointed at the book (\"Exercise 9–18: …\") is found by its chapter, section, kind and number and posed in the book's words, a range",
+  "      split into one problem an exercise; the book's worked solution becomes hints one step at a time, its answer a check where it is one",
+  "      number or expression; the book's items never listed are added where a rule ties them to a concept for sure, listed only on request;",
+  "      items leaning on a figure are marked so practice picks them last. Releases the thin-statement holds of the problems now posed.",
+  "      Prints what it did by book. Keeps the graph and held.json as they were in .pre-openstax-problems.<day>.bak.json beside them.",
+  "      Run again, it changes nothing. With --dry-run it writes nothing. No model, no call; sends nothing.",
   "  lara-bok course plan-curriculum --library <course folder> [--sonnet-usd-in <per million> --sonnet-usd-out <per million>]",
   "      Stage D read-only, from the graph of the last run (merged.json): where each chapter's concepts go and why, each call with its tokens, the total. Sends nothing.",
 ];
@@ -95,9 +104,16 @@ async function creditCli(dir: string, deps: CliDeps): Promise<number> {
 /** The course commands; resolves the exit code like runCli. */
 export async function runCourseCli(args: readonly string[], f: Flags, deps: CliDeps): Promise<number> {
   const [sub, ...rest] = args;
-  if (rest.length > 0 || (sub !== "plan" && sub !== "run" && sub !== "plan-curriculum" && sub !== "held" && sub !== "credit")) throw new UsageError("give a course command: plan, run, held, plan-curriculum or credit");
+  if (rest.length > 0 || (sub !== "plan" && sub !== "run" && sub !== "plan-curriculum" && sub !== "held" && sub !== "credit" && sub !== "openstax-problems"))
+    throw new UsageError("give a course command: plan, run, held, plan-curriculum, credit or openstax-problems");
   const dir = need(f.library, "--library");
   if (sub === "credit") return creditCli(dir, deps);
+  if (sub === "openstax-problems") {
+    const r = await openstaxProblemsCourse(dir, { readText: deps.readText, store: deps.store, now: deps.now }, { dryRun: f["dry-run"] === true });
+    for (const l of r.lines) deps.print(l);
+    deps.print("Nothing was sent.");
+    return 0;
+  }
   if (f.from !== undefined && f.from !== "D") throw new UsageError("--from takes only D: the curriculum and the games");
   const from = f.from === "D" ? ("D" as const) : undefined;
   const repair = f["repair-statements"] === true;

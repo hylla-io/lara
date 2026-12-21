@@ -10,7 +10,7 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  type Block, checkGraph, frontier, type Graph, type Grade, type Problem, readGraph, type ReviewEvent, reviewEvents, type Scheduler, type Span,
+  type Block, type BookItem, checkGraph, frontier, type Graph, type Grade, type Problem, readGraph, type ReviewEvent, reviewEvents, type Scheduler, type Span,
 } from "karta";
 import { courseFiles, likelyDamaged, publicGame, type PublicGame, type SetItem, TOPICS_SOURCE, yearCopyNote, type YearDamage, yearDamage } from "lara-bok";
 import {
@@ -338,6 +338,14 @@ function cutTitle(line: string): string {
 const FIGURE_PLACEHOLDER = /\[(?:image|figure(?:\s+[\w.\-]+)?)\s*:[^\]]*\]/giu;
 
 /** The start of a problem's statement as one plain line. */
+/** Problems in their order, those that lean on a figure the course does not hold after the rest: practice picks the workable first. */
+export function workableFirst<T extends { readonly item?: BookItem | undefined }>(ps: readonly T[]): T[] {
+  return [...ps.filter((p) => p.item?.figure !== true), ...ps.filter((p) => p.item?.figure === true)];
+}
+/** The same for ids, read through the graph's problems; an id not there keeps its place among the workable. */
+export const workableIds = (ids: readonly string[], problems: ReadonlyMap<string, Problem>): string[] =>
+  workableFirst(ids.map((id) => ({ id, item: problems.get(id)?.item }))).map((x) => x.id);
+
 export function problemTitle(statement: readonly Block[]): string {
   const parts = statement.map((b) => {
     switch (b.kind) {
@@ -453,7 +461,11 @@ export function createCourse(deps: CourseDeps): Course {
       const x = problems.get(id);
       const t = x === undefined ? null : setText(x);
       // A problem in its book's own words is named by its words, not by the attribution after them.
-      if (x === undefined || t === null) return { id, title: problemTitle(x === undefined ? [] : (quotedStatement(x, x.span === undefined ? undefined : sources.get(x.span.source))?.statement ?? x.statement)), done: done.has(id) };
+      if (x === undefined || t === null)
+        return {
+          id, title: problemTitle(x === undefined ? [] : (quotedStatement(x, x.span === undefined ? undefined : sources.get(x.span.source))?.statement ?? x.statement)), done: done.has(id),
+          ...(x?.item?.added === true ? { extra: true } : {}), ...(x?.item?.figure === true ? { figure: true } : {}),
+        };
       const place = [x.span?.chapter, x.span?.section].filter((s): s is string => typeof s === "string" && s !== "").join(" · ");
       const printed = t.item?.title;
       return { id, title: cutTitle(printed !== undefined ? place + ": " + sentenceCase(printed) : place), done: done.has(id), set: t.entry.kind };
@@ -517,7 +529,7 @@ export function createCourse(deps: CourseDeps): Course {
   const unitRows = (look: Look) => (u: Track["units"][number]): { problems: ProblemRef[]; readings: BookRef[]; ties?: Named[]; copyNote?: string } => {
     const note = look.copyNote(u.problems);
     return {
-      problems: u.problems.map(look.ref),
+      problems: workableIds(u.problems, look.problems).map(look.ref),
       readings: u.readings.map((x) => look.bookRef(x.source, x.chapter, x.section)),
       ...(u.ties !== undefined && u.ties.length > 0 ? { ties: u.ties.map(look.named) } : {}),
       ...(note !== null ? { copyNote: note } : {}),
@@ -536,7 +548,7 @@ export function createCourse(deps: CourseDeps): Course {
   /** "Continue" on a track: the first idea not yet known, else the first problem not done; null when all are. */
   const trackNext = (t: Track, look: Look): TrackNext | null => {
     for (const u of t.units) for (const c of u.concepts) if (look.mastery(c).state !== "mastered") return { kind: "concept", id: c, title: look.named(c).title };
-    for (const u of t.units) for (const x of u.problems) if (!look.done.has(x)) return { kind: "problem", id: x, title: look.ref(x).title };
+    for (const u of t.units) for (const x of workableIds(u.problems, look.problems)) if (!look.done.has(x)) return { kind: "problem", id: x, title: look.ref(x).title };
     return null;
   };
 
@@ -573,7 +585,7 @@ export function createCourse(deps: CourseDeps): Course {
       for (const u of t.units) {
         const c = u.concepts.find((id) => look.mastery(id).state !== "mastered");
         if (c !== undefined) return { kind: "concept", id: c, title: look.named(c).title, track: t.id, unit: u.id, why: "Next in " + t.name };
-        const x = u.problems.find((id) => !look.done.has(id));
+        const x = workableIds(u.problems, look.problems).find((id) => !look.done.has(id));
         if (x !== undefined) return { kind: "problem", id: x, title: look.ref(x).title, track: t.id, unit: u.id, why: "Next in " + t.name };
       }
     return null;
@@ -747,7 +759,7 @@ export function createCourse(deps: CourseDeps): Course {
         concept: {
           id, title: c.title, kind: c.kind, gist: c.one_line, summary: c.short, deep: c.deep.map(sentBlock), books,
           needs: edges("from"), opens: edges("to"),
-          problems: graph.problems.filter((x) => x.concepts.includes(id)).map((x) => look.ref(x.id)),
+          problems: workableFirst(graph.problems.filter((x) => x.concepts.includes(id))).map((x) => look.ref(x.id)),
           mastery: look.mastery(id),
           track: at === null ? null : { id: at.track.id, unit: at.unit.id },
         },
@@ -783,6 +795,7 @@ export function createCourse(deps: CourseDeps): Course {
           hintCount: x.hints.length,
           book: x.span === undefined ? null : r.look.bookRef(x.span.source, x.span.chapter, x.span.section, set === null),
           ...(quoted !== null ? { quoted: { where: quoted.where } } : {}),
+          ...(x.item?.figure === true ? { figure: true } : {}),
           done: r.look.done.has(id),
           tries: r.p.attempts.filter((t) => t.problem === id).length,
           ...(set !== null ? { from: set.from } : {}),

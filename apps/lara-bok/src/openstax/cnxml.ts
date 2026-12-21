@@ -16,6 +16,7 @@
  * mathml.ts, which counts what it cannot convert.
  */
 import { addTally, mathToLatex, newTally, type Tally } from "./mathml.ts";
+import { edgeBrackets, tidyLatex } from "./math-edges.ts";
 import { classes, first, isElement, kids, parseXml, textOf, type XmlElement, type XmlNode } from "./xml.ts";
 
 export const BOOK_STYLES = ["precalculus", "calculus"] as const;
@@ -292,7 +293,10 @@ class Renderer {
     const { latex, display } = mathToLatex(el, t);
     addTally(this.tally, t);
     if (latex === "") return { text: "", display: false };
-    return { text: display ? "$$" + latex + "$$" : "$" + latex + "$", display };
+    if (display) return { text: "$$" + tidyLatex(latex) + "$$", display };
+    // A bracket whose partner the book set in the words beside the formula goes out to those words.
+    const e = edgeBrackets(tidyLatex(latex));
+    return { text: e.before + "$" + e.latex + "$" + e.after, display };
   }
 
   /** Inline content as one line of text. */
@@ -390,7 +394,7 @@ class Renderer {
         const label = this.labels.byElement.get(el)?.label;
         const lines = ms.map((m) => {
           const r = this.math(m);
-          return r.display || r.text === "" ? r.text : "$" + r.text.replace(/^\$|\$$/gu, "") + "$";
+          return r.text;
         }).filter((t) => t !== "");
         return label !== undefined && lines.length > 0 ? [...lines.slice(0, -1), lines[lines.length - 1] + " (" + label + ")"] : lines;
       }

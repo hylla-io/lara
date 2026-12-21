@@ -351,8 +351,8 @@ export interface ThumbsDeps {
   readonly clearTimer: (id: unknown) => void;
   /** The signature last drawn for a page on this device. */
   readonly kept: { get(key: string): string | null; set(key: string, value: string): void };
-  /** Draws and sends the preview; leaving: the page is going, so it is sent so as to outlive it. */
-  readonly make: (page: string, s: ThumbSnapshot, leaving: boolean) => void;
+  /** Draws and sends the preview, and resolves whether it was kept; leaving: the page is going, so it is sent so as to outlive it. */
+  readonly make: (page: string, s: ThumbSnapshot, leaving: boolean) => Promise<boolean>;
 }
 
 export interface Thumbs {
@@ -366,6 +366,8 @@ export function createThumbs(deps: ThumbsDeps): Thumbs {
   let timer: unknown = null;
   /** Pages this visit has seen hold something: an empty page is drawn only after it was emptied, never while it loads. */
   const seen = new Set<string>();
+  /** The signature of the newest preview on its way for each page: not sent twice, and not yet said to be kept. */
+  const sending = new Map<string, string>();
   const stop = (): void => {
     if (timer !== null) deps.clearTimer(timer);
     timer = null;
@@ -375,11 +377,20 @@ export function createThumbs(deps: ThumbsDeps): Thumbs {
     if (isEmpty(s) && !seen.has(page)) return null;
     if (!isEmpty(s)) seen.add(page);
     const sig = thumbSignature(s);
-    return sig === deps.kept.get(sigKey(page)) ? null : sig;
+    return sig === (sending.get(page) ?? deps.kept.get(sigKey(page))) ? null : sig;
   };
   const draw = (page: string, s: ThumbSnapshot, sig: string, leaving: boolean): void => {
-    deps.kept.set(sigKey(page), sig);
-    deps.make(page, s, leaving);
+    // The signature is kept only once the preview is: one lost on its way (the Mac away as the page was left) is drawn
+    // again on the next visit, never taken for done. The same picture again writes nothing on the server.
+    sending.set(page, sig);
+    deps.kept.set(sigKey(page), "");
+    const done = (kept: boolean): void => {
+      if (sending.get(page) !== sig) return;
+      sending.delete(page);
+      // Nothing where the "" above was: the note was deleted for good meanwhile, and this device keeps nothing of it (purged-notes.ts).
+      if (kept && deps.kept.get(sigKey(page)) === "") deps.kept.set(sigKey(page), sig);
+    };
+    void deps.make(page, s, leaving).then(done, () => done(false));
   };
   return {
     settled(page, snapshot) {

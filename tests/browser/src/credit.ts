@@ -75,9 +75,11 @@ export async function creditSteps(suite: Suite, browser: Browser, shots: string)
           }
           for (const p of graph.problems) {
             await page.goto(base + "/course.html#/problem/" + encodeURIComponent(p.id));
-            await page.locator(".problem-card").waitFor();
+            // Its own words: only the hash changed, so the problem before it stands until this one is read.
+            const words = p.statement[0]!;
+            assert(words.kind === "text", p.id + ": the fixture's statement does not start with words");
+            await page.locator(".problem-card", { hasText: words.text }).waitFor();
             if (p.span === undefined) {
-              await page.waitForLoadState("networkidle");
               assert((await page.locator("details.credit").count()) === 0, p.id + ": a problem with no book is credited");
             } else await oneCredit(page, p.id);
           }

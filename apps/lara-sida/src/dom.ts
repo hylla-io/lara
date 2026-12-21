@@ -1,6 +1,6 @@
 /** Small DOM helpers shared by the page's browser modules. */
 import "./applet-boot.ts";
-import { send } from "./transport.ts";
+import { send, type SendInit } from "./transport.ts";
 
 export function must<T extends Element>(selector: string): T {
   const el = document.querySelector<T>(selector);
@@ -40,9 +40,9 @@ export async function getJson(path: string): Promise<Answer> {
 }
 
 /** A same-origin JSON write; the browser adds the Origin the server checks (Zephium's request sends none, which the server takes as not a browser). */
-export async function postJson(path: string, body: string): Promise<Answer> {
+export async function postJson(path: string, body: string, how: Pick<SendInit, "timeoutMs" | "keepalive"> = {}): Promise<Answer> {
   try {
-    const res = await send(path, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    const res = await send(path, { method: "POST", headers: { "Content-Type": "application/json" }, body, ...how });
     const json: unknown = await res.json().catch(() => null);
     return { status: res.status, body: json };
   } catch {

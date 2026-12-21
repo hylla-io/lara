@@ -2,11 +2,11 @@
  * The notebook's one hook for the Library (library-thumbs.ts): `thumbnails.settled` when the page's
  * edits have settled and `thumbnails.pageLeft` when it is left. A preview drawn is sent with PUT
  * /api/library/thumb (answered on the device inside ro, so it is kept with the Mac off); one sent while
- * the page is being left goes with keepalive so it outlives the page. A send that fails forgets the
- * signature, so the next settle tries again.
+ * the page is being left goes with keepalive so it outlives the page. A preview counts as
+ * drawn only once it is kept, so one lost on its way is drawn again at the next settle or visit.
  */
 import { API_LIBRARY_THUMB } from "./library-data.ts";
-import { createThumbs, makeThumb, sigKey, type ThumbSnapshot, type Thumbs } from "./library-thumbs.ts";
+import { createThumbs, makeThumb, type ThumbSnapshot, type Thumbs } from "./library-thumbs.ts";
 import { send } from "./transport.ts";
 
 export type { ThumbSnapshot };
@@ -19,10 +19,9 @@ const local = {
       return null;
     }
   },
-  set(key: string, value: string | null): void {
+  set(key: string, value: string): void {
     try {
-      if (value === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, value);
+      localStorage.setItem(key, value);
     } catch {
       // A private window keeps nothing: the preview is drawn again next time.
     }
@@ -56,9 +55,5 @@ export const thumbnails: Thumbs = createThumbs({
   setTimer: (fn, ms) => setTimeout(fn, ms),
   clearTimer: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
   kept: { get: local.get, set: local.set },
-  make: (page, s, leaving) => {
-    void sendThumb(page, s, leaving).then((kept) => {
-      if (!kept && !leaving) local.set(sigKey(page), null);
-    });
-  },
+  make: sendThumb,
 });

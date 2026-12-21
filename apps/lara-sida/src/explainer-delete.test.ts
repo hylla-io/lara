@@ -48,7 +48,15 @@ test("a row and its copies leave the list at once, and are deleted only when the
   clock.fire();
   await tick();
   expect(removed).toEqual([["b", "a", "c"]]);
-  expect(d.hidden().size).toBe(0);
+});
+
+test("a deleted row stays out of a list the server answered before the delete and the page heard after it", async () => {
+  const { clock, d } = setup();
+  d.start({ ids: ["a"], title: "One" });
+  const older = ["a", "b"];
+  clock.fire();
+  await tick();
+  expect(older.filter((id) => !d.hidden().has(id))).toEqual(["b"]);
 });
 
 test("Undo brings back every copy, and nothing is deleted", async () => {
@@ -69,7 +77,7 @@ test("a second delete deletes the first for good; leaving the page deletes the o
   d.start({ ids: ["b"], title: "Two" });
   await tick();
   expect(removed).toEqual([["a"]]);
-  expect([...d.hidden()]).toEqual(["b"]);
+  expect([...d.hidden()].sort()).toEqual(["a", "b"]);
   expect(await d.flush(true)).toBe(true);
   expect(removed).toEqual([["a"], ["b"]]);
   expect(await d.flush()).toBe(true);

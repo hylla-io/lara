@@ -27,15 +27,15 @@ import { besideSelection } from "./float-place.ts";
 import { eraserPopBody, mountPop, penPopBody } from "./pill-pops.ts";
 import { type EraserMode, eraserRadius, pxOfPt } from "./tool-sizes.ts";
 import {
-  API_CANVAS_PORTAL, API_CANVAS_REGION, API_SETTINGS, blobPath, type CanvasSupport, canvasPath, convertBody, convertFailure, convertPath, errorCode,
+  API_CANVAS_PORTAL, API_CANVAS_REGION, API_SETTINGS, blobPath, type CanvasState, type CanvasSupport, canvasPath, convertBody, convertFailure, convertPath, errorCode,
   parseCanvas, parsePortalReply, parseRegionReply, parseSettings, type Portal, portalBody, portalDeletePath, type Region, regionBody, regionDeletePath, type RegionResult,
-  resultPath, type ResultVersion, type Settings, settingsBody, type SettingsPatch, supportFor, type Want, withSettingsPatch,
+  resultPath, type ResultVersion, type Settings, settingsBody, type SettingsPatch, supportFor, type Want,
 } from "./canvas-api.ts";
 import { appletParts, syncRound, SYNC_FIRST_MS, type AppletStatus } from "./applet-boot.ts";
 import { addLeanWaiting, convertOnDevice, LEAN_WAITING_KEY, readLeanWaiting } from "./device-convert.ts";
 import { type DeviceHost, deviceModel, deviceState } from "./device-models.ts";
 import { CHOOSE_CONNECTION_LINE, NO_CONNECTION_LINE } from "./device-settings.ts";
-import { DeviceInk, syncMark } from "./canvas-device.ts";
+import { DeviceInk, syncMark, withRefused } from "./canvas-device.ts";
 import { appletSyncWords, firstOpenWords, LogInk, type PageInk } from "./log-ink.ts";
 import { inApplet, macReachable, mediaSrc, NEEDS_MAC, onMacChange, send, type SendInit } from "./transport.ts";
 import { InkKeeper } from "./canvas-keeper.ts";
@@ -61,6 +61,11 @@ import { type DeviceStore, MemoryDeviceStore } from "./canvas-store.ts";
 import { moveOp, placedStrokes } from "./canvas-sync.ts";
 import { freeFromGround, groundOf, inkKeptLine, inkRemovedLine, isEmptySection, movePlan, nearView, outlineStyle, type Rgb, sectionChrome, sectionsInLasso, selectionWords } from "./section-objects.ts";
 import { type FetchLike, type HeldCount, httpTransport } from "./canvas-transport.ts";
+import { type Asked, CanvasReads, HeldItems, waitingOf } from "./canvas-reads.ts";
+import { createReads } from "./fresh-reads.ts";
+import { type ReadCame, Rereads, Rest } from "./rereads.ts";
+import { SettingsReads } from "./settings-reads.ts";
+import { parseUnsent, SettingsSaves } from "./settings-saves.ts";
 import { sizeWords } from "./storage-data.ts";
 import { announce, el, getJson, must, ok, postJson, reducedMotion, sendJson } from "./dom.ts";
 import { createTapRecogniser, type TapResult } from "./gestures.ts";
@@ -93,7 +98,7 @@ import { routeDetails } from "./route-view.ts";
 import { noteExplainers, pageNote, sectionNote } from "./note-ask.ts";
 import { micIcon, mountSpeechButton, type SpeechButton } from "./speech-button.ts";
 import { EXPLAINERS_PAGE, explainersCount, keptHash, makeHref } from "./explainer-data.ts";
-import { lostHereWords, sectionsKey, unsentKey, WAITING_KEY } from "./purged-notes.ts";
+import { lostHereWords, notedSections, sectionsKey, unsentKey, WAITING_KEY } from "./purged-notes.ts";
 import { purgedNotes, thisDevice } from "./purged-notes-here.ts";
 import { AS_READ_KEY, DEFAULT_HAND_CHOICE, forgetAsRead, HAND_CHOICE_KEY, parseAsRead, parseHandChoices, rememberAsRead } from "./canvas-hand.ts";
 import {
@@ -130,7 +135,7 @@ const pageLabel = (p: Pick<PageInfo, "title">): string => noteName(p.title);
 import { mountPageSafety } from "./page-safety-view.ts";
 // The Library's preview of this page (thumbs-page.ts; one block, for the merge).
 import { type ThumbSnapshot, thumbnails } from "./thumbs-page.ts";
-import { pictureBlobs } from "./library-thumbs.ts";
+import { pictureBlobs, SETTLE_MS as EDITS_SETTLE_MS } from "./library-thumbs.ts";
 
 const params = new URLSearchParams(location.search);
 // The page the link names (open-page.ts opens the notebook only for one). A link naming none, or no page, is the
@@ -143,6 +148,8 @@ if (asked === null || !isPageId(asked)) {
 const page: string = asked!;
 /** This page is being deleted from here: nothing more is drawn for its preview (the server refuses one for a deleted page). */
 let deletedHere = false;
+/** This page was deleted for good on the Mac: an answer from before that shows nothing of it and leaves nothing of it here. */
+let purgedForGood = false;
 /** This device in words: "this iPad". */
 const deviceWord = thisDevice();
 /** Where an older version of this page kept unsent changes; read once, then moved to the device store. */
@@ -406,11 +413,63 @@ let selectStay = false;
 /** The box of the last ink written here, in page units: the pill's Text opens its box under it. */
 let lastInk: { x: number; y: number; w: number; h: number } | null = null;
 let settings: Settings = parseSettings(safeJson(localGet(SETTINGS_KEY)));
-let settingsOnServer = false;
+/** The settings with this page's changes over an answer that may not have them yet; `settings` is what it says now. */
+const settingsReads = new SettingsReads(settings);
+function takeSettings(): void {
+  settings = settingsReads.now;
+  localSet(SETTINGS_KEY, JSON.stringify(settings));
+}
+/** Where this device keeps the changes of the settings the Mac has not been reached for, a list of patches. */
+const SETTINGS_UNSENT_KEY = "lara.settings.unsent";
+/** Every change of the settings goes to the Mac through here, one at a time; one made with no answer from it yet waits (settings-saves.ts). */
+const settingsSaves = new SettingsSaves(
+  {
+    reads: settingsReads,
+    async put(patch) {
+      const answer = await sendJson("PUT", API_SETTINGS, settingsBody(patch));
+      settingsAway = answer.status === null;
+      return answer;
+    },
+    changed: takeSettings,
+    keep: (unsent) => localSet(SETTINGS_UNSENT_KEY, unsent.length > 0 ? JSON.stringify(unsent) : null),
+    notKept: () => say("The setting holds on this device; your Mac did not keep it."),
+  },
+  parseUnsent(localGet(SETTINGS_UNSENT_KEY)),
+);
+let settingsAsked = false;
+/** The last ask got no answer: the next sign of the Mac asks again. */
+let settingsAway = false;
+/** Asks the Mac for the settings until it has answered once; the changes that waited for it go then. Whether it answered now. */
+async function askSettings(): Promise<boolean> {
+  if (settingsSaves.reached || settingsAsked) return false;
+  settingsAsked = true;
+  const asked = settingsReads.ask();
+  const answer = await getJson(API_SETTINGS);
+  settingsAsked = false;
+  settingsAway = answer.status === null;
+  if (!ok(answer)) return false;
+  settingsSaves.took(asked, parseSettings(answer.body));
+  return true;
+}
 let support: CanvasSupport = "unreachable";
-const regions = new Map<string, Region>();
-const portals = new Map<string, Portal>();
-/** Regions whose first write has not been answered; a refresh keeps them. */
+/** Requests about a section that go past the outbox (convert, the checks), by section, while they are out. */
+const asking = new Map<string, number>();
+/** Each read of the canvas judged against what was changed here since it was asked for (canvas-reads.ts). */
+const canvasReads = new CanvasReads(() => [...(device?.canvasWaiting() ?? []), ...[...unsaved, ...asking.keys()].map((id) => ({ id, gone: false }))]);
+const regions = new HeldItems<Region>(canvasReads);
+const portals = new HeldItems<Portal>(canvasReads);
+/** Marks a section as asked about until the request ends, so a canvas read meanwhile leaves it as the page shows it. */
+async function askingAbout<T>(id: string, request: () => Promise<T>): Promise<T> {
+  asking.set(id, (asking.get(id) ?? 0) + 1);
+  try {
+    return await request();
+  } finally {
+    const left = asking.get(id)! - 1;
+    if (left > 0) asking.set(id, left);
+    else asking.delete(id);
+  }
+}
+/** Regions whose first write has not been answered. */
 const unsaved = new Set<string>();
 let showModes: Record<string, ShowMode> = parseShowModes(localGet(SHOW_KEY));
 let penSeen = deviceKeep.get(PEN_SEEN_KEY) === "1";
@@ -1932,7 +1991,8 @@ function cardPlace(r: Region, mode: ShowMode): "over" | "beside" | null {
 
 /** Which of what this device keeps by section id is this page's, so it can go with the page (purged-notes.ts). */
 function noteSections(): void {
-  const mine = [...regions.keys()].filter((id) => id in showModes || id in handChoices || id in asRead);
+  if (purgedForGood) return;
+  const mine = notedSections(localGet(sectionsKey(page)), regions.keys(), [showModes, handChoices, asRead]);
   localSet(sectionsKey(page), mine.length > 0 ? JSON.stringify(mine) : null);
 }
 
@@ -2425,13 +2485,16 @@ async function checkSteps(id: string): Promise<void> {
   checking.add(id);
   renderOverlay();
   announce("Checking the steps of " + nameOf(r) + ".");
-  const answer = await postJson(checkStepsPath(id), checkStepsBody(page));
+  const answer = await askingAbout(id, () => postJson(checkStepsPath(id), checkStepsBody(page)));
   checking.delete(id);
   const got = ok(answer) ? readCheckReply(answer.body) : null;
   if (!got) {
     renderOverlay();
+    rereadCanvas(answer.status !== null);
     return say(ok(answer) ? "The check's answer could not be read." : canvasStepsFailure(answer.status, errorCode(answer.body)));
   }
+  // Removed here while it was checked: no answer brings it back.
+  if (!regions.has(id)) return renderOverlay();
   const region = parseRegionReply(answer.body) ?? regions.get(id);
   if (region) {
     regions.set(id, region);
@@ -2450,14 +2513,16 @@ async function checkLean(id: string): Promise<void> {
   checking.add(id);
   renderOverlay();
   announce("Asking Lean to check " + nameOf(r) + " again.");
-  const answer = await postJson(checkLeanPath(id), checkStepsBody(page));
+  const answer = await askingAbout(id, () => postJson(checkLeanPath(id), checkStepsBody(page)));
   checking.delete(id);
   const region = ok(answer) ? parseRegionReply(answer.body) : undefined;
   if (!region) {
     renderOverlay();
+    rereadCanvas(answer.status !== null);
     if (ok(answer)) return say("Lean's answer could not be read.");
     return say(answer.status === null && inApplet() ? NEEDS_MAC : checkLeanFailure(answer.status, errorCode(answer.body)));
   }
+  if (!regions.has(id)) return renderOverlay();
   regions.set(id, region);
   renderOverlay();
   const res = region.result;
@@ -2648,7 +2713,8 @@ function canKeepSections(): boolean {
 const inFlight = new Map<string, number>();
 
 function takeRegionReply(got: Region): void {
-  if (!regions.has(got.id)) return;
+  // Removed here meanwhile; one this page never held (made on an earlier visit, sent only now) is shown.
+  if (!regions.has(got.id) && canvasReads.touched(got.id)) return;
   const now = regions.get(got.id);
   regions.set(got.id, now && now.strokeIds.length > got.strokeIds.length ? { ...got, strokeIds: now.strokeIds } : got);
   renderOverlay();
@@ -2941,13 +3007,30 @@ async function convert(id: string, want: Want): Promise<void> {
   regions.set(id, { ...r, state: "converting" });
   renderOverlay();
   announce("Converting " + name + ".");
-  // A person who writes in all caps gets ordinary case back (handstil foldCapsFromInk, on the Mac).
-  const answer = await postJson(convertPath(id), convertBody({ page, want, png: bytesToBase64(raster.png), width: raster.width, height: raster.height, allCaps: writingNow.allCaps }));
+  // The Mac converts only a section it holds, and a section just made goes through the outbox, behind the ink before it:
+  // its write is answered first (inside ro the request itself syncs first, applet-api.ts).
+  // Neither that write's answer nor a canvas read, which both say "ink" still, is taken for the section meanwhile (askingAbout).
+  const answer = await askingAbout(id, async () => {
+    if (device !== null && !(await device.canvasSent("region:" + id))) return null;
+    // Removed meanwhile: nothing to convert.
+    if (!regions.has(id)) return null;
+    // A person who writes in all caps gets ordinary case back (handstil foldCapsFromInk, on the Mac).
+    return postJson(convertPath(id), convertBody({ page, want, png: bytesToBase64(raster.png), width: raster.width, height: raster.height, allCaps: writingNow.allCaps }));
+  });
+  // Removed here while it was asked for: no answer brings it back.
+  if (!regions.has(id)) return;
+  if (answer === null) {
+    regions.set(id, r);
+    renderOverlay();
+    rereadCanvas(false);
+    return say(convertFailure(device?.sender.failure === "full" ? 507 : null, undefined));
+  }
   const got = answer.status === 202 || ok(answer) ? parseRegionReply(answer.body) : undefined;
   if (!got) {
     regions.set(id, r);
     renderOverlay();
     if (answer.status === null && inApplet()) return convertAway(id, want, r, strokes);
+    rereadCanvas(answer.status !== null);
     return say(convertFailure(answer.status, errorCode(answer.body)));
   }
   forgetWaiting(id);
@@ -2986,13 +3069,14 @@ async function convertAway(id: string, want: Want, r: Region, strokes: readonly 
   const foldText = writingNow.allCaps ? (text: string): string => foldCapsFromInk(text, strokes, capsHand ? { hand: capsHand } : {}) : undefined;
   let outcome: Awaited<ReturnType<typeof convertOnDevice>>;
   try {
-    outcome = await convertOnDevice(
+    outcome = await askingAbout(id, () => convertOnDevice(
       { model, append: (kind, payload) => applet.board.append(kind, payload), putBlob: (bytes) => applet.host.blobs.put(bytes) },
       { page, region: id, want, png: raster.png, width: raster.width, height: raster.height, ...(foldText ? { foldText } : {}) },
-    );
+    ));
   } catch {
     regions.set(id, r);
     renderOverlay();
+    rereadCanvas(true);
     return say("The section could not be kept on this device. Try again.");
   }
   forgetWaiting(id);
@@ -3136,37 +3220,51 @@ function schedulePoll(): void {
   }, pollDelay(pollAttempt));
 }
 
-/** refreshCanvas's asks, counted, and the newest one whose answer was used. */
-let canvasAsked = 0;
-let canvasUsed = 0;
+/**
+ * Reads the canvas again: new results, an agent's portals. Each finished conversion is said once, together. An answer
+ * can come late: out of order with another read's, or after a section made, changed or removed here since it was asked
+ * for was already acknowledged. Then the page's own word stands for that section, and the canvas is read once more:
+ * at once, or while the person writes on, when they rest (rereads.ts).
+ */
+const canvasRereads = new Rereads({ read: readCanvas, wait: () => pageRest.wait() });
+const refreshCanvas = (): Promise<void> => canvasRereads.read();
 
-/** Reads the canvas again: new results, an agent's portals. Each finished conversion is said once, together. */
-async function refreshCanvas(): Promise<void> {
-  const asked = ++canvasAsked;
+/**
+ * A change of a section the Mac did not take, or a convert or a check that failed: a canvas read meanwhile left the
+ * section as the page showed it, and another device may have changed or deleted it. With the Mac away it is read once
+ * it is back.
+ */
+function rereadCanvas(reached: boolean): void {
+  if (reached) void canvasRereads.again();
+  else canvasRereads.owe();
+}
+
+async function readCanvas(): Promise<ReadCame> {
+  const asked = canvasReads.ask();
   const answer = await getJson(canvasPath(page));
-  // Answers can come back out of order (a busy Mac): one asked before an answer already used is older than the page
-  // holds now, and would bring back what was since taken away (a duplicate just undone, then picked up by a lasso).
-  if (asked < canvasUsed) return;
   const c = ok(answer) ? parseCanvas(answer.body, page) : undefined;
-  if (!c) return;
-  canvasUsed = asked;
+  if (purgedForGood) return "taken";
+  if (!c) return "unanswered";
   const before = new Map(regions);
-  const changed = stateChanges(before, c.regions);
+  const took = takeCanvas(asked, c);
+  if (took === null) return "taken";
+  const changed = stateChanges(before, [...regions.values()]);
   // A new reading by the reader is the new "as written".
   for (const r of changed) if (r.state === "converted" && r.id in asRead) asRead = forgetAsRead(asRead, r.id);
   if (changed.length > 0) {
     localSet(AS_READ_KEY, Object.keys(asRead).length > 0 ? JSON.stringify(asRead) : null);
     noteSections();
   }
-  for (const id of [...regions.keys()]) if (!unsaved.has(id)) regions.delete(id);
-  for (const r of c.regions) if (!unsaved.has(r.id)) regions.set(r.id, r);
   // A selected section that is gone (deleted, or a copy undone) leaves the selection too.
   if ([...selSections].some((id) => !regions.has(id))) setSelection([...selected], [...selSections]);
-  portals.clear();
-  for (const p of c.portals) portals.set(p.id, p);
   renderOverlay();
   if (changed.length > 0) announce(changed.map((r) => nameOf(r) + ": " + stateWords(r) + ".").join(" "));
+  return took.again ? "overtaken" : "taken";
 }
+
+/** One canvas answer into what the page holds; null: a newer one was taken already. */
+const takeCanvas = (asked: Asked, c: CanvasState): { readonly again: boolean } | null =>
+  canvasReads.take(asked, [{ held: regions, answer: c.regions }, { held: portals, answer: c.portals }]);
 
 /** "Convert everything in view": one section round the ink on screen, converted as the reader sees fit. */
 async function convertView(): Promise<void> {
@@ -3537,6 +3635,7 @@ function onPen(events: readonly PenEvent[]): void {
   for (const ev of events) {
     switch (ev.type) {
       case "start": {
+        pageRest.edited();
         hoverAt = null;
         const first = ev.stroke.samples[0] ?? { x: 0, y: 0 };
         const kind = kindFor(tool, first);
@@ -3591,6 +3690,8 @@ function onPen(events: readonly PenEvent[]): void {
         // A lift, or a cancel that keeps its ink as written: either way the ink stays.
         const l = live.get(ev.pointerId);
         live.delete(ev.pointerId);
+        pageRest.edited();
+        pageRest.look();
         if (hold?.pointerId === ev.pointerId) hold = null;
         liveDirty = true;
         // A stroke just written is the writing run's: the next one near it, soon, is writing too, and a hold on it waits longer before it cleans up.
@@ -3602,6 +3703,7 @@ function onPen(events: readonly PenEvent[]): void {
       case "cancel": {
         const l = live.get(ev.pointerId);
         live.delete(ev.pointerId);
+        pageRest.look();
         if (hold?.pointerId === ev.pointerId) hold = null;
         liveDirty = true;
         if (l?.kind === "erase" && eraseOps.length > 0) {
@@ -4650,7 +4752,7 @@ paperForNewButton.addEventListener("click", () => {
   // Kept at once on this device (saveSettings sets it before it asks the Mac), so the button says so at once.
   const saving = saveSettings({ paper: mine });
   paintPaper();
-  void saving.then(() => paperDone(settingsOnServer ? "New pages start on this paper, on all your devices." : "New pages start on this paper.", settingsOnServer ? "only-here" : null));
+  void saving.then(() => paperDone(settingsSaves.reached ? "New pages start on this paper, on all your devices." : "New pages start on this paper.", settingsSaves.reached ? "only-here" : null));
 });
 paperOffer.addEventListener("click", () => {
   if (paperOffer.dataset.offer === "only-here") {
@@ -4865,14 +4967,7 @@ function paintSettings(): void {
   snapButton.setAttribute("aria-checked", String(snapOn));
 }
 
-async function saveSettings(patch: SettingsPatch): Promise<void> {
-  settings = withSettingsPatch(settings, patch);
-  localSet(SETTINGS_KEY, JSON.stringify(settings));
-  if (!settingsOnServer) return;
-  const answer = await sendJson("PUT", API_SETTINGS, settingsBody(patch));
-  if (ok(answer)) settings = parseSettings(answer.body);
-  else say("The setting holds on this device; your Mac did not keep it.");
-}
+const saveSettings = (patch: SettingsPatch): Promise<void> => settingsSaves.save(patch);
 
 levelSelect.addEventListener("change", () => {
   const v = levelSelect.value;
@@ -5023,8 +5118,11 @@ function paintPages(): void {
   renderPortalList();
 }
 
+/** The list of pages, read and written: a list from before a rename or a delete is not shown after it (fresh-reads.ts). */
+const pageReads = createReads();
+
 async function renamePage(id: string, title: string): Promise<boolean> {
-  const answer = await postJson(renamePath(id), renameBody(title));
+  const answer = await pageReads.write(postJson(renamePath(id), renameBody(title)));
   const renamed = ok(answer) ? parsePageReply(answer.body) : undefined;
   if (!renamed) {
     say(answer.status === 404 ? "Lära on your Mac cannot rename pages yet." : "The page was not renamed. Try again.");
@@ -5044,9 +5142,11 @@ async function renamePage(id: string, title: string): Promise<boolean> {
 async function deletePage(p: PageInfo): Promise<void> {
   if (p.id === page) deletedHere = true;
   // keepalive: a delete in flight when the person leaves is still sent (inside ro it is the device's own log).
-  const answer = await fetchForSync(removePagePath(p.id), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", keepalive: true })
-    .then((res) => ({ status: res.status as number | null, body: null as unknown }))
-    .catch(() => ({ status: null, body: null }));
+  const answer = await pageReads.write(
+    fetchForSync(removePagePath(p.id), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", keepalive: true })
+      .then((res) => ({ status: res.status as number | null, body: null as unknown }))
+      .catch(() => ({ status: null, body: null })),
+  );
   if (!ok(answer)) {
     deletedHere = false;
     say(answer.status === 404 ? "Lära on your Mac cannot delete pages yet." : "The page was not deleted. Try again.");
@@ -5086,7 +5186,7 @@ function offerUndoDelete(d: { readonly id: string; readonly title: string; reado
   undoDelete.addEventListener("click", async () => {
     clearTimeout(timer);
     undoDelete.disabled = true;
-    const answer = await postJson(restorePagePath(d.id), "{}");
+    const answer = await pageReads.write(postJson(restorePagePath(d.id), "{}"));
     hideAppletNote();
     if (!ok(answer)) {
       say("The page was not brought back. It is under Recently deleted in the Library.");
@@ -5112,11 +5212,16 @@ function offerUndoDelete(d: { readonly id: string; readonly title: string; reado
 }
 
 async function loadPages(): Promise<void> {
-  const answer = await getJson(API_PAGES);
+  const answer = await pageReads.read(() => getJson(API_PAGES), ok);
+  if (answer === null) return;
   if (ok(answer)) {
     const got = parsePagesAnswer(answer.body);
     // A page no entry names yet is listed as it is opened; a deleted page never is (it shows its banner instead).
     const purged = got.purged.includes(page);
+    if (purged) {
+      purgedForGood = true;
+      device?.pageGone?.();
+    }
     const known = purged || got.pages.some((p) => p.id === page) || got.removed.some((p) => p.id === page);
     const cleared = got.purged.length > 0 ? clearPurged(got.purged) : null;
     pages = known ? got.pages : [current(), ...got.pages];
@@ -5247,9 +5352,22 @@ board.listen((op) => {
   labelDirty = true;
   requestFrame();
   if (loading) return;
+  pageRest.edited();
   if (inkMemoryOnly) return;
   // Handed to the device's store now, in this task: before any timer, idle callback or reload.
   keeper.hand(op);
+});
+
+/** The page at rest: when what was not read again while the person wrote is read (rereads.ts). */
+const pageRest = new Rest({
+  now: () => performance.now(),
+  later: (fn, ms) => setTimeout(fn, ms),
+  settleMs: EDITS_SETTLE_MS,
+  busy: () => core.activeCount > 0 || (device?.depth ?? 0) + keeper.unhanded > 0,
+  rested: () => {
+    canvasRereads.rested();
+    inkRereads.rested();
+  },
 });
 
 let idleQueued = false;
@@ -5331,6 +5449,9 @@ function leavePage(): void {
     viewTimer = null;
     keepView();
   }
+  // The settings' changes whose turn has not come go now, as one.
+  const settingsLeft = settingsSaves.leave();
+  if (settingsLeft !== null) void send(API_SETTINGS, { method: "PUT", headers: { "Content-Type": "application/json" }, body: settingsBody(settingsLeft), keepalive: true }).catch(() => undefined);
   keeper.leave();
   // A deleted page has no preview: the Library lists it no more (the server refuses one).
   if (!pageGoneNow() && !deletedHere) thumbnails.pageLeft(page, thumbSnapshot);
@@ -5341,19 +5462,23 @@ let syncSaid = "";
 function showSync(): void {
   const d = device;
   if (!d) return;
+  pageRest.look();
+  // Until the person has dismissed them: the notice says why (showRefused).
+  const refused = d.sender.refused.length;
   if (d instanceof LogInk) {
     const said = appletSyncWords(d.status, d.depth + keeper.unhanded);
-    const lost = keeper.failed > 0 ? "could not keep " + keeper.failed + " on " + deviceWord + (said.text === "all saved" ? "" : "; " + said.text) : said.text;
+    const known = withRefused(refused, said.text);
+    const lost = keeper.failed > 0 ? "could not keep " + keeper.failed + " on " + deviceWord + (known === "all saved" ? "" : "; " + known) : known;
     if (lost === syncSaid) return;
     syncSaid = lost;
-    shell.sync(keeper.failed > 0 ? "offline" : said.state, lost.charAt(0).toUpperCase() + lost.slice(1));
+    shell.sync(keeper.failed > 0 || refused > 0 ? "offline" : said.state, lost.charAt(0).toUpperCase() + lost.slice(1));
     return;
   }
   const depth = d.depth + keeper.unhanded;
-  const text = syncMark({ depth, failure: d.sender.failure, lasting: (deviceStore?.lasting ?? false) && !d.storeFailed, device: deviceWord, memoryOnly: inkMemoryOnly, notKept: keeper.failed });
+  const text = syncMark({ refused, depth, failure: d.sender.failure, lasting: (deviceStore?.lasting ?? false) && !d.storeFailed, device: deviceWord, memoryOnly: inkMemoryOnly, notKept: keeper.failed });
   if (text === syncSaid) return;
   syncSaid = text;
-  const state = text === "all saved" ? "saved" : inkMemoryOnly || keeper.failed > 0 || d.sender.failure !== null ? "offline" : "saving";
+  const state = text === "all saved" ? "saved" : inkMemoryOnly || keeper.failed > 0 || refused > 0 || d.sender.failure !== null ? "offline" : "saving";
   shell.sync(state, text.charAt(0).toUpperCase() + text.slice(1));
 }
 
@@ -5459,12 +5584,17 @@ const inkEvents: Pick<SenderEvents, "change" | "refused" | "canvasDone"> = {
   refused: (entries) => {
     for (const e of entries) if (e.op.op === "canvas" && e.op.key.startsWith("region:")) unsaved.delete(e.op.key.slice("region:".length));
     showRefused();
+    // What a refused section is now, only the Mac knows: another device may have deleted it.
+    if (entries.some((e) => e.page === page && e.op.op === "canvas" && waitingOf(e.op) !== null)) rereadCanvas(true);
   },
   canvasDone: (entry, body) => {
+    macIsBack(true);
     if (entry.page !== page || entry.op.op !== "canvas") return;
     const key = entry.op.key;
     if (key.startsWith("region:") && entry.op.method === "PUT") unsaved.delete(key.slice("region:".length));
-    if (entry.op.method === "DELETE") return;
+    const about = waitingOf(entry.op);
+    // A newer change of the section waits, or it is being converted: this older answer must not undo what shows, and the last answer says it all.
+    if (about === null || about.gone || canvasReads.waits(about.id)) return;
     const got = parseRegionReply(safeJson(body));
     if (got) takeRegionReply(got);
   },
@@ -5501,6 +5631,7 @@ async function openDevice(): Promise<void> {
       ...inkEvents,
       acked: () => {
         if (pullFailed) void pullInk();
+        macIsBack(true);
       },
       // Deleted for good on the Mac while something of it waited here, this page or another.
       purged: (gone) => void (gone === page ? loadPages() : clearPurged([gone])),
@@ -5539,12 +5670,18 @@ async function openDevice(): Promise<void> {
 }
 
 /** Asks the server only for what is new, and merges it by id. */
-async function pullInk(): Promise<void> {
+const inkRereads = new Rereads({ read: readInk, wait: () => pageRest.wait() });
+const pullInk = (): Promise<void> => inkRereads.read();
+
+async function readInk(): Promise<ReadCame> {
   const d = device;
-  if (!d) return;
+  if (!d) return "unanswered";
   const r = await d.pull();
   pullFailed = r === null;
-  if (!r) return showSync();
+  if (!r) {
+    showSync();
+    return "unanswered";
+  }
   addQuietly([...r.add, ...r.show]);
   const gone = r.hide.filter((id) => board.strokes.has(id));
   if (gone.length > 0) quietly(() => board.apply(board.removal(gone)));
@@ -5553,16 +5690,30 @@ async function pullInk(): Promise<void> {
   inkPulled = true;
   if (regions.size > 0) settleHeld();
   showSync();
+  // A stroke changed here while the answer was on its way, and acknowledged since, is asked about again.
+  return r.again ? "overtaken" : "taken";
+}
+
+/** A sign that the Mac answers: what waited for one goes. An acknowledged change is one too (`acknowledged`), perhaps for every stroke: it asks for nothing that got an answer already. */
+function macIsBack(acknowledged = false): void {
+  canvasRereads.wake();
+  if (!acknowledged || settingsAway) void askSettings().then((answered) => {
+    if (!answered) return;
+    writingChanged();
+    paintSettings();
+  });
 }
 
 addEventListener("online", () => {
   device?.sender.wake();
   void pullInk();
+  macIsBack();
 });
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") return leavePage();
   device?.sender.wake();
   void pullInk();
+  macIsBack();
 });
 // Leaving the page starts at once what idle time had not done, and sends the unsent with keepalive.
 addEventListener("pagehide", leavePage);
@@ -5577,16 +5728,8 @@ addEventListener("pagehide", leavePage);
 const writingStore = createWritingStore({
   local: browserLocal(),
   shared: () => settings.writing,
-  putShared: async (part) => {
-    settings = withSettingsPatch(settings, { writing: part });
-    localSet(SETTINGS_KEY, JSON.stringify(settings));
-    if (!settingsOnServer) return false;
-    const answer = await sendJson("PUT", API_SETTINGS, settingsBody({ writing: part }));
-    if (!ok(answer)) return false;
-    settings = parseSettings(answer.body);
-    localSet(SETTINGS_KEY, JSON.stringify(settings));
-    return true;
-  },
+  // Not kept by the Mac: this device keeps it as its own (writing-settings.ts), so the shared one is as it was.
+  putShared: (part) => settingsSaves.ask({ writing: part }),
 });
 let writingNow: Writing = writingStore.now();
 let penNow = writingNow.pen;
@@ -6265,6 +6408,7 @@ if (appletParts() !== null) {
   });
   onMacChange((reachable) => {
     if (reachable === true) {
+      macIsBack();
       offerWaiting();
       void checkLeanWaiting();
     }
@@ -6292,11 +6436,9 @@ async function start(): Promise<void> {
     penSeen = penSeen || deviceKeep.get(PEN_SEEN_KEY) === "1";
     paintMoreSettings();
   });
-  const [settingsAnswer, canvasAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(canvasPath(page)), pullInk(), loadPages(), loadReader(), noteProject.load(), deviceKeep.load(PAPER_NEW_KEY)]);
-  if (ok(settingsAnswer)) {
-    settingsOnServer = true;
-    settings = parseSettings(settingsAnswer.body);
-    localSet(SETTINGS_KEY, JSON.stringify(settings));
+  const canvasAsked = canvasReads.ask();
+  const [, canvasAnswer] = await Promise.all([askSettings(), getJson(canvasPath(page)), pullInk(), loadPages(), loadReader(), noteProject.load(), deviceKeep.load(PAPER_NEW_KEY)]);
+  if (settingsSaves.reached) {
     // The pen and all caps another device may have changed.
     writingChanged();
     foldKeptWidth();
@@ -6316,8 +6458,7 @@ async function start(): Promise<void> {
   paintSettings();
   support = supportFor(canvasAnswer.status);
   const state = support === "canvas" ? parseCanvas(canvasAnswer.body, page) : undefined;
-  for (const r of state?.regions ?? []) regions.set(r.id, r);
-  for (const p of state?.portals ?? []) portals.set(p.id, p);
+  const took = state === undefined || purgedForGood ? null : takeCanvas(canvasAsked, state);
   canvasNote.hidden = support === "canvas";
   canvasNote.textContent = support === "strokes-only" ? "Sections, portals and converting need a newer Lära on your Mac." : support === "unreachable" ? "Lära on your Mac is not answering: sections made now wait on this device; portals and converting wait until it answers." : "";
   for (const b of toolButtons) if (b.dataset.tool === "section" || b.dataset.tool === "text") b.setAttribute("aria-disabled", String(!canKeepSections()));
@@ -6331,6 +6472,7 @@ async function start(): Promise<void> {
   if (support === "canvas" || (inApplet() && macReachable() === false)) void pageRead(agentUi?.load() ?? Promise.resolve()).catch(() => undefined);
   initialView(state, (await device?.loadView()) ?? null);
   if ([...regions.values()].some((r) => r.state === "converting")) startPolling();
+  if (took?.again) rereadCanvas(true);
   if (applet !== null) offerWaiting();
   // The explainers made from this page's notes, for each card's count; read again when the page is shown again (back from making one).
   if (support === "canvas") void pageRead(loadExplainerGraph()).catch(() => undefined);

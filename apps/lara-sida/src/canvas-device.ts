@@ -9,11 +9,12 @@
 import { type Stroke, strokeFromJson, type StrokeJson, strokeToJson } from "linje";
 import type { Op, ThinLevel } from "lara-yta";
 import { OutboxSender, type SenderClock, type SenderEvents } from "./canvas-sender.ts";
-import { type CanvasCall, type DeviceStore, isStrokeOp, type KeptInk, type KeptView, type NewEntry, type OutboxEntry } from "./canvas-store.ts";
+import { type CanvasCall, type DeviceStore, isStrokeOp, type KeptInk, type KeptView, type NewEntry, opId, type OutboxEntry } from "./canvas-store.ts";
 import { capForStore, type KnownIds, thinForStore, wireOpsOf } from "./canvas-sync.ts";
 import { API_OPS, type HeldCount, KEEPALIVE_MAX_CHARS, type SyncTransport } from "./canvas-transport.ts";
 import { batchBody } from "./canvas-sender.ts";
 import { API_CANVAS_VIEW, viewBody } from "./canvas-api.ts";
+import { type Waiting, waitingOf } from "./canvas-reads.ts";
 import type { WireOp } from "./wire.ts";
 
 /** The canvas call that sends a page's view. */
@@ -31,11 +32,14 @@ export interface PullResult {
   readonly hide: readonly string[];
   /** The ink converted sections keep out of sight, left out of the load: counted per section, never sent. */
   readonly held?: readonly HeldCount[];
+  /** A stroke of the answer was not followed, since it was changed here meanwhile: ask again. */
+  readonly again?: boolean;
 }
 
 /**
- * The merge, by id. `pending` are ids with a change the server has not answered: the device's
- * word stands for them. A stroke the device holds is never replaced by the server's copy.
+ * The merge, by id. `pending` are ids with a change the server may not have had when it answered (not
+ * acknowledged when the answer was asked for, or made since): the device's word stands for them. A stroke
+ * the device holds is never replaced by the server's copy.
  */
 export function mergePull(
   local: ReadonlyMap<string, { readonly hidden: boolean }>,
@@ -58,6 +62,16 @@ export function mergePull(
     if (mine !== undefined && !mine.hidden && !pending.has(id) && !seen.has(id)) hide.push(id);
   }
   return { add, show, hide };
+}
+
+/** The pending strokes the answer says otherwise of than the device does: not followed, so to be asked about again. */
+function notFollowed(local: ReadonlyMap<string, { readonly hidden: boolean }>, pending: ReadonlySet<string>, answer: { readonly strokes: readonly { readonly id: string }[]; readonly hidden: readonly string[] }): string[] {
+  const shown = new Set(answer.strokes.map((s) => s.id));
+  const hidden = new Set(answer.hidden);
+  return [...pending].filter((id) => {
+    const mine = local.get(id);
+    return mine !== undefined && (mine.hidden ? shown.has(id) : hidden.has(id) && !shown.has(id));
+  });
 }
 
 /** A Board operation with every newly added stroke changed for keeping; what is on screen is not. */
@@ -102,12 +116,18 @@ export function keepaliveBodies(entries: readonly NewEntry[], limit: number): { 
   return out;
 }
 
+/** The sync words with the changes the Mac refused, said first, until the person has dismissed them. */
+export function withRefused(refused: number, rest: string): string {
+  if (refused === 0) return rest;
+  return refused + (refused === 1 ? " change was" : " changes were") + " not saved" + (rest === "all saved" ? "" : "; " + rest);
+}
+
 /**
  * The quiet sync mark in the menu panel: "all saved", "saving 3", or, while the server is out of
  * reach, how many changes wait on this device. `lasting` is false when the device store is
  * memory only, so the words do not promise the ink outlives a reload.
  */
-export function syncMark(o: { readonly depth: number; readonly failure: "unreachable" | "full" | null; readonly lasting: boolean; readonly device: string; readonly memoryOnly?: boolean; readonly notKept?: number }): string {
+export function syncMark(o: { readonly refused?: number; readonly depth: number; readonly failure: "unreachable" | "full" | null; readonly lasting: boolean; readonly device: string; readonly memoryOnly?: boolean; readonly notKept?: number }): string {
   if (o.memoryOnly) return "not stored: Lära on your Mac is set to keep no ink";
   const lost = o.notKept ?? 0;
   if (lost > 0) {
@@ -115,6 +135,8 @@ export function syncMark(o: { readonly depth: number; readonly failure: "unreach
     const rest = syncMark({ ...o, notKept: 0 });
     return "could not keep " + lost + " on " + o.device + (rest === "all saved" ? "" : "; " + rest);
   }
+  const refused = o.refused ?? 0;
+  if (refused > 0) return withRefused(refused, syncMark({ ...o, refused: 0 }));
   if (o.depth === 0) return "all saved";
   const kept = o.lasting ? o.depth + " kept on " + o.device : o.depth + " waiting; keep this page open";
   if (o.failure === "unreachable") return "offline: " + kept;
@@ -163,6 +185,15 @@ export class DeviceInk {
   readonly #writing = new Set<{ readonly entries: readonly NewEntry[]; readonly done: Promise<unknown> }>();
   /** The view kept on this device and not sent yet; it goes with the next real change, or as the page goes away. */
   #unsentView: KeptView | null = null;
+  /** Asks for new strokes, counted together with the changes made here, and the newest ask whose answer was used. */
+  #asks = 0;
+  #usedAsk = 0;
+  /** When each stroke was last changed here, by the same count. */
+  readonly #changedAt = new Map<string, number>();
+  /** The note was deleted for good on the Mac (pageGone). */
+  #gone = false;
+  /** Asks of canvasSent not answered yet. */
+  readonly #sentAsks = new Set<{ readonly key: string; readonly tell: (sent: boolean) => void }>();
 
   constructor(options: { readonly page: string; readonly store: DeviceStore; readonly transport: SyncTransport; readonly clock: SenderClock; readonly random: () => number; readonly events?: SenderEvents }) {
     this.page = options.page;
@@ -180,8 +211,25 @@ export class DeviceInk {
           if (page === this.page) this.counts.acked += ids.length;
           events.acked?.(page, ids);
         },
+        purged: (page, dropped) => {
+          if (page === this.page) this.pageGone();
+          events.purged?.(page, dropped);
+        },
+        attempted: () => {
+          events.attempted?.();
+          this.#tellSent();
+        },
       },
     });
+  }
+
+  /**
+   * The note was deleted for good on the Mac, and what this device kept of it is being cleared (purged-notes.ts): no
+   * answer of the Mac's, one from before that included, is kept or shown any more, nor its cursor. What was written here
+   * is still kept and sent, so that the Mac has it.
+   */
+  pageGone(): void {
+    this.#gone = true;
   }
 
   /** Whether the device keeps a stroke with this id, hidden or not. */
@@ -333,6 +381,46 @@ export class DeviceInk {
   }
 
   /**
+   * Whether the server has answered every canvas call of this key queued so far: for a request that goes past the outbox
+   * and needs them there first (converting a section just made). Tries at once; false when that try gets no answer, and
+   * the call then stays queued.
+   */
+  canvasSent(key: string): Promise<boolean> {
+    if (!this.#canvasWaits(key)) return Promise.resolve(true);
+    const sent = new Promise<boolean>((tell) => this.#sentAsks.add({ key, tell }));
+    this.sender.wake();
+    return sent;
+  }
+
+  /** Every change of this page the server has not answered: with the sender, held for thinning, or being written. */
+  #unanswered(): NewEntry[] {
+    return [...this.sender.unsent(), ...this.#held, ...[...this.#writing].flatMap((w) => w.entries)].filter((e) => e.page === this.page);
+  }
+
+  #canvasWaits(key: string): boolean {
+    return this.#unanswered().some((e) => e.op.op === "canvas" && e.op.key === key);
+  }
+
+  /** The sections with a change the server has not answered. */
+  canvasWaiting(): Waiting[] {
+    return this.#unanswered().flatMap((e) => (e.op.op === "canvas" ? (waitingOf(e.op) ?? []) : []));
+  }
+
+  /** The strokes with a change the server has not answered. */
+  #unansweredStrokes(): Set<string> {
+    return new Set(this.#unanswered().flatMap((e) => (isStrokeOp(e.op) ? [opId(e.op)] : [])));
+  }
+
+  #tellSent(): void {
+    for (const ask of [...this.#sentAsks]) {
+      const waits = this.#canvasWaits(ask.key);
+      if (waits && this.sender.failure === null) continue;
+      this.#sentAsks.delete(ask);
+      ask.tell(!waits);
+    }
+  }
+
+  /**
    * Keeps the view on this device; it is sent with the next real change, or as the page goes away.
    * `send` false keeps it here only (a server with no view route).
    */
@@ -367,6 +455,8 @@ export class DeviceInk {
     const put = new Map<string, KeptInk>();
     const outbox: NewEntry[] = [];
     let adds = 0;
+    const at = ++this.#asks;
+    for (const w of ops) for (const id of w.kind === "add" ? [w.stroke.id] : w.ids) this.#changedAt.set(id, at);
     for (const w of ops) {
       if (w.kind === "add") {
         const id = w.stroke.id;
@@ -428,11 +518,28 @@ export class DeviceInk {
     });
   }
 
-  /** Asks the server for what is new since the last answer and merges it; null when it did not answer. */
+  /**
+   * Asks the server for what is new since the last answer and merges it; null when it did not answer. A stroke with a
+   * change not acknowledged when the ask was sent, or changed since, stays as it is here: the answer may be from before.
+   */
   async pull(): Promise<PullResult | null> {
+    const nothing: PullResult = { add: [], show: [], hide: [] };
+    if (this.#gone) return nothing;
+    let asked = ++this.#asks;
+    let waited = this.#unansweredStrokes();
     let answer = await this.#transport.pullStrokes(this.page, this.#cursor);
-    if (answer.kind === "bad-cursor") answer = await this.#transport.pullStrokes(this.page, null);
+    if (answer.kind === "bad-cursor") {
+      // Not one of this server's: never asked with, or kept, again.
+      this.#cursor = null;
+      asked = ++this.#asks;
+      waited = this.#unansweredStrokes();
+      answer = await this.#transport.pullStrokes(this.page, null);
+    }
+    if (this.#gone) return nothing;
     if (answer.kind !== "ok") return null;
+    // Two asks at once are answered from the same cursor or an older one: all of an older ask's answer is in the newer's.
+    if (asked < this.#usedAsk) return nothing;
+    this.#usedAsk = asked;
     const decoded = new Map<string, { stroke: Stroke; json: StrokeJson }>();
     for (const item of answer.strokes) {
       try {
@@ -442,7 +549,17 @@ export class DeviceInk {
         // A stroke this page cannot read is left on the server, untouched.
       }
     }
-    const m = mergePull(this.#ink, this.sender.pendingIds(this.page), { strokes: [...decoded.keys()].map((id) => ({ id })), hidden: answer.hidden });
+    const waits = this.#unansweredStrokes();
+    // A refused change stands here until it is dismissed, but the server has said its word on it: it holds no cursor.
+    const refused = this.sender.pendingIds(this.page);
+    for (const id of waits) refused.delete(id);
+    const pending = new Set([...waited, ...waits]);
+    for (const [id, at] of this.#changedAt) if (at > asked) pending.add(id);
+    const said = { strokes: [...decoded.keys()].map((id) => ({ id })), hidden: answer.hidden };
+    const m = mergePull(this.#ink, new Set([...pending, ...refused]), said);
+    const left = notFollowed(this.#ink, pending, said).filter((id) => !refused.has(id));
+    // With a stroke not followed the cursor stays, so the next ask is told of it again: another device may have changed it last.
+    const cursor = left.length === 0 ? answer.cursor : this.#cursor;
     const put: KeptInk[] = [];
     const add: Stroke[] = [];
     const show: Stroke[] = [];
@@ -468,13 +585,13 @@ export class DeviceInk {
       this.#ink.set(id, rec);
       put.push(rec);
     }
-    this.#cursor = answer.cursor;
+    this.#cursor = cursor;
     try {
-      await this.#store.write({ put, cursor: { page: this.page, cursor: answer.cursor } });
+      await this.#store.write({ put, cursor: { page: this.page, cursor } });
     } catch {
       this.storeFailed = true;
     }
-    return { add, show, hide: m.hide, ...(answer.held !== undefined ? { held: answer.held } : {}) };
+    return { add, show, hide: m.hide, ...(answer.held !== undefined ? { held: answer.held } : {}), ...(left.some((id) => !waits.has(id)) ? { again: true } : {}) };
   }
 
   /**
@@ -495,9 +612,9 @@ export class DeviceInk {
         }
       }
     }
-    if (missing.length === 0 || this.#transport.sectionInk === undefined) return out;
+    if (missing.length === 0 || this.#gone || this.#transport.sectionInk === undefined) return out;
     const list = await this.#transport.sectionInk(this.page, region);
-    if (list === null) return out;
+    if (list === null || this.#gone) return out;
     const want = new Set(missing);
     const put: KeptInk[] = [];
     for (const item of list) {

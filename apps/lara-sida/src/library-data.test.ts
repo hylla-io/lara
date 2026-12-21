@@ -267,7 +267,7 @@ test("Delete for good asks once, in plain words, what goes, from where, and that
   expect(unknown[2]).toBe("Ink written on another device and not synced yet goes too. Lära could not check your other devices.");
   expect(unknown[3]).toBe("Your Mac keeps a safety copy for 30 days. ro's own record on a paired device keeps it longer.");
   expect(parseDevices({ error: "x" })).toEqual([]);
-  expect(purgeFailWords(null, null)).toBe("Lära on your Mac is not answering, so nothing was deleted. Try again when it is back.");
+  expect(purgeFailWords(null, null)).toBe("Lära on your Mac did not answer, so this may not be deleted yet. Look again when it is back.");
   expect(purgeFailWords(404, "not-found")).toBe("That is not in Recently deleted any more.");
   expect(purgeFailWords(409, "page-live")).toBe("That is not deleted any more, so it was kept.");
   expect(purgeFailWords(409, "page-purged")).toBe("That was deleted for good already.");

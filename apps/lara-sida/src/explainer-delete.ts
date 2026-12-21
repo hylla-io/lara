@@ -24,7 +24,7 @@ export interface PendingDeletes {
   undo(): PendingDelete | null;
   /** Deletes the waiting one now (keepalive: the page is being left). Resolves whether it was deleted. */
   flush(keepalive?: boolean): Promise<boolean>;
-  /** The ids the list leaves out while their delete waits. */
+  /** The ids the list leaves out: while their delete waits, and after it, since a list asked for before can still arrive. */
   hidden(): ReadonlySet<string>;
 }
 
@@ -39,7 +39,10 @@ export interface PendingDeletesDeps {
 
 export function pendingDeletes(deps: PendingDeletesDeps): PendingDeletes {
   let waiting: { readonly p: PendingDelete; readonly timer: unknown } | null = null;
-  /** Ids sent for deleting and not yet answered: still left out, so a list drawn meanwhile does not show them; once gone, the server no longer lists them. */
+  /**
+   * Ids sent for deleting: left out from then on, so no list drawn meanwhile shows them, nor one the server answered
+   * before the delete and the page heard after it. An id is never used again; only a delete that fails brings it back.
+   */
   const going = new Set<string>();
 
   const take = (): PendingDelete | null => {
@@ -60,8 +63,10 @@ export function pendingDeletes(deps: PendingDeletesDeps): PendingDeletes {
     } catch {
       done = false;
     }
-    for (const id of p.ids) going.delete(id);
-    if (!done) deps.failed(p);
+    if (!done) {
+      for (const id of p.ids) going.delete(id);
+      deps.failed(p);
+    }
     return done;
   };
 

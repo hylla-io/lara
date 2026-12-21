@@ -29,6 +29,7 @@ import { pullNow } from "./applet-boot.ts";
 import { canvasColours, inkColour } from "./canvas-look.ts";
 import { canvasIcon } from "./canvas-icons.ts";
 import { deviceKeep } from "./device-keep.ts";
+import { createReads, writeLine } from "./fresh-reads.ts";
 import { type Answer, announce, el, getJson, ok, postJson, reducedMotion, sendJson } from "./dom.ts";
 import {
   ALL, API_LIBRARY, API_LIBRARY_PIN, API_LIBRARY_THUMB, BIN_PAGE, binIntro, binSlice, changedWords, chosenWords, continueOf, duplicatePath, EMPTY_LIBRARY, emptyWords, type Found, foundWords, gridMove, isBlankNote, type Layout, LAYOUT_WORDS, type LibraryInfo,
@@ -50,7 +51,7 @@ import { questionTop, settleTaps, type TapSettle } from "./tap-settle.ts";
 import { API_DEVICES } from "./zephium-pair-data.ts";
 import { icon as placeIcon, shownPlaces } from "./shell.ts";
 import { applyTheme, THEME_KEY } from "./theme.ts";
-import { inApplet, macReachable, mediaSrc } from "./transport.ts";
+import { APPLET_TIMEOUT_MS, inApplet, macReachable, mediaSrc } from "./transport.ts";
 import { API_STROKES, parseStrokeList } from "./wire.ts";
 import type { ParmWrite } from "parm";
 
@@ -230,20 +231,88 @@ function hideToast(): void {
 
 // ---- loading --------------------------------------------------------------------------------------
 
+/**
+ * What the Library shows, read and written: a list from before a delete, a rename or a move is not shown after it
+ * (fresh-reads.ts). The notes are read on their own after a delete, so they are judged apart from the projects and pins:
+ * an answer with only the notes never makes a whole load's projects too old.
+ */
+const noteReads = createReads();
+const shelfReads = createReads();
+const wrote = <T>(answer: Promise<T>): Promise<T> => noteReads.write(shelfReads.write(answer));
+
+/** A move, a change of a project, a pin or a delete for good, and the row it is about: a note's id or a project's. */
+interface LibraryWrite {
+  readonly path: string;
+  readonly body: string;
+  readonly about: string | null;
+  /** A delete for good: its row says that it waits also when it is alone, once its question is closed. */
+  readonly purge?: true;
+}
+/**
+ * Moves, projects and pins: each answer says all of them, so they are sent one after another and answered in order; a
+ * delete for good takes its turn with them, after what the person asked for before it. One the Mac never answers gives
+ * way after the time a request has (transport.ts); until then the rows that wait say so.
+ */
+const line = writeLine<LibraryWrite, Answer>((w) => wrote(pageWork(postJson(w.path, w.body, { timeoutMs: APPLET_TIMEOUT_MS }))), paintWaits);
+
+/** Sends one in its turn; null when the page was left before it came, and the write went then. */
+async function oneByOne(w: LibraryWrite): Promise<Answer | null> {
+  const answer = await line.send(w);
+  // Here again (the browser kept the page): what it came to is read.
+  if (answer === null) void refresh();
+  return answer;
+}
+// The page goes: what still waits its turn is sent now, and outlives the page.
+addEventListener("pagehide", () => {
+  for (const w of line.leave()) void postJson(w.path, w.body, { keepalive: true });
+});
+
+const WAITS = "Waiting for your Mac";
+/** While one write waits for another, each row they are about, in Recently deleted too, says so in its quiet line, in place of what it says at rest. */
+function paintWaits(): void {
+  const open = line.open();
+  const waiting = new Set(open.filter((w) => open.length > 1 || (w.purge === true && menu.hidden)).map((w) => w.about));
+  const row = (li: HTMLElement, id: string, quiet: HTMLElement | null, words: string): void => {
+    if (quiet === null || waiting.has(id) === li.hasAttribute("data-waits")) return;
+    li.toggleAttribute("data-waits");
+    const pressed = li.querySelector("a, button");
+    if (waiting.has(id)) {
+      atRest.set(quiet, [...quiet.childNodes]);
+      quiet.replaceChildren(words);
+      pressed?.setAttribute("aria-description", WAITS);
+    } else {
+      quiet.replaceChildren(...(atRest.get(quiet) ?? []));
+      pressed?.removeAttribute("aria-description");
+    }
+  };
+  for (const li of grid.querySelectorAll<HTMLElement>("[data-note]")) row(li, li.dataset.note!, li.querySelector(".lib-when"), WAITS);
+  for (const li of side.querySelectorAll<HTMLElement>("[data-drop]")) row(li, li.dataset.drop!, li.querySelector(".n"), "waiting");
+  for (const li of binList.querySelectorAll<HTMLElement>("[data-bin]")) row(li, li.dataset.bin!, li.querySelector(".t .small"), WAITS);
+}
+
+/** The notes, and beside them the projects, previews and pins: each taken as it comes, so neither is held up into being old. */
 async function load(): Promise<void> {
-  const [pagesAnswer, projectsAnswer, libraryAnswer] = await Promise.all([getJson(API_PAGES), getJson(API_PROJECTS), getJson(API_LIBRARY), deviceKeep.load(VIEW_KEY), deviceKeep.load(LAST_PAGE_KEY), deviceKeep.load(PLACE_KEY), deviceKeep.load(PAPER_NEW_KEY)]);
+  await Promise.all([loadNotes(), loadShelf(), deviceKeep.load(VIEW_KEY), deviceKeep.load(LAST_PAGE_KEY), deviceKeep.load(PLACE_KEY), deviceKeep.load(PAPER_NEW_KEY)]);
   prefs = parseViewPrefs(deviceKeep.get(VIEW_KEY));
   lastNote = deviceKeep.get(LAST_PAGE_KEY);
-  if (!ok(pagesAnswer)) {
-    loadFailed = pagesAnswer;
-    loaded = true;
-    return paint();
-  }
-  loadFailed = null;
+  loaded = true;
+}
+
+async function loadNotes(): Promise<void> {
+  const answer = await noteReads.read(() => getJson(API_PAGES), ok);
+  // A newer list is held already.
+  if (answer === null) return;
+  loadFailed = ok(answer) ? null : answer;
+  if (ok(answer)) tookPages(answer.body);
+}
+
+async function loadShelf(): Promise<void> {
+  const answers = await shelfReads.read(() => Promise.all([getJson(API_PROJECTS), getJson(API_LIBRARY)]), (all) => all.every(ok));
+  if (answers === null) return;
+  const [projectsAnswer, libraryAnswer] = answers;
   projects = ok(projectsAnswer) ? parseProjects(projectsAnswer.body) : projects;
   library = ok(libraryAnswer) ? parseLibrary(libraryAnswer.body) : library;
-  tookPages(pagesAnswer.body);
-  loaded = true;
+  shelve();
 }
 
 /** GET /api/pages read: the live notes, and the deleted ones for Recently deleted. */
@@ -264,8 +333,8 @@ function paintLost(lost: readonly LostHere[]): void {
 
 /** The pages again, after a delete or a restore. */
 async function reloadPages(): Promise<void> {
-  const answer = await getJson(API_PAGES);
-  if (ok(answer)) tookPages(answer.body);
+  const answer = await noteReads.read(() => getJson(API_PAGES), ok);
+  if (answer !== null && ok(answer)) tookPages(answer.body);
 }
 
 /** The answers again (after a write elsewhere, or Try again), drawn at once. */
@@ -277,6 +346,11 @@ async function refresh(): Promise<void> {
 /** Projects after a write: the answer holds the new view. */
 function tookProjects(next: ProjectsState): void {
   projects = next;
+  shelve();
+}
+
+/** The notes held, put again under the projects, previews and pins held. */
+function shelve(): void {
   pages = notesOf(
     pages.map((n) => ({ id: n.id, title: n.title, created: n.created, updated: n.updated, strokes: n.strokes })),
     projects,
@@ -286,7 +360,9 @@ function tookProjects(next: ProjectsState): void {
 
 async function writeProject(w: ParmWrite | null): Promise<string | null> {
   if (w === null) return null;
-  const answer = await pageWork(postJson(API_PROJECTS_ENTRY, entryBody(w)));
+  const p = w.payload as { readonly item?: { readonly id: string }; readonly project?: string };
+  const answer = await oneByOne({ path: API_PROJECTS_ENTRY, body: entryBody(w), about: p.item?.id ?? p.project ?? null });
+  if (answer === null) return null;
   const got = ok(answer) ? parseEntryReply(answer.body) : null;
   if (got === null) {
     say(projectWriteFailure(answer));
@@ -329,6 +405,8 @@ function paint(): void {
   paintSide();
   paintMain();
 }
+/** What a row's quiet line says at rest, while it says that the row waits (paintWaits). */
+const atRest = new WeakMap<HTMLElement, Node[]>();
 
 function projectRow(p: Pick<Project, "id" | "name" | "icon" | "colour"> & { archived?: true; default?: true }, n: number): HTMLLIElement {
   const isAll = p.id === ALL;
@@ -371,6 +449,7 @@ function paintSide(): void {
   binCount.setAttribute("aria-label", nBin === 1 ? "1 item" : nBin + " items");
   if (binOpen) binButton.setAttribute("aria-current", "true");
   else binButton.removeAttribute("aria-current");
+  paintWaits();
 }
 
 // ---- Recently deleted: every deleted note (page-safety.ts) and project (projects-data.ts), with Restore ------
@@ -378,6 +457,7 @@ function paintSide(): void {
 type BinItem = { readonly kind: "note"; readonly page: DeletedPage } | { readonly kind: "project"; readonly id: string; readonly name: string; readonly removed: number };
 
 const binKey = (i: BinItem): string => (i.kind === "note" ? "note:" + i.page.id : "project:" + i.id);
+const binId = (i: BinItem): string => (i.kind === "note" ? i.page.id : i.id);
 const binName = (i: BinItem): string => (i.kind === "note" ? noteName(i.page.title) : i.name);
 
 function binItems(): BinItem[] {
@@ -402,7 +482,7 @@ function paintBin(): void {
     });
     const more = el("button", { class: "btn icon quiet lib-bin-more", attrs: { type: "button", "aria-label": "Options for " + name, "aria-haspopup": "menu", "data-act": "bin-options", "data-key": binKey(i) } }, [canvasIcon("more", true)]);
     more.addEventListener("click", () => openBinMenu(i, more));
-    return el("li", { class: "lib-bin-row" }, [el("span", { class: "t" }, [el("b", { text: name }), el("span", { class: "small muted", text: words })]), back, more]);
+    return el("li", { class: "lib-bin-row", attrs: { "data-bin": binId(i) } }, [el("span", { class: "t" }, [el("b", { text: name }), el("span", { class: "small muted", text: words })]), back, more]);
   };
   const notes = items.filter((i): i is Extract<BinItem, { kind: "note" }> => i.kind === "note");
   const gone = items.filter((i): i is Extract<BinItem, { kind: "project" }> => i.kind === "project");
@@ -428,10 +508,11 @@ function paintBin(): void {
     });
     binList.append(el("li", { class: "lib-bin-more" }, [next]));
   }
+  paintWaits();
 }
 
 async function restoreNote(id: string, name: string): Promise<void> {
-  const answer = await pageWork(postJson(restorePagePath(id), "{}"));
+  const answer = await wrote(pageWork(postJson(restorePagePath(id), "{}")));
   if (!ok(answer)) {
     say(answer.status === 404 ? "That note is not in Recently deleted any more." : "The note was not restored. Try again.");
     return void refresh();
@@ -513,7 +594,7 @@ function askPurge(i: BinItem, anchor: HTMLElement): void {
     if (!settled()) return;
     yes.disabled = true;
     keep.disabled = true;
-    void purgeItem(i);
+    void purgeItem(i, yes);
   });
   const head = el("p", { class: "lib-menu-h lib-purge-h", text: "Delete " + name + " for good?", attrs: { id: "lib-purge-h" } });
   const buttons = el("div", { class: "lib-purge-btns" }, [yes, keep]);
@@ -539,25 +620,47 @@ function askPurge(i: BinItem, anchor: HTMLElement): void {
   keep.focus({ preventScroll: true });
 }
 
-/** Deletes for good on the Mac (only the Mac does it), then takes the row away here; the focus goes to the next row. */
-async function purgeItem(i: BinItem): Promise<void> {
+/**
+ * Deletes for good on the Mac (only the Mac does it), then takes the row away here; the focus goes to the next row. It
+ * takes its turn among the Library's writes: behind one the Mac has not answered the question makes way, and the row says
+ * that it waits. asked: the question's button, for as long as the question stands.
+ */
+async function purgeItem(i: BinItem, asked: HTMLElement): Promise<void> {
   const name = binName(i);
-  const at = binItems().findIndex((x) => binKey(x) === binKey(i));
-  const answer = await pageWork(postJson(i.kind === "note" ? purgePagePath(i.page.id) : purgeProjectPath(i.id), "{}"));
-  closeMenu(false);
-  if (!ok(answer)) {
-    const code = typeof answer.body === "object" && answer.body !== null && typeof (answer.body as { error?: unknown }).error === "string" ? ((answer.body as { error: string }).error) : null;
-    say(purgeFailWords(answer.status, code));
-    await refresh();
-    binList.querySelector<HTMLElement>('[data-key="' + CSS.escape(binKey(i)) + '"]')?.focus();
-    return;
+  const key = binKey(i);
+  const at = binItems().findIndex((x) => binKey(x) === key);
+  const answered = oneByOne({ path: i.kind === "note" ? purgePagePath(i.page.id) : purgeProjectPath(i.id), body: "{}", about: binId(i), purge: true });
+  if (line.open().length > 1) {
+    closeMenu();
+    announce(name + ": waiting for your Mac.");
   }
-  purgedHere.add(binKey(i));
+  const answer = await answered;
+  // The question still open is this one; the options of another row, opened meanwhile, stay.
+  if (asked.isConnected) closeMenu(false);
+  if (answer === null) return;
+  /** The focus is on nothing, on the question just closed, or on a row: what the person moved to since keeps it. */
+  const free = (): boolean => {
+    const on = document.activeElement;
+    return binOpen && menu.hidden && (on === null || on === document.body || menu.contains(on) || binList.contains(on));
+  };
+  if (!ok(answer)) {
+    await refresh();
+    // With no answer in time the Mac may have done it all the same: the list it gives now says.
+    if (answer.status !== null || loadFailed !== null || binItems().some((x) => binKey(x) === key)) {
+      const code = typeof answer.body === "object" && answer.body !== null && typeof (answer.body as { error?: unknown }).error === "string" ? ((answer.body as { error: string }).error) : null;
+      // After the list, which clears the line as it is drawn.
+      say(purgeFailWords(answer.status, code));
+      if (free()) binList.querySelector<HTMLElement>('[data-key="' + CSS.escape(key) + '"]')?.focus();
+      return;
+    }
+  }
+  purgedHere.add(key);
   paint();
   // Inside ro: the purge comes back by sync, so this device drops the note's data too.
   await pullNow();
   await refresh();
   announce(name + " was deleted for good.");
+  if (!free()) return;
   const rows = binList.querySelectorAll<HTMLElement>(".lib-bin-row [data-act$='-restore']");
   (rows[Math.min(Math.max(0, at), rows.length - 1)] ?? title).focus({ preventScroll: true });
 }
@@ -641,6 +744,7 @@ function paintMain(): void {
   const placeWords = place === ALL ? null : placeName(place, s);
   empty.textContent = emptyWords(placeWords === "Notes" ? null : placeWords);
   if (focusId !== null) focusTile(focusId);
+  paintWaits();
   watchThumbs();
 }
 
@@ -957,6 +1061,8 @@ function closeMenu(returnFocus = true): void {
   const back = menuReturn;
   menuReturn = null;
   if (returnFocus && back?.isConnected) back.focus({ preventScroll: true });
+  // A delete for good whose question was closed before the Mac answered.
+  paintWaits();
 }
 
 function item(label: string, act: string, run: () => void, extra: Readonly<Record<string, string>> = {}): HTMLButtonElement {
@@ -1046,7 +1152,7 @@ function renameMenu(n: Note, anchor: HTMLElement, at?: { x: number; y: number })
     e.preventDefault();
     const t = input.value.trim();
     if (t === "") return say("A note needs a name.");
-    void postJson(renamePath(n.id), renameBody(t)).then((answer) => {
+    void wrote(postJson(renamePath(n.id), renameBody(t))).then((answer) => {
       if (!ok(answer)) return say(answer.status === null ? "Lära on your Mac is not answering. Try again when it is back." : "The note was not renamed. Try again.");
       const page = parsePageReply(answer.body);
       pages = pages.map((x) => (x.id === n.id ? { ...x, title: page?.title.trim() || t } : x));
@@ -1123,7 +1229,7 @@ async function moveNotes(ids: string[], to: string): Promise<void> {
 
 async function duplicate(n: Note): Promise<void> {
   closeMenu(false);
-  const answer = await pageWork(postJson(duplicatePath(n.id), "{}"));
+  const answer = await wrote(pageWork(postJson(duplicatePath(n.id), "{}")));
   const made = ok(answer) ? parsePageReply(answer.body) : undefined;
   if (made === undefined) return say(answer.status === null ? "Lära on your Mac is not answering. Try again when it is back." : answer.status === 404 ? "Lära on your Mac cannot copy notes yet." : "The note was not copied. Try again.");
   // The copy is in the note's project, and on this device on the same paper.
@@ -1141,7 +1247,8 @@ async function duplicate(n: Note): Promise<void> {
 
 async function pin(n: Note, pinned: boolean): Promise<void> {
   closeMenu(false);
-  const answer = await pageWork(postJson(API_LIBRARY_PIN, JSON.stringify({ of: n.id, pinned })));
+  const answer = await oneByOne({ path: API_LIBRARY_PIN, body: JSON.stringify({ of: n.id, pinned }), about: n.id });
+  if (answer === null) return;
   if (!ok(answer)) return say(answer.status === null ? "Lära on your Mac is not answering. Try again when it is back." : "That did not work. Try again.");
   library = parseLibrary(answer.body);
   library = { thumbs: new Map([...pages].filter((p) => p.thumb !== null).map((p) => [p.id, p.thumb!])), pins: library.pins };
@@ -1165,7 +1272,7 @@ async function deleteNotes(ids: string[]): Promise<void> {
   const after = shown.slice(firstAt).find((n) => !ids.includes(n.id))?.id ?? shown.find((n) => !ids.includes(n.id))?.id ?? null;
   const names = new Map(ids.map((id) => [id, noteById(id)?.title ?? "the note"] as const));
   const openedAt = menuOpens;
-  const answers = await Promise.all(ids.map((id) => postJson(removePagePath(id), "{}")));
+  const answers = await Promise.all(ids.map((id) => wrote(postJson(removePagePath(id), "{}"))));
   const done = ids.filter((_, i) => ok(answers[i]!));
   if (done.length < ids.length) {
     say(answers.some((a) => a.status === 404) ? "Lära on your Mac cannot delete notes yet." : answers.some((a) => a.status === null) ? "Lära on your Mac is not answering. Try again when it is back." : "A note was not deleted. Try again.");
@@ -1182,7 +1289,7 @@ async function deleteNotes(ids: string[]): Promise<void> {
     hideToast();
     undo.disabled = true;
     void (async () => {
-      const back = await Promise.all(done.map((id) => postJson(restorePagePath(id), "{}")));
+      const back = await Promise.all(done.map((id) => wrote(postJson(restorePagePath(id), "{}"))));
       if (back.some((a) => !ok(a))) say("A note was not brought back. It is under Recently deleted.");
       await reloadPages();
       paint();
@@ -1314,7 +1421,12 @@ newNote.addEventListener("click", async () => {
     return say(answer.status === null ? "Lära on your Mac is not answering. Try again when it is back." : "The new note was not made. Try again.");
   }
   // It lands in the project in view; if that write fails, it is in Notes and opens all the same.
-  if (projects !== null && place !== ALL && place !== DEFAULT_PROJECT) await writeProject(movePage(projects, made.id, place));
+  if (projects !== null && place !== ALL && place !== DEFAULT_PROJECT) {
+    const behind = line.open().length > 0;
+    const filed = writeProject(movePage(projects, made.id, place));
+    // Behind a write the Mac has not answered, it goes as the page is left: the note opens now.
+    if (!behind) await filed;
+  }
   lastNote = made.id;
   await deviceKeep.set(LAST_PAGE_KEY, made.id);
   location.assign(noteHref(made.id));

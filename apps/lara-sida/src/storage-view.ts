@@ -6,6 +6,7 @@
  */
 import { API_SETTINGS, DEFAULT_INK_CAP, INK_CAPS, type InkCap, type InkOriginal, parseSettings, settingsBody } from "./canvas-api.ts";
 import { el, getJson, must, ok, sendJson } from "./dom.ts";
+import { createReads, inTurn } from "./fresh-reads.ts";
 import { ORIGINAL_CHOICES } from "./section-objects.ts";
 import { API_STORAGE, capPages, capWords, keepsLess, keepsLessWords, keptLine, keptShare, parseStorage, sizeWords, storageRows } from "./storage-data.ts";
 
@@ -18,6 +19,10 @@ export function mountStorage(): { load(): Promise<void> } {
   const away = must<HTMLElement>("#storage-away");
   const rows = must<HTMLElement>("#storage-rows");
   original.replaceChildren(...ORIGINAL_CHOICES.map(([id, label]) => el("option", { text: label, attrs: { value: id } })));
+  /** The choices, read and written: settings from before a choice are not shown after it (fresh-reads.ts). */
+  const reads = createReads();
+  /** One PUT at a time, so the Mac ends with the newest. */
+  const turn = inTurn();
   let capNow: InkCap = DEFAULT_INK_CAP;
   let originalNow: InkOriginal = "30d";
   const ask = must<HTMLElement>("#ink-confirm");
@@ -71,7 +76,7 @@ export function mountStorage(): { load(): Promise<void> } {
   cap.value = String(INK_CAPS.indexOf(capNow));
   original.value = originalNow;
   const save = async (patch: { original?: InkOriginal; cap?: InkCap }, words: string): Promise<boolean> => {
-    const answer = await sendJson("PUT", API_SETTINGS, settingsBody({ ink: patch }));
+    const answer = await turn(() => reads.write(sendJson("PUT", API_SETTINGS, settingsBody({ ink: patch }))));
     said.textContent = ok(answer) ? words : answer.status === null ? "Lära on your Mac is not answering, so this did not change." : "This did not change. Try again.";
     return ok(answer);
   };
@@ -85,7 +90,7 @@ export function mountStorage(): { load(): Promise<void> } {
         said.textContent = "Nothing changed.";
         return;
       }
-      await save({ original: pick[0] }, pick[0] === "0d" ? "Saved. Converted ink goes a day from now." : "Saved.");
+      if (await save({ original: pick[0] }, pick[0] === "0d" ? "Saved. Converted ink goes a day from now." : "Saved.")) originalNow = pick[0];
       await load();
     })();
   });
@@ -117,7 +122,9 @@ export function mountStorage(): { load(): Promise<void> } {
   });
 
   async function load(): Promise<void> {
-    const [settingsAnswer, storageAnswer] = await Promise.all([getJson(API_SETTINGS), getJson(API_STORAGE)]);
+    const answers = await reads.read(() => Promise.all([getJson(API_SETTINGS), getJson(API_STORAGE)]), ([s]) => ok(s));
+    if (answers === null) return;
+    const [settingsAnswer, storageAnswer] = answers;
     // With the Mac not answering, the choices cannot be kept: they show their value, turned off, and one line says why.
     const reachable = settingsAnswer.status !== null;
     original.disabled = !reachable;

@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { ACCEPT_FORMAT } from "lara-delat";
+import { createNewerNotes } from "./newer-notes.ts";
 import { createTransport, type HostRequester, hostOf, NEEDS_MAC, readHostError, type TransportDeps } from "./transport.ts";
 
 type Call = Parameters<HostRequester["request"]>[0];
@@ -121,6 +123,27 @@ test("before any request, the host's last sync round says how the Mac was", asyn
   expect(t.macReachable()).toBe(false);
   // The call that never ends gives up at the timer, as the host would have failed: unreachable, rejected like fetch.
   expect(d.timers).toHaveLength(1);
+});
+
+test("in a browser a call gives up after a time only when it is given one", async () => {
+  const fetched: { path: string; init?: RequestInit }[] = [];
+  const t = createTransport(deps(null, fetched));
+  await t.send("/api/x", { method: "POST", timeoutMs: 5 });
+  await t.send("/api/x", { method: "POST" });
+  const signal = fetched[0]!.init!.signal!;
+  if (!signal.aborted) await new Promise((r) => signal.addEventListener("abort", r));
+  expect((signal.reason as Error).name).toBe("TimeoutError");
+  expect(fetched[1]).toEqual({ path: "/api/x", init: { method: "POST" } });
+});
+
+test("the form this Lära knows goes with every write in a browser: one with a time limit, and one sent as the page is left", async () => {
+  const fetched: { path: string; init?: RequestInit }[] = [];
+  const t = createTransport({ ...deps(null, fetched), form: { accept: ACCEPT_FORMAT, notes: createNewerNotes(() => undefined) } });
+  const json = { "Content-Type": "application/json" };
+  await t.send("/api/pages/a/purge", { method: "POST", headers: json, body: "{}", timeoutMs: 60_000 });
+  await t.send("/api/pages/a/purge", { method: "POST", headers: json, body: "{}", keepalive: true });
+  expect(fetched.map((f) => f.init!.headers)).toEqual([{ Accept: ACCEPT_FORMAT, ...json }, { Accept: ACCEPT_FORMAT, ...json }]);
+  expect([fetched[0]!.init!.signal instanceof AbortSignal, fetched[1]!.init!.keepalive]).toEqual([true, true]);
 });
 
 test("a call the host never answers gives up after the timeout and reads as not reachable", async () => {

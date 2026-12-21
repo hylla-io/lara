@@ -12,6 +12,7 @@
 import type { TutorBlockView } from "lara-delat";
 import { API_COURSE_GRAPH, asCourse, asGraph, asProblem, courseHref, routePath, sentence } from "./course-data.ts";
 import { announce, el, getJson, must, postJson } from "./dom.ts";
+import { createReads } from "./fresh-reads.ts";
 import { fitDisplayMath, inlineMathNodes } from "./math-inline.ts";
 import { pieceNode, type ReplyNames } from "./tutor-blocks.ts";
 import { creditBox } from "./credit-view.ts";
@@ -77,6 +78,8 @@ const replyNames: ReplyNames = { concept: (id) => titles.get(id), book: (id) => 
 // ---- the thread: the server keeps it ------------------------------------------------------------
 
 let turns: Turn[] = [];
+/** The talk, read and written: the talk of a place left, or from before an answer, is not shown after the newer one (fresh-reads.ts). */
+const reads = createReads();
 let on = false;
 /** Inside Zephium with the Mac off and a connection chosen: the tutor runs on this device. */
 let onDevice = false;
@@ -222,18 +225,25 @@ async function send(question: string): Promise<void> {
   thread.append(waiting);
   waiting.scrollIntoView({ block: "nearest" });
   if (onDevice) return sendOnDevice(question, asked, waiting);
-  const res = await postJson(API_TUTOR_ASK, made.body);
+  const res = await reads.write(postJson(API_TUTOR_ASK, made.body));
   busy = false;
   ask.setAttribute("aria-disabled", "false");
   waiting.remove();
+  // The person moved to another place meanwhile, whose talk is shown.
+  const moved = !turns.includes(asked);
   const reply = res.status === 200 ? asTutorReply(res.body) : null;
   if (reply === null || !reply.on) {
     // Not answered: the question goes back into the box, and the page says why.
     turns = turns.filter((t) => t !== asked);
-    drawThread();
+    if (!moved) drawThread();
     if (box.value.trim() === "") box.value = question.trim();
     showOff(reply && !reply.on ? reply.reason : res.status === null ? needsMacWords(askFailure(res.status, res.body)) : askFailure(res.status, res.body), true);
-    return;
+    return moved ? start() : undefined;
+  }
+  if (moved) {
+    // The server keeps this answer with its own place; a question typed since for this one stays.
+    if (box.value.trim() === question.trim()) box.value = "";
+    return start();
   }
   box.value = "";
   drawExplain();
@@ -324,7 +334,9 @@ box.addEventListener("keydown", (e) => {
 async function start(): Promise<void> {
   // A question still being answered for another place stops here.
   asking?.abort();
-  const [state] = await Promise.all([getJson(statePath(about)), names()]);
+  const read = await reads.read(() => Promise.all([getJson(statePath(about)), names()]));
+  if (read === null) return;
+  const [state] = read;
   onDevice = false;
   lede.classList.remove("mac-off");
   drawMacNext(null);

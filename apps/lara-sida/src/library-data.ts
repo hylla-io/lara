@@ -297,7 +297,7 @@ export function purgeWords(
 
 /** Why Delete for good did not happen, in plain words, from the answer's status and error code. */
 export function purgeFailWords(status: number | null, error: string | null): string {
-  if (status === null) return "Lära on your Mac is not answering, so nothing was deleted. Try again when it is back.";
+  if (status === null) return "Lära on your Mac did not answer, so this may not be deleted yet. Look again when it is back.";
   if (status === 404) return "That is not in Recently deleted any more.";
   if (error === "page-live" || error === "project-live") return "That is not deleted any more, so it was kept.";
   if (error === "page-purged" || error === "project-purged") return "That was deleted for good already.";

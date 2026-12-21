@@ -41,16 +41,21 @@ function setup() {
   const c = clock();
   const kept = new Map<string, string>();
   const made: [string, boolean, number][] = [];
+  /** How each send ends, oldest first; kept when none is given. */
+  const ends: Promise<boolean>[] = [];
   const thumbs = createThumbs({
     setTimer: c.setTimer,
     clearTimer: c.clearTimer,
     kept: { get: (k) => kept.get(k) ?? null, set: (k, v) => void kept.set(k, v) },
-    make: (page, s, leaving) => void made.push([page, leaving, s.strokes.length]),
+    make: (page, s, leaving) => {
+      made.push([page, leaving, s.strokes.length]);
+      return ends.shift() ?? Promise.resolve(true);
+    },
   });
-  return { c, kept, made, thumbs };
+  return { c, kept, made, ends, thumbs };
 }
 
-test("edits that settle draw one preview, SETTLE_MS after the last; the same page again draws nothing", () => {
+test("edits that settle draw one preview, SETTLE_MS after the last; the same page again draws nothing", async () => {
   const s = setup();
   let page = snap();
   s.thumbs.settled("p1", () => page);
@@ -61,6 +66,7 @@ test("edits that settle draw one preview, SETTLE_MS after the last; the same pag
   expect(s.made).toEqual([]);
   s.c.advance(1);
   expect(s.made).toEqual([["p1", false, 3]]);
+  await Bun.sleep(0);
   expect(s.kept.get(sigKey("p1"))).toBe(thumbSignature(page));
   s.thumbs.settled("p1", () => page);
   s.c.advance(SETTLE_MS);
@@ -75,6 +81,55 @@ test("leaving before the edits settled draws at once, for the leaving page; the 
   s.thumbs.pageLeft("p1", () => page);
   expect(s.made).toEqual([["p1", true, 2]]);
   expect(s.c.pending).toBe(0);
+});
+
+test("a preview sent as the page is left counts as drawn only once it is kept: one that is lost is drawn on the next visit", async () => {
+  const s = setup();
+  const page = snap();
+  let end!: (kept: boolean) => void;
+  s.ends.push(new Promise((r) => (end = r)));
+  s.thumbs.pageLeft("p1", () => page);
+  // pagehide and visibilitychange both say it is left: one send.
+  s.thumbs.pageLeft("p1", () => page);
+  expect(s.made.length).toBe(1);
+  // Not answered: a next visit, reading what this device kept, does not take it for done.
+  expect(s.kept.get(sigKey("p1"))).not.toBe(thumbSignature(page));
+  end(false);
+  await Bun.sleep(0);
+  s.thumbs.settled("p1", () => page);
+  s.c.advance(SETTLE_MS);
+  await Bun.sleep(0);
+  expect(s.made.length).toBe(2);
+  expect(s.kept.get(sigKey("p1"))).toBe(thumbSignature(page));
+});
+
+test("an older preview's late answer does not stand for the newer one on its way", async () => {
+  const s = setup();
+  const older = snap();
+  const newer = snap({ paper: "#26282e" });
+  let endOld!: (kept: boolean) => void;
+  let endNew!: (kept: boolean) => void;
+  s.ends.push(new Promise((r) => (endOld = r)), new Promise((r) => (endNew = r)));
+  s.thumbs.pageLeft("p1", () => older);
+  s.thumbs.pageLeft("p1", () => newer);
+  endOld(true);
+  await Bun.sleep(0);
+  expect(s.kept.get(sigKey("p1"))).toBe("");
+  endNew(true);
+  await Bun.sleep(0);
+  expect(s.kept.get(sigKey("p1"))).toBe(thumbSignature(newer));
+});
+
+test("a note deleted for good while its preview was on its way: the answer keeps no signature of it here", async () => {
+  const s = setup();
+  let end!: (kept: boolean) => void;
+  s.ends.push(new Promise((r) => (end = r)));
+  s.thumbs.pageLeft("p1", () => snap());
+  // What this device kept of the note goes (purged-notes.ts forgetLocal).
+  s.kept.delete(sigKey("p1"));
+  end(true);
+  await Bun.sleep(0);
+  expect(s.kept.has(sigKey("p1"))).toBe(false);
 });
 
 test("a page still loading (empty) is never drawn over its preview; one emptied by hand is", () => {

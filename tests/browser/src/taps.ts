@@ -13,7 +13,7 @@
  * with Text and the tip's icon, the text box with its mic.
  */
 import { join } from "node:path";
-import type { Browser, Page } from "playwright";
+import type { Browser, Page, Request } from "playwright";
 import { PALM_AFTER_MS } from "../../../apps/lara-sida/src/canvas-palm.ts";
 import { ptOfPx } from "../../../apps/lara-sida/src/tool-sizes.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
@@ -52,6 +52,39 @@ function fingerTap(args: { x: number; y: number; id: number }): void {
 /** A few strokes of writing, in screen points from the canvas's corner. */
 async function write(page: Page, x: number, y: number): Promise<void> {
   for (let k = 0; k < 3; k++) await draw(page, penLine([x + k * 30, y], [x + k * 30 + 20, y + 40], 10));
+}
+
+/**
+ * A slow Mac: the next section's own write waits until let go, and the converts asked for meanwhile are counted. A
+ * section just made must be on the Mac before its convert is asked for, or the Mac answers that it has none.
+ */
+async function holdNextSection(page: Page): Promise<{ held(): boolean; converts(): number; letGo(): Promise<void> }> {
+  let held = false;
+  let converts = 0;
+  let go!: () => void;
+  const gate = new Promise<void>((r) => (go = r));
+  const at = "**/api/canvas/region";
+  const onRequest = (r: Request): void => {
+    if (r.method() === "POST" && r.url().endsWith("/convert")) converts += 1;
+  };
+  page.on("request", onRequest);
+  const passed: Promise<void>[] = [];
+  await page.route(at, (route) => {
+    held = true;
+    const pass = gate.then(() => route.continue());
+    passed.push(pass);
+    return pass;
+  });
+  return {
+    held: () => held,
+    converts: () => converts,
+    async letGo() {
+      page.off("request", onRequest);
+      go();
+      await Promise.all(passed);
+      await page.unroute(at);
+    },
+  };
 }
 
 /** One line per count, read into the report from the run's output. */
@@ -124,7 +157,14 @@ export async function tapSteps(suite: Suite, browser: Browser, shots: string): P
             const cb = (await chevron.boundingBox())!;
             assert(cb.width >= 44 && cb.height >= 44, "the chevron is under 44 points: " + JSON.stringify(cb));
             await page.screenshot({ path: join(shots, tag + "-taps-select-bar-direct.png") });
+            const slowMac = scheme === "dark" ? await holdNextSection(page) : null;
             await tap("#select-section");
+            if (slowMac !== null) {
+              // The newest section's dot turns: its picture is made, and the convert would be asked for now.
+              await eventually("the section waits for its own write", async () => slowMac.held() && (await page.locator("#overlay .handle").last().getAttribute("data-state")) === "converting");
+              assert(slowMac.converts() === 0, "the convert was asked for before the Mac held the section");
+              await slowMac.letGo();
+            }
             await eventually("the second section converted in two taps", async () => (await regions(page, base, pg)).filter((r) => r.state === "converted").length === 2, 15_000);
             const second = taps;
             assert(second === 2, "converting took " + second + " taps after the first");
@@ -226,6 +266,8 @@ export async function tapSteps(suite: Suite, browser: Browser, shots: string): P
           // From a fresh load, More closed, as a person comes to it.
           await page.reload();
           await page.locator("#ink").waitFor();
+          // The preview sent as the page was left is on the server, whatever the browser said of it (harness.ts isLastSend).
+          await eventually("the preview kept as the page was left", async () => ((await (await page.request.get(base + "/api/library")).json()) as { thumbs: Record<string, { strokes: number }> }).thumbs[pg]?.strokes === 6, 15_000);
           taps = 0;
           await tap(MENU);
           if (!(await page.locator("#nb-more").evaluate((d) => (d as HTMLDetailsElement).open))) await tap("#nb-more > summary");

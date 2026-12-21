@@ -163,6 +163,17 @@ export function oldUnsent(text: string | null): SyncOp[] {
   return parseSavedOutbox(text).pending.flatMap((w): SyncOp[] => (w.kind === "add" ? [{ op: "add", stroke: w.stroke }] : w.ids.map((id) => ({ op: w.kind, id }))));
 }
 
+/**
+ * The page's sections with something of their own on this device (kept: what was noted before; held: the sections on the
+ * page now; own: the choices and words kept by section id). One that left the page, deleted on another device, stays noted
+ * for as long as something of it is kept here.
+ */
+export function notedSections(kept: string | null, held: Iterable<string>, own: readonly object[]): string[] {
+  const before = json(kept);
+  const ids = [...(Array.isArray(before) ? before.filter((id): id is string => typeof id === "string") : []), ...held];
+  return [...new Set(ids)].filter((id) => own.some((o) => Object.hasOwn(o, id)));
+}
+
 export interface PurgedNotesDeps {
   readonly local: () => StorageLike | null;
   readonly keep: DeviceKeep;

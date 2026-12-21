@@ -12,6 +12,9 @@
  *   board keeps no stroke of the note; what this device wrote late is said once in the Library, by the note's name.
  * - In a browser with writing the Mac had not seen: it is handed to the Mac, which keeps it out of sight; the note open says it was deleted for good, with no Restore, empty, and
  *   nothing of it stays in the browser's own store or keys; another note's stays.
+ * - Behind a write the Mac does not answer: the question makes way, the row says that it waits, and the delete goes, in the
+ *   form this Lära knows, as the page is left. Alone and closed with Escape, its row says so too. One that got no answer
+ *   and was done all the same is said as done; one that was not says that it may not be.
  * - The question waits for the Mac's list of devices: while it is on its way the option says so, and when it fails the
  *   question says the other devices could not be checked.
  * - Notes in a newer form than this Lära knows: the notebook and the Library say so in one line and send no write.
@@ -313,6 +316,94 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
       await q.keyboard.press("Escape");
       const wrong = qw.take().filter((e) => !/503/.test(e));
       assert(wrong.length === 0, "the list of devices:\n" + wrong.join("\n"));
+      await c.close();
+    });
+
+    await suite.step("behind a write the Mac does not answer: the question makes way, the row says that it waits for the Mac, and the delete goes as the page is left", async () => {
+      for (const [name, viewport, scheme] of [["ipad-light", IPAD, "light"], ["ipad-dark", IPAD, "dark"], ["phone-light", PHONE, "light"], ["phone-dark", PHONE, "dark"]] as const) {
+        const c = await browser.newContext({ viewport, deviceScaleFactor: 2, hasTouch: true, colorScheme: scheme });
+        const q = await c.newPage();
+        const id = await makeNote(q, base, "Waits " + name, 0);
+        await remove(q, base, id);
+        // The first pin gets no answer, in the page itself: a last send of a page that goes must meet no route of the test's.
+        await q.addInitScript(() => {
+          const real = window.fetch;
+          let hung = false;
+          window.fetch = ((...a: Parameters<typeof fetch>) => {
+            if (String(a[0]).endsWith("/purge")) localStorage.setItem("test-purge", JSON.stringify({ accept: new Headers(a[1]?.headers).get("accept"), keepalive: a[1]?.keepalive === true }));
+            if (hung || !String(a[0]).endsWith("/api/library/pin")) return real(...a);
+            hung = true;
+            return new Promise(() => undefined);
+          }) as typeof fetch;
+        });
+        await q.goto(base + "/?project=" + "notes");
+        await q.locator(LIBRARY_READY).waitFor({ state: "attached" });
+        await q.locator("#lib-notes .lib-more").first().click();
+        await q.click('#lib-menu [data-act="pin"]');
+        if (viewport === PHONE) await q.click("#lib-back");
+        await q.click("#lib-deleted");
+        await q.locator('#lib-deleted-list [aria-label="Options for Waits ' + name + '"]').click();
+        await q.click('#lib-menu [data-act="purge"]');
+        await q.locator(SETTLED).waitFor();
+        await q.click('#lib-menu [data-act="purge-yes"]');
+        await q.locator("#lib-menu").waitFor({ state: "hidden" });
+        assert((await focused(q)) === "bin-options|Options for Waits " + name, "the focus is on " + (await focused(q)));
+        const row = q.locator("#lib-deleted-list .lib-bin-row", { has: q.locator('[aria-label="Restore Waits ' + name + '"]') });
+        await row.locator(".small", { hasText: "Waiting for your Mac" }).waitFor();
+        assert((await row.locator("button").first().getAttribute("aria-description")) === "Waiting for your Mac", "the row does not say so to a screen reader");
+        // Drawn again (the page turned, another row changed), it still says so.
+        await q.evaluate(() => void dispatchEvent(new PopStateEvent("popstate")));
+        await row.locator(".small", { hasText: "Waiting for your Mac" }).waitFor();
+        assert((await listed(q, base)).removed.some((x) => x.id === id), "the delete did not wait its turn");
+        await still(q);
+        await q.screenshot({ path: join(shots, "purge-waiting-" + name + ".png") });
+        await q.goto(base + "/settings.html");
+        await eventually("deleted for good on the Mac", async () => !(await listed(q, base)).removed.some((x) => x.id === id));
+        const sent = await q.evaluate(() => localStorage.getItem("test-purge"));
+        assert(sent === JSON.stringify({ accept: ACCEPT_FORMAT, keepalive: true }), "it went as " + sent);
+        await c.close();
+      }
+    });
+
+    await suite.step("no answer to a delete for good: closed with Escape its row says that it waits; done all the same it is said as done, not done it says that it may not be", async () => {
+      const c = await browser.newContext({ viewport: IPAD, deviceScaleFactor: 2, hasTouch: true });
+      const q = await c.newPage();
+      const [done, not] = [await makeNote(q, base, "Done unheard", 0), await makeNote(q, base, "Never heard", 0)];
+      for (const id of [done, not]) await remove(q, base, id);
+      let go: () => void = () => undefined;
+      let held = 0;
+      let reaches = true;
+      await q.route("**/purge", async (r) => {
+        if (reaches) await r.fetch();
+        await new Promise<void>((resolve) => {
+          go = resolve;
+          held += 1;
+        });
+        await r.abort();
+      });
+      await openBin(q, base);
+      const ask = async (name: string): Promise<void> => {
+        await q.locator('#lib-deleted-list [aria-label="Options for ' + name + '"]').click();
+        await q.click('#lib-menu [data-act="purge"]');
+        await q.locator(SETTLED).waitFor();
+        await q.click('#lib-menu [data-act="purge-yes"]');
+      };
+      await ask("Done unheard");
+      await eventually("done on the Mac", async () => !(await listed(q, base)).removed.some((x) => x.id === done));
+      await q.keyboard.press("Escape");
+      const row = q.locator("#lib-deleted-list .lib-bin-row", { has: q.locator('[aria-label="Restore Done unheard"]') });
+      await row.locator(".small", { hasText: "Waiting for your Mac" }).waitFor();
+      go();
+      await row.waitFor({ state: "detached" });
+      await eventually("said", async () => ((await q.textContent("#announce")) ?? "").includes("Done unheard was deleted for good."));
+      reaches = false;
+      await ask("Never heard");
+      await eventually("asked", async () => held === 2);
+      go();
+      await q.locator("#lib-said", { hasText: "Lära on your Mac did not answer, so this may not be deleted yet. Look again when it is back." }).waitFor();
+      assert((await focused(q)) === "bin-options|Options for Never heard", "the focus is on " + (await focused(q)));
+      await still(q);
+      await q.screenshot({ path: join(shots, "purge-unheard-ipad-light.png") });
       await c.close();
     });
 

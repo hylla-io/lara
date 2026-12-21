@@ -44,7 +44,7 @@ export interface SendInit {
   readonly cache?: RequestCache;
   /** Kept for fetch; the host's request is native and outlives the page anyway. */
   readonly keepalive?: boolean;
-  /** Only through the host. */
+  /** Gives up after this long. Through the host a call always does (APPLET_TIMEOUT_MS); in a browser only when it is given. */
   readonly timeoutMs?: number;
   /** Only through the host: ask for the answer as bytes (bodyBase64) even when it is text. */
   readonly binary?: boolean;
@@ -203,7 +203,8 @@ export function createTransport(deps: TransportDeps): Transport {
         return local((init.method ?? "GET").toUpperCase(), path, init.body).then((answer) => answer ?? viaHost(host, path, init));
       }
       // A browser: fetch as the page asked; only this device's own model choices are added, when it keeps any.
-      const { timeoutMs: _t, binary: _b, form, ...rest } = init;
+      const { timeoutMs, binary: _b, form, ...own } = init;
+      const rest: RequestInit = timeoutMs === undefined ? own : { ...own, signal: AbortSignal.timeout(timeoutMs) };
       const mine = deps.deviceHeaders?.(path) ?? null;
       const says = deps.form !== undefined && path.startsWith("/api/") && !isRead(init) ? { Accept: deps.form.accept } : null;
       const sent = mine === null && says === null ? rest : { ...rest, headers: { ...says, ...rest.headers, ...mine } };

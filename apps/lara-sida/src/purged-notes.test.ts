@@ -9,7 +9,7 @@ import { httpTransport } from "./canvas-transport.ts";
 import { createDeviceKeep, type KvLike, type StorageLike } from "./device-keep.ts";
 import { LogBoard, MemoryBoardCache } from "./log-board.ts";
 import { parsePagesAnswer } from "./page-safety.ts";
-import { createPurgedNotes, forgetLocal, handOver, lostHereWords, lostWords, parseMemo, PURGED_KEY, unsentKey } from "./purged-notes.ts";
+import { createPurgedNotes, forgetLocal, handOver, lostHereWords, lostWords, notedSections, parseMemo, PURGED_KEY, unsentKey } from "./purged-notes.ts";
 import { line } from "./test-strokes.ts";
 
 const strokeOf = (id: string) => strokeToJson(line({ id, from: [0, 0], to: [10, 10] }));
@@ -85,6 +85,15 @@ test("everything this device kept of the note goes, its parts of the shared keys
   const writes = local.writes;
   forgetLocal(local, ["gone"]);
   expect(local.writes).toBe(writes);
+});
+
+test("a section that left the page is still known as the page's while this device keeps something of its own for it", () => {
+  const own = [{ r1: "result", other: "both" }, { r2: { clean: 1 } }, { r1: "words as first read" }];
+  expect(notedSections(null, ["r1", "r2", "r9"], own)).toEqual(["r1", "r2"]);
+  // Another device deleted r1: the canvas read took it off the page before this is written.
+  expect(notedSections('["r1","r2"]', ["r2"], own)).toEqual(["r1", "r2"]);
+  expect(notedSections('["r1","r2"]', ["r2"], [{ r2: 1 }])).toEqual(["r2"]);
+  expect(notedSections("not a list", [], own)).toEqual([]);
 });
 
 test("in a browser: ink, unsent changes, cursor, view and last page go; writing never sent is said once, a scrolled view is not writing", async () => {

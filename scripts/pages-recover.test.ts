@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { testTmpBase } from "./test-tmp.ts";
 import { join } from "node:path";
 // scripts/ is no workspace package: linje by its path, as the server it starts reads it.
 import { encodeStroke } from "../packages/linje/src/index.ts";
@@ -15,7 +15,7 @@ let base = "";
 const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify(body) });
 
 beforeAll(async () => {
-  dataDir = await mkdtemp(join(tmpdir(), "lara-pages-recover-"));
+  dataDir = await mkdtemp(join(testTmpBase(), "lara-pages-recover-"));
   server = await startServer({ port: 0, tailscale: false, allowHosts: [], dev: false, dataDir, log: () => undefined, env: () => undefined });
   base = "http://127.0.0.1:" + server.port;
 });

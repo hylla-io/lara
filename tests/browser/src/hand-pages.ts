@@ -34,8 +34,8 @@ const MODELS = {
     routes: [],
     route: "openrouter",
     where: "On your Mac, through OpenRouter",
-    model: job === "agent" ? "anthropic/claude-sonnet-5.5" : "qwen/qwen3.8-27b",
-    name: job === "agent" ? "Claude Sonnet 5.5" : null,
+    model: job === "agent" ? "anthropic/claude-sonnet-5.6" : "qwen/qwen3.8-27b",
+    name: job === "agent" ? "Claude Sonnet 5.6" : null,
     price: { kind: "list", words: "$3 in, $15 out per million tokens", checked: "2026-12-01" },
     sends: job === "agent" ? "Your words and your hand's shapes go to Anthropic through OpenRouter." : "Your writing goes as a picture to Alibaba through OpenRouter.",
     allowedProviders: [],
@@ -201,8 +201,8 @@ export async function handPagesSteps(suite: Suite, browser: Browser, base: strin
       await noSideways(page, "letters");
       await bigEnough(page, "letters");
       // What the box below sends, and where, is said once, by the model's name; the rest is behind Details.
-      await eventually("the model named", async () => /Claude Sonnet 5\.5/.test((await page.textContent(".agent .sends-line")) ?? ""));
-      await seenTimes(page, "Claude Sonnet 5.5", 1, "letters");
+      await eventually("the model named", async () => /Claude Sonnet 5\.6/.test((await page.textContent(".agent .sends-line")) ?? ""));
+      await seenTimes(page, "Claude Sonnet 5.6", 1, "letters");
       await seenTimes(page, /go(es)? to/, 1, "letters");
       await noRawWords(page, "letters");
       await contrastAtLeast(page, READ, "letters");

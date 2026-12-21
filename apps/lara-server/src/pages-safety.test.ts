@@ -6,7 +6,7 @@
  */
 import { afterAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { testTmpBase } from "./test-tmp.ts";
 import { join } from "node:path";
 import { encodeStroke, strokeFromJson } from "linje";
 import { type Entry, foldPageListOf, type Json, type LoggedEntry } from "lara-delat";
@@ -156,7 +156,7 @@ afterAll(async () => {
 });
 
 test("the server refuses stroke, region, text, rename and the agent on a removed page with a plain reason; Restore lets them in", async () => {
-  const dataDir = await mkdtemp(join(tmpdir(), "lara-pages-safety-"));
+  const dataDir = await mkdtemp(join(testTmpBase(), "lara-pages-safety-"));
   dirs.push(dataDir);
   const running = await startServer({ port: 0, tailscale: false, allowHosts: [], dev: false, dataDir, log: () => undefined, env: () => undefined });
   try {

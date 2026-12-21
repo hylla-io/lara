@@ -18,7 +18,7 @@
  * Every check reads the server's (or the host's) answer as well as the screen. No console error.
  */
 import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { testTmpBase } from "./test-tmp.ts";
 import { join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
 import { HostState, hostPage } from "./applet-log.ts";
@@ -660,7 +660,7 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
     await page.click('.lib-proj-row.here [data-act="project-options"]');
     await page.click('#lib-menu [data-act="project-archive"]');
     await eventually("archived", async () => (await projectsOf(page, base)).projects.find((p) => p.id === math)?.archived === true);
-    assert(!(await page.locator("#lib-archived").isHidden()), "Archived is not shown");
+    await page.locator("#lib-archived").waitFor({ state: "visible" });
     await page.click("#lib-archived summary");
     await page.click('#lib-archived [data-place="' + math + '"]');
     await page.click('.lib-proj-row.here [data-act="project-options"]');
@@ -735,9 +735,11 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
     await p.click('.lib-proj-row.here [data-act="project-options"]');
     await p.click('#lib-menu [data-act="project-delete"]');
     await eventually("Spare deleted", async () => !(await projectsOf(p, base)).projects.some((x) => x.id === spare));
-    // The toast says the act and offers Undo; where the notes went is said once, in Recently deleted.
-    assert(((await p.textContent("#lib-toast .t")) ?? "") === "Deleted Spare.", "the toast says: " + (await p.textContent("#lib-toast .t")));
+    // The toast comes with the answer, a moment after the server has the delete. It says the act and offers Undo; where
+    // the notes went is said once, in Recently deleted.
     await p.locator('#lib-toast [data-act="undo-project-delete"]').waitFor();
+    const toastSaid = (await p.textContent("#lib-toast .t")) ?? "";
+    assert(toastSaid === "Deleted Spare.", "the toast says: " + toastSaid);
     await openLibrary(p, base + "/?project=" + look.project);
     for (const id of [look.full, look.short]) await tile(p, id).locator(".lib-thumb.shown img").waitFor();
     await p.waitForFunction(() => [...document.querySelectorAll(".lib-thumb.shown img")].every((i) => getComputedStyle(i).opacity === "1"));
@@ -916,7 +918,7 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
 
 if (import.meta.main) {
   const i = process.argv.indexOf("--shots");
-  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-library-shots-"));
+  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await mkdtemp(join(testTmpBase(), "lara-library-shots-"));
   const server = await startServer();
   const browser = await webkit.launch({ headless: true });
   const suite = new Runner();

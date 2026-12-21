@@ -168,7 +168,8 @@ export function parseSettings(text: string, file = SETTINGS_FILE): UpSettings {
         "Remove it, set the key in your shell (for example: export OPENROUTER_API_KEY=...), and start again.",
     );
   }
-  const top = objectAt(raw, file, ["host", "behindHttps", "dataDir", "server", "voices", "reader", "tutor", "tutorProviders", "math", "embeddings", "applet", "speech"]);
+  const top = objectAt(raw, file, ["host", "behindHttps", "dataDir", "server", "voices", "reader", "tutor", "tutorProviders", "math", "embeddings", "applet", "speech", "test"]);
+  // "test" (test.tmp: where test temp folders go) is read by the tests' test-tmp.ts, not by "up": allowed here, otherwise unused.
   const d = DEFAULT_SETTINGS;
   let host: string | null = d.host;
   if (top.host !== undefined && top.host !== null) {

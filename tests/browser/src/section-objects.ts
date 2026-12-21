@@ -14,7 +14,7 @@
  *   bun src/section-objects.ts [--shots <folder>] [--only <word>]
  */
 import { mkdir, mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { testTmpBase } from "./test-tmp.ts";
 import { join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
 import { assert, eventually, noErrors, settle, Suite, watchPage } from "./harness.ts";
@@ -724,7 +724,7 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
 if (import.meta.main) {
   const argv = process.argv.slice(2);
   const i = argv.indexOf("--shots");
-  const shots = i >= 0 ? argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-objects-shots-"));
+  const shots = i >= 0 ? argv[i + 1]! : await mkdtemp(join(testTmpBase(), "lara-objects-shots-"));
   await mkdir(shots, { recursive: true });
   const o = argv.indexOf("--only");
   const only = o >= 0 ? (argv[o + 1] ?? null) : null;

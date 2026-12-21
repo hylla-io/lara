@@ -26,14 +26,14 @@ const picture: Request = {
 };
 const said = (text: string, extra: Record<string, unknown> = {}) => ({
   status: 200,
-  body: { id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-5-5", content: [{ type: "thinking", thinking: "", signature: "x" }, { type: "text", text }], stop_reason: "end_turn", usage: { input_tokens: 900, output_tokens: 40, output_tokens_details: { thinking_tokens: 12 } }, ...extra },
+  body: { id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-5-6", content: [{ type: "thinking", thinking: "", signature: "x" }, { type: "text", text }], stop_reason: "end_turn", usage: { input_tokens: 900, output_tokens: 40, output_tokens_details: { thinking_tokens: 12 } }, ...extra },
 });
 
 describe("Anthropic's Messages API", () => {
   test("text and a picture in the documented shape: x-api-key, anthropic-version, max_tokens, no temperature", async () => {
     const r = recorder([said("x + 1")]);
     let reads = 0;
-    const model = anthropicApi({ baseUrl: "https://fake.test/v1", model: "claude-sonnet-5-5", apiKey: () => (reads++, KEY), fetch: r.fetch });
+    const model = anthropicApi({ baseUrl: "https://fake.test/v1", model: "claude-sonnet-5-6", apiKey: () => (reads++, KEY), fetch: r.fetch });
     expect(reads).toBe(0);
     const res = await model.complete(picture);
     expect(reads).toBe(1);
@@ -42,12 +42,12 @@ describe("Anthropic's Messages API", () => {
     expect(r.seen[0]!.headers.authorization).toBeUndefined();
     expect(r.seen[0]!.headers["anthropic-version"]).toBe(ANTHROPIC_VERSION);
     expect(r.seen[0]!.body).toEqual({
-      model: "claude-sonnet-5-5",
+      model: "claude-sonnet-5-6",
       max_tokens: 800,
       system: "Read the writing.",
       messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AQID" } }, { type: "text", text: "What does it say?" }] }],
     });
-    expect(res).toMatchObject({ text: "x + 1", model: "claude-sonnet-5-5", usage: { inputTokens: 900, outputTokens: 40 }, reasoningTokens: 12, finishReason: "end_turn" });
+    expect(res).toMatchObject({ text: "x + 1", model: "claude-sonnet-5-6", usage: { inputTokens: 900, outputTokens: 40 }, reasoningTokens: 12, finishReason: "end_turn" });
     expect(res.usage.costUsd).toBeUndefined();
   });
 
@@ -56,8 +56,8 @@ describe("Anthropic's Messages API", () => {
     const thinking = { off: { type: "disabled" }, on: { type: "adaptive" } };
     expect(anthropicBody({ model: "claude-haiku-5-5", thinking }, { ...text, reasoning: "off" }).thinking).toEqual({ type: "disabled" });
     expect(anthropicBody({ model: "claude-haiku-5-5", thinking }, { ...text, reasoning: "on" }).thinking).toEqual({ type: "adaptive" });
-    expect("thinking" in anthropicBody({ model: "claude-opus-5-5" }, { ...text, reasoning: "off" })).toBe(false);
-    expect(anthropicBody({ model: "claude-opus-5-5" }, text).max_tokens).toBe(16_000);
+    expect("thinking" in anthropicBody({ model: "claude-opus-5-6" }, { ...text, reasoning: "off" })).toBe(false);
+    expect(anthropicBody({ model: "claude-opus-5-6" }, text).max_tokens).toBe(16_000);
   });
 
   test("a JSON answer is asked for in the system text and checked", async () => {
@@ -71,7 +71,7 @@ describe("Anthropic's Messages API", () => {
 
   test("an answer out of room, an error status and a picture type it does not take; the key in no printed error", async () => {
     const r = recorder([said("", { stop_reason: "max_tokens", usage: { input_tokens: 5, output_tokens: 800 } }), { status: 529, body: { type: "error", error: { type: "overloaded_error", message: "Overloaded" } } }]);
-    const model = anthropicApi({ model: "claude-opus-5-5", apiKey: () => KEY, fetch: r.fetch });
+    const model = anthropicApi({ model: "claude-opus-5-6", apiKey: () => KEY, fetch: r.fetch });
     const errors: unknown[] = [];
     for (const req of [picture, picture, { ...picture, messages: [{ role: "user" as const, parts: [{ type: "image" as const, mediaType: "image/tiff", data: "AA==" }] }] }]) {
       try {

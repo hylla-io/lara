@@ -9,7 +9,7 @@ import { readChoice, readLedger } from "lara-rost";
 import { tutorChoice } from "lara-larare";
 import { jsonlLedger } from "uttag";
 import { type ChatChoice, type Effective, startTutor, type StartModels } from "./live-models.ts";
-import { directModelOf } from "./direct-models.ts";
+import { currentDirectId, directModelOf } from "./direct-models.ts";
 import type { EmbedSettings } from "./meaning.ts";
 import { explainerCalls, type JobSpend, jobSpend, ledgerSpent, tutorCalls, voiceSpent } from "./model-spend.ts";
 import type { Reach, ViewJob } from "./models-api.ts";
@@ -34,7 +34,7 @@ export function startChat(raw: string | undefined, providers: string | undefined
   if (t === "") return null;
   for (const route of ["anthropic", "openai"] as const) {
     if (!t.startsWith(route + ":")) continue;
-    const model = t.slice(route.length + 1).trim();
+    const model = currentDirectId(route, t.slice(route.length + 1).trim());
     return directModelOf(route, model) === undefined ? null : { route, model, providers: [] };
   }
   return startTutor(tutorChoice({ LARA_TUTOR: t, LARA_TUTOR_PROVIDERS: providers }));

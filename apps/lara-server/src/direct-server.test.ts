@@ -59,10 +59,10 @@ describe("the direct routes on a running server", () => {
   });
 
   test("reading straight to Anthropic sends the picture in its shape, and the tutor straight to OpenAI is named at once", async () => {
-    expect((await put({ read: { route: "anthropic", model: "claude-opus-5-5" }, tutor: { route: "openai", model: "gpt-6-luna" } })).status).toBe(200);
+    expect((await put({ read: { route: "anthropic", model: "claude-opus-5-6" }, tutor: { route: "openai", model: "gpt-6-luna" } })).status).toBe(200);
     const config = JSON.parse(await text("/api/config")) as { reader: unknown };
     // Straight to Anthropic, one read's price is said before converting: the table's figure at a typical read's size.
-    expect(config.reader).toEqual({ ready: true, kind: "anthropic", model: "claude-opus-5-5", providers: [], perRead: { kind: "list", usd: (2000 * 4 + 400 * 20) / 1_000_000 } });
+    expect(config.reader).toEqual({ ready: true, kind: "anthropic", model: "claude-opus-5-6", providers: [], perRead: { kind: "list", usd: (2000 * 4 + 400 * 20) / 1_000_000 } });
     expect((JSON.parse(await text("/api/tutor")) as { who: string }).who).toBe("GPT-6 Luna, straight to OpenAI");
     asked.length = 0;
     const read = { page: "p1", strokeIds: ["s1"], image: { mediaType: "image/png", data: "iVBORw0KGgo=" }, box: { x: 0, y: 0, w: 10, h: 10 } };
@@ -72,7 +72,7 @@ describe("the direct routes on a running server", () => {
     expect(asked[0]!.headers["x-api-key"]).toBe(ANTHROPIC_KEY);
     const content = (asked[0]!.body.messages as { content: { type: string; source?: { type: string; media_type: string } }[] }[])[0]!.content;
     expect(content.find((c) => c.type === "image")?.source).toMatchObject({ type: "base64", media_type: "image/png" });
-    // Opus 5.5 always thinks: nothing about thinking is sent.
+    // Opus 5.6 always thinks: nothing about thinking is sent.
     expect("thinking" in asked[0]!.body).toBe(false);
     for (const k of [ANTHROPIC_KEY, OPENAI_KEY]) expect(answer).not.toContain(k);
   });

@@ -46,7 +46,7 @@ const IPAD_UA = "Mozilla/5.0 (iPad; CPU OS 26_2 like Mac OS X) AppleWebKit/605.1
  * The name the tutor and the agent go by on screen: what a person would see with a real model chosen. Only the name:
  * the transport behind it is the fake below, so nothing is called and nothing is paid.
  */
-export const SHOWN_MODEL = "Claude Sonnet 5.5";
+export const SHOWN_MODEL = "Claude Sonnet 5.6";
 
 /** The explainer the fake tutor makes, about the section the tutorial "Ask and Explain" asks about. */
 export const TUTORIAL_EXPLAINER = {
@@ -170,7 +170,7 @@ export async function startWorld(needs: WorldNeeds = {}): Promise<World> {
   // A key that is only a name: the fakes never check it, and nothing reaches a network.
   // The tutor's choice, as a person makes it in Settings, so its row shows a model and its price; the fake above still
   // answers, since a tutor given in the options is the one used, and nothing is called.
-  const env = envWith({ OPENROUTER_API_KEY: "tutorial-placeholder-not-a-key", FUNDERA_URL: MATH_URL, FUNDERA_SECRET: "tutorial-placeholder-not-a-secret", LARA_TUTOR: "anthropic:claude-sonnet-5-5", ANTHROPIC_API_KEY: "tutorial-placeholder-not-a-key" });
+  const env = envWith({ OPENROUTER_API_KEY: "tutorial-placeholder-not-a-key", FUNDERA_URL: MATH_URL, FUNDERA_SECRET: "tutorial-placeholder-not-a-secret", LARA_TUTOR: "anthropic:claude-sonnet-5-6", ANTHROPIC_API_KEY: "tutorial-placeholder-not-a-key" });
   const mp3 = silentMp3(77);
   const voiceEngine = await createVoiceEngine({ run: fakeMacRunner({ seconds: 2 }), fetch: fakeFetch(() => new Response(mp3, { status: 200, headers: { "content-type": "audio/mpeg" } })), env, clock: fixedClock, dir: join(data, "rost"), runId: "tutorial", capUsd: 1 });
   const running = await startLara({

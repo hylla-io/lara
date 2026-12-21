@@ -212,12 +212,17 @@ export async function modelsSteps(suite: Suite, browser: Browser, shots: string)
         // Another provider order: Together asked first.
         await page.getByRole("button", { name: "Ask Together sooner" }).click();
         await eventually("the order saved", async () => JSON.stringify((await server.models()).find((j) => j.job === "read")?.providers) === JSON.stringify(["wafer", "together", "sail-research"]));
+        // The server has a change before its answer has drawn the row again: each next press waits for the row drawn.
+        await page.locator("#m-read .m-item", { hasText: "2. Together" }).waitFor();
         await page.getByRole("button", { name: "Ask Together sooner" }).click();
         await eventually("together first", async () => (await server.models()).find((j) => j.job === "read")?.providers?.[0] === "together");
+        await page.locator("#m-read .m-item", { hasText: "1. Together" }).waitFor();
         assert(((await page.locator("#m-read-said").textContent()) ?? "") === "Saved for all your devices.", "the saved line: " + (await page.locator("#m-read-said").textContent()));
         // Another model, through Claude Code.
         await page.locator("#m-read-route-claude-code").check();
         await eventually("the route saved", async () => (await server.models()).find((j) => j.job === "read")?.model === "sonnet");
+        // "Only on this device" already stands from the change before: the row's own line says when Sonnet is drawn.
+        await row(page, JOBS[0]!).locator(":scope > details > summary", { hasText: "Sonnet · on your Claude plan" }).waitFor({ state: "attached" });
         await page.locator("#m-read-only-here").waitFor();
         await still(page);
         await page.screenshot({ path: join(shots, "models-" + size + "-saved.png") });
@@ -231,7 +236,11 @@ export async function modelsSteps(suite: Suite, browser: Browser, shots: string)
         await page.screenshot({ path: join(shots, "models-" + size + "-this-device.png") });
         await page.locator("#m-read-everywhere").click();
         await eventually("shared again", async () => (await server.models()).find((j) => j.job === "read")?.model === "sonnet");
-        assert((await row(page, JOBS[0]!).locator(".mark.local").count()) === 0, "the This device mark stayed");
+        // The mark goes when the answer is back, a moment after the server has the choice; the row then says so.
+        await eventually("the This device mark gone", async () => (await row(page, JOBS[0]!).locator(".mark.local").count()) === 0);
+        const shareSaid = (await page.locator("#m-read-said").textContent()) ?? "";
+        assert(shareSaid === "Saved for all your devices.", "after Use everywhere the row says: " + shareSaid);
+        assert((await page.locator("#m-read-everywhere").count()) === 0, "Use everywhere is still offered");
         noErrors(watch, "models change " + size);
       });
 
@@ -250,6 +259,7 @@ export async function modelsSteps(suite: Suite, browser: Browser, shots: string)
         await page.locator("#m-tutor-other").fill("vendor/typed-model");
         await page.keyboard.press("Enter");
         await eventually("the typed model saved", async () => (await server.models()).find((j) => j.job === "tutor")?.model === "vendor/typed-model");
+        await eventually("the typed model drawn", async () => (await page.locator("#m-tutor-model").inputValue()) === "vendor/typed-model");
         const price = (await page.locator("#m-tutor-price").textContent()) ?? "";
         // The tutor through OpenRouter thinks by default, so its price line says what thinking costs (lara-delat think.ts).
         assert(price === "Price not known. " + thinkWords(), "a typed model's price: " + price);
@@ -307,10 +317,10 @@ export async function directRouteSteps(suite: Suite, browser: Browser, shots: st
           const options = await page.locator("#m-read-model option").allTextContents();
           assert(
             JSON.stringify(options) ===
-              JSON.stringify(["Claude Opus 5.5", "Claude Sonnet 5.5", "Claude Haiku 5.5"]),
+              JSON.stringify(["Claude Opus 5.6", "Claude Sonnet 5.6", "Claude Haiku 5.5"]),
             "the Anthropic models: " + options.join(" | "),
           );
-          // Opus 5.5 always thinks: no switch to show.
+          // Opus 5.6 always thinks: no switch to show.
           assert((await page.locator("#m-read-think").count()) === 0, "Let it think shows for a model that always thinks");
           await page.locator("#m-read-model").selectOption("claude-haiku-5-5");
           await eventually("Haiku saved", async () => (await server.job("read")).model === "claude-haiku-5-5");

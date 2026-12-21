@@ -8,7 +8,7 @@
 import { type ModelChoices, thinks } from "lara-delat";
 import { ModelError, type Model, type Request, withReasoning } from "uttag";
 import type { Reader } from "./reader.ts";
-import { directIds, isDirectRoute, thinkable } from "./direct-models.ts";
+import { currentDirectId, directIds, isDirectRoute, thinkable } from "./direct-models.ts";
 
 /** Where a chat job's model is reached: OpenRouter, Claude Code, or straight to Anthropic or OpenAI (direct-models.ts). */
 export type ChatRoute = "openrouter" | "claude-code" | "anthropic" | "openai";
@@ -57,14 +57,18 @@ export const DEFAULT_FIXER = "none";
 
 const chatRoute = (v: unknown): v is ChatRoute => v === "openrouter" || v === "claude-code" || isDirectRoute(v);
 
+/** A direct model's saved id read as its current successor; any other route or id as it is. */
+const directNow = (route: string, model: string | null): string | null => (model !== null && isDirectRoute(route) ? currentDirectId(route, model) : model);
+
 function chat(saved: ModelChoices["tutor"], start: ChatChoice | null): ChatChoice | null {
   if (saved === undefined) return start;
   const route = chatRoute(saved.route) ? saved.route : (start?.route ?? "claude-code");
   if (route === "claude-code") return { route, model: CLAUDE_TUTOR_MODEL, providers: [] };
   if (isDirectRoute(route)) {
     // Straight to Anthropic or OpenAI: one of the listed models (models-api.ts refuses any other); no provider list.
-    const model = saved.model ?? (start?.route === route ? start.model : (directIds(route)[0] ?? null));
-    if (model === null) return start;
+    const named = saved.model ?? (start?.route === route ? start.model : (directIds(route)[0] ?? null));
+    if (named === null) return start;
+    const model = currentDirectId(route, named);
     const think = saved.think ?? (start?.route === route ? start.think : undefined);
     return { route, model, providers: [], ...(think !== undefined ? { think } : {}) };
   }
@@ -81,7 +85,7 @@ export function effectiveModels(start: StartModels, saved: ModelChoices): Effect
   const sameRoute = readRoute === start.read.route;
   const read = {
     route: readRoute,
-    model: r?.model ?? (sameRoute ? start.read.model : readRoute === "claude-code" ? CLAUDE_READ_DEFAULT : isDirectRoute(readRoute) ? (directIds(readRoute)[0] ?? null) : null),
+    model: directNow(readRoute, r?.model ?? (sameRoute ? start.read.model : readRoute === "claude-code" ? CLAUDE_READ_DEFAULT : isDirectRoute(readRoute) ? (directIds(readRoute)[0] ?? null) : null)),
     fallbacks: readRoute === "openrouter" ? (r?.fallbacks ?? (sameRoute ? start.read.fallbacks : [])) : [],
     providers: readRoute === "openrouter" ? (r?.providers ?? (sameRoute ? start.read.providers : [])) : [],
     think: thinks("read", r),

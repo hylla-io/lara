@@ -4,6 +4,9 @@ import { aboutCost, connectionWords, humanWho, listWords, modelWords, plainCost,
 test("a model id reads as its name, never a slug", () => {
   const cases: [string, string][] = [
     ["claude-sonnet-5-5", "Claude Sonnet 5.5"],
+    ["claude-opus-5-6", "Claude Opus 5.6"],
+    ["claude-sonnet-5-6", "Claude Sonnet 5.6"],
+    ["anthropic/claude-opus-5.6", "Claude Opus 5.6"],
     ["claude-haiku-5-5", "Claude Haiku 5.5"],
     ["anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5"],
     ["qwen/qwen3.8-27b", "Qwen 3.8 27B"],

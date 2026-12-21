@@ -38,7 +38,7 @@ describe("the tool after an action in Select", () => {
 describe("the price of one read, before converting", () => {
   test("said with the model, plainly, and never made up", () => {
     expect(perReadWords("Qwen 3.8 27B", { kind: "unknown" })).toBe("Qwen 3.8 27B · price not known");
-    expect(perReadWords("Claude Opus 5.5", { kind: "list", usd: 0.016 })).toBe("Claude Opus 5.5 · about $0.02 per read");
+    expect(perReadWords("Claude Opus 5.6", { kind: "list", usd: 0.016 })).toBe("Claude Opus 5.6 · about $0.02 per read");
     expect(perReadWords("Claude Haiku 5.5", { kind: "list", usd: 0.0004 })).toBe("Claude Haiku 5.5 · under a cent per read");
     expect(perReadWords("Claude Opus", { kind: "subscription" })).toBe("Claude Opus · on your Claude plan");
   });

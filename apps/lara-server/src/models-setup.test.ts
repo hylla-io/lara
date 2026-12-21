@@ -9,14 +9,19 @@ describe("the models the Mac starts with", () => {
     expect(startChat(" openai:gpt-6-luna ", undefined)).toEqual({ route: "openai", model: "gpt-6-luna", providers: [] });
   });
 
+  test("an old Opus or Sonnet 5.5 id in LARA_TUTOR starts as its 5.6 successor", () => {
+    expect(startChat("anthropic:claude-opus-5-5", undefined)).toEqual({ route: "anthropic", model: "claude-opus-5-6", providers: [] });
+    expect(startChat("anthropic:claude-sonnet-5-5", undefined)).toEqual({ route: "anthropic", model: "claude-sonnet-5-6", providers: [] });
+  });
+
   test("unset, a model straight to a company that is not listed, or anything else starts nothing", () => {
     for (const raw of [undefined, "", "  ", "anthropic:claude-unlisted", "openai:", "openrouter:vendor/model", "gpt"]) expect(startChat(raw, undefined)).toBeNull();
   });
 
   test("the agent starts from LARA_AGENT, with the tutor's providers when it names none", () => {
-    const env: Record<string, string> = { LARA_TUTOR: "anthropic:claude-opus-5-5", LARA_AGENT: "openrouter:vendor/agent", LARA_TUTOR_PROVIDERS: "together" };
+    const env: Record<string, string> = { LARA_TUTOR: "anthropic:claude-opus-5-6", LARA_AGENT: "openrouter:vendor/agent", LARA_TUTOR_PROVIDERS: "together" };
     const s = startModelsOf({}, (k) => env[k]);
-    expect(s.tutor).toEqual({ route: "anthropic", model: "claude-opus-5-5", providers: [] });
+    expect(s.tutor).toEqual({ route: "anthropic", model: "claude-opus-5-6", providers: [] });
     expect(s.agent).toEqual({ route: "openrouter", model: "vendor/agent", providers: ["together"] });
   });
 

@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { ModelError, memoryLedger, type LedgerEntry, type Model, withLimits } from "uttag";
 import type { StartModels } from "./live-models.ts";
 import { effectiveModels, thinking } from "./live-models.ts";
-import { DIRECT_MODELS, directModel, listCost, thinkable, withListPrice } from "./direct-models.ts";
+import { currentDirectId, DIRECT_MODELS, directModel, listCost, thinkable, withListPrice } from "./direct-models.ts";
 import { chatPrice, fixerChatPrice } from "./model-prices.ts";
 import { ledgerSpent, sumSince } from "./model-spend.ts";
 import { type JobView, modelsView, patchRefusal, type Reach } from "./models-api.ts";
@@ -61,14 +61,14 @@ describe("the routes offered", () => {
 
   test("plain words, the listed models with names and list prices, and the one sends-line", () => {
     const reach: Reach = { openrouter: true, openai: true, anthropic: true, claudeCode: true };
-    const v = modelsView({ start: START, saved: { read: { route: "anthropic", model: "claude-sonnet-5-5" }, tutor: { route: "openai", model: "gpt-6.3-astra" } }, reach, spend: {}, voice: null });
+    const v = modelsView({ start: START, saved: { read: { route: "anthropic", model: "claude-sonnet-5-6" }, tutor: { route: "openai", model: "gpt-6.3-astra" } }, reach, spend: {}, voice: null });
     const read = job(v.jobs, "read");
-    expect(read).toMatchObject({ route: "anthropic", where: "On your Mac, straight to Anthropic", model: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", sends: "Your writing goes as a picture to Anthropic.", spendKind: "reported" });
-    expect(read.price).toEqual({ kind: "list", words: "$2 in, $10 out per million tokens", checked: "2026-12-20" });
+    expect(read).toMatchObject({ route: "anthropic", where: "On your Mac, straight to Anthropic", model: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", sends: "Your writing goes as a picture to Anthropic.", spendKind: "reported" });
+    expect(read.price).toEqual({ kind: "list", words: "$2 in, $10 out per million tokens", checked: "2026-12-21" });
     const anthropic = read.routes.find((r) => r.route === "anthropic")!;
     expect(anthropic.options.map((o) => [o.model, o.name, o.price.words])).toEqual([
-      ["claude-opus-5-5", "Claude Opus 5.5", "$4 in, $20 out per million tokens"],
-      ["claude-sonnet-5-5", "Claude Sonnet 5.5", "$2 in, $10 out per million tokens"],
+      ["claude-opus-5-6", "Claude Opus 5.6", "$4 in, $20 out per million tokens"],
+      ["claude-sonnet-5-6", "Claude Sonnet 5.6", "$2 in, $10 out per million tokens"],
       ["claude-haiku-5-5", "Claude Haiku 5.5", "$0.1 in, $0.5 out per million tokens"],
     ]);
     expect(anthropic.other).toBe(false);
@@ -80,16 +80,16 @@ describe("the routes offered", () => {
   });
 
   test("Let it think only where the docs give a switch; absent where the model always thinks", () => {
-    expect(DIRECT_MODELS.filter((m) => m.think === "switch").map((m) => m.id)).toEqual(["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-terra", "gpt-6-luna"]);
+    expect(DIRECT_MODELS.filter((m) => m.think === "switch").map((m) => m.id)).toEqual(["claude-haiku-5-5", "gpt-6.1-terra", "gpt-6-luna"]);
     const reach: Reach = { openrouter: true, openai: true, anthropic: true, claudeCode: true };
-    const v = modelsView({ start: START, saved: { read: { route: "anthropic", model: "claude-haiku-5-5" }, tutor: { route: "anthropic", model: "claude-opus-5-5" }, agent: { route: "openai", model: "gpt-6-luna", think: false } }, reach, spend: {}, voice: null });
+    const v = modelsView({ start: START, saved: { read: { route: "anthropic", model: "claude-haiku-5-5" }, tutor: { route: "anthropic", model: "claude-opus-5-6" }, agent: { route: "openai", model: "gpt-6-luna", think: false } }, reach, spend: {}, voice: null });
     expect(job(v.jobs, "read").think).toEqual({ on: false, words: null });
     expect(job(v.jobs, "tutor").think).toBeUndefined();
     expect(job(v.jobs, "agent").think).toEqual({ on: false, words: null });
     // On, its words are what the companies' docs say, not the one measurement made through OpenRouter.
-    const on = modelsView({ start: START, saved: { tutor: { route: "anthropic", model: "claude-sonnet-5-5" } }, reach, spend: {}, voice: null });
+    const on = modelsView({ start: START, saved: { tutor: { route: "anthropic", model: "claude-haiku-5-5" } }, reach, spend: {}, voice: null });
     expect(job(on.jobs, "tutor").think).toEqual({ on: true, words: "Thinking is on: slower, and its thinking is paid as output tokens." });
-    expect([thinkable("anthropic", "claude-opus-5-5"), thinkable("openai", "gpt-6.2-sol"), thinkable("claude-code", "opus"), thinkable("openrouter", "a/b")]).toEqual([false, false, false, true]);
+    expect([thinkable("anthropic", "claude-opus-5-6"), thinkable("anthropic", "claude-sonnet-5-6"), thinkable("openai", "gpt-6.2-sol"), thinkable("claude-code", "opus"), thinkable("openrouter", "a/b")]).toEqual([false, false, false, false, true]);
   });
 });
 
@@ -97,9 +97,9 @@ describe("a change is checked", () => {
   const noAnthropic: Reach = { openrouter: true, openai: true, anthropic: false, claudeCode: true };
   const all: Reach = { ...noAnthropic, anthropic: true };
   test.each([
-    [{ tutor: { route: "anthropic", model: "claude-opus-5-5" } }, noAnthropic, "Anthropic has no key on this Mac, so it cannot be chosen."],
+    [{ tutor: { route: "anthropic", model: "claude-opus-5-6" } }, noAnthropic, "Anthropic has no key on this Mac, so it cannot be chosen."],
     [{ read: { route: "openai", model: "gpt-6-luna" } }, { ...all, openai: false }, "OpenAI has no key on this Mac, so it cannot be chosen."],
-    [{ read: { route: "anthropic", model: "claude-3-opus" } }, all, "Straight to Anthropic, reading your handwriting uses claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5."],
+    [{ read: { route: "anthropic", model: "claude-3-opus" } }, all, "Straight to Anthropic, reading your handwriting uses claude-opus-5-6, claude-sonnet-5-6, claude-haiku-5-5."],
     [{ agent: { route: "openai", model: "gpt-4o" } }, all, "Straight to OpenAI, the agent on the page uses gpt-6.3-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna."],
     [{ read: { route: "anthropic" } }, all, "Name the model with the route."],
     [{ tutor: { route: "anthropic", model: "claude-haiku-5-5", providers: ["wafer"] } }, all, "A provider order goes only with OpenRouter."],
@@ -110,10 +110,20 @@ describe("a change is checked", () => {
     expect(patchRefusal({ read: { route: "anthropic", model: "claude-haiku-5-5", think: true }, explainer: { route: "openai", model: "gpt-6.2-sol" } }, all)).toBeNull();
     expect(patchRefusal({ read: { route: "openrouter", model: "vendor/x", providers: ["deepinfra"] } }, all)).toEqual({ error: "provider-not-allowed", message: "Model calls go only to wafer, sail-research and together. deepinfra is not allowed." });
   });
+  test("an old Opus or Sonnet 5.5 id, saved, is read as its 5.6 successor; other ids are left alone", () => {
+    const eff = effectiveModels(START, { read: { route: "anthropic", model: "claude-opus-5-5" }, tutor: { route: "anthropic", model: "claude-sonnet-5-5", think: false }, agent: { route: "anthropic", model: "claude-haiku-5-5" } });
+    expect(eff.read).toMatchObject({ route: "anthropic", model: "claude-opus-5-6" });
+    expect(eff.tutor).toEqual({ route: "anthropic", model: "claude-sonnet-5-6", providers: [], think: false });
+    expect(eff.agent).toMatchObject({ model: "claude-haiku-5-5" });
+    const reach: Reach = { openrouter: true, openai: true, anthropic: true, claudeCode: true };
+    const v = modelsView({ start: START, saved: { tutor: { route: "anthropic", model: "claude-sonnet-5-5" } }, reach, spend: {}, voice: null });
+    expect(job(v.jobs, "tutor")).toMatchObject({ model: "claude-sonnet-5-6", name: "Claude Sonnet 5.6" });
+    expect([currentDirectId("anthropic", "claude-opus-5-5"), currentDirectId("anthropic", "claude-sonnet-5-5"), currentDirectId("anthropic", "claude-haiku-5-5"), currentDirectId("openai", "claude-opus-5-5"), currentDirectId("openrouter", "anthropic/claude-sonnet-5.5")]).toEqual(["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-5", "anthropic/claude-sonnet-5.5"]);
+  });
   test("a saved direct choice is used as it was saved", () => {
-    const eff = effectiveModels(START, { read: { route: "openai", model: "gpt-6.1-terra", think: true }, tutor: { route: "anthropic", model: "claude-sonnet-5-5" } });
+    const eff = effectiveModels(START, { read: { route: "openai", model: "gpt-6.1-terra", think: true }, tutor: { route: "anthropic", model: "claude-sonnet-5-6" } });
     expect(eff.read).toEqual({ route: "openai", model: "gpt-6.1-terra", fallbacks: [], providers: [], think: true });
-    expect(eff.tutor).toEqual({ route: "anthropic", model: "claude-sonnet-5-5", providers: [] });
+    expect(eff.tutor).toEqual({ route: "anthropic", model: "claude-sonnet-5-6", providers: [] });
   });
 });
 
@@ -183,9 +193,9 @@ describe("the reader straight to each API", () => {
   });
 
   test("a key taken away after the start stops the next call before anything is sent", async () => {
-    const r = recorder(() => anthropicSaid("claude-opus-5-5", "hi"));
+    const r = recorder(() => anthropicSaid("claude-opus-5-6", "hi"));
     const values: Record<string, string> = { ANTHROPIC_API_KEY: ANTHROPIC_KEY };
-    const m = directModel("anthropic", "claude-opus-5-5", { env: (n) => values[n], fetch: r.fetch });
+    const m = directModel("anthropic", "claude-opus-5-6", { env: (n) => values[n], fetch: r.fetch });
     delete values.ANTHROPIC_API_KEY;
     const error = await m.complete(page).catch((x: unknown) => x);
     expect(error).toBeInstanceOf(ModelError);
@@ -194,13 +204,15 @@ describe("the reader straight to each API", () => {
   });
 
   test("the tutor's thinking: a model with a switch is told, one that always thinks is not", async () => {
-    const r = recorder((url) => (url.includes("anthropic") ? anthropicSaid("claude-sonnet-5-5", "hi") : openaiSaid("gpt-6.3-astra", "hi")));
+    const r = recorder((url) => (url.includes("anthropic") ? anthropicSaid("claude-haiku-5-5", "hi") : openaiSaid("gpt-6.3-astra", "hi")));
     const env = (n: string) => ({ ANTHROPIC_API_KEY: ANTHROPIC_KEY, OPENAI_API_KEY: OPENAI_KEY })[n];
     const ask = { messages: [{ role: "user" as const, parts: [{ type: "text" as const, text: "why?" }] }] };
-    await thinking({ route: "anthropic", model: "claude-sonnet-5-5", providers: [], think: false }, directModel("anthropic", "claude-sonnet-5-5", { env, fetch: r.fetch })).complete(ask);
-    await thinking({ route: "anthropic", model: "claude-sonnet-5-5", providers: [] }, directModel("anthropic", "claude-sonnet-5-5", { env, fetch: r.fetch })).complete(ask);
+    await thinking({ route: "anthropic", model: "claude-haiku-5-5", providers: [], think: false }, directModel("anthropic", "claude-haiku-5-5", { env, fetch: r.fetch })).complete(ask);
+    await thinking({ route: "anthropic", model: "claude-haiku-5-5", providers: [] }, directModel("anthropic", "claude-haiku-5-5", { env, fetch: r.fetch })).complete(ask);
+    // Sonnet 5.6 and Opus 5.6 think always: no thinking field is sent, even for think: false.
+    await thinking({ route: "anthropic", model: "claude-sonnet-5-6", providers: [], think: false }, directModel("anthropic", "claude-sonnet-5-6", { env, fetch: r.fetch })).complete(ask);
     await thinking({ route: "openai", model: "gpt-6.3-astra", providers: [], think: false }, directModel("openai", "gpt-6.3-astra", { env, fetch: r.fetch })).complete(ask);
-    expect(r.seen.map((s) => s.body.thinking ?? s.body.reasoning_effort ?? null)).toEqual([{ type: "between_tools" }, { type: "adaptive" }, null]);
+    expect(r.seen.map((s) => s.body.thinking ?? s.body.reasoning_effort ?? null)).toEqual([{ type: "disabled" }, { type: "adaptive" }, null, null]);
   });
 });
 

@@ -3,7 +3,7 @@ import type { JobView } from "./models-data.ts";
 import { paidWords, sendsWords } from "./hand-sends.ts";
 
 const job = (o: Partial<JobView>): JobView => ({
-  job: "agent", title: "The agent on the page", routes: [], route: "openrouter", where: "On your Mac, through OpenRouter", model: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5",
+  job: "agent", title: "The agent on the page", routes: [], route: "openrouter", where: "On your Mac, through OpenRouter", model: "anthropic/claude-sonnet-5.6", name: "Claude Sonnet 5.6",
   price: { kind: "list", words: "$3 in, $15 out per million tokens", checked: "2026-12-01", unverified: false }, sends: "Your words go to Anthropic through OpenRouter.", fallbacks: null, providers: null,
   allowedProviders: [], spend: null, spendKind: "reported", saved: true, applies: "now", editable: true, changeIn: null, think: null, ...o,
 });
@@ -11,7 +11,7 @@ const WHAT = "Your words and your hand's shapes go to";
 
 test("one plain line: the model by its name and how it is paid; never its id, its route or a price figure", () => {
   const w = sendsWords(WHAT, job({}));
-  expect(w.line).toBe("Your words and your hand's shapes go to Claude Sonnet 5.5, paid per use.");
+  expect(w.line).toBe("Your words and your hand's shapes go to Claude Sonnet 5.6, paid per use.");
   expect(w.line).not.toMatch(/\/|\$|OpenRouter/);
   // The rest is behind the disclosure: what goes where, the route, the price list.
   expect(w.more).toEqual(["Your words go to Anthropic through OpenRouter.", "On your Mac, through OpenRouter", "Price: $3 in, $15 out per million tokens · checked 2026-12-01"]);

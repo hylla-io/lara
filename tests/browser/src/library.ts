@@ -660,7 +660,7 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
     await page.click('.lib-proj-row.here [data-act="project-options"]');
     await page.click('#lib-menu [data-act="project-archive"]');
     await eventually("archived", async () => (await projectsOf(page, base)).projects.find((p) => p.id === math)?.archived === true);
-    assert(!(await page.locator("#lib-archived").isHidden()), "Archived is not shown");
+    await page.locator("#lib-archived").waitFor({ state: "visible" });
     await page.click("#lib-archived summary");
     await page.click('#lib-archived [data-place="' + math + '"]');
     await page.click('.lib-proj-row.here [data-act="project-options"]');
@@ -735,9 +735,11 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
     await p.click('.lib-proj-row.here [data-act="project-options"]');
     await p.click('#lib-menu [data-act="project-delete"]');
     await eventually("Spare deleted", async () => !(await projectsOf(p, base)).projects.some((x) => x.id === spare));
-    // The toast says the act and offers Undo; where the notes went is said once, in Recently deleted.
-    assert(((await p.textContent("#lib-toast .t")) ?? "") === "Deleted Spare.", "the toast says: " + (await p.textContent("#lib-toast .t")));
+    // The toast comes with the answer, a moment after the server has the delete. It says the act and offers Undo; where
+    // the notes went is said once, in Recently deleted.
     await p.locator('#lib-toast [data-act="undo-project-delete"]').waitFor();
+    const toastSaid = (await p.textContent("#lib-toast .t")) ?? "";
+    assert(toastSaid === "Deleted Spare.", "the toast says: " + toastSaid);
     await openLibrary(p, base + "/?project=" + look.project);
     for (const id of [look.full, look.short]) await tile(p, id).locator(".lib-thumb.shown img").waitFor();
     await p.waitForFunction(() => [...document.querySelectorAll(".lib-thumb.shown img")].every((i) => getComputedStyle(i).opacity === "1"));

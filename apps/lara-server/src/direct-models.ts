@@ -8,9 +8,14 @@
  * Facts, each read from the provider's own pages on 2026-12-20:
  * - Anthropic ids, prices and thinking: https://platform.claude.com/docs/en/about-claude/models/overview,
  *   https://platform.claude.com/docs/en/about-claude/pricing,
- *   https://platform.claude.com/docs/en/build-with-claude/thinking (Opus 5.5 thinks always and refuses "disabled";
- *   Sonnet 5.5 turns up-front thinking off with "between_tools"; Haiku 5.5 with "disabled", at effort high or below,
- *   its default being medium).
+ *   https://platform.claude.com/docs/en/build-with-claude/thinking, and the 5.6 pages
+ *   https://platform.claude.com/docs/en/models/opus-5-6/overview and .../models/sonnet-5-6/overview with their migration
+ *   guides (.../models/opus-5-6/migration-guide, .../models/sonnet-5-6/migration-guide): Opus 5.6 and Sonnet 5.6 accept
+ *   only adaptive thinking, always on ("disabled" and "between_tools" return a 400; depth is set by effort, and
+ *   temperature, top_p and top_k are refused), so neither has a switch. Haiku 5.5 turns thinking off with "disabled",
+ *   at effort high or below, its default being medium. claude-opus-5-5 and claude-sonnet-5-5 are still served
+ *   (https://platform.claude.com/docs/en/about-claude/model-deprecations: Active), but the owner's rule is the latest
+ *   of each kind, so a saved or started old id is read as its successor (DIRECT_SUCCESSORS).
  * - OpenAI ids, prices and reasoning: https://developers.openai.com/api/docs/models,
  *   https://developers.openai.com/api/docs/pricing, https://developers.openai.com/api/docs/guides/reasoning and each
  *   model's page (gpt-6.1-terra and gpt-6-luna list reasoning effort "none"; gpt-6.3-astra and gpt-6.2-sol do not).
@@ -56,12 +61,12 @@ export interface DirectModel {
 }
 
 /** The day the prices and switches above were read from the providers' pages. */
-export const DIRECT_CHECKED = "2026-12-20";
+export const DIRECT_CHECKED = "2026-12-21";
 
 const ADAPTIVE = { type: "adaptive" } as const;
 export const DIRECT_MODELS: readonly DirectModel[] = [
-  { route: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5", think: "always", price: { inputPerMTokUsd: 4, outputPerMTokUsd: 20 } },
-  { route: "anthropic", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", think: "switch", thinking: { off: { type: "between_tools" }, on: ADAPTIVE }, price: { inputPerMTokUsd: 2, outputPerMTokUsd: 10 } },
+  { route: "anthropic", id: "claude-opus-5-6", name: "Claude Opus 5.6", think: "always", price: { inputPerMTokUsd: 4, outputPerMTokUsd: 20 } },
+  { route: "anthropic", id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", think: "always", price: { inputPerMTokUsd: 2, outputPerMTokUsd: 10 } },
   {
     route: "anthropic", id: "claude-haiku-5-5", name: "Claude Haiku 5.5", think: "switch", thinking: { off: { type: "disabled" }, on: ADAPTIVE },
     price: { inputPerMTokUsd: 0.1, outputPerMTokUsd: 0.5, upToInputTokens: 100_000, over: { inputPerMTokUsd: 0.5, outputPerMTokUsd: 2.5 } },
@@ -71,6 +76,14 @@ export const DIRECT_MODELS: readonly DirectModel[] = [
   { route: "openai", id: "gpt-6.1-terra", name: "GPT-6.1 Terra", think: "switch", price: { inputPerMTokUsd: 1, outputPerMTokUsd: 5, upToInputTokens: 272_000, over: { inputPerMTokUsd: 2, outputPerMTokUsd: 7.5 } } },
   { route: "openai", id: "gpt-6-luna", name: "GPT-6 Luna", think: "switch", price: { inputPerMTokUsd: 0.1, outputPerMTokUsd: 0.5, upToInputTokens: 272_000, over: { inputPerMTokUsd: 0.2, outputPerMTokUsd: 0.75 } } },
 ];
+
+/** An older id still served, by route and id, and the listed model that replaces it ("always the latest of each kind"). */
+export const DIRECT_SUCCESSORS: Readonly<Record<string, string>> = {
+  "anthropic:claude-opus-5-5": "claude-opus-5-6",
+  "anthropic:claude-sonnet-5-5": "claude-sonnet-5-6",
+};
+/** The id a saved or started choice means now: an old id's successor, any other id as it is. */
+export const currentDirectId = (route: string, id: string): string => DIRECT_SUCCESSORS[route + ":" + id] ?? id;
 
 /** The listed model on a route, or undefined. */
 export const directModelOf = (route: string, id: string): DirectModel | undefined => DIRECT_MODELS.find((m) => m.route === route && m.id === id);
@@ -169,7 +182,7 @@ export function thinkable(route: string, model: string | null): boolean {
   return directModelOf(route, model)?.think === "switch";
 }
 
-/** Where a direct model runs, in words: "Claude Opus 5.5, straight to Anthropic". */
+/** Where a direct model runs, in words: "Claude Opus 5.6, straight to Anthropic". */
 export function directWho(route: DirectRoute, id: string): string {
   return whoWords(route, directModelOf(route, id)?.name ?? id);
 }

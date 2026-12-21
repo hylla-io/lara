@@ -115,6 +115,8 @@ export function httpTransport(fetchFn: FetchLike): SyncTransport {
     const text = await reply.text().catch(() => "");
     const code = codeOf(text);
     if (reply.status === 409 && code === "ink-not-stored") return { id, ok: false, error: "ink-not-stored" };
+    // Notes in a newer form than this Lära knows: no refusal, the change waits here (postOps).
+    if (reply.status === 409 && code === "older") return null;
     return { id, ok: false, error: code ?? "bad-request", message: refusalReason({ status: reply.status, body: text }) };
   };
 

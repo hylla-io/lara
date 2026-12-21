@@ -8,10 +8,11 @@
 import { afterAll, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { encodeStroke } from "linje";
-import { cursorAt, type Entry, foldPageListOf, type Json, KIND_LOG_FORMAT, KIND_PAGE_PURGE, PAGE_PURGED_WORDS, PagePurgedError, parsePairLink, signedHeaders, validateEntry, validatePullReply } from "lara-delat";
+import { encodeStroke, strokeFromJson } from "linje";
+import { cursorAt, type Entry, foldPageListOf, type Json, KIND_LOG_FORMAT, KIND_PAGE_PURGE, OlderLaraError, PAGE_PURGED_WORDS, PagePurgedError, parsePairLink, signedHeaders, validateEntry, validatePullReply } from "lara-delat";
 import { createFakeHost } from "../../lara-applet/src/fake-host.ts";
 import { LogBoard, MemoryBoardCache } from "../../lara-sida/src/log-board.ts";
+import { LogInk } from "../../lara-sida/src/log-ink.ts";
 import { nodeBlobFiles, openBlobStore, RETIRED_PREFIX } from "./blobs.ts";
 import { BACKUP_PREFIX, openChangeLog } from "./changelog.ts";
 import { createDeviceRegistry } from "./devices.ts";
@@ -238,6 +239,39 @@ test("a device away during the purge: its late write and late restore are kept a
     // A write on it from the device itself is refused at once.
     await expect(d.board.append("stroke.add", { v: 1, page: "alg", stroke: strokeJson("again") })).rejects.toBeInstanceOf(PagePurgedError);
   }
+});
+
+test("a Lära older than the notes keeps the ink written on it in ro's log; once it is updated the Mac has each stroke, once", async () => {
+  const s = await server();
+  const one = await s.pair();
+  const d = device(one.device);
+  // The applet from before form 2, on this device's log and cache.
+  const old = { ...d, board: new LogBoard({ host: d.host, cache: d.cache, knows: 1 }) };
+  await old.board.append("page.create", { v: 1, page: "alg", title: "Algebra" });
+  await old.board.append("page.create", { v: 1, page: "bio", title: "Biology" });
+  await round(s, one, old);
+  // The Mac's first delete for good marks the log's form 2, and the next round brings the mark.
+  await s.pages.remove("bio");
+  expect(await s.pages.purge("bio")).toBe("purged");
+  await round(s, one, old);
+  expect(old.board.format).toBe(2);
+  const ink = new LogInk({ page: "alg", board: old.board, api: { answer: async () => null }, level: () => "default", kv: d.host.kv });
+  await ink.open();
+  const drawn = ["a", "b", "c"].map((id, i) => ({ stroke: strokeFromJson(strokeJson(id, 10 * i)) }));
+  for (const one of drawn) await ink.keepNow({ kind: "add", strokes: [one] });
+  await ink.keepNow({ kind: "remove", strokes: [drawn[1]!] });
+  await expect(old.board.append("page.rename", { v: 1, page: "alg", title: "Written over" })).rejects.toBeInstanceOf(OlderLaraError);
+  // Updated: a new page over the same log. Two rounds, each sending all this device wrote: the Mac takes every change once.
+  const updated = { ...d, cursor: old.cursor, board: new LogBoard({ host: d.host, cache: d.cache }) };
+  await updated.board.open();
+  await round(s, one, updated);
+  await round(s, one, updated);
+  await updated.board.append("page.rename", { v: 1, page: "alg", title: "Algebra 2" });
+  await round(s, one, updated);
+  expect((await s.raw.entriesOfPage("alg")).map((l) => l.entry.kind)).toEqual(["page.create", "stroke.add", "stroke.add", "stroke.add", "stroke.hide", "page.rename"]);
+  const strokes = createStrokeStore({ log: s.log, now: () => 1, newId: counterIds() });
+  const held = await strokes.changes("alg", null);
+  expect([held.strokes.map((x) => x.id), held.hidden]).toEqual([["a", "c"], ["b"]]);
 });
 
 test("a new device pulling page by page, given the stubs before the purge, never lists the note as a blank one", async () => {

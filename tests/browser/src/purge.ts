@@ -662,7 +662,7 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
       await close();
     });
 
-    await suite.step("inside ro: once a pull brought the mark of a newer form, every open says so, and nothing is written to the host's log", async () => {
+    await suite.step("inside ro: once a pull brought the mark of a newer form, every open says so, a stroke is still kept, and nothing else is written to the host's log", async () => {
       const state = new HostState();
       const { page: q, close } = await hostPage(browser, base, state, { viewport: IPAD });
       await q.goto(base + "/?page=ro-newer");
@@ -681,8 +681,15 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
         await eventually("the note's ink on the " + open + " open", async () => ((await q.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 1 stroke"));
       }
       await draw(q, penLine([100, 500], [420, 520]));
-      await eventually("≡ saying the stroke is not kept", async () => /could not keep 1 on this device/i.test(await q.content()));
-      assert(state.entries.length === held, "written over newer notes: " + JSON.stringify(state.entries.slice(held).map((e) => e.kind)));
+      await eventually("the stroke in the host's log", async () => state.entries.length > held);
+      await q.waitForLoadState("networkidle");
+      await q.reload();
+      await q.locator("#ink").waitFor();
+      await line.waitFor({ state: "visible" });
+      await eventually("both strokes after a reopen", async () => ((await q.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 2 strokes"));
+      assert(!/could not keep/i.test(await q.content()), "≡ says a stroke was not kept");
+      const wrote = state.entries.slice(held).map((e) => e.kind);
+      assert(wrote.length === 1 && wrote[0] === "stroke.add", "written over newer notes: " + JSON.stringify(wrote));
       await still(q);
       await q.screenshot({ path: join(shots, "purge-newer-ro-ipad-light.png") });
       await close();

@@ -256,9 +256,10 @@ corrections in `style.json`.
 
 The server reads the page's lines from the `before-` and `removed-` copies, late writes included, and writes them as a new
 page (recover.ts), which syncs to every device like any other. The purge names the old id for ever, so the old page stays
-gone. The strokes, what was erased, the sections and their results, the preview and the tutor's talks come back. The page
-lands in Notes: its project, pins, and links from other pages to the old id do not. Run twice, it makes two pages. It
-brings back pages; a project's lines are kept in the copies too, but no tool reads them back. With every server stopped, the
+gone. The strokes, what was erased, the sections and their results, the preview, the Library pin and the tutor's talks come
+back, each at its own time, or at the time of the recovery when a device's clock had dated it later. The page lands in
+Notes: its project, and links from other pages to the old id, do not come back. Run twice, it makes two pages. It brings back
+pages; a project's lines are kept in the copies too, but no tool reads them back. With every server stopped, the
 copies are plain JSON lines, the log's own form.
 
 *The number of the notes' form* (lara-delat format.ts). A log with no mark is form 1; form 2 has `page.purge`,
@@ -266,11 +267,14 @@ copies are plain JSON lines, the log's own form.
 in the same write as the first purge; a device's own is not stored. It reaches every device by `/sync/pull`, as an entry,
 because the bodies of `/sync/` belong to the host and have no room for another field. A client says the number it knows in
 `Accept: application/json;lara-format=<n>` on its `/api/` calls, and every `/api/` answer carries the log's in `Lara-Format`.
-- Whoever meets a **higher** number than it knows says "This Lära is older than your notes. Update it." and writes nothing:
+- Whoever meets a **higher** number than it knows says "This Lära is older than your notes. Update it." and writes nothing but
+  the pen's ink on its own device:
   the applet by the log it holds, at the open and after each sync round; a browser page by `Lara-Format`, on every answer;
   this server by the log (409 `older` to every write, no sweep, no compaction, reads as before; 409 to `/sync/push`). In a
-  browser what is written meanwhile waits on the device; inside ro, where the log is the only place to keep it, it is not
-  kept, and ≡ counts it ("Could not keep 1 on this iPad").
+  browser what is written meanwhile waits in the page's store, and goes when the page is a newer one. Inside ro the log is the
+  only place to keep it: a plain `stroke.add`, `stroke.hide` or `stroke.show` is appended whatever the number, and syncs as
+  any entry does; any other change, and an agent's turn whole, is refused with those words. So every later form must take
+  these three from an older Lära.
 - A client that says a number **lower** than the log's is answered 409 `older` for every `/api/` write.
 - A client that says **none** is a Lära from before the numbers. Its writes to other pages are taken. Any write or
   `restore` of a page deleted for good is 409 `older` with "This note was deleted for good. What was just sent is not shown;

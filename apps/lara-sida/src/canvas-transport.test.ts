@@ -51,6 +51,11 @@ test("the old routes' never-store answer and refusals read as op results", async
   });
 });
 
+test("by the old routes too, a change for notes in a newer form waits: it is not refused", async () => {
+  const { fetch } = fakeFetch({ "/api/ops": { status: 404, body: {} }, "/api/strokes": { status: 409, body: { error: "older", message: "This Lära is older than your notes. Update it." } } });
+  expect(await httpTransport(fetch).postOps("p1", body)).toEqual({ kind: "unreachable" });
+});
+
 test("the pull sends the cursor, and a 400 to a cursor means ask again without it", async () => {
   const { fetch, calls } = fakeFetch({ "/api/strokes?page=p1&held=count&since=": { status: 400, body: { error: "bad-request" } }, "/api/strokes?page=p1": { status: 200, body: { page: "p1", strokes: [], hidden: ["x"], cursor: "1.4", held: [{ region: "r1", count: 6, bytes: 12000 }, { region: 3 }] } } });
   const t = httpTransport(fetch);

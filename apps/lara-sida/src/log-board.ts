@@ -10,7 +10,7 @@
  */
 import { strokeFromJson } from "linje";
 import { isPageMark, isPageRemoved, isPageWriteKind, type LostNote, lostNotes, ownerOf, PageRemovedError, pageRowsOf, purgedOwners, purgedRefusal, stubbedKind, stubPurged, stubPurgedOwners } from "lara-delat";
-import { checkLibraryPayload, formatOf, isLibraryKind, LARA_FORMAT, OlderLaraError } from "lara-delat";
+import { checkLibraryPayload, formatOf, isLibraryKind, KIND_STROKE_ADD, KIND_STROKE_HIDE, KIND_STROKE_SHOW, LARA_FORMAT, OlderLaraError } from "lara-delat";
 import { checkProjectPayload, ContractError, type Entry, foldCanvas, isChangeKind, isProjectKind, isPurgedStub, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, pageOfEntry, payloadBytes, readChange, titleHeads } from "lara-delat";
 
 /** Where the kept cursor lives in the host's kv. */
@@ -116,6 +116,17 @@ export function refuseOnRemoved(kind: string, payload: Json, entries: readonly L
   if (isPageRemoved(pageRowsOf(mine), mine.filter((e) => isPageMark(e.entry.kind)).map((e) => e.entry), page)) throw new PageRemovedError(page);
 }
 
+/**
+ * The pen's own ink: a stroke, or a stroke hidden or shown. It is the one thing taken while the notes are in a newer form
+ * than this Lära knows, since ro's log is the only place it can be kept; the Mac takes it from a Lära of any form, and an
+ * entry of it changes no other. One of a group (an agent's turn) is not: a turn is kept whole or not at all.
+ */
+function isPenInk(kind: string, payload: Json): boolean {
+  if (kind !== KIND_STROKE_ADD && kind !== KIND_STROKE_HIDE && kind !== KIND_STROKE_SHOW) return false;
+  const meta = (payload as { meta?: { group?: unknown } | null } | null)?.meta;
+  return meta?.group === undefined;
+}
+
 const entryOf = (e: HostEntry): LoggedEntry => ({ at: e.order, entry: { id: e.id, device: e.device, seq: e.seq, time: e.time, kind: e.kind, payload: e.payload as Json } });
 
 export class LogBoard {
@@ -131,12 +142,17 @@ export class LogBoard {
   readonly #listeners = new Set<() => void>();
   /** Pages deleted for good with writing of this device the Mac never had, seen as they became stubs. */
   #lost: LostNote[] = [];
-  /** The form the log's marks name (lara-delat format.ts); above LARA_FORMAT the board is read and never written. */
+  /** The form the log's marks name (lara-delat format.ts); above the one this Lära knows the board is read, and takes ink alone (isPenInk). */
   #format = 1;
   /** The meta.seen of new entries: the server cursor this device has pulled to, when known. */
   seen: string | null = null;
 
-  constructor(options: { readonly host: BoardHost; readonly cache: BoardCache; readonly newId?: () => string }) {
+  /** The form this Lära knows. */
+  readonly #knows: number;
+
+  /** knows: LARA_FORMAT; a test gives a lower one, to stand for a Lära from before the notes' form. */
+  constructor(options: { readonly host: BoardHost; readonly cache: BoardCache; readonly newId?: () => string; readonly knows?: number }) {
+    this.#knows = options.knows ?? LARA_FORMAT;
     this.#host = options.host;
     this.#cache = options.cache;
     this.#newId = options.newId ?? (() => crypto.randomUUID());
@@ -181,7 +197,7 @@ export class LogBoard {
       }
       const added = await this.refresh();
       // Nothing new, but the notes are in a newer form than this Lära knows: whoever listens says so at every open.
-      if (added === 0 && this.#format > LARA_FORMAT) this.#tell();
+      if (added === 0 && this.#format > this.#knows) this.#tell();
       return { fromCache };
     })();
     return this.#opened;
@@ -223,8 +239,8 @@ export class LogBoard {
    * has it on disk. The payload is checked first as the server will check it.
    */
   async append(kind: string, payload0: Json): Promise<LoggedEntry> {
-    // Notes in a newer form than this Lära knows are never written over.
-    if (this.#format > LARA_FORMAT) throw new OlderLaraError();
+    // Notes in a newer form than this Lära knows are never written over; what the pen writes is never dropped.
+    if (this.#format > this.#knows && !isPenInk(kind, payload0)) throw new OlderLaraError();
     // A page or project deleted for good takes nothing; a page this device holds as removed takes no writes
     // (lara-delat page-life.ts): restored first, then written.
     refuseOnPurged(kind, payload0, this.#entries);

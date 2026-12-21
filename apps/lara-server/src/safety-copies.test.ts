@@ -12,6 +12,7 @@ import { createCanvasStore } from "./canvas.ts";
 import { BACKUP_KEEP_MS, BACKUP_PREFIX, DUE_FILE, openChangeLog, REMOVED_PREFIX } from "./changelog.ts";
 import { guardRemovedPages } from "./page-guard.ts";
 import { createPageStore } from "./pages.ts";
+import { createRecovery } from "./recover.ts";
 import { DAY_MS, logBackup } from "./storage.ts";
 import { createStrokeStore } from "./store.ts";
 import { counterIds, encode, memoryLogFiles } from "./test-fakes.ts";
@@ -204,6 +205,31 @@ test("a copy made while the clock is behind is named by the newest time the Mac 
   s.clock.t += DAY_MS;
   expect(await s.raw.tidyCopies()).toBe(0);
   expect(s.copies()).toHaveLength(2);
+});
+
+test("a recovered note's stroke from a device whose clock ran ahead is dated now, so later copies are named by today; the note's pin comes back too", async () => {
+  const s = await mac();
+  const recovery = createRecovery({ log: s.log, now: () => s.clock.t, newId: () => crypto.randomUUID(), bringBack: async (t) => t.length });
+  const { id } = await s.pages.create({ title: "Algebra" });
+  const early = T0 - DAY_MS;
+  await s.raw.append([
+    { ...s.device("stroke.add", { v: 1, page: id, stroke: stroke("early") }), time: early },
+    { ...s.device("stroke.add", { v: 1, page: id, stroke: stroke("ahead") }), time: T0 + 400 * DAY_MS },
+    s.device("library.pin", { v: 1, of: id, pinned: true }),
+  ]);
+  await s.pages.remove(id);
+  await s.pages.purge(id);
+  await s.raw.compactPurged();
+  s.clock.t += DAY_MS;
+  const back = await recovery.recover(id);
+  if (typeof back === "string") throw new Error(back);
+  const times = (await s.raw.entriesOfPage(back.page)).filter((l) => l.entry.kind === "stroke.add").map((l) => l.entry.time);
+  expect(times).toEqual([early, s.clock.t]);
+  expect((await s.raw.all()).filter((l) => l.entry.kind === "library.pin").map((l) => (l.entry.payload as { of: string }).of)).toEqual([back.page]);
+  s.clock.t += 60 * DAY_MS;
+  await s.purged("Biology");
+  await s.raw.compactPurged();
+  expect(s.copies(BACKUP_PREFIX).at(-1)).toBe(BACKUP_PREFIX + s.clock.t);
 });
 
 test("the first delete for good marks the log's form, once; a log with none is form 1", async () => {

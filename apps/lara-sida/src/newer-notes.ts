@@ -1,7 +1,8 @@
 /**
  * The notes are in a newer form than this Lära knows (lara-delat format.ts): said once, in one plain line over the page,
- * and from then on this page writes nothing. In a browser the Mac's answers name the form (transport.ts); inside ro the
- * log itself does (log-board.ts). There is no button: what helps is a newer Lära, and nothing here can fetch one.
+ * and from then on this page writes nothing but ink, which stays on this device until a newer Lära runs here or the Mac
+ * takes it: in a browser in the page's own store (canvas-device.ts), inside ro in ro's log. In a browser the Mac's answers
+ * name the form (transport.ts); inside ro the log itself does (log-board.ts). There is no button: what helps is a newer Lära, and nothing here can fetch one.
  */
 import { LARA_FORMAT, OLDER_WORDS } from "lara-delat";
 

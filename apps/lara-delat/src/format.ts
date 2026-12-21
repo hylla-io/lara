@@ -9,7 +9,9 @@
  * of /sync/ are read by the host with no room for another field. A client says the number it knows in the Accept header
  * of its /api/ calls (ACCEPT_FORMAT), the one header a page inside Zephium can send with words of its own.
  *
- * Whoever meets a higher number than it knows writes nothing and says OLDER_WORDS. A Lära from before this file cannot:
+ * Whoever meets a higher number than it knows writes nothing and says OLDER_WORDS; ink alone is still kept on the device,
+ * and inside ro that is the log, so every form takes a plain stroke.add, stroke.hide and stroke.show from an older Lära.
+ * A Lära from before this file cannot:
  * the Mac refuses such a client's writes for a note deleted for good itself (lara-server index.ts, sync.ts).
  *
  * Pure.

@@ -2,8 +2,13 @@ import { expect, test } from "bun:test";
 import { ACCEPT_FORMAT, HEADER_FORMAT, type Json, KIND_LOG_FORMAT, LARA_FORMAT, OLDER_WORDS, OlderLaraError } from "lara-delat";
 import { createFakeHost } from "../../lara-applet/src/fake-host.ts";
 import { buildAppletParts } from "./applet-boot.ts";
+import { DeviceInk } from "./canvas-device.ts";
+import { FakeClock, settle } from "./canvas-fakes.ts";
+import { InkKeeper } from "./canvas-keeper.ts";
+import { MemoryDeviceStore } from "./canvas-store.ts";
 import { httpTransport } from "./canvas-transport.ts";
 import { LogBoard, MemoryBoardCache } from "./log-board.ts";
+import { LogInk } from "./log-ink.ts";
 import { createNewerNotes } from "./newer-notes.ts";
 import { createTransport, type HostRequester } from "./transport.ts";
 import { line } from "./test-strokes.ts";
@@ -57,7 +62,7 @@ test("inside ro every call to the Mac says it, the copy of a change too, and no 
   expect(ACCEPT_FORMAT).toMatch(/^[\x20-\x7e]{1,256}$/);
 });
 
-test("inside ro: a log marked with a newer form is shown and never written, from the cache too; its mark arrives by a pull", async () => {
+test("inside ro: a log marked with a newer form is shown and takes no change but ink, from the cache too; its mark arrives by a pull", async () => {
   const host = createFakeHost({ server: () => new Response("{}", { status: 200 }) });
   const cache = new MemoryBoardCache();
   const parts = buildAppletParts(host as never, cache);
@@ -68,8 +73,9 @@ test("inside ro: a log marked with a newer form is shown and never written, from
   await host.log.append({ kind: KIND_LOG_FORMAT, payload: { v: 1, format: LARA_FORMAT + 1 } });
   await board.refresh();
   expect(board.format).toBe(LARA_FORMAT + 1);
-  const stroke = strokeToJson(line({ id: "s", from: [0, 0], to: [9, 9] })) as unknown as Json;
-  await expect(board.append("stroke.add", { v: 1, page: "p", stroke })).rejects.toBeInstanceOf(OlderLaraError);
+  await expect(board.append("page.rename", { v: 1, page: "p", title: "New" })).rejects.toBeInstanceOf(OlderLaraError);
+  // One entry of an agent's turn is no pen's: the turn is kept whole or not at all.
+  await expect(board.append("stroke.hide", { v: 1, page: "p", ids: ["s"], meta: { group: "turn-1" } })).rejects.toBeInstanceOf(OlderLaraError);
   const renamed = await parts.api.answer("POST", "/api/pages/p/rename", '{"title":"New"}');
   expect([renamed!.status, await renamed!.json()]).toEqual([409, { error: "older", message: OLDER_WORDS }]);
   expect(((await (await parts.api.answer("GET", "/api/pages", undefined))!.json()) as { pages: { title: string }[] }).pages.map((x) => x.title)).toEqual(["Kept"]);
@@ -81,4 +87,77 @@ test("inside ro: a log marked with a newer form is shown and never written, from
   // Told at this open too, with nothing new in the log: the page says it each time it opens.
   expect(told).toEqual([LARA_FORMAT + 1]);
   expect((await host.log.since(0, 500)).entries).toHaveLength(2);
+});
+
+test("inside ro: ink written while the notes are newer is in ro's log, and on the page after a reopen", async () => {
+  const host = createFakeHost({ server: () => new Response("{}", { status: 200 }) });
+  const open = () => buildAppletParts(host as never, new MemoryBoardCache());
+  const inkOf = (parts: ReturnType<typeof open>) => new LogInk({ page: "p", board: parts.board, api: parts.api, level: () => "default", kv: host.kv as never });
+  const parts = open();
+  await parts.board.open();
+  await parts.board.append("page.create", { v: 1, page: "p", title: "Kept" });
+  // The mark comes while the pen writes: the note stays open.
+  await host.log.append({ kind: KIND_LOG_FORMAT, payload: { v: 1, format: LARA_FORMAT + 1 } });
+  await parts.board.refresh();
+  const ink = inkOf(parts);
+  await ink.open();
+  const keeper = new InkKeeper({ level: () => "default", idle: () => undefined });
+  keeper.attach(ink);
+  const [a, b] = ["a", "b"].map((id) => line({ id, from: [0, 0], to: [9, 9] }));
+  keeper.hand({ kind: "add", strokes: [{ stroke: a! }] });
+  keeper.hand({ kind: "add", strokes: [{ stroke: b! }] });
+  keeper.hand({ kind: "remove", strokes: [{ stroke: a! }] });
+  await ink.adopt([]);
+  await ink.keepNow({ kind: "add", strokes: [{ stroke: a! }] });
+  await ink.keepNow({ kind: "remove", strokes: [{ stroke: b! }] });
+  expect([keeper.failed, ink.storeFailed]).toEqual([0, false]);
+  expect((await host.log.since(0, 500)).entries.map((e) => e.kind)).toEqual(["page.create", KIND_LOG_FORMAT, "stroke.add", "stroke.add", "stroke.hide", "stroke.show", "stroke.hide"]);
+  expect((await inkOf(open()).open()).visible.map((s) => s.meta.id)).toEqual(["a"]);
+});
+
+test("in a browser: ink written while the notes are newer waits in the device's store, over a reload too, and the updated page sends it once", async () => {
+  const store = new MemoryDeviceStore({ lasting: true });
+  const taken: string[] = [];
+  let form = LARA_FORMAT + 1;
+  /** One load of the page: older than the notes while the Mac names a higher form. */
+  const load = () => {
+    const clock = new FakeClock();
+    const notes = createNewerNotes(() => undefined);
+    const t = createTransport({
+      host: () => null, form: { accept: ACCEPT_FORMAT, notes }, setTimeout: () => 0, clearTimeout: () => undefined,
+      fetch: async (path, init) => {
+        const headers = { [HEADER_FORMAT]: String(form) };
+        if (init?.method !== "POST") return new Response('{"strokes":[],"hidden":[],"cursor":"1.0"}', { status: 200, headers });
+        // The Mac's own refusal, for a page that has not met the form yet.
+        if (form > LARA_FORMAT) return new Response(JSON.stringify({ error: "older", message: OLDER_WORDS }), { status: 409, headers });
+        const { ops } = JSON.parse(String(init.body)) as { ops: { op: string; id?: string; stroke?: { id: string } }[] };
+        for (const o of ops) taken.push(o.op + " " + (o.stroke?.id ?? o.id));
+        return new Response(JSON.stringify({ results: ops.map((o) => ({ id: o.stroke?.id ?? o.id, ok: true })) }), { status: 200, headers });
+      },
+    });
+    return { clock, notes, ink: new DeviceInk({ page: "p", store, transport: httpTransport((path, init) => t.send(path, init as never)), clock, random: () => 0.5 }) };
+  };
+  const [a, b, c] = ["a", "b", "c"].map((id) => line({ id, from: [0, 0], to: [9, 9] }));
+  const old = load();
+  await old.ink.open();
+  // Before any answer named the form, and after: the first is refused by the Mac, the rest are never sent.
+  await old.ink.record({ kind: "add", strokes: [{ stroke: a! }] }, "default");
+  await settle();
+  expect(old.notes.met).toBe(true);
+  await old.ink.record({ kind: "add", strokes: [{ stroke: b! }] }, "default");
+  await old.ink.record({ kind: "remove", strokes: [{ stroke: a! }] }, "default");
+  await old.ink.keepNow({ kind: "add", strokes: [{ stroke: c! }] });
+  old.ink.leave();
+  await old.clock.advance(120_000);
+  expect([taken, old.ink.sender.refused.length, old.ink.storeFailed]).toEqual([[], 0, false]);
+  old.ink.sender.stop();
+  expect((await store.loadOutbox()).map((e) => [e.op.op, e.refused])).toEqual([["add", undefined], ["add", undefined], ["hide", undefined], ["add", undefined]]);
+  // The page is loaded again, updated: what waited is on it, and goes.
+  form = LARA_FORMAT;
+  const now = load();
+  expect((await now.ink.open()).visible.map((s) => s.meta.id)).toEqual(["b", "c"]);
+  await settle();
+  await now.clock.advance(120_000);
+  expect(taken).toEqual(["add a", "add b", "hide a", "add c"]);
+  expect(await store.loadOutbox()).toEqual([]);
 });

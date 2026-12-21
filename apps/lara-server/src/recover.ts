@@ -5,9 +5,11 @@
  * What the copies hold of the note (changelog.ts purgedLines: its lines as they were, and whatever was written to it
  * late) is written again as a new note, by the Mac: the purge names the old id for ever, so the old note stays gone on
  * every device and the new one syncs to all of them as any note does. Kept as it was: every stroke, hide and show, the
- * sections, results and their times, the preview. Changed: the page id, each entry's own id (and where another entry
- * names it as the version it replaces). Left out: the marks that deleted it. The last entry is a restore, so original ink
- * kept for a time has its full time again. What was asked of the tutor about it goes back to the tutor.
+ * sections, results and their times, the preview, the Library pin. Changed: the page id, each entry's own id (and where
+ * another entry names it as the version it replaces), and a time later than now, which becomes now: these are the Mac's own
+ * entries, and the newest time the Mac wrote names its later safety copies. Left out: the marks that deleted it. The last
+ * entry is a restore, so original ink kept for a time has its full time again. What was asked of the tutor about it goes
+ * back to the tutor.
  */
 import { cursorAt, type Entry, isPageMark, isPageWriteKind, isRecord, type Json, KIND_PAGE_CREATE, KIND_PAGE_PURGE, KIND_PAGE_RENAME, KIND_PAGE_RESTORE, type LoggedEntry, pageOwner, ownerOf, writerOrder } from "lara-delat";
 import type { ChangeLog } from "./changelog.ts";
@@ -101,11 +103,12 @@ export function createRecovery(deps: {
       const kept = lines.filter(({ entry: e }) => !isPageMark(e.kind) && e.kind !== KIND_TUTOR_TALK);
       const ids = new Map(kept.map(({ entry }) => [entry.id, deps.newId()]));
       const title = titleIn(lines) ?? RECOVERED_TITLE;
+      const now = deps.now();
       await deps.log.appendLocal((turn) => {
-        const mine = (id: string, time: number, kind: string, payload: Json): Entry => ({ id, device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time, kind, payload });
+        const mine = (id: string, time: number, kind: string, payload: Json): Entry => ({ id, device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: Math.min(time, now), kind, payload });
         const own = { v: 1, page: page.to, meta: { seen: cursorAt(turn.head) } };
         const first = kept.some(({ entry: e }) => e.kind === KIND_PAGE_CREATE) ? [] : [mine(deps.newId(), kept[0]!.entry.time, KIND_PAGE_CREATE, { ...own, title })];
-        return [...first, ...kept.map(({ entry: e }) => mine(ids.get(e.id)!, e.time, e.kind, renamed(e.payload, page, ids))), mine(deps.newId(), deps.now(), KIND_PAGE_RESTORE, own)];
+        return [...first, ...kept.map(({ entry: e }) => mine(ids.get(e.id)!, e.time, e.kind, renamed(e.payload, page, ids))), mine(deps.newId(), now, KIND_PAGE_RESTORE, own)];
       });
       return { page: page.to, title, strokes: strokesIn(lines), talks: await deps.bringBack(lines.flatMap((l) => talkOf(l.entry)), page.to) };
     },

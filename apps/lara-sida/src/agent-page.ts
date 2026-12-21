@@ -22,6 +22,7 @@ import { type AgentClient, failed, type TurnAsk } from "./agent-client.ts";
 import { answersOf, type AgentState, type AgentTurn, type Box, conversation, inBox, markOf, markOp, modelWords, type Neat, QUICK_ASKS, type QuickAsk, REQUEST_MAX, shapePath, shownChanges, stepBackTurns, turnCostWords, type TurnReply } from "./agent-data.ts";
 import { canvasIcon } from "./canvas-icons.ts";
 import { announce, el } from "./dom.ts";
+import { createReads } from "./fresh-reads.ts";
 import { fitDisplayMath, inlineMathNodes } from "./math-inline.ts";
 import { routeLine } from "./route-view.ts";
 import { routeApart } from "./route-words.ts";
@@ -107,6 +108,21 @@ type Item = { readonly ref: string; readonly box: Box; readonly name: string; re
 type Drag = { readonly id: number; readonly item: Item; readonly from: { x: number; y: number }; dx: number; dy: number; readonly kind: "move" | "resize"; moved: boolean };
 
 export function createAgentPage(host: AgentHost): AgentPage {
+  /** The agent's state, read and written: one from before a turn, an undo or a move is not shown after it (fresh-reads.ts). */
+  const reads = createReads();
+  const agent = async (): Promise<AgentClient> => {
+    const c = await host.client();
+    return {
+      device: c.device,
+      state: (page) => c.state(page),
+      turn: (ask) => reads.write(c.turn(ask)),
+      act: (page, actions) => reads.write(c.act(page, actions)),
+      undo: (page, turn) => reads.write(c.undo(page, turn)),
+      redo: (page, turn) => reads.write(c.redo(page, turn)),
+      neat: (page, neat, show) => reads.write(c.neat(page, neat, show)),
+    };
+  };
+
   // ---- the sheet ---------------------------------------------------------------------------------
   const close = el("button", { class: "btn icon quiet", attrs: { type: "button", "aria-label": "Close the agent", "data-act": "close-agent" } }, [canvasIcon("close", true)]);
   const head = el("div", { class: "nt-head" }, [el("h2", { text: "Agent", attrs: { id: "agent-h" } })]);
@@ -307,7 +323,7 @@ export function createAgentPage(host: AgentHost): AgentPage {
   const drawSheet = (): void => {
     if (state === null) return;
     const s = state;
-    void host.client().then((c) => {
+    void agent().then((c) => {
       const model = routeApart(modelWords(s, c.device));
       const off = !s.on && c.device === null;
       // Off, the line says only that no model is set up, with the way to choose one; what still works by rule is said
@@ -341,8 +357,10 @@ export function createAgentPage(host: AgentHost): AgentPage {
   };
 
   async function load(): Promise<void> {
-    const c = await host.client();
-    const s = await c.state(host.page);
+    const c = await agent();
+    const s = await reads.read(() => c.state(host.page), (x) => !failed(x));
+    // A newer read's answer shows already.
+    if (s === null) return;
     if (failed(s)) {
       if (!sheet.hidden) say(s.error, true);
       return;
@@ -397,7 +415,7 @@ export function createAgentPage(host: AgentHost): AgentPage {
     thread.hidden = false;
     thread.append(mine, waiting);
     waiting.scrollIntoView({ block: "nearest" });
-    const c = await host.client();
+    const c = await agent();
     const sel = selection();
     const v = visible();
     const reply = await c.turn({ page: host.page, request, ...(v !== undefined ? { visible: v } : {}), ...(sel !== undefined ? { selection: sel } : {}), ...(quickAsk !== undefined ? { quick: quickAsk } : {}) });
@@ -428,7 +446,7 @@ export function createAgentPage(host: AgentHost): AgentPage {
   const turnState = (turn: string): AgentTurn["state"] | null => state?.turns.find((t) => t.turn === turn)?.state ?? null;
 
   const undoTurn = async (turn: string): Promise<void> => {
-    const c = await host.client();
+    const c = await agent();
     const out = await c.undo(host.page, turn);
     if (failed(out)) return say(out.error, true);
     await host.refresh();
@@ -437,7 +455,7 @@ export function createAgentPage(host: AgentHost): AgentPage {
   };
 
   const redoTurn = async (mark: string, turn: string): Promise<void> => {
-    const c = await host.client();
+    const c = await agent();
     const out = await c.redo(host.page, turn);
     if (failed(out)) return say(out.error, true);
     if (!out.ok) return announce("It could not be done again: " + (out.problems[0]?.reason ?? "the page changed") + ".");
@@ -450,7 +468,7 @@ export function createAgentPage(host: AgentHost): AgentPage {
   async function stepBack(index: number): Promise<void> {
     const turns = stepBackTurns(state?.changes ?? [], index);
     for (const t of turns) {
-      const c = await host.client();
+      const c = await agent();
       const out = await c.undo(host.page, t);
       if (failed(out)) return say(out.error, true);
     }
@@ -463,7 +481,7 @@ export function createAgentPage(host: AgentHost): AgentPage {
     const n = neatList().find((x) => x.id === id);
     if (n === undefined) return;
     const show = n.show === "ink" ? "neat" : "ink";
-    const c = await host.client();
+    const c = await agent();
     if (!(await c.neat(host.page, id, show))) return say("That did not change just now. Try again.", true);
     await load();
     announce(show === "ink" ? "Showing your ink." : "Showing the neat drawing.");
@@ -521,7 +539,7 @@ export function createAgentPage(host: AgentHost): AgentPage {
   const commit = async (item: Item, kind: "move" | "resize", dx: number, dy: number): Promise<void> => {
     const r = (n: number): number => Math.round(n * 100) / 100;
     const action = kind === "move" ? { do: "move", items: [item.ref], dx: r(dx), dy: r(dy) } : { do: "resize", section: item.ref, rect: { x: r(item.box.x), y: r(item.box.y), w: r(Math.max(20, item.box.w + dx)), h: r(Math.max(20, item.box.h + dy)) } };
-    const c = await host.client();
+    const c = await agent();
     const out = await c.act(host.page, [action]);
     if (failed(out) || !out.ok) {
       announce(failed(out) ? out.error : "That move was not kept: " + (out.problems[0]?.reason ?? "the page changed") + ".");
@@ -792,7 +810,7 @@ export function createAgentPage(host: AgentHost): AgentPage {
     unpick,
     async pageTurn(action, words) {
       if (action.items.length === 0) return false;
-      const c = await host.client();
+      const c = await agent();
       const out = await c.act(host.page, [{ ...action, items: [...action.items] }]);
       if (failed(out) || !out.ok) {
         announce(failed(out) ? out.error : "That was not done: " + (out.problems[0]?.reason ?? "the page changed") + ".");
@@ -805,7 +823,7 @@ export function createAgentPage(host: AgentHost): AgentPage {
     async move(refs, dx, dy, words) {
       const r = (n: number): number => Math.round(n * 100) / 100;
       if (refs.length === 0 || (r(dx) === 0 && r(dy) === 0)) return false;
-      const c = await host.client();
+      const c = await agent();
       const out = await c.act(host.page, [{ do: "move", items: [...refs], dx: r(dx), dy: r(dy) }]);
       if (failed(out) || !out.ok) {
         announce(failed(out) ? out.error : "That move was not kept: " + (out.problems[0]?.reason ?? "the page changed") + ".");

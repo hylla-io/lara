@@ -142,6 +142,8 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
     const question = box.value.trim();
     busy = true;
     ask.setAttribute("aria-disabled", "true");
+    // A read of the talk still out is from before this question: it no longer counts.
+    reads++;
     const mineTurn: Turn = { who: "you", text: question };
     turns.push(mineTurn);
     draw(null);
@@ -161,6 +163,8 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
       return;
     }
     box.value = "";
+    // The sheet was closed and opened here again meanwhile, and the talk read since may hold this answer already or not: it is read again.
+    if (!turns.includes(mineTurn)) return load();
     turns.push({ who: "tutor", blocks: reply.blocks as TutorBlockView[], hintLevel: reply.hintLevel, gaveAnswer: reply.gaveAnswer, ...(reply.credits !== undefined ? { credits: reply.credits } : {}) });
     draw(null);
     thread.lastElementChild?.scrollIntoView({ block: "nearest" });

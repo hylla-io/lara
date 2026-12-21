@@ -64,6 +64,7 @@ import { touchTapSteps } from "./touch-taps.ts";
 import { zephiumPairSteps } from "./zephium-pair.ts";
 import { modelsSteps } from "./models.ts";
 import { modelRaceSteps } from "./models-races.ts";
+import { staleReadSteps } from "./stale-reads.ts";
 import { a11yLog, a11ySteps, proofLeanSteps, syncConflictSteps } from "./sync-and-a11y.ts";
 import { brandSteps } from "./brand.ts";
 import { speechSteps } from "./speech.ts";
@@ -154,6 +155,8 @@ export const UNITS: readonly Unit[] = [
   unit("models", (c) => modelsSteps(c.suite, c.browser, c.shots)),
   // Settings › Models pressed again before the Mac has answered, on its own server.
   unit("models-races", (c) => modelRaceSteps(c.suite, c.browser)),
+  // An answer asked for before a change and arriving after it takes nothing away: the notebook, the Library, Settings, the agent and the tutor.
+  unit("stale-reads", (c) => staleReadSteps(c.suite, c.browser)),
   // Two devices: a conflict kept and chosen; why a section looks as it does; a device's explainers sent once the Mac is back.
   unit("sync-and-a11y:sync", async (c) => syncConflictSteps(c.suite, c.browser, await c.base(), c.shots)),
   // Proof practice: Check with Lean beside the claim, on its own server.

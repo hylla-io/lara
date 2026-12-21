@@ -9,6 +9,7 @@
  * Nothing here is on the canvas at rest: the banner shows only on a deleted page.
  */
 import { el, type Answer } from "./dom.ts";
+import { createReads } from "./fresh-reads.ts";
 import { type DeletedPage, erasedPath, erasedRows, erasedWords, parseErased, restorePagePath, showPath } from "./page-safety.ts";
 
 export interface PageSafetyDeps {
@@ -76,9 +77,12 @@ export function mountPageSafety(deps: PageSafetyDeps): PageSafety {
     el("div", { class: "body" }, [erasedSaid, erasedList]),
   ]);
 
+  /** The list from before a Bring back is not shown after it (fresh-reads.ts). */
+  const reads = createReads();
   async function loadErased(): Promise<void> {
     erasedSaid.textContent = "Looking…";
-    const answer = await deps.get(erasedPath(deps.page));
+    const answer = await reads.read(() => deps.get(erasedPath(deps.page)), ok);
+    if (answer === null) return;
     if (!ok(answer)) {
       erasedList.replaceChildren();
       erasedSaid.textContent = answer.status === 404 ? "Lära on your Mac cannot list erased ink yet." : "Erased ink could not be read. Try again.";
@@ -93,7 +97,7 @@ export function mountPageSafety(deps: PageSafetyDeps): PageSafety {
         const back = el("button", { class: "btn", text: "Bring back", attrs: { type: "button", "data-act": "erased-back", "aria-label": "Bring back " + words } });
         back.addEventListener("click", async () => {
           back.disabled = true;
-          const answer = await deps.post(showPath(deps.page), JSON.stringify({ ids: g.ids }));
+          const answer = await reads.write(deps.post(showPath(deps.page), JSON.stringify({ ids: g.ids })));
           if (!ok(answer)) {
             back.disabled = false;
             deps.say(answer.status === 409 ? "This page was deleted. Restore it first." : "The ink was not brought back. Try again.");

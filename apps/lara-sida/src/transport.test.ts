@@ -123,6 +123,17 @@ test("before any request, the host's last sync round says how the Mac was", asyn
   expect(d.timers).toHaveLength(1);
 });
 
+test("in a browser a call gives up after a time only when it is given one", async () => {
+  const fetched: { path: string; init?: RequestInit }[] = [];
+  const t = createTransport(deps(null, fetched));
+  await t.send("/api/x", { method: "POST", timeoutMs: 5 });
+  await t.send("/api/x", { method: "POST" });
+  const signal = fetched[0]!.init!.signal!;
+  if (!signal.aborted) await new Promise((r) => signal.addEventListener("abort", r));
+  expect((signal.reason as Error).name).toBe("TimeoutError");
+  expect(fetched[1]).toEqual({ path: "/api/x", init: { method: "POST" } });
+});
+
 test("a call the host never answers gives up after the timeout and reads as not reachable", async () => {
   const { h } = host(() => new Promise(() => undefined));
   const d = deps(h);

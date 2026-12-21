@@ -8,6 +8,7 @@
 import { APPLE_DICTATION, fixerAvailability, fixerOf, type ListenerSpec, listenerAvailability, type SpeechSettings } from "tal";
 import { type FixerModel, SPEECH_CHAT_PROVIDERS } from "lara-delat";
 import { el, ok, sendJson } from "./dom.ts";
+import { createReads, inTurn } from "./fresh-reads.ts";
 import { plainPrice, providerWords } from "lara-delat";
 import { canRecord, keepOwnSpeech, loadOwnSpeech, ownSpeech, speechSetup } from "./speech-button.ts";
 import { API_SPEECH_SETTINGS, fixerPriceWords, priceWords, speechEnv, type SpeechWire, withSpeechSettings } from "./speech-data.ts";
@@ -76,37 +77,60 @@ export function mountSpeechSettings(sect: HTMLElement): void {
       offer.dataset.offer = kind;
     }
   };
+  /** The settings, read and written: ones from before a choice are not shown after it (fresh-reads.ts). */
+  const reads = createReads();
+  /**
+   * The choices, one after another: a PUT carries all the settings, so each is built at its turn, from what the one before
+   * it left. While any waits nothing is drawn, so no control goes back to what it was before the person's choice.
+   */
+  const turn = inTurn();
+  let waiting = 0;
+  /** `work` says what is drawn after it: the Mac's settings read again, this device's own over the ones read last, or, nothing changed, the ones held. */
+  const change = async (work: () => Promise<"read" | "own" | "failed">): Promise<void> => {
+    waiting += 1;
+    const did = await turn(work).finally(() => (waiting -= 1));
+    if (did !== "failed") await load(did === "read");
+    else if (waiting === 0) draw();
+  };
   const putShared = async (next: SpeechSettings): Promise<string | null> => {
-    const answer = await sendJson("PUT", API_SPEECH_SETTINGS, JSON.stringify({ settings: next }));
-    if (ok(answer)) return null;
+    const answer = await reads.write(sendJson("PUT", API_SPEECH_SETTINGS, JSON.stringify({ settings: next })));
+    if (ok(answer)) {
+      // The Mac has them: the next choice is made on these, though the read after this one is still out.
+      shared = next;
+      if (wire !== null && ownSpeech() === null) wire = withSpeechSettings(wire, next);
+      return null;
+    }
     const message = (answer.body as { message?: unknown } | null)?.message;
     return answer.status === null ? "Lära on your Mac is not answering, so this was not kept." : typeof message === "string" ? message : "That was not kept. Try again.";
   };
   offer.addEventListener("click", () => {
-    void (async () => {
-      if (offer.dataset.offer === "only-here") {
+    const onlyHere = offer.dataset.offer === "only-here";
+    void change(async () => {
+      if (onlyHere) {
         const mine = now();
         const failed = before === null ? null : await putShared(before);
         if (failed !== null) {
           said.textContent = failed;
-          return offering(null);
+          offering(null);
+          return "failed";
         }
         const kept = await keepOwnSpeech(mine);
-        await load(true);
         said.textContent = kept ? "Kept on this device only. Your other devices keep the settings before." : "This device could not keep it. Try again.";
-        return offering(kept ? "everywhere" : null);
+        offering(kept ? "everywhere" : null);
+        return "read";
       }
       const mine = ownSpeech();
       const failed = mine === null ? null : await putShared(mine);
       if (failed !== null) {
         said.textContent = failed;
-        return offering(null);
+        offering(null);
+        return "failed";
       }
       await keepOwnSpeech(null);
       offering(null);
-      await load(true);
       said.textContent = "Saved for all your devices.";
-    })();
+      return "read";
+    });
   });
 
   /** One name for one thing on the page: the Claude "plan" as in Models, and an unknown price said shortly. */
@@ -120,27 +144,32 @@ export function mountSpeechSettings(sect: HTMLElement): void {
     return el("li", {}, [input, el("label", { attrs: { for: id } }, [el("b", { text: title }), el("span", { class: "small muted", text: lines.map(plain).join(" · "), attrs: { style: "display:block" } })])]);
   };
 
-  const save = async (next: SpeechSettings, words: string): Promise<void> => {
-    // This device keeps its own: the change stays here.
-    if (ownSpeech() !== null) {
-      const kept = await keepOwnSpeech(next);
-      await load(false);
-      said.textContent = kept ? words + " On this device only." : "This device could not keep it. Try again.";
-      return offering("everywhere");
-    }
-    before = shared;
-    const failed = await putShared(next);
-    if (failed !== null) {
-      said.textContent = failed;
-      offering(null);
-      return draw();
-    }
-    said.textContent = words;
-    offering("only-here");
-    await load(true);
-  };
+  /** One choice: `next` makes the new settings from the ones held at its turn. */
+  const save = (next: (now: SpeechSettings) => SpeechSettings, words: string): Promise<void> =>
+    change(async () => {
+      const chosen = next(now());
+      // This device keeps its own: the change stays here.
+      if (ownSpeech() !== null) {
+        const kept = await keepOwnSpeech(chosen);
+        if (kept && wire !== null) wire = withSpeechSettings(wire, chosen);
+        said.textContent = kept ? words + " On this device only." : "This device could not keep it. Try again.";
+        offering("everywhere");
+        return "own";
+      }
+      const was = shared;
+      const failed = await putShared(chosen);
+      if (failed !== null) {
+        said.textContent = failed;
+        offering(null);
+        return "failed";
+      }
+      before = was;
+      said.textContent = words;
+      offering("only-here");
+      return "read";
+    });
 
-  /** The settings as last read: the controls' handlers read them when pressed, so a control kept across a draw stays right. */
+  /** The settings as last read or acknowledged. */
   const now = (): SpeechSettings => wire!.settings;
 
   /**
@@ -169,7 +198,7 @@ export function mountSpeechSettings(sect: HTMLElement): void {
       const lines = [plainPrice(priceWords(l)), whereRuns(l)];
       if (!a.available) lines.push(notHere(l.needs));
       return radio("speech-listener", l.id, l.id === s.listener, l.name, lines, () => {
-        void save({ ...now(), listener: l.id, ...(l.id !== "custom" ? { custom: undefined } : {}), ...(now().fixer === "keywords" && l.keyTerms === null ? { fixer: "none" } : {}) } as SpeechSettings, l.name + " listens from now on.");
+        void save((s) => ({ ...s, listener: l.id, ...(l.id !== "custom" ? { custom: undefined } : {}), ...(s.fixer === "keywords" && l.keyTerms === null ? { fixer: "none" } : {}) }) as SpeechSettings, l.name + " listens from now on.");
       });
     });
     const sends = el("p", { class: "small", attrs: { id: "speech-sends" }, text: chosen.sendsTo });
@@ -180,14 +209,14 @@ export function mountSpeechSettings(sect: HTMLElement): void {
       const a = fixerAvailability(spec, chosen, env, m.id);
       const lines = [plainPrice(fixerPriceWords(m, "chat")), "on " + m.providers.map(providerWords).join(", then ")];
       if (!a.available) lines.push(notHere(spec.needs));
-      return radio("speech-fixer", "chat:" + m.id, s.fixer === "chat" && s.fixerModel === m.id, m.name, lines, () => void save({ ...now(), fixer: "chat", fixerModel: m.id }, m.name + " fixes names and spelling from now on."));
+      return radio("speech-fixer", "chat:" + m.id, s.fixer === "chat" && s.fixerModel === m.id, m.name, lines, () => void save((s) => ({ ...s, fixer: "chat", fixerModel: m.id }), m.name + " fixes names and spelling from now on."));
     };
     const harness = fixerOf("harness");
     const ha = fixerAvailability(harness, chosen, env);
     const frows = [
-      radio("speech-fixer", "none", s.fixer === "none", "No fixing", ["free", "the words as heard"], () => void save(withoutModel({ ...now(), fixer: "none" }), "The words are kept as heard.")),
+      radio("speech-fixer", "none", s.fixer === "none", "No fixing", ["free", "the words as heard"], () => void save((s) => withoutModel({ ...s, fixer: "none" }), "The words are kept as heard.")),
       ...w.fixerModels.filter((m) => m.providers.every((p) => SPEECH_CHAT_PROVIDERS.includes(p))).map(chatRow),
-      radio("speech-fixer", "harness", s.fixer === "harness", harness.name, [fixerPriceWords(null, "harness"), ...(ha.available ? [] : [notHere(harness.needs)])], () => void save(withoutModel({ ...now(), fixer: "harness" }), "Claude Code on the Mac fixes names and spelling from now on.")),
+      radio("speech-fixer", "harness", s.fixer === "harness", harness.name, [fixerPriceWords(null, "harness"), ...(ha.available ? [] : [notHere(harness.needs)])], () => void save((s) => withoutModel({ ...s, fixer: "harness" }), "Claude Code on the Mac fixes names and spelling from now on.")),
     ];
 
     // The page's words for spelling: one switch, and one plain line of what it sends.
@@ -196,8 +225,9 @@ export function mountSpeechSettings(sect: HTMLElement): void {
     const ctx = el("button", { class: "switch", attrs: { type: "button", role: "switch", id: "speech-ctx", "aria-checked": String(s.sendContext), "aria-labelledby": "speech-ctx-t", "aria-describedby": "speech-ctx-n" } });
     ctx.disabled = !mac;
     ctx.addEventListener("click", () => {
-      const on = !now().sendContext;
-      void save({ ...now(), sendContext: on }, on ? "The page's names and terms help with spelling." : "Nothing of your pages is sent.");
+      const on = ctx.getAttribute("aria-checked") !== "true";
+      ctx.setAttribute("aria-checked", String(on));
+      void save((s) => ({ ...s, sendContext: on }), on ? "The page's names and terms help with spelling." : "Nothing of your pages is sent.");
     });
 
     // More, closed: language, length, hold or tap, and this device's facts.
@@ -205,18 +235,21 @@ export function mountSpeechSettings(sect: HTMLElement): void {
     lang.value = s.language ?? "";
     lang.disabled = !mac;
     lang.addEventListener("change", () => {
-      const { language: _l, ...rest } = now();
-      void save(lang.value === "" ? (rest as SpeechSettings) : { ...now(), language: lang.value }, lang.value === "" ? "The listener finds the language itself." : "The listener expects " + (lang.selectedOptions[0]?.textContent ?? lang.value) + ".");
+      const to = lang.value;
+      void save(({ language: _l, ...rest }) => (to === "" ? rest : { ...rest, language: to }) as SpeechSettings, to === "" ? "The listener finds the language itself." : "The listener expects " + (lang.selectedOptions[0]?.textContent ?? lang.value) + ".");
     });
     const len = el("select", { attrs: { id: "speech-len" } }, LENGTHS.map(([v, t]) => el("option", { text: t, attrs: { value: String(v) } })));
     if (!LENGTHS.some(([v]) => v === s.maxSeconds)) len.append(el("option", { text: s.maxSeconds + " seconds", attrs: { value: String(s.maxSeconds) } }));
     len.value = String(s.maxSeconds);
     len.disabled = !mac;
-    len.addEventListener("change", () => void save({ ...now(), maxSeconds: Number(len.value) }, "A recording stops by itself after " + (len.selectedOptions[0]?.textContent ?? len.value) + "."));
+    len.addEventListener("change", () => {
+      const seconds = Number(len.value);
+      void save((s) => ({ ...s, maxSeconds: seconds }), "A recording stops by itself after " + (len.selectedOptions[0]?.textContent ?? len.value) + ".");
+    });
     const modes = el("div", { class: "seg", attrs: { role: "group", "aria-labelledby": "speech-mode-t", id: "speech-mode" } }, (["tap-to-toggle", "push-to-talk"] as const).map((m) => {
       const b = el("button", { text: m === "tap-to-toggle" ? "Tap to start and stop" : "Hold to talk", attrs: { type: "button", id: "speech-mode-" + m, "aria-pressed": String(s.mode === m), "data-mode": m } });
       b.disabled = !mac;
-      b.addEventListener("click", () => void save({ ...now(), mode: m }, m === "tap-to-toggle" ? "Tap the button to start, and again to stop." : "Hold the button while you talk."));
+      b.addEventListener("click", () => void save((s) => ({ ...s, mode: m }), m === "tap-to-toggle" ? "Tap the button to start, and again to stop." : "Hold the button while you talk."));
       return b;
     }));
     const recorder = typeof (globalThis as { MediaRecorder?: unknown }).MediaRecorder;
@@ -242,7 +275,15 @@ export function mountSpeechSettings(sect: HTMLElement): void {
 
   let deviceConns: { name: string; host: string }[] = [];
   const load = async (fresh = false): Promise<void> => {
-    const [s, own] = await Promise.all([speechSetup(fresh), loadOwnSpeech()]);
+    let first = true;
+    const read = await reads.read(() => {
+      // Asked again: the answer kept from before the choice is the one that is too old.
+      const anew = fresh || !first;
+      first = false;
+      return Promise.all([speechSetup(anew), loadOwnSpeech()]);
+    });
+    if (read === null) return;
+    const [s, own] = read;
     shared = s.wire?.settings ?? null;
     // This device's own settings, when it keeps them, are what it shows and uses (inside ro, from the host's kv).
     wire = s.wire === null ? null : withSpeechSettings(s.wire, own);
@@ -255,7 +296,7 @@ export function mountSpeechSettings(sect: HTMLElement): void {
       const c = connectionsOf((appletParts()?.host ?? null) as unknown as DeviceHost | null);
       deviceConns = c === null ? [] : await c.list().then((l) => l.map((x) => ({ name: x.name, host: x.host })), () => []);
     }
-    draw();
+    if (waiting === 0) draw();
   };
   void load(true);
 }

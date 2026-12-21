@@ -195,6 +195,10 @@ describe("the sync mark", () => {
   test("says all saved, saving, or how much waits on the device", () => {
     const m = (o: Partial<Parameters<typeof syncMark>[0]>) => syncMark({ depth: 0, failure: null, lasting: true, device: "this iPad", ...o });
     expect(m({})).toBe("all saved");
+    // A change the Mac refused is not saved until the person has dismissed it, whatever else is.
+    expect(m({ refused: 1 })).toBe("1 change was not saved");
+    expect(m({ refused: 2, depth: 3 })).toBe("2 changes were not saved; saving 3");
+    expect(m({ refused: 1, notKept: 1 })).toBe("could not keep 1 on this iPad; 1 change was not saved");
     expect(m({ depth: 3 })).toBe("saving 3");
     expect(m({ depth: 12, failure: "unreachable" })).toBe("offline: 12 kept on this iPad");
     expect(m({ depth: 2, failure: "full" })).toBe("your Mac is full: 2 kept on this iPad");
@@ -413,4 +417,178 @@ describe("only the ink that shows is loaded", () => {
     expect((await d.sectionInk("r1", ["h1", "h3"])).map((s) => s.meta.id)).toEqual(["h1"]);
     d.sender.stop();
   });
+});
+
+describe("an ink answer from before a change that was acknowledged meanwhile", () => {
+  /** A server whose next pull is read now and answered when let go. */
+  class LateServer extends FakeServer {
+    #gate: Promise<void> | null = null;
+    letGo: () => void = () => undefined;
+    hold(): void {
+      this.#gate = new Promise((r) => (this.letGo = r));
+    }
+    override async pullStrokes(page: string, since: string | null): ReturnType<FakeServer["pullStrokes"]> {
+      const gate = this.#gate;
+      this.#gate = null;
+      const answer = await super.pullStrokes(page, since);
+      if (gate !== null) await gate;
+      return answer;
+    }
+  }
+  const setup = async () => {
+    const server = new LateServer();
+    const clock = new FakeClock();
+    const store = new MemoryDeviceStore();
+    const d = device(store, server, clock);
+    await d.open();
+    await d.record(add(stroke("s")), "default");
+    await clock.advance(1000);
+    expect(server.log.length).toBe(1);
+    return { server, clock, store, d };
+  };
+  const hide = (id: string): Op => ({ kind: "remove", strokes: [{ stroke: stroke(id) }] });
+
+  test("does not bring back a stroke undone since; the next ask is told the same, and all is taken", async () => {
+    const { server, clock, store, d } = await setup();
+    server.hold();
+    const pull = d.pull();
+    await settle();
+    await d.record(hide("s"), "default");
+    await clock.advance(1000);
+    expect([server.hidden.has("s"), d.depth]).toEqual([true, 0]);
+    server.letGo();
+    expect(await pull).toMatchObject({ add: [], show: [], hide: [], again: true });
+    expect((await store.loadPage("p1")).cursor).toBeNull();
+    const next = await d.pull();
+    expect(next).toEqual({ add: [], show: [], hide: [] });
+    expect((await store.loadPage("p1")).cursor).toBe("1.2");
+  });
+
+  test("nor one undone before the ask, whose hide was still out when it was sent", async () => {
+    const { server, clock, d } = await setup();
+    server.down = true;
+    await d.record(hide("s"), "default");
+    await settle();
+    expect(d.depth).toBe(1);
+    server.down = false;
+    server.hold();
+    const pull = d.pull();
+    await settle();
+    await clock.advance(5000);
+    expect(d.depth).toBe(0);
+    server.letGo();
+    expect((await pull)!.show).toEqual([]);
+  });
+
+  test("another device's change right after ours is not lost: the ask after says it", async () => {
+    const { server, clock, d } = await setup();
+    server.hold();
+    const pull = d.pull();
+    await settle();
+    await d.record(hide("s"), "default");
+    await clock.advance(1000);
+    // Another device brings the stroke back.
+    server.hidden.delete("s");
+    server.log.push({ id: "s", kind: "show" });
+    server.letGo();
+    expect((await pull)!.again).toBe(true);
+    expect((await d.pull())!.show.map((x) => x.meta.id)).toEqual(["s"]);
+  });
+
+  test("two asks answered out of order: the older one is not used", async () => {
+    const { server, d } = await setup();
+    server.hold();
+    const older = d.pull();
+    await settle();
+    server.hidden.add("s");
+    server.log.push({ id: "s", kind: "hide" });
+    expect((await d.pull())!.hide).toEqual(["s"]);
+    server.letGo();
+    expect(await older).toEqual({ add: [], show: [], hide: [] });
+  });
+});
+
+describe("a change the server refused does not hold back what is asked for", () => {
+  const hide = (id: string): Op => ({ kind: "remove", strokes: [{ stroke: stroke(id) }] });
+  /** A stroke kept by the server, its hide refused for good, and fifty strokes after it; how many each pull downloads. */
+  const setup = async (cursor: string | null) => {
+    const sizes: number[] = [];
+    class Counting extends FakeServer {
+      override async pullStrokes(page: string, since: string | null): ReturnType<FakeServer["pullStrokes"]> {
+        const answer = since === "bad" ? ({ kind: "bad-cursor" } as const) : await super.pullStrokes(page, since);
+        sizes.push(answer.kind === "ok" ? answer.strokes.length : -1);
+        return answer;
+      }
+    }
+    const server = new Counting();
+    const clock = new FakeClock();
+    const store = new MemoryDeviceStore({ lasting: true });
+    await store.write({ cursor: { page: "p1", cursor } });
+    const d = device(store, server, clock);
+    await d.open();
+    await d.record(add(stroke("s")), "default");
+    await clock.advance(1000);
+    server.scripted.push({ kind: "refused", reason: "This page was deleted." });
+    await d.record(hide("s"), "default");
+    await clock.advance(1000);
+    for (let i = 0; i < 50; i++) await d.record(add(stroke("n" + i)), "default");
+    await clock.advance(1000);
+    expect([d.sender.refused.length, d.depth, server.strokes.size]).toEqual([1, 0, 51]);
+    return { server, clock, store, d, sizes };
+  };
+
+  test("51 strokes are downloaded once, not at each pull, nor after a reload; the refused change stands here", async () => {
+    const { server, clock, store, d, sizes } = await setup(null);
+    for (let i = 0; i < 4; i++) expect(await d.pull()).toEqual({ add: [], show: [], hide: [] });
+    expect(sizes).toEqual([51, 0, 0, 0]);
+    d.sender.stop();
+    sizes.length = 0;
+    const again = device(store, server, clock);
+    expect((await again.open()).visible).toHaveLength(50);
+    await again.pull();
+    await again.pull();
+    expect(sizes).toEqual([0, 0]);
+    again.sender.stop();
+  });
+
+  test("a cursor the server does not know is asked with once, and never kept again", async () => {
+    const { store, d, sizes } = await setup("bad");
+    for (let i = 0; i < 3; i++) await d.pull();
+    expect(sizes).toEqual([-1, 51, 0, 0]);
+    expect((await store.loadPage("p1")).cursor).toMatch(/^1\./);
+    d.sender.stop();
+  });
+
+  test("nor when a stroke is not followed at the same time", async () => {
+    const { server, clock, store, d, sizes } = await setup("bad");
+    server.down = true;
+    await d.record(hide("n1"), "default");
+    await settle();
+    server.down = false;
+    await d.pull();
+    expect((await store.loadPage("p1")).cursor).toBeNull();
+    await clock.advance(60_000);
+    await d.pull();
+    expect(sizes[0]).toBe(-1);
+    expect(sizes.slice(1)).not.toContain(-1);
+    d.sender.stop();
+  });
+});
+
+test("the sections with a change not answered: queued, held behind ink not thinned yet, or in flight", async () => {
+  const server = new FakeServer();
+  const clock = new FakeClock();
+  const d = device(new MemoryDeviceStore(), server, clock);
+  await d.open();
+  server.down = true;
+  const put = d.queueCanvas({ method: "PUT", path: "/api/canvas/region", body: "x", key: "region:r1" });
+  expect(d.canvasWaiting()).toEqual([{ id: "r1", gone: false }]);
+  await put;
+  await d.keepNow(add(stroke("a")));
+  await d.queueCanvas({ method: "DELETE", path: "/api/canvas/region/r2?page=p1", key: "region:r2" });
+  expect(d.canvasWaiting()).toEqual([{ id: "r1", gone: false }, { id: "r2", gone: true }]);
+  server.down = false;
+  await d.thinKept("default");
+  await clock.advance(60_000);
+  expect(d.canvasWaiting()).toEqual([]);
 });

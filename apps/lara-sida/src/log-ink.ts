@@ -19,6 +19,7 @@ import { isUnreachable } from "./applet-boot.ts";
 import { type DeviceCounts, mapAdds, type PullResult } from "./canvas-device.ts";
 import type { KeepingDevice } from "./canvas-keeper.ts";
 import type { SenderEvents } from "./canvas-sender.ts";
+import { type Waiting, waitingOf } from "./canvas-reads.ts";
 import type { CanvasCall, KeptView, OutboxEntry } from "./canvas-store.ts";
 import { type KnownIds, thinForStore, wireOpsOf } from "./canvas-sync.ts";
 import type { LogBoard } from "./log-board.ts";
@@ -44,6 +45,8 @@ export interface PageInk extends KeepingDevice {
   queueCanvas(call: Omit<CanvasCall, "op">): Promise<void>;
   /** Whether what was queued under this key is where a request to the Mac will find it; false when the Mac does not answer. */
   canvasSent(key: string): Promise<boolean>;
+  /** The sections with a change not acknowledged yet, by the Mac or, inside Zephium, by the host's log. */
+  canvasWaiting(): Waiting[];
   keepView(view: KeptView, send?: boolean): Promise<void>;
   loadView(): Promise<KeptView | null>;
   pull(): Promise<PullResult | null>;
@@ -108,6 +111,8 @@ export class LogInk implements PageInk {
   #writing = 0;
   /** Stroke ids with a change still being appended: a pull meanwhile reads a log without it, and must not undo it. */
   readonly #pending = new Map<string, number>();
+  /** Canvas calls still being written to the log. */
+  readonly #calls = new Set<Omit<CanvasCall, "op">>();
   #status: AppletStatus | null = null;
   #refused: OutboxEntry[] = [];
   #refusedKey = -1;
@@ -284,6 +289,7 @@ export class LogInk implements PageInk {
   async queueCanvas(call: Omit<CanvasCall, "op">): Promise<void> {
     const entry: OutboxEntry = { page: this.page, op: { op: "canvas", ...call }, key: this.#refusedKey-- };
     let answer: Response | null;
+    this.#calls.add(call);
     try {
       answer = await this.#o.api.answer(call.method, call.path, call.body);
     } catch (e) {
@@ -291,6 +297,7 @@ export class LogInk implements PageInk {
     }
     if (answer === null) answer = new Response(JSON.stringify({ error: "mac-only", message: "this change needs the Mac" }), { status: 400 });
     const text = await answer.text().catch(() => "");
+    this.#calls.delete(call);
     if (answer.ok) {
       this.#o.events?.canvasDone?.(entry, text);
       this.#readStatus();
@@ -312,6 +319,10 @@ export class LogInk implements PageInk {
   /** In the log once queueCanvas resolves; a request that needs it on the Mac syncs first (applet-api.ts syncFirst). */
   async canvasSent(): Promise<boolean> {
     return true;
+  }
+
+  canvasWaiting(): Waiting[] {
+    return [...this.#calls].flatMap((c) => waitingOf(c) ?? []);
   }
 
   /** Kept in the host's kv at once; into the log (canvas.view.set) only as the page goes away. */

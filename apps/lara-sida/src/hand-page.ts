@@ -20,7 +20,9 @@ import { mountWalk } from "./hand-walk-view.ts";
 import { addSamples, ownKeys, progressOf, progressText, publishedHand, readWalk, retrainLetters, startOver, walkPlan, walkTrainer, type WalkRecord } from "./hand-walk.ts";
 import { PEN_PROFILE_KEY, parsePenProfile, type PenProfile } from "./pen-profile.ts";
 import { penPt } from "./hand-surface.ts";
-import { API_SETTINGS, parseSettings, settingsBody } from "./canvas-api.ts";
+import { API_SETTINGS, DEFAULT_SETTINGS, parseSettings, settingsBody } from "./canvas-api.ts";
+import { inTurn } from "./fresh-reads.ts";
+import { SettingsReads } from "./settings-reads.ts";
 import { browserLocal, createWritingStore } from "./writing-settings.ts";
 import { writingOffer } from "./writing-offer.ts";
 import { initPhoto } from "./photo-view.ts";
@@ -67,31 +69,39 @@ writeAllCaps(globalThis.localStorage, walk.setup.allCaps);
 
 // How the person writes (writing-settings.ts): the pen and all caps are one setting for every device,
 // with "Only on this device"; the notebook reads the same one. The Mac's copy is asked for once here.
-let sharedWriting: unknown = undefined;
+// Each PUT answers with all the settings: one answered late never undoes a change made after it (settings-reads.ts).
+const settingsReads = new SettingsReads(DEFAULT_SETTINGS);
+/** One PUT at a time, so the Mac ends with the newest. */
+const settingsTurn = inTurn();
 const writingStore = createWritingStore({
   local: browserLocal(),
-  shared: () => sharedWriting,
+  shared: () => settingsReads.now.writing,
   putShared: async (part) => {
+    const change = settingsReads.change({ writing: part });
     try {
-      const res = await send(API_SETTINGS, { method: "PUT", headers: { "Content-Type": "application/json" }, body: settingsBody({ writing: part }) });
-      if (!res.ok) return false;
-      sharedWriting = parseSettings(await res.json()).writing;
-      return true;
+      const res = await settingsTurn(() => send(API_SETTINGS, { method: "PUT", headers: { "Content-Type": "application/json" }, body: settingsBody({ writing: part }) }));
+      if (res.ok) {
+        settingsReads.answered(change, parseSettings(await res.json()));
+        return true;
+      }
     } catch {
-      return false;
+      // The Mac did not answer: not kept there.
     }
+    settingsReads.drop(change);
+    return false;
   },
 });
+const settingsAsked = settingsReads.ask();
 try {
   const res = await send(API_SETTINGS);
-  if (res.ok) sharedWriting = parseSettings(await res.json()).writing;
+  if (res.ok) settingsReads.answered(settingsAsked, parseSettings(await res.json()));
 } catch {
   // The Mac is away: this device's own, or its last copy, is used.
 }
 {
   // The shared setting, once there is one, is the pen and the all caps this page shows.
   const w = writingStore.now();
-  if (sharedWriting !== undefined || writingStore.here()) walk = { ...walk, pen: w.pen, setup: { ...walk.setup, allCaps: w.allCaps } };
+  if (settingsReads.now.writing !== undefined || writingStore.here()) walk = { ...walk, pen: w.pen, setup: { ...walk.setup, allCaps: w.allCaps } };
 }
 const capsSaid = writingOffer(writingStore, () => {
   const w = writingStore.now();

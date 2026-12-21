@@ -14,6 +14,7 @@ import { asTutorState } from "./tutor-data.ts";
 import { problemTail } from "./course-work.ts";
 import { drawGame, drawProblem } from "./course-work.ts";
 import { type Answer, announce, el, getJson, must } from "./dom.ts";
+import { createReads } from "./fresh-reads.ts";
 import { mountShell, type TrailStep } from "./shell.ts";
 
 const shell = mountShell({ place: "course", trail: [{ label: "Course" }] });
@@ -23,10 +24,12 @@ const scroller = must<HTMLElement>("#main");
 // ---- reading, once per level ---------------------------------------------------------------------
 
 const cache = new Map<string, Promise<Answer>>();
+/** A level asked for before an answer or a grade was kept is asked for again, so it is shown with it (fresh-reads.ts). */
+const reads = createReads();
 const get = (path: string): Promise<Answer> => {
   let a = cache.get(path);
   if (!a) {
-    a = getJson(path);
+    a = reads.fresh(() => getJson(path));
     cache.set(path, a);
     // A failed read is not kept, so "Ask again" asks again.
     void a.then((x) => {
@@ -76,7 +79,10 @@ const pickView = (id: ViewId): void => {
 const ctx: ViewContext = {
   now: Date.now(),
   say: announce,
-  changed: () => cache.clear(),
+  changed: () => {
+    reads.wrote();
+    cache.clear();
+  },
   get tutorOn() {
     return tutorIsOn;
   },

@@ -86,3 +86,22 @@ test("a pull while a stroke is still being appended never takes it off the page,
   await hidden;
   expect(await ink.pull()).toEqual({ add: [], show: [], hide: [] });
 });
+
+test("a section's change waits until the log has it, and no longer once its answer is heard", async () => {
+  let keep: (r: Response) => void = () => undefined;
+  const done: number[] = [];
+  const ink: LogInk = new LogInk({
+    page: "p1",
+    board: slowBoard().board,
+    api: { answer: () => new Promise((r) => (keep = r)) },
+    level: () => "full",
+    kv: { get: async () => null, set: async () => {} },
+    events: { canvasDone: () => done.push(ink.canvasWaiting().length) },
+  });
+  await ink.open();
+  const queued = ink.queueCanvas({ method: "PUT", path: "/api/canvas/region", body: "{}", key: "region:r1" });
+  expect(ink.canvasWaiting()).toEqual([{ id: "r1", gone: false }]);
+  keep(new Response("{}"));
+  await queued;
+  expect(done).toEqual([0]);
+});

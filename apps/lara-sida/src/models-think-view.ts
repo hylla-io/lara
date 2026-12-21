@@ -7,7 +7,7 @@ import type { JobView } from "./models-data.ts";
 import { API_MODELS_READ_CHECK, type CheckView, parseCheck } from "./reader-check-data.ts";
 import { readCheckBox } from "./reader-check-view.ts";
 
-/** The switch, or null where thinking does not apply. change gets the new state. */
+/** The switch, or null where thinking does not apply. It turns at once, as the row's lists and choices do; change gets the new state. */
 export function thinkSwitch(j: JobView, id: string, change: (on: boolean) => void): HTMLElement | null {
   if (j.think === null) return null;
   const on = j.think.on;
@@ -16,7 +16,11 @@ export function thinkSwitch(j: JobView, id: string, change: (on: boolean) => voi
     el("span", { class: "switch", attrs: { "aria-hidden": "true" } }),
     el("span", { text: "Let it think" }),
   ]);
-  button.addEventListener("click", () => change(!on));
+  button.addEventListener("click", () => {
+    const next = button.getAttribute("aria-checked") !== "true";
+    button.setAttribute("aria-checked", String(next));
+    change(next);
+  });
   return el("div", { class: "m-line" }, [button]);
 }
 

@@ -4,15 +4,17 @@
  * model (the server's short list, each with its price, or any OpenAI-compatible id typed under
  * "Other…"), reading's fallback models, OpenRouter's provider order within the allowed list, and one
  * plain line of what is sent where. A change is saved for every device at once; one quiet line under
- * it offers to keep it on this device only. The data and words are models-data.ts.
+ * it offers to keep it on this device only. The data and words are models-data.ts; a press waits its turn in
+ * models-queue.ts, and its row is drawn again only when nothing of it waits.
  */
 import { el, getJson, ok, sendJson } from "./dom.ts";
 import { deviceKeep } from "./device-keep.ts";
 import {
-  API_MODELS, CHANGE_IN, modelsFailedWords, type Choice, type Price, choiceOf, fallbacksChoice, isTypedModelId, type JobView, LOCAL_KEY, modelChoice, modelName, moveProvider, parseModels, priceOf, priceShort, priceWords, providerName,
-  providersChoice, readLocal, routeChoice, savedWords, spendWords, summaryWords, toggleProvider, withLocal,
+  API_MODELS, CHANGE_IN, modelsFailedWords, type Choice, type Price, fallbacksChoice, isTypedModelId, type JobView, LOCAL_KEY, modelChoice, modelName, moveProvider, parseModels, priceOf, priceShort, priceWords, providerName,
+  providersChoice, readLocal, routeChoice, spendWords, summaryWords, toggleProvider, withLocal,
   thinkChoice,
 } from "./models-data.ts";
+import { createModelChanges } from "./models-queue.ts";
 import { macReadCheck, thinkSwitch, withThinkWords } from "./models-think-view.ts";
 
 const OTHER = "__other__";
@@ -24,13 +26,6 @@ function priceLine(p: Price): string {
   if (p.kind === "subscription") return "On your Claude plan, no charge per call";
   return "Price: " + priceShort(p);
 }
-
-/**
- * Where a choice can be kept on one device: the jobs the Mac runs for each request (reading, the tutor,
- * explainers, the agent). The device sends its choices with each request: a header in a browser, a query field
- * inside ro, whose bridge drops other headers (transport.ts). Search by meaning keeps one index per model on the Mac.
- */
-const canKeepHere = (job: string): boolean => job === "read" || job === "tutor" || job === "explainer" || job === "agent";
 
 /** This device's own choices: localStorage in a browser, the host's kv inside ro (device-keep.ts), read before the rows are drawn. */
 function localChoices(): Record<string, Choice> {
@@ -54,71 +49,40 @@ export function mountModels(
   extra: (job: string) => readonly HTMLElement[] = () => [],
   onDevice = false,
 ): { load(): Promise<"rows" | "mac-off" | "failed"> } {
-  let jobs: JobView[] = [];
-  /** The last words said under each job, and what it offers next. */
-  const said = new Map<string, { words: string; offer: "only-here" | null; before: Choice | null }>();
+  const changes = createModelChanges({
+    async send(job, choice) {
+      const answer = await sendJson("PUT", API_MODELS, JSON.stringify({ patch: { [job]: choice } }));
+      if (ok(answer)) {
+        const jobs = parseModels(answer.body);
+        return jobs.length > 0 ? { ok: true, jobs } : { ok: false, words: modelsFailedWords(false) };
+      }
+      if (answer.status === null) return { ok: false, words: "Lära on your Mac is not answering, so nothing changed." };
+      const message = typeof (answer.body as { message?: unknown } | null)?.message === "string" ? (answer.body as { message: string }).message : "That was not kept. Try again.";
+      return { ok: false, words: message };
+    },
+    local: localChoices,
+    keep: keepLocal,
+    saving: (job) => say(job, "Saving…"),
+    draw,
+  });
 
   const shown = (j: JobView): JobView => withLocal(j, localChoices()[j.job]);
 
-  async function put(job: string, choice: Choice | null): Promise<{ ok: true } | { ok: false; words: string }> {
-    const answer = await sendJson("PUT", API_MODELS, JSON.stringify({ patch: { [job]: choice } }));
-    if (ok(answer)) {
-      jobs = parseModels(answer.body);
-      return { ok: true };
-    }
-    if (answer.status === null) return { ok: false, words: "Lära on your Mac is not answering, so nothing changed." };
-    const message = typeof (answer.body as { message?: unknown } | null)?.message === "string" ? (answer.body as { message: string }).message : "That was not kept. Try again.";
-    return { ok: false, words: message };
+  /** The words under a job's row, changed in place: every control stays where it is. */
+  function say(job: string, words: string): void {
+    const line = document.getElementById("m-" + job + "-said");
+    if (line !== null) line.textContent = words;
   }
 
-  /** A change from the row: kept on this device when the job is kept here, else saved for every device. */
-  async function change(j: JobView, next: Choice): Promise<void> {
-    const local = localChoices();
-    if (local[j.job] !== undefined) {
-      local[j.job] = next;
-      said.set(j.job, { words: (await keepLocal(local)) ? "Kept on this device only." : "This device could not keep it. Try again.", offer: null, before: null });
-      return draw(j.job);
-    }
-    const before = j.saved ? choiceOf(j) : null;
-    const done = await put(j.job, next);
-    const now = jobs.find((x) => x.job === j.job) ?? j;
-    said.set(j.job, done.ok ? { words: savedWords(now), offer: canKeepHere(j.job) ? "only-here" : null, before } : { words: done.words, offer: null, before: null });
-    draw(j.job);
-  }
+  /**
+   * A change to one part of the choice j's row shows, made on the job as it is at its turn. Null when a press before
+   * it moved the job to another route: that part went with the route.
+   */
+  const part = (j: JobView, next: (now: JobView) => Choice | null): void =>
+    void changes.change(j.job, (now) => (now.route === j.route ? next(now) : null));
 
-  /** "Only on this device": the change stays here, and every other device goes back to the choice before. */
-  async function onlyHere(job: string): Promise<void> {
-    const entry = said.get(job);
-    const j = jobs.find((x) => x.job === job);
-    if (entry === undefined || j === undefined) return;
-    const mine = choiceOf(j);
-    if (mine === null) return;
-    const done = await put(job, entry.before);
-    if (!done.ok) {
-      said.set(job, { words: done.words, offer: null, before: null });
-      return draw(job);
-    }
-    const local = localChoices();
-    local[job] = mine;
-    said.set(job, { words: (await keepLocal(local)) ? "Kept on this device only. Your other devices use the choice before." : "This device could not keep it. Try again.", offer: null, before: null });
-    draw(job);
-  }
-
-  /** "Use everywhere": this device's choice is saved for every device, and no longer kept apart. */
-  async function everywhere(job: string): Promise<void> {
-    const local = localChoices();
-    const mine = local[job];
-    if (mine === undefined) return;
-    const done = await put(job, mine);
-    if (!done.ok) {
-      said.set(job, { words: done.words, offer: null, before: null });
-      return draw(job);
-    }
-    delete local[job];
-    await keepLocal(local);
-    said.set(job, { words: "Saved for all your devices.", offer: null, before: null });
-    draw(job);
-  }
+  /** Another model, picked from the list the row shows: the last pick wins, on the route it was listed for. */
+  const pick = (j: JobView, model: string): void => void changes.change(j.job, (now) => modelChoice(now.route === j.route ? now : j, model));
 
   function routeField(j: JobView, id: string): HTMLElement | null {
     if (j.routes.length < 2) return null;
@@ -126,7 +90,7 @@ export function mountModels(
       const rid = id + "-route-" + r.route;
       const input = el("input", { attrs: { type: "radio", name: id + "-route", id: rid, value: r.route } });
       input.checked = r.route === j.route;
-      input.addEventListener("change", () => void change(j, routeChoice(j, r.route)));
+      input.addEventListener("change", () => void changes.change(j.job, (now) => routeChoice(now, r.route)));
       return el("li", {}, [input, el("label", { attrs: { for: rid }, text: r.words })]);
     });
     return el("fieldset", { class: "choices" }, [el("legend", { class: "more-h", text: "Where it runs" }), el("ul", { class: "options" }, items)]);
@@ -154,17 +118,16 @@ export function mountModels(
         return;
       }
       otherBox.hidden = true;
-      void change(j, modelChoice(j, select.value));
+      pick(j, select.value);
     });
     const typed = (): void => {
       const v = input.value.trim();
       if (!isTypedModelId(v)) {
-        said.set(j.job, { words: "A model id is like vendor/model. The one before is kept.", offer: null, before: null });
-        const p = document.getElementById(id + "-said");
-        if (p) p.textContent = "A model id is like vendor/model. The one before is kept.";
-        return;
+        const words = "A model id is like vendor/model. The one before is kept.";
+        changes.say(j.job, words);
+        return say(j.job, words);
       }
-      void change(j, modelChoice(j, v));
+      pick(j, v);
     };
     use.addEventListener("click", typed);
     input.addEventListener("keydown", (e) => {
@@ -183,7 +146,7 @@ export function mountModels(
       el("li", { class: "m-item" }, [
         el("span", { class: "t", text: modelName(m) }),
         Object.assign(el("button", { class: "btn", text: "Remove", attrs: { type: "button", "aria-label": "Remove " + modelName(m) + " from the models tried next" } }), {
-          onclick: () => void change(j, fallbacksChoice(j, j.fallbacks!.filter((x) => x !== m))),
+          onclick: () => part(j, (now) => fallbacksChoice(now, (now.fallbacks ?? []).filter((x) => x !== m))),
         }),
       ]),
     );
@@ -197,7 +160,12 @@ export function mountModels(
       add.append(new Option("Add a model to try next…", "", true, true));
       for (const o of more) add.append(new Option(modelName(o.model, o.name), o.model));
       add.addEventListener("change", () => {
-        if (add.value !== "") void change(j, fallbacksChoice(j, [...j.fallbacks!, add.value]));
+        const m = add.value;
+        if (m === "") return;
+        part(j, (now) => {
+          const list = now.fallbacks ?? [];
+          return list.includes(m) || list.length >= 4 ? null : fallbacksChoice(now, [...list, m]);
+        });
       });
       add.setAttribute("aria-label", "Add a model to try next");
       parts.push(el("div", { class: "select-wrap" }, [add]));
@@ -205,11 +173,19 @@ export function mountModels(
     return el("div", {}, parts);
   }
 
-  function providerField(j: JobView): HTMLElement | null {
+  function providerField(j: JobView, id: string): HTMLElement | null {
     if (j.route !== "openrouter" || j.providers === null || j.allowedProviders.length === 0) return null;
     const list = j.providers;
-    const btn = (text: string, label: string, disabled: boolean, run: () => void): HTMLButtonElement => {
-      const b = el("button", { class: "btn m-icon", text, attrs: { type: "button", "aria-label": label } });
+    /** The provider moved, taken out or added, in the order as it is then; a second press on the same finds it done. */
+    const move = (s: string, delta: -1 | 1): void => part(j, (now) => providersChoice(now, moveProvider(now.providers ?? list, s, delta)));
+    const ask = (s: string, on: boolean): void =>
+      part(j, (now) => {
+        const order = now.providers ?? list;
+        return order.includes(s) === on ? null : providersChoice(now, toggleProvider(order, now.allowedProviders, s));
+      });
+    // Each has an id, so the focus finds it again when the row is drawn (draw).
+    const btn = (text: string, bid: string, label: string, disabled: boolean, run: () => void): HTMLButtonElement => {
+      const b = el("button", { class: "btn m-icon", text, attrs: { type: "button", id: bid, "aria-label": label } });
       b.disabled = disabled;
       b.addEventListener("click", run);
       return b;
@@ -217,14 +193,14 @@ export function mountModels(
     const rows = list.map((s, i) =>
       el("li", { class: "m-item" }, [
         el("span", { class: "t", text: i + 1 + ". " + providerName(s) }),
-        btn("↑", "Ask " + providerName(s) + " sooner", i === 0, () => void change(j, providersChoice(j, moveProvider(list, s, -1)))),
-        btn("↓", "Ask " + providerName(s) + " later", i === list.length - 1, () => void change(j, providersChoice(j, moveProvider(list, s, 1)))),
-        btn("Remove", "Do not ask " + providerName(s), list.length === 1, () => void change(j, providersChoice(j, toggleProvider(list, j.allowedProviders, s)))),
+        btn("↑", id + "-sooner-" + s, "Ask " + providerName(s) + " sooner", i === 0, () => move(s, -1)),
+        btn("↓", id + "-later-" + s, "Ask " + providerName(s) + " later", i === list.length - 1, () => move(s, 1)),
+        btn("Remove", id + "-drop-" + s, "Do not ask " + providerName(s), list.length === 1, () => ask(s, false)),
       ]),
     );
     const missing = j.allowedProviders.filter((s) => !list.includes(s));
     const adds = missing.map((s) => el("button", { class: "btn", text: "Add " + providerName(s), attrs: { type: "button" } }));
-    adds.forEach((b, i) => b.addEventListener("click", () => void change(j, providersChoice(j, toggleProvider(list, j.allowedProviders, missing[i]!)))));
+    adds.forEach((b, i) => b.addEventListener("click", () => ask(missing[i]!, true)));
     return el("div", {}, [
       el("h3", { class: "more-h", text: "Providers, in the order asked" }),
       el("ol", { class: "m-list" }, rows),
@@ -256,7 +232,7 @@ export function mountModels(
     const price = priceOf(raw, j.route, j.model);
     if (j.route !== "same-as-tutor") body.push(el("p", { class: "small", attrs: { id: id + "-price" }, text: withThinkWords(priceLine(price), j) }));
     // "Let it think": a quiet switch on a chat model's row (also fixing's, which is otherwise chosen in Speech).
-    body.push(thinkSwitch(j, id, (on) => void change(j, thinkChoice(j, on))));
+    body.push(thinkSwitch(j, id, (on) => part(j, (now) => thinkChoice(now, on))));
     // What is sent where, in one plain line.
     if (j.sends !== "") body.push(el("p", { class: "small muted", attrs: { id: id + "-sends" }, text: j.sends }));
     // Chosen in another section (listening and fixing, in Speech): one editor for one setting, and a quiet link to it.
@@ -280,7 +256,7 @@ export function mountModels(
     const more: (HTMLElement | null)[] = [];
     if (j.editable) more.push(routeField(j, id));
     if (j.route !== null && j.route !== "same-as-tutor" && j.where !== "" && (!j.editable || j.routes.length < 2)) more.push(el("p", { class: "small", text: "Runs: " + j.where + "." }));
-    if (j.editable) more.push(fallbackField(j, id), providerField(j));
+    if (j.editable) more.push(fallbackField(j, id), providerField(j, id));
     if (price.kind === "list" && price.checked !== null) more.push(el("p", { class: "small muted", attrs: { id: id + "-price-checked" }, text: "List price: " + priceWords(price) + "." }));
     if (j.applies === "next-start" && j.editable) more.push(el("p", { class: "small muted", text: "A change is used from the next start of Lära on your Mac." }));
     // The reading row's self-check: one built-in picture through the chain above.
@@ -289,37 +265,63 @@ export function mountModels(
     if (moreParts.length > 0) {
       body.push(el("details", { class: "more m-more", attrs: { id: id + "-more" } }, [el("summary", { text: "Details" }), el("div", { class: "body" }, moreParts)]));
     }
-    const last = said.get(raw.job);
+    const last = changes.said(raw.job);
     const status = el("p", { class: "small", attrs: { id: id + "-said", role: "status" }, text: last?.words ?? "" });
     const quiet: HTMLElement[] = [];
     if (here) {
       const b = el("button", { class: "btn", text: "Use everywhere", attrs: { type: "button", id: id + "-everywhere" } });
-      b.addEventListener("click", () => void everywhere(raw.job));
+      b.addEventListener("click", () => void changes.everywhere(raw.job));
       quiet.push(b);
     } else if (last?.offer === "only-here") {
       const b = el("button", { class: "btn", text: "Only on this device", attrs: { type: "button", id: id + "-only-here" } });
-      b.addEventListener("click", () => void onlyHere(raw.job));
+      b.addEventListener("click", () => void changes.onlyHere(raw.job));
       quiet.push(b);
     }
     body.push(el("div", { class: "m-said" }, [status, ...quiet]));
     const details = el("details", { class: "more", attrs: { id: id + "-d" } }, [summary, el("div", { class: "body" }, body.filter((x): x is HTMLElement => x !== null))]);
-    return el("li", { attrs: { id } }, [details]);
+    return el("li", { attrs: { id, "data-route": j.route ?? "" } }, [details]);
   }
 
-  /** Draws one job again in place, kept open, with the focus where it was (or on its status). */
+  /** The id being typed under Other… goes on in the row drawn again, unless it is the model now chosen or the route changed. */
+  function keepTyping(old: HTMLElement, next: HTMLElement, id: string): void {
+    const was = old.querySelector<HTMLInputElement>("#" + id + "-other");
+    const now = next.querySelector<HTMLInputElement>("#" + id + "-other");
+    const select = next.querySelector<HTMLSelectElement>("#" + id + "-model");
+    const box = now?.closest<HTMLElement>(".m-other") ?? null;
+    if (was === null || now === null || select === null || box === null) return;
+    if (was.closest<HTMLElement>(".m-other")?.hidden !== false || old.dataset.route !== next.dataset.route || was.value.trim() === select.value) return;
+    box.hidden = false;
+    select.value = OTHER;
+    now.value = was.value;
+    now.setSelectionRange(was.selectionStart, was.selectionEnd);
+  }
+
+  /** Draws one job again in place, open or closed as it is, with what is being typed, and the focus where it was (or on its status). */
   function draw(job: string): void {
-    const j = jobs.find((x) => x.job === job);
-    const old = document.getElementById("m-" + job);
+    const j = changes.jobs().find((x) => x.job === job);
+    const id = "m-" + job;
+    const old = document.getElementById(id);
     if (j === undefined || old === null) return;
-    const focused = document.activeElement?.id ?? "";
-    const moreOpen = (document.getElementById("m-" + job + "-more") as HTMLDetailsElement | null)?.open === true;
+    const active = document.activeElement;
+    const inRow = old.contains(active);
+    // Nothing holds the focus (a tap gives a button none in Safari): it goes to the row, as after any change.
+    const nowhere = active === null || active === document.body;
+    const focused = active?.id ?? "";
+    const isOpen = (d: string): boolean => (document.getElementById(id + d) as HTMLDetailsElement | null)?.open === true;
+    const open = isOpen("-d");
+    const moreOpen = isOpen("-more");
     const next = row(j);
-    (next.querySelector("details") as HTMLDetailsElement).open = true;
-    const nextMore = next.querySelector<HTMLDetailsElement>("#m-" + job + "-more");
+    const details = next.querySelector("details") as HTMLDetailsElement;
+    details.open = open;
+    const nextMore = next.querySelector<HTMLDetailsElement>("#" + id + "-more");
     if (nextMore !== null) nextMore.open = moreOpen;
+    keepTyping(old, next, id);
     old.replaceWith(next);
-    const again = focused !== "" ? document.getElementById(focused) : null;
-    (again ?? (document.getElementById("m-" + job + "-only-here") as HTMLElement | null) ?? (next.querySelector("summary") as HTMLElement)).focus();
+    if (!inRow && !(nowhere && open)) return;
+    const summary = next.querySelector("summary") as HTMLElement;
+    const again = open && focused !== "" ? document.getElementById(focused) : null;
+    const usable = again !== null && !(again instanceof HTMLButtonElement && again.disabled);
+    (usable ? again : ((open ? document.getElementById(id + "-only-here") : null) ?? summary)).focus();
   }
 
   return {
@@ -334,7 +336,8 @@ export function mountModels(
         return macOff ? "mac-off" : "failed";
       }
       failed.hidden = true;
-      jobs = parseModels(answer.body);
+      const jobs = parseModels(answer.body);
+      changes.setJobs(jobs);
       list.replaceChildren(...jobs.map(row));
       section.hidden = jobs.length === 0;
       return "rows";

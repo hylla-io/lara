@@ -1,7 +1,7 @@
 import { findCycles } from "./cycles.ts";
 import { licenceAllowsRedistribution, sourceMayShare } from "./licence.ts";
 import { DEFAULT_LIMITS, type Limits, wordCount } from "./limits.ts";
-import type { Block, Edge, EdgeKind, Fault, Graph, Span } from "./types.ts";
+import { type Block, type Edge, type EdgeKind, type Fault, type Graph, isFigureFile, type Span } from "./types.ts";
 
 export interface CheckOptions {
   limits?: Limits;
@@ -62,11 +62,14 @@ export function checkGraph(graph: Graph, options: CheckOptions = {}): Fault[] {
   const checkBlocks = (blocks: readonly Block[], owner: string): void => {
     for (const b of blocks) {
       if (b.kind === "scene") expect(b.scene, "scene", owner, "a scene block");
+      if (b.kind === "figure" && !isFigureFile(b.file)) add("bad-figure", owner, `${owner}: a figure's file "${b.file.slice(0, 80)}" is not a picture's name`);
       if (b.kind === "quote" && b.span) checkSpan(b.span, owner);
       if (b.kind === "table") {
+        // A table the book printed with no header row has none (header []): its rows agree with each other instead.
+        const width = b.header.length > 0 ? b.header.length : (b.rows[0]?.length ?? 0);
         for (const row of b.rows)
-          if (row.length !== b.header.length)
-            add("bad-table", owner, `${owner}: a table row has ${row.length} cells, the header has ${b.header.length}`);
+          if (row.length !== width)
+            add("bad-table", owner, b.header.length > 0 ? `${owner}: a table row has ${row.length} cells, the header has ${b.header.length}` : `${owner}: a table row has ${row.length} cells, the first row has ${width}`);
       }
     }
   };

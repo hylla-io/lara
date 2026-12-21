@@ -12,7 +12,7 @@
  * number and, where the book numbers again in each section, its section.
  */
 import { type Graph, type Problem, type Source, sourceMayShare, statementBody, thinStatement } from "karta";
-import type { SourceItem } from "./cnxml.ts";
+import { type SourceItem, withoutFigureRefs } from "./cnxml.ts";
 import type { SourceItemsFile } from "./source-items.ts";
 import type { Held } from "../course/pieces.ts";
 
@@ -35,7 +35,9 @@ const STOP = new Set(["the", "and", "for", "of", "to", "in", "a", "an", "is", "o
  * Content words cut to their first five letters ("graphing" and "graph" agree), and the numbers
  * the text holds, mathematics included: for telling two candidates apart and for the agreement count.
  */
-export function contentWords(text: string): Set<string> {
+export function contentWords(raw: string): Set<string> {
+  // A figure's line is a picture, not words of the text.
+  const text = withoutFigureRefs(raw);
   const words = text.replace(/\$[^$]*\$/gu, " ").toLowerCase().split(/[^a-z]+/u).filter((w) => w.length >= 3 && !STOP.has(w));
   const numbers = text.replace(/\\[A-Za-z]+/gu, " ").match(/\d+(?:\.\d+)?/gu) ?? [];
   return new Set([...words.map((w) => "w" + w), ...words.map((w) => "s" + w.slice(0, 5)), ...numbers.map((n) => "#" + n)]);

@@ -19,6 +19,7 @@ import {
   type NextThing, type ProblemRef, type ProblemView, type SetSource, type TopicGroupView, type TopiclessView, type TopicProblemsView, TRACK_GROUPS, type TrackGroup, type TrackNext, type TrackView, type UnitRowsView, type UnitView,
 } from "lara-delat";
 import { creditsOf, quotedStatement } from "./credit.ts";
+import { API_COURSE_FIGURE, figureLookup, figureResponse, type FigureShelf } from "./course-figures.ts";
 import { privateTextFile, type TextFile } from "./files.ts";
 import { readSetEntries, type SetEntry, setTextOf, shownSetName, setTextReader, type SetTexts, sentenceCase, statementBlocks } from "./set-text.ts";
 import type { MathDoor } from "./math.ts";
@@ -396,6 +397,7 @@ export function problemTitle(statement: readonly Block[]): string {
       case "steps": return b.steps.join("; ");
       case "table": return b.header.join(", ");
       case "scene": return b.caption ?? "";
+      case "figure": return "";
     }
   });
   // A figure the course does not hold ("[image: …]") is no part of a name.
@@ -408,9 +410,16 @@ const sectionLine = (chapter: string | null | undefined, section: string | null 
   return parts.length > 0 ? parts.join(" / ") : null;
 };
 
-/** A block as sent: karta's block without a quote's span. */
-function sentBlock(b: Block): CourseBlock {
+/** No figure's picture is here. */
+const noFigures = (): string | null => null;
+
+/**
+ * A block as sent: karta's block without a quote's span; a figure with the address its picture is served at, or src
+ * null when its book's media folder does not hold it (figureLookup).
+ */
+function sentBlock(b: Block, figure: (file: string) => string | null = noFigures): CourseBlock {
   if (b.kind === "quote") return { kind: "quote", text: b.text, ...(b.by !== undefined ? { by: b.by } : {}) };
+  if (b.kind === "figure") return { kind: "figure", src: figure(b.file), alt: b.alt, ...(b.caption !== undefined ? { caption: b.caption } : {}), ...(b.number !== undefined ? { number: b.number } : {}) };
   return b;
 }
 
@@ -426,6 +435,8 @@ export interface CourseDeps {
   readonly topicsInlineBytes?: number;
   /** UNITS_INLINE_BYTES unless a test sets it. */
   readonly unitsInlineBytes?: number;
+  /** The books' figures (course-figures.ts); without it every figure is sent as not here. */
+  readonly figures?: FigureShelf;
 }
 
 export type AnswerInput =
@@ -515,7 +526,7 @@ export function createCourse(deps: CourseDeps): Course {
     const setView = (x: Problem): { statement: CourseBlock[]; from: SetSource } | null => {
       const t = setText(x);
       if (t === null) return null;
-      const statement: CourseBlock[] = t.item !== null ? statementBlocks(t.item.statement) : t.copy === "shared" ? x.statement.map(sentBlock) : [];
+      const statement: CourseBlock[] = t.item !== null ? statementBlocks(t.item.statement) : t.copy === "shared" ? x.statement.map((b) => sentBlock(b)) : [];
       const damaged = t.item !== null && likelyDamaged(t.item.statement);
       return { statement, from: { title: shownSetName(t.entry.title), link: t.entry.link, copy: t.copy, file: t.file, ...(damaged ? { damaged: true } : {}) } };
     };
@@ -800,7 +811,7 @@ export function createCourse(deps: CourseDeps): Course {
       return {
         ...head(r.b),
         concept: {
-          id, title: c.title, kind: c.kind, gist: c.one_line, summary: c.short, deep: c.deep.map(sentBlock), books,
+          id, title: c.title, kind: c.kind, gist: c.one_line, summary: c.short, deep: c.deep.map((b) => sentBlock(b)), books,
           needs: edges("from"), opens: edges("to"),
           problems: look.refs(workableFirst(graph.problems.filter((x) => x.concepts.includes(id))).map((x) => x.id)),
           mastery: look.mastery(id),
@@ -830,11 +841,13 @@ export function createCourse(deps: CourseDeps): Course {
       const set = r.look.setView(x);
       // In the book's own words: the page's credit line names the book once, so the statement's attribution goes.
       const quoted = set === null && x.span !== undefined ? quotedStatement(x, r.look.sources.get(x.span.source)) : null;
+      const fig = await figureLookup(deps.figures, x.span?.source);
+      const sent = (b: Block): CourseBlock => sentBlock(b, fig);
       return {
         ...head(r.b),
         problem: {
-          id, title: r.look.ref(id).title, statement: set?.statement ?? (quoted?.statement ?? x.statement).map(sentBlock), concepts: x.concepts.map(r.look.named), difficulty: x.difficulty,
-          answer: a.kind === "choice" ? { kind: a.kind, options: a.options.map((o) => ({ id: o.id, blocks: o.blocks.map(sentBlock) })) } : { kind: a.kind },
+          id, title: r.look.ref(id).title, statement: set?.statement ?? (quoted?.statement ?? x.statement).map(sent), concepts: x.concepts.map(r.look.named), difficulty: x.difficulty,
+          answer: a.kind === "choice" ? { kind: a.kind, options: a.options.map((o) => ({ id: o.id, blocks: o.blocks.map(sent) })) } : { kind: a.kind },
           hintCount: x.hints.length,
           book: x.span === undefined ? null : r.look.bookRef(x.span.source, x.span.chapter, x.span.section, set === null),
           ...(quoted !== null ? { quoted: { where: quoted.where } } : {}),
@@ -912,7 +925,8 @@ export function createCourse(deps: CourseDeps): Course {
         if ((before.hints[x.id] ?? 0) >= input.n + 1) return;
         await keep({ ...before, hints: { ...before.hints, [x.id]: input.n + 1 } });
       });
-      return { ok: true, value: { n: input.n, hint: h.map(sentBlock), hintCount: x.hints.length } };
+      const fig = await figureLookup(deps.figures, x.span?.source);
+      return { ok: true, value: { n: input.n, hint: h.map((b) => sentBlock(b, fig)), hintCount: x.hints.length } };
     },
     async strengths() {
       const p = await progress();
@@ -969,7 +983,7 @@ function topicParts(path: string, prefix = API_COURSE_TOPIC): { track: string; c
 /** Checks a typed claim with Lean; given by the server, which holds the reader and the math service. */
 export type CheckClaim = (text: string) => Promise<{ readonly ok: true; readonly latex: string; readonly lean: unknown; readonly note?: string } | { readonly ok: false; readonly error: string }>;
 
-export function createCourseApi(course: Course, options: { readonly checkClaim?: CheckClaim } = {}): CourseApi {
+export function createCourseApi(course: Course, options: { readonly checkClaim?: CheckClaim; readonly figures?: FigureShelf } = {}): CourseApi {
   const guarded = async (work: () => Promise<Response | null>): Promise<Response | null> => {
     try {
       return await work();
@@ -993,6 +1007,7 @@ export function createCourseApi(course: Course, options: { readonly checkClaim?:
         if (!isCoursePath(path) || courseMethods(path)[0] !== "GET") return null;
         if (path === API_COURSE) return json(200, await course.overview());
         if (path === API_COURSE_GRAPH) return json(200, await course.graph());
+        if (path.startsWith(API_COURSE_FIGURE)) return await figureResponse(options.figures, path);
         if (path.startsWith(API_COURSE_TRACK)) return byId(path, API_COURSE_TRACK, "track", (id) => course.track(id));
         if (path.startsWith(API_COURSE_CONCEPT)) return byId(path, API_COURSE_CONCEPT, "concept", (id) => course.concept(id));
         if (path.startsWith(API_COURSE_PROBLEM)) return byId(path, API_COURSE_PROBLEM, "problem", (id) => course.problem(id));

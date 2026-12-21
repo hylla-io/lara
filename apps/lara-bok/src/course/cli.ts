@@ -15,6 +15,7 @@ import { type BookProgress, courseProgress } from "./progress.ts";
 import { statementsGuess } from "./statements.ts";
 import { CREDIT_BACKUP, CREDIT_FIELDS, creditCourse } from "./credit.ts";
 import { openstaxProblemsCourse } from "./openstax-problems.ts";
+import { nodeMediaFolder } from "../openstax/media.ts";
 import { HOLD_ADDED, HOLD_SECTIONS } from "../openstax/book-problems.ts";
 import { UNIT_PROBLEMS } from "./units.ts";
 
@@ -117,7 +118,7 @@ export async function runCourseCli(args: readonly string[], f: Flags, deps: CliD
   const dir = need(f.library, "--library");
   if (sub === "credit") return creditCli(dir, deps);
   if (sub === "openstax-problems") {
-    const r = await openstaxProblemsCourse(dir, { readText: deps.readText, store: deps.store, now: deps.now }, { dryRun: f["dry-run"] === true });
+    const r = await openstaxProblemsCourse(dir, { readText: deps.readText, store: deps.store, now: deps.now, listDir: (p) => nodeMediaFolder(p).list() }, { dryRun: f["dry-run"] === true });
     for (const l of r.lines) deps.print(l);
     deps.print("Nothing was sent.");
     return 0;

@@ -39,7 +39,7 @@ export interface Span {
   pages?: PageRange;
 }
 
-export const BLOCK_KINDS = ["text", "list", "table", "steps", "math", "quote", "scene"] as const;
+export const BLOCK_KINDS = ["text", "list", "table", "steps", "math", "quote", "scene", "figure"] as const;
 export type Block =
   | { kind: "text"; text: string }
   | { kind: "list"; items: string[] }
@@ -47,7 +47,25 @@ export type Block =
   | { kind: "steps"; steps: string[] }
   | { kind: "math"; latex: string; display?: boolean }
   | { kind: "quote"; text: string; by?: string; span?: Span }
-  | { kind: "scene"; scene: string; caption?: string };
+  | { kind: "scene"; scene: string; caption?: string }
+  | FigureBlock;
+
+/**
+ * A picture of the book a text sits beside: its media file by name (in the book's media folder, never a path), the
+ * book's own words for it (alt), and its caption and printed number when it has them ("3", "2.14"). Whether the file
+ * is on this Mac is not said here: whoever serves the block looks.
+ */
+/** A figure's media file name: letters, digits, dot, hyphen and underscore, no folder, a picture's ending. */
+export const FIGURE_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.(?:jpe?g|png|gif)$/iu;
+export const isFigureFile = (name: string): boolean => FIGURE_FILE.test(name) && !name.includes("..");
+
+export interface FigureBlock {
+  kind: "figure";
+  file: string;
+  alt: string;
+  caption?: string;
+  number?: string;
+}
 
 export const CONCEPT_KINDS = ["definition", "theorem", "technique", "example", "notation"] as const;
 export type ConceptKind = (typeof CONCEPT_KINDS)[number];

@@ -119,3 +119,17 @@ describe("checkGraph", () => {
     }
   });
 });
+
+describe("checkGraph: a table's rows", () => {
+  const withTable = (header: string[], rows: string[][]): Graph => {
+    const g = linearAlgebra();
+    g.problems[0]!.statement = [{ kind: "table", header, rows }];
+    return g;
+  };
+  test("with a header, every row has its width; with none (the book printed none), the rows agree with each other", () => {
+    expect(checkGraph(withTable(["a", "b"], [["1", "2"]]))).toEqual([]);
+    expect(checkGraph(withTable(["a", "b"], [["1"]])).map((f) => f.code)).toEqual(["bad-table"]);
+    expect(checkGraph(withTable([], [["1", "2", "3"], ["4", "5", "6"]]))).toEqual([]);
+    expect(checkGraph(withTable([], [["1", "2", "3"], ["4", "5"]])).map((f) => f.message)).toEqual([withTable([], []).problems[0]!.id + ": a table row has 2 cells, the first row has 3"]);
+  });
+});

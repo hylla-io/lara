@@ -79,6 +79,7 @@ import type { Embedder } from "uttag";
 import { nodeLauncherEdges, runUp, startMath } from "./launcher.ts";
 import { type Scheduler, simpleScheduler } from "karta";
 import { createCourse, createCourseApi, courseReader, nodeCourseFiles } from "./course.ts";
+import { nodeFigureShelf } from "./course-figures.ts";
 import { localStatementsGraph } from "./set-text.ts";
 import { createTutorRoute, larareTutorMaker, TUTOR_MAX_CALLS_PER_DAY, tutorSessionFile, tutorWhoWords, type UnitPlace } from "./tutor-route.ts";
 import { createExplainersRoute, explainerSearchDocs, explainerVoiceStore, nodeExplainerFiles } from "./explainers.ts";
@@ -756,12 +757,15 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     log,
   });
   const scheduler = options.scheduler ?? simpleScheduler();
+  // The books' figures, read-only from each book's media folder (course-figures.ts).
+  const figures = nodeFigureShelf(join(options.dataDir, "course"));
   const course = createCourse({
     built: courseBuilt,
     progressFile: privateTextFile(join(options.dataDir, "course-progress.json")),
     scheduler,
     now,
     math,
+    figures,
   });
   let tutorOff: string = TUTOR_OFF;
   let tutorAt: Model | null = options.tutorModel ?? null;
@@ -1042,7 +1046,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         }),
         { math },
       ),
-      course: createCourseApi(course, { checkClaim: (text) => checkTypedClaim({ model: reader.ready ? reader.model : null, math, text }) }),
+      course: createCourseApi(course, { checkClaim: (text) => checkTypedClaim({ model: reader.ready ? reader.model : null, math, text }), figures }),
       tutor,
       explainers,
       agent,

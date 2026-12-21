@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseGraph, toJson } from "./json.ts";
+import { checkGraph } from "./check.ts";
 import { linearAlgebra } from "./test-fixture.ts";
 
 describe("versioned JSON", () => {
@@ -67,6 +68,22 @@ describe("versioned JSON", () => {
     expect(r.ok ? [] : r.faults.map((f) => f.message)).toEqual([id + ': "url" must be a string']);
   });
 
+  test("a figure block reads back as it was; one with no file or a file that is no picture's name is refused", () => {
+    const g = linearAlgebra();
+    g.problems[0]!.statement = [...g.problems[0]!.statement, { kind: "figure", file: "Figure_1_2.png", alt: "A line through the origin.", caption: "The line $y=2x$.", number: "1.2" }];
+    expect(parseGraph(toJson(g))).toEqual({ ok: true, value: g });
+    expect(checkGraph(g)).toEqual([]);
+    const shapeless = JSON.parse(toJson(g)) as { problems: { statement: Record<string, unknown>[] }[] };
+    delete shapeless.problems[0]!.statement.at(-1)!.file;
+    const r = parseGraph(JSON.stringify(shapeless));
+    expect(r.ok ? [] : r.faults.map((f) => f.message)).toEqual([g.problems[0]!.id + ' statement[' + (g.problems[0]!.statement.length - 1) + ']: "file" must be a string']);
+    for (const file of ["../secret.png", "a/b.png", "page.html", ".hidden.png", "x..png"]) {
+      const h = linearAlgebra();
+      h.problems[0]!.statement = [{ kind: "figure", file, alt: "" }];
+      expect(checkGraph(h).map((f) => f.code)).toEqual(["bad-figure"]);
+    }
+  });
+
   test("names the item and field of a bad shape", () => {
     const g = JSON.parse(toJson(linearAlgebra())) as Record<string, unknown>;
     const concepts = g.concepts as Record<string, unknown>[];
@@ -78,7 +95,7 @@ describe("versioned JSON", () => {
     if (!r.ok)
       expect(r.faults.map((f) => f.message)).toEqual([
         'lin/span: "kind" is "lemma-ish"; allowed: definition, theorem, technique, example, notation',
-        'lin/basis deep[1]: "kind" is "video"; allowed: text, list, table, steps, math, quote, scene',
+        'lin/basis deep[1]: "kind" is "video"; allowed: text, list, table, steps, math, quote, scene, figure',
         'edges[0]: "assertedBy" must be a non-empty list of asserters',
       ]);
   });

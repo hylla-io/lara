@@ -95,3 +95,6 @@ export { COURSE_USAGE, formatStageD, runCourseCli } from "./course/cli.ts";
 export {
   type CachedPrices, estimateWholeBook, formatWholeBookEstimate, type WholeBookEstimate, type WholeBookEstimateOptions, wholeBookRefusal,
 } from "./whole-cost.ts";
+export {
+  MANIFEST as MEDIA_MANIFEST, type MediaEntry, type MediaManifest, mediaDirOfItems, pictureType, type PictureType, readManifest as readMediaManifest,
+} from "./openstax/media.ts";

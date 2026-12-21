@@ -24,6 +24,7 @@ import { tutorPlaceHref } from "./tutor-data.ts";
 import { mathSvg } from "./math-view.ts";
 import { emSized, inlineMathNodes } from "./math-inline.ts";
 import { creditBox } from "./credit-view.ts";
+import { figureView } from "./figure-view.ts";
 import { distinctCredits } from "./credit-data.ts";
 
 /** The credit of a concept's books: its gist and summary are Lära's words from them. Said once a screen. */
@@ -224,6 +225,8 @@ export function blocksView(blocks: readonly CourseBlock[], book: CreditView | nu
       }
       case "scene":
         return el("p", { class: "muted", text: "A moving picture" + (b.caption ? ": " + b.caption : "") + "." });
+      case "figure":
+        return figureView(b, () => figureNote(book), textNodes);
       default:
         return el("p", { text: "" });
     }

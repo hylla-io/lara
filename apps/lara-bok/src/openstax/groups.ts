@@ -14,14 +14,14 @@
  *   bullet…?" after the exercise that gives the bullet's velocity) continues it: it defines nothing of
  *   its own, shares two content words or more with it, and the one before gives a setup.
  */
-import type { SourceItem } from "./cnxml.ts";
+import { type SourceItem, withoutFigureRefs } from "./cnxml.ts";
 
 /** Words of a sentence of its own: an exercise with this many words outside its formulas brings its own setup. */
 export const OWN_WORDS = 6;
 
 /** The words of a text outside its formulas and figure placeholders, lower case, three letters or more. */
 export function wordsOf(text: string): string[] {
-  return text
+  return withoutFigureRefs(text)
     .replace(/\$\$[\s\S]*?\$\$/gu, " ")
     .replace(/\$(?:\\\$|[^$])*\$/gu, " ")
     .replace(/\[(?:image|figure|table)[^\]]*\]/giu, " ")

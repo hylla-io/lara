@@ -15,6 +15,7 @@
  * Elements not handled have their content kept and their name counted; MathML goes through
  * mathml.ts, which counts what it cannot convert.
  */
+import { type FigureBlock, isFigureFile } from "karta";
 import { addTally, mathToLatex, newTally, type Tally } from "./mathml.ts";
 import { edgeBrackets, tidyLatex } from "./math-edges.ts";
 import { endGroups } from "./groups.ts";
@@ -50,6 +51,12 @@ export interface SourceItem {
   hint?: string;
   /** The book's answer or worked solution, when the source holds one. */
   answer?: string;
+  /**
+   * The book's figures its texts show, each where it stands as a line "![alt](../media/<file>)" (FIGURE_REF): a
+   * figure inside the item, one its words name ("Figure 3", a link) from the section's text, and one printed under
+   * its group's instruction. Each by its media file, with the book's alt text, caption and number.
+   */
+  figures?: FigureBlock[];
   /** The CNXML module and element the item comes from. */
   module: string;
   id?: string;
@@ -68,6 +75,8 @@ export interface ConvertStats {
   missing: string[];
   /** Sections left out as another edition's (coreq-skills). */
   otherEdition: number;
+  /** Figures kept as pictures (their media files), items that show one, and pictures left as words (in a table, or with no file). */
+  figures: { files: number; items: number; words: number };
 }
 
 export interface ConvertedBook {
@@ -138,6 +147,17 @@ function readCollection(text: string): { title: string; licence: { url: string; 
   return { title, licence: { url: lic?.attrs.url ?? "", name: clean(lic ? textOf(lic) : "") }, front, chapters, back };
 }
 
+/**
+ * A figure in a text: a line of its own in Markdown's image form, the media file as the book's media folder names it,
+ * the alt text without brackets, backslashes or dollar signs (the item's figures hold the book's own words).
+ */
+export const FIGURE_REF = /!\[([^\]\n]*)\]\(\.\.\/media\/([A-Za-z0-9._-]+)\)/gu;
+export const figureRef = (f: Pick<FigureBlock, "file" | "alt">): string => "![" + f.alt.replace(/[[\]\\$]/gu, " ").replace(/\s+/gu, " ").trim() + "](../media/" + f.file + ")";
+/** The media files a text's figure lines name, in order. */
+export const figureFiles = (text: string): string[] => [...text.matchAll(FIGURE_REF)].map((m) => m[2]!);
+/** A text without its figure lines. */
+export const withoutFigureRefs = (text: string): string => text.replace(FIGURE_REF, " ");
+
 /** Numbers and labels of the book's elements, by element and by id, so links can say "Figure 7". */
 interface Labels {
   byElement: Map<XmlElement, { kind: ItemKind | "figure" | "table" | "equation"; number: string; label: string }>;
@@ -145,6 +165,10 @@ interface Labels {
   byId: Map<string, Map<string, string>>;
   /** Labels by id over the whole book, only for ids that occur once. */
   unique: Map<string, string | null>;
+  /** Figure elements by module and id, by module and label ("Figure 3"), and by chapter and label (a calculus book's "Figure 2.14"). */
+  figureById: Map<string, Map<string, XmlElement>>;
+  figureByLabel: Map<string, Map<string, XmlElement>>;
+  chapterFigures: Map<number, Map<string, XmlElement>>;
 }
 
 /** A link's label: in its own module, else by an id the book uses once. */
@@ -166,6 +190,14 @@ function numberBook(chapters: readonly Chapter[], style: BookStyle): Labels {
   const byElement: Labels["byElement"] = new Map();
   const byId: Labels["byId"] = new Map();
   const unique: Labels["unique"] = new Map();
+  const figureById: Labels["figureById"] = new Map();
+  const figureByLabel: Labels["figureByLabel"] = new Map();
+  const chapterFigures: Labels["chapterFigures"] = new Map();
+  const into = <K, V>(m: Map<K, Map<string, V>>, k: K, key: string, v: V): void => {
+    const inner = m.get(k) ?? new Map<string, V>();
+    m.set(k, inner);
+    if (!inner.has(key)) inner.set(key, v);
+  };
   const remember = (module: string, id: string, label: string, weak = false): void => {
     const m = byId.get(module) ?? new Map<string, string>();
     byId.set(module, m);
@@ -184,10 +216,15 @@ function numberBook(chapters: readonly Chapter[], style: BookStyle): Labels {
       const put = (el: XmlElement, kind: ItemKind | "figure" | "table" | "equation", number: string, label: string): void => {
         byElement.set(el, { kind, number, label });
         if (el.attrs.id !== undefined) remember(moduleId, el.attrs.id, label);
+        if (kind === "figure") {
+          into(figureByLabel, moduleId, label, el);
+          into(chapterFigures, ch.number, label, el);
+        }
       };
       const walk = (el: XmlElement, part: ItemPart): void => {
         for (const k of elementKids(el)) {
           if (otherEdition(k)) continue;
+          if (k.local === "figure" && k.attrs.id !== undefined) into(figureById, moduleId, k.attrs.id, k);
           // A titled note, rule or section is linked by its title ("The Fundamental Theorem of Calculus, Part 2").
           const titled = kids(k, "title")[0];
           if (k.attrs.id !== undefined && titled !== undefined && k.local !== "example" && k.local !== "exercise") {
@@ -256,7 +293,7 @@ function numberBook(chapters: readonly Chapter[], style: BookStyle): Labels {
       if (content !== undefined) walk(content, "body");
     }
   }
-  return { byElement, byId, unique };
+  return { byElement, byId, unique, figureById, figureByLabel, chapterFigures };
 }
 
 const ROMAN = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx"];
@@ -280,9 +317,69 @@ class Renderer {
   readonly tally = newTally();
   maths = 0;
   readonly unhandled = new Map<string, number>();
-  /** The module being rendered, for its links. */
+  /** The module and chapter being rendered, for its links and the figures its words name. */
   module = "";
+  chapter = 0;
+  /** Every figure kept as a picture, by its media file (the first rendering of a file wins). */
+  readonly figures = new Map<string, FigureBlock>();
+  /** Pictures left as words: in a table cell, or with no media file that reads. */
+  words = 0;
+  /** What the text being rendered shows and names: figure elements drawn, figure elements linked. */
+  private shown = new Set<XmlElement>();
+  private named: XmlElement[] = [];
+  /** Inside a table's cell a picture stays words: a cell holds text only. */
+  private cell = 0;
   constructor(readonly labels: Labels, readonly titles: Map<string, string>) {}
+
+  /** A figure element by a label its words print ("Figure 3"): in its module first, then in its chapter. */
+  private figureByLabel(label: string): XmlElement | undefined {
+    return this.labels.figureByLabel.get(this.module)?.get(label) ?? this.labels.chapterFigures.get(this.chapter)?.get(label);
+  }
+
+  /**
+   * A text as fn renders it, then each figure its words name ("See Figure 3", a link to it) but do not show, drawn
+   * on a line of its own after it: the exercise that says "Use Figure 3" brings Figure 3 from the section's text.
+   */
+  rendered(fn: () => string): string {
+    const outerShown = this.shown;
+    const outerNamed = this.named;
+    this.shown = new Set();
+    this.named = [];
+    let text: string;
+    const extra: string[] = [];
+    try {
+      text = fn();
+      const want = [...this.named];
+      for (const m of withoutFigureRefs(text).matchAll(/\bFigure\s+(\d+(?:\.\d+)?)\b/gu)) {
+        const el = this.figureByLabel("Figure " + m[1]);
+        if (el !== undefined) want.push(el);
+      }
+      for (const el of want) {
+        if (this.shown.has(el)) continue;
+        const drawn = this.block(el) ?? [];
+        if (drawn.length > 0 && drawn.every((p) => figureFiles(p).length > 0)) extra.push(...drawn);
+      }
+    } finally {
+      for (const el of this.shown) outerShown.add(el);
+      outerNamed.push(...this.named);
+      this.shown = outerShown;
+      this.named = outerNamed;
+    }
+    return extra.length === 0 ? text : text + "\n" + extra.join("\n");
+  }
+
+  /** A media element's picture as a figure, or null when it names no media file that reads. */
+  private mediaFigure(media: XmlElement, extra: { caption?: string; number?: string }): FigureBlock | null {
+    const images = media.local === "image" ? [media] : kids(media, "image");
+    const img = images.find((i) => i.attrs.for !== "pdf") ?? images[0];
+    const src = img?.attrs.src ?? "";
+    const file = src.slice(src.lastIndexOf("/") + 1);
+    if (!isFigureFile(file)) return null;
+    const alt = clean(media.attrs.alt ?? "");
+    const f: FigureBlock = { kind: "figure", file, alt, ...extra };
+    if (!this.figures.has(file)) this.figures.set(file, f);
+    return f;
+  }
 
   private count(name: string): void {
     this.unhandled.set(name, (this.unhandled.get(name) ?? 0) + 1);
@@ -333,6 +430,8 @@ class Renderer {
         // A footnote is a source's address or a data credit: no part of a statement, and the credit line names the book.
         return "";
       case "link": {
+        const fig = el.attrs["target-id"] !== undefined ? this.labels.figureById.get(el.attrs.document ?? this.module)?.get(el.attrs["target-id"]) : undefined;
+        if (fig !== undefined) this.named.push(fig);
         const own = clean(this.inline(el.children));
         if (own !== "") return own;
         const target = el.attrs["target-id"];
@@ -349,10 +448,68 @@ class Renderer {
     }
   }
 
+  /** A picture in a line: on a line of its own as a figure; in a table's cell, or with no file, its words. */
   private mediaText(el: XmlElement): string {
+    if (this.cell === 0) {
+      const f = this.mediaFigure(el, {});
+      if (f !== null) return "\n" + figureRef(f) + "\n";
+    }
+    this.words++;
     const media = el.local === "media" ? el : undefined;
     const alt = clean(media?.attrs.alt ?? "");
     return alt === "" ? "[image]" : "[image: " + alt + "]";
+  }
+
+  /** A figure as words, as before figures were kept: "[Figure 3: alt. caption]". */
+  private figureWords(el: XmlElement): string[] {
+    const label = this.labels.byElement.get(el)?.label ?? "Figure";
+    const medias = kids(el, "media").map((m) => clean(m.attrs.alt ?? "")).filter((a) => a !== "");
+    const caption = kids(el, "caption")[0];
+    const cap = caption ? clean(this.inline(caption.children)) : "";
+    const subs = kids(el, "subfigure").flatMap((s) => this.figureWords(s));
+    this.words++;
+    return ["[" + label + (medias.length > 0 ? ": " + medias.join("; ") : "") + (cap !== "" ? (medias.length > 0 ? ". " : ": ") + cap : "") + "]", ...subs];
+  }
+
+  /** A figure (or a subfigure) as its pictures, each a line of its own with its caption and number; words in a table's cell. */
+  private figureBlock(el: XmlElement, number?: string): string[] {
+    if (this.cell > 0) return this.figureWords(el);
+    const l = this.labels.byElement.get(el);
+    const num = l?.kind === "figure" ? l.number : number;
+    const caption = kids(el, "caption")[0];
+    const cap = caption ? clean(this.inline(caption.children)) : "";
+    const out: string[] = [];
+    for (const m of kids(el, "media")) {
+      const f = this.mediaFigure(m, { ...(cap !== "" ? { caption: cap } : {}), ...(num !== undefined ? { number: num } : {}) });
+      if (f !== null) out.push(figureRef(f));
+      else {
+        this.words++;
+        const alt = clean(m.attrs.alt ?? "");
+        out.push(alt === "" ? "[image]" : "[image: " + alt + "]");
+      }
+    }
+    for (const sub of kids(el, "subfigure")) out.push(...this.figureBlock(sub, num));
+    if (out.length === 0) return this.figureWords(el);
+    this.shown.add(el);
+    return out;
+  }
+
+  /** A table as Markdown rows: the header rows, a rule row, the body. A table with no header row starts with the rule. */
+  private table(el: XmlElement): string[] {
+    const label = this.labels.byElement.get(el)?.label;
+    const title = kids(el, "title")[0] ?? kids(el, "caption")[0];
+    // Rows as Markdown: the header rows, a rule row, the body. A table with no header row starts with the rule.
+    const rows: string[] = [];
+    for (const tg of kids(el, "tgroup")) {
+      const line = (row: XmlElement): string => "| " + kids(row, "entry").map((e) => clean(this.blocks(e.children).join(" ")).replace(/\|/gu, "\\|")).join(" | ") + " |";
+      const parts = elementKids(tg);
+      const head = parts.filter((p) => p.local === "thead").flatMap((p) => kids(p, "row"));
+      const body = parts.filter((p) => p.local === "tbody" || p.local === "tfoot").flatMap((p) => kids(p, "row"));
+      const width = Math.max(1, ...[...head, ...body].map((r) => kids(r, "entry").length));
+      rows.push(...head.map(line), "|" + " --- |".repeat(width), ...body.map(line));
+    }
+    const head = (label ?? "") + (title ? (label ? ": " : "") + clean(this.inline(title.children)) : "");
+    return head === "" ? rows : [head, ...rows];
   }
 
   /** Block content as paragraphs, each a string. */
@@ -408,32 +565,17 @@ class Renderer {
       }
       case "item":
         return this.blocks(el.children);
-      case "figure": case "subfigure": {
-        const label = this.labels.byElement.get(el)?.label ?? "Figure";
-        const medias = kids(el, "media").map((m) => clean(m.attrs.alt ?? "")).filter((a) => a !== "");
-        const caption = kids(el, "caption")[0];
-        const cap = caption ? clean(this.inline(caption.children)) : "";
-        const subs = kids(el, "subfigure").flatMap((s) => this.block(s) ?? []);
-        const text = "[" + label + (medias.length > 0 ? ": " + medias.join("; ") : "") + (cap !== "" ? (medias.length > 0 ? ". " : ": ") + cap : "") + "]";
-        return [text, ...subs];
-      }
+      case "figure": case "subfigure":
+        return this.figureBlock(el);
       case "media":
-        return [this.mediaText(el)];
+        return [this.mediaText(el).trim()];
       case "table": {
-        const label = this.labels.byElement.get(el)?.label;
-        const title = kids(el, "title")[0] ?? kids(el, "caption")[0];
-        // Rows as Markdown: the header rows, a rule row, the body. A table with no header row starts with the rule.
-        const rows: string[] = [];
-        for (const tg of kids(el, "tgroup")) {
-          const line = (row: XmlElement): string => "| " + kids(row, "entry").map((e) => clean(this.blocks(e.children).join(" ")).replace(/\|/gu, "\\|")).join(" | ") + " |";
-          const parts = elementKids(tg);
-          const head = parts.filter((p) => p.local === "thead").flatMap((p) => kids(p, "row"));
-          const body = parts.filter((p) => p.local === "tbody" || p.local === "tfoot").flatMap((p) => kids(p, "row"));
-          const width = Math.max(1, ...[...head, ...body].map((r) => kids(r, "entry").length));
-          rows.push(...head.map(line), "|" + " --- |".repeat(width), ...body.map(line));
+        this.cell++;
+        try {
+          return this.table(el);
+        } finally {
+          this.cell--;
         }
-        const head = (label ?? "") + (title ? (label ? ": " : "") + clean(this.inline(title.children)) : "");
-        return head === "" ? rows : [head, ...rows];
       }
       case "note": {
         const title = kids(el, "title")[0];
@@ -467,9 +609,10 @@ function exerciseParts(r: Renderer, ex: XmlElement): { statement: string; title?
   const problem = kids(ex, "problem")[0];
   const titleEl = problem ? kids(problem, "title")[0] : undefined;
   const title = titleEl ? clean(r.inline(titleEl.children)) : "";
-  const statement = (problem ? r.blocks(problem.children) : r.blocks(ex.children.filter((c) => !isElement(c) || (c.local !== "solution" && c.local !== "commentary")))).join("\n");
-  const hint = kids(ex, "commentary").map((c) => r.blocks(c.children.filter((k) => !isElement(k) || k.local !== "title")).join("\n")).join("\n").trim();
-  const answer = kids(ex, "solution").map((s) => r.blocks(s.children.filter((k) => !isElement(k) || k.local !== "title")).join("\n")).join("\n").trim();
+  // Each part brings the figures its words name and do not show (Renderer.rendered).
+  const statement = r.rendered(() => (problem ? r.blocks(problem.children) : r.blocks(ex.children.filter((c) => !isElement(c) || (c.local !== "solution" && c.local !== "commentary")))).join("\n"));
+  const hint = r.rendered(() => kids(ex, "commentary").map((c) => r.blocks(c.children.filter((k) => !isElement(k) || k.local !== "title")).join("\n")).join("\n").trim()).trim();
+  const answer = r.rendered(() => kids(ex, "solution").map((s) => r.blocks(s.children.filter((k) => !isElement(k) || k.local !== "title")).join("\n")).join("\n").trim()).trim();
   return { statement, ...(title !== "" ? { title } : {}), ...(hint !== "" ? { hint } : {}), ...(answer !== "" ? { answer } : {}) };
 }
 
@@ -514,6 +657,7 @@ export function convertBook(input: ConvertInput): ConvertedBook {
   for (const m of front) plainModule("# " + (titles.get(m.id) || "Front matter"), m.id, m.doc);
 
   for (const ch of chapters) {
+    r.chapter = ch.number;
     out.push("# Chapter " + ch.number + ". " + ch.title, "");
     const answers: string[] = [];
     let s = 0;
@@ -532,7 +676,7 @@ export function convertBook(input: ConvertInput): ConvertedBook {
         let p: { statement: string; title?: string; hint?: string; answer?: string };
         if (kind === "example") {
           const ex = kids(el, "exercise")[0];
-          p = ex !== undefined ? exerciseParts(r, ex) : { statement: r.blocks(el.children.filter((c) => !isElement(c) || c.local !== "title")).join("\n") };
+          p = ex !== undefined ? exerciseParts(r, ex) : { statement: r.rendered(() => r.blocks(el.children.filter((c) => !isElement(c) || c.local !== "title")).join("\n")) };
         } else p = exerciseParts(r, el);
         items.push({ ...base, part, kind, number: l.number, label: l.label, ...(instruction !== undefined && kind === "exercise" ? { instruction } : {}), ...p, ...(el.attrs.id !== undefined ? { id: el.attrs.id } : {}) });
         if (kind !== "example" && p.answer !== undefined) answers.push((kind === "exercise" ? l.label + "." : l.label + ".") + " " + indent(p.answer));
@@ -587,9 +731,20 @@ export function convertBook(input: ConvertInput): ConvertedBook {
             for (const e of kids(k, "exercise")) out.push(...addItem(e, part, undefined));
             continue;
           }
-          const paras = r.block(k) ?? [r.inline([k])];
+          let paras: string[] = [];
+          // Read with the figures its words name: a group's instruction ("use the graph in Figure 4") brings them.
+          const named = r.rendered(() => (paras = r.block(k) ?? [r.inline([k])]).join("\n"));
           for (const p of paras) if (p.trim() !== "") out.push(p, "");
-          if (k.local === "para" && part !== "body") instruction = clean(paras.join(" ")) || instruction;
+          if (part === "body") continue;
+          const refs = figureFiles(named);
+          const words = clean(withoutFigureRefs(paras.join(" ")));
+          if (k.local === "para" && words !== "") instruction = [words, ...refs.map((f) => figureRef(r.figures.get(f)!))].join("\n");
+          // A figure printed after the group's instruction, before its exercises, belongs to the group.
+          else if (instruction !== undefined && words === "" && refs.length > 0) {
+            const had = new Set(figureFiles(instruction));
+            const more = refs.filter((f) => !had.has(f));
+            if (more.length > 0) instruction += "\n" + more.map((f) => figureRef(r.figures.get(f)!)).join("\n");
+          }
         }
       };
       const content = first(doc, "content");
@@ -604,10 +759,23 @@ export function convertBook(input: ConvertInput): ConvertedBook {
   }
   for (const m of back) plainModule("# " + (titles.get(m.id) || "Appendix"), m.id, m.doc);
 
-  const markdown = out.join("\n").replace(/\n{3,}/gu, "\n\n").trim() + "\n";
+  // A figure standing as a line of its own gets its number and caption under it, as the book prints them.
+  const markdown = out.join("\n").replace(/\n{3,}/gu, "\n\n").trim().replace(new RegExp("^" + FIGURE_REF.source + "$", "gmu"), (line, _alt: string, file: string) => {
+    const f = r.figures.get(file);
+    const under = [f?.number !== undefined ? "*Figure " + f.number + ".*" : "", f?.caption ?? ""].filter((x) => x !== "").join(" ");
+    return under === "" ? line : line + "\n" + under;
+  }) + "\n";
+  // A group's instruction ends where an exercise brings its own setup (groups.ts): the source does not mark it.
+  const ended = endGroups(items).map((it) => {
+    const files = [...new Set([it.instruction ?? "", it.statement, it.hint ?? "", it.answer ?? ""].flatMap(figureFiles))];
+    const figures = files.flatMap((f) => (r.figures.has(f) ? [r.figures.get(f)!] : []));
+    return figures.length > 0 ? { ...it, figures } : it;
+  });
   return {
-    // A group's instruction ends where an exercise brings its own setup (groups.ts): the source does not mark it.
-    title: col.title, licence: col.licence, markdown, items: endGroups(items),
-    stats: { chapters: chapters.length, modules: front.length + back.length + chapters.reduce((n, c) => n + c.modules.length, 0), items: counts, maths: r.maths, tally: r.tally, unhandled: r.unhandled, missing, otherEdition: skippedOther },
+    title: col.title, licence: col.licence, markdown, items: ended,
+    stats: {
+      chapters: chapters.length, modules: front.length + back.length + chapters.reduce((n, c) => n + c.modules.length, 0), items: counts, maths: r.maths, tally: r.tally, unhandled: r.unhandled, missing, otherEdition: skippedOther,
+      figures: { files: r.figures.size, items: ended.filter((it) => it.figures !== undefined).length, words: r.words },
+    },
   };
 }

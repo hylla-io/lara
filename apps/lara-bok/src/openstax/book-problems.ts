@@ -14,14 +14,15 @@
  *    page can check when the book's answer is one number or one expression;
  * 3. adds the items stage B never listed, tied to a concept only by a rule that is sure
  *    (linkItem), each marked added, so a page lists them only on request;
- * 4. marks an item whose statement leans on a figure the course does not hold, so practice picks
- *    it last.
+ * 4. shows the book's figures where its texts stand them (statement, hints, solution), and marks an
+ *    item whose statement leans on a figure the course does not hold (no picture, or its media file not
+ *    in the book's media folder), so practice picks it last.
  *
  * Run again on its own output it finds every problem by its item and changes nothing.
  */
-import { type Answer, type Block, type BookItem, type Graph, type Problem, type Source, type Span, shortHash, sourceMayShare, statementBody } from "karta";
+import { type Answer, type Block, type BookItem, type FigureBlock, type Graph, type Problem, type Source, type Span, shortHash, sourceMayShare, statementBody } from "karta";
 import { parse, toSympy } from "kvot";
-import type { ItemKind, SourceItem } from "./cnxml.ts";
+import { FIGURE_REF, figureFiles, type ItemKind, type SourceItem, withoutFigureRefs } from "./cnxml.ts";
 import type { SourceItemsFile } from "./source-items.ts";
 import type { Held } from "../course/pieces.ts";
 import { contentWords } from "./statements-from-source.ts";
@@ -61,8 +62,21 @@ export function itemWhere(it: SourceItem): string {
 
 const FIGURE_HOLDER = /\[(?:image|figure)(?:\s+[\w.-]+)?\s*:/iu;
 const FIGURE_NAMED = /\bFigure\s+\d+(?:\.\d+)?\b|\b(?:graph|figure|diagram|picture)\s+(?:shown|below|above)\b|\bshown (?:below|above|here)\b/iu;
-/** Whether the item's words lean on a figure: a placeholder where the book has a picture, or a figure named. */
-export const needsFigure = (it: SourceItem): boolean => [it.instruction ?? "", it.statement].some((t) => FIGURE_HOLDER.test(t) || FIGURE_NAMED.test(t));
+/** Whether the item's words lean on a figure: a picture, a placeholder where the book has one, or a figure named. */
+export const needsFigure = (it: SourceItem): boolean =>
+  [it.instruction ?? "", it.statement].some((t) => figureFiles(t).length > 0 || FIGURE_HOLDER.test(withoutFigureRefs(t)) || FIGURE_NAMED.test(t));
+
+/**
+ * Whether the item's statement leans on a figure the course does not hold: a placeholder left as words (a picture
+ * in a table's cell), a picture whose media file is not here (has), or a figure named with no picture shown.
+ */
+export function lacksFigure(it: SourceItem, has: (file: string) => boolean): boolean {
+  const texts = [it.instruction ?? "", it.statement];
+  if (texts.some((t) => FIGURE_HOLDER.test(withoutFigureRefs(t)))) return true;
+  const files = texts.flatMap(figureFiles);
+  if (files.length > 0) return !files.every(has);
+  return texts.some((t) => FIGURE_NAMED.test(t));
+}
 
 /** A text without the book's footnotes (" [footnote: …]", a source's address or a data credit): the credit line says where it is from. */
 export function withoutFootnotes(t: string): string {
@@ -105,7 +119,7 @@ const cells = (row: string): string[] => row.slice(1, -1).split(" | ").map((c) =
  * headers. The rows before a rule row ("| --- | --- |") are the header; with no rule row (a file converted before
  * the rule) the first row is. A line above the rows that names the table ("Table 1: Sales") stays in the words.
  */
-export function textBlocks(t: string): Block[] {
+export function textBlocks(t: string, figures: readonly FigureBlock[] = []): Block[] {
   const out: Block[] = [];
   let words: string[] = [];
   let rows: string[] = [];
@@ -128,10 +142,21 @@ export function textBlocks(t: string): Block[] {
     if (ROW.test(line.trim())) {
       flushWords();
       rows.push(line.trim());
-    } else {
-      flushRows();
-      words.push(line);
+      continue;
     }
+    flushRows();
+    // A figure's line ("![alt](../media/<file>)") is a figure block where it stands, the book's own words for it from the item.
+    let at = 0;
+    for (const m of line.matchAll(FIGURE_REF)) {
+      const before = line.slice(at, m.index).trim();
+      if (before !== "") words.push(before);
+      flushWords();
+      const file = m[2]!;
+      out.push(figures.find((f) => f.file === file) ?? { kind: "figure", file, alt: m[1]!.trim() });
+      at = m.index + m[0].length;
+    }
+    const rest = at === 0 ? line : line.slice(at).trim();
+    if (rest !== "") words.push(rest);
   }
   flushRows();
   flushWords();
@@ -141,12 +166,12 @@ export function textBlocks(t: string): Block[] {
 /** The statement a problem poses, as blocks: the group's instruction (as the book prints it, above), then its own words and tables. */
 export function itemBlocks(it: SourceItem): Block[] {
   const ins = itemInstruction(it);
-  return [...(ins !== null ? [text(ins)] : []), ...textBlocks(itemStatement(it))];
+  return [...(ins !== null ? textBlocks(ins, it.figures) : []), ...textBlocks(itemStatement(it), it.figures)];
 }
 
 /** A paragraph that is only a figure the course does not hold ("[Figure 2: …]", "[image]"): no step of its own. */
 const FIGURE_ONLY = /^(?:\s*\[(?:image|figure|table)\b[^\]]*\]\s*)+$/iu;
-export const figureOnly = (p: string): boolean => FIGURE_ONLY.test(p);
+export const figureOnly = (p: string): boolean => FIGURE_ONLY.test(p) || (figureFiles(p).length > 0 && withoutFigureRefs(p).trim() === "");
 /** Two pieces of a step as one: a table's rows keep their own lines. */
 const joinStep = (a: string, b: string): string => (ROW.test(a.split("\n").at(-1)!.trim()) || ROW.test(b.split("\n")[0]!.trim()) ? a + "\n" + b : a + " " + b);
 
@@ -246,15 +271,16 @@ function oneAnswer(answer: string): Answer | null {
 
 /** What the book gives a learner for an item: hints one at a time, an answer and a solution; null when it gives none. unread: an expression the math service would not read. */
 export function itemWork(it: SourceItem): { answer: Answer; hints: Block[][]; solution: Block[]; worked: boolean; checkable: boolean; unread: boolean } | null {
-  const hint = it.hint !== undefined && it.hint.trim() !== "" ? [textBlocks(mendMathEdges(withoutFootnotes(it.hint.trim())))] : [];
+  const blocks = (t: string): Block[] => textBlocks(t, it.figures);
+  const hint = it.hint !== undefined && it.hint.trim() !== "" ? [blocks(mendMathEdges(withoutFootnotes(it.hint.trim())))] : [];
   const book = it.answer !== undefined && it.answer.trim() !== "" ? mendMathEdges(withoutFootnotes(it.answer.trim())) : null;
   const none = { answer: { kind: "free" as const, value: "", check: { method: "person" as const } }, solution: [], worked: false, checkable: false, unread: false };
   if (book === null) return hint.length === 0 ? null : { ...none, hints: hint };
   if (it.kind === "example") {
-    return { answer: { kind: "free", value: book, check: { method: "person" } }, hints: [...hint, ...workedSteps(book).map(textBlocks)], solution: textBlocks(book), worked: true, checkable: false, unread: false };
+    return { answer: { kind: "free", value: book, check: { method: "person" } }, hints: [...hint, ...workedSteps(book).map(blocks)], solution: blocks(book), worked: true, checkable: false, unread: false };
   }
   const read = readAnswer(book);
-  const said = textBlocks(book);
+  const said = blocks(book);
   // "The book's answer:" leads its first words; a table alone follows it.
   const told: Block[] = said[0]?.kind === "text" ? [text("The book's answer: " + said[0].text), ...said.slice(1)] : [text("The book's answer:"), ...said];
   return {
@@ -437,12 +463,12 @@ const GENERIC = new Set([
 const singular = (w: string): string => (w.length > 4 && w.endsWith("ies") ? w.slice(0, -3) + "y" : w.length > 4 && /(?:ss|us|is)$/u.test(w) ? w : w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w);
 /** The content words of a text for linking: letters only, formulas left out, common words left out, each once. */
 export function linkWords(text: string): Set<string> {
-  return new Set(text.replace(/\$[^$]*\$/gu, " ").toLowerCase().split(/[^a-z]+/u).filter((w) => w.length >= 3).map(singular).filter((w) => !GENERIC.has(w)));
+  return new Set(withoutFigureRefs(text).replace(/\$[^$]*\$/gu, " ").toLowerCase().split(/[^a-z]+/u).filter((w) => w.length >= 3).map(singular).filter((w) => !GENERIC.has(w)));
 }
 const SMALL = new Set(["the", "a", "an", "of", "in", "and", "for", "to", "on", "with", "by", "at", "its"]);
 /** Every word of a name, lower case, a plural made singular, but the smallest (the, of, in…); formulas left out. */
 export function titleWords(text: string): Set<string> {
-  return new Set(text.replace(/\$[^$]*\$/gu, " ").toLowerCase().split(/[^a-z]+/u).filter((w) => w !== "" && !SMALL.has(w)).map(singular));
+  return new Set(withoutFigureRefs(text).replace(/\$[^$]*\$/gu, " ").toLowerCase().split(/[^a-z]+/u).filter((w) => w !== "" && !SMALL.has(w)).map(singular));
 }
 /** Name words two names must share at least for the name rule to tie an item. */
 export const MIN_NAME_WORDS = 2;
@@ -653,8 +679,12 @@ export interface BookReport {
   checkable: number;
   /** One expression each that the math service would not read: left to a person. */
   unread: number;
-  /** Problems needing the book's figure. */
+  /** Problems needing the book's figure (not held here); and those whose statement, hints or solution show the book's figures. */
   figures: number;
+  pictured: number;
+  /** The media files the problems show, and of those the ones not in the book's media folder. */
+  pictures: number;
+  picturesMissing: number;
   /** Exercises whose group's instruction no longer reaches them, those that continue the one before, and tables drawn as tables. */
   groupsEnded: number;
   continues: number;
@@ -681,10 +711,13 @@ const emptyKinds = (): Record<ItemKind, number> => ({ example: 0, "try-it": 0, c
 const NO_ANSWER = /^\s*answer not in the book\.?\s*$/iu;
 
 /** The problem an item makes, from a problem whose place and ties it keeps (or from nothing: an added item). before: the item it continues. */
-function posedFrom(base: Problem, it: SourceItem, id: string, added: boolean, before?: SourceItem): Problem {
+function posedFrom(base: Problem, it: SourceItem, id: string, added: boolean, has: (file: string) => boolean, before?: SourceItem): Problem {
   const work = itemWork(it);
-  const figure = needsFigure(it);
-  const context = before !== undefined ? { label: itemLabel(before), text: [itemInstruction(before), itemStatement(before).slice(itemLabel(before).length + 2)].filter((t) => t !== null && t !== "").join(" ") } : undefined;
+  const figure = lacksFigure(it, has);
+  // The item it continues is said in words, closed: its pictures are on its own page.
+  const context = before !== undefined
+    ? { label: itemLabel(before), text: [itemInstruction(before), itemStatement(before).slice(itemLabel(before).length + 2)].filter((t): t is string => t !== null && t !== "").map((t) => withoutFigureRefs(t).replace(/[ \t]*\n[ \t]*/gu, " ").replace(/\s{2,}/gu, " ").trim()).join(" ") }
+    : undefined;
   const item: BookItem = { ref: itemRef(it), kind: it.kind, label: itemLabel(it), where: itemWhere(it), ...(added ? { added: true } : {}), ...(figure ? { figure: true } : {}), ...(context !== undefined ? { context } : {}) };
   const { item: _old, ...rest } = base;
   const solution = rest.solution.filter((b) => !(b.kind === "text" && NO_ANSWER.test(b.text)));
@@ -727,7 +760,7 @@ function spanNames(graph: Graph, source: string): { chapters: Map<number, string
  * Problems an earlier run added (item.added) are taken out first and tied again by today's rules,
  * so the pass gives the same graph from the course before any run and from one already passed.
  */
-export function bookProblems(graph: Graph, books: readonly BookSource[], o: { add?: boolean } = {}): BookProblemsResult {
+export function bookProblems(graph: Graph, books: readonly BookSource[], o: { add?: boolean; media?: (source: string, file: string) => boolean } = {}): BookProblemsResult {
   const reports: BookReport[] = [];
   const splits = new Map<string, string[]>();
   const posed: BookProblemsResult["posed"] = [];
@@ -746,20 +779,22 @@ export function bookProblems(graph: Graph, books: readonly BookSource[], o: { ad
   };
   for (const { source, file: raw } of books) {
     if (!sourceMayShare(source)) continue;
+    const media = o.media;
+    const has = (file: string): boolean => media?.(source.id, file) ?? false;
     const items = endGroups(raw.items);
     const file: SourceItemsFile = { ...raw, items };
     const book = new BookIndex(file);
     const continues = continuesOf(items);
     const r: BookReport = {
       source: source.id, problems: 0, quoted: 0, stubs: 0, resolved: 0, stubsResolved: 0, ranges: 0, split: 0, added: emptyKinds(),
-      linkedBy: { label: 0, group: 0, "after-example": 0, "one-concept": 0, words: 0, "section-name": 0 }, notAdded: 0, heldBack: [], readded: 0, unresolved: [], worked: 0, answered: 0, checkable: 0, unread: 0, figures: 0,
+      linkedBy: { label: 0, group: 0, "after-example": 0, "one-concept": 0, words: 0, "section-name": 0 }, notAdded: 0, heldBack: [], readded: 0, unresolved: [], worked: 0, answered: 0, checkable: 0, unread: 0, figures: 0, pictured: 0, pictures: 0, picturesMissing: 0,
       groupsEnded: items.filter((it, i) => raw.items[i]!.instruction !== undefined && it.instruction === undefined).length, continues: 0, tables: 0, mathFaults: [],
     };
     const places = conceptPlaces(graph, source.id);
     // A listed item a numbered concept names ("Example 2.1") is tied to that concept too: it is the very item.
     const pose = (base: Problem, it: SourceItem, id: string, added: boolean): Problem => {
       const named = added ? undefined : labelConcept(it, places);
-      const p = posedFrom(base, it, id, added, continues.get(it));
+      const p = posedFrom(base, it, id, added, has, continues.get(it));
       return named !== undefined && !p.concepts.includes(named) ? { ...p, concepts: [...p.concepts, named] } : p;
     };
     const mine = graph.problems.filter((p) => p.span?.source === source.id && !readd.has(p.id));
@@ -877,6 +912,10 @@ export function bookProblems(graph: Graph, books: readonly BookSource[], o: { ad
       if (p.answer.kind === "number" || p.answer.kind === "expr") r.checkable++;
       if (itemWork(it)?.unread === true) r.unread++;
       if (p.item?.figure === true) r.figures++;
+      const files = [...new Set([...p.statement, ...p.hints.flat(), ...p.solution].flatMap((b) => (b.kind === "figure" ? [b.file] : [])))];
+      if (files.length > 0) r.pictured++;
+      r.pictures += files.length;
+      r.picturesMissing += files.filter((f) => !has(f)).length;
       if (p.item?.context !== undefined) r.continues++;
       if (p.statement.some((b) => b.kind === "table")) r.tables++;
       for (const t of [...p.statement, ...p.hints.flat(), ...p.solution]) if (t.kind === "text") for (const f of mathFaults(t.text)) r.mathFaults.push({ id: p.id, ...f });
@@ -929,12 +968,12 @@ export function formatBookProblems(reports: readonly BookReport[]): string[] {
       + (r.readded > 0 ? " " + r.readded + " added by an earlier run were tied again." : ""));
     for (const h of r.heldBack) lines.push("  Held back: " + h.concept + " would take " + h.problems + " added problems from " + h.sections.length + " sections (" + h.sections.join(", ") + "); none added to it.");
     lines.push("  Unresolved: " + r.unresolved.length + " (" + unresolved([r]) + ").");
-    lines.push("  With the book's worked solution: " + r.worked + "; with its answer: " + r.answered + "; checkable here: " + r.checkable + " (" + r.unread + " expressions the math service would not read, left to a person). Needing the book's figure: " + r.figures + ". Formulas kvot cannot read: " + r.mathFaults.length + ".");
+    lines.push("  With the book's worked solution: " + r.worked + "; with its answer: " + r.answered + "; checkable here: " + r.checkable + " (" + r.unread + " expressions the math service would not read, left to a person). Showing the book's figures: " + r.pictured + " (" + r.pictures + " pictures, " + r.picturesMissing + " not in the media folder). Needing the book's figure: " + r.figures + ". Formulas kvot cannot read: " + r.mathFaults.length + ".");
     lines.push("  Groups ended where an exercise brings its own setup: " + r.groupsEnded + " exercises without the group's words; continuing the one before: " + r.continues + "; with a table: " + r.tables + ".");
   }
   lines.push("All books: " + sum((r) => r.stubsResolved) + " of " + sum((r) => r.stubs) + " stubs posed; " + sum((r) => r.ranges) + " ranges split into " + sum((r) => r.split) + "; " + sum(addedOf) + " added; "
     + sum((r) => r.notAdded) + " left out; " + sum((r) => r.heldBack.length) + " concepts held back; "
     + sum((r) => r.unresolved.length) + " unresolved (" + unresolved(reports) + "); " + sum((r) => r.worked) + " worked solutions, " + sum((r) => r.answered) + " answers, " + sum((r) => r.checkable) + " checkable; "
-    + sum((r) => r.figures) + " need the book's figure; " + sum((r) => r.mathFaults.length) + " formulas do not read.");
+    + sum((r) => r.pictured) + " show the book's figures (" + sum((r) => r.picturesMissing) + " of " + sum((r) => r.pictures) + " pictures not here); " + sum((r) => r.figures) + " need the book's figure; " + sum((r) => r.mathFaults.length) + " formulas do not read.");
   return lines;
 }

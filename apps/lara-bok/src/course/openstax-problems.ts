@@ -8,11 +8,16 @@
  * over). Problems an earlier run added are tied again by today's rules, so a course passed before
  * comes out as the course before any pass would. Run again, it finds nothing to change and writes
  * nothing. With dryRun it only reports.
+ *
+ * A book's figures are shown from its media folder (<book>/media beside the items file's web/, filled by
+ * "openstax media"): a problem whose figures are all there, named in the folder's manifest, is no longer marked as
+ * needing the book's figure; one whose figure is not there keeps the mark, and its page says the figure is not shown.
  */
 import { join } from "node:path";
 import { checkGraph, parseGraph, toJson } from "karta";
 import type { StateStore } from "../state.ts";
 import { readItemsFile } from "../openstax/source-items.ts";
+import { MANIFEST, mediaDirOfItems, readManifest } from "../openstax/media.ts";
 import { type BookSource, bookProblems, bookSections, conceptSections, formatBookProblems, problemSection, releaseHeld } from "../openstax/book-problems.ts";
 import { readCourseFile } from "./course.ts";
 import type { Held } from "./pieces.ts";
@@ -25,6 +30,8 @@ export const openstaxBackup = (file: string, day: string): string => file.replac
 
 export interface OpenstaxProblemsDeps {
   readText(path: string): Promise<string>;
+  /** The names in a folder (empty when it is not there): a book's media folder. Without it no figure counts as here. */
+  listDir?(path: string): Promise<string[]>;
   store: StateStore;
   now(): number;
 }
@@ -38,13 +45,19 @@ export async function openstaxProblemsCourse(dir: string, deps: OpenstaxProblems
   if (!parsed.ok) throw new Error("lara-bok: " + graphPath + " does not read as a graph: " + (parsed.faults[0]?.message ?? ""));
   const graph = parsed.value;
   const books: BookSource[] = [];
+  /** Each book's media files that are here: in its folder and named in its manifest. */
+  const here = new Map<string, Set<string>>();
   for (const b of course.books) {
     if (b.statementsFrom === undefined) continue;
     const file = readItemsFile(await deps.readText(join(dir, b.statementsFrom)), b.statementsFrom);
     // The graph's source carries the credit the course wrote; course.json's is the same book.
     books.push({ source: graph.sources.find((s) => s.id === b.source.id) ?? b.source, file });
+    const media = mediaDirOfItems(join(dir, b.statementsFrom));
+    const listed = deps.listDir === undefined ? [] : await deps.listDir(media);
+    const manifest = listed.includes(MANIFEST) ? readManifest(await deps.readText(join(media, MANIFEST)).catch(() => null)) : null;
+    here.set(b.source.id, new Set(manifest === null ? [] : listed.filter((n) => manifest.files[n] !== undefined)));
   }
-  const r = bookProblems(graph, books);
+  const r = bookProblems(graph, books, { media: (source, f) => here.get(source)?.has(f) ?? false });
   const heldPath = join(dir, "held.json");
   const heldText = await deps.store.read(heldPath);
   const heldDoc = heldText === null ? null : (JSON.parse(heldText) as { held?: Held[] } & Record<string, unknown>);

@@ -241,6 +241,12 @@ class Shape {
         this.str(b, "scene", at);
         this.str(b, "caption", at, true);
         break;
+      case "figure":
+        this.str(b, "file", at);
+        this.str(b, "alt", at);
+        this.str(b, "caption", at, true);
+        this.str(b, "number", at, true);
+        break;
       case undefined:
         break;
     }

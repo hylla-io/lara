@@ -246,7 +246,10 @@ exercise (the first keeps the id; the others get an id from their item); the boo
 one step at a time, and its answer a check where it is one number or one expression; the items the course never
 listed are added where a rule ties them to a concept for sure (same instruction group as a listed problem, the
 example right before a Try It or checkpoint, a section with one concept, or a concept name the item's words share),
-marked so a page lists them only on request; an item leaning on a figure is marked so practice picks it last.
+marked so a page lists them only on request; the book's figures are figure blocks where its texts stand them
+(statement, hints, solution); an item whose statement leans on a figure the course does not hold (its media file not
+in the book's media folder and named in its manifest, a picture left as words, or a figure named with none shown) is
+marked so practice picks it last.
 Formulas are mended where the source cut a bracket off (`openstax/math-edges.ts`, also used by the converter).
 It releases the thin-statement holds of the problems it posed, prints what it did by book, keeps the graph and
 `held.json` as they were in `.pre-openstax-problems.<day>.bak.json` beside them, and with `--dry-run` writes
@@ -276,7 +279,16 @@ extracted from the PDF loses the formulas; the source keeps them. `openstax/` re
   book's rule is reproduced: "precalculus" style counts examples, Try Its, figures, tables and section exercises again in
   each section, and the chapter's review exercises and practice test from 1; "calculus" style prints examples,
   checkpoints, figures, tables and numbered equations as chapter.n and counts exercises through the chapter, on into its
-  review exercises. Sections of another edition that shares the modules (`coreq-skills`) are left out.
+  review exercises. Sections of another edition that shares the modules (`coreq-skills`) are left out. A figure is kept
+  as a picture: a line `![alt](../media/<file>)` where it stands (in the Markdown with its number and caption under
+  it), and the item names it (`figures`: file, the book's alt text, caption, number). An item brings the figures its
+  words name ("Figure 3", a link) from the section's text, and a group's instruction the figure printed under it. A
+  picture in a table's cell stays words ("[image: …]").
+- `media.ts`: the media files the items show, fetched from the book's own public repository at the commit its record
+  names (`https://raw.githubusercontent.com/openstax/<repository>/<commit>/media/<file>`, nothing else), at most four
+  at a time with a generic User-Agent, tried again after a growing wait, each checked to be a JPEG, PNG or GIF by its
+  first bytes and at most 5 MB, under a total cap, written whole into `<book>/media/` with `manifest.json` (sha256 and
+  size of each). A stopped run resumes: a picture already in the folder is kept.
 - `check-numbers.ts`: checks those numbers against the old PDF text, where an item's first words survived.
 - `source-items.ts`: the items file, with the licence record: repository, commit, collection, licence as the
   collection states it, and the attribution OpenStax asks for ("Access for free at openstax.org").
@@ -285,13 +297,17 @@ extracted from the PDF loses the formulas; the source keeps them. `openstax/` re
 bun apps/lara-bok/src/openstax/cli.ts convert --bundle <repository folder> --collection precalculus-2e --style precalculus \
   --repository https://github.com/openstax/osbooks-college-algebra-bundle --commit <sha> --out <folder> [--pdf-text <old .txt>]
 bun apps/lara-bok/src/openstax/cli.ts use-source --library <course folder> --book <source id> --items <path from the course folder> [--join-held-by-rule]
+bun apps/lara-bok/src/openstax/cli.ts media --book <book folder> [--dry-run] [--section 1.1] [--max-total-mb <n>]
 ```
 
 `convert` writes `<slug>.md`, `<slug>.items.json` and `<slug>.source.json` and prints the coverage and, with
 `--pdf-text`, the numbering check. `use-source` sets the book's `statementsFrom` and its licence record from the items
 file (redistributable when the licence allows it), after copying course.json to `course.pre-openstax.bak.json`. A
 corrected licence record changes what stage B's replay accepts (no copy check), so the stages after the join ask again:
-`course plan` counts it. Fixtures: `fixtures/openstax/`, written for this repository.
+`course plan` counts it. `media` reads `<book>/web/<slug>.items.json` and fills `<book>/media/`; `--dry-run` lists what it
+would fetch and asks for nothing. lara-server serves a figure read-only from there (GET
+`/api/course/figure/<source id>/<sha>/<file>`, lara-server `course-figures.ts`). Fixtures: `fixtures/openstax/`, written
+for this repository.
 
 ## Command line
 

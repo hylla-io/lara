@@ -13,7 +13,11 @@ export const TUTOR_OFF = "The tutor is not switched on yet";
 /** The reason when a tutor model is chosen but cannot be used; the why goes to the server's log. */
 export const TUTOR_BROKEN = "The tutor cannot start on your Mac just now";
 
-/** karta's block, as sent: text, list, table, steps, math, quote or scene. */
+/**
+ * karta's block, as sent: text, list, table, steps, math, quote, scene or a book's figure. A figure is sent with the
+ * address its picture is served at (GET /api/course/figure/...), or src null when the picture is not on the Mac: the
+ * page then says the figure is not shown.
+ */
 export type CourseBlock =
   | { kind: "text"; text: string }
   | { kind: "list"; items: string[] }
@@ -21,7 +25,8 @@ export type CourseBlock =
   | { kind: "steps"; steps: string[] }
   | { kind: "math"; latex: string; display?: boolean }
   | { kind: "quote"; text: string; by?: string }
-  | { kind: "scene"; scene: string; caption?: string };
+  | { kind: "scene"; scene: string; caption?: string }
+  | { kind: "figure"; src: string | null; alt: string; caption?: string; number?: string };
 
 export const MASTERY_STATES = ["new", "learning", "mastered"] as const;
 export type MasteryState = (typeof MASTERY_STATES)[number];

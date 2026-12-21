@@ -280,9 +280,21 @@ export const FIGURE_SEE = "See the book.";
 export const NEEDS_FIGURE = "Needs the book's figure";
 /** A concept's closed group of its books' items the course did not list: opened only on request. */
 export const MORE_FROM_BOOKS = "More from your books";
-/** Whether a statement already says where a figure is not shown (a placeholder in its text). */
+/** Whether a statement already holds its figure: a figure block (shown, or its own note) or a placeholder in its text. */
 export const holdsFigure = (blocks: readonly object[]): boolean =>
-  blocks.some((b) => "kind" in b && b.kind === "text" && "text" in b && typeof b.text === "string" && splitFigures(b.text).some((p) => "figure" in p));
+  blocks.some((b) => "kind" in b && (b.kind === "figure" || (b.kind === "text" && "text" in b && typeof b.text === "string" && splitFigures(b.text).some((p) => "figure" in p))));
+
+/** The only address a figure's picture is loaded from: the course's figure route, a book, the sha and the file's name. */
+const FIGURE_PATH = /^\/api\/course\/figure\/[A-Za-z0-9._%-]{1,200}\/[0-9a-f]{16}\/[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.(?:jpe?g|png|gif)$/iu;
+/** A figure's address as the server sent it, when it is one of the course's figures; else null (the page then says the figure is not shown). */
+export const figurePath = (src: string | null | undefined): string | null => (typeof src === "string" && FIGURE_PATH.test(src) && !src.includes("..") ? src : null);
+/** A figure's name as the book prints it: "Figure 3"; "Figure" when it has no number. */
+export const figureName = (b: { readonly number?: string | undefined }): string => (b.number !== undefined && b.number.trim() !== "" ? "Figure " + b.number.trim() : "Figure");
+/** The words a figure's enlarge button says: what it does, then what the picture is. */
+export const figureOpenLabel = (b: { readonly alt: string; readonly number?: string | undefined }): string =>
+  "Enlarge " + figureName(b).toLowerCase() + (b.alt.trim() !== "" ? ": " + b.alt.trim() : "");
+/** The line the opened credit adds when the page shows the book's figures. */
+export const FIGURES_CREDIT = "Figures from the book.";
 
 /**
  * Course text split into plain words and LaTeX between $…$, $$…$$, \(…\) or \[…\]: the pages' one splitter (kvot

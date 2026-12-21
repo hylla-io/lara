@@ -10,8 +10,13 @@
  *       [--join-held-by-rule]
  *     Points a book of course.json at its items file (statementsFrom) and sets its licence record from the items file's
  *     licence, redistributable when the licence allows it. Writes course.json after a copy course.pre-openstax.bak.json.
+ *   bun apps/lara-bok/src/openstax/cli.ts media --book <book folder> [--dry-run] [--section 1.1] [--max-total-mb <n>]
+ *     The book's figures as files (media.ts): reads <book>/web/<slug>.items.json and fetches only the media files its
+ *     items show, from the book's own public repository at the commit its record names, into <book>/media/ with
+ *     manifest.json. --dry-run lists what it would fetch and asks for nothing; --section only that section's files.
  *
- * Reads and writes only the files named; sends nothing.
+ * convert and use-source read and write only the files named and send nothing; media asks the book's repository for
+ * its media files and nothing else.
  */
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
@@ -20,6 +25,8 @@ import { licenceAllowsRedistribution } from "karta";
 import { BOOK_STYLES, type BookStyle, convertBook, type ConvertedBook } from "./cnxml.ts";
 import { checkNumbers, type NumberCheck } from "./check-numbers.ts";
 import { ITEMS_FORMAT, licenceOfUrl, openstaxAttribution, readItemsFile, type SourceItemsFile, type SourceRecord } from "./source-items.ts";
+import { DEFAULT_MAX_TOTAL_BYTES, fetchMedia, type Http, mediaLines, nodeMediaFolder, realHttp } from "./media.ts";
+import { readdirSync } from "node:fs";
 
 function flags(args: readonly string[]): { rest: string[]; f: Record<string, string | true> } {
   const f: Record<string, string | true> = {};
@@ -79,6 +86,7 @@ export function coverageLines(b: ConvertedBook, check?: NumberCheck): string[] {
   const lines = [
     b.title + ": " + s.chapters + " chapters, " + s.modules + " modules" + (s.missing.length > 0 ? "; MISSING modules: " + s.missing.join(", ") : "") + "; " + s.otherEdition + " sections of another edition left out.",
     "Items: " + s.items.example + " examples, " + s.items["try-it"] + " Try Its, " + s.items.checkpoint + " checkpoints, " + s.items.exercise + " exercises.",
+    "Figures: " + s.figures.files + " media files kept as pictures, shown by " + s.figures.items + " items; " + s.figures.words + " pictures left as words (in a table's cell, or with no file).",
     "MathML: " + s.maths + " formulas, " + s.tally.converted + " elements converted; elements not converted (content kept): " + list(s.tally.elements)
       + "; characters with no LaTeX (kept as they are): " + list(s.tally.symbols) + "; approximated: " + list(s.tally.approximated) + ".",
     "CNXML elements with no rule (content kept): " + list(s.unhandled) + ".",
@@ -93,9 +101,32 @@ export function coverageLines(b: ConvertedBook, check?: NumberCheck): string[] {
   return lines;
 }
 
-export async function main(argv: readonly string[], print: (s: string) => void = console.log): Promise<number> {
+/** The network and the clock of the media command: real ones unless a test gives its own. */
+export interface MediaDeps {
+  http: Http;
+  sleep: (ms: number) => Promise<void>;
+}
+const realMediaDeps: MediaDeps = { http: realHttp, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
+
+export async function main(argv: readonly string[], print: (s: string) => void = console.log, mediaDeps: MediaDeps = realMediaDeps): Promise<number> {
   const [cmd, ...rest] = argv;
   const { f } = flags(rest);
+  if (cmd === "media") {
+    const book = need(f, "book");
+    const web = join(book, "web");
+    const names = existsSync(web) ? readdirSync(web).filter((n) => n.endsWith(".items.json")) : [];
+    if (names.length !== 1) throw new Error("lara-bok openstax: " + web + " must hold one items file (it holds " + names.length + ")");
+    const items = readItemsFile(await readFile(join(web, names[0]!), "utf8"), names[0]);
+    const mb = f["max-total-mb"];
+    const maxTotalBytes = typeof mb === "string" ? Number(mb) * 1024 * 1024 : DEFAULT_MAX_TOTAL_BYTES;
+    if (!Number.isFinite(maxTotalBytes) || maxTotalBytes <= 0) throw new Error("lara-bok openstax: --max-total-mb must be a positive number");
+    const section = typeof f.section === "string" ? f.section : undefined;
+    const dryRun = f["dry-run"] === true;
+    const r = await fetchMedia({ items, folder: nodeMediaFolder(join(book, "media")), ...mediaDeps, ...(section !== undefined ? { section } : {}), dryRun, maxTotalBytes, say: print });
+    print(items.source.title + (section !== undefined ? ", section " + section : "") + ": from " + items.source.repository + " at " + items.source.commit + ".");
+    for (const l of mediaLines(r, dryRun)) print(l);
+    return r.failed.length > 0 && !dryRun ? 1 : 0;
+  }
   if (cmd === "convert") {
     const style = need(f, "style");
     if (!(BOOK_STYLES as readonly string[]).includes(style)) throw new Error("lara-bok openstax: --style must be one of " + BOOK_STYLES.join(", "));
@@ -132,7 +163,7 @@ export async function main(argv: readonly string[], print: (s: string) => void =
     print(id + ": " + before + " -> " + JSON.stringify(entry.source) + "; statementsFrom " + itemsPath + (f["join-held-by-rule"] === true ? "; joinHeldByRule true" : "") + ". The old course.json is in " + backup + ".");
     return 0;
   }
-  print("lara-bok openstax: give convert or use-source (see the head of this file)");
+  print("lara-bok openstax: give convert, use-source or media (see the head of this file)");
   return 2;
 }
 

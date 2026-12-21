@@ -4,7 +4,7 @@
  * hints to POST /api/course/hint; the server never sends an answer value, so none is shown before
  * it is earned. Course text goes in as text, never as HTML.
  */
-import type { AnswerReply, CourseBlock, GameBody, ProblemBody, SetSource } from "lara-delat";
+import type { AnswerReply, CourseBlock, CreditView, GameBody, ProblemBody, SetSource } from "lara-delat";
 import { blocksView, figureNote } from "./content-views.ts";
 import { API_COURSE_ANSWER, API_COURSE_HINT, holdsFigure, answerInput, asAnswer, asHint, bookPlace, GAME_WORDS, hintsLeft, nextRoute, routeHash, sendFailure, tutorHref, verdictWords } from "./course-data.ts";
 import { el, postJson } from "./dom.ts";
@@ -52,7 +52,8 @@ function verdictBox(onRight: () => void = () => undefined): { box: HTMLElement; 
 }
 
 /** A hint button that asks for the next stored hint, and the hints so far. */
-function hintsBox(body: (n: number) => Record<string, unknown>, count: number, ctx: WorkContext): HTMLElement | null {
+/** book: the credit of the book a problem's hints come from, for a figure's note. */
+function hintsBox(body: (n: number) => Record<string, unknown>, count: number, ctx: WorkContext, book: CreditView | null = null): HTMLElement | null {
   if (count <= 0) return null;
   let shown = 0;
   const list = el("div", { class: "hints" });
@@ -72,7 +73,7 @@ function hintsBox(body: (n: number) => Record<string, unknown>, count: number, c
     status.textContent = "";
     shown = hint.n + 1;
     ctx.changed();
-    list.append(el("div", { class: "card sunk hint" }, [el("p", { class: "small muted", text: "Hint " + shown + " of " + hint.hintCount }), ...blocksView(hint.hint)]));
+    list.append(el("div", { class: "card sunk hint" }, [el("p", { class: "small muted", text: "Hint " + shown + " of " + hint.hintCount }), ...blocksView(hint.hint, book)]));
     ctx.say("Hint " + shown + " of " + hint.hintCount + ".");
     if (shown >= hint.hintCount) button.remove();
     else left.textContent = hintsLeft(hint.hintCount, shown);
@@ -223,7 +224,7 @@ export function drawProblem(p: ProblemBody, ctx: WorkContext): Node[] {
     }
     out.push(form, verdict.box);
   }
-  const hints = hintsBox((n) => ({ problem: p.id, n }), p.hintCount, ctx);
+  const hints = hintsBox((n) => ({ problem: p.id, n }), p.hintCount, ctx, p.book?.credit ?? null);
   if (hints) out.push(hints);
   if (ctx.tutorOn) out.push(el("div", { class: "btns sect" }, [el("a", { class: "btn", text: "Ask the tutor about it", attrs: { href: tutorHref({ problem: p.id }) } })]));
   return out;

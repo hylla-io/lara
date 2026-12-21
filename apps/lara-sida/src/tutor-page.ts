@@ -14,6 +14,8 @@ import { API_COURSE_GRAPH, asCourse, asGraph, asProblem, courseHref, routePath, 
 import { announce, el, getJson, must, postJson } from "./dom.ts";
 import { fitDisplayMath, inlineMathNodes } from "./math-inline.ts";
 import { pieceNode, type ReplyNames } from "./tutor-blocks.ts";
+import { creditBox } from "./credit-view.ts";
+import { notYetCredited } from "./credit-data.ts";
 import { mountShell } from "./shell.ts";
 import { inApplet, needsMacWords } from "./transport.ts";
 import { appletParts } from "./applet-boot.ts";
@@ -89,11 +91,14 @@ function devicePlace(): DevicePlace {
   return { kind: p.kind, id: p.id, title: p.kind === "unit" ? placeTitle : (titles.get(p.id) ?? null) };
 }
 
-function turnNode(t: Turn, last: boolean): HTMLLIElement {
+function turnNode(t: Turn, last: boolean, credited: Set<string>): HTMLLIElement {
   if (t.who === "you") return el("li", { class: "msg you" }, [el("div", { class: "who", text: "You" }), el("div", { class: "body" }, inlineMathNodes(t.text))]);
   const hints = t.blocks.filter((b) => b.kind === "hint").length;
   const pieces = tutorPieces(t.blocks, { concept: (id) => titles.get(id), book: (id) => books.get(id) });
   const body = el("div", { class: "body" }, pieces.map((p) => pieceNode(p, hints, replyNames)));
+  // The books it points at or quotes, credited once on the page: a book an earlier answer credited is not said again.
+  const credit = creditBox(notYetCredited(t.credits ?? [], credited), "pointer");
+  if (credit !== null) body.append(credit);
   if (last && on) {
     const asks = followUps(t, about).map((f, i) => {
       const b = el("button", { class: "btn", text: f.label, attrs: { type: "button" } });
@@ -125,7 +130,8 @@ function drawGoes(): void {
 function drawThread(): void {
   // A question asked again with the same answer shows once.
   const shown = distinctTurns(turns);
-  thread.replaceChildren(...shown.map((t, i) => turnNode(t, i === shown.length - 1)));
+  const credited = new Set<string>();
+  thread.replaceChildren(...shown.map((t, i) => turnNode(t, i === shown.length - 1, credited)));
   requestAnimationFrame(() => fitDisplayMath(thread));
   thread.hidden = turns.length === 0;
   // Off, the one sentence says why and stays; on, the lede goes once there is a conversation.
@@ -231,7 +237,7 @@ async function send(question: string): Promise<void> {
   }
   box.value = "";
   drawExplain();
-  const answered: Turn = { who: "tutor", blocks: reply.blocks, hintLevel: reply.hintLevel, gaveAnswer: reply.gaveAnswer };
+  const answered: Turn = { who: "tutor", blocks: reply.blocks, hintLevel: reply.hintLevel, gaveAnswer: reply.gaveAnswer, ...(reply.credits !== undefined ? { credits: reply.credits } : {}) };
   turns.push(answered);
   const words = costWords(reply.cost);
   fresh = words === null ? null : { turn: answered, words };

@@ -34,6 +34,29 @@ export interface MasteryView {
   due: number | null;
 }
 
+/**
+ * Who to credit for a book's text and under what terms, as its licence record states them (karta's Source, filled
+ * by lara-bok course credit). A field not recorded is null: a page shows "Licence not recorded" for an unknown
+ * licence and never invents a name or an address. Sent only for a book whose licence asks for credit: not for his
+ * own private book, nor Lära's own text.
+ */
+export interface CreditView {
+  /** The source id. */
+  book: string;
+  title: string;
+  authors: string[];
+  publisher: string | null;
+  /** karta's licence id: "cc-by-nc-sa", "public-domain", "unknown"… */
+  licence: string;
+  /** The licence's full name, as the book states it. */
+  licenceName: string | null;
+  licenceUrl: string | null;
+  /** The book's own address. */
+  url: string | null;
+  /** What was changed in turning the book into the course's text: "Converted from CNXML to Markdown with LaTeX…". */
+  changes: string | null;
+}
+
 /** Where a concept or a reading is in a book. */
 export interface BookRef {
   /** The source id. */
@@ -42,6 +65,8 @@ export interface BookRef {
   section: string | null;
   /** The book's title. */
   title: string;
+  /** The book's credit, on a concept's and a problem's page (not on a unit's readings); absent when it asks for none. */
+  credit?: CreditView;
 }
 
 export interface ProblemRef {
@@ -108,7 +133,8 @@ export const GAME_FORMS = ["what-does-this-need", "spot-the-wrong-step", "match-
 export type GameForm = (typeof GAME_FORMS)[number];
 
 export interface CourseView extends CourseHead {
-  books: { id: string; title: string; built: boolean }[];
+  /** credit: as BookRef's, so a tutor's pointer to a book can credit it. */
+  books: { id: string; title: string; built: boolean; credit?: CreditView }[];
   tracks: TrackLine[];
   /** Tracks of the plan with nothing in them yet, because their books are not read. */
   waiting: number;
@@ -194,6 +220,8 @@ export interface TrackView extends CourseHead {
     /** A fun track's problems by topic, most problems first: a second view of the same problems. Absent for a teaching track. */
     topics?: TopicGroupView[];
     topicless?: TopiclessView;
+    /** The books whose ideas the track's gists are written from, each once: its walk and surprise credit them. */
+    credits?: CreditView[];
   } | null;
 }
 
@@ -241,6 +269,12 @@ export interface ProblemBody {
   answer: { kind: string; options?: { id: string; blocks: CourseBlock[] }[] };
   hintCount: number;
   book: BookRef | null;
+  /**
+   * A book's problem posed in the book's own words: where it is in the book ("section 1.1, Example 7"). Its credit is
+   * the page's credit line, so the statement holds no attribution of its own. Absent when Lära wrote the statement
+   * from the book.
+   */
+  quoted?: { where: string };
   done: boolean;
   tries: number;
   /** A problem set's problem: its source, and where its statement was read. */
@@ -295,7 +329,8 @@ export type TutorBlockView =
   | { kind: "unsure"; text: string }
   | { kind: "remember"; note: string; text: string; conceptId?: string; noteId?: string };
 
-export type TutorReplyView = { on: true; blocks: TutorBlockView[]; hintLevel: number; gaveAnswer: boolean; cost?: CostView } | { on: false; reason: string };
+/** credits: the books the reply points at or quotes (a problem's statement), each once; absent when none asks for credit. */
+export type TutorReplyView = { on: true; blocks: TutorBlockView[]; hintLevel: number; gaveAnswer: boolean; cost?: CostView; credits?: CreditView[] } | { on: false; reason: string };
 
 /**
  * What model calls cost, from the tutor's ledger (data/ledger-tutor.jsonl), never estimated: usd is the sum of the
@@ -319,6 +354,8 @@ export interface TutorTurnView {
   blocks: TutorBlockView[];
   hintLevel: number;
   gaveAnswer: boolean;
+  /** As TutorReplyView's. */
+  credits?: CreditView[];
 }
 
 /** GET /api/tutor: whether the tutor can be asked, and the kept conversation, oldest first. */

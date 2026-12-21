@@ -8,6 +8,7 @@ import type { AnswerReply, CourseBlock, GameBody, ProblemBody, SetSource } from 
 import { blocksView } from "./content-views.ts";
 import { API_COURSE_ANSWER, API_COURSE_HINT, answerInput, asAnswer, asHint, bookPlace, GAME_WORDS, hintsLeft, nextRoute, routeHash, sendFailure, tutorHref, verdictWords } from "./course-data.ts";
 import { el, postJson } from "./dom.ts";
+import { creditBox } from "./credit-view.ts";
 import { API_COURSE_LEAN, CHECK_WITH_LEAN, CLAIM_HINT, CLAIM_LABEL, claimResult, leanBody } from "./proof-lean.ts";
 import { inApplet, macReachable, NEEDS_MAC, onMacChange } from "./transport.ts";
 
@@ -149,9 +150,12 @@ export function drawProblem(p: ProblemBody, ctx: WorkContext): Node[] {
   const heading = el("h1", { text: problemHeading(p), attrs: { id: titleId, tabindex: "-1" } });
   const head = el("div", { class: "head problem-head" }, [heading, ...(p.done ? [el("span", { class: "mark ok", text: "done" })] : [])]);
   // A set problem's source is said once, under the statement; a book's problem names its book there too.
-  const bookLine = !p.from && p.book ? [el("p", { class: "small muted problem-from", text: "From " + (p.book.section ? p.book.title + ", " + bookPlace(p.book.section.split(" / ").pop() ?? null) : p.book.title) })] : [];
+  // A book's problem is credited once, by its credit line: in the book's own words, or written by Lära from it.
+  const place = p.book?.section ? bookPlace(p.book.section.split(" / ").pop() ?? null) : "";
+  const credit = !p.from && p.book?.credit ? creditBox([p.book.credit], p.quoted ? "quoted" : "based", p.quoted?.where ?? (place !== "" ? place : null)) : null;
+  const bookLine = credit !== null ? [credit] : !p.from && p.book ? [el("p", { class: "small muted problem-from", text: "From " + (place !== "" ? p.book.title + ", " + place : p.book.title) })] : [];
   const card = el("section", { class: "index problem-card plain", attrs: { "aria-labelledby": titleId } }, [
-    el("div", { class: "q" }, [...(p.from ? setStatement(p.statement, p.from) : blocksView(p.statement)), ...bookLine]),
+    el("div", { class: "q" }, [...(p.from ? setStatement(p.statement, p.from) : blocksView(p.statement, p.book?.credit ?? null)), ...bookLine]),
   ]);
   const out: Node[] = [head, card];
   let checkButton: HTMLElement | null = null;

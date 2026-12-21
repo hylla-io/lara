@@ -18,6 +18,7 @@ import { demoScenes, demoScenesFor, type FrameKind } from "@hylla-io/paj/demo";
 import { explainerScene, explainerSteps } from "@hylla-io/paj/explainer";
 import { asConcept, asProblem, courseHref, routePath } from "./course-data.ts";
 import { announce, el, getJson, must, postJson } from "./dom.ts";
+import { creditBox } from "./credit-view.ts";
 import {
   API_EXPLAINERS, API_EXPLAINERS_MAKE, asExplainerList, asKeptExplainer, EXPLAINER_VIEWS, type ExplainerView, type KeptExplainer, keptHash, listLede, MAKE_COST, makeBody, makeFailure, madeWords,
   type MakeAsk, MAKING, NONE_YET, type PajRoute, parsePajHash, type DeviceAskPlace, deviceExplainerId, deviceKeepBody, sendOutcome, waitingWords,
@@ -280,6 +281,8 @@ function setTitle(title: string | null): void {
 /** The stage, with a scene: the demo's or a kept explainer's. */
 function showStage(scene: Scene, moved: boolean, steps: readonly Scene[] | null = null, voiceFor: { readonly explainer?: string; readonly makeNow?: boolean } = {}): void {
   stageView.hidden = false;
+  // A kept explainer's credit is put back after; any other scene has none.
+  for (const old of stageView.querySelectorAll(".xr-credit")) old.remove();
   currentSteps = steps;
   stepsUnvoiced = steps;
   stageView.setAttribute("aria-label", "Explainer: " + plainTitle(scene.title));
@@ -373,6 +376,9 @@ function readNode(x: KeptExplainer): void {
     );
   }
   more.push(el("p", { class: "small muted xr-made", text: (x.question !== null ? "You asked: " + x.question + " · " : "") + "Made " + madeWords(x.madeAt, Date.now()) + " by " + humanWho(x.model) }));
+  // The books it is made from, credited once, quietly, last.
+  const credit = creditBox(x.sources ?? [], "explainer");
+  if (credit !== null) more.push(credit);
   readMore.replaceChildren(...more);
 }
 
@@ -438,6 +444,12 @@ async function showKept(id: string, as: ExplainerView, moved: boolean, mine0: nu
   voiceAfterMake = null;
   stepIdeas = doc.doc.steps.map((s) => ({ idea: s.idea, ...(s.title !== undefined ? { title: s.title } : {}), wordsOnStage: s.scene === undefined }));
   showStage(explainerScene(doc.doc, { frame: frameNow() }), moved, explainerSteps(doc.doc, { frame: frameNow() }), id.startsWith(DEVICE_EXPLAINER_PREFIX) ? {} : { explainer: id, makeNow });
+  // Under the player: the books it is made from, one quiet line that opens to their credit.
+  const credit = creditBox(doc.sources ?? [], "explainer");
+  if (credit !== null) {
+    credit.classList.add("xr-credit");
+    stageView.insertBefore(credit, stageCost);
+  }
   showMadeCost(id, stageCost);
 }
 

@@ -10,7 +10,8 @@ import { mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { explainerText, validateExplainer, type ExplainerDoc } from "@hylla-io/paj/explainer";
 import type { Graph } from "karta";
-import { COURSE_NOT_BUILT, type CostView, isRecord, TUTOR_OFF } from "lara-delat";
+import { COURSE_NOT_BUILT, type CostView, type CreditView, isRecord, TUTOR_OFF } from "lara-delat";
+import { explainerCredits, readCredits } from "./credit.ts";
 import { askForExplainer, checkAgainstCourse, joinKnownIdeas, type MakeOutcome } from "lara-larare";
 import type { Model } from "uttag";
 import type { ExplainerSearchDoc } from "./search.ts";
@@ -40,6 +41,8 @@ export interface ExplainerRecord {
   readonly doc: ExplainerDoc;
   /** Its narration, once one is made: the narration's id, its voice and the sentences it was made for. */
   readonly voice?: ExplainerVoiceRef;
+  /** The books it is made from, as their credit (credit.ts explainerCredits), kept as made; absent when none asks for credit. */
+  readonly sources?: readonly CreditView[];
 }
 
 /** The narration kept with an explainer (narration-route.ts VoiceRef). */
@@ -77,7 +80,8 @@ export function parseRecord(text: string | null): ExplainerRecord | null {
   const doc = validateExplainer(v.doc);
   if (!doc.ok) return null;
   const voice = readVoiceRef(v.voice);
-  return { v: 1, id: v.id, madeAt: v.madeAt, model: v.model, for: { place: place.place, question: question as string | null }, doc: doc.value, ...(voice === null ? {} : { voice }) };
+  const sources = readCredits(v.sources);
+  return { v: 1, id: v.id, madeAt: v.madeAt, model: v.model, for: { place: place.place, question: question as string | null }, doc: doc.value, ...(voice === null ? {} : { voice }), ...(sources.length > 0 ? { sources } : {}) };
 }
 
 /** Where the records live: one file each. Tests pass a memory one. */
@@ -222,9 +226,12 @@ export function createExplainersRoute(deps: ExplainersDeps): ExplainersRoute {
     if (!isExplainerId(id)) return refuse(404, "not-found", "no explainer has this id");
     const read = parseRecord(await deps.files.read(id));
     if (read === null) return refuse(404, "not-found", "no explainer has this id");
-    const r = joined(read, await deps.graph());
+    const graph = await deps.graph();
+    const r = joined(read, graph);
     const names = await titles();
-    return json(200, { v: 1, explainer: { ...r, concepts: r.doc.concepts.map((c) => ({ id: c, title: names.get(c) ?? c })) } });
+    // One kept before explainers kept their sources is credited from the course as it is now; the file stays as it was.
+    const sources = r.sources ?? (graph === null ? [] : explainerCredits(graph, r.doc.concepts, r.for.place !== null && "problem" in r.for.place ? r.for.place.problem : null));
+    return json(200, { v: 1, explainer: { ...r, concepts: r.doc.concepts.map((c) => ({ id: c, title: names.get(c) ?? c })), ...(sources.length > 0 ? { sources } : {}) } });
   };
 
   const make = async (raw: string): Promise<Response> => {
@@ -266,7 +273,10 @@ export function createExplainersRoute(deps: ExplainersDeps): ExplainersRoute {
       deps.log("lara-server: an explainer failed its check twice: " + outcome.problems.slice(0, 5).join("; "));
       return refuse(422, "not-made", NOT_MADE);
     }
-    const record: ExplainerRecord = { v: 1, id: deps.newId(), madeAt: deps.now(), model: outcome.model, for: { place: asked.place, question }, doc: outcome.doc };
+    const sources = explainerCredits(graph, outcome.doc.concepts, asked.place !== null && "problem" in asked.place ? asked.place.problem : null);
+    const record: ExplainerRecord = {
+      v: 1, id: deps.newId(), madeAt: deps.now(), model: outcome.model, for: { place: asked.place, question }, doc: outcome.doc, ...(sources.length > 0 ? { sources } : {}),
+    };
     await deps.files.write(record.id, JSON.stringify(record) + "\n");
     deps.changed?.();
     return json(200, { on: true, explainer: summary(record, await titles()), placeKey: keyOfPlace(asked.place), ...(cost !== null ? { cost } : {}) });
@@ -297,7 +307,8 @@ export function createExplainersRoute(deps: ExplainersDeps): ExplainersRoute {
     const checked = graph === null ? validateExplainer(body.doc) : checkAgainstCourse(body.doc, graph);
     if (!checked.ok) return refuse(422, "not-made", NOT_MADE);
     const doc = "doc" in checked ? checked.doc : checked.value;
-    const record: ExplainerRecord = { v: 1, id, madeAt, model, for: { place: place.place, question: question as string | null }, doc };
+    const sources = graph === null ? [] : explainerCredits(graph, doc.concepts, place.place !== null && "problem" in place.place ? place.place.problem : null);
+    const record: ExplainerRecord = { v: 1, id, madeAt, model, for: { place: place.place, question: question as string | null }, doc, ...(sources.length > 0 ? { sources } : {}) };
     const had = await deps.files.read(id);
     if (had !== null) {
       const old = parseRecord(had);

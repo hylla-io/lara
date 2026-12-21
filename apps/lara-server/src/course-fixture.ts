@@ -16,7 +16,13 @@ export function courseGraph(): Graph {
   const by = [{ by: "source" as const, id: "calc" }];
   return {
     format: "karta", version: 1,
-    sources: [{ id: "calc", title: "A Calculus Book", authors: ["A. Author"], licence: "public-domain", redistributable: true }],
+    // A made-up book under a licence that asks for credit, with the credit lara-bok course credit writes: every page
+    // that shows its text must credit it (the browser's credit step checks each).
+    sources: [{
+      id: "calc", title: "A Calculus Book", authors: ["A. Author"], licence: "cc-by-sa", redistributable: true, publisher: "Made-up Press",
+      licenceName: "Creative Commons Attribution-ShareAlike 4.0 International", licenceUrl: "https://creativecommons.org/licenses/by-sa/4.0/",
+      url: "https://example.org/a-calculus-book", changes: "Made up for Lära's tests; nothing in it is taken from a real book.",
+    }],
     concepts: [
       concept("c/function", "Function", "A rule giving one output for each input.", "1.1 Functions"),
       concept("c/limit", "Limit", "The value a function approaches near a point.", "1.2 Limits"),
@@ -29,7 +35,14 @@ export function courseGraph(): Graph {
     ],
     problems: [
       {
-        id: "p/limit-1", statement: [{ kind: "text", text: "Find the limit of 2x as x goes to 3." }], concepts: ["c/limit"], difficulty: 2,
+        // Posed in the book's own words, as lara-bok's statements-from-source writes it: its attribution last, and a
+        // figure the course does not hold.
+        id: "p/limit-1", redistributable: true, statement: [
+          { kind: "text", text: "Find the limit of 2x as x goes to 3." },
+          { kind: "text", text: "[image: The line y = 2x, rising through the origin.]" },
+          { kind: "text", text: "From A Calculus Book, section 1.2, exercise 1: \u201cA Calculus Book\u201d by A. Author (Made-up Press), https://example.org/a-calculus-book, licensed under Creative Commons Attribution-ShareAlike 4.0 International (https://creativecommons.org/licenses/by-sa/4.0/)." },
+        ],
+        concepts: ["c/limit"], difficulty: 2,
         answer: { kind: "number", value: 6, check: { method: "tolerance", absolute: 0.001 } },
         hints: [[{ kind: "text", text: "Put x = 3 in." }], [{ kind: "text", text: "Two times three." }]],
         solution: [{ kind: "text", text: "It is six." }], span: { source: "calc", chapter: "1 Limits", section: "1.2 Limits" },

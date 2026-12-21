@@ -121,25 +121,67 @@ function asLatex(run: string): string {
   return run.replace(/([_^])([A-Za-z0-9]{2,})/gu, "$1{$2}");
 }
 
-/** Bare markup in plain words put between $ signs; words and Unicode mathematics stay as they are. */
+const OPENS = "([{";
+const CLOSES = ")]}";
+/** Brackets a piece of text leaves open, and closes it has no opener for. */
+export function bracketBalance(s: string): { open: number; close: number } {
+  const stack: string[] = [];
+  let close = 0;
+  for (const ch of s) {
+    if (OPENS.includes(ch)) stack.push(ch);
+    else if (CLOSES.includes(ch)) {
+      if (stack.length > 0 && stack.at(-1) === OPENS[CLOSES.indexOf(ch)]) stack.pop();
+      else close++;
+    }
+  }
+  return { open: stack.length, close };
+}
+/** A run's sentence punctuation at its end, and a closing bracket there that closes nothing in it: "x_1=2.)" ends ".)". */
+function splitTail(run: string): { body: string; tail: string } {
+  let body = run;
+  while (body.length > 0) {
+    const last = body.at(-1)!;
+    if (!".,;:!?".includes(last) && !(CLOSES.includes(last) && bracketBalance(body).close > 0)) break;
+    body = body.slice(0, -1);
+  }
+  return { body, tail: run.slice(body.length) };
+}
+/** How many words a run may take on either side to close its brackets: "C(n, k)=n!/(k!(n−k)!)" reaches back one. */
+const MAX_REACH = 6;
+
+/**
+ * Bare markup in plain words put between $ signs; words and Unicode mathematics stay as they are. A run never cuts a
+ * bracket pair: one that closes a bracket opened in the words before it ("C(n, k)=…") or opens one closed after it
+ * ("e^(ln x)") takes those words in, up to MAX_REACH words a side; when that does not balance it, the run is as found.
+ */
 function wrapBare(text: string): string {
   const t = text.split(/(\s+)/u);
   const space = (s: string | undefined): boolean => s !== undefined && /^\s+$/u.test(s);
-  const out: string[] = [];
+  const runs: [number, number][] = [];
   for (let i = 0; i < t.length; i++) {
     const tok = t[i]!;
-    if (tok === "" || space(tok) || !MATH_TOKEN.test(tok)) {
-      out.push(tok);
-      continue;
-    }
+    if (tok === "" || space(tok) || !MATH_TOKEN.test(tok)) continue;
     // A run: math tokens, and operators between them, joined by their spaces.
     let j = i;
     while (space(t[j + 1]) && t[j + 2] !== undefined && (MATH_TOKEN.test(t[j + 2]!) || (OPERATOR.test(t[j + 2]!) && t[j + 4] !== undefined && MATH_TOKEN.test(t[j + 4]!)))) j += 2;
-    const run = t.slice(i, j + 1).join("");
-    const tail = /[.,;:!?]+$/u.exec(run)?.[0] ?? "";
-    out.push("$" + asLatex(run.slice(0, run.length - tail.length)) + "$" + tail);
-    i = j;
+    let [a, z] = [i, j];
+    const body = (x: number, y: number): string => splitTail(t.slice(x, y + 1).join("")).body;
+    for (let k = 0; k < MAX_REACH && bracketBalance(body(a, z)).close > 0 && a - 2 >= (runs.at(-1)?.[1] ?? -1) + 1 && a - 2 >= 0; k++) a -= 2;
+    for (let k = 0; k < MAX_REACH && bracketBalance(body(a, z)).open > 0 && z + 2 < t.length; k++) z += 2;
+    const b = bracketBalance(body(a, z));
+    if (b.open > 0 || b.close > 0) [a, z] = [i, j];
+    runs.push([a, z]);
+    i = z;
   }
+  const out: string[] = [];
+  let at = 0;
+  for (const [a, z] of runs) {
+    out.push(t.slice(at, a).join(""));
+    const { body, tail } = splitTail(t.slice(a, z + 1).join(""));
+    out.push("$" + asLatex(body) + "$" + tail);
+    at = z + 1;
+  }
+  out.push(t.slice(at).join(""));
   return out.join("");
 }
 

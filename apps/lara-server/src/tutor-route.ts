@@ -16,6 +16,7 @@ import { COURSE_NOT_BUILT, isRecord, TUTOR_OFF, type TutorBlockView, type TutorR
 import { createTutor, fileNotesStore, parseTutorState, placeKey, type Tutor, type TutorState, type Where } from "lara-larare";
 import type { Model } from "uttag";
 import { privateTextFile, type TextFile } from "./files.ts";
+import { replyCredits } from "./credit.ts";
 import { type CostMeter, isExplainerCall, metered, todayCost } from "./spend.ts";
 import { whoWords } from "lara-delat";
 
@@ -160,17 +161,21 @@ function aboutOf(where: Where | undefined): Record<string, unknown> | null {
 }
 
 /** The kept turns of a saved session asked at one place (by its key), as a page draws them; none when it does not read. */
-export function keptTurns(saved: unknown, key = ""): TutorTurnView[] {
+export function keptTurns(saved: unknown, key = "", graph: Graph | null = null): TutorTurnView[] {
   const read = parseTutorState(saved, LEARNER);
   if (!read.ok) return [];
-  return read.state.turns.filter((x) => placeKey(x.where) === key).slice(-TURNS_SHOWN).map((x) => ({
-    question: x.question,
-    // A unit's or a note's place is not in lara-delat's view type yet; the page reads only concept and problem.
-    about: aboutOf(x.where) as TutorTurnView["about"],
-    blocks: x.blocks as TutorBlockView[],
-    hintLevel: x.hintLevel,
-    gaveAnswer: x.gaveAnswer,
-  }));
+  return read.state.turns.filter((x) => placeKey(x.where) === key).slice(-TURNS_SHOWN).map((x) => {
+    const credits = graph === null ? [] : replyCredits(graph, x.blocks, x.where?.kind === "problem" ? x.where.problemId : null);
+    return {
+      question: x.question,
+      // A unit's or a note's place is not in lara-delat's view type yet; the page reads only concept and problem.
+      about: aboutOf(x.where) as TutorTurnView["about"],
+      blocks: x.blocks as TutorBlockView[],
+      hintLevel: x.hintLevel,
+      gaveAnswer: x.gaveAnswer,
+      ...(credits.length > 0 ? { credits } : {}),
+    };
+  });
 }
 
 const json = (status: number, value: unknown): Response =>
@@ -210,7 +215,7 @@ export function createTutorRoute(deps: TutorRouteDeps): TutorRoute {
     const graph = await deps.graph();
     const reason = deps.make === null ? (deps.offReason ?? TUTOR_OFF) : graph === null ? COURSE_NOT_BUILT : null;
     // A turn is read only after the one being answered is kept.
-    const turns = await turn.then(async () => keptTurns(await saved(), keyOfPlace(asked.place)));
+    const turns = await turn.then(async () => keptTurns(await saved(), keyOfPlace(asked.place), graph));
     // The place's name, for a page that cannot read it from the graph (a unit's title is the plan's).
     const title = asked.place === null || graph === null ? null : "concept" in asked.place ? (graph.concepts.find((c) => c.id === (asked.place as { concept: string }).concept)?.title ?? null) : "unit" in asked.place ? ((await deps.unit?.((asked.place as { unit: string }).unit))?.title ?? null) : null;
     const today = await todayCost(deps.cost);
@@ -252,7 +257,10 @@ export function createTutorRoute(deps: TutorRouteDeps): TutorRoute {
       return refuse(503, "tutor", "The tutor could not answer just now. Try again in a moment.");
     }
     const cost = reply.cost;
-    return json(200, { on: true, blocks: reply.value.blocks as TutorBlockView[], hintLevel: reply.value.hintLevel, gaveAnswer: reply.value.gaveAnswer, ...(cost !== null ? { cost } : {}) } satisfies TutorReplyView);
+    const credits = replyCredits(graph, reply.value.blocks, where?.kind === "problem" ? where.problemId : null);
+    return json(200, {
+      on: true, blocks: reply.value.blocks as TutorBlockView[], hintLevel: reply.value.hintLevel, gaveAnswer: reply.value.gaveAnswer, ...(cost !== null ? { cost } : {}), ...(credits.length > 0 ? { credits } : {}),
+    } satisfies TutorReplyView);
   };
 
   return {

@@ -4,7 +4,8 @@
  * whether the tutor is on, and the conversation the server keeps, so leaving and coming back
  * loses nothing.
  */
-import type { CostView, TutorBlockView, TutorReplyView } from "lara-delat";
+import type { CostView, CreditView, TutorBlockView, TutorReplyView } from "lara-delat";
+import { asCredits } from "./credit-data.ts";
 import { courseHref } from "./course-data.ts";
 import { aboutCost, humanWho } from "lara-delat";
 
@@ -77,7 +78,8 @@ export function asTutorReply(v: unknown): TutorReplyView | null {
   if (v.on !== true || !Array.isArray(v.blocks)) return null;
   const blocks = v.blocks.filter((b): b is TutorBlockView => isObj(b) && typeof b.kind === "string" && KINDS.has(b.kind));
   const cost = asCost(v.cost);
-  return { on: true, blocks, hintLevel: typeof v.hintLevel === "number" ? v.hintLevel : 0, gaveAnswer: v.gaveAnswer === true, ...(cost !== null ? { cost } : {}) };
+  const credits = asCredits(v.credits);
+  return { on: true, blocks, hintLevel: typeof v.hintLevel === "number" ? v.hintLevel : 0, gaveAnswer: v.gaveAnswer === true, ...(cost !== null ? { cost } : {}), ...(credits.length > 0 ? { credits } : {}) };
 }
 
 /** A cost the server sent (lara-delat CostView), or null when it sent none or one that does not read. */
@@ -170,7 +172,7 @@ export function followUps(reply: { readonly hintLevel: number; readonly gaveAnsw
   return out;
 }
 
-export type Turn = { readonly who: "you"; readonly text: string } | { readonly who: "tutor"; readonly blocks: readonly TutorBlockView[]; readonly hintLevel: number; readonly gaveAnswer: boolean };
+export type Turn = { readonly who: "you"; readonly text: string } | { readonly who: "tutor"; readonly blocks: readonly TutorBlockView[]; readonly hintLevel: number; readonly gaveAnswer: boolean; readonly credits?: readonly CreditView[] };
 
 /** GET /api/tutor as the page uses it: on or not, the plain reason, and the kept turns in order. */
 export function asTutorState(v: unknown): { on: boolean; reason: string | null; turns: Turn[]; today: CostView | null } | null {
@@ -179,9 +181,9 @@ export function asTutorState(v: unknown): { on: boolean; reason: string | null; 
   const turns: Turn[] = [];
   for (const t of v.turns) {
     if (!isObj(t) || typeof t.question !== "string") continue;
-    const r = asTutorReply({ on: true, blocks: t.blocks, hintLevel: t.hintLevel, gaveAnswer: t.gaveAnswer });
+    const r = asTutorReply({ on: true, blocks: t.blocks, hintLevel: t.hintLevel, gaveAnswer: t.gaveAnswer, credits: t.credits });
     if (!r?.on) continue;
-    turns.push({ who: "you", text: t.question }, { who: "tutor", blocks: r.blocks, hintLevel: r.hintLevel, gaveAnswer: r.gaveAnswer });
+    turns.push({ who: "you", text: t.question }, { who: "tutor", blocks: r.blocks, hintLevel: r.hintLevel, gaveAnswer: r.gaveAnswer, ...(r.credits !== undefined ? { credits: r.credits } : {}) });
   }
   return { on: v.on, reason, turns, today: asCost(v.today) };
 }

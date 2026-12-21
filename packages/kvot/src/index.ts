@@ -15,5 +15,6 @@ export { roughGlyphs, type GlyphFont, type GlyphMetrics, type GlyphSource, type 
 export { layoutMath, type LayoutOptions, type MathLayout, type PlacedItem, type PlacedKind } from "./layout.ts";
 export { toSympy, type SympyOptions, type SympyResult } from "./sympy.ts";
 export { moneyAt, splitInlineMath, type InlinePart } from "./inline.ts";
+export { UNICODE_COMMANDS } from "./unicode.ts";
 export { textToSpeech, toSpeech, type SpeechLocale, type SpeechOptions, type SpeechStyle } from "./speech.ts";
 export { toMathML, type MathMLOptions } from "./mathml.ts";

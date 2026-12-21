@@ -121,3 +121,12 @@ Not built yet:
 ## Licence
 
 Apache License, Version 2.0. See `LICENSE` and `NOTICE`. The licence covers the code in this repository; books, notes and course data are never part of it.
+
+### Third-party content
+
+- The repository holds no book text. Course data is built on your own computer from books you hold, and stays there.
+- When you build from an OpenStax book, its text is under CC BY-NC-SA 4.0. Lära shows the credit the licence asks for
+  wherever the text appears: one quiet line that opens to the title, authors, licence link, book link and what was
+  changed. Other books are credited under the licence you record for each; an unknown one shows "Licence not recorded".
+- To add the credit to a course built before Lära carried it, with no model call: `bun apps/lara-bok/src/cli.ts course credit --library <course folder>`.
+- The test books under `apps/lara-bok/fixtures` were written for this repository and are dedicated to the public domain.

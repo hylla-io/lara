@@ -9,6 +9,7 @@ import type {
 } from "./tree.ts";
 import { serialise } from "./serialise.ts";
 import { ERROR_COMMAND, unescapeArg } from "./error-form.ts";
+import { UNICODE_SPACES, charAt, describeChar, readUnicode, type UnicodeRead } from "./unicode.ts";
 
 export interface ParseError {
   readonly message: string;
@@ -79,8 +80,16 @@ const AMBIGUOUS_DOUBT = 0.4;
 /** A run of bars longer than this is not re-read for an alternative, so marking stays cheap. */
 const MAX_AMBIGUOUS_SPAN = 200;
 
-type TokKind = "cmd" | "char" | "eof";
-interface Tok { readonly kind: TokKind; readonly value: string; readonly start: number; readonly end: number }
+/** "latex" is a Unicode character that stands for more than one token, such as ℝ for \\mathbb{R}: its value is that LaTeX. */
+type TokKind = "cmd" | "char" | "latex" | "eof";
+interface Tok {
+  readonly kind: TokKind;
+  readonly value: string;
+  readonly start: number;
+  readonly end: number;
+  /** Set when the token is a Unicode character read through UNICODE_COMMANDS. */
+  readonly uni?: UnicodeRead;
+}
 /** "arg" marks a one-token argument, such as \\frac\\mid: it stops nothing, and a bar in it is "divides" as in {\\mid}. */
 type CloserKind = "brace" | "right" | "plain" | "bar" | "cell" | "optarg" | "arg";
 interface Closer {
@@ -92,6 +101,9 @@ interface Closer {
   /** The fence follows a name, as in P(A|B): a bar inside reads as "given". */
   readonly given?: boolean;
 }
+
+/** An unknown one-capital command after an operand, as in A\\B: set difference, written with a bare backslash. */
+const SET_DIFFERENCE = /^\\[A-Z]$/;
 
 const OP_CHARS = new Set(["+", "-", "*", "/", "=", "<", ">", ":", ",", ";", "!", ".", "?"]);
 const isDigit = (c: string | undefined): boolean => c !== undefined && c >= "0" && c <= "9";
@@ -189,7 +201,7 @@ class Parser {
       const c = s[p];
       if (c === "%") {
         while (p < s.length && s[p] !== "\n") p++;
-      } else if (c === " " || c === "\t" || c === "\n" || c === "\r") {
+      } else if (c === " " || c === "\t" || c === "\n" || c === "\r" || (c !== undefined && UNICODE_SPACES.has(c))) {
         p++;
       } else break;
     }
@@ -205,12 +217,39 @@ class Parser {
     const p = this.skip(from);
     if (p >= s.length) return { kind: "eof", value: "", start: p, end: p };
     const c = s[p] ?? "";
-    if (c !== "\\") return { kind: "char", value: c, start: p, end: p + 1 };
+    if (c !== "\\") return c.charCodeAt(0) < 0x80 ? { kind: "char", value: c, start: p, end: p + 1 } : this.unicodeTok(p);
     if (p + 1 >= s.length) return { kind: "cmd", value: "\\", start: p, end: p + 1 };
     let q = p + 1;
     while (isLetter(s[q])) q++;
     if (q === p + 1) q = p + 2;
     return { kind: "cmd", value: s.slice(p, q), start: p, end: q };
+  }
+
+  /** A character beyond ASCII: what UNICODE_COMMANDS reads it as, or the character itself (a whole code point). */
+  private unicodeTok(p: number): Tok {
+    const u = readUnicode(this.src, p);
+    if (u === undefined) {
+      const c = charAt(this.src, p);
+      return { kind: "char", value: c, start: p, end: p + c.length };
+    }
+    const at = { start: p, end: u.end, uni: u };
+    switch (u.kind) {
+      case "token": return { kind: u.command ? "cmd" : "char", value: u.value, ...at };
+      case "script": return { kind: "char", value: u.mark, ...at };
+      case "primes": return { kind: "char", value: "'", ...at };
+      case "root": return { kind: "cmd", value: "\\sqrt", ...at };
+      case "latex": return { kind: "latex", value: u.latex, ...at };
+    }
+  }
+
+  /** LaTeX from the Unicode table, read on its own and spliced in; ok is false when it does not read. */
+  private reread(latex: string): { readonly items: MathNode[]; readonly ok: boolean } {
+    const inner = new Parser(latex);
+    inner.ids = this.ids;
+    inner.depth = this.depth + 1;
+    const tree = inner.parseTop();
+    this.ids = inner.ids;
+    return { items: [...tree.items], ok: inner.errors.length === 0 };
   }
 
   private take(): Tok {
@@ -358,10 +397,19 @@ class Parser {
 
   // Scripts
 
-  private attachScripts(base: MathNode, items: MathNode[]): void {
+  /**
+   * Scripts and primes after a base. Two repairs read what course text writes, where LaTeX itself stops: a second
+   * subscript joins the first (a_{x}_{y} reads as a_{x y}), and primes after a braced superscript are primes on the
+   * whole (x^{2}'' reads as {x^{2}}''). A prime after a bare superscript (x^2') and a second superscript stay errors:
+   * there the writer may have meant x'^2, or x^{a^b} rather than x^{ab}.
+   */
+  private attachScripts(first: MathNode, items: MathNode[]): void {
+    let base = first;
     let sub: MathNode | undefined;
     let sup: MathNode | undefined;
     let primes = 0;
+    let supBraced = false;
+    let subClean = false;
     const extra: ErrorNode[] = [];
     for (;;) {
       const t = this.peek();
@@ -372,19 +420,45 @@ class Parser {
       if (t.kind !== "char") break;
       if (t.value === "'") {
         this.take();
-        if (sup || base.kind === "bigop") extra.push(this.error("a prime must come before a superscript", t.start, t.end));
-        else primes++;
+        const count = t.uni?.kind === "primes" ? t.uni.count : 1;
+        if (base.kind === "bigop" || (sup && !supBraced)) {
+          extra.push(this.error("a prime must come before a superscript", t.start, t.end));
+        } else if (sup) {
+          const whole: MathNode = {
+            kind: "scripts", base, ...(sub ? { sub } : {}), sup, ...(primes > 0 ? { primes } : {}), id: this.id(),
+          };
+          base = { kind: "group", body: this.row([whole]), id: this.id() };
+          sub = undefined;
+          sup = undefined;
+          supBraced = false;
+          primes = count;
+        } else primes += count;
       } else if (t.value === "^" || t.value === "_") {
-        this.take();
         const errorsBefore = this.errors.length;
-        const arg = this.parseArg();
+        let braced = false;
+        let arg: MathNode;
+        if (t.uni?.kind === "script") {
+          this.take();
+          arg = this.uniScript(t, t.uni);
+        } else {
+          this.take();
+          braced = this.is(this.peek(), "char", "{");
+          arg = this.parseArg();
+        }
+        const clean = this.errors.length === errorsBefore;
         const taken = t.value === "^" ? sup : sub;
-        if (taken) {
+        if (taken && t.value === "_" && subClean && clean && sub) {
+          sub = this.row([...(sub.kind === "row" ? sub.items : [sub]), ...(arg.kind === "row" ? arg.items : [arg])]);
+        } else if (taken) {
           this.errors.length = errorsBefore;
           extra.push(this.error(t.value === "^" ? "double superscript" : "double subscript", t.start, this.pos));
+        } else if (t.value === "^") {
+          sup = arg;
+          supBraced = braced;
+        } else {
+          sub = arg;
+          subClean = clean;
         }
-        else if (t.value === "^") sup = arg;
-        else sub = arg;
       } else break;
     }
     if (!sub && !sup && primes === 0) items.push(base);
@@ -397,6 +471,13 @@ class Parser {
       });
     }
     items.push(...extra);
+  }
+
+  /** A run of Unicode superscript or subscript characters, such as ²³ or ₁₂: its LaTeX read as one argument. */
+  private uniScript(t: Tok, u: Extract<UnicodeRead, { kind: "script" }>): MathNode {
+    const { items, ok } = this.reread(u.body);
+    if (!ok) return this.error("unreadable " + (u.mark === "^" ? "superscript" : "subscript") + " characters", t.start, t.end);
+    return this.collapse(items);
   }
 
   /** One argument: a braced group (its row, collapsed when it holds one item) or one token. */
@@ -453,6 +534,11 @@ class Parser {
     const t = this.peek();
     if (t.kind === "char") return this.charAtom(t, items);
     if (t.kind === "cmd") return this.cmdAtom(t, items);
+    if (t.kind === "latex") {
+      this.take();
+      const { items: read, ok } = this.reread(t.value);
+      return ok ? this.collapse(read) : this.error("unreadable character " + describeChar(this.src.slice(t.start, t.end)), t.start, t.end);
+    }
     return this.error("unexpected end", t.start, t.end);
   }
 
@@ -490,7 +576,7 @@ class Parser {
     if (c === "}") return this.stray("unmatched }");
     if (c === ")" || c === "]") return this.stray("unmatched " + c);
     if (c === "&") return this.stray("& outside a matrix or alignment");
-    return this.stray("unexpected character " + c);
+    return this.stray("unexpected character " + describeChar(c));
   }
 
   private cmdAtom(t: Tok, items: readonly MathNode[]): MathNode | null {
@@ -533,6 +619,7 @@ class Parser {
       const den = this.parseArg();
       return { kind: "frac", style: name as FracStyle, num, den, id: this.id() };
     }
+    if (t.uni?.kind === "root") return this.unicodeRoot(t.uni.index);
     if (v === "\\sqrt") return this.sqrt();
     if (v === "\\left") return this.sizedFence(items);
     if (this.isStoredError(t)) return this.storedError();
@@ -582,7 +669,32 @@ class Parser {
       const raw = this.rawBraced("\\end");
       return this.error("\\end without \\begin", t.start, this.pos);
     }
+    if (SET_DIFFERENCE.test(v) && isOperand(lastSolid(items)) && lastSolid(items)?.kind !== "error") {
+      // A\B written for A \setminus B: the backslash is the sign, and the letter is read next as itself.
+      this.pos = t.start + 1;
+      return this.op("\\setminus");
+    }
     return this.stray(v === "\\" ? "lone backslash" : "unknown command " + v);
+  }
+
+  /**
+   * √x, √2.5, √(x+1), ∛8: a root over the next atom; a whole number, or the inside of round brackets, as one
+   * body, so √(x+1) is \sqrt{x+1}.
+   */
+  private unicodeRoot(index: string | undefined): MathNode {
+    this.take();
+    const at = index !== undefined ? { index: { kind: "number", value: index, id: this.id() } as MathNode } : {};
+    const t = this.peek();
+    let body: MathNode;
+    if (t.kind === "char" && isDigit(t.value)) {
+      body = this.charAtom(t, []) ?? this.error("missing argument", t.start, t.start);
+    } else if (this.is(t, "char", "(")) {
+      const fence = this.parseAtom([]) ?? this.error("missing argument", t.start, t.start);
+      body = fence.kind === "fenced" && fence.right === ")" ? this.collapse([...fence.body.items]) : fence;
+    } else {
+      body = this.parseArg();
+    }
+    return { kind: "sqrt", body, ...at, id: this.id() };
   }
 
   private op(written: string): MathNode {
@@ -750,6 +862,17 @@ class Parser {
     return { kind: "sqrt", body, ...(index ? { index } : {}), id: this.id() };
   }
 
+  /**
+   * A left brace whose closer never comes, over an array or other grid: the brace of cases, as course text writes
+   * f(x)=\\left\\{\\begin{array}…\\end{array} or \\{\\begin{array}…\\end{array} with no \\right. It is read as
+   * \\left\\{ … \\right. and so written back.
+   */
+  private casesBrace(left: string, items: readonly MathNode[], next: Tok): boolean {
+    if (left !== "\\{" || this.isStoredError(next)) return false;
+    const first = items.find((item) => item.kind !== "space");
+    return first !== undefined && (first.kind === "matrix" || first.kind === "align");
+  }
+
   private plainFence(left: string, before: readonly MathNode[]): MathNode {
     this.take();
     const given = (left === "(" || left === "[") && isName(before.at(-1));
@@ -760,6 +883,8 @@ class Parser {
     if (d !== undefined && CLOSE_DELIMS.has(d)) {
       this.take();
       right = d;
+    } else if (this.casesBrace(left, items, t)) {
+      return { kind: "fenced", left, right: ".", sized: true, body: this.row(items), id: this.id() };
     } else {
       this.missing(items, "missing closing delimiter for " + left, t.start);
     }
@@ -950,6 +1075,8 @@ class Parser {
         items.push(r);
         right = ".";
       }
+    } else if (this.casesBrace(left, items, t)) {
+      right = ".";
     } else {
       this.missing(items, "missing \\right", t.start);
     }

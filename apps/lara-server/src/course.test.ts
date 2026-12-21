@@ -7,6 +7,12 @@ import { courseFiles } from "lara-bok";
 import { memoryTextFile } from "./test-fakes.ts";
 
 const DAY = 86_400_000;
+/** The fixture book's credit, as the page reads it. */
+const calcCredit = {
+  book: "calc", title: "A Calculus Book", authors: ["A. Author"], publisher: "Made-up Press", licence: "cc-by-sa",
+  licenceName: "Creative Commons Attribution-ShareAlike 4.0 International", licenceUrl: "https://creativecommons.org/licenses/by-sa/4.0/",
+  url: "https://example.org/a-calculus-book", changes: "Made up for Lära's tests; nothing in it is taken from a real book.",
+};
 
 function setup(files = builtCourse(), progress = memoryTextFile()) {
   let clock = 1_000_000;
@@ -110,12 +116,32 @@ describe("the course", () => {
     expect(c).toMatchObject({
       id: "c/limit", title: "Limit", gist: "The value a function approaches near a point.",
       summary: "The value a function approaches near a point. It is the first idea of its section.",
-      books: [{ book: "calc", section: "1 Limits / 1.2 Limits", title: "A Calculus Book" }],
+      books: [{ book: "calc", section: "1 Limits / 1.2 Limits", title: "A Calculus Book", credit: calcCredit }],
       needs: [{ id: "c/function", title: "Function" }], opens: [{ id: "c/derivative", title: "Derivative" }],
       problems: [{ id: "p/limit-1", title: "Find the limit of 2x as x goes to 3.", done: false }],
       track: { id: "calculus-1", unit: "unit/calculus-1/1" },
     });
     expect(c.deep.map((b: { kind: string }) => b.kind)).toEqual(["text", "math"]);
+  });
+
+  test("a book that asks for credit is credited where its text is shown: a concept, a problem, a track, the books", async () => {
+    const { get } = setup();
+    // In the book's own words: the attribution block goes, the page's credit line says it with its place.
+    const p = (await get("/api/course/problem/" + encodeURIComponent("p/limit-1"))).body.problem;
+    expect(p.statement).toEqual([{ kind: "text", text: "Find the limit of 2x as x goes to 3." }, { kind: "text", text: "[image: The line y = 2x, rising through the origin.]" }]);
+    expect(p.quoted).toEqual({ where: "section 1.2, exercise 1" });
+    expect(p.book).toEqual({ book: "calc", section: "1 Limits / 1.2 Limits", title: "A Calculus Book", credit: calcCredit });
+    // A problem with no book has none; the track names its books once; the course lists each book's credit.
+    expect((await get("/api/course/problem/" + encodeURIComponent("p/deriv-1"))).body.problem.book).toBeNull();
+    expect((await get("/api/course/track/calculus-1")).body.track.credits).toEqual([calcCredit]);
+    expect((await get(API_COURSE)).body.books.map((b: { credit?: unknown }) => b.credit)).toEqual([calcCredit]);
+    // A unit's readings stay small: no credit on each.
+    expect((await get("/api/course/track/calculus-1")).body.track.units[0].readings[0].credit).toBeUndefined();
+  });
+
+  test("a problem's name leaves out a figure placeholder", () => {
+    expect(problemTitle([{ kind: "text", text: "Use the graph. [image: A parabola opening up.] Find its lowest point." }])).toBe("Use the graph. Find its lowest point.");
+    expect(problemTitle([{ kind: "text", text: "[Figure 2.3: Two circles.] Which is larger?" }])).toBe("Which is larger?");
   });
 
   test("the map has every concept and the edges of the kinds a map draws", async () => {

@@ -19,6 +19,7 @@ import { repairStatements, type StatementsOwed } from "./statements.ts";
 import { answersOfCallLog, type Tidied, tidyConcepts } from "./titles.ts";
 import { readItemsFile, type SourceItemsFile } from "../openstax/source-items.ts";
 import { applySourceStatements } from "../openstax/statements-from-source.ts";
+import { creditGraph, loadedCredits } from "./credit.ts";
 
 const parseJson = (text: string | null): unknown => {
   if (text === null) return undefined;
@@ -360,7 +361,8 @@ export async function runCourse(o: RunCourseOptions): Promise<CourseResult> {
   add(sonnetUsage, games.usage);
   held.push(...games.held);
 
-  const courseGraph = cur.graph ?? ready;
+  // Each book's credit rides with the graph to every page that shows its text (credit.ts).
+  const courseGraph = creditGraph(cur.graph ?? ready, loadedCredits(o.course)).graph;
   await o.store.write(files.graph, toJson(courseGraph));
   if (cur.curriculum !== null) await o.store.write(files.curriculum, JSON.stringify(cur.curriculum, null, 2) + "\n");
   await o.store.write(files.games, JSON.stringify(games.games, null, 2) + "\n");

@@ -14,10 +14,11 @@ import {
 } from "karta";
 import { courseFiles, likelyDamaged, publicGame, type PublicGame, type SetItem, TOPICS_SOURCE, yearCopyNote, type YearDamage, yearDamage } from "lara-bok";
 import {
-  type AnswerReply, type BookRef, type ConceptView, COURSE_NO_PLAN, COURSE_NOT_BUILT, type CourseBlock, type CourseHead, type CourseView,
+  type AnswerReply, type BookRef, type ConceptView, type CreditView, COURSE_NO_PLAN, COURSE_NOT_BUILT, type CourseBlock, type CourseHead, type CourseView,
   type GameBody, type GameKind, type GameView, type GraphView, type HintReply, isRecord, MAP_EDGE_KINDS, type MapEdgeKind, type MasteryView, type Named,
   type NextThing, type ProblemRef, type ProblemView, type SetSource, type TopicGroupView, type TopiclessView, type TopicProblemsView, TRACK_GROUPS, type TrackGroup, type TrackNext, type TrackView, type UnitRowsView, type UnitView,
 } from "lara-delat";
+import { creditsOf, quotedStatement } from "./credit.ts";
 import { privateTextFile, type TextFile } from "./files.ts";
 import { readSetEntries, type SetEntry, setTextOf, shownSetName, setTextReader, type SetTexts, sentenceCase, statementBlocks } from "./set-text.ts";
 import type { MathDoor } from "./math.ts";
@@ -333,6 +334,9 @@ function cutTitle(line: string): string {
   return line.length <= MAX_TITLE ? line : line.slice(0, MAX_TITLE - 1).trimEnd() + "…";
 }
 
+/** A statement's placeholder for a picture the course does not hold: "[image: …]", "[Figure 3: …]". */
+const FIGURE_PLACEHOLDER = /\[(?:image|figure(?:\s+[\w.\-]+)?)\s*:[^\]]*\]/giu;
+
 /** The start of a problem's statement as one plain line. */
 export function problemTitle(statement: readonly Block[]): string {
   const parts = statement.map((b) => {
@@ -345,7 +349,8 @@ export function problemTitle(statement: readonly Block[]): string {
       case "scene": return b.caption ?? "";
     }
   });
-  const line = parts.join(" ").replace(/\s+/g, " ").trim();
+  // A figure the course does not hold ("[image: …]") is no part of a name.
+  const line = parts.join(" ").replace(FIGURE_PLACEHOLDER, " ").replace(/\s+/g, " ").trim();
   return line.length <= MAX_TITLE ? line : line.slice(0, MAX_TITLE - 1).trimEnd() + "…";
 }
 
@@ -447,7 +452,8 @@ export function createCourse(deps: CourseDeps): Course {
     const ref = (id: string): ProblemRef => {
       const x = problems.get(id);
       const t = x === undefined ? null : setText(x);
-      if (x === undefined || t === null) return { id, title: problemTitle(x?.statement ?? []), done: done.has(id) };
+      // A problem in its book's own words is named by its words, not by the attribution after them.
+      if (x === undefined || t === null) return { id, title: problemTitle(x === undefined ? [] : (quotedStatement(x, x.span === undefined ? undefined : sources.get(x.span.source))?.statement ?? x.statement)), done: done.has(id) };
       const place = [x.span?.chapter, x.span?.section].filter((s): s is string => typeof s === "string" && s !== "").join(" · ");
       const printed = t.item?.title;
       return { id, title: cutTitle(printed !== undefined ? place + ": " + sentenceCase(printed) : place), done: done.has(id), set: t.entry.kind };
@@ -460,9 +466,12 @@ export function createCourse(deps: CourseDeps): Course {
       const damaged = t.item !== null && likelyDamaged(t.item.statement);
       return { statement, from: { title: shownSetName(t.entry.title), link: t.entry.link, copy: t.copy, file: t.file, ...(damaged ? { damaged: true } : {}) } };
     };
-    const bookRef = (source: string, chapter: string | null | undefined, section: string | null | undefined): BookRef => ({
-      book: source, section: sectionLine(chapter, section), title: sources.get(source)?.title ?? source,
-    });
+    const credits = creditsOf(graph);
+    /** With credit, as a concept's and a problem's page show the book: a unit's readings go without. */
+    const bookRef = (source: string, chapter: string | null | undefined, section: string | null | undefined, withCredit = false): BookRef => {
+      const credit = withCredit ? credits.get(source) : undefined;
+      return { book: source, section: sectionLine(chapter, section), title: sources.get(source)?.title ?? source, ...(credit !== undefined ? { credit } : {}) };
+    };
     const placeOf = (id: string): { track: Track; unit: Unit } | null => {
       for (const track of b.tracks ?? []) for (const unit of track.units) if (unit.concepts.includes(id)) return { track, unit };
       return null;
@@ -475,7 +484,7 @@ export function createCourse(deps: CourseDeps): Course {
       const year = yearsOf(first.entry.id, b.setTexts.get(first.entry.id) ?? null).get(first.item.year);
       return year === undefined ? null : yearCopyNote(year);
     };
-    return { now, concepts, problems, done, named, mastery, ref, setView, bookRef, placeOf, copyNote };
+    return { now, concepts, problems, sources, credits, done, named, mastery, ref, setView, bookRef, placeOf, copyNote };
   };
   type Look = ReturnType<typeof lookups>;
 
@@ -492,6 +501,16 @@ export function createCourse(deps: CourseDeps): Course {
     if (bytes <= (deps.topicsInlineBytes ?? TOPICS_INLINE_BYTES)) return { topics, topicless };
     const counted = <T extends { problems?: ProblemRef[] }>({ problems: _, ...rest }: T): Omit<T, "problems"> => rest;
     return { topics: topics.map(counted), topicless: counted(topicless) };
+  };
+
+  /** The credits of the books a track's ideas come from, each once, in the order first met. */
+  const trackCredits = (t: Track, look: Look): { credits?: CreditView[] } => {
+    const out = new Map<string, CreditView>();
+    for (const u of t.units) for (const id of u.concepts) for (const s of look.concepts.get(id)?.spans ?? []) {
+      const c = look.credits.get(s.source);
+      if (c !== undefined && !out.has(s.source)) out.set(s.source, c);
+    }
+    return out.size === 0 ? {} : { credits: [...out.values()] };
   };
 
   /** A unit's rows: its problems, readings and ties, and the note when its contest year is not whole in his copy. */
@@ -651,6 +670,8 @@ export function createCourse(deps: CourseDeps): Course {
       const { b, graph, p, look } = r;
       return {
         ...empty,
+        // Each book's credit, so a tutor's pointer to it can say it.
+        books: b.books.map((x) => { const credit = look.credits.get(x.id); return credit === undefined ? x : { ...x, credit }; }),
         tracks: (b.tracks ?? []).map((t) => ({ id: t.id, group: t.group, name: t.name, units: t.units.length, ...trackProgress(t, look) })),
         today: { next: nextThing(b, graph, p, look), reviews: dueReviews(graph, p, look).slice(0, MAX_REVIEWS_LISTED) },
         waiting: b.waiting,
@@ -692,7 +713,7 @@ export function createCourse(deps: CourseDeps): Course {
       const contest = t.group === "fun" && allProblems.some((x) => { const set = look.problems.get(x)?.local?.set; return set !== undefined && r.b.sets.get(set)?.kind === "olympiad"; });
       return {
         ...head(r.b),
-        track: { id: t.id, group: t.group, name: t.name, progress: progress.progress, units, totals, next: trackNext(t, look), ...(contest ? { contest: true } : {}), ...topicViews(t, look) },
+        track: { id: t.id, group: t.group, name: t.name, progress: progress.progress, units, totals, next: trackNext(t, look), ...(contest ? { contest: true } : {}), ...topicViews(t, look), ...trackCredits(t, look) },
       };
     },
     async unit(trackId, unitId) {
@@ -718,7 +739,7 @@ export function createCourse(deps: CourseDeps): Course {
       if (c === undefined) return null;
       const { graph, look } = r;
       // The topics' own list is no book of his: a topic node is in his books only where a book holds it.
-      const books = [...new Map(c.spans.filter((s: Span) => s.source !== TOPICS_SOURCE.id).map((s: Span) => { const x = look.bookRef(s.source, s.chapter, s.section); return [JSON.stringify(x), x] as const; })).values()];
+      const books = [...new Map(c.spans.filter((s: Span) => s.source !== TOPICS_SOURCE.id).map((s: Span) => { const x = look.bookRef(s.source, s.chapter, s.section, true); return [JSON.stringify(x), x] as const; })).values()];
       const at = look.placeOf(id);
       const edges = (dir: "from" | "to") => [...new Set(graph.edges.filter((e) => e.kind === "prereq" && e[dir === "from" ? "to" : "from"] === id).map((e) => e[dir]))].map(look.named);
       return {
@@ -752,13 +773,16 @@ export function createCourse(deps: CourseDeps): Course {
       if (x === undefined) return null;
       const a = x.answer;
       const set = r.look.setView(x);
+      // In the book's own words: the page's credit line names the book once, so the statement's attribution goes.
+      const quoted = set === null && x.span !== undefined ? quotedStatement(x, r.look.sources.get(x.span.source)) : null;
       return {
         ...head(r.b),
         problem: {
-          id, title: r.look.ref(id).title, statement: set?.statement ?? x.statement.map(sentBlock), concepts: x.concepts.map(r.look.named), difficulty: x.difficulty,
+          id, title: r.look.ref(id).title, statement: set?.statement ?? (quoted?.statement ?? x.statement).map(sentBlock), concepts: x.concepts.map(r.look.named), difficulty: x.difficulty,
           answer: a.kind === "choice" ? { kind: a.kind, options: a.options.map((o) => ({ id: o.id, blocks: o.blocks.map(sentBlock) })) } : { kind: a.kind },
           hintCount: x.hints.length,
-          book: x.span === undefined ? null : r.look.bookRef(x.span.source, x.span.chapter, x.span.section),
+          book: x.span === undefined ? null : r.look.bookRef(x.span.source, x.span.chapter, x.span.section, set === null),
+          ...(quoted !== null ? { quoted: { where: quoted.where } } : {}),
           done: r.look.done.has(id),
           tries: r.p.attempts.filter((t) => t.problem === id).length,
           ...(set !== null ? { from: set.from } : {}),

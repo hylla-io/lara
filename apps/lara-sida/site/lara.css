@@ -813,6 +813,9 @@ span.bmath{display:block}
 /* the voice's line sits in the player right under Play (explainer-voice-view.ts): Add voice, and More */
 .explainer .paj-player>.ev-line{order:3}
 .explainer .xr-cost{text-align:center;color:var(--stage-mute);margin:8px auto 0}
+/* Under the player, the credit takes the stage's own quiet colours. */
+.explainer .credit{width:100%;max-width:640px;margin:4px auto 0;color:var(--stage-mute);text-align:center}
+.explainer .credit>p{color:var(--stage-ink);text-align:left;margin-left:auto;margin-right:auto}
 /* a phone keeps the last two crumbs; the first one shown has no mark before it */
 @container app (max-width:599px){.crumbs li:nth-last-child(2):before{content:none}}
 /* explainers, the list: a title and one line each */
@@ -1075,6 +1078,13 @@ h1[tabindex="-1"]:focus,h2[tabindex="-1"]:focus,h3[tabindex="-1"]:focus{outline:
 .why{margin:var(--gap-1) 0 0}
 .why>summary{min-height:44px;display:inline-flex;align-items:center;cursor:pointer;color:var(--ink-2);text-decoration:underline;text-underline-offset:4px}
 .why>p{margin:var(--gap-1) 0 0;color:var(--ink-3);font-size:14px}
+/* A book's credit: one quiet line that opens to the full attribution (credit-view.ts). */
+.credit{margin:var(--gap-1) 0 0;font-family:var(--sans);font-size:14px;color:var(--ink-3)}
+.credit>summary{min-height:44px;display:inline-flex;align-items:center;cursor:pointer;list-style:none;text-decoration:underline dotted;text-underline-offset:4px}
+.credit>summary::-webkit-details-marker{display:none}
+.credit>p{margin:var(--gap-1) 0 0;line-height:1.5;color:var(--ink-2);max-width:62ch}
+.credit a{color:inherit;text-underline-offset:3px}
+.figure-note{font-family:var(--sans);font-size:15px;color:var(--ink-3);font-style:italic}
 .paged .filter{margin:0 0 var(--gap-2);max-width:420px}
 .paged .group-label{margin:var(--gap-3) 0 var(--gap-1)}
 .paged .more-rows{margin-top:var(--gap-2)}

@@ -15,6 +15,8 @@ import { routeLine } from "./route-view.ts";
 import { needsMacWords } from "./transport.ts";
 import { mountSpeechButton } from "./speech-button.ts";
 import { pieceNode, type ReplyNames } from "./tutor-blocks.ts";
+import { creditBox } from "./credit-view.ts";
+import { notYetCredited } from "./credit-data.ts";
 import { humanWho } from "lara-delat";
 import { distinctTurns, API_TUTOR_ASK, askFailure, asTutorReply, asTutorState, followUps, tutorPieces, type Turn, tutorWho } from "./tutor-data.ts";
 
@@ -70,11 +72,14 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
   let busy = false;
   let reads = 0;
 
-  const turnNode = (t: Turn, last: boolean): HTMLLIElement => {
+  const turnNode = (t: Turn, last: boolean, credited: Set<string>): HTMLLIElement => {
     if (t.who === "you") return el("li", { class: "msg you" }, [el("div", { class: "who", text: "You" }), el("div", { class: "body" }, inlineMathNodes(t.text))]);
     const hints = t.blocks.filter((b) => b.kind === "hint").length;
     const pieces = tutorPieces(t.blocks, NO_NAMES);
     const body = el("div", { class: "body" }, pieces.map((p) => pieceNode(p, hints, NO_NAMES)));
+    // The books it points at or quotes, each credited once in the sheet.
+    const credit = creditBox(notYetCredited(t.credits ?? [], credited), "pointer");
+    if (credit !== null) body.append(credit);
     // A note that holds a problem is hinted like a course problem: the next asks are offered the same way.
     if (last && on && at !== null && at.read.kind === "text") {
       const asks = followUps(t, { note: at.page + (at.section !== undefined ? "/" + at.section : "") }).map((f) => {
@@ -94,7 +99,8 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
     box.setAttribute("aria-label", "Your question about this " + (section ? "section" : "page"));
     // A question asked again with the same answer shows once.
     const shownTurns = distinctTurns(turns);
-    thread.replaceChildren(...shownTurns.map((t, i) => turnNode(t, i === shownTurns.length - 1)));
+    const credited = new Set<string>();
+    thread.replaceChildren(...shownTurns.map((t, i) => turnNode(t, i === shownTurns.length - 1, credited)));
     thread.hidden = shownTurns.length === 0;
     requestAnimationFrame(() => fitDisplayMath(thread));
     const cannot = noteWhyNot(at.read, section);
@@ -155,7 +161,7 @@ export function createNoteTutor(root: HTMLElement): NoteTutor {
       return;
     }
     box.value = "";
-    turns.push({ who: "tutor", blocks: reply.blocks as TutorBlockView[], hintLevel: reply.hintLevel, gaveAnswer: reply.gaveAnswer });
+    turns.push({ who: "tutor", blocks: reply.blocks as TutorBlockView[], hintLevel: reply.hintLevel, gaveAnswer: reply.gaveAnswer, ...(reply.credits !== undefined ? { credits: reply.credits } : {}) });
     draw(null);
     thread.lastElementChild?.scrollIntoView({ block: "nearest" });
     announce(tutorWho(reply.blocks, WHO) + ": " + (thread.lastElementChild?.querySelector(".body")?.textContent ?? ""));

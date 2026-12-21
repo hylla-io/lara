@@ -280,6 +280,7 @@ export {
   type CourseBlock,
   type CourseHead,
   type CourseView,
+  type CreditView,
   GAME_FORMS,
   type GameBody,
   type GameForm,

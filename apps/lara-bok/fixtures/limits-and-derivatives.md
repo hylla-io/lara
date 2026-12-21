@@ -4,7 +4,7 @@
 
 ## 1.1 Approaching a value
 
-Think of a function f and a number a. We ask what happens to f(x) when x comes close to a but is not equal to a. If the values f(x) come as close as we like to one number L, then we say that L is the limit of f(x) as x approaches a, and we write lim_{x->a} f(x) = L.
+Think of a function f and a number a. We ask what happens to f(x) when x comes close to a but is not equal to a. If the values f(x) come as close as we like to one number L, that number L is called the limit of f at a, written lim_{x->a} f(x) = L.
 
 The limit does not care about the value f(a) itself. The function may not even be defined at a. Only the values near a matter. For example, the function g(x) = (x^2 - 1)/(x - 1) has no value at x = 1, yet every value near 1 is close to 2. So lim_{x->1} g(x) = 2.
 
@@ -50,7 +50,7 @@ For example, take f(x) = x^2. The difference quotient is ((a + h)^2 - a^2)/h = 2
 
 ## 2.3 Differentiable means continuous
 
-If f is differentiable at a, then f is continuous at a. The reverse is false: the absolute value function |x| is continuous at 0 but has no derivative there, because its left and right difference quotients approach -1 and 1.
+A function with a derivative at a has no jump or hole there: it is continuous at a. The reverse is false: the absolute value function |x| is continuous at 0 but has no derivative there, because its left and right difference quotients approach -1 and 1.
 
 Exercise 2.1. Find the derivative of f(x) = 3x at any point a.
 

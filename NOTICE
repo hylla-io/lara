@@ -2,3 +2,19 @@ Lära
 Copyright 2026 the Lära authors
 
 This product is licensed under the Apache License, Version 2.0.
+
+Third-party content
+
+This repository holds no text from any book. A course is built on the user's own
+computer, from books the user holds; the built course stays there and is not part
+of this repository.
+
+When a user builds a course from an OpenStax book, the text taken from it is under
+the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International licence
+(https://creativecommons.org/licenses/by-nc-sa/4.0/). Lära shows the attribution the
+licence asks for wherever that text appears: the book's title, its authors, the
+licence with a link, a link to the book, and what was changed. Other books are
+credited the same way, under the licence the user records for each.
+
+The test books and problem sets under apps/lara-bok/fixtures were written for this
+repository and are dedicated to the public domain.

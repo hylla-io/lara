@@ -6,6 +6,7 @@ import { type ApiDeps, handleApi } from "./api.ts";
 import { courseReader, createCourse, createCourseApi } from "./course.ts";
 import { builtCourse, courseGraph } from "./course-fixture.ts";
 import { memoryTextFile } from "./test-fakes.ts";
+import { creditView } from "./credit.ts";
 import { API_TUTOR, API_TUTOR_ASK, createTutorRoute, larareTutorMaker, type TutorLike, type TutorMaker, tutorWhoWords, type UnitPlace } from "./tutor-route.ts";
 import { simpleScheduler } from "karta";
 
@@ -103,7 +104,9 @@ describe("with lara-larare's tutor on a fake model", () => {
   test("on a problem it gives a hint, not the answer, and keeps a pointer to the book", async () => {
     const { ask } = route(maker([reply({ kind: "hint", level: 1, text: "Put the number in." }, { kind: "section", source: "calc", chapter: "1 Limits", section: "1.2 Limits" })]));
     const r = await ask({ question: "I am stuck", problem: "p/limit-1" });
-    expect(r.body).toEqual({ on: true, blocks: [{ kind: "hint", level: 1, text: "Put the number in." }, { kind: "section", source: "calc", chapter: "1 Limits", section: "1.2 Limits" }], hintLevel: 1, gaveAnswer: false });
+    // The book it points at comes with its credit, so the page can credit it under the reply.
+    const credits = [creditView(courseGraph().sources[0]!)];
+    expect(r.body).toEqual({ on: true, blocks: [{ kind: "hint", level: 1, text: "Put the number in." }, { kind: "section", source: "calc", chapter: "1 Limits", section: "1.2 Limits" }], hintLevel: 1, gaveAnswer: false, credits });
   });
 
   test("a pointer to a concept the course does not hold keeps only its words", async () => {

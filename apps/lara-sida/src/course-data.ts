@@ -4,7 +4,8 @@
  * map model every level of the course can be drawn as. No DOM here; course-page.ts and
  * content-views.ts draw from these.
  */
-import { type InlinePart, splitInlineMath } from "./math-inline.ts";
+import type { InlinePart } from "./math-inline.ts";
+import { splitMended } from "./math-repair.ts";
 import type { AnswerReply, ConceptBody, ConceptView, CourseView, GameBody, GameView, GraphView, HintReply, MasteryView, NextThing, ProblemBody, ProblemView, TopicProblemsView, TrackView, UnitRowsView } from "lara-delat";
 
 export const COURSE_PAGE = "/course.html";
@@ -258,8 +259,30 @@ export function waitingWords(n: number): string | null {
   return n === 1 ? "One more track comes when its book is read." : n + " more tracks come when their books are read.";
 }
 
-/** Course text split into plain words and LaTeX between $…$, $$…$$, \(…\) or \[…\]: the pages' one splitter (kvot splitInlineMath). */
-export const splitMath = (text: string): InlinePart[] => splitInlineMath(text);
+/**
+ * A statement's figure placeholders, "[image: …]" and "[Figure 3: …]", which stand where the book has a picture the
+ * course does not hold: the text split around them, so a page says "Figure not shown here" instead.
+ */
+export function splitFigures(text: string): ({ readonly text: string } | { readonly figure: string })[] {
+  const out: ({ text: string } | { figure: string })[] = [];
+  let at = 0;
+  for (const m of text.matchAll(/\[(?:image|figure(?:\s+[\w.\-]+)?)\s*:\s*([^\]]*)\]/giu)) {
+    if (m.index > at) out.push({ text: text.slice(at, m.index) });
+    out.push({ figure: (m[1] ?? "").trim() });
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) out.push({ text: text.slice(at) });
+  return out.filter((p) => !("text" in p) || p.text.trim() !== "" || out.length === 1);
+}
+export const FIGURE_NOTE = "Figure not shown here.";
+export const FIGURE_SEE = "See the book.";
+
+/**
+ * Course text split into plain words and LaTeX between $…$, $$…$$, \(…\) or \[…\]: the pages' one splitter (kvot
+ * splitInlineMath), a formula cut through its brackets mended from its neighbours and one that does not read made
+ * words (math-repair.ts).
+ */
+export const splitMath = (text: string): InlinePart[] => splitMended(text);
 
 export const percent = (x: number): number => Math.max(0, Math.min(100, Math.round(x * 100)));
 

@@ -4,6 +4,8 @@
  * or a failure says. One document is sent once; Watch and Read are two views of it, picked in the shell's View slot.
  */
 import { validateExplainer, type ExplainerDoc } from "@hylla-io/paj/explainer";
+import type { CreditView } from "lara-delat";
+import { asCredits } from "./credit-data.ts";
 
 export const API_EXPLAINERS = "/api/explainers";
 export const API_EXPLAINERS_MAKE = "/api/explainers/make";
@@ -97,6 +99,8 @@ export interface KeptExplainer {
   readonly question: string | null;
   readonly doc: ExplainerDoc;
   readonly concepts: readonly { readonly id: string; readonly title: string }[];
+  /** The books it is made from, as their credit; absent when none asks for credit. */
+  readonly sources?: readonly CreditView[];
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -120,7 +124,8 @@ export function asKeptExplainer(v: unknown): KeptExplainer | null {
   if (typeof x.id !== "string" || typeof x.madeAt !== "number" || typeof x.model !== "string" || !isObj(x.for)) return null;
   const doc = validateExplainer(x.doc);
   if (!doc.ok) return null;
-  return { id: x.id, madeAt: x.madeAt, model: x.model, question: typeof x.for.question === "string" ? x.for.question : null, doc: doc.value, concepts: conceptsOf(x.concepts) };
+  const sources = asCredits(x.sources);
+  return { id: x.id, madeAt: x.madeAt, model: x.model, question: typeof x.for.question === "string" ? x.for.question : null, doc: doc.value, concepts: conceptsOf(x.concepts), ...(sources.length > 0 ? { sources } : {}) };
 }
 
 /** A part of the notebook an explainer is made from: its page, the section when it is one, and its converted text (at most NOTE_TEXT_MAX). */

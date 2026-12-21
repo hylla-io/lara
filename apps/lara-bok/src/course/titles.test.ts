@@ -103,4 +103,18 @@ describe("mathematics as LaTeX between $ signs", () => {
     for (const [given, want] of cases) expect(mathText(given)).toBe(want);
     for (const [, want] of cases) expect(mathText(want)).toBe(want);
   });
+
+  // The audit's class "cut mid-parenthesis": a run takes in the words that close or open its brackets.
+  test.each([
+    ["Count with C(n, k)=n!/(k!(n−k)!) ways.", "Count with $C(n, k)=n!/(k!(n−k)!)$ ways."],
+    ["So e^(ln x) is x again.", "So $e^(ln x)$ is x again."],
+    ["Here f(a, b)=a+b adds.", "Here $f(a, b)=a+b$ adds."],
+    // Too far to balance: the run stays as found, never swallowing the sentence.
+    ["It (as we saw in the first part of the long chapter before this one) gives y)=2.", "It (as we saw in the first part of the long chapter before this one) gives $y)=2$."],
+    // Brackets already whole stay whole, and a bracket of the words around is not taken in.
+    ["(See x_1=2.)", "(See $x_1=2$.)"],
+  ])("%s", (given, want) => {
+    expect(mathText(given)).toBe(want);
+    expect(mathText(want)).toBe(want);
+  });
 });

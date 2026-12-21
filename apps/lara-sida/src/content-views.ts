@@ -12,17 +12,30 @@
  * Option 4, the machine, plays a run through stores and readers; a course has no run, so it is left out.
  * Course text is model output: it goes in as text, never as HTML; LaTeX in it is drawn by kvot.
  */
-import type { ConceptBody, CourseBlock, CourseView, GameForm, MasteryView, TrackView } from "lara-delat";
+import type { ConceptBody, CourseBlock, CourseView, CreditView, GameForm, MasteryView, TrackView } from "lara-delat";
 import {
   API_COURSE_ANSWER, asAnswer, bookPlace, courseHref, DEPTHS, type Depth, fitMap, GAME_WORDS, hashWithView, knowWords, linePath, type MapNode, modelOf, masteryWords, nextAction, nextRoute,
   otherStop, percent, practiseTarget, recallNumbers, relatedOf, type Route, routeHash, type Screen, sendFailure, sentence, splitMath, stateClass, type Stop, stopsOf,
-  summaryAfterGist, todayLede, problemGroups, PROBLEM_PAGE, trackWords, tutorHref, VIEW_LABELS, type ViewId, waitingWords, walkStart, aboutWords, asTopicProblems, asUnitRows, topicCountWords, topicPath, unitPath,
+  summaryAfterGist, todayLede, splitFigures, FIGURE_NOTE, FIGURE_SEE, problemGroups, PROBLEM_PAGE, trackWords, tutorHref, VIEW_LABELS, type ViewId, waitingWords, walkStart, aboutWords, asTopicProblems, asUnitRows, topicCountWords, topicPath, unitPath,
 } from "./course-data.ts";
 import { el, getJson, postJson, reducedMotion } from "./dom.ts";
 import { API_EXPLAINERS, asExplainerList, asKeptExplainer, conceptExplainersHref, explainersCount, foldKept, makeHref } from "./explainer-data.ts";
 import { tutorPlaceHref } from "./tutor-data.ts";
 import { mathSvg } from "./math-view.ts";
 import { emSized } from "./math-inline.ts";
+import { creditBox } from "./credit-view.ts";
+import { distinctCredits } from "./credit-data.ts";
+
+/** The credit of a concept's books: its gist and summary are Lära's words from them. Said once a screen. */
+const conceptCredit = (c: ConceptBody): HTMLElement[] => {
+  const box = creditBox(distinctCredits(c.books.map((b) => b.credit)), "summary");
+  return box === null ? [] : [box];
+};
+/** The credit of a track's books, for the gists its walk and surprise show. */
+const trackCredit = (t: TrackBody): HTMLElement[] => {
+  const box = creditBox(distinctCredits(t.credits ?? []), "summary");
+  return box === null ? [] : [box];
+};
 
 type TrackBody = NonNullable<TrackView["track"]>;
 export type { Screen };
@@ -168,12 +181,26 @@ export function textNodes(text: string): Node[] {
   });
 }
 
-/** karta's blocks as DOM, every piece of text as text. */
-export function blocksView(blocks: readonly CourseBlock[]): HTMLElement[] {
+/** A figure the course does not hold: a quiet note, with the book's address when it is known. */
+function figureNote(book: CreditView | null): HTMLElement {
+  const see = book?.url != null && /^https?:\/\//iu.test(book.url)
+    ? el("a", { text: FIGURE_SEE, attrs: { href: book.url, target: "_blank", rel: "noopener noreferrer", "aria-label": "See the figure in " + book.title + " (opens in a new tab)" } })
+    : document.createTextNode(FIGURE_SEE);
+  return el("span", { class: "figure-note" }, [FIGURE_NOTE + " ", see]);
+}
+
+/** A text block's words, a figure placeholder in it said as a quiet note. */
+function textWithFigures(text: string, book: CreditView | null): Node[] {
+  const parts = splitFigures(text);
+  return parts.flatMap((p, i) => ("figure" in p ? [...(i > 0 ? [document.createTextNode(" ")] : []), figureNote(book)] : textNodes(p.text)));
+}
+
+/** karta's blocks as DOM, every piece of text as text. book: the book they come from, for a figure's note. */
+export function blocksView(blocks: readonly CourseBlock[], book: CreditView | null = null): HTMLElement[] {
   return blocks.map((b) => {
     switch (b.kind) {
       case "text":
-        return el("p", {}, textNodes(b.text));
+        return el("p", {}, textWithFigures(b.text, book));
       case "list":
         return el("ul", { class: "blist" }, b.items.map((t) => el("li", {}, textNodes(t))));
       case "steps":
@@ -410,6 +437,7 @@ function readConcept(c: ConceptBody, trackName: string | null, ctx: ViewContext)
   head.append(gist);
   if (buttons.length > 0) head.append(el("div", { class: "seg depth-seg", attrs: { role: "group", "aria-label": "How much to show" } }, buttons));
   head.append(el("div", { class: "depth" }, [shortP, deep]));
+  head.append(...conceptCredit(c));
   set("line");
   const out: Node[] = [head];
 
@@ -699,6 +727,7 @@ function drawMap(s: Screen, ctx: ViewContext): Node[] {
   const where = books.length === 0 ? [] : [el("section", { class: "cmap-books", attrs: { "aria-label": "In your books" } }, [
     el("p", { class: "more-h", text: IN_BOOKS }),
     booksList(books.map((b) => ({ title: b.title, places: [bookPlace(b.section)] }))),
+    ...(s.kind === "concept" ? conceptCredit(s.concept) : []),
   ])];
   return [head, el("div", { class: "cmap-wrap" }, [card, region]), ...where];
 }
@@ -775,7 +804,7 @@ function drawWalk(s: Screen, ctx: ViewContext): Node[] {
     nav.replaceChildren(...acts);
   };
   draw();
-  return [head, card];
+  return [head, card, ...(isConcept ? conceptCredit(s.concept) : trackCredit(t))];
 }
 
 const walkView: ContentView = { id: "walk", label: VIEW_LABELS.walk, draw: drawWalk };
@@ -854,7 +883,7 @@ function drawWild(s: Screen, ctx: ViewContext): Node[] {
     draw();
   });
   draw();
-  return [head, card, waysBox, shelfBox];
+  return [head, card, waysBox, shelfBox, ...(s.kind === "concept" ? conceptCredit(s.concept) : trackCredit(t))];
 }
 
 const wildView: ContentView = { id: "wild", label: VIEW_LABELS.wild, draw: drawWild };

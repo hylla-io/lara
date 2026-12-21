@@ -14,6 +14,16 @@ export interface Source {
   authors: string[];
   licence: Licence;
   redistributable: boolean;
+  /**
+   * The credit a licence asks for, carried to every page that shows text from the source: the licence's full
+   * name and address as the source states them, the source's own address, its publisher, and what was changed
+   * in turning it into a course. Each is absent when not recorded; a page never invents one.
+   */
+  licenceName?: string;
+  licenceUrl?: string;
+  url?: string;
+  publisher?: string;
+  changes?: string;
 }
 
 export interface PageRange {

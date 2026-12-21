@@ -32,6 +32,17 @@ describe("versioned JSON", () => {
     expect(r.ok ? [] : r.faults.map((f) => f.message)).toEqual(['lin/p1: "line" must be a number']);
   });
 
+  test("a source's credit survives a round trip, and a credit field that is not text is named", () => {
+    const g = linearAlgebra();
+    const id = g.sources[0]!.id;
+    g.sources[0] = { ...g.sources[0]!, licenceName: "Made-up Licence 1.0", licenceUrl: "https://example.org/licence", url: "https://example.org/book", publisher: "Test Press", changes: "Reworded." };
+    expect(parseGraph(toJson(g))).toEqual({ ok: true, value: g });
+    const bad = JSON.parse(toJson(g)) as { sources: Record<string, unknown>[] };
+    bad.sources[0]!.url = 3;
+    const r = parseGraph(JSON.stringify(bad));
+    expect(r.ok ? [] : r.faults.map((f) => f.message)).toEqual([id + ': "url" must be a string']);
+  });
+
   test("names the item and field of a bad shape", () => {
     const g = JSON.parse(toJson(linearAlgebra())) as Record<string, unknown>;
     const concepts = g.concepts as Record<string, unknown>[];

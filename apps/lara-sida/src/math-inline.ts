@@ -9,6 +9,7 @@
  */
 import { type InlinePart, splitInlineMath, textToSpeech } from "kvot";
 import { mathSvg, trailingBlank } from "./math-view.ts";
+import { splitMended } from "./math-repair.ts";
 
 export { type InlinePart, splitInlineMath };
 
@@ -35,7 +36,8 @@ export function emSized(svg: SVGSVGElement, em: number): SVGSVGElement {
  * not break (trailingJoin).
  */
 export function inlineMathNodes(text: string, em = 17): Node[] {
-  const parts = splitInlineMath(text);
+  // A formula cut through its brackets is mended from its neighbours; one that does not read is words (math-repair.ts).
+  const parts = splitMended(text);
   const out: Node[] = [];
   for (const { piece, glued } of trailingJoin(parts)) {
     if (!piece.math) {

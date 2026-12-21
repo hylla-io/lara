@@ -39,6 +39,7 @@ export function readGraph(value: unknown): Result<Graph> {
     v.strList(s, "authors", id);
     v.oneOf(s, "licence", id, LICENCES);
     v.bool(s, "redistributable", id);
+    for (const k of ["licenceName", "licenceUrl", "url", "publisher", "changes"]) v.str(s, k, id, true);
   });
   v.list(value, "concepts", "(root)", (c, at) => {
     const id = v.id(c, at);

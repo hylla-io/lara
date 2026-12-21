@@ -13,6 +13,7 @@ import { formatHeld, heldReport } from "./held.ts";
 import { type Held, heldSummary } from "./pieces.ts";
 import { type BookProgress, courseProgress } from "./progress.ts";
 import { statementsGuess } from "./statements.ts";
+import { CREDIT_BACKUP, CREDIT_FIELDS, creditCourse } from "./credit.ts";
 
 /** The most one Savant request may take: a reasoning model reading half a million tokens took over five minutes. */
 export const DEFAULT_CALL_TIMEOUT_SECONDS = 1200;
@@ -43,6 +44,12 @@ export const COURSE_USAGE = [
   "  lara-bok course held --library <course folder> [--max-rounds <n>] [--max-questions <n>]",
   "      What waits for a person in held.json, by book and chapter: why, and what a rerun would do about each piece (taken from the call log",
   "      with no call, asked again with so many calls, or needs a person). Replays the call logs in memory; sends nothing and writes nothing.",
+  "  lara-bok course credit --library <course folder>",
+  "      Writes each book's credit into the built course-graph.json, in place: the licence's name and address, the book's address,",
+  "      its publisher and what was changed, from the licence records course.json points at (<slug>.source.json beside a book's items",
+  "      file) and the fields course.json gives a source (licenceName, licenceUrl, url, publisher, changes; a problem set's link).",
+  "      Changes nothing else in the graph; the first change keeps the graph as it was in " + CREDIT_BACKUP + ". Run again, it",
+  "      changes nothing. No model, no call; sends nothing.",
   "  lara-bok course plan-curriculum --library <course folder> [--sonnet-usd-in <per million> --sonnet-usd-out <per million>]",
   "      Stage D read-only, from the graph of the last run (merged.json): where each chapter's concepts go and why, each call with its tokens, the total. Sends nothing.",
 ];
@@ -73,11 +80,24 @@ function costAt(r: Request, input: number, output: number): number {
   return (Math.ceil(chars / 4) * input + (r.maxOutputTokens ?? 3000) * output) / 1_000_000;
 }
 
+/** lara-bok course credit: each book's credit into the built graph, and what it holds now, a line a source. */
+async function creditCli(dir: string, deps: CliDeps): Promise<number> {
+  const r = await creditCourse(dir, { readText: deps.readText, store: deps.store });
+  for (const [id, c] of r.credits) {
+    const missing = CREDIT_FIELDS.filter((k) => c[k] === undefined);
+    deps.print(id + ": " + (r.changed.includes(id) ? "written" : "as it was") + (missing.length > 0 ? "; not recorded: " + missing.join(", ") : ""));
+  }
+  deps.print(r.changed.length === 0 ? "Nothing to change: every credit was already in the graph." : "Wrote the credit of " + r.changed.length + " sources into " + join(dir, "course-graph.json") + "; the graph as it was is in " + r.backup + ".");
+  deps.print("Nothing was sent.");
+  return 0;
+}
+
 /** The course commands; resolves the exit code like runCli. */
 export async function runCourseCli(args: readonly string[], f: Flags, deps: CliDeps): Promise<number> {
   const [sub, ...rest] = args;
-  if (rest.length > 0 || (sub !== "plan" && sub !== "run" && sub !== "plan-curriculum" && sub !== "held")) throw new UsageError("give a course command: plan, run, held or plan-curriculum");
+  if (rest.length > 0 || (sub !== "plan" && sub !== "run" && sub !== "plan-curriculum" && sub !== "held" && sub !== "credit")) throw new UsageError("give a course command: plan, run, held, plan-curriculum or credit");
   const dir = need(f.library, "--library");
+  if (sub === "credit") return creditCli(dir, deps);
   if (f.from !== undefined && f.from !== "D") throw new UsageError("--from takes only D: the curriculum and the games");
   const from = f.from === "D" ? ("D" as const) : undefined;
   const repair = f["repair-statements"] === true;

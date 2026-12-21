@@ -228,7 +228,15 @@ bun apps/lara-bok/src/cli.ts course run --library <folder> --yes-spend-up-to <us
 bun apps/lara-bok/src/cli.ts course run --library <folder> --repair-statements --yes-spend-up-to <usd> <all five prices> [--sonnet-notional-cap <usd>]
 bun apps/lara-bok/src/cli.ts course run --library <folder> --from D --yes-spend-up-to <usd> --sonnet-usd-in <p> --sonnet-usd-out <p> [--sonnet-notional-cap <usd>]
 bun apps/lara-bok/src/cli.ts course plan-curriculum --library <folder> [--sonnet-usd-in <p> --sonnet-usd-out <p>]
+bun apps/lara-bok/src/cli.ts course credit --library <folder>
 ```
+
+`credit` writes each source's credit into the built `course-graph.json` in place, with no model and no call:
+the licence's full name and address, the book's address, its publisher and what was changed, from the licence
+record beside an OpenStax book's items file (`<slug>.source.json`) and from the fields course.json gives a source
+(`licenceName`, `licenceUrl`, `url`, `publisher`, `changes`; a problem set's `link` is its address). Nothing
+else in the graph changes; the first change keeps the old graph as `course-graph.pre-credit.bak.json`, and a second
+run changes nothing. A course run writes the same credit as it writes the graph (`course/credit.ts`).
 
 `plan` lists every call per stage and model with token and cost guesses (prices only from the flags)
 and the caps, and sends nothing. Stage C is estimated from the library's real concept counts when it exists

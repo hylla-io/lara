@@ -7,7 +7,9 @@
  * - pictures: the pictures sections were kept as. previews: the Library's previews. explainers: the explainers kept.
  *
  * The sweep: once a day the Mac removes the kept ink that is due (canvas.ts sweepInk), then, when the purged strokes'
- * bytes are worth it, gives them back to the disk (changelog.ts compactPurged). The clock and the timer are given, so a
+ * bytes are worth it, gives them back to the disk (changelog.ts compactPurged). A page or project deleted for good
+ * makes the compaction due whatever its size; the pictures and previews only its lines named are then set aside with
+ * the log's own copy (blobs.ts retire) and go when that copy does. The clock and the timer are given, so a
  * test runs a day with no wait.
  */
 import { readdir, stat } from "node:fs/promises";
@@ -44,6 +46,9 @@ export interface StorageReport {
     readonly bytes: number;
     readonly pinnedBytes: number;
     readonly sections: number;
+    /** Erased ink (undone or rubbed out) kept by the same rules: part of bytes. */
+    readonly erasedBytes: number;
+    readonly erasedStrokes: number;
     readonly cap: InkCap;
     readonly original: InkOriginal;
     /** When the next kept ink goes by the kept time, and from which note; null when none will. */
@@ -55,8 +60,8 @@ export interface StorageReport {
   readonly explainers: { readonly bytes: number; readonly count: number };
   /** The change log as it was before the last time removed ink was given back, kept for a while (changelog.ts). */
   readonly backup: { readonly bytes: number; readonly until: number } | null;
-  /** With ?original=&cap=: what those choices would remove now. */
-  readonly preview?: { readonly sections: number; readonly bytes: number };
+  /** With ?original=&cap=: what those choices would remove now (erased: strokes of erased ink, when any). */
+  readonly preview?: { readonly sections: number; readonly bytes: number; readonly erased?: number };
 }
 
 /** The copy of the change log a compaction kept in the log folder (changelog.ts BACKUP_PREFIX): its size and when it may go. */
@@ -82,7 +87,16 @@ export async function logBackup(dir: string, prefix: string, keepMs: number): Pr
 }
 
 export interface StorageDeps {
-  readonly keptInk: () => Promise<{ readonly keptBytes: number; readonly pinnedBytes: number; readonly sections: number; readonly cap: InkCap; readonly original: InkOriginal; readonly next: { readonly at: number; readonly page: string } | null }>;
+  readonly keptInk: () => Promise<{
+    readonly keptBytes: number;
+    readonly pinnedBytes: number;
+    readonly sections: number;
+    readonly erasedBytes: number;
+    readonly erasedStrokes: number;
+    readonly cap: InkCap;
+    readonly original: InkOriginal;
+    readonly next: { readonly at: number; readonly page: string } | null;
+  }>;
   readonly notes: () => { readonly bytes: number; readonly pages: number };
   readonly pictures: () => Promise<number>;
   readonly previews: () => Promise<number>;
@@ -90,7 +104,7 @@ export interface StorageDeps {
   /** A page's name, or null when the page has none (the id is said then). */
   readonly titleOf: (page: string) => Promise<string | null>;
   readonly backup?: () => Promise<{ readonly bytes: number; readonly until: number } | null>;
-  readonly preview?: () => Promise<{ readonly sections: number; readonly bytes: number }>;
+  readonly preview?: () => Promise<{ readonly sections: number; readonly bytes: number; readonly erased?: number }>;
 }
 
 export async function storageReport(deps: StorageDeps): Promise<StorageReport> {
@@ -98,7 +112,7 @@ export async function storageReport(deps: StorageDeps): Promise<StorageReport> {
   const next = k.next === null ? null : { at: k.next.at, page: k.next.page, title: (await deps.titleOf(k.next.page)) ?? k.next.page };
   return {
     v: 1,
-    keptInk: { bytes: k.keptBytes, pinnedBytes: k.pinnedBytes, sections: k.sections, cap: k.cap, original: k.original, next },
+    keptInk: { bytes: k.keptBytes, pinnedBytes: k.pinnedBytes, sections: k.sections, erasedBytes: k.erasedBytes, erasedStrokes: k.erasedStrokes, cap: k.cap, original: k.original, next },
     notes: deps.notes(),
     pictures: { bytes: pictures },
     previews: { bytes: previews },
@@ -131,8 +145,18 @@ export const realTimer: SweepTimer = {
  */
 export function startDailySweep(o: {
   readonly sweep: () => Promise<number>;
-  /** The purged bytes compaction would give back, and the compaction itself; absent: no compaction. */
-  readonly compact?: { readonly reclaimable: () => number; readonly run: () => Promise<{ readonly before: number; readonly after: number; readonly waitUntil?: number }> };
+  /**
+   * The purged bytes compaction would give back, and the compaction itself; absent: no compaction. pending: a page or
+   * project deleted for good waits for it (then it runs whatever the bytes). retire: the blobs a compaction freed, set
+   * aside with the log's copy made at that time; tidy: what was set aside longer ago than the copy is kept goes.
+   */
+  readonly compact?: {
+    readonly reclaimable: () => number;
+    readonly pending?: () => boolean;
+    readonly run: () => Promise<{ readonly before: number; readonly after: number; readonly waitUntil?: number; readonly blobs?: readonly string[] }>;
+    readonly retire?: (blobs: readonly string[]) => Promise<void>;
+    readonly tidy?: () => Promise<void>;
+  };
   readonly timer?: SweepTimer;
   readonly every?: number;
   readonly first?: number;
@@ -146,10 +170,12 @@ export function startDailySweep(o: {
     try {
       const n = await o.sweep();
       if (n > 0) o.log("lara-server: removed the kept original ink of " + n + (n === 1 ? " section" : " sections") + " (Settings › Storage)");
-      if (o.compact !== undefined && o.compact.reclaimable() >= COMPACT_AT_BYTES) {
+      if (o.compact !== undefined && (o.compact.reclaimable() >= COMPACT_AT_BYTES || o.compact.pending?.() === true)) {
         const c = await o.compact.run();
         if (c.waitUntil === undefined) o.log("lara-server: the change log gave back " + Math.max(0, c.before - c.after) + " bytes of removed ink");
+        if (c.blobs !== undefined && c.blobs.length > 0) await o.compact.retire?.(c.blobs);
       }
+      await o.compact?.tidy?.();
     } catch (e) {
       o.log("lara-server: the daily sweep of kept ink failed: " + (e as Error).message);
     }

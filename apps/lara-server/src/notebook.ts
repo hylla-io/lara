@@ -244,6 +244,13 @@ export function createNotebook(deps: NotebookDeps): Notebook {
       if (remove) return (await deps.pages.remove(remove[1]!)) ? json(200, { ok: true }) : problem(404, "not-found", "no page has this id");
       const restore = /^\/api\/pages\/([^/]+)\/restore$/.exec(path);
       if (restore) return (await deps.pages.restore(restore[1]!)) ? json(200, { ok: true }) : problem(404, "not-found", "no deleted page has this id");
+      // Delete for good (lara-delat purge.ts): only a deleted page; reads no body, as remove and restore.
+      const purge = /^\/api\/pages\/([^/]+)\/purge$/.exec(path);
+      if (purge) {
+        const done = await deps.pages.purge(purge[1]!);
+        if (done === "live") return problem(409, "page-live", "Only a deleted note can be deleted for good. Delete it first.");
+        return done === "purged" ? json(200, { ok: true }) : problem(404, "not-found", "no deleted page has this id");
+      }
       if (!isJson) return problem(400, "bad-request", "the body is not JSON");
       if (path === API_PAGES) {
         if (!isRecord(body)) return problem(400, "bad-request", "send a JSON object");

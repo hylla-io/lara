@@ -239,6 +239,24 @@ export function binIntro(hasProject: boolean): string {
   return "Deleted notes and projects stay here until you restore them." + (hasProject ? " A deleted project's notes stay in Notes." : "");
 }
 
+/** What Delete for good asks, once, in plain words: what goes, from where, and that it cannot be undone. */
+export function purgeWords(item: { readonly kind: "note"; readonly strokes: number } | { readonly kind: "project" }): string {
+  const end = " removed from this Mac and every device. This cannot be undone.";
+  if (item.kind === "project") return "This project is removed from this Mac and every device. Its notes stay, in Notes. This cannot be undone.";
+  const n = Math.max(0, Math.floor(item.strokes));
+  if (n === 0) return "This note is" + end;
+  return "This note and its " + (n === 1 ? "one stroke" : n.toLocaleString("en-US") + " strokes") + " are" + end;
+}
+
+/** Why Delete for good did not happen, in plain words, from the answer's status and error code. */
+export function purgeFailWords(status: number | null, error: string | null): string {
+  if (status === null) return "Lära on your Mac is not answering, so nothing was deleted. Try again when it is back.";
+  if (status === 404) return "That is not in Recently deleted any more.";
+  if (error === "page-live" || error === "project-live") return "That is not deleted any more, so it was kept.";
+  if (error === "page-purged" || error === "project-purged") return "That was deleted for good already.";
+  return "Nothing was deleted for good. Try again.";
+}
+
 /** How many rows Recently deleted shows at first, and how many more each "Show more" adds. */
 export const BIN_PAGE = 50;
 

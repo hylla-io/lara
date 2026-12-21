@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { capPages, capWords, dayWords, keepsLess, keepsLessWords, keptLine, keptShare, keptWords, parseStorage, sizeWords, storageRows } from "./storage-data.ts";
+import { capPages, capWords, dayWords, keepsLess, keepsLessWords, keptLine, keptShare, keptWords, parseStorage, removesNothing, sizeWords, storageRows } from "./storage-data.ts";
 
 const DAY = 86_400_000;
 const answer = {
@@ -13,7 +13,7 @@ const answer = {
 
 test("the Mac's answer read; anything else is none", () => {
   const f = parseStorage(answer)!;
-  expect(f.keptInk).toEqual({ bytes: 12_400_000, pinnedBytes: 2_000_000, sections: 34, cap: 200, original: "30d", next: { at: Date.UTC(2027, 0, 3, 12), page: "alg", title: "Algebra" } });
+  expect(f.keptInk).toEqual({ bytes: 12_400_000, pinnedBytes: 2_000_000, sections: 34, erasedBytes: 0, erasedStrokes: 0, cap: 200, original: "30d", next: { at: Date.UTC(2027, 0, 3, 12), page: "alg", title: "Algebra" } });
   expect(parseStorage({})).toBeNull();
   expect(parseStorage(null)).toBeNull();
   // A cap it does not know is the default; a missing size is 0.
@@ -77,9 +77,21 @@ test("a choice that keeps less is asked first, with what it removes; one that ke
 test("the copy of the notes kept after a compaction is its own row, with the day it may go", () => {
   const f = parseStorage({ ...answer, backup: { bytes: 40_000_000, until: Date.UTC(2027, 1, 9, 12) }, preview: { sections: 2, bytes: 5 } })!;
   expect(f.backup).toEqual({ bytes: 40_000_000, until: Date.UTC(2027, 1, 9, 12) });
-  expect(f.preview).toEqual({ sections: 2, bytes: 5 });
+  expect(f.preview).toEqual({ sections: 2, bytes: 5, erased: 0 });
   const row = storageRows(f).at(-1)!;
   expect(row).toEqual({ id: "backup", title: "Earlier notes", size: "40 MB", note: "Your notes as they were before removed ink was given back to the disk, kept until 9 February in case it was removed by mistake." });
   expect(parseStorage(answer)!.backup).toBeNull();
   expect(storageRows(parseStorage(answer)!).map((r) => r.id)).toEqual(["notes", "pictures", "previews", "explainers"]);
+});
+
+test("erased ink is counted in what is kept and said in the same line; a choice that removes it says so", () => {
+  const f = parseStorage({ ...answer, keptInk: { ...answer.keptInk, erasedBytes: 1_000_000, erasedStrokes: 40 } })!;
+  expect([f.keptInk.erasedBytes, f.keptInk.erasedStrokes]).toEqual([1_000_000, 40]);
+  const now = Date.UTC(2027, 0, 1, 12);
+  expect(keptLine(f.keptInk, now)).toBe("The original ink of 34 converted sections and 40 erased strokes, kept out of sight. 2 MB of it you keep with Keep this ink; that never goes. The next goes on 3 January, from Algebra.");
+  expect(keptLine({ ...f.keptInk, sections: 0, pinnedBytes: 0, erasedStrokes: 1 }, now)).toBe("1 erased stroke, kept out of sight. The next goes on 3 January, from Algebra.");
+  expect(keepsLessWords({ sections: 0, bytes: 2_000_000, erased: 3 })).toBe("This removes 3 erased strokes (2 MB) for good. It goes from every device a day from now; until then, changing this back keeps it.");
+  expect(keepsLessWords({ sections: 2, bytes: 5_000_000, erased: 1 })).toContain("the kept original ink of 2 sections and 1 erased stroke (5 MB)");
+  expect(removesNothing({ sections: 0, erased: 0 })).toBe(true);
+  expect(removesNothing({ sections: 0, erased: 2 })).toBe(false);
 });

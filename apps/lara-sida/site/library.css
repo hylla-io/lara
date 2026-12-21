@@ -33,6 +33,12 @@ body.library{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sa
 .lib-bin-row .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--space-1)}
 .lib-bin-row b{font-weight:620;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lib-bin-row .btn{flex:none;min-height:44px}
+.lib-bin-row .lib-bin-more{color:var(--ink-3);margin-left:calc(-1 * var(--space-2))}
+.lib-menu .lib-purge-h{white-space:normal;font-size:15.5px;color:var(--ink)}
+.lib-menu .lib-purge{padding:0 var(--space-3) var(--space-3)}
+.lib-purge-words{margin:0;max-width:44ch;font-size:15px;line-height:1.45}
+.lib-purge .btns{justify-content:flex-end}
+.lib-purge .btn{min-height:44px}
 .lib-bin-h{margin:var(--space-4) 0 var(--space-1)}
 .lib-bin-h:first-child{margin-top:0}
 .lib-bin-none{padding:var(--space-3) 0}

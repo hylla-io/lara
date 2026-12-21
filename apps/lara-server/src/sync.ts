@@ -21,6 +21,9 @@ import {
   isChangeKind,
   isPurgedStub,
   isPurgedStubAdd,
+  isPurgeKind,
+  KIND_PURGED,
+  ownerOf,
   entryTargets,
   checkProjectPayload,
   isProjectKind,
@@ -90,9 +93,16 @@ export function checkEntry(entry: Entry): void {
   }
 }
 
-/** A device's entry that would remove ink for good: a purge, or a stub of a stroke the log has not purged. */
-function removesInk(entry: Entry, turn: { purged(target: string): boolean }): boolean {
-  if (entry.kind === "stroke.purge") return true;
+/**
+ * A device's entry that would remove something for good: a stroke.purge, a page.purge or project.purge (lara-delat
+ * purge.ts), a stub of a stroke the log has not purged, or a stub of a page's or project's entry the log has not deleted.
+ */
+function removesInk(entry: Entry, turn: { purged(target: string): boolean; ownerPurged(owner: string): boolean }): boolean {
+  if (entry.kind === "stroke.purge" || isPurgeKind(entry.kind)) return true;
+  if (entry.kind === KIND_PURGED) {
+    const owner = ownerOf(entry.kind, entry.payload);
+    return owner === null || !turn.ownerPurged(owner);
+  }
   if (!isPurgedStubAdd(entry.kind, entry.payload)) return false;
   return !entryTargets(entry).every((t) => turn.purged(t));
 }
@@ -153,9 +163,11 @@ export async function handleSync(deps: SyncDeps, request: Request): Promise<Resp
       const push = validatePushBody(parseJson(new TextDecoder().decode(body)));
       if (push.device !== device) throw new ContractError("the body's device is not the signing device");
       for (const e of push.entries) checkEntry(e);
-      // Only the Mac removes ink for good (its sweep, canvas.ts sweepInk), and the log gives back the bytes of what a
-      // purge names: a device's new purge, or a new stub of a stroke not yet purged, is not stored (nor said held), so
-      // no device, by a fault or on purpose, takes ink away. The same entry again, or a stub of a purged stroke, is.
+      // Only the Mac removes ink for good (its sweep, canvas.ts sweepInk) and deletes a page or project for good (the
+      // person's Delete for good, pages.ts and projects.ts), and the log gives back the bytes of what a purge names: a
+      // device's new purge of any of these, or a new stub of what is not purged, is not stored (nor said held), so no
+      // device, by a fault or on purpose, takes anything away. The same entry again, or a stub of what is purged, is.
+      // A device's write for a page or project deleted for good is stored as its stub alone (changelog.ts).
       const result = await deps.log.appendLocal((turn) => push.entries.filter((e) => turn.hasId(e.id) || !removesInk(e, turn)));
       if (result.gaps.length > 0) deps.onGaps?.(result.gaps);
       return json(200, { v: 1, have: result.have });

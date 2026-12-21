@@ -73,6 +73,7 @@ import { toolSteps } from "./notebook-tools.ts";
 import { roFixesSteps } from "./ro-fixes.ts";
 import { readerRoomSteps } from "./reader-room.ts";
 import { pagesSafetySteps } from "./pages-safety.ts";
+import { purgeSteps } from "./purge.ts";
 import { sectionObjectSteps } from "./section-objects.ts";
 import { textSizeSteps } from "./text-size.ts";
 import { notebookCriticSteps } from "./notebook-critic.ts";
@@ -182,6 +183,8 @@ export const UNITS: readonly Unit[] = [
   unit("reader-room", (c) => readerRoomSteps(c.suite, c.browser, c.shots)),
   // Deleting pages safely, on its own server.
   unit("pages-safety", (c) => pagesSafetySteps(c.suite, c.browser, c.shots)),
+  // Delete for good from Recently deleted (a note and a project), by pointer and by keyboard, and inside ro; on its own server.
+  unit("purge", (c) => purgeSteps(c.suite, c.browser, c.shots)),
   // A converted section is one object, and only what is meant to show is drawn.
   unit("section-objects", (c) => sectionObjectSteps(c.suite, c.browser, c.shots)),
   // Text big enough to read on the iPad: the notebook, the Library, Settings and My hand.

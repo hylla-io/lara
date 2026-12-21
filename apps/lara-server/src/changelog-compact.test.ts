@@ -146,7 +146,7 @@ test("on disk: the purged strokes' bytes are given back, every other line stays 
 
   const done = await log.compactPurged();
   const sizeAfter = readFileSync(file).length;
-  expect(done).toEqual({ before: sizeBefore, after: sizeAfter, stubbed: 2 });
+  expect(done).toEqual({ before: sizeBefore, after: sizeAfter, stubbed: 2, copiedAt: expect.any(Number) });
   expect(sizeBefore - sizeAfter).toBe(free);
   expect(log.bytes()).toBe(sizeAfter);
   expect(log.reclaimable()).toBe(0);

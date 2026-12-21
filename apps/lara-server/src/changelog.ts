@@ -18,6 +18,12 @@
  * renamed over it; the index is then built from the new bytes. It runs in the write turn, and every
  * read by byte range does too, so no read takes an old offset into the new file.
  *
+ * The same rewrite gives back the bytes of a page or project deleted for good (lara-delat purge.ts): every line of its
+ * owner but the purge becomes its stub (kind "purged", the same at, id, device, seq and time). The log reads such lines
+ * as stubs from the moment the purge is held, and stores a later entry of that owner only as its stub, so nothing of it
+ * is read, pulled or stored again; the compaction only gives the disk its bytes back. The pictures only those lines
+ * named are said in Compacted.blobs, for the caller to set aside.
+ *
  * The old file is kept: just before the rename it gets a second name, changes.jsonl.before-<ms> (a hard link, so
  * no byte is copied), and stays for 30 days (BACKUP_KEEP_MS). One such copy at most: while one is younger than
  * that, no compaction runs, so a purge that should not have happened can still be undone from it.
@@ -35,9 +41,14 @@ import {
   isPurgedStub,
   isPurgedStubAdd,
   isRecord,
+  isSha256Hex,
   type LoggedEntry,
+  ownerOf,
   type PullReply,
+  purgedEntry,
   purgedStub,
+  purgeOwner,
+  stubbedKind,
   validateEntry,
 } from "lara-delat";
 
@@ -177,6 +188,10 @@ interface Row extends IndexRow {
   readonly offset: number;
   /** For a stroke.add not yet a stub: the length its line would have as one; else 0. */
   readonly stubBytes: number;
+  /** The page or project the entry belongs to (lara-delat ownerOf), as "page:<id>" or "project:<id>". */
+  readonly owner: string | null;
+  /** Its owner was deleted for good and its line on disk still holds what it carried: the next compaction stubs it. */
+  readonly pending: boolean;
 }
 
 /** What compactPurged() did: the file's size before and after, and the strokes it replaced by stubs. */
@@ -186,6 +201,10 @@ export interface Compacted {
   readonly stubbed: number;
   /** Set when nothing was compacted because the copy kept from the last one is still young: when it may go. */
   readonly waitUntil?: number;
+  /** The blobs (pictures, previews) the stubbed lines of pages or projects deleted for good named and no line left names. */
+  readonly blobs?: readonly string[];
+  /** The time in the name of the copy this compaction kept (BACKUP_PREFIX + at), when it kept one. */
+  readonly copiedAt?: number;
 }
 
 export interface Caps {
@@ -211,8 +230,10 @@ export interface LocalTurn {
   nextSeq(device: string): number;
   has(target: string): boolean;
   hasId(id: string): boolean;
-  /** Whether a stroke.purge names this target ("stroke:<page>/<id>"). */
+  /** Whether a stroke.purge names this target ("stroke:<page>/<id>"), or its page was deleted for good. */
   purged(target: string): boolean;
+  /** Whether a page.purge or project.purge names this owner ("page:<id>", "project:<id>"). */
+  ownerPurged(owner: string): boolean;
 }
 
 export interface ChangeLog {
@@ -244,6 +265,8 @@ export interface ChangeLog {
   compactPurged(): Promise<Compacted>;
   /** The bytes compactPurged() would give back now, from the index alone. */
   reclaimable(): number;
+  /** Whether lines of a page or project deleted for good still hold what they carried: a compaction is due for them. */
+  purgePending(): boolean;
 }
 
 const encoder = new TextEncoder();
@@ -276,6 +299,17 @@ function rangesMissing(seqs: ReadonlySet<number>): [number, number][] {
   return out;
 }
 
+/** The line an entry of an owner deleted for good has as its stub (lara-delat purgedEntry), or null for one that is already. */
+function purgedText(at: number, entry: unknown, owner: string): string | null {
+  if (!isRecord(entry) || entry.kind === "purged" || typeof entry.kind !== "string") return null;
+  return JSON.stringify({ at, entry: purgedEntry(entry as unknown as Entry, owner) });
+}
+
+/** Every 64-hex-digit string a line names: the blobs it may point at (a picture, a preview, the hand). */
+function hashesIn(text: string, into: Set<string>): void {
+  for (const m of text.matchAll(/"([0-9a-f]{64})"/g)) if (isSha256Hex(m[1])) into.add(m[1]!);
+}
+
 /** The largest number, or 0 for none. A loop, since spreading a large set overflows the stack. */
 export function highestOf(values: Iterable<number>): number {
   let top = 0;
@@ -302,17 +336,48 @@ export async function openChangeLog(options: {
   let pages = new Set<string>();
   /** Targets a stroke.purge names ("stroke:<page>/<id>"). */
   let purgedTargets = new Set<string>();
+  /** Owners a page.purge or project.purge names (lara-delat purge.ts). */
+  let purgedOwnerSet = new Set<string>();
+  /** Rows whose owner is deleted for good and whose line still holds what it carried. */
+  let pendingRows = 0;
   let size = 0;
   let skipped = 0;
   let needsNewline = false;
   /** Set when an append failed and the index may no longer match the file. */
   let stale = false;
 
+  /** The row of an entry of an owner deleted for good, as its stub reads; pending while its line holds more. */
+  const stubRow = (r: { at: number; id: string; device: string; seq: number; time: number; bytes: number; offset: number }, owner: string, pending: boolean): Row => {
+    const shown = purgedEntry({ id: r.id, device: r.device, seq: r.seq, time: r.time, kind: "purged", payload: null }, owner);
+    const stubBytes = pending ? encoder.encode(JSON.stringify({ at: r.at, entry: shown })).length : 0;
+    return { at: r.at, id: r.id, device: r.device, seq: r.seq, time: r.time, kind: shown.kind, page: pageOf(shown), targets: [], bytes: r.bytes, offset: r.offset, stub: false, stubBytes, owner, pending };
+  };
+
+  /** Every row of an owner just deleted for good reads as its stub from now on. */
+  const restub = (owner: string): void => {
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]!;
+      if (r.owner !== owner || !stubbedKind(r.kind)) continue;
+      const next = stubRow(r, owner, true);
+      rows[i] = next;
+      byId.set(next.id, next);
+      pendingRows += 1;
+    }
+  };
+
   const index = (entry: Entry, at: number, offset: number, bytes: number, raw: unknown): Row => {
-    const stubbed = stubbedText(at, raw);
-    const stub = isPurgedStubAdd(entry.kind, entry.payload);
-    const stubBytes = stubbed === null ? 0 : encoder.encode(stubbed).length;
-    const row: Row = { at, id: entry.id, device: entry.device, seq: entry.seq, time: entry.time, kind: entry.kind, page: pageOf(entry), targets: entryTargets(entry), bytes, offset, stub, stubBytes };
+    const owner = ownerOf(entry.kind, entry.payload);
+    const gone = owner !== null && purgedOwnerSet.has(owner) && stubbedKind(entry.kind);
+    let row: Row;
+    if (gone) {
+      row = stubRow({ at, id: entry.id, device: entry.device, seq: entry.seq, time: entry.time, bytes, offset }, owner, true);
+      pendingRows += 1;
+    } else {
+      const stubbed = stubbedText(at, raw);
+      const stub = isPurgedStubAdd(entry.kind, entry.payload);
+      const stubBytes = stubbed === null ? 0 : encoder.encode(stubbed).length;
+      row = { at, id: entry.id, device: entry.device, seq: entry.seq, time: entry.time, kind: entry.kind, page: pageOf(entry), targets: entryTargets(entry), bytes, offset, stub, stubBytes, owner, pending: false };
+    }
     rows.push(row);
     byId.set(row.id, row);
     let s = seqs.get(row.device);
@@ -321,7 +386,19 @@ export async function openChangeLog(options: {
     for (const t of row.targets) targets.add(t);
     if (row.kind === "stroke.purge") for (const t of row.targets) purgedTargets.add(t);
     if (row.page !== null) pages.add(row.page);
+    const ends = purgeOwner(entry.kind, entry.payload);
+    if (ends !== null && !purgedOwnerSet.has(ends)) {
+      purgedOwnerSet.add(ends);
+      restub(ends);
+    }
     return row;
+  };
+
+  /** Whether a stroke target ("stroke:<page>/<id>") is on a page deleted for good. */
+  const onPurgedPage = (target: string): boolean => {
+    if (purgedOwnerSet.size === 0 || !target.startsWith("stroke:")) return false;
+    const slash = target.indexOf("/");
+    return slash > 7 && purgedOwnerSet.has("page:" + target.slice(7, slash));
   };
 
   /** Builds a fresh index from the file's bytes. */
@@ -332,6 +409,8 @@ export async function openChangeLog(options: {
     targets = new Set();
     pages = new Set();
     purgedTargets = new Set();
+    purgedOwnerSet = new Set();
+    pendingRows = 0;
     size = raw.length;
     skipped = 0;
     needsNewline = false;
@@ -386,6 +465,8 @@ export async function openChangeLog(options: {
     });
 
   const read = async (row: Row): Promise<LoggedEntry> => {
+    // Deleted for good: read as its stub, whatever its line still holds until the next compaction.
+    if (row.pending) return { at: row.at, entry: purgedEntry({ id: row.id, device: row.device, seq: row.seq, time: row.time, kind: "purged", payload: null }, row.owner!) };
     const bytes = await files.readRange(path, row.offset, row.offset + row.bytes);
     const value = JSON.parse(decoder.decode(bytes)) as { entry: unknown };
     return { at: row.at, entry: validateEntry(value.entry) };
@@ -404,10 +485,15 @@ export async function openChangeLog(options: {
     if (stale) await load();
     const fresh: Entry[] = [];
     const ids = new Set<string>();
+    // An entry of an owner deleted for good (before, or earlier in this batch) is stored as its stub alone.
+    const gone = new Set(purgedOwnerSet);
     for (const e of entries) {
       if (byId.has(e.id) || ids.has(e.id)) continue;
       ids.add(e.id);
-      fresh.push(e);
+      const owner = ownerOf(e.kind, e.payload);
+      fresh.push(owner !== null && gone.has(owner) && stubbedKind(e.kind) ? purgedEntry(e, owner) : e);
+      const ends = purgeOwner(e.kind, e.payload);
+      if (ends !== null) gone.add(ends);
     }
     let at = rows.at(-1)?.at ?? 0;
     const lines = fresh.map((entry) => encoder.encode(JSON.stringify({ at: ++at, entry }) + "\n"));
@@ -464,8 +550,8 @@ export async function openChangeLog(options: {
 
   const all = (): Promise<LoggedEntry[]> => reading(() => Promise.all(rows.map(read)));
 
-  /** A stroke.add not yet a stub whose stroke a stroke.purge names. */
-  const reclaimableRow = (row: Row): boolean => row.stubBytes > 0 && row.targets.length === 1 && purgedTargets.has(row.targets[0]!);
+  /** A stroke.add not yet a stub whose stroke a stroke.purge names, or a line of an owner deleted for good. */
+  const reclaimableRow = (row: Row): boolean => row.pending || (row.stubBytes > 0 && row.targets.length === 1 && purgedTargets.has(row.targets[0]!));
 
   const compact = async (): Promise<Compacted> => {
     if (stale) await load();
@@ -497,9 +583,13 @@ export async function openChangeLog(options: {
     // Rows are in file order, so the new file is the old bytes with each picked line swapped for its stub.
     const parts: Uint8Array[] = [];
     let from = 0;
+    /** The blobs the lines of owners deleted for good named. */
+    const named = new Set<string>();
     for (const row of picked) {
-      const value = JSON.parse(decoder.decode(raw.subarray(row.offset, row.offset + row.bytes))) as { at?: unknown; entry?: unknown };
-      const text = stubbedText(row.at, value.entry);
+      const line = decoder.decode(raw.subarray(row.offset, row.offset + row.bytes));
+      const value = JSON.parse(line) as { at?: unknown; entry?: unknown };
+      const text = row.pending ? purgedText(row.at, value.entry, row.owner!) : stubbedText(row.at, value.entry);
+      if (row.pending) hashesIn(line, named);
       if (value.at !== row.at || !isRecord(value.entry) || value.entry.id !== row.id || text === null) {
         stale = true;
         throw new Error("the change log does not match its index at entry " + row.id + "; nothing was compacted");
@@ -544,7 +634,14 @@ export async function openChangeLog(options: {
     indexAll(out);
     // The new copy is in place: the ones older than the keep time go now, so one copy at most is kept.
     for (const n of oldCopies) await remove!.call(files, join(dirname(path), n)).catch(() => undefined);
-    return { before, after: out.length, stubbed: picked.length };
+    // A blob some line still names (another page's picture, a copy's, the hand) stays.
+    let blobs: string[] = [];
+    if (named.size > 0) {
+      const still = new Set<string>();
+      hashesIn(decoder.decode(out), still);
+      blobs = [...named].filter((h) => !still.has(h)).sort();
+    }
+    return { before, after: out.length, stubbed: picked.length, ...(named.size > 0 ? { blobs } : {}), ...(copy !== null ? { copiedAt: Number(copy.slice(copy.lastIndexOf(BACKUP_PREFIX) + BACKUP_PREFIX.length)) } : {}) };
   };
 
   return {
@@ -564,7 +661,8 @@ export async function openChangeLog(options: {
           },
           has: (target) => targets.has(target),
           hasId: (id) => byId.has(id),
-          purged: (target) => purgedTargets.has(target),
+          purged: (target) => purgedTargets.has(target) || onPurgedPage(target),
+          ownerPurged: (owner) => purgedOwnerSet.has(owner),
         };
         return store(build(turn));
       }),
@@ -598,8 +696,9 @@ export async function openChangeLog(options: {
     compactPurged: () => serial(compact),
     reclaimable: () => {
       let n = 0;
-      for (const row of rows) if (reclaimableRow(row)) n += row.bytes - row.stubBytes;
+      for (const row of rows) if (reclaimableRow(row)) n += Math.max(0, row.bytes - row.stubBytes);
       return n;
     },
+    purgePending: () => pendingRows > 0,
   };
 }

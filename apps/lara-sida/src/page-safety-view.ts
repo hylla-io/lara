@@ -86,7 +86,8 @@ export function mountPageSafety(deps: PageSafetyDeps): PageSafety {
     }
     const groups = erasedRows(parseErased(answer.body), deps.now());
     // What undo or the eraser took, newest first: said once, over the list.
-    erasedSaid.textContent = groups.length === 0 ? "No ink erased on this page in the last 30 days." : "What undo or the eraser took in the last 30 days, newest first.";
+    // Kept as Settings › Storage says (lara-delat ink-keep.ts): the list holds what is still kept.
+    erasedSaid.textContent = groups.length === 0 ? "No erased ink is kept on this page." : "What undo or the eraser took, newest first. It is kept as Settings › Storage says.";
     erasedList.replaceChildren(
       ...groups.map((g) => {
         const words = erasedWords(g, deps.now());

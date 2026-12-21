@@ -5460,6 +5460,13 @@ async function openDevice(): Promise<void> {
         conflictSaid = true;
         say(ids.length + (ids.length === 1 ? " stroke differs" : " strokes differ") + " from the copy on your Mac. Yours stay on " + deviceWord + ".");
       },
+      purged: (_page, ids) => {
+        // A redo of ink the Mac removed for good (Settings › Storage): it leaves the page and the history, so it is
+        // never offered again; nothing failed.
+        quietly(() => board.forget(ids));
+        void device?.forget(ids);
+        announce("That ink was removed for good, as Settings › Storage says. It cannot come back.");
+      },
       notStored: (_page, ids) => {
         // The server keeps no ink: from now on it lives only on this screen. Said once.
         if (!inkMemoryOnly) announce("Lära on your Mac is set to keep no ink. Your strokes stay on this screen until you leave the page.");

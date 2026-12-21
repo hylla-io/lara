@@ -118,7 +118,8 @@ change-log entry would pass 256 KB (the log reads back none larger; the page spl
 still pass); `conflict` for an add whose id the page already holds with other content, or that
 the same batch adds twice with other content (the first stays); and for any add, whatever its
 content, of an id removed for good (a `stroke.purge` or a purged stub names it): it is never stored
-again and never answered `already`, the same before and after compaction. The `id` of a result is the op's
+again and never answered `already`, the same before and after compaction; `purged` for a show (a redo) of an id removed
+for good: nothing is written, and the page lets the stroke go from its view and its undo history. The `id` of a result is the op's
 stroke id, or `""` when the op has none that reads.
 
 **Idempotent.** "The same content" is the stroke as linje writes it again, so the same stroke in
@@ -157,10 +158,16 @@ answer holds are read from the file.
 - `POST /api/pages/<id>/remove`, no body (an empty body is taken; any body is not read) → 200 `{ ok: true }`; 404 `not-found`. Writes one `page.remove`
   entry with `upto` (below); the page leaves `pages` for `removed`, and its strokes stay in the log. The page
   sends this at once and offers Undo, which is a restore.
-- `POST /api/pages/<id>/restore`, no body (an empty body is taken; any body is not read) → 200 `{ ok: true }`; 404 `not-found` when no removed page has the id.
-  Writes one `page.restore` entry.
-- `GET /api/pages/<id>/erased` → 200 `{ page, erased: [{ id, time, ids }] }`: the page's hides still standing from the
-  last 30 days, newest first; `id` is the hide entry's, `ids` the strokes it hid that no later show brought back
+- `POST /api/pages/<id>/restore`, no body (an empty body is taken; any body is not read) → 200 `{ ok: true }`; 404 `not-found` when no removed page has the id;
+  409 `page-purged` for a page deleted for good. Writes one `page.restore` entry.
+- `POST /api/pages/<id>/purge`, no body (as remove) → 200 `{ ok: true }`; 409 `page-live` for a page that is not deleted
+  (only a deleted page can be deleted for good); 409 `page-purged` when it was already; 404 `not-found`. Writes one
+  `page.purge` entry (below). A device asks the Mac by this route; it never writes one itself.
+- `POST /api/projects/<id>/purge`, no body → 200 `{ v: 1, view }` (as GET /api/projects); 409 `project-live` for a
+  project not deleted; 404 `not-found`. Writes one `project.purge` entry.
+- `GET /api/pages/<id>/erased` → 200 `{ page, erased: [{ id, time, ids }] }`: the page's hides still standing that the
+  Mac still keeps (Settings › Storage: erased ink goes by the same two choices as kept original ink, from when it was
+  hid, and stays at least a day), newest first; `id` is the hide entry's, `ids` the strokes it hid that no later show brought back
   (≡ › More › Erased ink).
 - `POST /api/pages/<id>/show`, body `{ ids: string[] }` (1 to 10000) → 200 `{ shown: n }`; 400 `bad-request`; 409
   `page-removed`. Writes one `stroke.show` entry.
@@ -177,6 +184,19 @@ layers and agent turns; `canvas.view.set` is not one.
 regions, sections, text, a conversion, a rename, the agent) on a removed page is 409 `page-removed`, message "This page
 was deleted. Restore it first: Library › Recently deleted." The agent is refused before any model is asked.
 `/sync/push` is not refused: a device refuses such writes itself, and what it wrote unseen keeps the page.
+
+**Deleted for good** (lara-delat purge.ts). A `page.purge` `{ v, page }` ends a removed page; a `project.purge`
+`{ v, project }` a removed project. Only the Mac writes them. Once the log holds one, every other entry of that page
+(every entry whose payload names it, and the Library's preview and pin of it) or project (its `parm.project.*` and
+`parm.pin.set` entries; a move is left) reads as its stub: kind `purged`, payload `{ v: 1, page }` or
+`{ v: 1, project }`, the same id, device, seq and time. `/api/` and `/sync/pull` give the stubs at once; the
+next compaction writes them (with the same dated copy of the old file, below); the pictures and previews only those
+lines named go into `blobs/.before-<ms>` and are removed when that copy is. A page deleted for good is in neither
+`pages` nor `removed`. Anything for it from this server (a write, a view, a restore, a preview) is 409 `page-purged`
+(`project-purged` for a project); a device's late entry for it pushed by `/sync/push` is stored as its stub alone,
+and in `have`, so it brings nothing back. A `page.purge` or `project.purge` a device pushes, or a `purged` stub of
+what is not deleted, is not stored and not in `have`, as a device's `stroke.purge` is not. A device's board turns
+what it holds of the owner into stubs when the purge arrives (lara-delat `stubPurgedOwners`).
 
 **Hides and shows** of a stroke: the last writer by (time, device, seq) decides, on the server (`GET /api/strokes`,
 the counts) and on every device alike.

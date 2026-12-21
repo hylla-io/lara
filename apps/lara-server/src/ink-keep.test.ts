@@ -150,7 +150,7 @@ test("the daily sweep: just past the guarded first ten minutes after the start, 
 
 test("Settings › Storage: kept ink against the cap, the next to go by name, and what each other thing takes", async () => {
   const r = await storageReport({
-    keptInk: async () => ({ keptBytes: 12 * MB, pinnedBytes: 2 * MB, sections: 3, cap: 200, original: "30d", next: { at: 5, page: "alg" } }),
+    keptInk: async () => ({ keptBytes: 12 * MB, pinnedBytes: 2 * MB, sections: 3, erasedBytes: MB, erasedStrokes: 40, cap: 200, original: "30d", next: { at: 5, page: "alg" } }),
     notes: () => ({ bytes: 48 * MB, pages: 4 }),
     pictures: async () => 3 * MB,
     previews: async () => MB,
@@ -159,7 +159,7 @@ test("Settings › Storage: kept ink against the cap, the next to go by name, an
   });
   expect(r).toEqual({
     v: 1,
-    keptInk: { bytes: 12 * MB, pinnedBytes: 2 * MB, sections: 3, cap: 200, original: "30d", next: { at: 5, page: "alg", title: "Algebra" } },
+    keptInk: { bytes: 12 * MB, pinnedBytes: 2 * MB, sections: 3, erasedBytes: MB, erasedStrokes: 40, cap: 200, original: "30d", next: { at: 5, page: "alg", title: "Algebra" } },
     notes: { bytes: 48 * MB, pages: 4 },
     pictures: { bytes: 3 * MB },
     previews: { bytes: MB },
@@ -168,7 +168,7 @@ test("Settings › Storage: kept ink against the cap, the next to go by name, an
   });
   // The kept copy of the log, and what a choice would remove, when asked.
   const more = await storageReport({
-    keptInk: async () => ({ keptBytes: 0, pinnedBytes: 0, sections: 0, cap: 200, original: "30d", next: null }),
+    keptInk: async () => ({ keptBytes: 0, pinnedBytes: 0, sections: 0, erasedBytes: 0, erasedStrokes: 0, cap: 200, original: "30d", next: null }),
     notes: () => ({ bytes: 0, pages: 0 }),
     pictures: async () => 0,
     previews: async () => 0,

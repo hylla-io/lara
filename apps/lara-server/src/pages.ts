@@ -5,7 +5,7 @@
  * from the log's index; only the create and rename entries are read from the file.
  */
 import { cursorAt, type Entry, foldPages as foldPagesShared, isPageId, KIND_PAGE_CREATE, KIND_PAGE_REMOVE, KIND_PAGE_RENAME, type Json, type PageSummary, titleHeads } from "lara-delat";
-import { ERASED_DAYS, type ErasedGroup, erasedGroups, foldPageList, isTitledKind, KIND_PAGE_RESTORE, type RemovedPage, removeUpto } from "lara-delat";
+import { type ErasedGroup, erasedGroups, foldPageList, isPagePurged, isTitledKind, KIND_PAGE_PURGE, KIND_PAGE_RESTORE, PagePurgedError, type RemovedPage, removeUpto } from "lara-delat";
 import type { ChangeLog, IndexRow } from "./changelog.ts";
 import { MAC_PAGE_DEVICE } from "./store.ts";
 
@@ -30,9 +30,14 @@ export interface PageStore {
   remove(id: string): Promise<boolean>;
   /** The live pages and the removed ones (for Recently deleted). */
   listAll(): Promise<{ pages: PageSummary[]; removed: RemovedPage[] }>;
-  /** Brings a removed page back (page.restore); false when no removed page has the id. */
+  /** Brings a removed page back (page.restore); false when no removed page has the id. Throws PagePurgedError for one deleted for good. */
   restore(id: string): Promise<boolean>;
-  /** The hides of a page still standing in the last 30 days, newest first (Erased ink). */
+  /**
+   * Deletes a removed page for good (page.purge, lara-delat purge.ts): "live" when the page is not deleted (only a
+   * deleted one can be), "unknown" when no page has the id; throws PagePurgedError for one deleted for good already.
+   */
+  purge(id: string): Promise<"purged" | "live" | "unknown">;
+  /** The hides of a page still standing, newest first (Erased ink): kept until Settings › Storage removes them. */
   erased(id: string): Promise<ErasedGroup[]>;
   /** Shows hidden strokes of a live page again (stroke.show); the number named. */
   showStrokes(id: string, ids: readonly string[]): Promise<number>;
@@ -103,13 +108,27 @@ export function createPageStore(options: { log: ChangeLog; now: () => number; ne
     },
     listAll,
     async restore(id) {
-      if (!isPageId(id) || !(await listAll()).removed.some((p) => p.id === id)) return false;
+      if (!isPageId(id)) return false;
+      // A late restore, from a device that was away, never brings back a page deleted for good.
+      if (isPagePurged(log.rows(), id)) throw new PagePurgedError(id);
+      if (!(await listAll()).removed.some((p) => p.id === id)) return false;
       await log.appendLocal((turn) => [{ id: options.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: options.now(), kind: KIND_PAGE_RESTORE, payload: { v: 1, page: id, meta: { seen: cursorAt(turn.head) } } as Json }]);
       return true;
     },
+    async purge(id) {
+      if (!isPageId(id)) return "unknown";
+      if (isPagePurged(log.rows(), id)) throw new PagePurgedError(id);
+      const all = await listAll();
+      if (all.pages.some((p) => p.id === id)) return "live";
+      if (!all.removed.some((p) => p.id === id)) return "unknown";
+      // Only the Mac writes it (sync.ts refuses one a device pushes); the log reads the page as stubs from now on.
+      await log.appendLocal((turn) => (turn.ownerPurged("page:" + id) ? [] : [{ id: options.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: options.now(), kind: KIND_PAGE_PURGE, payload: { v: 1, page: id, meta: { seen: cursorAt(turn.head) } } as Json }]));
+      return "purged";
+    },
     async erased(id) {
       if (!isPageId(id)) return [];
-      return erasedGroups(log.rows(), id, options.now() - ERASED_DAYS * 24 * 60 * 60 * 1000);
+      // What is still kept: the sweep removes erased ink by Settings › Storage (lara-delat ink-keep.ts).
+      return erasedGroups(log.rows(), id);
     },
     async showStrokes(id, ids) {
       if (!isPageId(id)) throw new PageInputError("page must be a page id");

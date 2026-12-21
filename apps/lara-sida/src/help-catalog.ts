@@ -664,8 +664,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "What Lära keeps on your Mac, how much, for how long, and how to bring ink back.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "ed31dbf9ca33e1d5c1e260d2b83188148c3b88a95907151510e7533be98f62ad",
-    "estimateMs": 50680,
+    "hash": "76af31f2498c22281d8114fc62435d24051df6223601aca9473b760d87114cb6",
+    "estimateMs": 51044,
     "tryIt": {
       "href": "/settings.html#storage-sect",
       "label": "Open Storage in Settings"
@@ -688,8 +688,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "You choose how long it is kept, too. Do not keep it removes it once converted. A shorter time asks first, and says what it would remove. Here, Keep it leaves everything as it was."
       },
       {
-        "title": "Ink you undo or rub out is kept for 30 days",
-        "say": "Ink you undo or rub out is kept for 30 days. Here, a line is written, then undone."
+        "title": "Ink you undo or rub out is kept by these same choices",
+        "say": "Ink you undo or rub out is kept by these same choices. Here, a line is written, then undone."
       },
       {
         "title": "Open the menu, then More, then Erased ink",

@@ -41,7 +41,7 @@ import {
   type Section,
 } from "lara-delat";
 import { type LogBoard, PayloadError } from "./log-board.ts";
-import { ERASED_DAYS, erasedGroups, foldPageListOf, PageRemovedError, pageRowsOf, removeUpto } from "lara-delat";
+import { erasedGroups, foldPageListOf, isPagePurged, PagePurgedError, PageRemovedError, pageRowsOf, ProjectPurgedError, removeUpto } from "lara-delat";
 import { answerProjects, isProjectsRoute } from "./applet-projects.ts";
 import { answerLibrary, isLibraryRoute } from "./applet-library.ts";
 
@@ -85,6 +85,9 @@ const PAGE_REMOVE = /^\/api\/pages\/([^/]+)\/remove$/;
 const PAGE_RESTORE = /^\/api\/pages\/([^/]+)\/restore$/;
 const PAGE_ERASED = /^\/api\/pages\/([^/]+)\/erased$/;
 const PAGE_SHOW = /^\/api\/pages\/([^/]+)\/show$/;
+/** Delete for good: only the Mac writes it (lara-delat purge.ts), so it goes to the Mac once it holds what this device wrote. */
+const PAGE_PURGE = /^\/api\/pages\/([^/]+)\/purge$/;
+const PROJECT_PURGE = /^\/api\/projects\/([^/]+)\/purge$/;
 const HAND_FORMAT = "handstil.hand";
 const TRAINER_FORMAT = "handstil.trainer";
 const MAX_HAND_BYTES = 4 * 1024 * 1024;
@@ -149,6 +152,8 @@ export function createLocalApi(deps: LocalApiDeps): LocalApi {
       return await work();
     } catch (e) {
       if (e instanceof PageRemovedError) return problem(409, "page-removed", e.message);
+      if (e instanceof PagePurgedError) return problem(409, "page-purged", e.message);
+      if (e instanceof ProjectPurgedError) return problem(409, "project-purged", e.message);
       if (e instanceof PayloadError || e instanceof ContractError) return problem(400, "bad-request", e.message);
       throw e;
     }
@@ -303,6 +308,11 @@ export function createLocalApi(deps: LocalApiDeps): LocalApi {
         if (deps.syncFirst !== undefined && !(await deps.syncFirst())) throw new TypeError("the applet's server cannot be reached; check that Tailscale is on");
         return null;
       }
+      if ((PAGE_PURGE.test(path) || PROJECT_PURGE.test(path)) && method === "POST") {
+        // Only the Mac deletes for good, and only what it holds as deleted: this device's delete goes there first.
+        if (deps.syncFirst !== undefined && !(await deps.syncFirst())) throw new TypeError("the applet's server cannot be reached; check that Tailscale is on");
+        return null;
+      }
       if (!isLocalRoute(method, path)) return null;
       return guarded(async () => {
         // Projects (pärm): folded from the host log, written as pärm entries (applet-projects.ts).
@@ -319,7 +329,8 @@ export function createLocalApi(deps: LocalApiDeps): LocalApi {
           if (erased) {
             const id = erased[1]!;
             if (!isPageId(id)) return problem(404, "not-found", "no page has this id");
-            return json(200, { page: id, erased: erasedGroups(pageRowsOf(await entries()), id, Date.now() - ERASED_DAYS * 24 * 60 * 60 * 1000) });
+            // What is still kept: the Mac removes erased ink by Settings › Storage, and the purge syncs here.
+            return json(200, { page: id, erased: erasedGroups(pageRowsOf(await entries()), id) });
           }
           if (path === "/api/hand") return getHand();
           const page = query.get("page") ?? "";
@@ -406,6 +417,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApi {
         const restored = PAGE_RESTORE.exec(path);
         if (restored) {
           const id = restored[1]!;
+          if (isPageId(id) && isPagePurged(pageRowsOf(await entries()), id)) throw new PagePurgedError(id);
           if (!isPageId(id) || !foldPageListOf(await entries()).removed.some((x) => x.id === id)) return problem(404, "not-found", "no deleted page has this id");
           await append("page.restore", { page: id });
           return json(200, { ok: true });

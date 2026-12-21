@@ -1022,10 +1022,23 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       explainers: () => folderBytes(join(options.dataDir, "explainers"), ".json"),
       titleOf: async (id) => (await pages.list()).find((p) => p.id === id)?.title ?? null,
     });
+  /** When the last compaction ran: the blobs it freed wait in a folder of that name. */
+  let lastCompact = now();
   // Once a day the Mac removes the kept ink that is due, and gives its bytes back to the disk (storage.ts).
   const sweep = startDailySweep({
     sweep: () => canvas.sweepInk(),
-    compact: { reclaimable: () => stores.sync.log.reclaimable(), run: () => stores.sync.log.compactPurged() },
+    compact: {
+      reclaimable: () => stores.sync.log.reclaimable(),
+      pending: () => stores.sync.log.purgePending(),
+      run: async () => {
+        const c = await stores.sync.log.compactPurged();
+        // The pictures and previews of what was deleted for good: set aside under the time of the log's own copy.
+        lastCompact = c.copiedAt ?? now();
+        return c;
+      },
+      retire: async (blobs) => void (await stores.sync.blobs.retire(blobs, lastCompact)),
+      tidy: async () => void (await stores.sync.blobs.tidy(now(), BACKUP_KEEP_MS)),
+    },
     log,
   });
   const floor = await openReplayFloor({ files: privateTextFile(join(options.dataDir, "replay.json")) });

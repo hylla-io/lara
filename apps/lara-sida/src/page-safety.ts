@@ -8,7 +8,8 @@
  * - Recently deleted: every removed page, latest first (GET /api/pages gives { pages, removed }). The Mac's server is the
  *   one place that says how long a removed page is kept, and it keeps every one (its entries stay in the log), so the
  *   list leaves none out: a page there has Restore, however long ago it was deleted. Each row says when ("Deleted 3
- *   weeks ago"), never a time it goes.
+ *   weeks ago"), never a time it goes. Only the person takes one out for good: Delete for good (POST
+ *   /api/pages/<id>/purge, lara-delat purge.ts), asked once first.
  * - Erased ink: a page's hides still standing, "2 strokes, 3 minutes ago".
  */
 import { epochMs, type PageInfo, parsePage } from "./api.ts";
@@ -21,6 +22,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const restorePagePath = (id: string): string => "/api/pages/" + encodeURIComponent(id) + "/restore";
 export const erasedPath = (id: string): string => "/api/pages/" + encodeURIComponent(id) + "/erased";
 export const showPath = (id: string): string => "/api/pages/" + encodeURIComponent(id) + "/show";
+/** Delete for good: a deleted note, from the Mac and every device (lara-delat purge.ts). */
+export const purgePagePath = (id: string): string => "/api/pages/" + encodeURIComponent(id) + "/purge";
 
 /** A page deleted: its summary and when. */
 export interface DeletedPage extends PageInfo {

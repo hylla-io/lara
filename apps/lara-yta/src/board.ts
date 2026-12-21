@@ -69,6 +69,34 @@ export class History {
     return op;
   }
 
+  /**
+   * Forgets strokes that are gone for good (removed by the Mac, lara-delat ink-keep.ts): every add or remove of them
+   * leaves both stacks, and an operation left with nothing is dropped, so undo and redo never offer them again.
+   */
+  forget(ids: ReadonlySet<string>): void {
+    const strip = (op: Op): Op | null => {
+      switch (op.kind) {
+        case "add":
+        case "remove": {
+          const strokes = op.strokes.filter((p) => !ids.has(p.stroke.meta.id));
+          return strokes.length === op.strokes.length ? op : strokes.length === 0 ? null : { kind: op.kind, strokes };
+        }
+        case "move": {
+          const left = op.ids.filter((id) => !ids.has(id));
+          return left.length === op.ids.length ? op : left.length === 0 ? null : { ...op, ids: left };
+        }
+        case "batch": {
+          const ops = op.ops.map(strip).filter((o): o is Op => o !== null);
+          return ops.length === 0 ? null : { kind: "batch", ops };
+        }
+        default:
+          return op;
+      }
+    };
+    this.#done = this.#done.map(strip).filter((o): o is Op => o !== null);
+    this.#undone = this.#undone.map(strip).filter((o): o is Op => o !== null);
+  }
+
   get canUndo(): boolean {
     return this.#done.length > 0;
   }
@@ -129,6 +157,18 @@ export class Board {
     const op = this.history.takeRedo();
     if (op) this.apply(op);
     return op !== null;
+  }
+
+  /**
+   * Strokes gone for good: out of the history (History.forget) and off the board, applied without recording. Returns
+   * whether any was on the board.
+   */
+  forget(ids: Iterable<string>): boolean {
+    const set = new Set(ids);
+    this.history.forget(set);
+    const off = this.removal(set);
+    if (off.kind === "remove" && off.strokes.length > 0) this.apply(off);
+    return off.kind === "remove" && off.strokes.length > 0;
   }
 
   /** The operation that removes these strokes, with their drawing order so undo puts them back beneath what lay over them. */

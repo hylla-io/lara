@@ -597,7 +597,8 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
             const kept = (await page.textContent("#storage-kept-size")) ?? "";
             assert(/^[\d.]+ (KB|MB)$/.test(kept), "the kept ink reads " + JSON.stringify(kept));
             const line = (await page.textContent("#storage-kept-line")) ?? "";
-            assert(/^(The original ink of \d+ converted sections?, kept out of sight\.( .+)?|No original ink is kept now: .+)$/.test(line), "the kept line reads " + JSON.stringify(line));
+            // Erased ink (undone or rubbed out) is kept by the same choices and said in the same line.
+            assert(/^(The original ink of \d+ converted sections?( and \d+ erased strokes?)?, kept out of sight\.( .+)?|\d+ erased strokes?, kept out of sight\.( .+)?|No original ink is kept now: .+)$/.test(line), "the kept line reads " + JSON.stringify(line));
             const rows = await page.locator("#storage-rows dt").allTextContents();
             assert(JSON.stringify(rows) === JSON.stringify(["Notes", "Pictures", "Previews", "Explainers"]), "the rows are " + rows.join(", "));
             assert((await page.textContent("#ink-cap-value")) === "200 MB" && (await page.textContent("#ink-cap-words")) === "About 140 pages of writing.", "the cap reads " + (await page.textContent("#ink-cap-value")) + " / " + (await page.textContent("#ink-cap-words")));

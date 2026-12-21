@@ -30,6 +30,7 @@ import {
   SETTINGS_TARGET,
   type SettingsPatch,
 } from "./canvas.ts";
+import { isProjectId } from "parm";
 import { type AgentTurnFields, GROUP_ID, KIND_AGENT_TURN, KIND_CANVAS_NEAT_REMOVE, KIND_CANVAS_NEAT_SET, type NeatLayer, readNeatLayer, readTurnFields, TURN_KEYS } from "./agent-kinds.ts";
 
 /** The longest name of the reader's model kept on a reading. */
@@ -54,6 +55,19 @@ export const KIND_PAGE_RENAME = "page.rename";
 export const KIND_PAGE_REMOVE = "page.remove";
 /** A removed page brought back: the last remove or restore of a page decides (page-life.ts). */
 export const KIND_PAGE_RESTORE = "page.restore";
+/**
+ * A removed page deleted for good (purge.ts): it never comes back, whatever restore or write comes after, on any device.
+ * Only the Mac writes one, and only for a page already removed; every other entry of the page reads as its stub
+ * (KIND_PURGED) from then on, and the Mac's log gives the bytes back at its next compaction.
+ */
+export const KIND_PAGE_PURGE = "page.purge";
+/** A removed project deleted for good (purge.ts), as page.purge is for a page: its own entries read as stubs. */
+export const KIND_PROJECT_PURGE = "project.purge";
+/**
+ * The stub of an entry of a page or project deleted for good: the entry keeps its id, device, seq and time (sync
+ * cursors and seq checks depend on them), its kind becomes this one and its payload names only what it belonged to.
+ */
+export const KIND_PURGED = "purged";
 export const KIND_NOTE_TEXT = "note.text";
 export const KIND_READING_ADD = "reading.add";
 export const KIND_READING_CORRECT = "reading.correct";
@@ -92,6 +106,10 @@ export const CHANGE_KINDS = [
   KIND_AGENT_TURN,
   // A removed page brought back (page-life.ts).
   KIND_PAGE_RESTORE,
+  // Deleted for good, and what is left of such a page's or project's entries (purge.ts).
+  KIND_PAGE_PURGE,
+  KIND_PROJECT_PURGE,
+  KIND_PURGED,
 ] as const;
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
 
@@ -181,6 +199,12 @@ export type Change =
       readonly meta?: ChangeMeta;
     }
   | { readonly kind: "page.restore"; readonly v: 1; readonly page: string; readonly meta?: ChangeMeta }
+  /** A removed page deleted for good (purge.ts). */
+  | { readonly kind: "page.purge"; readonly v: 1; readonly page: string; readonly meta?: ChangeMeta }
+  /** A removed project deleted for good (purge.ts). */
+  | { readonly kind: "project.purge"; readonly v: 1; readonly project: string; readonly meta?: ChangeMeta }
+  /** What is left of an entry of a page or project deleted for good: exactly one of page and project. */
+  | { readonly kind: "purged"; readonly v: 1; readonly page?: string; readonly project?: string; readonly meta?: ChangeMeta }
   | {
       readonly kind: "note.text";
       readonly v: 1;
@@ -380,10 +404,25 @@ export function readChange(kind: ChangeKind, payload: Json): Change {
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       return withMeta({ kind, v: 1, page: page(p), ...(p.upto !== undefined ? { upto: readUpto(p.upto, kind) } : {}) }, meta(p.meta));
     }
-    case "page.restore": {
+    case "page.restore":
+    case "page.purge": {
       const p = exactKeys(payload, kind, ["v", "page"], ["meta"]);
       if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
       return withMeta({ kind, v: 1, page: page(p) }, meta(p.meta));
+    }
+    case "project.purge": {
+      const p = exactKeys(payload, kind, ["v", "project"], ["meta"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      if (!isProjectId(p.project)) throw new ContractError(kind + ": project must be a project id");
+      return withMeta({ kind, v: 1, project: p.project }, meta(p.meta));
+    }
+    case "purged": {
+      const p = exactKeys(payload, kind, ["v"], ["page", "project"]);
+      if (p.v !== 1) throw new ContractError(kind + ": v must be 1");
+      if ((p.page === undefined) === (p.project === undefined)) throw new ContractError(kind + ": names exactly one of page and project");
+      if (p.page !== undefined) return { kind, v: 1, page: page(p) };
+      if (!isProjectId(p.project)) throw new ContractError(kind + ": project must be a project id");
+      return { kind, v: 1, project: p.project };
     }
     case "note.text": {
       const p = exactKeys(payload, kind, ["v", "page", "region", "text", "source"], ["meta"]);
@@ -590,7 +629,12 @@ export function targetsOf(change: Change): string[] {
     case "page.rename":
     case "page.remove":
     case "page.restore":
+    case "page.purge":
       return ["page:" + change.page];
+    case "project.purge":
+      return ["project:" + change.project];
+    case "purged":
+      return [];
     case "note.text":
       return ["note:" + change.page + "/" + change.region.id];
     case "reading.add":

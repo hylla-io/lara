@@ -80,6 +80,16 @@ export function buildAppletParts(host: AppletPageHost, cache: BoardCache, option
 
 let parts: AppletParts | null | undefined;
 
+/**
+ * Inside Zephium: a sync round, then the board read again, so what the Mac just did (a note deleted for good) is here
+ * now. Resolves at once in a browser, or when the round does not end in time.
+ */
+export async function pullNow(ms = SYNC_FIRST_MS): Promise<void> {
+  const p = appletParts();
+  if (p === null) return;
+  if (await syncRound(p.host, ms)) await p.board.refresh().catch(() => 0);
+}
+
 /** The page's applet parts, made on first ask; null in a browser. */
 export function appletParts(): AppletParts | null {
   if (parts !== undefined) return parts;

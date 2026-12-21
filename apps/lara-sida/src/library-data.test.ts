@@ -3,7 +3,7 @@ import { DEFAULT_PROJECT } from "parm";
 import type { SearchHit } from "./canvas-api.ts";
 import {
   ALL, BIN_PAGE, binIntro, binSlice, changedWords, showMoreWords, isBlankNote, newNoteTitle, chosenWords, compareNotes, emptyWords, foundWords, gridMove, libraryHref, needsThumb, type Note, noteCounts, noteHref, noteName, notesOf, parseLibrary, parseViewPrefs, placeName, placeOf, searchNotes,
-  continueOf, shelfList, shelfOf, sideProjects, stillShown, titleMatches, toggled, unusedFirstPage, viewPrefsText, wordsOf,
+  continueOf, purgeFailWords, purgeWords, shelfList, shelfOf, sideProjects, stillShown, titleMatches, toggled, unusedFirstPage, viewPrefsText, wordsOf,
 } from "./library-data.ts";
 import { parseProjects } from "./projects-data.ts";
 
@@ -226,4 +226,17 @@ test("a blank note (no ink, no kept preview) is told apart from one whose previe
   expect(isBlankNote(note("a"))).toBe(true);
   expect(isBlankNote(note("a", { strokes: 3 }))).toBe(false);
   expect(isBlankNote(note("a", { thumb: { blob: SHA, width: 480, height: 360, paper: "auto", strokes: 0 } }))).toBe(false);
+});
+
+test("Delete for good asks once, in plain words, what goes, from where, and that it cannot be undone", () => {
+  expect(purgeWords({ kind: "note", strokes: 12 })).toBe("This note and its 12 strokes are removed from this Mac and every device. This cannot be undone.");
+  expect(purgeWords({ kind: "note", strokes: 1 })).toBe("This note and its one stroke are removed from this Mac and every device. This cannot be undone.");
+  expect(purgeWords({ kind: "note", strokes: 0 })).toBe("This note is removed from this Mac and every device. This cannot be undone.");
+  expect(purgeWords({ kind: "note", strokes: 12_400 })).toContain("12,400 strokes");
+  expect(purgeWords({ kind: "project" })).toBe("This project is removed from this Mac and every device. Its notes stay, in Notes. This cannot be undone.");
+  expect(purgeFailWords(null, null)).toBe("Lära on your Mac is not answering, so nothing was deleted. Try again when it is back.");
+  expect(purgeFailWords(404, "not-found")).toBe("That is not in Recently deleted any more.");
+  expect(purgeFailWords(409, "page-live")).toBe("That is not deleted any more, so it was kept.");
+  expect(purgeFailWords(409, "page-purged")).toBe("That was deleted for good already.");
+  expect(purgeFailWords(500, "server")).toBe("Nothing was deleted for good. Try again.");
 });

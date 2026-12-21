@@ -9,7 +9,8 @@
  * A note's ⋯ (or a long press, or a right click, or the context menu key) holds Rename, Move to
  * project…, Duplicate, Pin and Delete. A delete is written at once (page.remove, as the notebook
  * writes it) and Undo restores it (page.restore); a deleted note, and a deleted project, stays under
- * "Recently deleted" at the foot of the side column, with Restore, until it is restored (the Mac keeps every one). Select chooses several
+ * "Recently deleted" at the foot of the side column, with Restore, until it is restored (the Mac keeps every one), or
+ * until the person deletes it for good from the row's ⋯ (asked once, Keep it the default). Select chooses several
  * to move or delete. A tile dragged onto a project moves it there. The keyboard reaches all of it:
  * arrows move in the grid, Enter opens, F2 renames, Delete deletes with Undo.
  *
@@ -23,14 +24,15 @@ import { API_PAGES, parsePageReply, removePagePath, renameBody, renamePath } fro
 import { canvasPath, parseCanvas, parseSearch, parseSettings, searchPath } from "./canvas-api.ts";
 import { PAPER_KEY, parsePaper, SETTINGS_KEY } from "./canvas-prefs.ts";
 import { parseShowModes, SHOW_KEY, shownAs } from "./canvas-regions.ts";
-import { type DeletedPage, deletedAgoWords, deletedPages, LAST_PAGE_KEY, parsePagesAnswer, restorePagePath } from "./page-safety.ts";
+import { type DeletedPage, deletedAgoWords, deletedPages, LAST_PAGE_KEY, parsePagesAnswer, purgePagePath, restorePagePath } from "./page-safety.ts";
+import { pullNow } from "./applet-boot.ts";
 import { canvasColours, inkColour } from "./canvas-look.ts";
 import { canvasIcon } from "./canvas-icons.ts";
 import { deviceKeep } from "./device-keep.ts";
 import { type Answer, announce, el, getJson, ok, postJson, reducedMotion, sendJson } from "./dom.ts";
 import {
   ALL, API_LIBRARY, API_LIBRARY_PIN, API_LIBRARY_THUMB, BIN_PAGE, binIntro, binSlice, changedWords, chosenWords, continueOf, duplicatePath, EMPTY_LIBRARY, emptyWords, type Found, foundWords, gridMove, isBlankNote, type Layout, LAYOUT_WORDS, type LibraryInfo,
-  libraryHref, needsThumb, type Note, noteCounts, noteName, noteHref, notesOf, notesWords, parseLibrary, parseViewPrefs, PLACE_KEY, placeName, placeOf, searchNotes, shelfList, shelfOf, sideProjects, type SortBy, SORT_WORDS,
+  libraryHref, needsThumb, type Note, noteCounts, noteName, noteHref, notesOf, notesWords, parseLibrary, parseViewPrefs, PLACE_KEY, placeName, placeOf, purgeFailWords, purgeWords, searchNotes, shelfList, shelfOf, sideProjects, type SortBy, SORT_WORDS,
   showMoreWords, stillShown, thumbPath, toggled, VIEW_KEY, type ViewPrefs, viewPrefsText,
 } from "./library-data.ts";
 import { makeThumb, type ThumbSnapshot } from "./library-thumbs.ts";
@@ -39,7 +41,7 @@ import { PAPER_NEW_KEY, paperBg, paperForNew, paperKey, paperOf, parsePaperChoic
 import { colourPicker, iconPicker, projectWriteFailure } from "./projects-edit.ts";
 import {
   API_PROJECTS, API_PROJECTS_ENTRY, archiveProject, bringBack, COLOUR_WORDS, colourProject, deleteProject, entryBody, ICON_WORDS, iconProject, makeProject, movePage, parseEntryReply, parseProjects,
-  deletedProjects, projectById, type ProjectsState, renameProject, undoPageMove,
+  deletedProjects, projectById, type ProjectsState, purgeProjectPath, renameProject, undoPageMove,
 } from "./projects-data.ts";
 import { projectIcon } from "./projects-view.ts";
 import { icon as placeIcon, shownPlaces } from "./shell.ts";
@@ -91,6 +93,8 @@ let removed: DeletedPage[] = [];
 let binOpen = false;
 /** How many rows Recently deleted shows; "Show more" adds BIN_PAGE. */
 let binLimit = BIN_PAGE;
+/** What this page deleted for good, by kind and id: out of the list at once, before a device's board has the purge. */
+const purgedHere = new Set<string>();
 let selecting = false;
 let chosen = new Set<string>();
 let query = "";
@@ -351,10 +355,13 @@ function paintSide(): void {
 
 type BinItem = { readonly kind: "note"; readonly page: DeletedPage } | { readonly kind: "project"; readonly id: string; readonly name: string; readonly removed: number };
 
+const binKey = (i: BinItem): string => (i.kind === "note" ? "note:" + i.page.id : "project:" + i.id);
+const binName = (i: BinItem): string => (i.kind === "note" ? noteName(i.page.title) : i.name);
+
 function binItems(): BinItem[] {
   const notes: BinItem[] = deletedPages(removed).map((p) => ({ kind: "note", page: p }));
   const gone: BinItem[] = projects === null ? [] : deletedProjects(projects).map((p) => ({ kind: "project", id: p.id, name: p.name, removed: p.removed }));
-  return [...notes, ...gone];
+  return [...notes, ...gone].filter((i) => !purgedHere.has(binKey(i)));
 }
 
 function paintBin(): void {
@@ -362,14 +369,18 @@ function paintBin(): void {
   // A long list a page at a time: the first rows, then Show more (library-data.ts binSlice).
   const { shown: items, more } = binSlice(all, binLimit);
   // Each row says when it was deleted; nothing says when it goes, as nothing goes on its own.
-  const row = (name: string, removedAt: number, act: string, run: (b: HTMLButtonElement) => void): HTMLLIElement => {
+  // Restore is the row's one action; Delete for good waits behind its ⋯, as a note's options do.
+  const row = (i: BinItem, removedAt: number, act: string, run: (b: HTMLButtonElement) => void): HTMLLIElement => {
+    const name = binName(i);
     const words = deletedAgoWords(removedAt, Date.now());
     const back = el("button", { class: "btn", text: "Restore", attrs: { type: "button", "data-act": act, "aria-label": "Restore " + name } });
     back.addEventListener("click", () => {
       back.disabled = true;
       run(back);
     });
-    return el("li", { class: "lib-bin-row" }, [el("span", { class: "t" }, [el("b", { text: name }), el("span", { class: "small muted", text: words })]), back]);
+    const more = el("button", { class: "btn icon quiet lib-bin-more", attrs: { type: "button", "aria-label": "Options for " + name, "aria-haspopup": "menu", "data-act": "bin-options", "data-key": binKey(i) } }, [canvasIcon("more", true)]);
+    more.addEventListener("click", () => openBinMenu(i, more));
+    return el("li", { class: "lib-bin-row" }, [el("span", { class: "t" }, [el("b", { text: name }), el("span", { class: "small muted", text: words })]), back, more]);
   };
   const notes = items.filter((i): i is Extract<BinItem, { kind: "note" }> => i.kind === "note");
   const gone = items.filter((i): i is Extract<BinItem, { kind: "project" }> => i.kind === "project");
@@ -378,9 +389,9 @@ function paintBin(): void {
   binIntroLine.hidden = all.length === 0;
   binList.replaceChildren(
     ...(both ? [el("li", { class: "lib-bin-h", text: "Notes", attrs: { "aria-hidden": "true" } })] : []),
-    ...notes.map((i) => row(noteName(i.page.title), i.page.removed, "note-restore", () => void restoreNote(i.page.id, noteName(i.page.title)))),
+    ...notes.map((i) => row(i, i.page.removed, "note-restore", () => void restoreNote(i.page.id, noteName(i.page.title)))),
     ...(both ? [el("li", { class: "lib-bin-h", text: "Projects", attrs: { "aria-hidden": "true" } })] : []),
-    ...gone.map((i) => row(i.name, i.removed, "project-restore", () => void restoreProject(i.id, i.name))),
+    ...gone.map((i) => row(i, i.removed, "project-restore", () => void restoreProject(i.id, i.name))),
   );
   if (all.length === 0) binList.append(el("li", { class: "lib-bin-none small muted", text: "Nothing deleted." }));
   if (more > 0) {
@@ -409,6 +420,61 @@ async function restoreNote(id: string, name: string): Promise<void> {
   paint();
   announce(name + " is back.");
   binList.querySelector<HTMLElement>("button")?.focus();
+}
+
+/** A row's ⋯: Delete for good, the one thing besides Restore. */
+function openBinMenu(i: BinItem, anchor: HTMLElement): void {
+  hideToast();
+  menuReturn = anchor;
+  const name = binName(i);
+  showMenu([el("p", { class: "lib-menu-h", text: name }), item("Delete for good…", "purge", () => askPurge(i, anchor), { class: "lib-item danger" })], "Options for " + name, anchor);
+}
+
+/**
+ * Asks once, in plain words, what goes: Keep it has the focus, so Enter or a slip keeps everything; Escape keeps it too.
+ * The question is an alert dialog in the menu's place, and the focus goes back to the row's ⋯ when it closes.
+ */
+function askPurge(i: BinItem, anchor: HTMLElement): void {
+  const name = binName(i);
+  const words = el("p", { class: "lib-purge-words", text: purgeWords(i.kind === "note" ? { kind: "note", strokes: i.page.strokes } : { kind: "project" }), attrs: { id: "lib-purge-words" } });
+  const keep = el("button", { class: "btn", text: "Keep it", attrs: { type: "button", "data-act": "purge-keep" } });
+  const yes = el("button", { class: "btn danger", text: "Delete for good", attrs: { type: "button", "data-act": "purge-yes" } });
+  keep.addEventListener("click", () => closeMenu());
+  yes.addEventListener("click", () => {
+    yes.disabled = true;
+    keep.disabled = true;
+    void purgeItem(i);
+  });
+  const head = el("p", { class: "lib-menu-h lib-purge-h", text: "Delete " + name + " for good?", attrs: { id: "lib-purge-h" } });
+  showMenu([head, el("div", { class: "lib-menu-form lib-purge" }, [words, el("div", { class: "btns" }, [keep, yes])])], "Delete " + name + " for good?", anchor);
+  menu.setAttribute("role", "alertdialog");
+  menu.removeAttribute("aria-label");
+  menu.setAttribute("aria-labelledby", "lib-purge-h");
+  menu.setAttribute("aria-describedby", "lib-purge-words");
+  keep.focus({ preventScroll: true });
+}
+
+/** Deletes for good on the Mac (only the Mac does it), then takes the row away here; the focus goes to the next row. */
+async function purgeItem(i: BinItem): Promise<void> {
+  const name = binName(i);
+  const at = binItems().findIndex((x) => binKey(x) === binKey(i));
+  const answer = await pageWork(postJson(i.kind === "note" ? purgePagePath(i.page.id) : purgeProjectPath(i.id), "{}"));
+  closeMenu(false);
+  if (!ok(answer)) {
+    const code = typeof answer.body === "object" && answer.body !== null && typeof (answer.body as { error?: unknown }).error === "string" ? ((answer.body as { error: string }).error) : null;
+    say(purgeFailWords(answer.status, code));
+    await refresh();
+    binList.querySelector<HTMLElement>('[data-key="' + CSS.escape(binKey(i)) + '"]')?.focus();
+    return;
+  }
+  purgedHere.add(binKey(i));
+  paint();
+  // Inside ro: the purge comes back by sync, so this device drops the note's data too.
+  await pullNow();
+  await refresh();
+  announce(name + " was deleted for good.");
+  const rows = binList.querySelectorAll<HTMLElement>(".lib-bin-row [data-act$='-restore']");
+  (rows[Math.min(Math.max(0, at), rows.length - 1)] ?? title).focus({ preventScroll: true });
 }
 
 async function restoreProject(id: string, name: string): Promise<void> {
@@ -808,6 +874,10 @@ function item(label: string, act: string, run: () => void, extra: Readonly<Recor
 function showMenu(nodes: Node[], label: string, anchor: HTMLElement, at?: { x: number; y: number }): void {
   if (menu.hidden) menuOpens++;
   menu.replaceChildren(...nodes);
+  // A menu, unless a question stands in its place (askPurge).
+  menu.setAttribute("role", "menu");
+  menu.removeAttribute("aria-labelledby");
+  menu.removeAttribute("aria-describedby");
   menu.setAttribute("aria-label", label);
   menuReturn = menuReturn ?? anchor;
   placeMenu(anchor, at);

@@ -681,6 +681,8 @@ export function foldPageList(options: { rows: readonly PageRow[]; titled: readon
     const conflict = f.heads.size > 1 ? { conflict: { versions: [...f.heads.values()].sort(byTime).map(({ seq: _seq, ...v }) => v) } } : {};
     const summary: PageSummary = { id, title: f.title ?? id, created: f.created, updated: f.updated, strokes, ...conflict };
     const life = lives.get(id);
+    // Deleted for good: in neither list (purge.ts).
+    if (life?.purged === true) continue;
     if (life?.removed === true) removed.push({ ...summary, removed: life.removedAt ?? f.updated });
     else out.push(summary);
   }

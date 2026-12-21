@@ -88,7 +88,8 @@ export function bodyLimit(path: string): number {
 }
 
 /** Writes after which the searchable text may have changed. */
-const changesText = (path: string): boolean => (isSectionsPath(path) && path !== API_SEARCH_MEANING) || path === "/api/read" || path.startsWith("/api/readings/");
+const changesText = (path: string): boolean =>
+  (isSectionsPath(path) && path !== API_SEARCH_MEANING) || path === "/api/read" || path.startsWith("/api/readings/") || /^\/api\/pages\/[^/]+\/purge$/.test(path);
 
 const tooLarge = (limit: number): Response => refuse(413, "too-large", "the request is larger than " + limit + " bytes");
 
@@ -166,6 +167,9 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
     if ((e as Error).name === "CapError") return refuse(507, "full", (e as Error).message);
     // A write on a removed page (page-guard.ts): refused in plain words.
     if ((e as Error).name === "PageRemovedError") return refuse(409, "page-removed", (e as Error).message);
+    // Anything for a page or project deleted for good (page-guard.ts): refused, and it never comes back.
+    if ((e as Error).name === "PagePurgedError") return refuse(409, "page-purged", (e as Error).message);
+    if ((e as Error).name === "ProjectPurgedError") return refuse(409, "project-purged", (e as Error).message);
     throw e;
   }
 

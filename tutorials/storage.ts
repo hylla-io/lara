@@ -110,7 +110,7 @@ export default tutorial({
     {
       beats: [
         {
-          say: "Ink you undo or rub out is kept for 30 days.",
+          say: "Ink you undo or rub out is kept by these same choices.",
           do: async (page, kit) => {
             await kit.go("/?page=" + PAGE);
             await page.locator("#ink").waitFor();

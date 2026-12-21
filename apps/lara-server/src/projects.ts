@@ -11,7 +11,7 @@
  * entries to its host log and they arrive by sync (sync.ts checks them with pärm's reader).
  */
 import { admit, isParmKind, type ParmChange, ParmError, readParm } from "parm";
-import { cursorAt, type Json, type PageSummary, type ProjectItem, projectsReply } from "lara-delat";
+import { cursorAt, type Json, KIND_PROJECT_PURGE, type PageSummary, type ProjectItem, projectOwner, projectsReply } from "lara-delat";
 import { foldProjects } from "lara-delat";
 import { parseTutorState, placeKey, type Where } from "lara-larare";
 import type { ChangeLog } from "./changelog.ts";
@@ -26,7 +26,9 @@ const MAX_ITEM_ID = 128;
 /** A tutor talk asked nowhere in particular. */
 export const TALK_ANYWHERE = "anywhere";
 
-export const isProjectsPath = (path: string): boolean => path === API_PROJECTS || path === API_PROJECTS_ENTRY;
+/** POST /api/projects/<id>/purge: a removed project deleted for good (lara-delat purge.ts); only the Mac writes it. */
+const PROJECT_PURGE = /^\/api\/projects\/([^/]+)\/purge$/;
+export const isProjectsPath = (path: string): boolean => path === API_PROJECTS || path === API_PROJECTS_ENTRY || PROJECT_PURGE.test(path);
 export const projectsMethods = (path: string): readonly string[] => (path === API_PROJECTS ? ["GET"] : ["POST"]);
 
 /** A course track as far as projects need it: which units, concepts and problems it holds. */
@@ -116,6 +118,16 @@ export function createProjectsRoute(deps: ProjectsDeps): ProjectsRoute {
       return json(200, await reply());
     },
     async post(path, raw) {
+      const purge = PROJECT_PURGE.exec(path);
+      if (purge !== null) {
+        const id = decodeURIComponent(purge[1]!);
+        const { view } = await folded();
+        if (view.byId.has(id)) return refuse(409, "project-live", "Only a deleted project can be deleted for good. Delete it first.");
+        if (!view.removed.some((p) => p.id === id)) return refuse(404, "not-found", "no deleted project has this id");
+        // The project's own entries read as stubs from now on; its notes show in Notes, as while it was removed.
+        await deps.log.appendLocal((turn) => (turn.ownerPurged(projectOwner(id)) ? [] : [{ id: deps.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: deps.now(), kind: KIND_PROJECT_PURGE, payload: { v: 1, project: id, meta: { seen: cursorAt(turn.head) } } as Json }]));
+        return json(200, { v: 1, view: await reply() });
+      }
       if (path !== API_PROJECTS_ENTRY) return null;
       if (raw.length > MAX_PROJECT_BODY) return refuse(413, "too-large", "a project entry is at most " + MAX_PROJECT_BODY + " bytes");
       let body: unknown;

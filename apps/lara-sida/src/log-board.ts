@@ -9,7 +9,7 @@
  * Entries this page appended are known by id, so reading them again later adds nothing.
  */
 import { strokeFromJson } from "linje";
-import { isPageMark, isPageRemoved, isPageWriteKind, PageRemovedError, pageRowsOf, stubPurged } from "lara-delat";
+import { isPageMark, isPageRemoved, isPageWriteKind, ownerOf, PageRemovedError, pageRowsOf, purgedOwners, purgedRefusal, stubbedKind, stubPurged, stubPurgedOwners } from "lara-delat";
 import { checkLibraryPayload, isLibraryKind } from "lara-delat";
 import { checkProjectPayload, ContractError, type Entry, foldCanvas, isChangeKind, isProjectKind, isPurgedStub, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, pageOfEntry, payloadBytes, readChange, titleHeads } from "lara-delat";
 
@@ -96,6 +96,16 @@ export function checkPayload(kind: string, payload: Json): void {
   if (payloadBytes(payload) > MAX_PAYLOAD_BYTES) throw new PayloadError("this change is larger than one change may be (256 KB)");
 }
 
+/**
+ * Throws PagePurgedError (or ProjectPurgedError) for anything on a page or project the entries hold as deleted for good
+ * (lara-delat purge.ts): it never comes back, by a write, a restore or a view.
+ */
+export function refuseOnPurged(kind: string, payload: Json, entries: readonly LoggedEntry[]): void {
+  if (!stubbedKind(kind)) return;
+  const owner = ownerOf(kind, payload);
+  if (owner !== null && purgedOwners(entries.map((e) => e.entry)).has(owner)) throw purgedRefusal(owner);
+}
+
 /** Throws PageRemovedError for a page write on a page the entries hold as removed. */
 export function refuseOnRemoved(kind: string, payload: Json, entries: readonly LoggedEntry[]): void {
   if (!isPageWriteKind(kind) || typeof payload !== "object" || payload === null || Array.isArray(payload)) return;
@@ -152,6 +162,7 @@ export class LogBoard {
       let fromCache = false;
       if (typeof kept === "number" && cached !== null && cached.cursor === kept) {
         for (const e of cached.entries) this.#take(e);
+        this.#stub();
         this.#cursor = kept;
         fromCache = true;
       }
@@ -173,11 +184,9 @@ export class LogBoard {
         if (moved) this.#cursor = page.last;
         if (!page.more || !moved) break;
       }
-      // Ink removed for good keeps no bytes here either: its adds become stubs, as on the server (lara-delat stubPurged).
-      if (added > 0) {
-        const stubbed = stubPurged(this.#entries);
-        if (stubbed !== this.#entries) this.#entries = stubbed.slice();
-      }
+      // Ink removed for good keeps no bytes here either: its adds become stubs, as on the server (lara-delat stubPurged);
+      // and a page or project deleted for good on the Mac keeps none of its entries (lara-delat stubPurgedOwners).
+      if (added > 0) this.#stub();
       // The cache first, then the cursor: a cursor never names a cache that was not written.
       try {
         await this.#cache.save({ cursor: this.#cursor, entries: this.#entries.filter((e) => e.at <= this.#cursor) });
@@ -199,7 +208,9 @@ export class LogBoard {
    * has it on disk. The payload is checked first as the server will check it.
    */
   async append(kind: string, payload0: Json): Promise<LoggedEntry> {
-    // A page this device holds as removed takes no writes (lara-delat page-life.ts): restored first, then written.
+    // A page or project deleted for good takes nothing; a page this device holds as removed takes no writes
+    // (lara-delat page-life.ts): restored first, then written.
+    refuseOnPurged(kind, payload0, this.#entries);
     refuseOnRemoved(kind, payload0, this.#entries);
     const payload = this.withBase(kind, payload0);
     const withSeen = this.seen !== null && this.seen !== "" && typeof payload === "object" && payload !== null && !Array.isArray(payload) && !("meta" in payload) ? ({ ...payload, meta: { seen: this.seen } } as Json) : payload;
@@ -227,6 +238,12 @@ export class LogBoard {
     }
     if (kind === "page.rename") return { ...p, base: titleHeads(this.#entries.map((e) => e.entry), page) };
     return payload;
+  }
+
+  /** What was removed or deleted for good as its stub, so no byte of it stays in the board or its cache. */
+  #stub(): void {
+    const stubbed = stubPurgedOwners(stubPurged(this.#entries));
+    if (stubbed !== this.#entries) this.#entries = stubbed.slice();
   }
 
   /** Adds an entry not held yet, at its place in local order; false when its id is held. */

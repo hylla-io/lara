@@ -14,7 +14,7 @@
  * Pure.
  */
 import type { Entry } from "./entry.ts";
-import { KIND_PAGE_REMOVE, KIND_PAGE_RESTORE, MAX_UPTO } from "./kinds.ts";
+import { KIND_PAGE_PURGE, KIND_PAGE_REMOVE, KIND_PAGE_RESTORE, MAX_UPTO } from "./kinds.ts";
 
 /** What these folds need of an entry: its id, writer and kind, and the page it names (board.ts PageRow carries them). */
 export interface LifeRow {
@@ -63,7 +63,8 @@ export const PAGE_WRITE_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 export const isPageWriteKind = (kind: string): boolean => PAGE_WRITE_KINDS.has(kind);
-export const isPageMark = (kind: string): boolean => kind === KIND_PAGE_REMOVE || kind === KIND_PAGE_RESTORE;
+/** The entries that decide a page's life: remove, restore, and the purge that ends it for good (purge.ts). */
+export const isPageMark = (kind: string): boolean => kind === KIND_PAGE_REMOVE || kind === KIND_PAGE_RESTORE || kind === KIND_PAGE_PURGE;
 
 /** The upto a remove of the page written now carries: each device's highest seq among the page's writes. */
 export function removeUpto(rows: readonly LifeRow[], page: string): Record<string, number> {
@@ -90,6 +91,8 @@ export interface PageLife {
   readonly removed: boolean;
   /** When the deciding remove was written (epoch milliseconds), while removed. */
   readonly removedAt?: number;
+  /** Deleted for good (page.purge): removed whatever came before or after, and never listed again. */
+  readonly purged?: boolean;
 }
 
 /**
@@ -100,8 +103,14 @@ export function pageLives(rows: readonly LifeRow[], removes: readonly Entry[]): 
   const byId = new Map<string, Entry>();
   for (const e of removes) byId.set(e.id, e);
   const last = new Map<string, LifeRow>();
+  /** A purge is the last word, whatever its order among the page's removes and restores. */
+  const purgedAt = new Map<string, number>();
   for (const r of rows) {
     if (r.page === null || !isPageMark(r.kind)) continue;
+    if (r.kind === KIND_PAGE_PURGE) {
+      purgedAt.set(r.page, Math.min(purgedAt.get(r.page) ?? r.time, r.time));
+      continue;
+    }
     const had = last.get(r.page);
     if (had === undefined || writerOrder(had, r) < 0) last.set(r.page, r);
   }
@@ -128,7 +137,13 @@ export function pageLives(rows: readonly LifeRow[], removes: readonly Entry[]): 
     }
     for (const [page, d] of deciding) out.set(page, unseen.has(page) ? { removed: false } : { removed: true, removedAt: d.row.time });
   }
+  for (const [page, at] of purgedAt) out.set(page, { removed: true, removedAt: out.get(page)?.removedAt ?? at, purged: true });
   return out;
+}
+
+/** Whether one page was deleted for good (a page.purge names it). */
+export function isPagePurged(rows: readonly LifeRow[], page: string): boolean {
+  return rows.some((r) => r.page === page && r.kind === KIND_PAGE_PURGE);
 }
 
 /** Whether one page is removed now. */

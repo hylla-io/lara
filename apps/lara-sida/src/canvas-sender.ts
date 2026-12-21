@@ -51,6 +51,8 @@ export interface SenderEvents {
   conflict?(page: string, ids: readonly string[]): void;
   /** Adds the server will not keep because its settings say never store ink. */
   notStored?(page: string, ids: readonly string[]): void;
+  /** Shows (a redo) of ink the Mac removed for good: it cannot come back, and the page lets it go. */
+  purged?(page: string, ids: readonly string[]): void;
   /** Entries refused for good; they stay listed until dismissed. */
   refused?(entries: readonly OutboxEntry[]): void;
   /** Anything that changes the sync mark. */
@@ -318,6 +320,7 @@ export class OutboxSender {
     const acked: string[] = [];
     const conflict: string[] = [];
     const notStored: string[] = [];
+    const purged: string[] = [];
     entries.forEach((e, i) => {
       const r = results[i];
       // A missing answer leaves the change queued; it goes again with the next batch.
@@ -331,6 +334,10 @@ export class OutboxSender {
       } else if (r.error === "ink-not-stored") {
         done.push(e);
         notStored.push(opId(e.op));
+      } else if (r.error === "purged") {
+        // A redo of ink removed for good: nothing to send again, nothing refused; the page lets the stroke go.
+        done.push(e);
+        purged.push(opId(e.op));
       } else {
         refused.push(e);
         reasons.push(r.message ?? r.error);
@@ -347,6 +354,7 @@ export class OutboxSender {
     if (acked.length > 0) this.#events.acked?.(page, acked);
     if (conflict.length > 0) this.#events.conflict?.(page, conflict);
     if (notStored.length > 0) this.#events.notStored?.(page, notStored);
+    if (purged.length > 0) this.#events.purged?.(page, purged);
   }
 
   async #refuse(entries: readonly OutboxEntry[], reasons: readonly string[]): Promise<void> {

@@ -354,9 +354,9 @@ export async function pagesSafetySteps(suite: Suite, browser: Browser, shots: st
 if (import.meta.main) {
   const { webkit } = await import("playwright");
   const { mkdtemp } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
+  const { testTmpBase } = await import("./test-tmp.ts");
   const { Suite: Runner } = await import("./harness.ts");
-  const shots = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1]! : await mkdtemp(join(tmpdir(), "lara-pages-shots-"));
+  const shots = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1]! : await mkdtemp(join(testTmpBase(), "lara-pages-shots-"));
   const browser = await webkit.launch({ headless: true });
   const suite = new Runner();
   try {

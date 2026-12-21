@@ -47,7 +47,8 @@ addresses to open. Ctrl-C stops both. If one of them stops, the other is stopped
 With no settings file it runs on this Mac only (127.0.0.1), on ports 8790 and 8791, with data in
 `data/`. To change that, copy `lara.example.json` to `lara.local.json` and edit it. Git ignores
 `lara.local.json`. In it you set the host name, the ports, the data folder, the reader's model and
-providers, the daily caps, the tutor, and whether the math service runs.
+providers, the daily caps, the tutor, and whether the math service runs. Tests only: `test.tmp` is a folder for test temp folders
+(for example `/Volumes/Scratch/lara-test-tmp`); left out, they use the system temp folder.
 
 Keys never go in that file; `bun run up` refuses a file with a field that looks like one. Set keys
 in the shell that runs it, for example `export OPENROUTER_API_KEY=...`. The servers get them from

@@ -4,7 +4,7 @@
  * voice. No model is called, nothing is paid, nothing reaches a network. The same fakes the browser suite uses.
  */
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { testTmpBase } from "../scripts/test-tmp.ts";
 import { dirname, join } from "node:path";
 import { checkPicture, CHECK_TEXT } from "../apps/lara-delat/src/reader-check.ts";
 import { createVoiceEngine } from "../apps/lara-rost/src/engine.ts";
@@ -161,7 +161,7 @@ export const MAC_OFF_HOST = String.raw`(() => {
 })();`;
 
 export async function startWorld(needs: WorldNeeds = {}): Promise<World> {
-  const data = await mkdtemp(join(tmpdir(), "lara-tutorial-"));
+  const data = await mkdtemp(join(testTmpBase(), "lara-tutorial-"));
   for (const [name, text] of tutorialCourse()) {
     const path = join(data, "course", name);
     await mkdir(dirname(path), { recursive: true });

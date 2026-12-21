@@ -10,7 +10,7 @@
  * Run alone: bun src/hand-train.ts [--shots <folder>]
  */
 import { mkdir, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { testTmpBase } from "./test-tmp.ts";
 import { join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
 import { BUILTIN_HAND, write } from "../../../packages/handstil/src/index.ts";
@@ -387,7 +387,7 @@ export async function handTrainSteps(suite: SuiteType, browser: Browser, base: s
 
 if (import.meta.main) {
   const i = process.argv.indexOf("--shots");
-  const shots = i >= 0 ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-train-shots-"));
+  const shots = i >= 0 ? process.argv[i + 1]! : await mkdtemp(join(testTmpBase(), "lara-train-shots-"));
   await mkdir(shots, { recursive: true });
   const server = await startServer();
   const browser = await webkit.launch({ headless: true });

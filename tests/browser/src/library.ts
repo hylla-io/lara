@@ -18,7 +18,7 @@
  * Every check reads the server's (or the host's) answer as well as the screen. No console error.
  */
 import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { testTmpBase } from "./test-tmp.ts";
 import { join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
 import { HostState, hostPage } from "./applet-log.ts";
@@ -916,7 +916,7 @@ export async function librarySteps(suite: Suite, browser: Browser, base: string,
 
 if (import.meta.main) {
   const i = process.argv.indexOf("--shots");
-  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-library-shots-"));
+  const shots = i >= 0 && process.argv[i + 1] ? process.argv[i + 1]! : await mkdtemp(join(testTmpBase(), "lara-library-shots-"));
   const server = await startServer();
   const browser = await webkit.launch({ headless: true });
   const suite = new Runner();

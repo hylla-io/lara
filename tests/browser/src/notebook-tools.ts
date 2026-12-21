@@ -17,7 +17,7 @@
  * Run alone: bun src/notebook-tools.ts [--shots <folder>] [--only paper|delete|rhythm|pill|erase]
  */
 import { mkdir, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { testTmpBase } from "./test-tmp.ts";
 import { join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
 import { assert, eventually, noErrors, Suite, watchPage } from "./harness.ts";
@@ -627,7 +627,7 @@ export async function toolSteps(suite: Suite, browser: Browser, shots: string, o
 if (import.meta.main) {
   const argv = process.argv.slice(2);
   const i = argv.indexOf("--shots");
-  const shots = i >= 0 ? argv[i + 1]! : await mkdtemp(join(tmpdir(), "lara-tools-shots-"));
+  const shots = i >= 0 ? argv[i + 1]! : await mkdtemp(join(testTmpBase(), "lara-tools-shots-"));
   await mkdir(shots, { recursive: true });
   const only = argv.indexOf("--only") >= 0 ? argv[argv.indexOf("--only") + 1] : null;
   const browser = await webkit.launch({ headless: true });

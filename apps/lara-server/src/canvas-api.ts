@@ -165,7 +165,11 @@ export function createCanvasApi(deps: CanvasApiDeps): CanvasApi {
       }
     }
     const region = await canvas.region(got.page, id);
-    if (region === null) return problem(404, "not-found", "the page has no region " + id);
+    if (region === null) {
+      // On a note deleted for good this throws its refusal, with what was typed in the safety copy (canvas.ts lateOn).
+      await canvas.setState(got.page, id, { state: "converted", result, by: "person" });
+      return problem(404, "not-found", "the page has no region " + id);
+    }
     if (result.kind === "image" && region.image === undefined) return problem(400, "bad-request", "the region has no picture to keep; convert it with want image");
     const before = region.result;
     // Steps checked the LaTeX they were checked on; changed LaTeX has none until checked again.

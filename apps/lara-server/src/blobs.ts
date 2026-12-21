@@ -5,7 +5,8 @@
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isSha256Hex, MAX_BLOB_BYTES, sha256Hex } from "lara-delat";
-import { CapError } from "./changelog.ts";
+import { CapError, type CopyTidy } from "./changelog.ts";
+import { stampIn, stampOf } from "./copy-names.ts";
 
 export interface BlobFiles {
   /** Every blob held and its size. */
@@ -24,8 +25,8 @@ export interface AsideFiles {
   /** Moves it back among the blobs. */
   back(hash: string, at: number): Promise<void>;
   read(hash: string, at: number): Promise<Uint8Array | null>;
-  /** Every folder, by the time in its name, and what each holds with its size. */
-  list(): Promise<{ readonly at: number; readonly sizes: ReadonlyMap<string, number> }[]>;
+  /** Every folder of Lära's own naming, by the time in its name: what it holds with its size, and when it was last written. */
+  list(): Promise<{ readonly at: number; readonly modified: number; readonly sizes: ReadonlyMap<string, number> }[]>;
   /** Removes one folder and what it holds. */
   drop(at: number): Promise<void>;
 }
@@ -67,7 +68,7 @@ export function nodeBlobFiles(dir: string): BlobFiles {
       if ((e as { code?: string }).code !== "ENOENT") throw e;
     }
   };
-  const folder = (at: number): string => join(dir, RETIRED_PREFIX + at);
+  const folder = (at: number): string => join(dir, RETIRED_PREFIX + stampOf(at));
   return {
     sizes: () => sizesIn(dir),
     async write(hash, bytes) {
@@ -89,12 +90,9 @@ export function nodeBlobFiles(dir: string): BlobFiles {
       },
       read: (hash, at) => read(join(folder(at), hash)),
       async list() {
-        const times = (await namesIn(dir))
-          .filter((n) => n.startsWith(RETIRED_PREFIX) && n.length > RETIRED_PREFIX.length)
-          .map((n) => Number(n.slice(RETIRED_PREFIX.length)))
-          .filter((n) => Number.isSafeInteger(n));
-        const out: { at: number; sizes: Map<string, number> }[] = [];
-        for (const at of times.sort((a, b) => a - b)) out.push({ at, sizes: await sizesIn(folder(at)) });
+        const times = (await namesIn(dir)).map((n) => stampIn(n, [RETIRED_PREFIX])).filter((n) => !Number.isNaN(n));
+        const out: { at: number; modified: number; sizes: Map<string, number> }[] = [];
+        for (const at of times.sort((a, b) => a - b)) out.push({ at, modified: (await stat(folder(at))).mtimeMs, sizes: await sizesIn(folder(at)) });
         return out;
       },
       drop: (at) => rm(folder(at), { recursive: true, force: true }),
@@ -124,11 +122,11 @@ export interface BlobStore {
    */
   retire(hashes: readonly string[], at: number): Promise<number>;
   /**
-   * First brings back every blob set aside that named holds (every blob a line of the log names now), then removes what
-   * was set aside keepMs or longer before now (a name that does not read, or reads later than now, stays). Resolves how
-   * many folders went. Run it in the log's write turn (changelog.ts tidyCopies).
+   * First brings back every blob set aside that a line of the log names now, and sets aside those only a late write in a
+   * copy names; then removes each folder whose copy goes (changelog.ts CopyTidy). Resolves how many went. Run it in the
+   * log's write turn (changelog.ts tidyCopies).
    */
-  tidy(now: number, keepMs: number, named: ReadonlySet<string>): Promise<number>;
+  tidy(o: CopyTidy): Promise<number>;
 }
 
 export async function openBlobStore(options: { files: BlobFiles; caps?: { maxBytes: number; otherBytes: () => number } }): Promise<BlobStore> {
@@ -139,6 +137,20 @@ export async function openBlobStore(options: { files: BlobFiles; caps?: { maxByt
   /** Each blob set aside: its folder's time (the newest, for one set aside twice) and its size. */
   const aside = new Map<string, { at: number; bytes: number }>();
   for (const f of (await files?.list()) ?? []) for (const [h, bytes] of f.sizes) if ((aside.get(h)?.at ?? -1) <= f.at) aside.set(h, { at: f.at, bytes });
+  const retire = async (hashes: readonly string[], at: number): Promise<number> => {
+    if (files === undefined) return 0;
+    let n = 0;
+    for (const h of hashes) {
+      const had = sizes.get(h);
+      if (had === undefined) continue;
+      await files.put(h, at);
+      aside.set(h, { at, bytes: had });
+      sizes.delete(h);
+      total -= had;
+      n += 1;
+    }
+    return n;
+  };
   return {
     missing: (hashes) => hashes.filter((h, i) => !sizes.has(h) && !aside.has(h) && hashes.indexOf(h) === i),
     async put(hash, bytes) {
@@ -163,21 +175,8 @@ export async function openBlobStore(options: { files: BlobFiles; caps?: { maxByt
     hasAside: () => aside.size > 0,
     bytes: () => total,
     size: (hash) => sizes.get(hash) ?? null,
-    async retire(hashes, at) {
-      if (files === undefined) return 0;
-      let n = 0;
-      for (const h of hashes) {
-        const had = sizes.get(h);
-        if (had === undefined) continue;
-        await files.put(h, at);
-        aside.set(h, { at, bytes: had });
-        sizes.delete(h);
-        total -= had;
-        n += 1;
-      }
-      return n;
-    },
-    async tidy(now, keepMs, named) {
+    retire,
+    async tidy({ named, late, goes }) {
       if (files === undefined) return 0;
       for (const [h, a] of [...aside]) {
         if (!named.has(h) || sizes.has(h)) continue;
@@ -186,9 +185,10 @@ export async function openBlobStore(options: { files: BlobFiles; caps?: { maxByt
         sizes.set(h, a.bytes);
         total += a.bytes;
       }
+      for (const l of late) await retire(l.blobs, l.at);
       let n = 0;
-      for (const { at } of await files.list()) {
-        if (at > now || now - at < keepMs) continue;
+      for (const { at, modified } of await files.list()) {
+        if (!goes(at, modified)) continue;
         await files.drop(at);
         for (const [h, a] of [...aside]) if (a.at === at) aside.delete(h);
         n += 1;

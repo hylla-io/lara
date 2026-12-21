@@ -2,12 +2,15 @@
 import { appletParts } from "./applet-boot.ts";
 import { openIdbStore } from "./canvas-idb.ts";
 import type { DeviceStore } from "./canvas-store.ts";
+import { httpTransport } from "./canvas-transport.ts";
 import { deviceKeep, hostKv, type StorageLike } from "./device-keep.ts";
 import { createPurgedNotes } from "./purged-notes.ts";
+import { send, type SendInit } from "./transport.ts";
 
 let store: Promise<DeviceStore | null> | null = null;
 
 export const purgedNotes = createPurgedNotes({
+  transport: httpTransport((path, init) => send(path, init as SendInit)),
   local: () => (globalThis as { localStorage?: StorageLike }).localStorage ?? null,
   keep: deviceKeep,
   kv: () => hostKv(globalThis),

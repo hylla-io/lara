@@ -19,6 +19,7 @@ import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { erasedGroups, type InkCap, type InkOriginal } from "lara-delat";
 import type { IndexRow } from "./changelog.ts";
+import { stampIn } from "./copy-names.ts";
 
 /** The bytes and the number of files in a folder (not its subfolders); 0 for a folder that is not there. */
 export async function folderBytes(dir: string, end = ""): Promise<{ bytes: number; count: number }> {
@@ -93,7 +94,7 @@ export function erasedInkSize(rows: readonly IndexRow[]): { bytes: number; strok
 export async function logBackup(dir: string, prefixes: readonly string[], keepMs: number): Promise<{ bytes: number; until: number } | null> {
   let names: string[];
   try {
-    names = (await readdir(dir)).filter((n) => prefixes.some((p) => n.startsWith(p)));
+    names = (await readdir(dir)).filter((n) => !Number.isNaN(stampIn(n, prefixes)));
   } catch {
     return null;
   }
@@ -101,9 +102,9 @@ export async function logBackup(dir: string, prefixes: readonly string[], keepMs
   let until = 0;
   for (const n of names) {
     try {
-      bytes += (await stat(join(dir, n))).size;
-      const at = Number(n.slice(prefixes.find((p) => n.startsWith(p))!.length));
-      until = Math.max(until, Number.isSafeInteger(at) ? at + keepMs : 0);
+      const s = await stat(join(dir, n));
+      bytes += s.size;
+      until = Math.max(until, Math.max(stampIn(n, prefixes), s.mtimeMs) + keepMs);
     } catch {
       // Gone since it was listed.
     }

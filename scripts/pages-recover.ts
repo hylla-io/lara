@@ -6,16 +6,25 @@
  *   bun scripts/pages-recover.ts restore <page-id>... [--dry-run]      writes page.restore for each
  *   bun scripts/pages-recover.ts show-strokes <page-id> --last <n> [--dry-run]
  *                                                                      writes stroke.show for the n strokes hidden last
+ *   bun scripts/pages-recover.ts list-purged                           notes deleted for good that a safety copy still holds
+ *   bun scripts/pages-recover.ts recover <page-id>... [--dry-run]      brings each back as a new note, from those copies
  *   --server <url>   the running lara-server on this Mac (default http://127.0.0.1:8790); loopback only
  *
  * Why through the server and never the file: the server holds the change log's index in memory and appends to
  * data/log/changes.jsonl from one queue in its own process, with no lock another process could take. A second
  * writer would give two entries the same arrival position. So every write here is one of the server's own /api/
- * calls (POST /api/pages/<id>/restore, POST /api/pages/<id>/show), which go through its own append path: the same
+ * calls (POST /api/pages/<id>/restore, /show and /recover), which go through its own append path: the same
  * checks, the same queue, the same log. A server too old to have those calls is refused, not worked around.
+ *
+ * A note deleted for good is kept in the safety copies beside the log for 30 days (lara-server CONTRACT.md, "Deleted for
+ * good"): its own lines, what was written to it late from a device that was away, and what was asked of the tutor about
+ * it. recover reads them through the server (recover.ts there) and makes a new note of them; the old id stays deleted on
+ * every device. Run twice, it makes two notes.
  *
  * It prints no ink and no text of a page: only ids, titles, counts and times. It sends nothing off this Mac.
  */
+
+import { ACCEPT_FORMAT } from "../apps/lara-delat/src/format.ts";
 
 export interface RecoverDeps {
   readonly fetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -27,7 +36,9 @@ const DEFAULT_SERVER = "http://127.0.0.1:8790";
 export const USAGE = `usage:
   bun scripts/pages-recover.ts list [--server <url>]
   bun scripts/pages-recover.ts restore <page-id>... [--dry-run] [--server <url>]
-  bun scripts/pages-recover.ts show-strokes <page-id> --last <n> [--dry-run] [--server <url>]`;
+  bun scripts/pages-recover.ts show-strokes <page-id> --last <n> [--dry-run] [--server <url>]
+  bun scripts/pages-recover.ts list-purged [--server <url>]
+  bun scripts/pages-recover.ts recover <page-id>... [--dry-run] [--server <url>]`;
 
 const PAGE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
@@ -69,8 +80,8 @@ function parseArgs(argv: readonly string[]): Args | string {
     else if (!PAGE_ID.test(a)) return "not a page id: " + a;
     else ids.push(a);
   }
-  if (command !== "list" && command !== "restore" && command !== "show-strokes") return USAGE;
-  if (command === "restore" && ids.length === 0) return "restore needs one or more page ids";
+  if (command === undefined || !["list", "restore", "show-strokes", "list-purged", "recover"].includes(command)) return USAGE;
+  if ((command === "restore" || command === "recover") && ids.length === 0) return command + " needs one or more page ids";
   if (command === "show-strokes" && (ids.length !== 1 || last === null)) return "show-strokes needs one page id and --last <n>";
   return { command, ids, server, dryRun, last };
 }
@@ -81,6 +92,24 @@ interface PageRow {
   readonly strokes: number;
   readonly updated: number;
   readonly removed?: number;
+}
+
+/** A note deleted for good, as GET /api/pages/recoverable lists it. */
+interface PurgedRow {
+  readonly id: string;
+  readonly title: string | null;
+  readonly strokes: number;
+  readonly purged: number;
+}
+
+interface Answer {
+  readonly error?: string;
+  readonly message?: string;
+  /** Of /recover: the new note. */
+  readonly page?: string;
+  readonly title?: string;
+  readonly strokes?: number;
+  readonly talks?: number;
 }
 
 const when = (ms: number | undefined): string => (typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : "-");
@@ -98,13 +127,13 @@ export async function run(argv: readonly string[], deps: RecoverDeps): Promise<n
     return 2;
   }
   const get = async (path: string): Promise<unknown> => {
-    const res = await deps.fetch(base + path, { headers: { Accept: "application/json" } });
+    const res = await deps.fetch(base + path, { headers: { Accept: ACCEPT_FORMAT } });
     if (!res.ok) throw new Error("GET " + path + " answered " + res.status);
     return res.json();
   };
-  const post = async (path: string, body: unknown): Promise<{ status: number; body: { error?: string; message?: string } }> => {
-    const res = await deps.fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify(body) });
-    return { status: res.status, body: ((await res.json().catch(() => ({}))) ?? {}) as { error?: string; message?: string } };
+  const post = async (path: string, body: unknown): Promise<{ status: number; body: Answer }> => {
+    const res = await deps.fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json", Accept: ACCEPT_FORMAT, Origin: base }, body: JSON.stringify(body) });
+    return { status: res.status, body: ((await res.json().catch(() => ({}))) ?? {}) as Answer };
   };
 
   let listed: { pages: PageRow[]; removed: PageRow[] };
@@ -120,6 +149,41 @@ export async function run(argv: readonly string[], deps: RecoverDeps): Promise<n
     return 1;
   }
   const removed = new Map(listed.removed.map((p) => [p.id, p]));
+
+  if (args.command === "list-purged" || args.command === "recover") {
+    let held: PurgedRow[];
+    try {
+      const answer = (await get("/api/pages/recoverable")) as { recoverable?: PurgedRow[] };
+      if (!Array.isArray(answer.recoverable)) throw new Error("no list");
+      held = answer.recoverable;
+    } catch (e) {
+      deps.out("refused: this server cannot bring back notes deleted for good (" + (e as Error).message + "). Restart it from the updated folder first.");
+      return 1;
+    }
+    if (args.command === "list-purged") {
+      if (held.length === 0) deps.out("No safety copy holds a note deleted for good.");
+      else deps.out("id\ttitle\tstrokes\tdeleted for good");
+      for (const p of held) deps.out([p.id, JSON.stringify(p.title), p.strokes, when(p.purged)].join("\t"));
+      return 0;
+    }
+    let failed = 0;
+    for (const id of args.ids) {
+      const p = held.find((x) => x.id === id);
+      if (p === undefined) {
+        deps.out(id + ": no safety copy holds a note of this id deleted for good; nothing was done");
+        failed += 1;
+      } else if (args.dryRun) deps.out(id + ": would bring back " + JSON.stringify(p.title) + " (" + p.strokes + " strokes) as a new note");
+      else {
+        const r = await post("/api/pages/" + encodeURIComponent(id) + "/recover", {});
+        if (r.status === 200) deps.out(id + ": brought back " + JSON.stringify(r.body.title) + " (" + r.body.strokes + " strokes, " + r.body.talks + " tutor questions) as " + r.body.page);
+        else {
+          deps.out(id + ": not brought back: " + r.status + " " + (r.body.message ?? ""));
+          failed += 1;
+        }
+      }
+    }
+    return failed === 0 ? 0 : 1;
+  }
 
   if (args.command === "list") {
     if (listed.removed.length === 0) {

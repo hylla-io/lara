@@ -22,7 +22,11 @@ import {
   isPurgedStub,
   isPurgedStubAdd,
   isPurgeKind,
+  KIND_LOG_FORMAT,
   KIND_PURGED,
+  LARA_FORMAT,
+  OLD_CLIENT_WORDS,
+  OlderLaraError,
   ownerOf,
   entryTargets,
   checkProjectPayload,
@@ -64,6 +68,11 @@ export interface SyncDeps {
   readonly newNonce: () => string;
   /** Told when a push leaves a hole in a device's seq numbers; not an error. */
   readonly onGaps?: (gaps: readonly SeqGap[]) => void;
+  /**
+   * The form of the notes a device's Lära said it knows (lara-delat format.ts), or null when it never said; absent: not
+   * asked. The host sends no word of it on /sync/ itself; it is noted from the device's own /api/ calls (index.ts).
+   */
+  readonly formatOf?: (device: string) => number | null;
 }
 
 const encoder = new TextEncoder();
@@ -96,9 +105,10 @@ export function checkEntry(entry: Entry): void {
 /**
  * A device's entry that would remove something for good: a stroke.purge, a page.purge or project.purge (lara-delat
  * purge.ts), a stub of a stroke the log has not purged, or a stub of a page's or project's entry the log has not deleted.
+ * And the mark of the log's form (format.ts), which would stop every older Lära from writing: the Mac's alone too.
  */
 function removesInk(entry: Entry, turn: { purged(target: string): boolean; ownerPurged(owner: string): boolean }): boolean {
-  if (entry.kind === "stroke.purge" || isPurgeKind(entry.kind)) return true;
+  if (entry.kind === "stroke.purge" || entry.kind === KIND_LOG_FORMAT || isPurgeKind(entry.kind)) return true;
   if (entry.kind === KIND_PURGED) {
     const owner = ownerOf(entry.kind, entry.payload);
     return owner === null || !turn.ownerPurged(owner);
@@ -167,9 +177,16 @@ export async function handleSync(deps: SyncDeps, request: Request): Promise<Resp
       // person's Delete for good, pages.ts and projects.ts), and the log gives back the bytes of what a purge names: a
       // device's new purge of any of these, or a new stub of what is not purged, is not stored (nor said held), so no
       // device, by a fault or on purpose, takes anything away. The same entry again, or a stub of what is purged, is.
-      // A device's write for a page or project deleted for good is stored as its stub alone (changelog.ts).
+      // A device's write for a page or project deleted for good is stored as its stub alone, its own line in the safety
+      // copy (changelog.ts).
       const result = await deps.log.appendLocal((turn) => push.entries.filter((e) => turn.hasId(e.id) || !removesInk(e, turn)));
       if (result.gaps.length > 0) deps.onGaps?.(result.gaps);
+      // A Lära too old to know that a note can be deleted for good is told so, once: all it sent is held by now, so its
+      // next round finds nothing to send again and goes on.
+      if (deps.formatOf !== undefined && (deps.formatOf(device) ?? 1) < LARA_FORMAT) {
+        const stubs = new Set(push.entries.filter((e) => e.kind === KIND_PURGED).map((e) => e.id));
+        if (result.added.some((x) => x.entry.kind === KIND_PURGED && !stubs.has(x.entry.id))) return text(409, OLD_CLIENT_WORDS);
+      }
       return json(200, { v: 1, have: result.have });
     }
     if (path === "/sync/pull") {
@@ -200,6 +217,8 @@ export async function handleSync(deps: SyncDeps, request: Request): Promise<Resp
   } catch (e) {
     if (e instanceof ContractError || e instanceof BlobInputError) return text(400, e.message);
     if (e instanceof CapError) return text(507, e.message);
+    // The log is in a newer form than this server knows: it is read, never written; the device keeps what it has.
+    if (e instanceof OlderLaraError) return text(409, e.message);
     throw e;
   }
 }

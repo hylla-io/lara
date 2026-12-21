@@ -8,6 +8,8 @@
  */
 import { createLocalApi, type LocalApi } from "./applet-api.ts";
 import { type BoardCache, type BoardHost, LogBoard, openIdbBoardCache } from "./log-board.ts";
+import { ACCEPT_FORMAT } from "lara-delat";
+import { newerNotes } from "./newer-notes.ts";
 import { hostOf, installLocal, macReachable, noteSync } from "./transport.ts";
 
 /** Zephium's words for a server it could not reach (applet/net.rs). */
@@ -72,7 +74,7 @@ export function buildAppletParts(host: AppletPageHost, cache: BoardCache, option
   const board = new LogBoard({ host, cache, ...(options.newId ? { newId: options.newId } : {}) });
   const forward = (method: string, path: string, body: string): void => {
     if (macReachable() === false) return;
-    void host.request({ method, path, headers: { "content-type": "application/json" }, body }).catch(() => undefined);
+    void host.request({ method, path, headers: { "content-type": "application/json", accept: ACCEPT_FORMAT }, body }).catch(() => undefined);
   };
   const api = createLocalApi({ board, blobs: host.blobs, forward, syncFirst: () => syncRound(host, options.syncMs ?? SYNC_FIRST_MS), ...(options.newId ? { newId: options.newId } : {}) });
   return { host, board, api };
@@ -104,6 +106,8 @@ export function appletParts(): AppletParts | null {
   };
   const made = buildAppletParts(host, cache);
   parts = made;
+  // The log's own mark says when the notes are in a newer form than this Lära knows: at the open, and after each round.
+  made.board.onChange(() => newerNotes.note(made.board.format));
   installLocal((method, path, body) => made.api.answer(method, path, body));
   const take = (s: AppletStatus | null | undefined): void => {
     if (s && typeof s.cursor === "string") made.board.seen = s.cursor;

@@ -358,10 +358,41 @@ export function createStrokeStore(options: { log: ChangeLog; now: () => number; 
   };
 }
 
-/** A uuid made from a hash, so the same legacy line always gets the same entry id. */
-async function derivedUuid(text: string): Promise<string> {
+/** A uuid made from a hash, so the same legacy line (or the same talk set aside) always gets the same entry id. */
+export async function derivedUuid(text: string): Promise<string> {
   const h = await sha256Hex(new TextEncoder().encode(text));
   return h.slice(0, 8) + "-" + h.slice(8, 12) + "-8" + h.slice(13, 16) + "-" + ((parseInt(h[16]!, 16) & 3) | 8).toString(16) + h.slice(17, 20) + "-" + h.slice(20, 32);
+}
+
+/** The entry id of one line of a page's earlier file. */
+const legacyId = (page: string, line: number): Promise<string> => derivedUuid("lara-legacy\n" + page + "\n" + line);
+
+/**
+ * Whether data/<page>.jsonl is proven to be the file this page's strokes were first read from (importLegacy): the log
+ * holds, for this page, the entry one of its stroke lines makes, and no line of it is anything but a stroke change. A
+ * ledger (ledger*.jsonl), and any file the import took nothing from, is not.
+ */
+export async function importedFrom(options: { dir: string; files: Pick<LogFiles, "readAll">; log: Pick<ChangeLog, "rows">; page: string }): Promise<boolean> {
+  const { page } = options;
+  if (!isPageId(page) || page.startsWith("ledger")) return false;
+  const raw = await options.files.readAll(join(options.dir, page + ".jsonl"));
+  if (raw === null) return false;
+  const held = new Set(options.log.rows().filter((r) => r.page === page).map((r) => r.id));
+  let proven = false;
+  const lines = new TextDecoder().decode(raw).split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i]!.trim() === "") continue;
+    let r: unknown;
+    try {
+      r = JSON.parse(lines[i]!);
+    } catch {
+      // A line cut short, as the import passes it over.
+      continue;
+    }
+    if (!isRecord(r) || !["add", "hide", "show"].includes(r.op as string)) return false;
+    proven ||= held.has(await legacyId(page, i));
+  }
+  return proven;
 }
 
 /**
@@ -383,7 +414,7 @@ export async function importLegacy(options: { dir: string; files: LogFiles; log:
       if (line.trim() === "") continue;
       try {
         const r = JSON.parse(line) as Record<string, unknown>;
-        const id = await derivedUuid("lara-legacy\n" + page + "\n" + i);
+        const id = await legacyId(page, i);
         if (r.op === "add") {
           const stroke = strokeToJson(strokeFromJson(r.stroke));
           records.push({ id, kind: "stroke.add", payload: { v: 1, page, stroke: stroke as unknown as Json } });

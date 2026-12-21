@@ -10,7 +10,7 @@
  */
 import { strokeFromJson } from "linje";
 import { isPageMark, isPageRemoved, isPageWriteKind, type LostNote, lostNotes, ownerOf, PageRemovedError, pageRowsOf, purgedOwners, purgedRefusal, stubbedKind, stubPurged, stubPurgedOwners } from "lara-delat";
-import { checkLibraryPayload, isLibraryKind } from "lara-delat";
+import { checkLibraryPayload, formatOf, isLibraryKind, LARA_FORMAT, OlderLaraError } from "lara-delat";
 import { checkProjectPayload, ContractError, type Entry, foldCanvas, isChangeKind, isProjectKind, isPurgedStub, type Json, type LoggedEntry, MAX_PAYLOAD_BYTES, pageOfEntry, payloadBytes, readChange, titleHeads } from "lara-delat";
 
 /** Where the kept cursor lives in the host's kv. */
@@ -131,6 +131,8 @@ export class LogBoard {
   readonly #listeners = new Set<() => void>();
   /** Pages deleted for good with writing of this device the Mac never had, seen as they became stubs. */
   #lost: LostNote[] = [];
+  /** The form the log's marks name (lara-delat format.ts); above LARA_FORMAT the board is read and never written. */
+  #format = 1;
   /** The meta.seen of new entries: the server cursor this device has pulled to, when known. */
   seen: string | null = null;
 
@@ -148,6 +150,10 @@ export class LogBoard {
   /** The last local order read from the log. */
   get cursor(): number {
     return this.#cursor;
+  }
+
+  get format(): number {
+    return this.#format;
   }
 
   /** What went with a page deleted for good that only this device had, once: the page says it (purged-notes.ts). */
@@ -173,7 +179,9 @@ export class LogBoard {
         this.#cursor = kept;
         fromCache = true;
       }
-      await this.refresh();
+      const added = await this.refresh();
+      // Nothing new, but the notes are in a newer form than this Lära knows: whoever listens says so at every open.
+      if (added === 0 && this.#format > LARA_FORMAT) this.#tell();
       return { fromCache };
     })();
     return this.#opened;
@@ -215,6 +223,8 @@ export class LogBoard {
    * has it on disk. The payload is checked first as the server will check it.
    */
   async append(kind: string, payload0: Json): Promise<LoggedEntry> {
+    // Notes in a newer form than this Lära knows are never written over.
+    if (this.#format > LARA_FORMAT) throw new OlderLaraError();
     // A page or project deleted for good takes nothing; a page this device holds as removed takes no writes
     // (lara-delat page-life.ts): restored first, then written.
     refuseOnPurged(kind, payload0, this.#entries);
@@ -258,6 +268,7 @@ export class LogBoard {
   #take(e: LoggedEntry): boolean {
     if (this.#ids.has(e.entry.id)) return false;
     this.#ids.add(e.entry.id);
+    this.#format = Math.max(this.#format, formatOf(e.entry.kind, e.entry.payload) ?? 1);
     const list = this.#entries;
     let i = list.length;
     while (i > 0 && list[i - 1]!.at > e.at) i -= 1;

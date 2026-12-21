@@ -9,14 +9,18 @@
  * - After it, a restore and a second purge are refused, and a live note cannot be deleted for good.
  * - A deleted project: the same, and its notes stay.
  * - Inside ro (a fake appletHost): when the Mac's purge arrives in the host's log, the row leaves the list and the
- *   board keeps no stroke of the note; what only this device had is said once in the Library, by the note's name.
- * - In a browser with writing the Mac never had: the note open says it was deleted for good, with no Restore, empty, and
+ *   board keeps no stroke of the note; what this device wrote late is said once in the Library, by the note's name.
+ * - In a browser with writing the Mac had not seen: it is handed to the Mac, which keeps it out of sight; the note open says it was deleted for good, with no Restore, empty, and
  *   nothing of it stays in the browser's own store or keys; another note's stays.
+ * - The question waits for the Mac's list of devices: while it is on its way the option says so, and when it fails the
+ *   question says the other devices could not be checked.
+ * - Notes in a newer form than this Lära knows: the notebook and the Library say so in one line and send no write.
  * - Settings › Storage says how much erased ink there is, and that it stays.
  * - Every target is at least 44 px. Screenshots: the row's options and the question, 1180x820 and 390x844, light and dark.
  */
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
+import { ACCEPT_FORMAT, HEADER_FORMAT, LARA_FORMAT, OLDER_WORDS } from "../../../apps/lara-delat/src/format.ts";
 import { HostState, hostPage } from "./applet-log.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { draw } from "./notebook.ts";
@@ -25,7 +29,11 @@ import { penLine } from "./strokes.ts";
 
 /** The question takes an answer by tap now (library-page.ts askPurge, tap-settle.ts). */
 const SETTLED = '#lib-menu[data-settled="true"]';
-const COPY_LINE = "Your Mac keeps a safety copy for about a month.";
+const COPY_LINE = "Your Mac keeps a safety copy for 30 days.";
+const TUTOR_LINE = "What you asked the tutor about it goes too. Explainers made from it stay.";
+const LATE_LINE = "Ink written on another device and not synced yet goes too.";
+/** Said by a client that knows this form of the notes (lara-delat format.ts); one that says nothing is taken for an older one. */
+const KNOWS = { Accept: ACCEPT_FORMAT };
 const LIBRARY_READY = "html[data-library-ready]";
 const IPAD = { width: 1180, height: 820 };
 const PHONE = { width: 390, height: 844 };
@@ -105,7 +113,7 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
       await p.locator('#lib-menu [data-act="purge-yes"]').waitFor();
       assert((await p.getAttribute("#lib-menu", "role")) === "alertdialog", "the question is a " + (await p.getAttribute("#lib-menu", "role")));
       const words = await p.locator("#lib-purge-words p").allTextContents();
-      const asked = ["This note and its 2 strokes leave Lära on your Mac now, and your other devices when they next sync. This cannot be undone.", "Ink written on another device and not synced yet is lost too.", COPY_LINE];
+      const asked = ["This note and its 2 strokes leave Lära on your Mac now, and your other devices when they next sync. This cannot be undone.", TUTOR_LINE, LATE_LINE, COPY_LINE];
       assert(JSON.stringify(words) === JSON.stringify(asked), "the question says: " + words.join(" | "));
       assert((await p.textContent("#lib-purge-h")) === "Delete Vectors for good?", "the question's head: " + (await p.textContent("#lib-purge-h")));
       assert((await focused(p)).startsWith("purge-keep|"), "the focus is on " + (await focused(p)) + ", not Keep it");
@@ -149,8 +157,10 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
     });
 
     await suite.step("after it: no restore and no second purge; a live note is never deleted for good", async () => {
-      const restore = await p.request.post(base + "/api/pages/" + vectors + "/restore", { data: {}, headers: { Origin: base } });
+      const restore = await p.request.post(base + "/api/pages/" + vectors + "/restore", { data: {}, headers: { Origin: base, ...KNOWS } });
       assert(restore.status() === 409 && ((await restore.json()) as { error: string }).error === "page-purged", "a restore answered " + restore.status());
+      const old = await p.request.post(base + "/api/pages/" + vectors + "/restore", { data: {}, headers: { Origin: base } });
+      assert(old.status() === 409 && ((await old.json()) as { message: string }).message.endsWith(OLDER_WORDS), "an older Lära's restore answered " + old.status());
       const again = await p.request.post(base + "/api/pages/" + vectors + "/purge", { data: {}, headers: { Origin: base } });
       assert(again.status() === 409, "a second purge answered " + again.status());
       const live = await makeNote(p, base, "Live", 0);
@@ -228,20 +238,118 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
         const qw = watchPage(q);
         await q.route("**/api/devices", (r) => r.fulfill({ json: [{ id: "a", label: "iPad", pairedAt: 1, revoked: false, lastSeen: Date.now() - 26 * 3_600_000 }, { id: "b", label: "iPhone", pairedAt: 1, revoked: false, lastSeen: Date.now() + 60_000 }] }));
         await openBin(q, base);
-        const heard = q.waitForResponse("**/api/devices");
         await q.click('#lib-deleted-list [aria-label="Options for Kept note"]');
-        await (await heard).finished();
         await q.click('#lib-menu [data-act="purge"]');
         await q.locator(SETTLED).waitFor();
         const words = await q.locator("#lib-purge-words p").allTextContents();
-        assert(/^Ink written on another device and not synced yet is lost too\. iPad has not synced since (yesterday|\d+ \w+)\.$/.test(words[1] ?? ""), "the question says: " + words.join(" | "));
-        assert(words[2] === COPY_LINE + " ro's own record on a paired device keeps it longer.", "the question says: " + words.join(" | "));
+        assert(/^Ink written on another device and not synced yet goes too\. iPad has not synced since (yesterday|\d+ \w+)\.$/.test(words[2] ?? ""), "the question says: " + words.join(" | "));
+        assert(words[3] === COPY_LINE + " ro's own record on a paired device keeps it longer.", "the question says: " + words.join(" | "));
         const box = (await q.locator("#lib-menu").boundingBox())!;
         assert(box.y >= 0 && box.y + box.height <= viewport.height + 1, "the question leaves the screen: " + JSON.stringify(box));
         await still(q);
         await q.screenshot({ path: join(shots, "purge-ask-device-" + name + ".png") });
         await q.keyboard.press("Escape");
         noErrors(qw, "a device not heard from, " + name);
+        await c.close();
+      }
+    });
+
+    await suite.step("the question waits for the list of devices: the option says it is checking; closed meanwhile, no question comes; an answer that fails is said, not passed over", async () => {
+      const c = await browser.newContext({ viewport: IPAD, deviceScaleFactor: 2, hasTouch: true });
+      const q = await c.newPage();
+      const qw = watchPage(q);
+      /** Each request for the list waits here until the step answers it. */
+      const held: ((how: "ok" | "fail") => Promise<void>)[] = [];
+      let asked = 0;
+      await q.route("**/api/devices", async (r) => {
+        asked += 1;
+        held.push((how) => (how === "ok" ? r.fulfill({ json: [{ id: "a", label: "iPad", pairedAt: 1, revoked: false, lastSeen: null }] }) : r.fulfill({ status: 503, json: { error: "busy", message: "busy" } })));
+      });
+      const answer = async (how: "ok" | "fail"): Promise<void> => {
+        for (const h of held.splice(0)) await h(how);
+      };
+      await openBin(q, base);
+      await eventually("the list asked for as Recently deleted opens", async () => asked === 1);
+      const more = q.locator('#lib-deleted-list [aria-label="Options for Kept note"]');
+      const option = q.locator('#lib-menu [data-act="purge"]');
+      await more.click();
+      await eventually("asked for again with the options", async () => asked === 2);
+      await option.click();
+      await q.locator("#lib-menu", { hasText: "Checking your other devices…" }).waitFor();
+      assert((await q.locator('#lib-menu [data-act="purge-yes"]').count()) === 0, "the question came before the devices were known");
+      await still(q);
+      await q.screenshot({ path: join(shots, "purge-checking-ipad-light.png") });
+      // Closed while it is checking: the answer opens nothing.
+      await q.keyboard.press("Escape");
+      await answer("ok");
+      await more.click();
+      assert((await q.getAttribute("#lib-menu", "role")) === "menu", "a question came by itself");
+      await option.click();
+      await q.locator("#lib-menu", { hasText: "Checking your other devices…" }).waitFor();
+      await answer("ok");
+      await q.locator(SETTLED).waitFor();
+      assert((await q.locator("#lib-purge-words p").allTextContents())[2] === LATE_LINE + " iPad has not synced yet.", "the question says: " + (await q.locator("#lib-purge-words p").allTextContents()).join(" | "));
+      await q.keyboard.press("Escape");
+      await more.click();
+      await option.click();
+      await answer("fail");
+      await q.locator(SETTLED).waitFor();
+      const words = await q.locator("#lib-purge-words p").allTextContents();
+      assert(words[2] === LATE_LINE + " Lära could not check your other devices.", "the question says: " + words.join(" | "));
+      await still(q);
+      await q.screenshot({ path: join(shots, "purge-ask-unknown-ipad-light.png") });
+      await q.keyboard.press("Escape");
+      await q.setViewportSize(PHONE);
+      await q.emulateMedia({ colorScheme: "dark" });
+      await more.click();
+      await option.click();
+      await q.locator("#lib-menu", { hasText: "Checking your other devices…" }).waitFor();
+      await still(q);
+      await q.screenshot({ path: join(shots, "purge-checking-phone-dark.png") });
+      await answer("fail");
+      await q.locator(SETTLED).waitFor();
+      await still(q);
+      await q.screenshot({ path: join(shots, "purge-ask-unknown-phone-dark.png") });
+      await q.keyboard.press("Escape");
+      const wrong = qw.take().filter((e) => !/503/.test(e));
+      assert(wrong.length === 0, "the list of devices:\n" + wrong.join("\n"));
+      await c.close();
+    });
+
+    await suite.step("notes in a newer form than this Lära: the notebook and the Library say so in one line over the page, and no write is sent", async () => {
+      for (const [name, viewport, scheme] of [["ipad-light", IPAD, "light"], ["ipad-dark", IPAD, "dark"], ["phone-light", PHONE, "light"], ["phone-dark", PHONE, "dark"]] as const) {
+        const c = await browser.newContext({ viewport, deviceScaleFactor: 2, hasTouch: true, colorScheme: scheme });
+        const q = await c.newPage();
+        const writes: string[] = [];
+        // The Mac as a later Lära would answer: the same answers, a higher number.
+        await q.route("**/api/**", async (r) => {
+          if (r.request().method() !== "GET") writes.push(r.request().method() + " " + new URL(r.request().url()).pathname);
+          const got = await r.fetch();
+          await r.fulfill({ response: got, headers: { ...got.headers(), [HEADER_FORMAT.toLowerCase()]: String(LARA_FORMAT + 1) } });
+        });
+        for (const [where, path, ready] of [["library", "/", LIBRARY_READY], ["settings", "/settings.html", "#app"], ["notebook", "/?page=" + keep + "-new", "#ink"]] as const) {
+          await q.goto(base + path);
+          await q.locator(ready).waitFor({ state: "attached" });
+          const line = q.locator('[role="alert"]', { hasText: OLDER_WORDS });
+          await line.waitFor({ state: "visible" });
+          assert((await line.count()) === 1, where + ": said " + (await line.count()) + " times");
+          const box = (await line.boundingBox())!;
+          assert(box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width, where + ": the line leaves the screen: " + JSON.stringify(box));
+          if (where !== "notebook") {
+            const app = (await q.locator("#app").boundingBox())!;
+            assert(box.y + box.height <= app.y, where + ": the line hides the page: " + JSON.stringify([box, app]));
+          } else {
+            const btn = (await q.locator(".menu-btn").boundingBox())!;
+            assert(box.x >= btn.x + btn.width || box.x + box.width <= btn.x || box.y >= btn.y + btn.height, "the line lies over ≡: " + JSON.stringify([box, btn]));
+            writes.length = 0;
+            await draw(q, penLine([120, 300], [320, 320]));
+            await eventually("the stroke waits on this device", async () => ((await q.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 1 stroke"));
+            await q.waitForLoadState("networkidle");
+            assert(writes.length === 0, "written over newer notes: " + writes.join(", "));
+          }
+          await still(q);
+          await q.screenshot({ path: join(shots, "purge-newer-" + where + "-" + name + ".png") });
+        }
         await c.close();
       }
     });
@@ -363,7 +471,7 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
       await q.evaluate(() => void dispatchEvent(new Event("online")));
       const banner = q.locator("#page-gone");
       await banner.waitFor({ state: "visible" });
-      await eventually("the banner's words", async () => ((await banner.textContent()) ?? "").includes("This page was deleted for good.It cannot be brought back. What you wrote here on this device had not reached the Mac, so it is gone too."));
+      await eventually("the banner's words", async () => ((await banner.textContent()) ?? "").includes("This page was deleted for good.What you wrote here on this device came too late to be shown. Your Mac keeps it for 30 days."));
       assert(await q.locator('[data-act="page-restore-here"]').isHidden(), "a page deleted for good offers Restore");
       await eventually("no ink on the page", async () => ((await q.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 0 strokes"));
       assert(await q.locator("#refused.note").isHidden(), "the lost stroke is listed as refused by the Mac");
@@ -386,7 +494,10 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
       await openBin(q, base);
       await q.locator("#lib-lost").waitFor({ state: "visible" });
       const lost = await q.locator("#lib-lost p").allTextContents();
-      assert(lost.length === 1 && lost[0] === "“Waits” was deleted for good on your Mac. What you wrote on it on this device had not reached the Mac, so it is gone too.", "the Library says: " + lost.join(" | "));
+      assert(lost.length === 1 && lost[0] === "“Waits” was deleted for good on your Mac. What you wrote on it on this device came too late to be shown. Your Mac keeps it for 30 days.", "the Library says: " + lost.join(" | "));
+      // And so it does: the stroke the Mac had and the one that came late, of each note.
+      const copies = (await (await q.request.get(base + "/api/pages/recoverable")).json()) as { recoverable: { id: string; strokes: number }[] };
+      for (const id of [gone, waiting]) assert(copies.recoverable.find((x) => x.id === id)?.strokes === 2, "the Mac's copies hold: " + JSON.stringify(copies.recoverable));
       await tall(q, '#lib-lost [data-act="lost-read"]', "OK", true);
       await still(q);
       await q.screenshot({ path: join(shots, "purge-lost-ipad-light.png") });
@@ -437,7 +548,7 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
       // The Mac held none of this device's strokes (upto): the Library says so, and says it once.
       await q.locator("#lib-lost").waitFor({ state: "visible" });
       const said = await q.locator("#lib-lost p").allTextContents();
-      assert(said.length === 1 && said[0]!.endsWith("What you wrote on it on this device had not reached the Mac, so it is gone too."), "the Library says: " + said.join(" | "));
+      assert(said.length === 1 && said[0]!.endsWith("What you wrote on it on this device came too late to be shown. Your Mac keeps it for 30 days."), "the Library says: " + said.join(" | "));
       await q.click('#lib-lost [data-act="lost-read"]');
       await q.locator("#lib-lost").waitFor({ state: "hidden" });
       assert(![...state.kv.keys()].some((k) => k.includes("ro-gone")), "ro's keys still name the note: " + [...state.kv.keys()].join(", "));
@@ -457,6 +568,32 @@ export async function purgeSteps(suite: Suite, browser: Browser, shots: string):
       assert(!cached.includes('"stroke"'), "the board's cache still holds a stroke of the note");
       assert(cached.includes('"purged"'), "the board's cache holds no stub of the note");
       noErrors(qw, "inside ro");
+      await close();
+    });
+
+    await suite.step("inside ro: once a pull brought the mark of a newer form, every open says so, and nothing is written to the host's log", async () => {
+      const state = new HostState();
+      const { page: q, close } = await hostPage(browser, base, state, { viewport: IPAD });
+      await q.goto(base + "/?page=ro-newer");
+      await q.locator("#ink").waitFor();
+      await draw(q, penLine([100, 300], [420, 320]));
+      await eventually("a stroke in the host's log", async () => state.entries.some((e) => e.kind === "stroke.add"));
+      state.entries.push({ order: state.entries.length + 1, id: crypto.randomUUID(), device: "mac-page", seq: 1, time: Date.now(), kind: "log.format", payload: { v: 1, format: LARA_FORMAT + 1 }, mine: false, sent: true });
+      const line = q.locator('[role="alert"]', { hasText: OLDER_WORDS });
+      const held = state.entries.length;
+      // The first open reads the mark from the log, the second from the page's own cache.
+      for (const open of ["first", "second"]) {
+        await q.waitForLoadState("networkidle");
+        await q.reload();
+        await q.locator("#ink").waitFor();
+        await line.waitFor({ state: "visible" });
+        await eventually("the note's ink on the " + open + " open", async () => ((await q.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 1 stroke"));
+      }
+      await draw(q, penLine([100, 500], [420, 520]));
+      await eventually("≡ saying the stroke is not kept", async () => /could not keep 1 on this device/i.test(await q.content()));
+      assert(state.entries.length === held, "written over newer notes: " + JSON.stringify(state.entries.slice(held).map((e) => e.kind)));
+      await still(q);
+      await q.screenshot({ path: join(shots, "purge-newer-ro-ipad-light.png") });
       await close();
     });
   } finally {

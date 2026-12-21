@@ -15,6 +15,7 @@ import { cursorAt, type Json, KIND_PROJECT_PURGE, type PageSummary, type Project
 import { foldProjects } from "lara-delat";
 import { parseTutorState, placeKey, type Where } from "lara-larare";
 import type { ChangeLog } from "./changelog.ts";
+import { formatMark } from "./format-mark.ts";
 import { MAC_PAGE_DEVICE } from "./store.ts";
 
 export const API_PROJECTS = "/api/projects";
@@ -134,7 +135,7 @@ export function createProjectsRoute(deps: ProjectsDeps): ProjectsRoute {
             if (turn.ownerPurged(projectOwner(id)) || !view.removed.some((p) => p.id === id)) return (done = "unknown"), [];
             done = "purged";
             // The project's own entries read as stubs from now on; its notes show in Notes, as while it was removed.
-            return [{ id: deps.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: deps.now(), kind: KIND_PROJECT_PURGE, payload: { v: 1, project: id, meta: { seen: cursorAt(turn.head) } } as Json }];
+            return [...formatMark(turn, deps), { id: deps.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: deps.now(), kind: KIND_PROJECT_PURGE, payload: { v: 1, project: id, meta: { seen: cursorAt(turn.head) } } as Json }];
           });
           if (done === "live") return refuse(409, "project-live", "Only a deleted project can be deleted for good. Delete it first.");
           if (done === "unknown") return refuse(404, "not-found", "no deleted project has this id");

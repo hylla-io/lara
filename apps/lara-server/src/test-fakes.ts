@@ -10,10 +10,16 @@ import type { DeviceFiles } from "./devices.ts";
  * Set failNextAfter to n and the next append writes only its first n bytes, then throws, as a
  * full disk does partway through a write.
  */
-export function memoryLogFiles(): LogFiles & { data: Map<string, Uint8Array>; appends: number; failNextAfter: number | null; failReads: boolean } {
+export function memoryLogFiles(): LogFiles & { data: Map<string, Uint8Array>; modifiedAt: Map<string, number>; appends: number; failNextAfter: number | null; failReads: boolean } {
   const data = new Map<string, Uint8Array>();
+  /** When a file was last written, for a test that says so; else long ago, so the time in a copy's name decides. */
+  const modifiedAt = new Map<string, number>();
   const fake = {
     data,
+    modifiedAt,
+    async modified(path: string) {
+      return data.has(path) ? (modifiedAt.get(path) ?? 0) : null;
+    },
     appends: 0,
     failNextAfter: null as number | null,
     failReads: false,

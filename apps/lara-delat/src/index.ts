@@ -273,6 +273,8 @@ export {
   stubbedKind,
   stubPurgedOwners,
 } from "./purge.ts";
+// The number of the form the notes are in, and what an older Lära says (format.ts).
+export { ACCEPT_FORMAT, acceptedFormat, formatOf, formatOfEntries, formatPayload, HEADER_FORMAT, KIND_LOG_FORMAT, LARA_FORMAT, OLD_CLIENT_WORDS, OLDER_WORDS, OlderLaraError } from "./format.ts";
 // The stub a purged stroke's add keeps once the server has reclaimed its bytes (kinds.ts).
 export { isPurgedStub, isPurgedStubAdd, purgedStub } from "./kinds.ts";
 export {

@@ -12,10 +12,13 @@ import type { TextFile } from "./files.ts";
 import { isMathOp, MAX_MATH_BODY, type MathDoor } from "./math.ts";
 import { PageInputError, type PageStore } from "./pages.ts";
 import type { Reader } from "./reader.ts";
+import type { Recovery } from "./recover.ts";
 import { perRead } from "./model-prices.ts";
 import { type CorrectionReason, parseBlocks, parseBox, parseReason, parseStrokeIds, ReadingInputError, type ReadingStore } from "./readings.ts";
 
 export const API_PAGES = "/api/pages";
+/** The notes deleted for good that a safety copy still holds (recover.ts); no screen asks. */
+export const API_PAGES_RECOVERABLE = API_PAGES + "/recoverable";
 export const API_CONFIG = "/api/config";
 export const API_READ = "/api/read";
 export const API_READINGS = "/api/readings";
@@ -38,6 +41,8 @@ export interface NotebookDeps {
   readonly embeddings?: () => Promise<unknown>;
   /** Told after a page is deleted for good, to clear what was made from it (purge-derived.ts). */
   readonly purged?: () => void;
+  /** Bringing back a note deleted for good, from the safety copies (recover.ts); for scripts/pages-recover.ts alone. */
+  readonly recovery?: Recovery;
   readonly log: (line: string) => void;
 }
 
@@ -220,6 +225,7 @@ export function createNotebook(deps: NotebookDeps): Notebook {
 
   const get = async (path: string, query: URLSearchParams): Promise<Response | null> => {
     if (path === API_PAGES) return json(200, await deps.pages.listAll());
+    if (path === API_PAGES_RECOVERABLE) return deps.recovery === undefined ? null : json(200, { recoverable: await deps.recovery.list() });
     const erased = /^\/api\/pages\/([^/]+)\/erased$/.exec(path);
     if (erased) return json(200, { page: erased[1], erased: await deps.pages.erased(erased[1]!) });
     if (path === API_CONFIG) return config();
@@ -254,6 +260,14 @@ export function createNotebook(deps: NotebookDeps): Notebook {
         if (done !== "purged") return problem(404, "not-found", "no deleted page has this id");
         deps.purged?.();
         return json(200, { ok: true });
+      }
+      // A note deleted for good, brought back from the safety copies as a new note (recover.ts); reads no body.
+      const back = /^\/api\/pages\/([^/]+)\/recover$/.exec(path);
+      if (back && deps.recovery !== undefined) {
+        const done = await deps.recovery.recover(back[1]!);
+        if (done === "unknown") return problem(404, "not-found", "no note of this id was deleted for good");
+        if (done === "gone") return problem(410, "gone", "no safety copy holds this note any more");
+        return json(200, { ok: true, ...done });
       }
       if (!isJson) return problem(400, "bad-request", "the body is not JSON");
       if (path === API_PAGES) {

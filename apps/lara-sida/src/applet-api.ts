@@ -41,7 +41,7 @@ import {
   type Section,
 } from "lara-delat";
 import { type LogBoard, PayloadError } from "./log-board.ts";
-import { ERASED_DAYS, erasedGroups, foldPageListOf, isPagePurged, PagePurgedError, PageRemovedError, pageRowsOf, ProjectPurgedError, removeUpto } from "lara-delat";
+import { ERASED_DAYS, erasedGroups, foldPageListOf, isPagePurged, OlderLaraError, PagePurgedError, PageRemovedError, pageRowsOf, ProjectPurgedError, removeUpto } from "lara-delat";
 import { answerProjects, isProjectsRoute } from "./applet-projects.ts";
 import { answerLibrary, isLibraryRoute } from "./applet-library.ts";
 
@@ -154,6 +154,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApi {
       if (e instanceof PageRemovedError) return problem(409, "page-removed", e.message);
       if (e instanceof PagePurgedError) return problem(409, "page-purged", e.message);
       if (e instanceof ProjectPurgedError) return problem(409, "project-purged", e.message);
+      if (e instanceof OlderLaraError) return problem(409, "older", e.message);
       if (e instanceof PayloadError || e instanceof ContractError) return problem(400, "bad-request", e.message);
       throw e;
     }

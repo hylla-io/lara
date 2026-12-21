@@ -233,15 +233,16 @@ test("Delete for good asks once, in plain words, what goes, from where, and that
   const alone = { devices: [], now };
   expect(purgeWords({ kind: "note", strokes: 12, removed: now }, alone)).toEqual([
     "This note and its 12 strokes leave Lära on your Mac now, and your other devices when they next sync. This cannot be undone.",
-    "Ink written on another device and not synced yet is lost too.",
-    "Your Mac keeps a safety copy for about a month.",
+    "What you asked the tutor about it goes too. Explainers made from it stay.",
+    "Ink written on another device and not synced yet goes too.",
+    "Your Mac keeps a safety copy for 30 days.",
   ]);
   expect(purgeWords({ kind: "note", strokes: 1, removed: now }, alone)[0]).toContain("This note and its one stroke leave Lära");
   expect(purgeWords({ kind: "note", strokes: 0, removed: now }, alone)[0]).toStartWith("This note leaves Lära on your Mac now,");
   expect(purgeWords({ kind: "note", strokes: 12_400, removed: now }, alone)[0]).toContain("12,400 strokes");
   expect(purgeWords({ kind: "project" }, alone)).toEqual([
     "This project leaves Lära on your Mac now, and your other devices when they next sync. Its notes stay, in Notes. This cannot be undone.",
-    "Your Mac keeps a safety copy for about a month.",
+    "Your Mac keeps a safety copy for 30 days.",
   ]);
   // A device not heard from since the note was deleted is named, with since when; one heard from after it is not.
   const at = (month: number, day: number, h = 0, m = 0, year = 2027): number => new Date(year, month, day, h, m).getTime();
@@ -255,12 +256,16 @@ test("Delete for good asks once, in plain words, what goes, from where, and that
   expect(devices.map((d) => d.label)).toEqual(["iPad", "iPhone"]);
   const removed = at(1, 9, 10);
   const ask = (list: typeof devices) => purgeWords({ kind: "note", strokes: 2, removed }, { devices: list, now });
-  expect(ask(devices)[1]).toBe("Ink written on another device and not synced yet is lost too. iPad has not synced since 09:05 today.");
-  expect(ask(devices)[2]).toBe("Your Mac keeps a safety copy for about a month. ro's own record on a paired device keeps it longer.");
-  expect(ask([{ label: "iPad", seen: at(1, 8, 23) }])[1]).toEndWith("iPad has not synced since yesterday.");
-  expect(ask([{ label: "iPad", seen: at(0, 3) }, { label: "iPhone", seen: null }])[1]).toEndWith("iPad has not synced since 3 January. iPhone has not synced yet.");
-  expect(ask([{ label: "iPad", seen: at(11, 30, 0, 0, 2026) }])[1]).toEndWith("since 30 December 2026.");
-  expect(ask(["A", "B", "C", "D", "E"].map((label) => ({ label, seen: null })))[1]).toEndWith("C has not synced yet. 2 more devices have not synced either.");
+  expect(ask(devices)[2]).toBe("Ink written on another device and not synced yet goes too. iPad has not synced since 09:05 today.");
+  expect(ask(devices)[3]).toBe("Your Mac keeps a safety copy for 30 days. ro's own record on a paired device keeps it longer.");
+  expect(ask([{ label: "iPad", seen: at(1, 8, 23) }])[2]).toEndWith("iPad has not synced since yesterday.");
+  expect(ask([{ label: "iPad", seen: at(0, 3) }, { label: "iPhone", seen: null }])[2]).toEndWith("iPad has not synced since 3 January. iPhone has not synced yet.");
+  expect(ask([{ label: "iPad", seen: at(11, 30, 0, 0, 2026) }])[2]).toEndWith("since 30 December 2026.");
+  expect(ask(["A", "B", "C", "D", "E"].map((label) => ({ label, seen: null })))[2]).toEndWith("C has not synced yet. 2 more devices have not synced either.");
+  // The Mac did not say: the question says so, and never that all is well.
+  const unknown = purgeWords({ kind: "note", strokes: 2, removed }, { devices: null, now });
+  expect(unknown[2]).toBe("Ink written on another device and not synced yet goes too. Lära could not check your other devices.");
+  expect(unknown[3]).toBe("Your Mac keeps a safety copy for 30 days. ro's own record on a paired device keeps it longer.");
   expect(parseDevices({ error: "x" })).toEqual([]);
   expect(purgeFailWords(null, null)).toBe("Lära on your Mac is not answering, so nothing was deleted. Try again when it is back.");
   expect(purgeFailWords(404, "not-found")).toBe("That is not in Recently deleted any more.");

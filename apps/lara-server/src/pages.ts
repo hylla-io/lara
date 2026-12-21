@@ -7,6 +7,7 @@
 import { cursorAt, type Entry, foldPages as foldPagesShared, isPageId, KIND_PAGE_CREATE, KIND_PAGE_REMOVE, KIND_PAGE_RENAME, type Json, type PageSummary, titleHeads } from "lara-delat";
 import { ERASED_DAYS, type ErasedGroup, erasedGroups, foldPageList, isPageMark, isPagePurged, isTitledKind, KIND_PAGE_PURGE, KIND_PAGE_RESTORE, pageLives, pageOwner, PagePurgedError, type PageList, removeUpto } from "lara-delat";
 import type { ChangeLog, IndexRow } from "./changelog.ts";
+import { formatMark } from "./format-mark.ts";
 import { MAC_PAGE_DEVICE } from "./store.ts";
 
 export const FIRST_PAGE = "p1";
@@ -132,7 +133,7 @@ export function createPageStore(options: { log: ChangeLog; now: () => number; ne
           if (pageLives(rows, marks).get(id)?.removed !== true) return (done = "live"), [];
           done = "purged";
           // Only the Mac writes it (sync.ts refuses one a device pushes); the log reads the page as stubs from now on.
-          return [{ id: options.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: options.now(), kind: KIND_PAGE_PURGE, payload: { v: 1, page: id, upto: removeUpto(rows, id), meta: { seen: cursorAt(turn.head) } } as Json }];
+          return [...formatMark(turn, options), { id: options.newId(), device: MAC_PAGE_DEVICE, seq: turn.nextSeq(MAC_PAGE_DEVICE), time: options.now(), kind: KIND_PAGE_PURGE, payload: { v: 1, page: id, upto: removeUpto(rows, id), meta: { seen: cursorAt(turn.head) } } as Json }];
         });
         if (done === "already") throw new PagePurgedError(id);
         if (done !== null) return done;

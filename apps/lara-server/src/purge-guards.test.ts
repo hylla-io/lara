@@ -2,7 +2,7 @@
  * The guards between a kept-ink setting and the removal of ink for good (canvas.ts sweepInk, changelog.ts compactPurged):
  * nothing goes in the first minutes after a start, a choice that keeps less waits a day from when the Mac first saw it, a
  * device clock that is behind never ages ink, a page in the trash and a picture the Mac does not hold keep their ink,
- * and a compaction keeps the log as it was for 30 days, one copy at most.
+ * and a compaction keeps the log as it was for 30 days, and waits while that copy is young.
  */
 import { expect, test } from "bun:test";
 import { encodeStroke } from "linje";
@@ -186,8 +186,14 @@ test("a compaction keeps the log as it was for 30 days, one copy at most, and wa
   s.clock.t += BACKUP_KEEP_MS;
   const second = await s.log.compactPurged();
   expect(second.stubbed).toBe(3);
-  const copies = [...s.files.data.keys()].filter((k) => k.includes(BACKUP_PREFIX));
-  expect(copies).toEqual(["/data/log/" + BACKUP_PREFIX + s.clock.t]);
+  // The first copy goes by the daily tidy alone, at the sweep after the one that finds it old.
+  const copies = () => [...s.files.data.keys()].filter((k) => k.includes(BACKUP_PREFIX));
+  const newest = "/data/log/" + BACKUP_PREFIX + s.clock.t;
+  expect(copies()).toHaveLength(2);
+  expect(await s.log.tidyCopies()).toBe(0);
+  s.clock.t += DAY_MS;
+  expect(await s.log.tidyCopies()).toBe(1);
+  expect(copies()).toEqual([newest]);
 });
 
 test("a compaction whose rename fails leaves the log, and no copy of it, as it was", async () => {

@@ -22,6 +22,8 @@
 import { deviceModelsHeaders, deviceModelsPath, LOCAL_KEY } from "./models-data.ts";
 import { deviceKeep } from "./device-keep.ts";
 import { pageWork } from "./busy.ts";
+import { ACCEPT_FORMAT, HEADER_FORMAT, OLDER_WORDS } from "lara-delat";
+import { type NewerNotes, newerNotes } from "./newer-notes.ts";
 
 /** The line a page shows when it needs the Mac and the Mac does not answer. */
 export const NEEDS_MAC = "This needs the Mac. It is not reachable right now.";
@@ -77,6 +79,11 @@ export interface TransportDeps {
    * header (models-data.ts deviceModelsPath). Only for the Mac: the page's own local answers see the path as given.
    */
   readonly devicePath?: (path: string) => Promise<string>;
+  /**
+   * The form of the notes this Lära knows, said in the Accept header of what it sends to the Mac's /api/, and what to do
+   * with the form the Mac says (newer-notes.ts). Once notes in a newer form were met, no write is sent.
+   */
+  readonly form?: { readonly accept: string; readonly notes: NewerNotes };
 }
 
 export interface Transport {
@@ -149,6 +156,8 @@ export function createTransport(deps: TransportDeps): Transport {
     askSync(host);
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(init.headers ?? {})) if (PASSED.includes(k.toLowerCase())) headers[k.toLowerCase()] = v;
+    // Every call says it: the Mac notes it for the device, since the host has no word for it in a sync round.
+    if (deps.form !== undefined && path.startsWith("/api/")) headers.accept ??= deps.form.accept;
     const target = deps.devicePath === undefined ? path : await deps.devicePath(path).catch(() => path);
     const call = { method: (init.method ?? "GET").toUpperCase(), path: target, headers, ...(init.body !== undefined ? { body: init.body } : {}), ...(init.binary === true ? { binary: true } : {}) };
     let timer: unknown;
@@ -175,9 +184,19 @@ export function createTransport(deps: TransportDeps): Transport {
     return new Response(body as BodyInit | null, { status, headers: answer.headers ?? {} });
   };
 
+  const isRead = (init: SendInit): boolean => ["GET", "HEAD"].includes((init.method ?? "GET").toUpperCase());
+  /** The form the Mac's answer names, taken in; the answer as it was. */
+  const read = async (answer: Promise<Response>): Promise<Response> => {
+    const res = await answer;
+    const form = Number(res.headers?.get(HEADER_FORMAT) ?? Number.NaN);
+    deps.form?.notes.note(Number.isSafeInteger(form) ? form : null);
+    return res;
+  };
+
   return {
     send(path, init = {}) {
       const host = deps.host();
+      if (deps.form?.notes.met === true && path.startsWith("/api/") && !isRead(init)) return Promise.resolve(jsonAnswer(409, "older", OLDER_WORDS));
       if (host !== null) {
         const local = deps.local?.() ?? null;
         if (local === null) return viaHost(host, path, init);
@@ -186,9 +205,10 @@ export function createTransport(deps: TransportDeps): Transport {
       // A browser: fetch as the page asked; only this device's own model choices are added, when it keeps any.
       const { timeoutMs: _t, binary: _b, form, ...rest } = init;
       const mine = deps.deviceHeaders?.(path) ?? null;
-      const sent = mine === null ? rest : { ...rest, headers: { ...rest.headers, ...mine } };
-      if (form !== undefined) return deps.fetch(path, { ...(sent as RequestInit), body: form });
-      return deps.fetch(path, Object.keys(sent).length === 0 ? undefined : (sent as RequestInit));
+      const says = deps.form !== undefined && path.startsWith("/api/") && !isRead(init) ? { Accept: deps.form.accept } : null;
+      const sent = mine === null && says === null ? rest : { ...rest, headers: { ...says, ...rest.headers, ...mine } };
+      if (form !== undefined) return read(deps.fetch(path, { ...(sent as RequestInit), body: form }));
+      return read(deps.fetch(path, Object.keys(sent).length === 0 ? undefined : (sent as RequestInit)));
     },
     inApplet: () => deps.host() !== null,
     macReachable: () => (deps.host() === null ? null : reachable),
@@ -212,6 +232,7 @@ const page = createTransport({
   fetch: (path, init) => ((globalThis as { LARA_APPLET_ONLY?: boolean }).LARA_APPLET_ONLY === true ? Promise.reject(new TypeError("this bundle reaches its server only through appletHost")) : pageWork(init === undefined ? fetch(path) : fetch(path, init))),
   setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
   clearTimeout: (id) => globalThis.clearTimeout(id as ReturnType<typeof setTimeout>),
+  form: { accept: ACCEPT_FORMAT, notes: newerNotes },
   deviceHeaders: (path) => deviceModelsHeaders(path, () => deviceKeep.get(LOCAL_KEY)),
   // Inside ro the choices are in the host's kv, read once before the first request that could carry them.
   devicePath: async (path) => (path.startsWith("/api/") ? deviceModelsPath(path, (await deviceKeep.load(LOCAL_KEY), () => deviceKeep.get(LOCAL_KEY))) : path),

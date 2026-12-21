@@ -90,6 +90,9 @@ import { tutorChoice, tutorModel } from "lara-larare";
 import { type CallStep, ENV_KEYS, type Ledger, type Model, withLimits } from "uttag";
 import { DIRECT_KEYS, DIRECT_PROVIDERS, directModel, directWho, isDirectRoute } from "./direct-models.ts";
 import { modelWords, TUTOR_BROKEN, TUTOR_OFF } from "lara-delat";
+import { acceptedFormat, HEADER_FORMAT, LARA_FORMAT, OLDER_WORDS } from "lara-delat";
+import { createRecovery, talkEntries } from "./recover.ts";
+import { type DeviceFormats, openDeviceFormats } from "./device-formats.ts";
 import { handleSync, hasSignature, MAX_SYNC_BODY, SYNC_PREFIX, type SyncDeps, verifyApiRequest } from "./sync.ts";
 import { createNarrationRoute, isNarrationPath } from "./narration-route.ts";
 import { createPairRoute, isPairPath, type PairCall, replayLastSeen } from "./pair-route.ts";
@@ -437,6 +440,7 @@ interface Context {
   readonly options: StartOptions;
   readonly api: ApiDeps;
   readonly sync: SyncDeps;
+  readonly formats: DeviceFormats;
   readonly staticRoot: string;
   readonly bundles: () => Bundles;
   readonly applet: () => Applet;
@@ -500,12 +504,20 @@ async function route(ctx: Context, incoming: Request, door: Door): Promise<Respo
   const path = new URL(incoming.url).pathname;
   if (path.startsWith(SYNC_PREFIX)) return handleSync(ctx.sync, incoming);
   let request = incoming;
+  // The form of the notes this client's Lära knows (lara-delat format.ts); null: one from before the numbers.
+  const speaks = acceptedFormat(incoming.headers.get("accept"));
+  const form = ctx.sync.log.format();
   // Through a paired host (Zephium) an /api/ call is signed by its device: it must verify. Unsigned
   // calls (Safari on the tailnet) are answered as before.
   if (path.startsWith("/api/") && hasSignature(incoming)) {
     const v = await verifyApiRequest(ctx.sync, incoming);
     if (!v.ok) return withSecurityHeaders(json(v.status, { error: v.status === 401 ? "unsigned" : v.status === 413 ? "too-large" : "busy", message: v.message }));
     request = v.request;
+    await ctx.formats.note(v.device, speaks);
+  }
+  // Notes in a newer form than this server or this client knows are read and never written.
+  if (path.startsWith("/api/") && request.method !== "GET" && request.method !== "HEAD" && (form > LARA_FORMAT || (speaks !== null && speaks < form))) {
+    return withSecurityHeaders(json(409, { error: "older", message: OLDER_WORDS }));
   }
   if (isPairPath(path)) {
     try {
@@ -545,12 +557,14 @@ async function route(ctx: Context, incoming: Request, door: Door): Promise<Respo
     let response: Response;
     try {
       // A device that keeps its own model choices has its calls made with them (models-api.ts, "around").
-      response = await (ctx.api.models?.around(request, () => handleApi(ctx.api, request, { path, host, secure })) ?? handleApi(ctx.api, request, { path, host, secure }));
+      const answer = (): Promise<Response> => handleApi(ctx.api, request, { path, host, secure, oldClient: speaks === null });
+      response = await (ctx.api.models?.around(request, answer) ?? answer());
     } catch (e) {
       ctx.options.log("lara-server: " + (e as Error).name + " on " + path);
       response = json(500, { error: "server", message: "server error" });
     }
     withSecurityHeaders(response);
+    response.headers.set(HEADER_FORMAT, String(form));
     return response;
   }
   if (request.method !== "GET" && request.method !== "HEAD") return text(405, "GET and HEAD only");
@@ -570,7 +584,9 @@ async function openStores(options: StartOptions, now: () => number): Promise<{ l
   const log = await openChangeLog({ dir: options.dataDir, caps: { maxBytes, maxPages: options.maxPages ?? DEFAULT_MAX_PAGES, otherBytes: blobs.bytes } });
   logBytes = log.bytes;
   if (log.skipped > 0) options.log("lara-server: the change log has " + log.skipped + " unreadable lines; they are skipped and kept in the file");
-  const imported = await importLegacy({ dir: options.dataDir, files: nodeLogFiles, log, now });
+  // Notes in a newer form than this server knows (a Lära rolled back): read, never written.
+  if (log.format() > LARA_FORMAT) options.log("lara-server: " + OLDER_WORDS + " Nothing is written until then.");
+  const imported = log.format() > LARA_FORMAT ? { added: 0 } : await importLegacy({ dir: options.dataDir, files: nodeLogFiles, log, now });
   if (imported.added > 0) options.log("lara-server: read " + imported.added + " changes from the earlier per-page files into the change log");
   const gaps = log.gaps();
   for (const g of gaps) options.log("lara-server: device " + g.device + " is missing seq " + g.missing.map(([a, b]) => (a === b ? a : a + "-" + b)).join(", "));
@@ -595,7 +611,8 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const stores = await openStores(options, now);
   const netFetch = options.fetch ?? fetch;
   const pages = createPageStore({ log: stores.log, now, newId: () => crypto.randomUUID() });
-  await pages.ensureFirst();
+  const older = stores.sync.log.format() > LARA_FORMAT;
+  if (!older) await pages.ensureFirst();
   const ledger = todayLedger({ ledger: jsonlLedger({ path: join(options.dataDir, "ledger.jsonl") }), now });
   const maxUsdPerDay = options.maxUsdPerDay ?? DEFAULT_MAX_USD_PER_DAY;
   // The person's model choices (models-store.ts) over the flags and LARA_TUTOR, job by job (live-models.ts).
@@ -682,7 +699,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     onConverted: () => search.changed(),
     ...(options.convertTimeoutMs !== undefined ? { timeoutMs: options.convertTimeoutMs } : {}),
   });
-  const failed = await converter.recover();
+  const failed = older ? 0 : await converter.recover();
   if (failed > 0) log("lara-server: " + failed + " conversions were cut off by the last stop; marked failed");
   // A saved choice of search by meaning's model is taken here, at the start: its index is kept per model.
   const embedSettings = withMeaningChoice(options.embedSettings ?? null, models.meaning);
@@ -761,6 +778,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const notebook = createNotebook({
     pages,
     purged: () => void cleanDerived(),
+    recovery: createRecovery({ log: stores.log, now, newId: () => crypto.randomUUID(), bringBack: (talks, page) => tutor.bringBack(talks, page) }),
     readings,
     reader,
     math,
@@ -875,6 +893,8 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     strengths: () => course.strengths(),
     unit: unitById,
     sessionFile: tutorSessionFile(options.dataDir),
+    // What was asked about a note deleted for good waits in the note's own safety copy.
+    setAside: async (talks) => stores.sync.log.keepLate(await talkEntries(talks, now())),
     // Read at each request, so a new choice is named at once.
     get who() {
       const d = deviceModels()?.tutor;
@@ -1042,21 +1062,21 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const sweep = startDailySweep({
     sweep: () => canvas.sweepInk(),
     compact: {
-      reclaimable: () => stores.sync.log.reclaimable(),
-      pending: () => stores.sync.log.purgePending(),
+      reclaimable: () => (older ? 0 : stores.sync.log.reclaimable()),
+      pending: () => !older && stores.sync.log.purgePending(),
       // The pictures and previews of what was deleted for good: set aside under the time of the log's own copy, and gone with it.
       run: () => stores.sync.log.compactPurged({ setAside: (blobs, at) => stores.sync.blobs.retire(blobs, at) }),
       tidy: async () => {
-        await stores.sync.log.tidyCopies(async (named, at, keepMs) => {
-          if (stores.sync.blobs.hasAside()) await stores.sync.blobs.tidy(at, keepMs, named);
-        });
+        if (older) return;
+        await stores.sync.log.tidyCopies((o) => stores.sync.blobs.tidy(o));
         await cleanDerived();
       },
     },
     log,
   });
   // A purge the server stopped in the middle of clearing up after is finished now.
-  void cleanDerived();
+  if (!older) void cleanDerived();
+  const formats = await openDeviceFormats(privateTextFile(join(options.dataDir, "device-formats.json")));
   const floor = await openReplayFloor({ files: privateTextFile(join(options.dataDir, "replay.json")) });
   const listeners: ReturnType<typeof Bun.serve>[] = [];
   const watchers: FSWatcher[] = [];
@@ -1114,10 +1134,12 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       floor,
       now,
       newNonce: () => toBase64url(randomBytes(16)),
+      formatOf: (device) => formats.get(device),
       onGaps: (gaps) => {
         for (const g of gaps) log("lara-server: device " + g.device + " is missing seq " + g.missing.map(([a, b]) => (a === b ? a : a + "-" + b)).join(", ") + "; kept going");
       },
     },
+    formats,
     staticRoot,
     pairing: createPairRoute({
       devices: deviceRegistryAt(options.dataDir),

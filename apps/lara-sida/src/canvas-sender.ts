@@ -22,7 +22,7 @@ export type PostAnswer =
   | { readonly kind: "full" }
   /** 413: the batch is too big; smaller batches may pass. */
   | { readonly kind: "too-large" }
-  /** 409 page-purged: the page was deleted for good on the Mac, so nothing for it is ever taken again. */
+  /** 409 page-purged: the page was deleted for good on the Mac. It keeps what was sent out of sight for 30 days, and shows none of it. */
   | { readonly kind: "purged" }
   /** The whole batch was refused for a reason that sending again will not change. */
   | { readonly kind: "refused"; readonly reason: string };
@@ -56,7 +56,10 @@ export interface SenderEvents {
   notStored?(page: string, ids: readonly string[]): void;
   /** Entries refused for good; they stay listed until dismissed. */
   refused?(entries: readonly OutboxEntry[]): void;
-  /** The page was deleted for good on the Mac: these, all that waited for it, are dropped; they are not refusals to copy out. */
+  /**
+   * The page was deleted for good on the Mac: these, all that waited for it, leave this sender and are not refusals to copy
+   * out. The store still holds them: the page hands them to the Mac and then clears them (purged-notes.ts).
+   */
   purged?(page: string, dropped: readonly OutboxEntry[]): void;
   /** Anything that changes the sync mark. */
   change?(): void;
@@ -360,7 +363,7 @@ export class OutboxSender {
     if (notStored.length > 0) this.#events.notStored?.(page, notStored);
   }
 
-  /** Everything that waits for a page deleted for good goes, in one step: none of it can ever be sent. */
+  /** Everything that waits for a page deleted for good leaves the queue, in one step; the page hands it over (purged-notes.ts). */
   async #purge(page: string): Promise<void> {
     const dropped = [...this.#queue, ...this.#refused].filter((e) => e.page === page);
     this.#queue = this.#queue.filter((e) => e.page !== page);
@@ -371,7 +374,7 @@ export class OutboxSender {
     }
     this.#failures = 0;
     this.#failure = null;
-    // Told first: the page reads what the store still holds of it, and clears that itself (purged-notes.ts).
+    // The store is left as it is: the page reads what it still holds, hands that to the Mac, and clears it.
     this.#events.purged?.(page, dropped);
   }
 

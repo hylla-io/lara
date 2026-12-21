@@ -117,6 +117,66 @@ test("undo of a move, a redo written offline, and Take back of an agent's turn a
   expect(await s.seen("p3")).toEqual(["m", "n"]);
 });
 
+test("ink rubbed out or undone in a converted section outlives the section's kept original ink: Undo and Erased ink work after it, and it is counted once, as erased", async () => {
+  for (const original of ["30d", "0d"] as const) {
+    const s = await setup();
+    await s.canvas.patchSettings({ ink: { original, cap: "none" } });
+    await s.ops("p1", ["a", "b"].map((id) => ({ op: "add", stroke: stroke(id) })));
+    await s.canvas.setRegion("p1", { id: "r1", rect: { x: 0, y: 0, w: 90, h: 90 }, strokeIds: ["a", "b"] });
+    await s.canvas.setState("p1", "r1", { state: "converted", result: { kind: "text", text: "ab" }, by: "reader" });
+    if (original === "30d") {
+      expect(await s.canvas.keptInk()).toMatchObject({ keptBytes: 20 * MB, sections: 1 });
+      s.clock.t += 29 * DAY_MS;
+    }
+    await s.ops("p1", [{ op: "hide", id: "b" }]);
+    // In one figure or the other, never in both.
+    if (original === "30d") expect(await s.canvas.keptInk()).toMatchObject({ keptBytes: 10 * MB, sections: 1 });
+    expect(erasedInkSize(s.raw.rows()).strokes).toBe(1);
+    s.clock.t += DAY_MS;
+    expect(await s.canvas.sweepInk()).toBe(1);
+    expect((await s.raw.select((r) => r.kind === "stroke.purge")).map((e) => (e.entry.payload as { ids: string[] }).ids)).toEqual([["a"]]);
+    await s.raw.compactPurged();
+    expect(await s.canvas.keptInk()).toMatchObject({ keptBytes: 0, sections: 0 });
+    expect(erasedInkSize(s.raw.rows()).strokes).toBe(1);
+    expect((await s.pages.erased("p1")).map((g) => g.ids)).toEqual([["b"]]);
+    // Undo: it shows again, and no later sweep takes it.
+    expect((await s.ops("p1", [{ op: "show", id: "b" }])).map((r) => r.ok)).toEqual([true]);
+    expect(await s.seen("p1")).toEqual(["b"]);
+    s.clock.t += 400 * DAY_MS;
+    expect(await s.canvas.sweepInk()).toBe(0);
+    expect(await s.seen("p1")).toEqual(["b"]);
+  }
+});
+
+test("a section whose ink was all rubbed out keeps it; shown again long after, it has the full kept time from then", async () => {
+  const s = await setup();
+  await s.canvas.patchSettings({ ink: { original: "30d", cap: CAP } });
+  await s.ops("p1", [{ op: "add", stroke: stroke("a") }]);
+  await s.canvas.setRegion("p1", { id: "r1", rect: { x: 0, y: 0, w: 90, h: 90 }, strokeIds: ["a"] });
+  await s.canvas.setState("p1", "r1", { state: "converted", result: { kind: "text", text: "a" }, by: "reader" });
+  await s.ops("p1", [{ op: "hide", id: "a" }]);
+  s.clock.t += 60 * DAY_MS;
+  await s.sweepAll();
+  await s.ops("p1", [{ op: "show", id: "a" }]);
+  expect(await s.canvas.sweepInk()).toBe(0);
+  expect((await s.canvas.keptInk()).next).toEqual({ at: s.clock.t + 30 * DAY_MS, page: "p1", region: "r1" });
+  s.clock.t += 30 * DAY_MS;
+  expect(await s.canvas.sweepInk()).toBe(1);
+});
+
+test("erased ink does not push kept original ink over Keep at most, in a converted section either", async () => {
+  const s = await setup();
+  await s.canvas.patchSettings({ ink: { original: "forever", cap: CAP } });
+  const ids = ["a", "b", "c", "d", "e", "f"];
+  await s.ops("p1", ids.map((id) => ({ op: "add", stroke: stroke(id) })));
+  await s.canvas.setRegion("p1", { id: "r1", rect: { x: 0, y: 0, w: 90, h: 90 }, strokeIds: ids });
+  await s.ops("p1", [{ op: "hide", id: "f" }]);
+  await s.canvas.setState("p1", "r1", { state: "converted", result: { kind: "text", text: "a" }, by: "reader" });
+  // Six strokes of 10 MB, one rubbed out: 50 MB kept, at the limit and not over it.
+  expect(await s.canvas.sweepInk()).toBe(0);
+  expect((await s.canvas.keptInk()).keptBytes).toBe(CAP * MB);
+});
+
 test("erased ink is a figure of its own: it counts toward no choice, pushes no kept original ink out, and a redo takes it off", async () => {
   const s = await setup();
   await s.canvas.patchSettings({ ink: { original: "forever", cap: CAP } });

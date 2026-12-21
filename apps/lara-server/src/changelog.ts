@@ -26,13 +26,25 @@
  * a stop between the two never leaves them in the store for good.
  *
  * The old file is kept: just before the rename it gets a second name, changes.jsonl.before-<ms> (a hard link, so
- * no byte is copied), and stays for 30 days (BACKUP_KEEP_MS). One such copy at most: while one is younger than
- * that, no compaction of removed ink runs, so a purge that should not have happened can still be undone from it.
+ * no byte is copied), and stays for 30 days (BACKUP_KEEP_MS). While one is younger than that, no compaction of removed
+ * ink runs, so a purge that should not have happened can still be undone from it.
  * What was deleted for good does not wait for that copy: its lines alone are compacted then, and those lines, as they
  * were, are kept in changes.jsonl.removed-<ms> for the same 30 days. So a note deleted for good is out of the log at the
- * next daily sweep, and out of every safety copy 30 days later; tidyCopies removes the copies once they are that old.
+ * next daily sweep, and out of every safety copy about 33 days after it was deleted.
+ *
+ * Nothing written to it later is thrown away without a copy either: before a late entry of such an owner is stored as
+ * its stub, its own line is added to the day's changes.jsonl.removed-<ms> (keepLate does the same for a write this server
+ * refuses). purgedLines() reads all of it back, for the recovery (recover.ts).
+ *
+ * Only tidyCopies removes a copy, and only one of Lära's own names (copy-names.ts): when the time in its name and the
+ * file's own time are both 30 days old, and an earlier sweep, DUE_HOLD_MS or more before, found it so too (copies-due.json
+ * remembers it). So a clock that is wrong for one sweep, or a file touched since, removes nothing. A copy is named by the
+ * later of the clock and the newest time the Mac wrote in the log, so a clock that is behind never makes one look old.
+ *
+ * The log carries the number of its form (lara-delat format.ts). One in a newer form than this server knows is read and
+ * never written: store, compact and tidy refuse.
  */
-import { link, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
+import { link, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   type Conflict,
@@ -42,11 +54,14 @@ import {
   cursorPosition,
   type Entry,
   entryTargets,
+  formatOf,
   isPurgedStub,
   isPurgedStubAdd,
   isRecord,
   isSha256Hex,
+  LARA_FORMAT,
   type LoggedEntry,
+  OlderLaraError,
   ownerOf,
   type PullReply,
   purgedEntry,
@@ -55,6 +70,7 @@ import {
   stubbedKind,
   validateEntry,
 } from "lara-delat";
+import { stampIn, stampOf } from "./copy-names.ts";
 
 export interface LogFiles {
   /** Appends bytes, making the folder (mode 0700) and file (mode 0600) when needed. */
@@ -75,6 +91,8 @@ export interface LogFiles {
   remove?(path: string): Promise<void>;
   /** Gives an existing file a second name (a hard link), then syncs the folder where the system allows. */
   link?(existing: string, newPath: string): Promise<void>;
+  /** When the file was last written, epoch milliseconds; null when it does not exist. Without it no copy is ever removed. */
+  modified?(path: string): Promise<number | null>;
 }
 
 /** How long the log as it was before a compaction is kept beside it. */
@@ -84,12 +102,16 @@ export const BACKUP_PREFIX = "changes.jsonl.before-";
 /** The lines a compaction took out while a whole copy was still young, as they were; before the time (epoch ms). */
 export const REMOVED_PREFIX = "changes.jsonl.removed-";
 const COPY_PREFIXES: readonly string[] = [BACKUP_PREFIX, REMOVED_PREFIX];
-/** The time in a kept copy's name; NaN for a name that is no copy's, or whose time does not read. */
-function copyTime(name: string): number {
-  const p = COPY_PREFIXES.find((x) => name.startsWith(x));
-  const at = p === undefined || name.length === p.length ? Number.NaN : Number(name.slice(p.length));
-  return Number.isSafeInteger(at) ? at : Number.NaN;
-}
+/** The time in a kept copy's name; NaN for a name that is not one of Lära's copies (copy-names.ts). */
+const copyTime = (name: string): number => stampIn(name, COPY_PREFIXES);
+/** A copy found old enough to go is removed only by a sweep this long after the one that first found it so. */
+export const DUE_HOLD_MS = 20 * 3_600_000;
+/** Which copies earlier sweeps found old enough, and when: a file beside them. */
+export const DUE_FILE = "copies-due.json";
+/** Late entries within a day of one another share one copy. */
+const LATE_FILE_MS = 86_400_000;
+/** The device of the Mac's own writes (store.ts MAC_PAGE_DEVICE). */
+const MAC_DEVICE = "mac-page";
 
 const syncFolder = async (dir: string): Promise<void> => {
   try {
@@ -166,6 +188,14 @@ export const nodeLogFiles: LogFiles = {
   },
   async remove(path) {
     await rm(path, { force: true });
+  },
+  async modified(path) {
+    try {
+      return (await stat(path)).mtimeMs;
+    } catch (e) {
+      if ((e as { code?: string }).code === "ENOENT") return null;
+      throw e;
+    }
   },
 };
 
@@ -247,6 +277,18 @@ export interface LocalTurn {
   purged(target: string): boolean;
   /** Whether a page.purge or project.purge names this owner ("page:<id>", "project:<id>"). */
   ownerPurged(owner: string): boolean;
+  /** The log's form number (lara-delat format.ts). */
+  readonly format: number;
+}
+
+/** What tidyCopies gives the pictures set aside, to go by the copies' own rule. */
+export interface CopyTidy {
+  /** Every blob a line of the log names now. */
+  readonly named: ReadonlySet<string>;
+  /** The blobs only lines kept beside the log name (a late write's picture), by the time of the copy that names them. */
+  readonly late: readonly { readonly at: number; readonly blobs: readonly string[] }[];
+  /** Whether what was set aside at this time goes now; modified: when its folder was last written. */
+  goes(at: number, modified: number): boolean;
 }
 
 export interface ChangeLog {
@@ -278,12 +320,17 @@ export interface ChangeLog {
    */
   compactPurged(options?: { readonly setAside?: (blobs: readonly string[], at: number) => Promise<unknown> }): Promise<Compacted>;
   /**
-   * Removes the kept copies 30 days old or older; resolves how many went. blobs, given, runs first, with every blob a
-   * line of the log names now (a line of what was deleted for good names none), the time and how long a copy is kept: the
-   * pictures set aside then go by the same rule as the copies. All in the write turn, so no line that names a blob lands
-   * while they go.
+   * Removes the kept copies old enough by the rule at the top of this file; resolves how many went. blobs, given, runs
+   * first, so the pictures set aside go with their copy. All in the write turn, so no line that names a blob lands while
+   * they go.
    */
-  tidyCopies(blobs?: (named: ReadonlySet<string>, now: number, keepMs: number) => Promise<unknown>): Promise<number>;
+  tidyCopies(blobs?: (tidy: CopyTidy) => Promise<unknown>): Promise<number>;
+  /** Keeps these entries beside the log, never in it, for as long as a copy is kept: what was refused, or set aside, for a purge. */
+  keepLate(entries: readonly Entry[]): Promise<void>;
+  /** Every entry of a page or project deleted for good, as it was, that the log or a copy still holds, in arrival order. */
+  purgedLines(): Promise<LoggedEntry[]>;
+  /** The log's form number (lara-delat format.ts); above LARA_FORMAT this server only reads. */
+  format(): number;
   /** The bytes compactPurged() would give back now, from the index alone. */
   reclaimable(): number;
   /** Whether lines of a page or project deleted for good still hold what they carried: a compaction is due for them. */
@@ -372,6 +419,8 @@ export async function openChangeLog(options: {
   let purgedOwnerSet = new Set<string>();
   /** Rows whose owner is deleted for good and whose line still holds what it carried. */
   let pendingRows = 0;
+  /** The highest number a log.format entry carries; 1 with none. */
+  let format = 1;
   let size = 0;
   let skipped = 0;
   let needsNewline = false;
@@ -418,6 +467,7 @@ export async function openChangeLog(options: {
     for (const t of row.targets) targets.add(t);
     if (row.kind === "stroke.purge") for (const t of row.targets) purgedTargets.add(t);
     if (row.page !== null) pages.add(row.page);
+    format = Math.max(format, formatOf(entry.kind, entry.payload) ?? 1);
     const ends = purgeOwner(entry.kind, entry.payload);
     if (ends !== null && !purgedOwnerSet.has(ends)) {
       purgedOwnerSet.add(ends);
@@ -443,6 +493,7 @@ export async function openChangeLog(options: {
     purgedTargets = new Set();
     purgedOwnerSet = new Set();
     pendingRows = 0;
+    format = 1;
     size = raw.length;
     skipped = 0;
     needsNewline = false;
@@ -513,9 +564,41 @@ export async function openChangeLog(options: {
     return out;
   };
 
+  /** The time a copy made now is named by: never earlier than the newest time the Mac itself wrote. */
+  const copyClock = (): number => {
+    let t = backup?.now() ?? Date.now();
+    for (const r of rows) if (r.device === MAC_DEVICE && r.time > t) t = r.time;
+    return t;
+  };
+
+  /** The names in the log's folder that are Lära's copies. */
+  const copyNames = async (): Promise<string[]> => (await files.list(dirname(path))).filter((n) => !Number.isNaN(copyTime(n)));
+
+  /** A time no copy is named by yet, from this one on: a new copy never takes another's place. */
+  const freeTime = (names: readonly string[], from: number): number => {
+    const taken = new Set(names.map(copyTime));
+    let at = from;
+    while (taken.has(at)) at += 1;
+    return at;
+  };
+
+  /** Adds these lines to the day's copy of what was deleted for good. A failure leaves the caller's write undone. */
+  const appendLate = async (lines: readonly LoggedEntry[]): Promise<void> => {
+    if (backup === null || lines.length === 0) return;
+    const t = copyClock();
+    const names = await copyNames();
+    const today = names.filter((n) => n.startsWith(REMOVED_PREFIX)).map(copyTime).filter((at) => at <= t && t - at < LATE_FILE_MS);
+    const at = today.length > 0 ? Math.max(...today) : freeTime(names, t);
+    // A line break first: what an earlier write left cut short never joins this one.
+    await files.append(join(dirname(path), REMOVED_PREFIX + stampOf(at)), encoder.encode("\n" + lines.map((l) => JSON.stringify(l) + "\n").join("")));
+  };
+
   const store = async (entries: readonly Entry[]): Promise<AppendResult> => {
     if (stale) await load();
+    if (format > LARA_FORMAT && entries.length > 0) throw new OlderLaraError();
     const fresh: Entry[] = [];
+    /** Of fresh, by place: the entry as it came, for one stored as its stub. */
+    const late = new Map<number, Entry>();
     const ids = new Set<string>();
     // An entry of an owner deleted for good (before, or earlier in this batch) is stored as its stub alone.
     const gone = new Set(purgedOwnerSet);
@@ -523,7 +606,9 @@ export async function openChangeLog(options: {
       if (byId.has(e.id) || ids.has(e.id)) continue;
       ids.add(e.id);
       const owner = ownerOf(e.kind, e.payload);
-      fresh.push(owner !== null && gone.has(owner) && stubbedKind(e.kind) ? purgedEntry(e, owner) : e);
+      const stub = owner !== null && gone.has(owner) && stubbedKind(e.kind);
+      if (stub) late.set(fresh.length, e);
+      fresh.push(stub ? purgedEntry(e, owner) : e);
       const ends = purgeOwner(e.kind, e.payload);
       if (ends !== null) gone.add(ends);
     }
@@ -536,6 +621,8 @@ export async function openChangeLog(options: {
       if (pages.size + newPages.size > options.caps.maxPages) throw new CapError("refused: this would pass the cap of " + options.caps.maxPages + " pages");
       if (size + total + options.caps.otherBytes() > options.caps.maxBytes) throw new CapError("refused: this would pass the cap of " + options.caps.maxBytes + " stored bytes");
     }
+    // What the stubs leave out is kept first: a write that then fails is sent again, and read back once (purgedLines).
+    if (late.size > 0) await appendLate([...late].map(([i, entry]) => ({ at: (rows.at(-1)?.at ?? 0) + i + 1, entry })));
     if (lines.length > 0) {
       const all = new Uint8Array(total);
       if (prefix) all[0] = 10;
@@ -587,36 +674,30 @@ export async function openChangeLog(options: {
 
   const compact = async (setAside?: (blobs: readonly string[], at: number) => Promise<unknown>): Promise<Compacted> => {
     if (stale) await load();
+    if (format > LARA_FORMAT) throw new OlderLaraError();
     const before = size;
     let picked = rows.filter(reclaimableRow);
     if (picked.length === 0) return { before, after: before, stubbed: 0 };
-    const { writeAll, rename: move, link: keep, remove } = files;
+    const { writeAll, rename: move, link: keep } = files;
     if (writeAll === undefined || move === undefined) throw new Error("these log files cannot be rewritten, so the log is not compacted");
-    // The copy the last compaction kept: while it is young, nothing is compacted; once old, it goes after this one.
-    let oldCopies: string[] = [];
     let copy: string | null = null;
     let copyAt = 0;
     /** A whole copy is still young: only what was deleted for good goes, and the copy kept is of its lines alone. */
     let linesOnly = false;
     if (backup !== null) {
-      if (keep === undefined || remove === undefined) throw new Error("these log files cannot keep a copy of the log, so the log is not compacted");
+      if (keep === undefined || files.remove === undefined) throw new Error("these log files cannot keep a copy of the log, so the log is not compacted");
       const t = backup.now();
-      const names = await files.list(dirname(path));
-      oldCopies = names.filter((n) => n.startsWith(BACKUP_PREFIX));
-      // A name whose time does not read, or reads later than now (a clock set back), counts as young.
-      const young = oldCopies.map(copyTime).filter((at) => Number.isNaN(at) || at > t || t - at < backup.keepMs);
+      const names = await copyNames();
+      // While a whole copy is young, no more removed ink is compacted. One named later than now (a clock set back) is young.
+      const young = names.filter((n) => n.startsWith(BACKUP_PREFIX)).map(copyTime).filter((at) => at > t || t - at < backup.keepMs);
       if (young.length > 0) {
-        const until = Math.max(...young.map((at) => (Number.isNaN(at) ? Number.MAX_SAFE_INTEGER : at + backup.keepMs)));
+        const until = Math.max(...young.map((at) => at + backup.keepMs));
         picked = picked.filter((row) => row.pending);
         if (picked.length === 0) return { before, after: before, stubbed: 0, waitUntil: until };
         linesOnly = true;
-        oldCopies = [];
       }
-      // Never the name of a copy already there: it would take its place.
-      const taken = new Set(names.map(copyTime));
-      copyAt = t;
-      while (taken.has(copyAt)) copyAt += 1;
-      copy = join(dirname(path), (linesOnly ? REMOVED_PREFIX : BACKUP_PREFIX) + copyAt);
+      copyAt = freeTime(names, copyClock());
+      copy = join(dirname(path), (linesOnly ? REMOVED_PREFIX : BACKUP_PREFIX) + stampOf(copyAt));
     }
     const raw = (await files.readAll(path)) ?? new Uint8Array();
     if (raw.length !== size) {
@@ -683,8 +764,6 @@ export async function openChangeLog(options: {
       throw e;
     }
     indexAll(out);
-    // The new copy is in place: the ones older than the keep time go now, so one copy at most is kept.
-    for (const n of oldCopies) await remove!.call(files, join(dirname(path), n)).catch(() => undefined);
     return { before, after: out.length, stubbed: picked.length, ...(named.size > 0 ? { blobs } : {}), ...(copy !== null ? { copiedAt: copyAt } : {}) };
   };
 
@@ -707,20 +786,71 @@ export async function openChangeLog(options: {
     return out;
   };
 
-  const tidy = async (blobs?: (named: ReadonlySet<string>, now: number, keepMs: number) => Promise<unknown>): Promise<number> => {
-    if (backup === null || files.remove === undefined) return 0;
-    const t = backup.now();
-    // First, so that a failure there leaves the copies for another day.
-    if (blobs !== undefined) await blobs(await namedNow(), t, backup.keepMs);
-    let n = 0;
-    for (const name of await files.list(dirname(path))) {
-      const at = copyTime(name);
-      // A time that does not read, or reads later than now, stays.
-      if (Number.isNaN(at) || at > t || t - at < backup.keepMs) continue;
-      await files.remove(join(dirname(path), name));
-      n += 1;
+  /** Which copies earlier sweeps found old enough, by name, and when each was first found so. */
+  const readDue = async (): Promise<Record<string, unknown>> => {
+    try {
+      const raw = await files.readAll(join(dirname(path), DUE_FILE));
+      const v = raw === null ? null : (JSON.parse(decoder.decode(raw)) as unknown);
+      return isRecord(v) && isRecord(v.due) ? v.due : {};
+    } catch {
+      return {};
     }
-    return n;
+  };
+
+  const tidy = async (blobs?: (tidy: CopyTidy) => Promise<unknown>): Promise<number> => {
+    if (backup === null || files.remove === undefined || files.writeAll === undefined) return 0;
+    if (stale) await load();
+    if (format > LARA_FORMAT) return 0;
+    const t = backup.now();
+    const was = await readDue();
+    const due: Record<string, number> = {};
+    /** Old by its name and by its own time, and found so by a sweep long enough before this one. */
+    const goes = (key: string, at: number, modified: number | null): boolean => {
+      const old = (x: number): boolean => x <= t && t - x >= backup.keepMs;
+      if (modified === null || !old(at) || !old(modified)) return false;
+      const seen = was[key];
+      const first = typeof seen === "number" && seen <= t ? seen : t;
+      if (t - first >= DUE_HOLD_MS) return true;
+      due[key] = first;
+      return false;
+    };
+    const dir = dirname(path);
+    const names = await copyNames();
+    const go = new Set<string>();
+    for (const name of names) if (goes(name, copyTime(name), (await files.modified?.(join(dir, name))) ?? null)) go.add(name);
+    // First, so that a failure there leaves the copies for another day.
+    if (blobs !== undefined) {
+      const named = await namedNow();
+      const late: { at: number; blobs: string[] }[] = [];
+      for (const name of names) {
+        if (!name.startsWith(REMOVED_PREFIX)) continue;
+        const inCopy = new Set<string>();
+        hashesIn(decoder.decode((await files.readAll(join(dir, name))) ?? new Uint8Array()), inCopy);
+        const only = [...inCopy].filter((h) => !named.has(h)).sort();
+        if (only.length > 0) late.push({ at: copyTime(name), blobs: only });
+      }
+      const byTime = new Map(names.map((n) => [copyTime(n), n]));
+      await blobs({ named, late, goes: (at, modified) => (byTime.has(at) ? go.has(byTime.get(at)!) : goes("blobs-" + stampOf(at), at, modified)) });
+    }
+    for (const name of go) await files.remove(join(dir, name));
+    if (JSON.stringify(due) !== JSON.stringify(was)) await files.writeAll(join(dir, DUE_FILE), encoder.encode(JSON.stringify({ v: 1, due }) + "\n"));
+    return go.size;
+  };
+
+  /** The lines, of a file's bytes, of owners deleted for good that still hold what they carried; the first of an id stays. */
+  const takePurged = (raw: Uint8Array, into: Map<string, LoggedEntry>): void => {
+    for (const line of decoder.decode(raw).split("\n")) {
+      if (line === "") continue;
+      try {
+        const v = JSON.parse(line) as { at?: unknown; entry?: unknown };
+        const entry = validateEntry(v.entry);
+        const owner = ownerOf(entry.kind, entry.payload);
+        if (typeof v.at !== "number" || owner === null || !purgedOwnerSet.has(owner) || !stubbedKind(entry.kind) || into.has(entry.id)) continue;
+        into.set(entry.id, { at: v.at, entry });
+      } catch {
+        // A line cut short, or one that does not read, holds nothing to bring back.
+      }
+    }
   };
 
   return {
@@ -742,6 +872,7 @@ export async function openChangeLog(options: {
           hasId: (id) => byId.has(id),
           purged: (target) => purgedTargets.has(target) || onPurgedPage(target),
           ownerPurged: (owner) => purgedOwnerSet.has(owner),
+          format,
         };
         return store(build(turn));
       }),
@@ -774,6 +905,18 @@ export async function openChangeLog(options: {
     pages: () => pages.size,
     compactPurged: (o) => serial(() => compact(o?.setAside)),
     tidyCopies: (blobs) => serial(() => tidy(blobs)),
+    keepLate: (entries) => serial(() => appendLate(entries.map((entry) => ({ at: rows.at(-1)?.at ?? 0, entry })))),
+    purgedLines: () =>
+      reading(async () => {
+        const out = new Map<string, LoggedEntry>();
+        if (purgedOwnerSet.size === 0) return [];
+        // The copies oldest first, then the log's own lines not compacted yet.
+        const names = (await copyNames()).sort((x, y) => copyTime(x) - copyTime(y));
+        for (const n of names) takePurged((await files.readAll(join(dirname(path), n))) ?? new Uint8Array(), out);
+        if (pendingRows > 0) takePurged((await files.readAll(path)) ?? new Uint8Array(), out);
+        return [...out.values()].sort((x, y) => x.at - y.at);
+      }),
+    format: () => format,
     reclaimable: () => {
       let n = 0;
       for (const row of rows) if (reclaimableRow(row)) n += Math.max(0, row.bytes - row.stubBytes);

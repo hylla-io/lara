@@ -164,13 +164,20 @@ answer holds are read from the file.
   (only a deleted page can be deleted for good); 409 `page-purged` when it was already; 404 `not-found`. Writes one
   `page.purge` entry (below). Decided in the log's write turn: a restore, or a device's unseen write, that landed first
   keeps the page, and the answer is `page-live`. A device asks the Mac by this route; it never writes one itself.
+- `GET /api/pages/recoverable` → 200 `{ recoverable: [{ id, title, strokes, purged }] }`: the pages deleted for good that a
+  safety copy still holds, and when each was purged. `POST /api/pages/<id>/recover`, no body → 200 `{ ok: true, page, title,
+  strokes, talks }`, `page` the new page's id; 404 `not-found` for an id never deleted for good; 410 `gone` when no copy
+  holds it any more. No screen offers either: they are for the tool below.
 - `POST /api/projects/<id>/purge`, no body → 200 `{ v: 1, view }` (as GET /api/projects); 409 `project-live` for a
   project not deleted; 404 `not-found`. Writes one `project.purge` entry.
 - `GET /api/pages/<id>/erased` → 200 `{ page, erased: [{ id, time, ids }] }`: the page's hides still standing from the
   last 30 days, newest first; `id` is the hide entry's, `ids` the strokes it hid that no later show brought back
   (≡ › More › Erased ink). An older hide is
   not listed, and its ink is still in the log: the Mac removes no undone or erased ink on its own, whatever Settings › Storage
-  says. (A converted section's own strokes go with that section's kept original ink, erased or not.)
+  says. That holds in a converted section too: a stroke hidden when the section's kept original ink goes is left out of it,
+  so Undo and this list still bring it back. It counts in the Erased ink figure, not in the kept original ink or its limit;
+  shown again after the section's ink went, it is kept original ink again, with its whole time from that moment. It goes
+  only with a page deleted for good.
 - `POST /api/pages/<id>/show`, body `{ ids: string[] }` (1 to 10000) → 200 `{ shown: n }`; 400 `bad-request`; 409
   `page-removed`. Writes one `stroke.show` entry.
 
@@ -197,10 +204,15 @@ this server (a write, a view, a restore, a preview) is 409 `page-purged` (`proje
 `page.purge` or `project.purge` a device pushes, or a `purged` stub of what is not deleted, is not stored and not in
 `have`, as a device's `stroke.purge` is not.
 
-*A write that was never synced is lost, and the device that made it says so.* A device's late entry for the page pushed
-by `/sync/push` is stored as its stub alone, and is in `have`; it brings nothing back. `upto`, as in `page.remove`, is
-what the Mac held, so a device whose board holds writes of its own past it (lara-delat `lostNotes`) tells the person
-once, in the Library. A browser learns it from the 409: it drops all that waits for the page and says the same.
+*A write that comes late is not shown, and the Mac keeps it for 30 days.* A device's late entry for the page pushed by
+`/sync/push` is stored as its stub alone, and is in `have`; it brings nothing back. Before that its own line is added to
+the day's `changes.jsonl.removed-<ms>` (below), and synced to the disk. A write refused with `page-purged` is kept the
+same way first, except where the page was scrolled, its preview and other marks that are no writing; so is a pushed
+`page.restore` (the `restore` route carries no writing, and leaves no line). When the copy cannot be written, the write
+fails, and the device sends it again. `upto`, as in `page.remove`, is what the Mac held, so a device whose board holds writes
+of its own past it (lara-delat `lostNotes`) tells the person once, in the Library. A browser learns it from the 409: it
+hands all that waits for the page to the Mac (lara-sida purged-notes.ts `handOver`), and only when the Mac answered does
+it clear its own store and say the same. While the Mac does not answer, it keeps everything and says nothing.
 
 *What a device clears.* Its board turns what it holds of the owner into stubs (lara-delat `stubPurgedOwners`); a browser
 drops the page's ink, unsent changes, cursor and view from its own store; and both drop what they kept of the page for
@@ -212,19 +224,67 @@ preview a browser holds in its cache (at most a year, by its hash alone).
 *What goes on the Mac, and when.* The daily sweep runs 11 minutes after the server starts and every 24 hours after. The
 first one after the purge writes the stubs into the log in place of the page's lines, whatever other copy is young; the
 lines stay, for 30 days, in a safety copy beside the log: `changes.jsonl.before-<ms>`, the whole log as it was, or, while
-such a copy is younger than 30 days, `changes.jsonl.removed-<ms>`, those lines alone. The pictures and previews only
-those lines named wait in `blobs/.before-<ms>` under the same time; one that a live line names again (a copy of the note
-made on a device that was away) still reads, and is brought back. The first daily sweep 30 days on removes copy and
-pictures together, whether or not anything else was compacted. So with the server running, the page's bytes are out of the
-log within a day, and off the Mac within 32 days (one day to the sweep, 30 of safety, one to the sweep that clears them);
-an older whole copy that also held the page goes sooner. While the server is stopped nothing goes: the first sweep after
-it starts does what is due. Clearing leaves no trace Lära can read; it does not overwrite the disk's blocks, and a backup
-of the Mac made meanwhile (Time Machine) is not Lära's to change.
+such a copy is younger than 30 days, `changes.jsonl.removed-<ms>`, those lines alone. What is written to the page later is
+added to one `removed-` copy a day. The pictures and previews only those lines named wait in `blobs/.before-<ms>` under the
+same time; one that a live line names again (a copy of the note made on a device that was away) still reads, and is brought
+back.
+
+*When a copy goes.* `<ms>` is always 13 digits (copy-names.ts): a file or folder with any other name is not Lära's, and is
+never read, counted or removed. A copy is removed only by the daily sweep, only when the time in its name **and** the
+file's own modified time are both 30 days old, and only when an earlier sweep, 20 hours or more before, found the same
+(`data/log/copies-due.json`). So a clock that is wrong for one sweep removes nothing, nor does a renamed or touched file. A
+copy is named by the later of the clock and the newest time the Mac wrote in the log, so a clock that is behind makes none
+look old. So with the server running, the page's bytes are out of the log within a day, and off the Mac about 33 days
+after the purge (one day to the sweep, 30 of safety, one to the sweep that finds them due, one to the sweep that clears
+them); what came late, 30 to 33 days after it came. While the server is stopped nothing goes. Clearing leaves no trace
+Lära can read; it does not overwrite the disk's blocks, and a backup of the Mac made meanwhile (Time Machine) is not
+Lära's to change.
 
 *What was made from the page* is cleared with it (purge-derived.ts), after the purge, at the start and every day: its
-vectors in every search index, the tutor's talks about it, the note text copied beside an explainer made from it (the
-explainer stays), and the per-page file it was first imported from. What names no page stays: what the tutor remembers
-about the learner, and the reader's corrections in `style.json`.
+vectors in every search index, and the note text copied beside an explainer made from it (the explainer stays). What was
+asked of the tutor about it leaves the tutor at once and is set aside in the `removed-` copy, as `tutor.talk` lines the log
+itself never holds, so it goes when the page's copy goes. The per-page file it was first imported from, `data/<page>.jsonl`,
+goes only when the log holds strokes of that page which the import made from that very file (store.ts `importedFrom`: the
+import gives each entry an id derived from the page and its line); any other file of such a name, and every
+`ledger*.jsonl`, is left alone. What names no page stays: what the tutor remembers about the learner, and the reader's
+corrections in `style.json`.
+
+*Bringing one back by hand, within the 30 days.* On the Mac, with the server running:
+
+    bun scripts/pages-recover.ts list-purged
+    bun scripts/pages-recover.ts recover <page-id> [--dry-run]
+
+The server reads the page's lines from the `before-` and `removed-` copies, late writes included, and writes them as a new
+page (recover.ts), which syncs to every device like any other. The purge names the old id for ever, so the old page stays
+gone. The strokes, what was erased, the sections and their results, the preview and the tutor's talks come back. The page
+lands in Notes: its project, pins, and links from other pages to the old id do not. Run twice, it makes two pages. It
+brings back pages; a project's lines are kept in the copies too, but no tool reads them back. With every server stopped, the
+copies are plain JSON lines, the log's own form.
+
+*The number of the notes' form* (lara-delat format.ts). A log with no mark is form 1; form 2 has `page.purge`,
+`project.purge` and their stubs. The log carries the number as an entry `log.format` `{ v: 1, format }`, which the Mac writes
+in the same write as the first purge; a device's own is not stored. It reaches every device by `/sync/pull`, as an entry,
+because the bodies of `/sync/` belong to the host and have no room for another field. A client says the number it knows in
+`Accept: application/json;lara-format=<n>` on its `/api/` calls, and every `/api/` answer carries the log's in `Lara-Format`.
+- Whoever meets a **higher** number than it knows says "This Lära is older than your notes. Update it." and writes nothing:
+  the applet by the log it holds, at the open and after each sync round; a browser page by `Lara-Format`, on every answer;
+  this server by the log (409 `older` to every write, no sweep, no compaction, reads as before; 409 to `/sync/push`). In a
+  browser what is written meanwhile waits on the device; inside ro, where the log is the only place to keep it, it is not
+  kept, and ≡ counts it ("Could not keep 1 on this iPad").
+- A client that says a number **lower** than the log's is answered 409 `older` for every `/api/` write.
+- A client that says **none** is a Lära from before the numbers. Its writes to other pages are taken. Any write or
+  `restore` of a page deleted for good is 409 `older` with "This note was deleted for good. What was just sent is not shown;
+  your Mac keeps it for 30 days. This Lära is older than your notes. Update it.", kept in the `removed-` copy as above. In
+  `/sync/push` a device's number is the one its page last said (`data/device-formats.json`): for one that never said any, a
+  push with late writes for such a page is answered 409 once with those words, its lines kept; when the host sends the same
+  entries again they are taken, as stubs, so the device's other notes go on syncing.
+
+*An older Lära on the Mac after a purge is not supported.* A server from before form 2 does not know these kinds: it lists a
+page deleted for good as a live, empty one, lets it be restored, and takes writes to it. Do not roll the Mac back past form 2
+once anything was deleted for good. If it happened: stop that server, change nothing by hand in `data/log`, and start the
+newer Lära again. The purge is still in the log, so the page is gone again, a restore made meanwhile counts for nothing,
+and what was written to it meanwhile, being in the log, goes to a copy at the next sweep: `list-purged` and `recover` bring
+all of it back as a new page.
 
 *Who may.* A paired device is trusted to delete for good: the Mac takes a signed `remove` and then `purge` of any page
 with no wait between them. The page's only way to it is the question in the Library's Recently deleted, which no double
@@ -820,10 +880,13 @@ seen the add; every fold (the Mac's index, a device's board, the agent's view, t
 counts, the erased list) treats it exactly as a `stroke.purge` of that id: gone for good, no later
 add or show brings it back. `/sync/push` takes one without refusing the batch (and so does the applet's own check): a device
 that compacted its own copy may send it again. Only the Mac removes ink for good: a pushed entry the log does not
-hold yet that is a `stroke.purge`, or a stub of a stroke no purge names, is not stored and not in `have`; the rest of
+hold yet that is a `stroke.purge`, a `log.format`, or a stub of a stroke no purge names, is not stored and not in `have`; the rest of
 the batch is. A
 device whose board held the whole stroke turns it into the stub when the purge arrives (lara-delat
 `stubPurged`), so it keeps no bytes of it either.
+
+**The number of the notes' form** ("Deleted for good" above): `/sync/push` is 409, as text, when the log is in a newer form
+than this server knows, and once for late writes to a page deleted for good from a device whose Lära never said a number.
 
 ## Starting with the math service: `up`
 

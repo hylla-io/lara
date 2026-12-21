@@ -9,7 +9,7 @@ import { afterAll, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { encodeStroke } from "linje";
-import { cursorAt, type Entry, foldPageListOf, type Json, KIND_PAGE_PURGE, PAGE_PURGED_WORDS, PagePurgedError, parsePairLink, signedHeaders, validateEntry, validatePullReply } from "lara-delat";
+import { cursorAt, type Entry, foldPageListOf, type Json, KIND_LOG_FORMAT, KIND_PAGE_PURGE, PAGE_PURGED_WORDS, PagePurgedError, parsePairLink, signedHeaders, validateEntry, validatePullReply } from "lara-delat";
 import { createFakeHost } from "../../lara-applet/src/fake-host.ts";
 import { LogBoard, MemoryBoardCache } from "../../lara-sida/src/log-board.ts";
 import { nodeBlobFiles, openBlobStore, RETIRED_PREFIX } from "./blobs.ts";
@@ -101,6 +101,9 @@ test("compaction: every line of the page becomes its stub, every other line stay
   const before = lines(s.files);
   await s.pages.purge(a.id);
   const purgeId = s.raw.rows().at(-1)!.id;
+  // The first purge of a log marks its form just before itself (lara-delat format.ts).
+  const markId = s.raw.rows().at(-2)!.id;
+  expect(s.raw.rows().at(-2)!.kind).toBe(KIND_LOG_FORMAT);
   const oldBytes = new Uint8Array(s.files.data.get(LOG)!);
   expect(s.raw.reclaimable()).toBeGreaterThan(0);
 
@@ -111,7 +114,7 @@ test("compaction: every line of the page becomes its stub, every other line stay
   expect(done.copiedAt).toBe(s.clock.t);
   const after = lines(s.files);
   // The same lines, in the same order, with the same at.
-  expect([...after.keys()]).toEqual([...before.keys(), purgeId]);
+  expect([...after.keys()]).toEqual([...before.keys(), markId, purgeId]);
   const aEntries = new Set([...before].filter(([, l]) => l.includes('"page":"' + a.id + '"') || l.includes('"of":"' + a.id + '"')).map(([id]) => id));
   expect(aEntries.size).toBeGreaterThanOrEqual(8);
   for (const [id, line] of after) {
@@ -121,6 +124,7 @@ test("compaction: every line of the page becomes its stub, every other line stay
       expect(e.entry.payload).toEqual({ v: 1, page: a.id });
       expect(e.at).toBe((JSON.parse(before.get(id)!) as { at: number }).at);
     } else if (id === purgeId) expect(line).toContain(KIND_PAGE_PURGE);
+    else if (id === markId) expect(line).toContain('"format":2');
     // Every line of another page, and every line of no page, byte for byte.
     else expect(line).toBe(before.get(id)!);
   }

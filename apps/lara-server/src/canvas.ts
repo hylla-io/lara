@@ -51,7 +51,10 @@ import {
   type InkCap,
   type InkOriginal,
   capBytes,
+  erasedGroups,
   isPageMark,
+  LARA_FORMAT,
+  isPagePurged,
   isPageRemoved,
   originalDays,
 } from "lara-delat";
@@ -212,6 +215,14 @@ export function createCanvasStore(options: {
   let blobsAt = -1;
   let blobsCache = new Set<string>();
 
+  /**
+   * A change to something a page does not hold: on a page deleted for good it goes to the log's own refusal, which keeps
+   * it in the safety copy (page-guard.ts); on any other page nothing is written.
+   */
+  const lateOn = async (page: string, kind: string, payload: Record<string, Json>): Promise<void> => {
+    if (isPagePurged(log.rows(), page)) await log.appendLocal((turn) => [entry(turn, kind, payload)]);
+  };
+
   const settings = async (): Promise<Settings> => {
     noteSettingsSeen();
     const rows = log.rows();
@@ -248,8 +259,17 @@ export function createCanvasStore(options: {
     const floors = new Map<number, number>();
     /** Each page's last restore, by the same floor: a restore gives its kept ink the full time again (keptSince). */
     const restored = new Map<string, number>();
+    /** Each stroke's last show, by the same floor: ink shown again after it was erased has the full time again too. */
+    const shown = new Map<string, number>();
+    const inkRows = new Map<string, IndexRow[]>();
     let macTime = 0;
     for (const r of rows) {
+      if (r.page !== null && r.kind.startsWith("stroke.")) {
+        const list = inkRows.get(r.page);
+        if (list === undefined) inkRows.set(r.page, [r]);
+        else list.push(r);
+      }
+      if (r.kind === "stroke.show") for (const t of r.targets) shown.set(t, Math.max(shown.get(t) ?? 0, r.time, macTime));
       if (r.kind === KIND_PAGE_RESTORE && r.page !== null) restored.set(r.page, Math.max(restored.get(r.page) ?? 0, r.time, macTime));
       if (r.page !== null && CANVAS_KINDS.has(r.kind)) lastAt.set(r.page, r.at);
       if (r.kind === "stroke.add") for (const t of r.targets) if (!bytes.has(t)) bytes.set(t, inkBytes(r));
@@ -268,13 +288,23 @@ export function createCanvasStore(options: {
         keptByPage.set(page, (had = { at, regions: foldCanvas(fair, page).regions.filter((r) => inkKept(r)) }));
       }
       if (marks.length > 0 && isPageRemoved(rows, marks, page)) continue;
+      if (had.regions.length === 0) continue;
+      // Ink rubbed out or undone is never kept original ink: it stays, Undo and Erased ink offer it back, and it counts
+      // there and not here (storage.ts erasedInkSize). It goes only with a note deleted for good.
+      const erased = new Set(erasedGroups(inkRows.get(page) ?? [], page).flatMap((g) => g.ids));
       for (const r of had.regions) {
+        const ids = r.strokeIds.filter((id) => !erased.has(id));
+        if (ids.length === 0 && r.strokeIds.length > 0) continue;
         // A picture is drawn from its ink until the Mac holds the picture itself.
         if (r.result?.kind === "image" && (r.image === undefined || (options.blobHeld !== undefined && !options.blobHeld(r.image.blob)))) continue;
         let n = 0;
-        for (const id of r.strokeIds) n += bytes.get("stroke:" + page + "/" + id) ?? 0;
-        out.push({ page, region: r.id, converted: r.converted!, since: keptSince({ converted: r.converted!, reconverted: r.reconverted, restored: restored.get(page) }), bytes: n, pinned: r.keepInk === true });
-        strokes.set(page + "/" + r.id, r.strokeIds);
+        let since = keptSince({ converted: r.converted!, reconverted: r.reconverted, restored: restored.get(page) });
+        for (const id of ids) {
+          n += bytes.get("stroke:" + page + "/" + id) ?? 0;
+          since = Math.max(since, shown.get("stroke:" + page + "/" + id) ?? 0);
+        }
+        out.push({ page, region: r.id, converted: r.converted!, since, bytes: n, pinned: r.keepInk === true });
+        strokes.set(page + "/" + r.id, ids);
       }
     }
     keptCache = { kept: out, strokes };
@@ -297,7 +327,7 @@ export function createCanvasStore(options: {
   let sweeping: Promise<number> | null = null;
   const sweepInk = (): Promise<number> =>
     // Outside the one-at-a-time promise: a run that ended before its first await would never let go of it.
-    options.now() - startedAt < afterStartMs
+    options.now() - startedAt < afterStartMs || log.format() > LARA_FORMAT
       ? Promise.resolve(0)
       : (sweeping ??= (async () => {
       try {
@@ -344,7 +374,7 @@ export function createCanvasStore(options: {
     },
     async removeRegion(page, id) {
       checkPage(page);
-      if (!(await fold(page)).regions.some((r) => r.id === id)) return false;
+      if (!(await fold(page)).regions.some((r) => r.id === id)) return await lateOn(page, "canvas.region.remove", { page, region: id }), false;
       await log.appendLocal((turn) => [entry(turn, "canvas.region.remove", { page, region: id })]);
       return true;
     },
@@ -356,7 +386,7 @@ export function createCanvasStore(options: {
       const payload = { page, region: id, ...(change as unknown as Record<string, Json>), ...withBase };
       checked("canvas.region.state", payload);
       const before = folded.regions.find((r) => r.id === id);
-      if (before === undefined) return null;
+      if (before === undefined) return await lateOn(page, "canvas.region.state", payload), null;
       // An entry id given by a device: the same change may also arrive by its sync, and the log keeps one.
       await log.appendLocal((turn) => [
         ...(opts.entryId !== undefined && turn.hasId(opts.entryId) ? [] : [entry(turn, "canvas.region.state", payload, opts.entryId)]),
@@ -374,7 +404,7 @@ export function createCanvasStore(options: {
     },
     async removePortal(page, id) {
       checkPage(page);
-      if (!(await fold(page)).portals.some((p) => p.id === id)) return false;
+      if (!(await fold(page)).portals.some((p) => p.id === id)) return await lateOn(page, "canvas.portal.remove", { page, portal: id }), false;
       await log.appendLocal((turn) => [entry(turn, "canvas.portal.remove", { page, portal: id })]);
       return true;
     },

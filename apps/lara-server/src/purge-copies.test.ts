@@ -1,7 +1,7 @@
 /**
  * What Delete for good leaves on the Mac, and for how long. The note is out of the change log at the next daily sweep,
- * whatever other safety copy is young; its lines and pictures then wait in a dated copy, and go 30 days later by the
- * daily tidy, with no other compaction needed. A picture any line names again is brought back first; a crash at any
+ * whatever other safety copy is young; its lines and pictures then wait in a dated copy, and go once they are 30 days old
+ * by the daily tidy, at the sweep after the one that first finds them so, with no other compaction needed. A picture any line names again is brought back first; a crash at any
  * point of the compaction leaves nothing in the store for good.
  */
 import { afterAll, expect, test } from "bun:test";
@@ -12,7 +12,7 @@ import { encodeStroke } from "linje";
 import type { Entry, Json } from "lara-delat";
 import { type BlobStore, nodeBlobFiles, openBlobStore, RETIRED_PREFIX } from "./blobs.ts";
 import { createCanvasStore } from "./canvas.ts";
-import { BACKUP_KEEP_MS, BACKUP_PREFIX, type ChangeLog, type LogFiles, nodeLogFiles, openChangeLog, REMOVED_PREFIX } from "./changelog.ts";
+import { BACKUP_KEEP_MS, BACKUP_PREFIX, type ChangeLog, DUE_FILE, type LogFiles, nodeLogFiles, openChangeLog, REMOVED_PREFIX } from "./changelog.ts";
 import { createPageStore } from "./pages.ts";
 import { COMPACT_AT_BYTES, DAY_MS, logBackup, startDailySweep } from "./storage.ts";
 import { createStrokeStore } from "./store.ts";
@@ -27,8 +27,11 @@ const hashOf = (b: Uint8Array): string => new Bun.CryptoHasher("sha256").update(
 
 async function open(dir: string, clock: { t: number }, files: LogFiles = nodeLogFiles) {
   const now = () => clock.t;
-  const log = await openChangeLog({ dir, files, backup: { now } });
-  const blobs = await openBlobStore({ files: nodeBlobFiles(join(dir, "blobs")) });
+  // These clocks are years behind the disk's: every file counts as last written long ago (safety-copies.test.ts has the file's own time).
+  const log = await openChangeLog({ dir, files: { ...files, modified: async () => 0 }, backup: { now } });
+  const disk = nodeBlobFiles(join(dir, "blobs"));
+  const aside = { ...disk.aside!, list: async () => (await disk.aside!.list()).map((f) => ({ ...f, modified: 0 })) };
+  const blobs = await openBlobStore({ files: { ...disk, aside } });
   const newId = () => crypto.randomUUID();
   const canvas = createCanvasStore({ log, now, newId, guard: { afterStartMs: 0, holdMs: 0 } });
   // Wired as index.ts wires it.
@@ -38,14 +41,14 @@ async function open(dir: string, clock: { t: number }, files: LogFiles = nodeLog
       reclaimable: () => log.reclaimable(),
       pending: () => log.purgePending(),
       run: () => log.compactPurged({ setAside: (hs, at) => blobs.retire(hs, at) }),
-      tidy: () => log.tidyCopies((named, at, keepMs) => blobs.tidy(at, keepMs, named)),
+      tidy: () => log.tidyCopies((o) => blobs.tidy(o)),
     },
     timer: { set: () => null, clear: () => undefined },
     log: () => undefined,
   });
   return { log, blobs, canvas, pages: createPageStore({ log, now, newId }), strokes: createStrokeStore({ log, now, newId }), day: () => daily.runNow() };
 }
-const logNames = (dir: string): string[] => readdirSync(join(dir, "log")).sort();
+const logNames = (dir: string): string[] => readdirSync(join(dir, "log")).filter((n) => n !== DUE_FILE).sort();
 const blobNames = (dir: string): string[] => readdirSync(join(dir, "blobs"), { recursive: true }).map(String).sort();
 const holds = async (dir: string, words: string): Promise<string[]> => {
   const out: string[] = [];
@@ -77,11 +80,15 @@ test("the copy and the pictures of a note deleted for good go together, 30 days 
   // Out of the log itself at that day's sweep; one dated copy of the log, and the picture beside it, by the same time.
   expect(await holds(dir, "SecretTitle")).toEqual([BACKUP_PREFIX + clock.t]);
   expect(blobNames(dir)).toEqual([RETIRED_PREFIX + clock.t, RETIRED_PREFIX + clock.t + "/" + gone.hash, kept.hash].sort());
-  expect((await logBackup(join(dir, "log"), [BACKUP_PREFIX, REMOVED_PREFIX], BACKUP_KEEP_MS))?.until).toBe(clock.t + BACKUP_KEEP_MS);
+  expect((await logBackup(join(dir, "log"), [BACKUP_PREFIX, REMOVED_PREFIX], BACKUP_KEEP_MS))?.until).toBeGreaterThanOrEqual(clock.t + BACKUP_KEEP_MS);
   clock.t += BACKUP_KEEP_MS - 1;
   await s.day();
   expect((await holds(dir, "SecretTitle")).length).toBe(1);
   clock.t += 1;
+  await s.day();
+  // Old enough now, and found so for the first time: it goes at the next day's sweep.
+  expect((await holds(dir, "SecretTitle")).length).toBe(1);
+  clock.t += DAY_MS;
   await s.day();
   expect(logNames(dir)).toEqual(["changes.jsonl"]);
   expect(blobNames(dir)).toEqual([kept.hash]);
@@ -126,9 +133,13 @@ test("a younger safety copy does not keep a deleted note in the log: its lines a
   // The whole copy goes on its day, the lines 20 days later; then nothing of the note is left.
   clock.t += 10 * DAY_MS;
   await s.day();
+  clock.t += DAY_MS;
+  await s.day();
   // The ink that waited is compacted then, with a new whole copy: the note was out of the log by then.
   expect(await holds(dir, "FirstSecret")).toEqual([lines]);
-  clock.t += 20 * DAY_MS;
+  clock.t += 19 * DAY_MS;
+  await s.day();
+  clock.t += DAY_MS;
   await s.day();
   expect(await holds(dir, "FirstSecret")).toEqual([]);
   expect(blobNames(dir)).not.toContain(first.hash);
@@ -161,6 +172,8 @@ test("a picture set aside that a live line names is never lost: it reads, is not
   expect(s.blobs.size(n.hash)).toBe(bytes.length);
   clock.t += 40 * DAY_MS;
   await s.day();
+  clock.t += DAY_MS;
+  await s.day();
   expect(blobNames(dir)).toEqual([n.hash]);
   expect(await s.blobs.get(n.hash)).toEqual(bytes);
 });
@@ -188,6 +201,8 @@ test("a stop at any point of the compaction loses no other note and leaves no pi
     await b.day();
     expect(b.log.purgePending()).toBe(false);
     clock.t += BACKUP_KEEP_MS;
+    await b.day();
+    clock.t += DAY_MS;
     await b.day();
     expect(blobNames(dir)).toEqual([kept.hash]);
     expect(logNames(dir).filter((x) => !x.includes(".tmp"))).toEqual(["changes.jsonl"]);

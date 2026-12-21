@@ -3,13 +3,13 @@ import { strokeToJson } from "linje";
 import type { Json } from "lara-delat";
 import { createFakeHost } from "../../lara-applet/src/fake-host.ts";
 import { FakeClock, FakeServer, settle } from "./canvas-fakes.ts";
-import { OutboxSender } from "./canvas-sender.ts";
+import { type CanvasAnswer, OutboxSender, type PostAnswer } from "./canvas-sender.ts";
 import { type CanvasCall, MemoryDeviceStore, type NewEntry } from "./canvas-store.ts";
 import { httpTransport } from "./canvas-transport.ts";
 import { createDeviceKeep, type KvLike, type StorageLike } from "./device-keep.ts";
 import { LogBoard, MemoryBoardCache } from "./log-board.ts";
 import { parsePagesAnswer } from "./page-safety.ts";
-import { createPurgedNotes, forgetLocal, lostWords, parseMemo, PURGED_KEY } from "./purged-notes.ts";
+import { createPurgedNotes, forgetLocal, handOver, lostHereWords, lostWords, parseMemo, PURGED_KEY, unsentKey } from "./purged-notes.ts";
 import { line } from "./test-strokes.ts";
 
 const strokeOf = (id: string) => strokeToJson(line({ id, from: [0, 0], to: [10, 10] }));
@@ -47,6 +47,36 @@ const LEFT = {
 };
 const values = (m: Map<string, string>): Record<string, unknown> => Object.fromEntries([...m].map(([k, v]) => [k, v.startsWith("{") || v.startsWith("[") ? (JSON.parse(v) as unknown) : v]));
 
+/** The Mac, for a note deleted for good: it refuses each change and keeps it. */
+function goneMac() {
+  const mac = {
+    given: [] as string[],
+    down: false,
+    /** Answers this many more calls, then none for one call. */
+    failAfter: null as number | null,
+    /** The most ops one batch may have. */
+    most: 200,
+    /** Run once, in the middle of the first call. */
+    during: null as (() => Promise<void>) | null,
+    async take(what: string): Promise<{ kind: "purged" } | { kind: "unreachable" }> {
+      const run = mac.during;
+      mac.during = null;
+      await run?.();
+      if (mac.failAfter === 0) return (mac.failAfter = null), { kind: "unreachable" };
+      if (mac.failAfter !== null) mac.failAfter -= 1;
+      if (mac.down) return { kind: "unreachable" };
+      mac.given.push(what);
+      return { kind: "purged" };
+    },
+    postOps: async (page: string, body: string): Promise<PostAnswer> => {
+      const { ops } = JSON.parse(body) as { ops: { op: string; id?: string; stroke?: { id: string } }[] };
+      return ops.length > mac.most ? { kind: "too-large" } : mac.take(page + ": " + ops.map((o) => o.op + " " + (o.stroke?.id ?? o.id)).join(", "));
+    },
+    canvasCall: async (c: CanvasCall): Promise<CanvasAnswer> => mac.take(c.key),
+  };
+  return mac;
+}
+
 test("everything this device kept of the note goes, its parts of the shared keys too; another note's stays as it was; again, nothing is written", () => {
   const local = memoryLocal(LOCAL);
   forgetLocal(local, ["gone"]);
@@ -69,10 +99,14 @@ test("in a browser: ink, unsent changes, cursor, view and last page go; writing 
   }
   await store.write({ outbox: [call("seen", "view:seen")] });
   const keep = createDeviceKeep({ kv: () => null, local: () => local });
-  const notes = createPurgedNotes({ local: () => local, keep, kv: () => null, store: async () => store, lost: () => [] });
+  const mac = goneMac();
+  const notes = createPurgedNotes({ transport: mac, local: () => local, keep, kv: () => null, store: async () => store, lost: () => [] });
   const lost = await notes.take(["gone", "seen"], new Map([["gone", "Vectors"], ["kept", "Kept"]]));
   expect(lost).toEqual([{ page: "gone", title: "Vectors" }]);
-  expect(lostWords(lost[0]!, "this iPad")).toBe("“Vectors” was deleted for good on your Mac. What you wrote on it on this iPad had not reached the Mac, so it is gone too.");
+  // The Mac was given all of it first, in order; not where a page was scrolled, and nothing of another note.
+  expect(mac.given).toEqual(["gone: add gone-2, add gone-3", "region:r9"]);
+  expect(lostWords(lost[0]!, "this iPad")).toBe("“Vectors” was deleted for good on your Mac. What you wrote on it on this iPad came too late to be shown. Your Mac keeps it for 30 days.");
+  expect(lostHereWords("this iPad")).toBe("What you wrote here on this iPad came too late to be shown. Your Mac keeps it for 30 days.");
   expect(lostWords({ page: "x", title: null }, "this device")).toStartWith("A note was deleted for good on your Mac.");
   expect(await store.loadPage("gone")).toEqual({ ink: [], cursor: null });
   expect(await store.loadView("gone")).toBeNull();
@@ -81,18 +115,56 @@ test("in a browser: ink, unsent changes, cursor, view and last page go; writing 
   expect((await store.loadPage("kept")).cursor).toBe("1.5");
   expect(local.all.has("lara-last-page")).toBe(false);
   // It stays to be said until it is read, over a reload too; then it is not said again.
-  const again = createPurgedNotes({ local: () => local, keep: createDeviceKeep({ kv: () => null, local: () => local }), kv: () => null, store: async () => store, lost: () => [] });
+  const again = createPurgedNotes({ transport: mac, local: () => local, keep: createDeviceKeep({ kv: () => null, local: () => local }), kv: () => null, store: async () => store, lost: () => [] });
   expect(await again.take(["gone", "seen"])).toEqual(lost);
   await again.said();
   expect(await again.take(["gone", "seen"])).toEqual([]);
   // A page left open kept one more stroke: it goes, and is said.
   await store.write({ outbox: [add("gone", "late")] });
   expect(await again.take(["gone"])).toEqual([{ page: "gone", title: null }]);
+  expect(mac.given.at(-1)).toBe("gone: add late");
   await again.said("gone");
   expect(parseMemo(local.all.get(PURGED_KEY)!)).toEqual({ cleared: ["gone", "seen"], lost: [] });
   expect(await store.loadOutbox()).toHaveLength(3);
   // Nothing deleted for good: nothing is touched.
-  expect(await createPurgedNotes({ local: () => null, keep: createDeviceKeep({ kv: () => null, local: () => null }), kv: () => null, store: () => Promise.reject(new Error("not asked")), lost: () => [] }).take([])).toEqual([]);
+  expect(await createPurgedNotes({ transport: mac, local: () => null, keep: createDeviceKeep({ kv: () => null, local: () => null }), kv: () => null, store: () => Promise.reject(new Error("not asked")), lost: () => [] }).take([])).toEqual([]);
+});
+
+test("the Mac not answering: nothing of the note is cleared and nothing is said, until it takes what waits here", async () => {
+  const local = memoryLocal({ [unsentKey("gone")]: JSON.stringify([{ kind: "add", stroke: strokeOf("older") }]) });
+  const store = new MemoryDeviceStore({ lasting: true });
+  await store.write({ put: [{ page: "gone", id: "g1", order: 1, stroke: strokeOf("g1"), hidden: false }], outbox: [add("gone", "a"), call("gone", "region:r")] });
+  const mac = goneMac();
+  const notes = createPurgedNotes({ transport: mac, local: () => local, keep: createDeviceKeep({ kv: () => null, local: () => local }), kv: () => null, store: async () => store, lost: () => [] });
+  mac.down = true;
+  expect(await notes.take(["gone"])).toEqual([]);
+  expect(await store.loadOutbox()).toHaveLength(2);
+  expect(local.all.has(unsentKey("gone"))).toBe(true);
+  mac.down = false;
+  // The connection goes in the middle: what is left stays, and all of it is sent again.
+  mac.failAfter = 2;
+  expect(await notes.take(["gone"])).toEqual([]);
+  expect(await store.loadOutbox()).toHaveLength(2);
+  mac.given.length = 0;
+  expect(await notes.take(["gone"])).toEqual([{ page: "gone", title: null }]);
+  expect(mac.given).toEqual(["gone: add older", "gone: add a", "region:r"]);
+  expect(await store.loadOutbox()).toEqual([]);
+  expect((await store.loadPage("gone")).ink).toEqual([]);
+  expect(local.all.has(unsentKey("gone"))).toBe(false);
+});
+
+test("a stroke kept by another tab while the rest is handed over goes too, and a batch too large is halved", async () => {
+  const store = new MemoryDeviceStore({ lasting: true });
+  await store.write({ outbox: [add("gone", "a")] });
+  const mac = goneMac();
+  mac.during = async () => void (await store.write({ outbox: [add("gone", "b")] }));
+  const notes = createPurgedNotes({ transport: mac, local: () => null, keep: createDeviceKeep({ kv: () => null, local: () => null }), kv: () => null, store: async () => store, lost: () => [] });
+  await notes.take(["gone"]);
+  expect(mac.given).toEqual(["gone: add a", "gone: add b"]);
+  const small = goneMac();
+  small.most = 1;
+  expect(await handOver(small, "gone", ["a", "b", "c"].map((id) => add("gone", id).op))).toBe(true);
+  expect(small.given).toEqual(["gone: add a", "gone: add b", "gone: add c"]);
 });
 
 test("inside ro: the purge that arrives in the log says what only this device had, once; the view kept for the note goes from ro's own keys", async () => {
@@ -107,7 +179,7 @@ test("inside ro: the purge that arrives in the log says what only this device ha
   expect(board.entries().filter((e) => e.entry.kind === "stroke.add")).toEqual([]);
   const kvAll = new Map<string, unknown>([["lara.view.gone", { x: 1 }], ["lara.view.kept", { x: 2 }]]);
   const kv: KvLike = { get: async (k) => kvAll.get(k) ?? null, set: async (k, v) => void kvAll.set(k, v), delete: async (k) => kvAll.delete(k) };
-  const here = (b: LogBoard) => createPurgedNotes({ local: () => null, keep: createDeviceKeep({ kv: () => kv, local: () => null }), kv: () => kv, store: async () => null, lost: () => b.takeLost().map(({ page, title }) => ({ page, title })) });
+  const here = (b: LogBoard) => createPurgedNotes({ transport: goneMac(), local: () => null, keep: createDeviceKeep({ kv: () => kv, local: () => null }), kv: () => kv, store: async () => null, lost: () => b.takeLost().map(({ page, title }) => ({ page, title })) });
   const notes = here(board);
   expect(await notes.take(["gone"])).toEqual([{ page: "gone", title: "Vectors" }]);
   expect([...kvAll.keys()].sort()).toEqual(["lara.purged", "lara.view.kept"]);

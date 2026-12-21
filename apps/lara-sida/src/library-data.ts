@@ -272,24 +272,27 @@ const NAMED_DEVICES = 3;
 
 /**
  * What Delete for good asks, once, a line for each thing a person should know: what goes, from where and when, and that
- * it cannot be undone; that ink not synced yet goes too, naming each device not heard from since the note was deleted;
- * and what stays behind for a while (lara-server CONTRACT.md, "Deleted for good": at most 32 days while the Mac runs
- * Lära; the log ro keeps on a device is ro's own, and Lära cannot clear it).
+ * it cannot be undone; that what the tutor was asked about the note goes and the explainers made from it stay
+ * (lara-server purge-derived.ts); that ink not synced yet goes too, naming each device not heard from since the note was
+ * deleted, or saying that the Mac could not tell (devices null); and that all of it is kept on the Mac for 30 days
+ * (lara-server CONTRACT.md, "Deleted for good": every copy is gone about 33 days on; the log ro keeps on a device is
+ * ro's own, and Lära cannot clear it).
  */
 export function purgeWords(
   item: { readonly kind: "note"; readonly strokes: number; readonly removed: number } | { readonly kind: "project" },
-  o: { readonly devices: readonly OtherDevice[]; readonly now: number },
+  o: { readonly devices: readonly OtherDevice[] | null; readonly now: number },
 ): string[] {
   const goes = " Lära on your Mac now, and your other devices when they next sync.";
-  const copy = "Your Mac keeps a safety copy for about a month." + (o.devices.length > 0 ? " ro's own record on a paired device keeps it longer." : "");
+  const copy = "Your Mac keeps a safety copy for 30 days." + (o.devices === null || o.devices.length > 0 ? " ro's own record on a paired device keeps it longer." : "");
   if (item.kind === "project") return ["This project leaves" + goes + " Its notes stay, in Notes. This cannot be undone.", copy];
   const n = Math.max(0, Math.floor(item.strokes));
   const what = n === 0 ? "This note leaves" : "This note and its " + (n === 1 ? "one stroke" : n.toLocaleString("en-US") + " strokes") + " leave";
-  const behind = o.devices.filter((d) => d.seen === null || d.seen < item.removed);
+  const behind = (o.devices ?? []).filter((d) => d.seen === null || d.seen < item.removed);
   const named = behind.slice(0, NAMED_DEVICES).map((d) => d.label + (d.seen === null ? " has not synced yet." : " has not synced since " + sinceWords(d.seen, o.now) + "."));
   const rest = behind.length - named.length;
   if (rest > 0) named.push(rest === 1 ? "One more device has not synced either." : rest + " more devices have not synced either.");
-  return [what + goes + " This cannot be undone.", ["Ink written on another device and not synced yet is lost too.", ...named].join(" "), copy];
+  if (o.devices === null) named.push("Lära could not check your other devices.");
+  return [what + goes + " This cannot be undone.", "What you asked the tutor about it goes too. Explainers made from it stay.", ["Ink written on another device and not synced yet goes too.", ...named].join(" "), copy];
 }
 
 /** Why Delete for good did not happen, in plain words, from the answer's status and error code. */

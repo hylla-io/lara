@@ -5,6 +5,7 @@
  * CONTRACT.md lists every answer. Every refusal is JSON { error, message }.
  */
 import { API_HIDE, API_SHOW, API_STROKES, isPageId } from "lara-sida";
+import { OLD_CLIENT_WORDS, OlderLaraError } from "lara-delat";
 import type { StrokeJson } from "linje";
 import { type CanvasApi, canvasMethods, isCanvasPath, isConvertPath, MAX_CONVERT_BODY } from "./canvas-api.ts";
 import { API_EXPORT, type Exporter } from "./export.ts";
@@ -110,7 +111,8 @@ function methodsOf(path: string): readonly string[] {
   return ["GET", "POST"];
 }
 
-export async function handleApi(deps: ApiDeps, request: Request, options: { path: string; host: string; secure: boolean }): Promise<Response> {
+/** oldClient: the request says no format number (lara-delat format.ts), so it comes from a Lära that knows no delete for good. */
+export async function handleApi(deps: ApiDeps, request: Request, options: { path: string; host: string; secure: boolean; oldClient?: boolean }): Promise<Response> {
   const { path, host, secure } = options;
   const query = new URL(request.url).searchParams;
   const page = query.get("page") ?? "";
@@ -168,8 +170,9 @@ export async function handleApi(deps: ApiDeps, request: Request, options: { path
     // A write on a removed page (page-guard.ts): refused in plain words.
     if ((e as Error).name === "PageRemovedError") return refuse(409, "page-removed", (e as Error).message);
     // Anything for a page or project deleted for good (page-guard.ts): refused, and it never comes back.
-    if ((e as Error).name === "PagePurgedError") return refuse(409, "page-purged", (e as Error).message);
+    if ((e as Error).name === "PagePurgedError") return options.oldClient === true ? refuse(409, "older", OLD_CLIENT_WORDS) : refuse(409, "page-purged", (e as Error).message);
     if ((e as Error).name === "ProjectPurgedError") return refuse(409, "project-purged", (e as Error).message);
+    if (e instanceof OlderLaraError) return refuse(409, "older", e.message);
     throw e;
   }
 

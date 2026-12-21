@@ -145,6 +145,7 @@ body.lib-dragging{-webkit-user-select:none;user-select:none;cursor:grabbing}
 .lib-item:focus-visible,.lib-item:hover{background:var(--sunk)}
 .lib-item .i{width:18px;height:18px;flex:none}
 .lib-item.danger{color:var(--bad)}
+.lib-item[aria-disabled=true]{color:var(--ink-2);cursor:default}
 .lib-item[aria-checked=true]::after{content:"\2713";margin-left:auto;color:var(--accent);font-weight:700}
 .lib-menu-form{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-2)}
 .lib-menu-form.row{flex-direction:row;align-items:center;border-top:1px solid var(--line);margin-top:var(--space-2);padding-top:var(--space-2)}

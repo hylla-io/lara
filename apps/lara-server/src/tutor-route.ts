@@ -68,6 +68,8 @@ export interface TutorRouteDeps {
   /** A unit of the course by id, with its concepts and problems; null when there is none. Units are not asked about without it. */
   readonly unit?: (id: string) => Promise<UnitPlace | null>;
   readonly sessionFile: TextFile;
+  /** Keeps the talks about notes deleted for good beside the notes' safety copy, before they leave the session. */
+  readonly setAside?: (talks: readonly TalkAside[]) => Promise<void>;
   readonly log: (line: string) => void;
   /** The tutor's ledger, so an answer can say what it cost and the page today's total; none in tests that need none. */
   readonly cost?: CostMeter;
@@ -145,9 +147,19 @@ export interface TutorRoute {
   /** null when the path is not this route. */
   get(path: string, query?: URLSearchParams): Promise<Response | null>;
   post(path: string, raw: string): Promise<Response | null>;
-  /** Drops the talks asked at any part of these pages, their hint levels too (purge-derived.ts); every other talk stays. */
+  /**
+   * Drops the talks asked at any part of these pages, their hint levels too (purge-derived.ts); every other talk stays.
+   * What goes is given to setAside first, and stays when that fails.
+   */
   forgetNotes(pages: ReadonlySet<string>): Promise<void>;
+  /** Puts talks set aside back, asked at another page: a note recovered (recover.ts). Resolves how many. */
+  bringBack(talks: readonly TalkAside[], page: string): Promise<number>;
 }
+
+/** One thing set aside of a talk about a note: a turn, or the hint level at one part of it. */
+export type TalkAside = { readonly page: string; readonly turn: TutorState["turns"][number] } | { readonly page: string; readonly hint: { readonly key: string; readonly level: number } };
+
+const pageOfKey = (key: string): string | null => (key.startsWith("note:") ? key.slice("note:".length).split("/", 1)[0]! : null);
 
 export const isTutorPath = (path: string): boolean => path === API_TUTOR || path === API_TUTOR_ASK;
 export const tutorMethods = (path: string): readonly string[] => (path === API_TUTOR ? ["GET"] : ["POST"]);
@@ -273,16 +285,46 @@ export function createTutorRoute(deps: TutorRouteDeps): TutorRoute {
         const read = parseTutorState(await saved(), LEARNER);
         if (!read.ok) return;
         const { state } = read;
-        const ofNote = (key: string): boolean => key.startsWith("note:") && pages.has(key.slice("note:".length).split("/", 1)[0]!);
-        const turns = state.turns.filter((t) => !(t.where?.kind === "note" && pages.has(t.where.page)));
-        const hints = Object.fromEntries(Object.entries(state.hints).filter(([key]) => !ofNote(key)));
-        if (turns.length === state.turns.length && Object.keys(hints).length === Object.keys(state.hints).length) return;
+        const turns: TutorState["turns"][number][] = [];
+        const hints: Record<string, number> = {};
+        const aside: TalkAside[] = [];
+        for (const t of state.turns) {
+          if (t.where?.kind === "note" && pages.has(t.where.page)) aside.push({ page: t.where.page, turn: t });
+          else turns.push(t);
+        }
+        for (const [key, level] of Object.entries(state.hints)) {
+          const page = pageOfKey(key);
+          if (page !== null && pages.has(page)) aside.push({ page, hint: { key, level: level as number } });
+          else hints[key] = level as number;
+        }
+        if (aside.length === 0) return;
+        await deps.setAside?.(aside);
         await deps.sessionFile.write(JSON.stringify({ ...state, turns, hints }) + "\n");
         // The open tutor holds the talk as it was: the next question reads it from the file.
         current = null;
       });
       turn = run.catch(() => undefined);
       await run;
+    },
+    async bringBack(talks, page) {
+      const run = turn.then(async () => {
+        if (talks.length === 0) return 0;
+        const text = await saved();
+        const read = parseTutorState(text ?? { format: "lara-tutor-session", version: 1, learner: LEARNER, turns: [], hints: {} }, LEARNER);
+        if (!read.ok) return 0;
+        const { state } = read;
+        const back = talks.flatMap((t) => ("turn" in t && t.turn.where?.kind === "note" ? [{ ...t.turn, where: { ...t.turn.where, page } }] : []));
+        const hints: Record<string, number> = { ...(state.hints as Record<string, number>) };
+        for (const t of talks) if ("hint" in t) hints["note:" + page + t.hint.key.slice(("note:" + t.page).length)] = t.hint.level;
+        const next = { ...state, turns: [...state.turns, ...back].sort((a, b) => a.at - b.at), hints };
+        // Read as the tutor will read it: a talk that does not read never damages the ones there.
+        if (!parseTutorState(next, LEARNER).ok) return 0;
+        await deps.sessionFile.write(JSON.stringify(next) + "\n");
+        current = null;
+        return back.length;
+      });
+      turn = run.catch(() => undefined);
+      return run;
     },
   };
 }

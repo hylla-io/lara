@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { testTmpBase } from "./test-tmp.ts";
 import { join } from "node:path";
 // scripts/ is no workspace package: linje by its path, as the server it starts reads it.
 import { encodeStroke } from "../packages/linje/src/index.ts";
+import { ACCEPT_FORMAT } from "../apps/lara-delat/src/format.ts";
 import { type RunningServer, startServer } from "../apps/lara-server/src/index.ts";
 import { loopbackBase, run } from "./pages-recover.ts";
 
@@ -60,6 +61,45 @@ test("list, restore and show-strokes go through the running server; a dry run wr
   expect(await strokes(id)).toEqual(["w1"]);
   expect((await tool("show-strokes", id, "--last", "2")).code).toBe(0);
   expect((await strokes(id)).sort()).toEqual(["w1", "w2", "w3"]);
+});
+
+test("a note deleted for good comes back within the 30 days as a new note: what it held, what came late from a device, and the talk about it", async () => {
+  const id = ((await (await post("/api/pages", { title: "Gone for good" })).json()) as { page: { id: string } }).page.id;
+  await post("/api/ops", { page: id, ops: [{ op: "add", stroke: strokeJson("g1") }, { op: "add", stroke: strokeJson("g2", 20) }, { op: "add", stroke: strokeJson("g3", 40) }, { op: "hide", id: "g2" }] });
+  await fetch(base + "/api/canvas/region", { method: "PUT", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify({ page: id, region: { id: "sec-1", rect: { x: 0, y: 0, w: 9, h: 9 }, strokeIds: ["g1"] } }) });
+  await post("/api/canvas/region/sec-1/result", { page: id, result: { kind: "text", text: "typed words" } });
+  await mkdir(join(dataDir, "tutor"), { recursive: true });
+  await writeFile(join(dataDir, "tutor", "session.json"), JSON.stringify({ format: "lara-tutor-session", version: 1, learner: "me", turns: [{ at: 1, question: "Why?", blocks: [{ kind: "text", text: "Because." }], problemId: null, hintLevel: 0, gaveAnswer: false, askedForSolution: false, where: { kind: "note", page: id, section: "sec-1", text: "typed words" } }], hints: {} }));
+  await post("/api/pages/" + id + "/remove", {});
+  expect((await tool("list-purged")).lines).toEqual(["No safety copy holds a note deleted for good."]);
+  expect((await tool("recover", id)).code).toBe(1);
+  expect((await post("/api/pages/" + id + "/purge", {})).status).toBe(200);
+  // A stroke sent late, as a page that was away sends it: refused, not shown, and kept.
+  const late = await fetch(base + "/api/ops", { method: "POST", headers: { "Content-Type": "application/json", Accept: ACCEPT_FORMAT, Origin: base }, body: JSON.stringify({ page: id, ops: [{ op: "add", stroke: strokeJson("late-1", 60) }] }) });
+  expect([late.status, ((await late.json()) as { error: string }).error]).toEqual([409, "page-purged"]);
+  expect(await strokes(id)).toEqual([]);
+
+  const listed = await tool("list-purged");
+  expect(listed.lines[1]!.split("\t").slice(0, 3)).toEqual([id, '"Gone for good"', "4"]);
+  expect((await tool("recover", id, "--dry-run")).lines).toEqual([id + ': would bring back "Gone for good" (4 strokes) as a new note']);
+  const before = (await pages()).pages.length;
+  // The talk is cleared a moment after the purge is answered: it is in the copy once the session no longer holds it.
+  while ((await readFile(join(dataDir, "tutor", "session.json"), "utf8")).includes("Because.")) await Bun.sleep(5);
+  const done = await tool("recover", id);
+  expect(done.code).toBe(0);
+  const now = (await pages()) as { pages: { id: string; title: string }[]; removed: { id: string }[]; purged: string[] };
+  expect(now.pages).toHaveLength(before + 1);
+  const back = now.pages.find((p) => p.title === "Gone for good")!;
+  expect(back.id).not.toBe(id);
+  expect(done.lines).toEqual([id + ': brought back "Gone for good" (4 strokes, 1 tutor questions) as ' + back.id]);
+  expect(now.purged).toContain(id);
+  expect((await strokes(back.id)).sort()).toEqual(["g1", "g3", "late-1"]);
+  const canvas = (await (await fetch(base + "/api/canvas?page=" + back.id)).json()) as { regions: { id: string; state: string; result: { text: string } }[] };
+  expect(canvas.regions.map((r) => [r.id, r.state, r.result.text])).toEqual([["sec-1", "converted", "typed words"]]);
+  // What was rubbed out is under its Erased ink; the talk is the new note's.
+  expect((await tool("show-strokes", back.id, "--last", "1")).code).toBe(0);
+  expect((await strokes(back.id)).sort()).toEqual(["g1", "g2", "g3", "late-1"]);
+  expect(await readFile(join(dataDir, "tutor", "session.json"), "utf8")).toContain('"page":"' + back.id + '"');
 });
 
 test("refused: a server not on this Mac, a server too old to say what was removed, no server, and bad arguments", async () => {

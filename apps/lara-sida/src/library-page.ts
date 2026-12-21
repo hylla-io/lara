@@ -444,11 +444,37 @@ async function restoreNote(id: string, name: string): Promise<void> {
   binList.querySelector<HTMLElement>("button")?.focus();
 }
 
-/** The devices paired with ro, as the Mac last listed them: the question names one it has not heard from (library-data.ts purgeWords). */
-let devices: OtherDevice[] = [];
-async function readDevices(): Promise<void> {
-  const answer = await getJson(API_DEVICES);
-  if (ok(answer)) devices = parseDevices(answer.body);
+/**
+ * The devices paired with ro, as the Mac last listed them: the question names one it has not heard from (library-data.ts
+ * purgeWords); null when the Mac did not say. Read as Recently deleted opens and again as a row's options do.
+ */
+let devices: OtherDevice[] | null = null;
+/** The reading under way, or the last one's end; the question waits for it. */
+let devicesRead: Promise<void> = Promise.resolve();
+let devicesPending = false;
+/** How long the Mac may take to list the devices before the question says they could not be checked. */
+const DEVICES_MS = 8000;
+function readDevices(): void {
+  devicesPending = true;
+  const late = new Promise<null>((resolve) => void setTimeout(() => resolve(null), DEVICES_MS));
+  const run: Promise<void> = Promise.race([getJson(API_DEVICES), late]).then((answer) => {
+    if (devicesRead !== run) return;
+    devices = answer !== null && ok(answer) ? parseDevices(answer.body) : null;
+    devicesPending = false;
+  });
+  devicesRead = run;
+}
+
+/** The question, once it is known which devices to name; the menu closed meanwhile, none comes. */
+async function askWhenKnown(i: BinItem, anchor: HTMLElement): Promise<void> {
+  const asked = menu.querySelector<HTMLElement>('[data-act="purge"]');
+  if (devicesPending && asked !== null) {
+    asked.textContent = "Checking your other devices…";
+    asked.setAttribute("aria-disabled", "true");
+    announce("Checking your other devices.");
+  }
+  while (devicesPending) await devicesRead;
+  if (!menu.hidden && asked?.isConnected === true) askPurge(i, anchor);
 }
 
 /** A row's ⋯: Delete for good, the one thing besides Restore. */
@@ -456,9 +482,9 @@ function openBinMenu(i: BinItem, anchor: HTMLElement): void {
   hideToast();
   menuReturn = anchor;
   const name = binName(i);
-  // Read again as the options open, so the question has it; it never changes once it is asked.
-  void readDevices();
-  showMenu([el("p", { class: "lib-menu-h", text: name }), item("Delete for good…", "purge", () => askPurge(i, anchor), { class: "lib-item danger" })], "Options for " + name, anchor);
+  // Read again as the options open; what the question says never changes once it is asked.
+  readDevices();
+  showMenu([el("p", { class: "lib-menu-h", text: name }), item("Delete for good…", "purge", () => void askWhenKnown(i, anchor), { class: "lib-item danger" })], "Options for " + name, anchor);
 }
 
 /** The open question's guard against the tap that opened it (tap-settle.ts), or null. */
@@ -551,6 +577,7 @@ function openBin(): void {
     found = null;
   }
   binOpen = true;
+  readDevices();
   binLimit = BIN_PAGE;
   const phone = isPhone();
   const href = "/?deleted=1";
@@ -1409,6 +1436,7 @@ addEventListener("popstate", () => {
   const { project, deleted } = readAddress();
   pushed = false;
   binOpen = deleted;
+  if (deleted) readDevices();
   inside = project !== null || deleted;
   place = placeOf(project, projects);
   paint();
@@ -1565,6 +1593,7 @@ async function start(): Promise<void> {
   if (deleted) {
     place = placeOf(deviceKeep.get(PLACE_KEY), projects);
     binOpen = true;
+    readDevices();
     inside = true;
   } else if (from !== null) {
     // Back from a note: its project, with the focus on it.

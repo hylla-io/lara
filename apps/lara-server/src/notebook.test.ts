@@ -104,7 +104,8 @@ test("config with a key but no model: not ready, no model invented", async () =>
 test("a reading is made, stored and listed; the key goes only in the model call", async () => {
   const s = await setup();
   const c = await s.get("/api/config");
-  expect(c.body.reader).toEqual({ ready: true, kind: "openrouter", model: "vendor/reader-1", providers: ["wafer"] });
+  // OpenRouter's prices are in no table here: one read's price is said to be not known, never made up.
+  expect(c.body.reader).toEqual({ ready: true, kind: "openrouter", model: "vendor/reader-1", providers: ["wafer"], perRead: { kind: "unknown" } });
   expect(JSON.stringify(c.body)).not.toContain(KEY);
   const r = await s.post("/api/read", READ);
   expect(r.status).toBe(200);
@@ -292,7 +293,7 @@ function fakeClaude(costUsd: number) {
 test("--reader claude-code: ready with no key, in safe-mode with no tools, haiku by default, and /api/config says so", async () => {
   const claude = fakeClaude(0.002);
   const s = await setup({ env: {}, kind: "claude-code", readModel: null, spawn: claude.spawn });
-  expect((await s.get("/api/config")).body.reader).toEqual({ ready: true, kind: "claude-code", model: "haiku", providers: [] });
+  expect((await s.get("/api/config")).body.reader).toEqual({ ready: true, kind: "claude-code", model: "haiku", providers: [], perRead: { kind: "subscription" } });
   const r = await s.post("/api/read", READ);
   expect(r.status).toBe(200);
   expect((JSON.parse(r.text) as { reading: { blocks: Array<{ latex: string }> } }).reading.blocks[0]!.latex).toBe("2+z=4");

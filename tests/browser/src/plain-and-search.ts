@@ -185,12 +185,13 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         const card = page.locator('#overlay .result[data-region="' + id + '"]');
         await page.locator('#overlay [data-plate="' + id + '"]').waitFor();
         await openCard(page, id);
-        // My ink and back, in the card's one switch; with no hand stored, In my hand is not offered.
-        await card.locator('[data-act="show-ink"]').click();
+        // My ink and back, in the one switch on the section's frame (shown with its open card); with no hand stored, In my
+        // hand is not offered.
+        await page.locator('#frame-switch [data-act="show-ink"]').click();
         await eventually("show ink", async () => (await card.getAttribute("data-show")) === "ink");
-        await card.locator('[data-act="show-ink"]').click();
+        await page.locator('#frame-switch [data-act="show-ink"]').click();
         await eventually("the result again", async () => (await card.getAttribute("data-show")) === "result");
-        assert((await card.locator('[data-act="show-hand"]').count()) === 0, "In my hand is offered with no hand stored");
+        assert((await page.locator('#frame-switch [data-act="show-hand"]').count()) === 0, "In my hand is offered with no hand stored");
         await card.locator(".result-foot .primary").click();
         await card.locator(".fix textarea").waitFor();
         await card.locator(".fix").getByRole("button", { name: "Cancel" }).click();
@@ -199,10 +200,10 @@ export async function plainAndSearchSteps(suite: Suite, browser: Browser, base: 
         const more = (await card.locator(".card-acts").textContent()) ?? "";
         assert(more.includes("Convert again") && more.includes("Remove") && !((await card.textContent()) ?? "").includes("Read by"), "the list holds: " + more);
         await page.unroute("**/api/hand");
-        await card.locator('[data-act="show-both"]').click();
+        await page.locator('#frame-switch [data-act="show-both"]').click();
         await eventually("side by side", async () => (await card.getAttribute("data-show")) === "both");
-        const headFits = await card.locator(".result-head").evaluate((s) => s.scrollWidth <= s.clientWidth + 1);
-        assert(headFits, "the card's head is cut off");
+        const headFits = await page.locator("#frame-switch").evaluate((s) => s.scrollWidth <= s.clientWidth + 1);
+        assert(headFits, "the frame's switch is cut off");
         await page.screenshot({ path: join(shots, name + "-" + scheme + "-card.png") });
         await noSideways(page, "card");
         // The two closed rows of the panel.

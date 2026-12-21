@@ -4,6 +4,7 @@
  * Only what the server sent is shown; a missing part reads as unknown, never as a made-up value.
  */
 import { listWords, modelWords, providerWords } from "lara-delat";
+import { type PerRead, parsePerRead } from "./convert-direct.ts";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -11,7 +12,7 @@ const text = (v: unknown, max = 300): string => (typeof v === "string" ? v.slice
 const money = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
 
 export type ReaderFacts =
-  | { readonly ready: true; readonly kind: string; readonly model: string; readonly providers: readonly string[] }
+  | { readonly ready: true; readonly kind: string; readonly model: string; readonly providers: readonly string[]; readonly perRead?: PerRead }
   | { readonly ready: false; readonly kind: string; readonly why: string };
 
 /** Where today's cost of search by meaning comes from, as the server says. */
@@ -71,7 +72,7 @@ export function parseOpenness(value: unknown): Openness {
   if (isObj(r)) {
     const kind = text(r.kind, 40);
     if (r.ready === true && typeof r.model === "string")
-      reader = { ready: true, kind, model: text(r.model, 200), providers: Array.isArray(r.providers) ? r.providers.filter((p): p is string => typeof p === "string").map((p) => p.slice(0, 80)) : [] };
+      reader = { ready: true, kind, model: text(r.model, 200), providers: Array.isArray(r.providers) ? r.providers.filter((p): p is string => typeof p === "string").map((p) => p.slice(0, 80)) : [], ...(r.perRead !== undefined ? { perRead: parsePerRead(r.perRead) } : {}) };
     else if (r.ready === false) reader = { ready: false, kind, why: text(r.why) };
   }
   const m = o.math;

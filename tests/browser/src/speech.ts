@@ -6,7 +6,7 @@
  * page's terms reached it. No model, network or microphone is used.
  *
  * - The tutor beside a page: speak into its box; the words appear fixed from the page's converted text, with the cost.
- * - A text box on the canvas: ≡ › More › Dictate here drops one at the middle of the view, listening; the words land
+ * - A text box on the canvas, in two taps: the pill's Text and its mic, or ≡ › Dictate with the tools off the page; the words land
  *   in it and are kept.
  * - Cancel: Escape while listening stops, and nothing is sent.
  * - No microphone here: the mic is plainly off (not filled), one short line says what to do, and no extra Done.
@@ -22,7 +22,7 @@ import { startServer as startLara } from "../../../apps/lara-server/src/index.ts
 import type { Model } from "../../../packages/uttag/src/index.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
 import { rawIn } from "./look.ts";
-import { openMenu, openMore, PANEL } from "./notebook.ts";
+import { openMenu, PANEL } from "./notebook.ts";
 
 const SIZES = [["ipad", { width: 1180, height: 820 }], ["phone", { width: 390, height: 844 }]] as const;
 const PAGE_TEXT = "The Cauchy–Schwarz inequality bounds an inner product by the product of the norms. Augustin-Louis Cauchy proved it for sums; Hermann Schwarz for integrals.";
@@ -240,12 +240,26 @@ export async function speechSteps(suite: Suite, browser: Browser, shots: string)
           noErrors(watch, "tutor " + tag);
         });
 
-        await suite.step("speech (" + tag + "): Dictate here drops a text box at the middle of the view, listening; the words land in it and are kept", async () => {
+        await suite.step("speech (" + tag + "): two taps to dictate (the pill's Text then its mic, or ≡ › Dictate): a text box, listening; the words land in it and are kept", async () => {
           await open(page, base, "/?page=" + pg);
-          await openMore(page);
-          const item = page.locator(PANEL + " #dictate-here");
-          await item.waitFor({ state: "visible" });
-          await item.click();
+          let taps = 0;
+          if (await page.locator("#toolpill").isVisible()) {
+            // With the tools on the page: Text ("Aa") opens the typed box, whose mic is Lära's listening.
+            await page.click("#pill-text");
+            taps++;
+            await page.locator("#new-text").waitFor({ state: "visible" });
+            await page.click('.new-text [data-speech="mic"]');
+            taps++;
+          } else {
+            // With them off: Dictate on the menu's first level, listening at once.
+            await openMenu(page);
+            taps++;
+            const item = page.locator(PANEL + " #dictate-here");
+            await item.waitFor({ state: "visible" });
+            await item.click();
+            taps++;
+          }
+          assert(taps === 2, "dictating took " + taps + " taps");
           await page.locator("#new-text").waitFor({ state: "visible" });
           await page.locator('.new-text [data-speech="line"][data-phase="listening"]').waitFor();
           await eventually("a second of listening", async () => (await lineOf(page, ".new-text")).startsWith("Listening 0:01"));

@@ -4,8 +4,8 @@
  * new pages: kept in the Mac's settings (lara-delat Settings.writing), with "Only on this device" to
  * keep a device's own (under WRITING_HERE_KEY), and "Use everywhere" to share it again.
  *
- * The sizes of the eraser and the pen (in points, tool-sizes.ts) and the eraser's way (precise or
- * whole strokes) ride in the same setting, so a size dragged in training or in the notebook is the
+ * The sizes of the eraser and the pen (in points, tool-sizes.ts), the eraser's way (precise or
+ * whole strokes) and the kind the Select bar converts to at once (convert-direct.ts) ride in the same setting, so a size dragged in training or in the notebook is the
  * one every device uses. An older setting's `eraser` (its size in points) is read when there is no
  * toolSizes, so nothing kept is lost.
  *
@@ -16,6 +16,8 @@
 import { ALL_CAPS_KEY } from "./hand-caps.ts";
 import { DEFAULT_PEN, parsePenProfile, PEN_PROFILE_KEY, type PenProfile } from "./pen-profile.ts";
 import { ERASER_SIZE, parseEraserMode, parseEraserSize, ptOfPx, type EraserMode, type ToolSizes } from "./tool-sizes.ts";
+import type { Want } from "./canvas-api.ts";
+import { parseConvertKind } from "./convert-direct.ts";
 
 export interface Writing {
   readonly pen: PenProfile;
@@ -24,6 +26,8 @@ export interface Writing {
   readonly toolSizes: ToolSizes;
   /** The eraser's way (tool-sizes.ts); precise unless chosen. */
   readonly eraserMode: EraserMode;
+  /** The kind the Select bar converts to at once (convert-direct.ts): the last one chosen; absent until one is. */
+  readonly convertKind?: Want;
 }
 
 export const DEFAULT_WRITING: Writing = withPen(DEFAULT_PEN, false);
@@ -50,12 +54,13 @@ export function parseWriting(value: unknown): Writing {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return DEFAULT_WRITING;
   const o = v as Record<string, unknown>;
   const pen = parsePenProfile(o.pen);
-  return { pen, allCaps: o.allCaps === true, toolSizes: { eraser: parseEraserSize(o.toolSizes, o.eraser), pen: ptOfPx(pen.width) }, eraserMode: parseEraserMode(o.eraserMode, o.eraser) };
+  const kind = parseConvertKind(o.convertKind);
+  return { pen, allCaps: o.allCaps === true, toolSizes: { eraser: parseEraserSize(o.toolSizes, o.eraser), pen: ptOfPx(pen.width) }, eraserMode: parseEraserMode(o.eraserMode, o.eraser), ...(kind !== null ? { convertKind: kind } : {}) };
 }
 
 /** The setting as the Mac keeps it: a small JSON object. */
-export function writingPart(w: Writing): { pen: PenProfile; allCaps: boolean; toolSizes: ToolSizes; eraserMode: EraserMode } {
-  return { pen: { ...w.pen }, allCaps: w.allCaps, toolSizes: { eraser: w.toolSizes.eraser, pen: ptOfPx(w.pen.width) }, eraserMode: w.eraserMode };
+export function writingPart(w: Writing): { pen: PenProfile; allCaps: boolean; toolSizes: ToolSizes; eraserMode: EraserMode; convertKind?: Want } {
+  return { pen: { ...w.pen }, allCaps: w.allCaps, toolSizes: { eraser: w.toolSizes.eraser, pen: ptOfPx(w.pen.width) }, eraserMode: w.eraserMode, ...(w.convertKind !== undefined ? { convertKind: w.convertKind } : {}) };
 }
 
 export interface LocalStore {

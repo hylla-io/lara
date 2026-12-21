@@ -1,10 +1,11 @@
 /**
  * The canvas's look as plain data. The colours are lara.css's tokens: the page never writes a
  * colour of its own, it reads the stylesheet's (again when the theme changes) and paints with
- * them. Also the ink colours and line widths the menu offers, and the menu button's corner in
- * the settings' short form and in lara-yta's chrome terms.
+ * them. Also the ink colours the Pen panel offers, the old menu's line widths (only to fold a kept one into the pen
+ * once), and the menu button's corner in the settings' short form and in lara-yta's chrome terms.
  */
 import type { Corner } from "lara-yta";
+import { PEN_WIDTH, type PenProfile } from "./pen-profile.ts";
 import type { ChromeCorner } from "./canvas-api.ts";
 
 /** The lara.css tokens the canvas paints with. */
@@ -52,6 +53,11 @@ export const INK_CHOICES: readonly InkChoice[] = [
   { id: "green", label: "Green", stroke: "var(--pen-green)", token: "--pen-green" },
 ];
 
+/**
+ * The old menu's line widths (Fine, Medium, Bold), times the pen's own width. No control sets one any more: the pen's
+ * width is the pen profile's alone, the same in training and the notebook. A width a device still keeps under
+ * WIDTH_KEY is folded into the pen's width once (foldOldWidth), so the line does not change under the person.
+ */
 export interface WidthChoice {
   readonly id: string;
   readonly label: string;
@@ -69,6 +75,19 @@ export const WIDTH_CHOICES: readonly WidthChoice[] = [
 
 export const inkChoice = (id: string | null | undefined): InkChoice => INK_CHOICES.find((c) => c.id === id) ?? INK_CHOICES[0]!;
 export const widthChoice = (id: string | null | undefined): WidthChoice => WIDTH_CHOICES.find((c) => c.id === id) ?? WIDTH_CHOICES[1]!;
+
+/**
+ * The pen once an old kept width (WIDTH_KEY's value) is folded into it: its width times the old factor, to the pen's
+ * own step and range, so the line drawn stays as thick as it was. Null when nothing is to change (none kept, Medium, or
+ * a value not known); the key is forgotten either way.
+ */
+export function foldOldWidth(kept: string | null, pen: PenProfile): PenProfile | null {
+  const c = WIDTH_CHOICES.find((x) => x.id === kept);
+  if (c === undefined || c.factor === 1) return null;
+  const w = Math.round((pen.width * c.factor) / PEN_WIDTH.step) * PEN_WIDTH.step;
+  const width = Math.min(PEN_WIDTH.max, Math.max(PEN_WIDTH.min, Number(w.toFixed(1))));
+  return width === pen.width ? null : { ...pen, width };
+}
 
 /** The canvas's colours from a reader of the stylesheet's computed tokens; an empty answer keeps the light value. */
 export function canvasColours(read: (token: CanvasToken) => string): CanvasColours {

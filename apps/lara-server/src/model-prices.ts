@@ -7,7 +7,7 @@
  */
 import { type FixerId, fixerOf, LISTENERS, type PriceModel } from "tal";
 import { DEFAULT_PRICES, parseVoiceId, PRICES_REPORTED, priceFor } from "lara-rost";
-import { DIRECT_CHECKED, directModelOf, isDirectRoute } from "./direct-models.ts";
+import { DIRECT_CHECKED, directModelOf, isDirectRoute, listCost } from "./direct-models.ts";
 
 /** The day packages/tal's catalog says its listener prices were read from the providers' pages. */
 export const LISTEN_PRICES_CHECKED = "2026-12-20";
@@ -109,3 +109,21 @@ export function voicePrice(voice: string): PriceView {
 }
 
 export { PRICES_REPORTED as VOICE_PRICES_REPORTED };
+
+/**
+ * The size of a typical read of a section, for the price said before converting (the convert sheet): a picture of a
+ * section of about a third of a screen (about 1,500 tokens), the reading rules (about 500), and a reply of a few lines
+ * (about 400). An estimate, said as "about"; each read's real cost shows on its card after.
+ */
+export const TYPICAL_READ = { inputTokens: 2000, outputTokens: 400 } as const;
+
+/** What one read costs: a list price at the typical size, the subscription, or not known. */
+export type PerRead = { readonly kind: "list"; readonly usd: number } | { readonly kind: "subscription" } | { readonly kind: "unknown" };
+
+/** One typical read on this route and model, from the price table here only: Claude Code is the subscription; nothing else is known. */
+export function perRead(route: string, model: string): PerRead {
+  if (route === "claude-code") return { kind: "subscription" };
+  const direct = isDirectRoute(route) ? directModelOf(route, model) : undefined;
+  if (direct === undefined) return { kind: "unknown" };
+  return { kind: "list", usd: listCost(direct.price, TYPICAL_READ)! };
+}

@@ -41,7 +41,7 @@ export interface SpeechButtonOptions {
 export interface SpeechButton {
   readonly button: HTMLButtonElement;
   readonly line: HTMLElement;
-  /** Starts a turn now, as a tap would (the "Dictate here" item). */
+  /** Starts a turn now, as a tap would (the menu's "Dictate" item). */
   start(): void;
   /** Stops any turn and removes the button and its line. */
   dispose(): void;
@@ -206,7 +206,7 @@ function addStyle(): void {
 }
 
 const SVG = "http://www.w3.org/2000/svg";
-/** The microphone, as the button and the "Dictate here" item show it. */
+/** The microphone, as the button and the menu's "Dictate" item show it. */
 export function micIcon(): SVGSVGElement {
   const svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");

@@ -26,7 +26,8 @@ function row(id: string, title: string, note: string): { row: HTMLElement; butto
 
 /** The two rows and paint(), which sets each switch from the host (call it after a change made elsewhere). */
 export function mountFingerSwitches(host: FingerHost, say: (words: string) => void): { readonly rows: readonly HTMLElement[]; paint(): void } {
-  const finger = row("finger-draws", "Finger draws", "Off: fingers move the page");
+  // One name for this switch everywhere: the finger hint's offer and the help say "Draw with a finger" too.
+  const finger = row("finger-draws", "Draw with a finger", "Off: fingers move the page; the pen draws");
   const one = row("one-finger-pan", "One finger moves the page while writing", "Off: a resting hand cannot push it; two fingers still move it");
   const paint = (): void => {
     finger.button.setAttribute("aria-checked", String(host.finger()));

@@ -508,8 +508,13 @@ export async function touchTapSteps(suite: Suite, browser: Browser, shots: strin
         await eventually("the old place draws", async () => (await count(page)) === 2);
         await press("touch", 40 - ink.x, viewport.height - 120 - ink.y);
         assert((await count(page)) === 2, "a finger on the moved button drew");
-        // A guide box (≡ › Paper › Guides for a part, by keyboard: placed at the middle).
-        await page.evaluate(() => document.querySelector("#guides-ask")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
+        // A guide box, by keys: Enter in Select puts a box at the middle of the view; its bar's Guides lays them there.
+        await chooseTool(page, "select");
+        await page.focus("#ink");
+        await page.keyboard.press("Enter");
+        await page.locator("#select-guides").waitFor({ state: "visible" });
+        await page.focus("#select-guides");
+        await page.keyboard.press("Enter");
         await page.locator(".guide-move").waitFor({ state: "visible" });
         const corner = (await page.locator(".guide-move").boundingBox())!;
         const size = (await page.locator(".guide-size").boundingBox())!;

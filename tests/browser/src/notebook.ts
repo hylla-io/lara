@@ -137,8 +137,8 @@ export async function openCard(page: Page, region: string): Promise<void> {
 /**
  * Picks a tool as a person would. With the tools on the page, the pill holds the Pen, the Eraser and Select (pressed
  * only when not in hand: a press on the tool in hand opens its panel); the menu does not repeat them. Marking a section
- * by its box is the menu's alone, with the tools off the page (the pill's way is Select, then Convert…): so for it the
- * tools are taken off the page first.
+ * by its box is the menu's alone, with the tools off the page (the pill's way is Select, then Convert): so for it the
+ * tools are taken off the page first; the Text tool too (the pill's Text opens a box where the pen was instead).
  */
 export async function chooseTool(page: Page, tool: string): Promise<void> {
   if (await page.locator("#toolpill").isVisible()) {
@@ -147,7 +147,9 @@ export async function chooseTool(page: Page, tool: string): Promise<void> {
       if ((await b.getAttribute("aria-pressed")) !== "true") await b.click();
       return;
     }
-    if (tool === "section") {
+    // Marking a section, and the Text tool that places a box where it is tapped, are the menu's with the tools off the
+    // page (with them on, the pill's Text opens a box where the pen was): so for these the tools are taken off first.
+    if (tool === "section" || tool === "text") {
       await openMore(page);
       await page.click("#tools-switch");
       await page.locator("#toolpill").waitFor({ state: "hidden" });

@@ -141,7 +141,10 @@ export async function textSizeSteps(suite: Suite, browser: Browser, shots: strin
       await draw(page, penLine([100, 180], [400, 240], 16));
       await page.locator("#region-menu").waitFor();
       await readable(page, "the convert panel");
-      await plainRoute(page, "#region-menu", "#region-menu-goes", "goes to Qwen 3.8 27B.", join(shots, "text-size-convert-panel-route.png"));
+      // The model and what one read costs, before converting (OpenRouter's prices are in no table here: not known); then
+      // what goes there, naming the model no second time.
+      await plainRoute(page, "#region-menu", "#region-menu-price", "Qwen 3.8 27B · price not known", join(shots, "text-size-convert-panel-route.png"));
+      assert(((await page.textContent("#region-menu-goes")) ?? "") === "Only a picture of this section goes there, nothing else on the page. Your ink stays.", "the line under the price: " + (await page.textContent("#region-menu-goes")));
       await page.keyboard.press("Escape");
       await page.locator("#region-menu").waitFor({ state: "detached" });
       await chooseTool(page, "pen");

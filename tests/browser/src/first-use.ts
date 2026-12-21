@@ -196,14 +196,14 @@ export async function firstUseSteps(suite: Suite, browser: Browser, shots: strin
         // Who served it, behind a closed "Where it goes".
         assert(((await card.locator("details.route").textContent()) ?? "").includes("Served by Wafer."), "Where it goes does not say who served it: " + cardSays);
         await page.screenshot({ path: join(shots, name + "-first-card.png") });
-        await card.locator('[data-act="show-ink"]').click();
+        await page.locator('#frame-switch [data-act="show-ink"]').click();
         await plate.waitFor({ state: "detached" });
         await eventually("the show is kept on the server", async () => (await regions(page, base, pg))[0]?.show === "ink");
         await page.reload();
         await page.locator('#overlay .handle[aria-controls="card-' + r.id + '"]').waitFor();
         assert((await page.locator('#overlay [data-plate="' + r.id + '"]').count()) === 0, "after a reload the result covers the ink again");
         await openCard(page, r.id);
-        await page.locator("#card-" + r.id + ' [data-act="show-ink"]').click();
+        await page.locator('#frame-switch[data-region="' + r.id + '"] [data-act="show-ink"]').click();
         await page.locator('#overlay [data-plate="' + r.id + '"]').waitFor();
         await eventually("back to the result on the server", async () => (await regions(page, base, pg))[0]?.show === "result");
         noErrors(watch, "busy " + name);

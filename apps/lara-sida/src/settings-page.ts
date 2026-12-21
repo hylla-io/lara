@@ -302,7 +302,7 @@ mountZephiumPair();
     const on = local(MEASURES_KEY) !== "on";
     const kept = keep(MEASURES_KEY, on ? "on" : null);
     paintAdvanced();
-    advSaid.textContent = !kept ? "This device could not keep it." : on ? "The measures show in the notebook's menu, under Pen and fingers." : "The measures are hidden.";
+    advSaid.textContent = !kept ? "This device could not keep it." : on ? "The measures show in the notebook: ≡ › More › Pen and fingers." : "The measures are hidden.";
   });
   penInUse.addEventListener("change", () => {
     const s = parsePenInUse(penInUse.value);

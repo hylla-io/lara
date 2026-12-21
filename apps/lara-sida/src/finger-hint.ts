@@ -20,7 +20,7 @@ export interface FingerHintDeps {
   readonly canvas: HTMLElement;
   readonly host: HTMLElement;
   readonly fingerDraws: () => boolean;
-  /** Turns "Finger draws" on, as its switch does. */
+  /** Turns "Draw with a finger" on, as its switch does. */
   readonly drawWithFinger: () => void;
   /** Whether something else claims the screen now (a sheet, a card, the menu, a toast). */
   readonly blocked: () => boolean;

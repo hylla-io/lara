@@ -10,8 +10,9 @@ export const PAPER_NAMES: Readonly<Record<Paper, string>> = { plain: "Plain", do
 export const PAPER_KEY = "lara-canvas-paper";
 /** Where the notebook keeps the settings it last read (GET /api/settings), so the next open, and the Library's previews, have them at once. */
 export const SETTINGS_KEY = "lara-canvas-settings";
-/** The ink colour and line width picked in the menu (canvas-look.ts INK_CHOICES, WIDTH_CHOICES), by id. */
+/** The ink colour picked in the Pen panel (canvas-look.ts INK_CHOICES), by id. */
 export const INK_KEY = "lara-canvas-ink";
+/** An old line width (canvas-look.ts WIDTH_CHOICES) no control sets any more: read once, folded into the pen, forgotten. */
 export const WIDTH_KEY = "lara-canvas-width";
 
 export function parsePaper(v: string | null): Paper {
@@ -90,7 +91,10 @@ export function parseFinger(v: string | null): FingerSetting | null {
   return v === "on" || v === "off" ? v : null;
 }
 
-/** Whether one finger draws: only when chosen ("Draw with a finger", ≡ → More), on every device, a phone too. */
+/**
+ * Whether one finger draws: only when chosen ("Draw with a finger": ≡ › More › Pen and fingers, or Settings › Pen and
+ * fingers, or the finger hint's offer), on every device, a phone too. Off unless chosen.
+ */
 export function fingerDraws(setting: FingerSetting | null): boolean {
   return setting === "on";
 }

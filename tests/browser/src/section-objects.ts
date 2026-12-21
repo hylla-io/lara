@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, type Page, webkit } from "playwright";
 import { assert, eventually, noErrors, settle, Suite, watchPage } from "./harness.ts";
-import { chooseTool, draw, openMenu } from "./notebook.ts";
+import { chooseTool, closeMenu, draw, openMenu } from "./notebook.ts";
 import { startServer } from "./server.ts";
 import { type PenPoint, penLine, penLoop } from "./strokes.ts";
 import { PALM_AFTER_MS } from "../../../apps/lara-sida/src/canvas-palm.ts";
@@ -240,7 +240,7 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           noErrors(watch, "move " + tag);
         });
 
-        await suite.step("objects (" + tag + "): a selected section's Guides opens guides over its box, and Type here types just under it; Paper's Guides can be cancelled", async () => {
+        await suite.step("objects (" + tag + "): a selected section's Guides opens guides over its box, and Type here types just under it; each gives the pen back; Enter in Select offers them by keys", async () => {
           const r = (await regions(page, base, pg))[0]!;
           const lasso = async (): Promise<void> => {
             await chooseTool(page, "select");
@@ -252,6 +252,8 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           await page.click("#select-guides");
           await page.locator(".guide-bar").waitFor({ state: "visible" });
           assert(!(await page.locator("#select-bar").isVisible()), "the selection bar stayed under the guides");
+          // The guides are for writing inside: the pen is back in hand, as before Select.
+          assert((await page.getAttribute('#toolpill [data-tool="pen"]', "aria-pressed")) === "true" || (await page.locator("#toolpill").isHidden()), "Guides did not give the pen back");
           await page.screenshot({ path: join(shots, tag + "-objects-section-guides.png") });
           await page.click("#guides-done");
           await page.locator(".guide-bar").waitFor({ state: "hidden" });
@@ -278,14 +280,19 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           await page.reload();
           await page.locator("#ink").waitFor();
           await eventually("one section again", async () => (await regions(page, base, pg)).length === 1, 15_000);
-          // ≡ › Paper › Guides asks for a box; Cancel ends it with nothing drawn.
-          await chooseTool(page, "pen");
+          // Guides for a part are the Select bar's alone (Paper rules the whole page): ≡ › Paper has no Guides of its own.
           await openMenu(page);
           if (!(await page.locator("#paper").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#paper > summary");
-          await page.click("#guides-ask");
-          await page.locator(".guides-hint").waitFor({ state: "visible" });
-          await page.click("#guides-cancel");
-          await page.locator(".guides-capture").waitFor({ state: "hidden" });
+          assert((await page.locator("#paper").getByRole("button", { name: /Guides/ }).count()) === 0, "Paper still offers Guides for a part");
+          await closeMenu(page);
+          // By keys: Enter in Select puts a box at the middle of the view; its bar offers Type here and Guides.
+          await chooseTool(page, "select");
+          await page.focus("#ink");
+          await page.keyboard.press("Enter");
+          await page.locator("#select-bar[data-empty]").waitFor({ state: "visible" });
+          assert(await page.locator("#select-guides").isVisible(), "Enter in Select offers no Guides");
+          await page.click("#select-done");
+          await chooseTool(page, "pen");
           noErrors(watch, "section bar " + tag);
         });
 
@@ -300,10 +307,12 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           const hb = (await page.locator(handle(id)).boundingBox())!;
           assert(hb.width >= 44 && hb.height >= 44, "the handle is smaller than 44 points: " + JSON.stringify(hb));
           await page.screenshot({ path: join(shots, tag + "-objects-picked.png") });
-          // The handle opens its card: its view switch (My ink), and its list (Convert again).
+          // With the frame, its view switch: My ink is one more tap. The handle opens its card (its list: Convert again…),
+          // which does not repeat the switch.
+          assert(await page.locator('#frame-switch[data-region="' + id + '"] [data-act="show-ink"]').isVisible(), "the frame shows no My ink");
           await page.click(handle(id));
           await page.locator("#card-" + id).waitFor({ state: "visible" });
-          assert(await page.locator("#card-" + id + ' [data-act="show-ink"]').isVisible(), "the card has no Show my ink");
+          assert((await page.locator("#card-" + id + ' [data-act="show-ink"]').count()) === 0, "the card repeats the frame's switch");
           await page.keyboard.press("Escape");
           await page.locator("#card-" + id).waitFor({ state: "hidden" });
           // A tap elsewhere: only the content again.
@@ -385,19 +394,20 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           const right = Math.abs(dy) < 0.5 && dx >= r.rect.w + 4 && dx <= r.rect.w + 60;
           assert(below || right, "the copy is not clear of the original, below or to the right: " + JSON.stringify([r.rect, copy.rect]));
           assert(copy.strokeIds.length === r.strokeIds.length && copy.strokeIds.every((s) => !r.strokeIds.includes(s)), "the copy's ink is not its own");
-          await eventually("the copy is selected, its picture drawn", async () => (await page.textContent("#select-count")) === "1 section selected" && (await page.locator('#overlay [data-plate="' + copy.id + '"]').count()) === 1);
+          // Duplicate done, the pen is back in hand (as before Select); the copy's picture is drawn.
+          await eventually("the copy's picture drawn, the pen back", async () => (await page.locator('#overlay [data-plate="' + copy.id + '"]').count()) === 1 && (await page.locator("#select-bar").isHidden()) && ((await page.locator("#toolpill").isHidden()) || (await page.getAttribute('#toolpill [data-tool="pen"]', "aria-pressed")) === "true"));
           const plates = await Promise.all([r.id, copy.id].map(async (x) => (await page.locator('#overlay [data-plate="' + x + '"]').boundingBox())!));
           const [a, b] = plates as [NonNullable<(typeof plates)[0]>, NonNullable<(typeof plates)[0]>];
           assert(!(a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height), "the copy's picture lies on the original's: " + JSON.stringify(plates));
           await onScreen(page, '#overlay [data-plate="' + copy.id + '"]', "the copy");
           await page.screenshot({ path: join(shots, tag + "-objects-duplicated.png") });
-          await page.click("#select-done");
           await page.focus("#ink");
           await page.keyboard.press("Control+z");
           await eventually("one undo takes the copy away", async () => (await regions(page, base, pg)).length === 1, 15_000);
           await eventually("the page shows one section again", async () => (await page.locator("#overlay [data-plate]").count()) === 1, 15_000);
           assert((await strokes(page, base, pg)).length === 3, "the copy's ink stayed after the undo");
           // Delete: the section, its result and its ink, one step.
+          await chooseTool(page, "select");
           await sel();
           await page.click("#select-delete");
           await eventually("the section deleted on the server", async () => (await regions(page, base, pg)).length === 0, 15_000);
@@ -480,12 +490,12 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           // card was pushed down past every section below, far off the screen, and the press panned to sections 200+).
           await onScreen(page, "#card-h0", "the open card");
           const view0 = await viewOf(page);
-          await page.click('#card-h0 [data-act="show-ink"]');
+          await page.click('#frame-switch[data-region="h0"] [data-act="show-ink"]');
           await eventually("its 6 strokes fetched and drawn", async () => ((await page.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 46 strokes"), 15_000);
           assert((await viewOf(page)) === view0, "Show my ink moved the view: " + view0 + " to " + (await viewOf(page)));
           assert(asked.length === 1 && asked[0]!.includes("region=h0"), "the ink was asked for " + asked.length + " times: " + asked.join(" "));
           await page.screenshot({ path: join(shots, "objects-held-300-show-ink.png") });
-          await page.click('#card-h0 [data-act="show-ink"]');
+          await page.click('#frame-switch[data-region="h0"] [data-act="show-ink"]');
           await eventually("hidden again, it leaves the page", async () => ((await page.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 40 strokes"), 15_000);
           assert((await viewOf(page)) === view0, "hiding the ink again moved the view");
           await page.keyboard.press("Escape");
@@ -510,11 +520,11 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           const still = async (what: string): Promise<void> => assert((await viewOf(page)) === v, what + " moved the view: " + v + " to " + (await viewOf(page)));
           await pickH105();
           await page.screenshot({ path: join(shots, "objects-held-300-card-mid.png") });
-          await page.click('#card-h105 [data-act="show-ink"]');
+          await page.click('#frame-switch[data-region="h105"] [data-act="show-ink"]');
           await eventually("its 6 strokes drawn", async () => ((await page.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 46 strokes"), 15_000);
           await still("Show my ink");
           await page.screenshot({ path: join(shots, "objects-held-300-show-ink-mid.png") });
-          await page.click('#card-h105 [data-act="show-ink"]');
+          await page.click('#frame-switch[data-region="h105"] [data-act="show-ink"]');
           await eventually("hidden again", async () => ((await page.getAttribute("#ink", "aria-label")) ?? "").startsWith("Canvas, 40 strokes"), 15_000);
           await still("Hiding my ink");
           // Convert again: a row of the card's list; the convert sheet opens beside the section.
@@ -545,13 +555,14 @@ export async function sectionObjectSteps(suite: Suite, browser: Browser, shots: 
           await page.click("#select-duplicate");
           await eventually("the copy on the server", async () => (await regions(page, base, pg)).length === n + 1, 15_000);
         const copyId = (await regions(page, base, pg)).find((x) => !/^h\d+$/.test(x.id))!.id;
-          await eventually("the copy selected", async () => (await page.textContent("#select-count")) === "1 section selected");
+          // Duplicate done, the pen is back in hand (as before Select), the bar gone.
+          await eventually("the pen back after Duplicate", async () => (await page.locator("#select-bar").isHidden()) && (await page.getAttribute('#toolpill [data-tool="pen"]', "aria-pressed")) === "true");
           await still("Duplicate");
-          await page.click("#select-done");
           await page.focus("#ink");
           await page.keyboard.press("Control+z");
           await eventually("one undo takes the copy away", async () => (await regions(page, base, pg)).length === n, 15_000);
           await still("Undo of the duplicate");
+          await chooseTool(page, "select");
           await lasso("to delete");
           await page.click("#select-delete");
           await eventually("the section deleted on the server", async () => !(await regions(page, base, pg)).some((x) => x.id === "h105"), 15_000);

@@ -66,12 +66,12 @@ export default tutorial({
           say: "My ink brings your writing back.",
           hold: 500,
           do: async (page, kit) => {
-            await kit.tap("#card-" + SID + ' [data-act="show-ink"]');
+            await kit.tap('#frame-switch[data-region="' + SID + '"] [data-act="show-ink"]');
             await page.locator('#overlay [data-plate="' + SID + '"]').waitFor({ state: "detached" });
             await kit.until("the ink shown, kept on the Mac", async () => (await regions(kit))[0]?.show === "ink");
             await kit.until("the ink drawn on the page", async () => (await strokesShown(kit)) > 0);
-            // The card drawn again from the kept state: its button says the ink is shown.
-            await page.locator("#card-" + SID + ' [data-act="show-ink"][aria-pressed="true"]').waitFor();
+            // The frame's switch drawn again from the kept state: its button says the ink is shown.
+            await page.locator('#frame-switch[data-region="' + SID + '"] [data-act="show-ink"][aria-pressed="true"]').waitFor();
           },
         },
       ],
@@ -81,7 +81,7 @@ export default tutorial({
         {
           say: "Tap it once more, and the result is back.",
           do: async (_page, kit) => {
-            await kit.tap("#card-" + SID + ' [data-act="show-ink"]');
+            await kit.tap('#frame-switch[data-region="' + SID + '"] [data-act="show-ink"]');
             await kit.see('#overlay [data-plate="' + SID + '"]');
           },
         },
@@ -127,9 +127,11 @@ export default tutorial({
         {
           say: "Duplicate makes a copy, just below it.",
           hold: 400,
-          do: async (_page, kit) => {
+          do: async (page, kit) => {
             await kit.tap("#select-duplicate");
             await kit.until("a copy on the page", async () => (await regions(kit)).length === 2);
+            // Done, the pen is back in hand and the bar goes.
+            await kit.until("the pen back in hand", async () => (await page.getAttribute('#toolpill [data-tool="pen"]', "aria-pressed")) === "true" && (await page.locator("#select-bar").isHidden()));
           },
         },
       ],
@@ -137,13 +139,17 @@ export default tutorial({
     {
       beats: [
         {
-          say: "Delete takes the copy away, at once.",
+          say: "Loop the copy with Select, and Delete takes it away at once.",
           hold: 300,
           do: async (page, kit) => {
             const n = (await regions(kit)).length;
             if (!(await page.locator("#select-delete").isVisible())) {
+              // After Duplicate the pen is back in hand: Select again, then a loop round the copy.
+              if ((await page.getAttribute('#toolpill [data-tool="select"]', "aria-pressed")) !== "true") await kit.tap('#toolpill [data-tool="select"]');
               const r = (await regions(kit)).find((x) => x.id !== SID)!;
-              await kit.write([loop(r.rect.x - 30, r.rect.y - 30, r.rect.w + 60, r.rect.h + 60)]);
+              // Close over its top: the copy sits a few points under the original.
+              await kit.write([loop(r.rect.x - 30, r.rect.y - 3, r.rect.w + 60, r.rect.h + 33)]);
+              await kit.until("the copy selected", async () => (await page.textContent("#select-count")) === "1 section selected");
             }
             await kit.tap("#select-delete");
             await kit.until("one fewer section", async () => (await regions(kit)).length === n - 1);

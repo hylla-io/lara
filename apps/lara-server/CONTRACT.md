@@ -184,7 +184,9 @@ the counts) and on every device alike.
 ## Config
 
 - `GET /api/config` → 200 `{ reader, math, limits, embeddings }`:
-  - `reader`: `{ ready: true, kind, model, providers }` or `{ ready: false, kind, why }`. `kind` is
+  - `reader`: `{ ready: true, kind, model, providers, perRead }` or `{ ready: false, kind, why }`. `perRead` is what
+    one typical read costs, said before converting: `{ kind: "list", usd }` from the price table at a typical read's
+    size (model-prices.ts TYPICAL_READ), `{ kind: "subscription" }` on Claude Code, or `{ kind: "unknown" }`. `kind` is
     `"openrouter"` or `"claude-code"`, the reader the server was started with (`--reader`).
   - `math`: `{ ready: true }` only when FUNDERA_SECRET is set and the math service's
     `GET /health` answered 200 within the last 30 seconds; else `{ ready: false, why }`. When the

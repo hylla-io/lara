@@ -150,7 +150,8 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
           ls.flatMap((li) => [...li.querySelectorAll<HTMLElement>(":scope > button, :scope > .btns > button, :scope > details > summary > .t > b")].map((e) => e.textContent?.trim() ?? "")),
         );
         // With the tools on the page, the menu does not say Mark to convert, Undo or Redo again (the pill holds them).
-        const daily = pillOn ? ["New page", "Paper", "Agent", "More"] : ["New page", "Mark to convert", "Undo", "Redo", "Paper", "Agent", "More"];
+        // With them off, Dictate is on the first level (with them on, the pill's Text opens the box that has the mic).
+        const daily = pillOn ? ["New page", "Paper", "Agent", "More"] : ["New page", "Mark to convert", "Undo", "Redo", "Dictate", "Paper", "Agent", "More"];
         assert(JSON.stringify(shown) === JSON.stringify(daily), "the daily items (tools on the page: " + pillOn + "): " + JSON.stringify(shown));
         // Pages and projects are the Library's: the menu leads there first, and lists neither.
         assert((await page.locator(PANEL + " > *:not([hidden])").first().getAttribute("id")) === "shell-library", "‹ Library is not the menu's first row");
@@ -167,8 +168,8 @@ export async function noteAgentSteps(suite: Suite, browser: Browser, shots: stri
         for (const hidden of ['[data-tool="pen"]', '[data-ink="red"]', "#tools-switch", "#clear-page", '[data-paper="grid"]']) assert(!(await page.locator(PANEL + " " + hidden).isVisible()), hidden + " shows outside More");
         await page.screenshot({ path: join(shots, name + "-agent-menu.png") });
         await page.click("#nb-more > summary");
-        await page.locator(PANEL + (pillOn ? ' [data-tool="text"]' : ' [data-tool="pen"]')).waitFor({ state: "visible" });
-        if (pillOn) assert(!(await page.locator(PANEL + ' [data-tool="pen"]').isVisible()), "with the tools on the page, More repeats the Pen");
+        await page.locator(PANEL + (pillOn ? ' [data-tool="portal"]' : ' [data-tool="pen"]')).waitFor({ state: "visible" });
+        if (pillOn) for (const t of ["pen", "text"]) assert(!(await page.locator(PANEL + ' [data-tool="' + t + '"]').isVisible()), "with the tools on the page, More repeats the pill's " + t);
         await page.screenshot({ path: join(shots, name + "-agent-menu-more.png") });
         await page.click("#nb-more > summary");
         await noSideways(page, "menu");

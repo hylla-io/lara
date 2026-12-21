@@ -2,7 +2,8 @@
  * The notebook as a demanding designer saw it (the critic's pass), on a lara-server of its own, at iPad (1180 by 820)
  * and phone (390 by 844) sizes, light and dark:
  * - a section's stepped lines stay on the paper once checked (they were fitted to nothing: an empty dashed box);
- * - the section card: one view switch (Typed · My ink · Both), exactly one primary action, one plain list with Remove in
+ * - the section card: its one view switch (Typed · My ink · Both) on the section's frame, not in the card; exactly one
+ *   primary action, one plain list with Remove in
  *   red, every target 44 points, wholly on the screen on a phone, no raw id, env-var name, "fake-" or "$0.0000" in it;
  * - the convert sheet: one primary, its foot a list with icons; a toast never says again what the sheet says, and a
  *   toast never sits on an open sheet or the ≡ panel;
@@ -88,10 +89,11 @@ export async function notebookCriticSteps(suite: Suite, browser: Browser, shots:
           assert(tex.height >= 12 && tex.width >= 40, "the checked lines are drawn too small to read: " + JSON.stringify(tex));
           const inner = await page.locator(plate(lines) + " .plate-inner").evaluate((e) => e.getBoundingClientRect().height);
           assert(inner >= sec.height * 0.4, "the checked lines fill " + Math.round(inner) + " of the section's " + Math.round(sec.height) + " points");
-          // One switch, one primary, one list; Remove in red.
+          // One switch (on the frame, shown with the card; the card does not repeat it), one primary, one list; Remove in red.
           const c = card(lines);
-          const views = await page.locator(c + " .view-seg button").allInnerTexts();
+          const views = await page.locator("#frame-switch button").allInnerTexts();
           assert(views.join("|") === "Typed|My ink|Both", "the view switch: " + views.join("|"));
+          assert((await page.locator(c + " .view-seg").count()) === 0, "the card repeats the frame's switch");
           const primaries = await page.locator(c + " .btn.primary").evaluateAll((l) => l.filter((e) => (e as HTMLElement).offsetParent !== null).length);
           assert(primaries === 1, "the card has " + primaries + " primary actions");
           const rows = await page.locator(c + " .card-acts .card-act").allInnerTexts();
@@ -113,7 +115,7 @@ export async function notebookCriticSteps(suite: Suite, browser: Browser, shots:
           await targets44(page, c, "the card", { links: true });
           const box = await page.locator(c).boundingBox();
           assert(box && box.y >= 0 && box.y + box.height <= viewport.height + 0.5 && box.x >= 0 && box.x + box.width <= viewport.width + 0.5, "the card is not wholly on the screen: " + JSON.stringify(box));
-          for (const sel of [c + " .result-foot .k", c + " .card-act", c + ' .view-seg button[aria-pressed="false"]', c + " .card-act .small"]) await contrastAtLeast(page, sel, tag, 4.5);
+          for (const sel of [c + " .result-foot .k", c + " .card-act", '#frame-switch button[aria-pressed="false"]', c + " .card-act .small"]) await contrastAtLeast(page, sel, tag, 4.5);
           // The finger hint never shows over an open card.
           assert(!(await page.locator("#finger-hint").isVisible()), "the finger hint shows over the card");
           await shot("card-checked");
@@ -125,13 +127,14 @@ export async function notebookCriticSteps(suite: Suite, browser: Browser, shots:
           await pressDot(page, dot(words));
           const c = card(words);
           await page.locator(c).waitFor({ state: "visible" });
-          const views = await page.locator(c + " .view-seg button").allInnerTexts();
+          const sw = "#frame-switch";
+          const views = await page.locator(sw + " button").allInnerTexts();
           // No hand is stored on this server: "In my hand" is not offered.
           assert(views.join("|") === "Typed|My ink|Both", "the text card's switch: " + views.join("|"));
-          await page.click(c + ' [data-act="show-ink"]');
-          await eventually("My ink pressed", async () => (await page.getAttribute(c + ' [data-act="show-ink"]', "aria-pressed")) === "true");
-          await page.click(c + ' [data-act="show-ink"]');
-          await eventually("Typed again", async () => (await page.getAttribute(c + ' [data-act="show-result"]', "aria-pressed")) === "true");
+          await page.click(sw + ' [data-act="show-ink"]');
+          await eventually("My ink pressed", async () => (await page.getAttribute(sw + ' [data-act="show-ink"]', "aria-pressed")) === "true");
+          await page.click(sw + ' [data-act="show-ink"]');
+          await eventually("Typed again", async () => (await page.getAttribute(sw + ' [data-act="show-result"]', "aria-pressed")) === "true");
           const one = await page.locator(c + " .btn.primary").count();
           assert(one === 1 && (await page.innerText(c + " .btn.primary")) === "Edit", "the text card's one primary is not Edit");
           await shot("card-text");
@@ -195,8 +198,8 @@ export async function notebookCriticSteps(suite: Suite, browser: Browser, shots:
             assert(t === said, sel + " says " + JSON.stringify(t));
           }
           assert((await page.locator("#deleted-pages").count()) === 0, "Recently deleted is in the menu as well as in the Library");
-          const fingers = await page.evaluate(() => [...document.querySelectorAll("b, label")].filter((e) => e.textContent?.trim() === "Finger draws").length);
-          assert(fingers === 1, "Finger draws is in " + fingers + " places");
+          const fingers = await page.evaluate(() => [...document.querySelectorAll("b, label")].filter((e) => e.textContent?.trim() === "Draw with a finger").length);
+          assert(fingers === 1, "Draw with a finger is in " + fingers + " places");
           // Clear and Delete: red words, no fill.
           await openRow(page, "page-more");
           for (const sel of ["#clear-page", "#page-delete-here"]) {
@@ -261,7 +264,7 @@ export async function notebookCriticSteps(suite: Suite, browser: Browser, shots:
         await page.click('#finger-hint [data-act="finger-on"]');
         await page.locator("#finger-hint").waitFor({ state: "hidden" });
         await openRow(page, "settings");
-        assert((await page.getAttribute("#finger-draws", "aria-checked")) === "true", "Draw with a finger did not turn Finger draws on");
+        assert((await page.getAttribute("#finger-draws", "aria-checked")) === "true", "the hint's Draw with a finger did not turn the switch on");
         await closeMenu(page);
         noErrors(watch, "critic hint " + name);
         await ctx.close();

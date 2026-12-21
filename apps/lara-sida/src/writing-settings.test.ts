@@ -32,6 +32,14 @@ describe("the writing setting", () => {
     expect(parseWriting({ allCaps: "yes" }).allCaps).toBe(false);
   });
 
+  test("the kind the Select bar converts to rides along, and is kept only once chosen", () => {
+    expect(parseWriting({ convertKind: "text" }).convertKind).toBe("text");
+    expect("convertKind" in parseWriting({})).toBe(false);
+    expect("convertKind" in parseWriting({ convertKind: "pdf" })).toBe(false);
+    expect(writingPart(parseWriting({ convertKind: "latex" })).convertKind).toBe("latex");
+    expect("convertKind" in writingPart(DEFAULT_WRITING)).toBe(false);
+  });
+
   test("this device's own wins, then the shared one, then what the device kept before", () => {
     const local = memory({ [PEN_PROFILE_KEY]: JSON.stringify({ ...DEFAULT_PEN, width: 4 }), [ALL_CAPS_KEY]: "true" });
     expect(effectiveWriting(undefined, local)).toEqual({ writing: { pen: { ...DEFAULT_PEN, width: 4 }, allCaps: true, toolSizes: { eraser: ERASER_SIZE.start, pen: ptOfPx(4) }, eraserMode: "precise" }, here: false });

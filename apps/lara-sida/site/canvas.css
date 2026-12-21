@@ -569,3 +569,60 @@ body.notebook .menu .btn.quiet:not(.danger), body.notebook .tool-pop .btn.quiet:
 body.notebook .menu .guides-row { flex-direction: column; align-items: flex-start; }
 /* The toast, wherever the page placed it (overlay-rules.ts), stays whole on the screen. */
 #message.toast { overflow-wrap: anywhere; }
+
+/* ---- two taps to convert: the Select bar's primary and its chevron, one split control ---- */
+#select-bar .split { display: inline-flex; align-items: stretch; gap: 1px; flex: none; }
+#select-bar .split[hidden] { display: none; }
+#select-bar .split > .btn { flex: none; }
+#select-bar .split > #select-section:not([hidden]) + .chevron:not([hidden]) { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+#select-bar .split > #select-section:has(+ .chevron:not([hidden])) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+#select-bar .split > .chevron { width: 44px; min-width: 44px; padding: 0; justify-content: center; }
+#select-bar .split > .chevron .i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+@container app (max-width: 599px) {
+  #select-bar .split > .btn { padding: 0 12px; }
+  #select-bar .split > .chevron { padding: 0; }
+}
+
+/* ---- the switch on a converted section's frame: Typed · My ink · Both · In my hand ---- */
+#overlay > .frame-switch { position: absolute; left: 0; top: 0; z-index: 14; display: inline-flex; flex-wrap: nowrap; max-width: calc(100% - 16px); background: var(--surface); box-shadow: var(--shadow); }
+#overlay > .frame-switch[hidden] { display: none; }
+#overlay > .frame-switch button { min-height: 44px; padding: 0 12px; color: var(--ink-2); }
+#overlay > .frame-switch button[aria-pressed="true"] { color: var(--on-accent); }
+
+/* ---- the pill's Text ("Aa"), and Select's lock while it stays ---- */
+.toolpill .pill-text .aa { font-size: 17px; font-weight: 650; letter-spacing: -0.02em; line-height: 1; }
+[data-tool="select"] { position: relative; }
+[data-tool="select"] > .lock { display: none; position: absolute; right: 4px; bottom: 4px; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+[data-tool="select"] > .lock rect { fill: currentColor; }
+[data-tool="select"][data-stay] > .lock { display: block; }
+.menu .tools [data-tool="select"] > .lock { right: 10px; top: 8px; bottom: auto; }
+
+/* ---- the card's first-use hints, and the price before converting ---- */
+.canvas-card .card-hint { display: block; margin-top: 2px; }
+.region-sheet .goes.price { color: var(--ink-2); font-weight: 560; }
+.region-sheet .goes.price + .goes { margin-top: 2px; }
+
+/* The grip's tip: a tap on the grip says how to move the tools (ink-page.ts, gripTip); it goes at the next press. */
+.pill-tip {
+  position: absolute;
+  z-index: 31;
+  max-width: 220px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow);
+  font-size: 15px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+
+/* On a phone the direct Convert (its kind in words) and its chevron do not fit one row with the other actions: they take
+   the first row, whole, and the actions' icons the second. */
+@media (max-width: 599px) {
+  #select-bar.selbar.float-bar:has(#select-kinds:not([hidden])) { flex-wrap: wrap; justify-content: center; row-gap: 4px; width: calc(100% - 24px); box-sizing: border-box; }
+  #select-bar .split:has(> .chevron:not([hidden])) { flex: 1 1 calc(100% - 48px); }
+  #select-bar .split:has(> .chevron:not([hidden])) > #select-section { flex: 1 1 auto; justify-content: center; }
+}

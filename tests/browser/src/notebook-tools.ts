@@ -7,9 +7,10 @@
  *   place, and Undo (page.restore) brings the page back.
  * - rhythm: the ≡ panel and its rows (More, Paper, Pen, Projects) and the Agent sheet keep one
  *   spacing: rows 44 to 48 px, gaps from one small set, equal left edges.
- * - pill: the tools on the page by default on a tablet: Pen, Eraser, Select, Undo, Redo; a second
- *   tap on Pen or Eraser opens its size, dragged in points; the selection's bar (Convert…, Type here,
- *   Guides, Agent, Delete, ✕), and an empty box's (Type here, Guides).
+ * - pill: the tools on the page by default on a tablet: Pen (named and drawn by its tip), Eraser (named by its way),
+ *   Select, Text, Undo, Redo; a second tap on Pen or Eraser opens its size, dragged in points; the selection's bar
+ *   (Convert…, Type here, Guides, Agent, Delete, ✕; the first time, Convert… opens the sheet), and an empty box's
+ *   (Type here, Guides).
  * - erase: the precise eraser cuts a stroke in two; its size is kept for every device.
  * Screenshots at 1180x820 and 390x844, light and dark.
  *
@@ -437,7 +438,8 @@ export async function pillSteps(suite: Suite, browser: Browser, shots: string): 
           }
           await page.locator("#toolpill").waitFor();
           const names = await page.locator("#toolpill button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label")));
-          assert(JSON.stringify(names) === JSON.stringify(["Move the tools", "Pen", "Eraser", "Select", "Undo", "Redo"]), "the pill holds " + names.join(", "));
+          // Each says what is in hand: the Pen its tip, the Eraser its way; Text opens a typed box where the pen was.
+          assert(JSON.stringify(names) === JSON.stringify(["Move the tools", "Pen: pen", "Eraser: precise", "Select", "Text", "Undo", "Redo"]), "the pill holds " + names.join(", "));
           await targets44(page, "#toolpill button", "the pill");
           // The pill never covers the ≡ button.
           const pb = (await page.locator("#toolpill").boundingBox())!;
@@ -457,6 +459,9 @@ export async function pillSteps(suite: Suite, browser: Browser, shots: string): 
           assert(tips.every((x) => x.sample > 20), "a tip has no sample line");
           await page.click('#pen-pop [data-tip="pencil"]');
           assert(await pressed(page, '#pen-pop [data-tip="pencil"]'), "Pencil not chosen");
+          // The pill's Pen shows the tip in hand, by its icon and its name, as the walk's does.
+          await eventually("the Pen named by its tip", async () => (await page.getAttribute('#toolpill [data-tool="pen"]', "aria-label")) === "Pen: pencil");
+          assert((await page.getAttribute('#toolpill [data-tool="pen"] svg.tip-icon', "data-tip")) === "pencil", "the pill's Pen does not show the pencil's icon");
           const check = await page.$eval('#pen-pop [data-tip="pencil"] > svg.sm', (e) => getComputedStyle(e).visibility);
           assert(check === "visible", "the chosen tip shows no check");
           await targets44(page, "#pen-pop button, #pen-pop [role=slider]", "the pen's panel");
@@ -527,6 +532,7 @@ export async function pillSteps(suite: Suite, browser: Browser, shots: string): 
           await page.locator("#eraser-pop").waitFor();
           await page.click('#eraser-pop [data-eraser-mode="stroke"]');
           await eventually("whole strokes kept", async () => (await writing(page, s.base))?.eraserMode === "stroke");
+          assert((await page.getAttribute('#toolpill [data-tool="eraser"]', "aria-label")) === "Eraser: whole strokes", "the Eraser's name does not say its way");
           await page.keyboard.press("Escape");
           await pen(page, [240, y - 40], [240, y + 40]);
           await eventually("the line taken whole", async () => (await stored(page, s.base, pg)).length === 0, 8000);

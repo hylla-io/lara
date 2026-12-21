@@ -46,7 +46,7 @@ import {
   sectionShape, viewAfterKey, viewCentre,
 } from "./canvas-input.ts";
 import { layerTransform, transformCss, transformFarOff } from "./canvas-layers.ts";
-import { type CanvasColours, canvasColours, INK_CHOICES, inkChoice, inkColour, widthChoice } from "./canvas-look.ts";
+import { type CanvasColours, canvasColours, foldOldWidth, INK_CHOICES, inkChoice, inkColour } from "./canvas-look.ts";
 import { canvasIcon, type IconName } from "./canvas-icons.ts";
 import { type Box, type CardAsk, cardWidth, DOT_IN, dotBox, fitScale, inPlaceScale, NARROW, NEAR_GAP, nearBox, overlaps, phoneCardSpot, placeCards, roomBelow, wideCardSpot } from "./card-layout.ts";
 import { Measures } from "./canvas-measures.ts";
@@ -114,7 +114,11 @@ import { mountPen } from "./hand-try-view.ts";
 import { mountGuides } from "./guides-view.ts";
 import { foldCapsFromInk } from "./hand-caps.ts";
 import { writingOffer } from "./writing-offer.ts";
-import { penWords } from "./pen-profile.ts";
+import { penWords, TIP_WORDS } from "./pen-profile.ts";
+// Converting in two taps, the tool after Select, the price before converting, the pill's Text (one block, for the merge).
+import { convertPrimary, sheetLines, toolAfterAction, typeSpot, type PerRead } from "./convert-direct.ts";
+import { tipIcon } from "./tip-icons.ts";
+import { modelWords } from "lara-delat";
 import { corners as guideCorners, moveRigid, partOf, type Rigid, startingPitch } from "./notebook-guides.ts";
 // Deleting pages safely: Recently deleted, Erased ink, the deleted page's banner (one block, for the merge).
 import { LAST_PAGE_KEY, nextPageAfterDelete, parsePagesAnswer, restorePagePath } from "./page-safety.ts";
@@ -391,6 +395,12 @@ let agentUi: AgentPage | null = null;
 let view: View = HOME;
 let tool: CanvasTool = "pen";
 let previousTool: CanvasTool = "eraser";
+/** The tool in hand before Select: an action taken in Select (Convert, Type here, Guides, Delete, Duplicate) goes back to it. */
+let beforeSelect: CanvasTool = "pen";
+/** Select picked again while in hand: it stays until another tool is picked (shown as a lock on the Select button). */
+let selectStay = false;
+/** The box of the last ink written here, in page units: the pill's Text opens its box under it. */
+let lastInk: { x: number; y: number; w: number; h: number } | null = null;
 let settings: Settings = parseSettings(safeJson(localGet(SETTINGS_KEY)));
 let settingsOnServer = false;
 let support: CanvasSupport = "unreachable";
@@ -423,11 +433,12 @@ let oneFingerPans = parseOneFingerPan(localGet(ONE_FINGER_PAN_KEY));
 /** Seconds the pen counts as in use after it was last seen. */
 let penInUseS = parsePenInUse(localGet(PEN_IN_USE_KEY));
 let handChoices = parseHandChoices(localGet(HAND_CHOICE_KEY));
-/** The ink colour and width picked in the menu, kept on this device. */
+/** The ink colour picked in the Pen panel, kept on this device. The pen's width is its profile's alone (training's too). */
 let inkPick = inkChoice(localGet(INK_KEY));
-let widthPick = widthChoice(localGet(WIDTH_KEY));
 /** The reader as the server described it (GET /api/config), for the line under the convert button. */
 let reader: ReaderSaid = null;
+/** The reader's model by name and what one read costs, for the convert sheet's price line before converting. */
+let readerPrice: { readonly model: string; readonly perRead: PerRead } | null = null;
 let asRead = parseAsRead(localGet(AS_READ_KEY));
 /** Checks of steps that came back this session, for a region whose kept pairs have not come round yet. */
 const checkedSteps = new Map<string, { readonly latex: string; readonly steps: CanvasSteps }>();
@@ -1344,6 +1355,7 @@ function renderOverlay(): void {
   else if (menuFor !== null) fillRegionMenu(menuFor);
   renderPortalList();
   updateLabel();
+  paintFrameSwitch();
   placeOverlay();
   redraw();
   if (hintReady) fingerHint.refresh();
@@ -1501,6 +1513,8 @@ function placeOverlay(): void {
     // Just outside the top-right corner (card-layout.ts dotBox): the frame's edges stop short of it, never run through it.
     h.style.transform = "translate(" + (sec.x + sec.w + lift.x - DOT_IN).toFixed(1) + "px," + (sec.y + lift.y - 44 + DOT_IN).toFixed(1) + "px)";
   }
+  // The frame's switch first: the open card keeps clear of it (placeCardsOnScreen).
+  placeFrameSwitch();
   placeCardsOnScreen(width, height, s);
   for (const r of regions.values()) {
     const sec = screenBox(r);
@@ -1631,7 +1645,9 @@ function placeCardsOnScreen(width: number, height: number, s: number): void {
     const at = toScreen(view, p.from);
     return { x: at.x - 22, y: at.y - 22, w: 44, h: 44 };
   });
-  const cardBlocked = (b: Box): Box[] => [...blocked(b), ...results.filter((x) => overlaps(b, x)), ...need().dots.filter((x) => overlaps(b, x)), ...chipBoxes.filter((x) => overlaps(b, x))];
+  // The frame's switch too, while it shows: both can be pressed.
+  const sw = frameSwitch.hidden ? null : frameSwitchBox();
+  const cardBlocked = (b: Box): Box[] => [...blocked(b), ...results.filter((x) => overlaps(b, x)), ...need().dots.filter((x) => overlaps(b, x)), ...chipBoxes.filter((x) => overlaps(b, x)), ...(sw !== null && overlaps(b, sw) ? [sw] : [])];
   card.style.maxHeight = "";
   let at: Box | undefined;
   if (width < NARROW) {
@@ -1811,7 +1827,10 @@ function closeRegionMenu(focusHandle: boolean): void {
 const PICTURE_SCALE = 2;
 const PICTURE_MAX_SIDE = 4096;
 
-/** The kind picked in each section's convert sheet, until it is converted; LaTeX first, as the design has it. */
+/**
+ * The kind picked in each section's convert sheet, until it is converted. A sheet starts on the section's own kind when
+ * it has one, else the kind last chosen (kept for every device, convert-direct.ts), else LaTeX.
+ */
 const sheetWant = new Map<string, Want>();
 
 /**
@@ -1835,7 +1854,7 @@ function fillRegionMenu(id: string): void {
   const said = r.state === "ink" ? (canConvert ? "" : n === 0 ? "No ink in it yet." : "Converting waits until Lära on your Mac answers.") : stateWords(r) + ".";
   if (said) parts.push(el("p", { class: "small muted sheet-state", text: said }));
   if (canConvert) {
-    const want = sheetWant.get(r.id) ?? (r.result?.kind ?? "latex");
+    const want = sheetWant.get(r.id) ?? r.result?.kind ?? writingNow.convertKind ?? "latex";
     const pick = CONVERT_CHOICES.find((c) => c.want === want) ?? CONVERT_CHOICES[1]!;
     const list = el("ul", { class: "choice", attrs: { role: "radiogroup", "aria-label": "Kind" } });
     const radios: HTMLButtonElement[] = [];
@@ -1871,11 +1890,18 @@ function fillRegionMenu(id: string): void {
       if (noReader) return announce(goesLine(pick.want, reader));
       // The focus waits on the dot, which opens the result's card once it is converted.
       closeRegionMenu(true);
+      // The kind chosen is the Select bar's next one-tap convert, on every device.
+      rememberKind(pick.want);
       void convert(r.id, pick.want);
+      afterSelectAction();
     });
-    // Where the picture goes, high: the model; OpenRouter and the companies behind a closed "Where it goes".
+    // Where the picture goes, high: the model and what one read costs, before converting; OpenRouter and the companies
+    // behind a closed "Where it goes".
     const goes = routeApart(goesLine(pick.want, reader));
-    parts.push(list, go, el("p", { class: "goes", text: goes.head, attrs: { id: "region-menu-goes" } }), ...(goes.route !== null ? [routeDetails(goes.route)] : []));
+    const lines = reader?.ready && readerPrice !== null ? sheetLines(pick.want, readerPrice) : null;
+    const said = lines === null ? [el("p", { class: "goes", text: goes.head, attrs: { id: "region-menu-goes" } })] : [el("p", { class: "goes price", text: lines.price, attrs: { id: "region-menu-price" } }), el("p", { class: "goes", text: lines.goes, attrs: { id: "region-menu-goes" } })];
+    if (lines !== null) go.setAttribute("aria-describedby", "region-menu-price region-menu-goes");
+    parts.push(list, go, ...said, ...(goes.route !== null ? [routeDetails(goes.route)] : []));
   }
   // The tutor is reached from here too, so a section not converted yet still says calmly what to do first; then
   // Remove, in red, as on the card. Rows with an icon each, as the card's list.
@@ -1914,7 +1940,9 @@ function setShow(id: string, m: ShowMode, focusAct: string): void {
   void putRegion(next);
   renderOverlay();
   // The pressed control keeps the focus; the view stays where it is (the card is on the screen, card-layout.ts wideCardSpot).
-  cards.get(id)?.el.querySelector<HTMLButtonElement>('[data-act="' + focusAct + '"]')?.focus({ preventScroll: true });
+  paintFrameSwitch();
+  if (!frameSwitch.hidden) frameSwitch.querySelector<HTMLButtonElement>('[data-act="' + focusAct + '"]')?.focus({ preventScroll: true });
+  else cards.get(id)?.el.querySelector<HTMLButtonElement>('[data-act="' + focusAct + '"]')?.focus({ preventScroll: true });
   announce(name + ": " + (m === "ink" ? "your ink." : m === "result" ? "the result in place of your ink." : m === "hand" ? "written in your hand." : "your ink and the result side by side."));
 }
 
@@ -1930,11 +1958,108 @@ function knowHand(): void {
     });
 }
 
-/** The card's one view switch, in the order the person meets them: Typed · My ink · Both · In my hand. */
+/** The frame's one view switch, in the order the person meets them: Typed · My ink · Both · In my hand. */
 const VIEW_ORDER: readonly ShowMode[] = ["result", "ink", "both", "hand"];
+
+/** The views a converted section offers, in that order: ink only while it is kept, "In my hand" once a hand is stored. */
+function viewsOf(r: Region): ShowMode[] {
+  const mode = showOf(r);
+  const offered = showChoices(r).filter((m) => (m === "ink" || m === "both" ? r.inkRemoved === undefined : m === "hand" ? handStored === true || mode === "hand" : true));
+  return VIEW_ORDER.filter((m) => offered.includes(m));
+}
+
+/**
+ * The compact switch on a converted section's frame (Typed · My ink · Both · In my hand): it shows with the frame, when
+ * the section is picked by a tap (a finger's, or the Pencil's in Select), selected alone, or its card is open. One
+ * more tap shows it another way. Just above the frame's top left, or under the frame when there is no room above.
+ */
+const frameSwitch = el("div", { class: "seg view-seg frame-switch", attrs: { role: "group", id: "frame-switch" } });
+frameSwitch.hidden = true;
+/** The section whose frame shows the switch, or null. */
+function switchFor(): Region | null {
+  const one = selSections.size === 1 && selected.size === 0 ? [...selSections][0]! : null;
+  const id = chosenSection ?? one ?? cardFor;
+  const r = id === null ? undefined : regions.get(id);
+  return r !== undefined && r.state === "converted" && r.result !== undefined && r.conflict === undefined && viewsOf(r).length > 1 ? r : null;
+}
+function paintFrameSwitch(): void {
+  const r = switchFor();
+  if (r === null) {
+    if (!frameSwitch.hidden && frameSwitch.contains(document.activeElement)) canvasEl.focus();
+    frameSwitch.hidden = true;
+    delete frameSwitch.dataset.region;
+    return;
+  }
+  const mode = showOf(r);
+  const kind = r.result!.kind;
+  const sig = r.id + "|" + mode + "|" + viewsOf(r).join(",") + "|" + kind;
+  frameSwitch.dataset.region = r.id;
+  if (frameSwitch.dataset.sig !== sig) {
+    frameSwitch.dataset.sig = sig;
+    frameSwitch.setAttribute("aria-label", "Show " + nameOf(r) + " as");
+    frameSwitch.replaceChildren(
+      ...viewsOf(r).map((m) => {
+        const on = mode === m;
+        const b = el("button", { text: viewWord(m, kind), attrs: { type: "button", "aria-pressed": String(on), "data-act": "show-" + m } });
+        // Each is a toggle (aria-pressed): pressed again, the view goes back to the typed result.
+        b.addEventListener("click", () => {
+          if (!on) setShow(r.id, m, "show-" + m);
+          else if (m !== "result") setShow(r.id, "result", "show-result");
+        });
+        return b;
+      }),
+    );
+  }
+  if (!frameSwitch.isConnected) overlay.append(frameSwitch);
+  frameSwitch.hidden = false;
+  placeFrameSwitch();
+}
+/** Where the frame's switch is, in the overlay's pixels (from its placed transform). */
+function frameSwitchBox(): Box | null {
+  const m = /translate\(([-\d.]+)px,([-\d.]+)px\)/.exec(frameSwitch.style.transform);
+  if (m === null) return null;
+  return { x: Number(m[1]), y: Number(m[2]), w: frameSwitch.offsetWidth, h: frameSwitch.offsetHeight };
+}
+function placeFrameSwitch(): void {
+  const id = frameSwitch.dataset.region;
+  const r = id === undefined ? undefined : regions.get(id);
+  if (frameSwitch.hidden || r === undefined) return;
+  const { width, height } = size();
+  const sec = screenBox(r);
+  const w = frameSwitch.offsetWidth || 240;
+  const h = frameSwitch.offsetHeight || 44;
+  // Above the frame, clear of its dot at the top right; under it when the top of the screen is too near.
+  // Above, its right edge stops short of the dot (just outside the frame's top right), so both can be pressed; where
+  // that leaves no room (a narrow section, the top of the screen), it goes under the frame.
+  const above = sec.y - h - 10;
+  const dotLeft = sec.x + sec.w - DOT_IN;
+  const xAbove = Math.min(sec.x, dotLeft - 8 - w);
+  // Above only while it stays over its own section (a little overhang at most): hung far to the left it reads as
+  // belonging to nothing.
+  const fitsAbove = above >= 8 && xAbove >= 8 && xAbove >= sec.x - 24;
+  const y = fitsAbove ? above : Math.min(height - h - 8, sec.y + sec.h + 18);
+  const x = clampN(fitsAbove ? xAbove : sec.x, 8, Math.max(8, width - w - 8));
+  frameSwitch.style.transform = "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px)";
+}
 function viewWord(m: ShowMode, kind: RegionResult["kind"]): string {
   if (m === "result") return kind === "image" ? "Picture" : kind === "graph" ? "Diagram" : "Typed";
   return m === "ink" ? "My ink" : m === "both" ? "Both" : "In my hand";
+}
+
+/** The card's actions whose one-line hint has been used up (pressed once): kept on this device. */
+const CARD_HINTS_KEY = "lara-card-hints-used";
+const hintsUsed = (): string[] => {
+  const v = safeJson(localGet(CARD_HINTS_KEY));
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+};
+/** The one-line hint under "Ask about this" or "Explain this to me", until that action is first used; null after. */
+function cardHint(act: "ask" | "explain", region: string, words: string): HTMLElement | null {
+  if (hintsUsed().includes(act)) return null;
+  return el("span", { class: "small muted card-hint", text: words, attrs: { id: "hint-" + act + "-" + region } });
+}
+function hintUsed(act: "ask" | "explain"): void {
+  const now = hintsUsed();
+  if (!now.includes(act)) localSet(CARD_HINTS_KEY, JSON.stringify([...now, act]));
 }
 
 /** One row of the card's plain list: an icon and a word, 44 points high; a link when it leads to another page. */
@@ -1962,22 +2087,8 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
     card.append(conflictBox(r, r.conflict.versions));
     return { card, plate: null };
   }
-  const offered = showChoices(r).filter((m) => (m === "ink" || m === "both" ? r.inkRemoved === undefined : m === "hand" ? handStored === true || mode === "hand" : true));
-  const views = VIEW_ORDER.filter((m) => offered.includes(m));
-  if (views.length > 1) {
-    const seg = el("div", { class: "seg view-seg", attrs: { role: "group", "aria-label": "Show " + name + " as" } });
-    for (const m of views) {
-      const on = mode === m;
-      const b = el("button", { text: viewWord(m, res.kind), attrs: { type: "button", "aria-pressed": String(on), "data-act": "show-" + m } });
-      // Each is a toggle (aria-pressed): pressed again, the view goes back to the typed result.
-      b.addEventListener("click", () => {
-        if (!on) setShow(r.id, m, "show-" + m);
-        else if (m !== "result") setShow(r.id, "result", "show-result");
-      });
-      seg.append(b);
-    }
-    card.append(el("div", { class: "result-head" }, [seg]));
-  }
+  // How it shows (Typed · My ink · Both · In my hand) is the switch on its frame (frameSwitch), one tap from a tap on
+  // the section: the card does not say it again.
 
   // The result is on the paper, in place of the ink or just under it, with no card round it; the card keeps only the controls, so nothing shows twice.
   let plate: HTMLElement | null = null;
@@ -2100,11 +2211,21 @@ function resultCard(r: Region): { card: HTMLElement; plate: HTMLElement | null }
     e.firstElementChild!.addEventListener("click", () => openEditor(r, card, field ?? "", null));
     rows.push(e);
   }
-  const ask = cardRow("ask", "Ask about this", "ask", { "aria-label": "Ask the tutor about " + name });
-  ask.firstElementChild!.addEventListener("click", () => openNoteTutor(r.id));
+  // Each says in one line what it does until it is first used (cardHint), then only its words.
+  const askHint = cardHint("ask", r.id, "The tutor answers beside the page, from this section's text.");
+  const ask = cardRow("ask", "Ask about this", "ask", { "aria-label": "Ask the tutor about " + name, ...(askHint ? { "aria-describedby": askHint.id } : {}) }, undefined, askHint ?? undefined);
+  ask.firstElementChild!.addEventListener("click", () => {
+    hintUsed("ask");
+    openNoteTutor(r.id);
+  });
   rows.push(ask);
   const note = sectionNote(r);
-  if (note.kind === "text") rows.push(cardRow("explain", "Explain this to me", "explain", { "aria-label": "Explain " + name + " to me" }, makeHref({ note: { page, section: r.id, text: note.text } })));
+  if (note.kind === "text") {
+    const explainHint = cardHint("explain", r.id, "Makes a short explainer of it, in Explainers.");
+    const explain = cardRow("explain", "Explain this to me", "explain", { "aria-label": "Explain " + name + " to me", ...(explainHint ? { "aria-describedby": explainHint.id } : {}) }, makeHref({ note: { page, section: r.id, text: note.text } }), explainHint ?? undefined);
+    explain.firstElementChild!.addEventListener("click", () => hintUsed("explain"));
+    rows.push(explain);
+  }
   const made = noteExplainers(explainerGraph, page, r.id);
   const count = explainersCount(made.length);
   // One opens at once; several are listed by title. A title's formulas are said in words in a name, never raw LaTeX.
@@ -2238,7 +2359,8 @@ function openEditor(r: Region, card: HTMLElement, value: string, doubt: number |
   }
   const typed = isTextBlock(r);
   if (typed && input instanceof HTMLTextAreaElement) form.append(el("div", { class: "row" }, [highlightButton(input)]), el("p", { class: "note", text: TYPED_MATH_NOTE }));
-  // A typed block takes speech too: the words land at the caret.
+  // Any text section being edited takes speech too (Lära's listening, as Settings › Speech says): the words land at the caret.
+  const spoken = typed || (r.result?.kind === "text" && doubt === null);
   let mic: SpeechButton | null = null;
   // Asked once, beside the editor: it never stops the save, and no answer sends no reason.
   const why = typed || r.strokeIds.length === 0 || !(r.result?.kind === "text" || r.result?.kind === "latex") ? null : reasonAsk(id);
@@ -2250,7 +2372,7 @@ function openEditor(r: Region, card: HTMLElement, value: string, doubt: number |
   const cancel = el("button", { text: "Cancel", attrs: { type: "button" } });
   const saveRow = el("div", { class: "row" }, [save, cancel]);
   form.append(saveRow);
-  if (typed && input instanceof HTMLTextAreaElement) mic = mountSpeechButton(input, { before: save, after: saveRow, context: pageText });
+  if (spoken && input instanceof HTMLTextAreaElement) mic = mountSpeechButton(input, { before: save, after: saveRow, context: pageText });
   const done = (): void => {
     editing = null;
     mic?.dispose();
@@ -3124,6 +3246,23 @@ const selectBack = must<HTMLButtonElement>("#select-back");
 const selectMore = must<HTMLButtonElement>("#select-more");
 let selectMoreOpen = false;
 const selectConvert = must<HTMLButtonElement>("#select-section");
+/** Beside the primary, its chevron: "Other kinds" opens the sheet (Text, LaTeX, Lean, Graph, Picture, Let Lära choose). */
+const selectKinds = must<HTMLButtonElement>("#select-kinds");
+
+/**
+ * An action taken in Select is done: the tool goes back to the one in hand before Select (the pen), unless Select was
+ * picked twice to stay (convert-direct.ts toolAfterAction).
+ */
+function afterSelectAction(): void {
+  const next = toolAfterAction({ tool, stay: selectStay, before: beforeSelect });
+  if (next !== tool) setTool(next);
+}
+
+/** The kind the person chose in the sheet, kept with the writing settings for every device and section. */
+function rememberKind(want: Want): void {
+  if (writingNow.convertKind === want) return;
+  keepWriting({ ...writingStore.now(), convertKind: want }, { said: () => undefined });
+}
 
 /** A box dragged with Select over nothing: it offers Type here and Guides (selectArea, below). */
 let selectArea: { x: number; y: number; w: number; h: number } | null = null;
@@ -3218,8 +3357,9 @@ must<HTMLButtonElement>("#select-duplicate").addEventListener("click", () => {
   movingTurn = true;
   void agentUi.pageTurn({ do: "duplicate", items: selectionRefs(), dx, dy }, words).then((kept) => {
     movingTurn = false;
-    // The copies are the selection now: a drag moves them off the originals.
+    // The copies are the selection now: a drag moves them off the originals. Unless Select stays, the pen comes back.
     if (kept) setSelection([], [...regions.keys()].filter((id) => !before.has(id)));
+    afterSelectAction();
     redraw();
   });
 });
@@ -3234,6 +3374,7 @@ must<HTMLButtonElement>("#select-delete").addEventListener("click", () => {
     movingTurn = true;
     setSelection([]);
     canvasEl.focus();
+    afterSelectAction();
     void agentUi.pageTurn({ do: "remove", items: refs }, words).then(() => {
       movingTurn = false;
       redraw();
@@ -3247,6 +3388,7 @@ must<HTMLButtonElement>("#select-delete").addEventListener("click", () => {
   setSelection([]);
   for (const id of secs) void removeRegion(id, true);
   canvasEl.focus();
+  afterSelectAction();
   announce(secs.length > 0 ? selectionWords(secs.length, n).replace(/ selected$/u, "") + " deleted. Undo brings back the ink." : n + (n === 1 ? " stroke deleted." : " strokes deleted.") + " Undo brings it back.");
 });
 /** One selected stroke for another, in one undoable step, the new one left selected. */
@@ -3280,6 +3422,20 @@ selectConvert.addEventListener("click", () => {
   const box = selectionBox();
   const ids = [...selected];
   if (!box) return;
+  // Straight to the kind last chosen; the first time ever (none chosen yet) the sheet opens to choose one.
+  const direct = convertPrimary(writingNow.convertKind ?? null).direct;
+  setSelection([]);
+  if (direct === null) return void makeRegion({ rect: box }, ids, true);
+  void makeRegion({ rect: box }, ids, false).then((r) => {
+    if (r === null) return;
+    void convert(r.id, direct);
+    afterSelectAction();
+  });
+});
+selectKinds.addEventListener("click", () => {
+  const box = selectionBox();
+  const ids = [...selected];
+  if (!box || ids.length === 0) return;
   setSelection([]);
   void makeRegion({ rect: box }, ids, true);
 });
@@ -3489,6 +3645,7 @@ function finish(l: Live, stroke: Stroke, original: Stroke | undefined): void {
       }
       commitInk(kept, original);
       guides.inkWritten(kept);
+      lastInk = strokesBox([kept]) ?? lastInk;
       return;
     }
     case "erase":
@@ -3562,9 +3719,9 @@ let fingerStroke = false;
 const recentInk = createRecentStrokes();
 const core = createCaptureCore({
   style: () => {
-    const base = canvasStyle(tool, view.scale, snapOn, { color: inkPick.stroke, widthFactor: widthPick.factor });
-    // The Pen writes as the pen profile says (tip, width), the same one training uses.
-    const own = tool === "pen" ? { ...base, ...penStyle(penNow, widthPick.factor, view.scale) } : base;
+    const base = canvasStyle(tool, view.scale, snapOn, { color: inkPick.stroke, widthFactor: 1 });
+    // The Pen writes as the pen profile says (tip, width), the same one training uses: nothing multiplies its width.
+    const own = tool === "pen" ? { ...base, ...penStyle(penNow, 1, view.scale) } : base;
     return fingerStyle(own, fingerStroke);
   },
   context: recentInk,
@@ -4197,6 +4354,14 @@ document.addEventListener("keydown", (e) => {
       return;
     }
   }
+  if (e.key === "Enter" && onCanvas(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey && tool === "select" && selected.size === 0 && selSections.size === 0) {
+    // Select by keys: a box at the middle of the view, whose bar offers Type here and Guides (Tab reaches it).
+    e.preventDefault();
+    const c = viewCentre(view, size());
+    const half = { w: 160 / view.scale, h: 90 / view.scale };
+    setSelectArea({ x: c.x - half.w, y: c.y - half.h, w: 2 * half.w, h: 2 * half.h });
+    return;
+  }
   if (e.key === "Enter" && onCanvas(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey && (tool === "section" || tool === "portal" || tool === "text")) {
     e.preventDefault();
     if (tool === "portal") return void portalTap(viewCentre(view, size()));
@@ -4252,8 +4417,11 @@ const TOOL_ICONS: Readonly<Record<CanvasTool, IconName>> = { pen: "pen", eraser:
 function setTool(next: CanvasTool, words = true): void {
   const was = tool;
   if (next !== tool) previousTool = tool;
+  if (next === "select" && was !== "select") beforeSelect = was;
+  if (next !== "select") selectStay = false;
   tool = next;
   for (const b of toolButtons) b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
+  paintPillNames();
   if (tool !== "select") setSelection([]);
   if (tool !== "section" && keyRect) {
     keyRect = null;
@@ -4320,7 +4488,12 @@ function toolButton(t: CanvasTool, inPill: boolean): HTMLButtonElement {
       : el("button", { class: "tool", attrs: { type: "button", "data-tool": t, "aria-pressed": String(tool === t) } }, [canvasIcon(TOOL_ICONS[t]), TOOL_NAMES[t]]);
   b.addEventListener("click", () => {
     if (b.getAttribute("aria-disabled") === "true") return say(t === "portal" && support === "unreachable" ? "Portals wait until Lära on your Mac answers." : "Sections, portals and text blocks need a newer Lära on your Mac.");
-    setTool(t);
+    // Select picked again while in hand stays in hand after each action, until another tool is picked.
+    if (t === "select" && tool === "select") {
+      selectStay = !selectStay;
+      paintPillNames();
+      announce(selectStay ? "Select stays on until you pick another tool." : "Select goes back to your pen after each action.");
+    } else setTool(t);
     // A tool picked in the menu goes back to the page at once.
     if (!inPill) shell.close();
   });
@@ -4339,16 +4512,20 @@ function undoRedo(kind: "undo" | "redo", inPill: boolean): HTMLButtonElement {
   return b;
 }
 
-// Behind More, "Write with": the Pen, the Eraser and Select only while the tools are not on the page (the pill holds
-// them then: one control for one thing); then Text, Portal and Dictate here, which the pill does not hold.
+// Behind More, "Write with": the Pen, the Eraser, Select and Text only while the tools are not on the page (the pill
+// holds them then: one control for one thing); then Portal, which the pill does not hold.
 const toolGrid = el("div", { class: "tools", attrs: { role: "group", "aria-label": "Tool" } }, (["pen", "eraser", "select"] as const).map((t) => toolButton(t, false)));
-// "Dictate here": a text box at the middle of the view, listening at once.
-const dictateHere = el("button", { class: "btn", attrs: { type: "button", id: "dictate-here" } }, [micIcon(), "Dictate here"]);
+/** Where a typed box opens from the pill's Text or Dictate: under the last ink written, when it is in view; else the middle of the view. */
+const typeHere = (): { x: number; y: number } => typeSpot(lastInk, visibleRect(view, size()), viewCentre(view, size()), 16 / view.scale);
+// "Dictate", on the menu's first level while the tools are off the page: a text box where the pen was, listening at once.
+// With the tools on the page the pill's Text opens the same box, with its mic: two taps either way.
+const dictateHere = el("button", { class: "btn", attrs: { type: "button", id: "dictate-here" } }, [micIcon(), "Dictate"]);
 dictateHere.addEventListener("click", () => {
   shell.close();
-  openTextAt(viewCentre(view, size()))?.start();
+  openTextAt(typeHere())?.start();
 });
-const editRow = el("div", { class: "btns write-btns" }, [toolButton("text", false), toolButton("portal", false), dictateHere]);
+const menuText = toolButton("text", false);
+const editRow = el("div", { class: "btns write-btns" }, [menuText, toolButton("portal", false)]);
 
 function pickInk(id: string): void {
   inkPick = inkChoice(id);
@@ -4481,7 +4658,7 @@ const measuresList = el("dl", { class: "dl", attrs: { id: "measures-list" } });
 // Shown while Settings › Advanced › Show measures is on.
 const measuresBox = el("section", { attrs: { id: "measures", "aria-label": "Measures" } }, [el("h3", { class: "sect-h", text: "Measures" }), measuresList]);
 measuresBox.hidden = true;
-// Fingers (finger-switches.ts, the same view as Settings › Pen and fingers), clean-up and how much ink is kept: in the
+// Fingers (finger-switches.ts, the same view as Settings › Pen and fingers), clean-up and the pen's detail: in the
 // one "Pen and fingers" row (below), with the pen.
 const fingerUi = mountFingerSwitches(
   {
@@ -4501,7 +4678,8 @@ const fingerUi = mountFingerSwitches(
 const fingerSets = el("div", { class: "body sets finger-sets", attrs: { id: "settings", role: "group", "aria-label": "Fingers and ink" } }, [
   ...fingerUi.rows,
   setRow("Hold to clean up", "Hold the pen still at the end of a line or shape; writing is never changed", (t, n) => switchButton("snap-shapes", t, n)).row,
-  setRow("How much ink is kept", null, () => selectOf("ink-level", [["least", "Less"], ["default", "Default"], ["full", "Everything the pen gives"]]), true).row,
+  // How finely the pen's readings are kept (canvas-keeper.ts): named apart from Storage's kept original ink.
+  setRow("Pen detail", null, () => selectOf("ink-level", [["least", "Less"], ["default", "Default"], ["full", "Everything the pen gives"]]), true).row,
   measuresBox,
 ]);
 
@@ -4527,6 +4705,7 @@ shell.tools(
       el("li", {}, [newPage]),
       el("li", { attrs: { "data-pill-off": "" } }, [toolButton("section", false)]),
       el("li", { attrs: { "data-pill-off": "" } }, [el("div", { class: "btns undo-row" }, [undoRedo("undo", false), undoRedo("redo", false)])]),
+      el("li", { attrs: { "data-pill-off": "" } }, [dictateHere]),
       el("li", {}, [paperMore]),
       el("li", {}, [agentButton]),
       el("li", {}, [notebookMore]),
@@ -4575,11 +4754,19 @@ function paintPaper(): void {
   paperForNewButton.setAttribute("aria-disabled", String(same));
 }
 
-// The pill on the page: Pen, Eraser and Select, then Undo and Redo; a tap on the Pen or the Eraser
-// again opens its panel (tip, width, colour; size), and the grip moves the pill (pill-pops.ts, below).
+// The pill on the page: Pen, Eraser, Select and Text, then Undo and Redo; a tap on the Pen or the Eraser
+// again opens its panel (tip, width, colour; size), and the grip moves the pill (pill-pops.ts, below). Text ("Aa")
+// opens a typed box where the pen was, with its mic: two taps to dictate.
 const pill = must<HTMLElement>("#toolpill");
+const pillText = el("button", { class: "tool pill-text", attrs: { type: "button", id: "pill-text", "aria-label": "Text", "aria-describedby": "pill-text-help" } }, [el("span", { class: "aa", text: "Aa", attrs: { "aria-hidden": "true" } })]);
+pillText.addEventListener("click", () => {
+  if (tool === "select") setSelection([]);
+  openTextAt(typeHere());
+});
 pill.append(
   ...(["pen", "eraser", "select"] as const).map((t) => toolButton(t, true)),
+  pillText,
+  el("p", { class: "sr", text: "Type here, where the pen was. Its box has a mic for Lära's listening.", attrs: { id: "pill-text-help" } }),
   el("span", { class: "sep", attrs: { "aria-hidden": "true" } }),
   undoRedo("undo", true),
   undoRedo("redo", true),
@@ -4601,6 +4788,8 @@ function applyMode(): void {
   // Convert…, does it), Undo and Redo, the Pen, Eraser and Select, and the Pen row (the pill's Pen panel reaches it).
   for (const n of document.querySelectorAll<HTMLElement>("[data-pill-off]")) n.hidden = pageTools;
   toolGrid.hidden = pageTools;
+  // The pill's Text does what the menu's Text and Dictate do: the menu says neither again.
+  menuText.hidden = pageTools;
   paintPenRow();
   if (!pill.hidden) requestAnimationFrame(() => placePill(keptPillAt(), false));
   must<HTMLElement>("#app").classList.toggle("pill-on", pageTools);
@@ -4969,6 +5158,7 @@ async function loadReader(): Promise<void> {
   if (!ok(answer)) return;
   const r = parseOpenness(answer.body).reader;
   reader = r === null ? null : r.ready ? { ready: true, name: readerName(r) } : { ready: false, why: r.why };
+  readerPrice = r !== null && r.ready ? { model: modelWords(r.model), perRead: r.perRead ?? { kind: "unknown" } } : null;
   if (menuFor !== null) fillRegionMenu(menuFor);
   renderOverlay();
 }
@@ -5355,6 +5545,8 @@ function writingChanged(): void {
   writingNow = writingStore.now();
   penNow = writingNow.pen;
   penWordsEl.textContent = penWords(penNow);
+  paintPillNames();
+  paintSelectBar();
   if (penMore.open) penView.show();
 }
 
@@ -5362,22 +5554,24 @@ function writingChanged(): void {
 const penSaid = writingOffer(writingStore, () => writingChanged());
 const penBody = el("div", { class: "body nb-pen", attrs: { id: "nb-pen" } });
 const penWordsEl = el("span", { class: "muted small" });
-// Its colour too: with the tools off the page this row is the one place for the pen (the pill's Pen panel holds it otherwise).
-const penColours = el(
-  "div",
-  { class: "swatches", attrs: { role: "group", "aria-label": "Ink colour" } },
-  INK_CHOICES.map((c) => {
-    const b = el("button", { class: "sw", attrs: { type: "button", "data-ink": c.id, "aria-pressed": "false", "aria-label": c.label } }, [el("i")]);
-    b.addEventListener("click", () => pickInk(c.id));
-    return b;
-  }),
-);
-const penMore = el("details", { class: "more", attrs: { id: "pen-more" } }, [el("summary", {}, [canvasIcon("pen"), el("span", { class: "t" }, [el("b", { text: "Pen and fingers" }), penWordsEl])]), el("div", { class: "body" }, [penColours]), penBody, fingerSets]);
+// The ink's colour is set in one place, the Pen panel: this row opens that same panel (colour, tip and width).
+const penPanelOpen = el("button", { class: "btn", attrs: { type: "button", id: "pen-panel-open", "aria-haspopup": "dialog", "aria-controls": "pen-pop" } }, [canvasIcon("pen", true), "Colour, tip and width"]);
+penPanelOpen.addEventListener("click", () => openPenPanel());
+const penMore = el("details", { class: "more", attrs: { id: "pen-more" } }, [el("summary", {}, [canvasIcon("pen"), el("span", { class: "t" }, [el("b", { text: "Pen and fingers" }), penWordsEl])]), el("div", { class: "body btns" }, [penPanelOpen]), penBody, fingerSets]);
 const penRow = el("li", {}, [penMore]);
-/** The Pen row shows in More with the tools off the page, or once the pill's "All pen settings" opened it. */
+/** The Pen and fingers row shows in More always, with the tools on the page or off (the pill's "All pen settings" opens it too). */
 function paintPenRow(): void {
-  penRow.hidden = pageTools && !penMore.open;
+  penRow.hidden = false;
 }
+/** The Pen panel (colour, tip and width), from ≡ › More › Pen and fingers: beside the pill's Pen, or the ≡ button with the pill off. */
+function openPenPanel(): void {
+  shell.close();
+  if (tool !== "pen") setTool("pen", false);
+  const from = pill.hidden ? menuButton : (pill.querySelector<HTMLElement>('[data-tool="pen"]') ?? menuButton);
+  eraserPop.close(false);
+  penPop.open(from);
+}
+
 /** "All pen settings" in the pill's Pen panel: the menu opens at More › Pen. */
 function openPenRow(): void {
   penPop.close(false);
@@ -5407,9 +5601,11 @@ const penView = mountPen(penBody, {
       writingNow = writingStore.now();
       penNow = writingNow.pen;
       penWordsEl.textContent = penWords(penNow);
+      paintPillNames();
     });
     penNow = p;
     penWordsEl.textContent = penWords(p);
+    paintPillNames();
   },
   below: penSaid.element,
 });
@@ -5484,7 +5680,7 @@ function placeTopMenu(m: HTMLElement, id: string): void {
   m.style.transform = "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px)";
 }
 
-// Temporary guides (guides-view.ts): asked for from ≡ › Paper.
+// Temporary guides (guides-view.ts): asked for from the Select bar's Guides.
 const guides = mountGuides({
   overlay,
   toCanvas: (x, y) => toCanvas(view, sheet.onSheet(x, y)),
@@ -5499,14 +5695,8 @@ const guides = mountGuides({
   nudge: (strokes, move) => nudgeStrokes(strokes, move),
   focusCanvas: () => canvasEl.focus(),
 });
-const guidesButton = el("button", { class: "btn", attrs: { type: "button", id: "guides-ask", "aria-describedby": "guides-note" } }, [canvasIcon("guides", true), "Guides for a part"]);
-guidesButton.addEventListener("click", (e) => {
-  shell.close();
-  // A key's click places the box at the middle of the view; a pointer's asks for a drag.
-  if (e.detail === 0) void guides.placeAtCentre();
-  else guides.ask();
-});
-paperMore.querySelector(".body")?.append(el("div", { class: "btns guides-row" }, [guidesButton, el("span", { class: "small muted", text: "Lines, a grid or dots in one box, gone when you are done. Never part of the page.", attrs: { id: "guides-note" } })]));
+// Guides for a part are the Select bar's (a box over ink or over nothing, or Enter in Select by keys); the whole page's
+// ruling is Paper's. One place for each.
 
 
 // ---- the tool pill's panels, the sizes, the precise eraser, the selection's bar (one block, for the merge) ----
@@ -5527,14 +5717,30 @@ let eraserLive: number | null = null;
 const penOffer = writingOffer(writingStore, () => writingChanged());
 const eraserOffer = writingOffer(writingStore, () => writingChanged());
 
+/**
+ * An old line width this device still keeps (the menu's Fine or Bold, which no control sets any more) is folded into
+ * the pen's own width once, so the line does not change thickness under the person; then it is forgotten. Only with
+ * the Mac's settings read, so the pen it folds into is the shared one.
+ */
+function foldKeptWidth(): void {
+  const kept = localGet(WIDTH_KEY);
+  if (kept === null) return;
+  const folded = foldOldWidth(kept, writingStore.now().pen);
+  localSet(WIDTH_KEY, null);
+  if (folded !== null) keepWriting({ ...writingStore.now(), pen: folded }, penOffer);
+}
+
 /** Keeps a change to how the person writes, and says what it did in the panel it came from. */
 function keepWriting(next: Writing, said: { said(s: WritingSaid): void }): void {
   writingNow = next;
+  paintPillNames();
   void writingStore.set(next).then((s: WritingSaid) => {
     said.said(s);
     writingNow = writingStore.now();
     penNow = writingNow.pen;
     penWordsEl.textContent = penWords(penNow);
+    paintPillNames();
+    paintSelectBar();
   });
 }
 
@@ -5544,13 +5750,14 @@ const penPopBodyEl = penPopBody({
     penNow = p;
     penWordsEl.textContent = penWords(p);
     if (tool !== "pen") setTool("pen", false);
+    paintPillNames();
     if (done) keepWriting({ ...writingStore.now(), pen: p }, penOffer);
   },
   inks: INK_CHOICES,
   ink: () => inkPick.id,
   pickInk,
-  // The pen's line on the glass: its width times the width chosen in the menu.
-  linePx: (pt) => pxOfPt(pt) * widthPick.factor,
+  // The pen's line on the glass: its width, as training draws it.
+  linePx: (pt) => pxOfPt(pt),
   said: penOffer.element,
   more: () => openPenRow(),
 });
@@ -5656,9 +5863,33 @@ function keptPillAt(): { x: number; y: number } | null {
   }
 }
 let gripDrag: { id: number; dx: number; dy: number } | null = null;
+/** Whether the last press on the grip moved the tools: a press that did not is a tap, which says how to move them. */
+let gripMoved = false;
+const gripTip = el("p", { class: "pill-tip", text: "Drag here to move the tools. Arrow keys move them too.", attrs: { id: "pill-grip-tip" } });
+gripTip.hidden = true;
+app.append(gripTip);
+const hideGripTip = (): void => {
+  gripTip.hidden = true;
+};
+grip.addEventListener("click", () => {
+  if (gripMoved) {
+    gripMoved = false;
+    return;
+  }
+  // Beside the grip, on the side with room; it goes at the next press anywhere.
+  const a = app.getBoundingClientRect();
+  const g = grip.getBoundingClientRect();
+  gripTip.hidden = false;
+  const w = gripTip.offsetWidth;
+  const right = g.right - a.left + 8 + w <= a.width - 8;
+  Object.assign(gripTip.style, { left: (right ? g.right - a.left + 8 : Math.max(8, g.left - a.left - 8 - w)) + "px", top: Math.max(8, g.top - a.top) + "px" });
+  announce(gripTip.textContent ?? "");
+  addEventListener("pointerdown", hideGripTip, { once: true, capture: true });
+});
 grip.addEventListener("pointerdown", (e) => {
   const r = pill.getBoundingClientRect();
   gripDrag = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
+  gripMoved = false;
   try {
     grip.setPointerCapture(e.pointerId);
   } catch {
@@ -5668,6 +5899,8 @@ grip.addEventListener("pointerdown", (e) => {
 });
 grip.addEventListener("pointermove", (e) => {
   if (gripDrag?.id !== e.pointerId) return;
+  gripMoved = true;
+  hideGripTip();
   const a = app.getBoundingClientRect();
   placePill({ x: e.clientX - a.left - gripDrag.dx, y: e.clientY - a.top - gripDrag.dy }, false);
 });
@@ -5690,11 +5923,52 @@ grip.addEventListener("keydown", (e) => {
   const a = app.getBoundingClientRect();
   const r = pill.getBoundingClientRect();
   placePill({ x: r.left - a.left + d[0]!, y: r.top - a.top + d[1]! }, true);
+  hideGripTip();
 });
 placePill(keptPillAt(), false);
 addEventListener("resize", () => placePill(keptPillAt(), false));
 
 pillReady = true;
+
+/**
+ * The pill's buttons say what is in hand, as the walk's do (hand-walk-tools.ts): the Pen shows its tip's icon and
+ * is named by it ("Pen: pencil"); the Eraser's name says its way ("Eraser: precise"); Select picked again to stay
+ * shows a lock and says so ("Select, stays on"). The menu's Select with the tools off the page too.
+ */
+function paintPillNames(): void {
+  if (!pillReady) return;
+  const penB = pill.querySelector<HTMLButtonElement>('[data-tool="pen"]');
+  const tip = penNow.tip;
+  if (penB !== null && penB.dataset.tip !== tip) {
+    penB.replaceChildren(tipIcon(tip));
+    penB.dataset.tip = tip;
+  }
+  penB?.setAttribute("aria-label", "Pen: " + TIP_WORDS[tip].toLowerCase());
+  pill.querySelector('[data-tool="eraser"]')?.setAttribute("aria-label", "Eraser: " + (writingNow.eraserMode === "precise" ? "precise" : "whole strokes"));
+  const stay = selectStay && tool === "select";
+  for (const b of document.querySelectorAll<HTMLElement>('[data-tool="select"]')) {
+    b.toggleAttribute("data-stay", stay);
+    if (b.closest("#toolpill") !== null) b.setAttribute("aria-label", stay ? "Select, stays on" : "Select");
+    else if (stay) b.setAttribute("aria-label", "Select, stays on");
+    else b.removeAttribute("aria-label");
+  }
+}
+// A small lock on Select, shown while it stays (canvas.css [data-stay]).
+for (const b of document.querySelectorAll<HTMLElement>('[data-tool="select"]')) b.append(lockGlyph());
+function lockGlyph(): SVGSVGElement {
+  const NS = "http://www.w3.org/2000/svg";
+  const s = document.createElementNS(NS, "svg");
+  s.setAttribute("class", "lock");
+  s.setAttribute("viewBox", "0 0 12 12");
+  s.setAttribute("aria-hidden", "true");
+  const body = document.createElementNS(NS, "rect");
+  for (const [k, v] of [["x", "2"], ["y", "5.5"], ["width", "8"], ["height", "5.5"], ["rx", "1.2"]]) body.setAttribute(k!, v!);
+  const arc = document.createElementNS(NS, "path");
+  arc.setAttribute("d", "M4 5.5V4a2 2 0 0 1 4 0v1.5");
+  s.append(arc, body);
+  return s;
+}
+paintPillNames();
 
 /**
  * At rest the pill covers no writing: when the paper moves under it, or a result lands there, and the other side of
@@ -5816,9 +6090,15 @@ function paintSelectBar(): void {
   // On a phone the count shows as a small badge; the words above stay for a screen reader.
   must<HTMLElement>("#select-badge").textContent = empty ? "" : String(n + m);
   selectConvert.hidden = !(ink || (sections && m === 1));
-  selectConvert.textContent = sections ? "Convert again…" : "Convert…";
+  // For ink, the primary converts straight to the kind last chosen and says it; its chevron opens the sheet.
+  const primary = convertPrimary(writingNow.convertKind ?? null);
+  selectConvert.textContent = sections ? "Convert again…" : primary.label;
+  selectConvert.setAttribute("aria-haspopup", sections || primary.direct === null ? "dialog" : "false");
+  selectKinds.hidden = !(ink && primary.direct !== null);
+  must<HTMLElement>("#select-convert-group").hidden = selectConvert.hidden;
   for (const id of ["#select-type", "#select-guides"]) must<HTMLElement>(id).hidden = !(ink || empty || (sections && m === 1));
   for (const id of ["#select-agent", "#select-delete"]) must<HTMLElement>(id).hidden = n + m === 0;
+  paintFrameSwitch();
   // A section, or a mix with one: copied where its ink is, as one step.
   must<HTMLElement>("#select-duplicate").hidden = m === 0 || agentUi === null;
   // One stroke: it can be smoothed, and one that was cleaned up or smoothed can go back to the ink as written.
@@ -5871,12 +6151,15 @@ must<HTMLButtonElement>("#select-type").addEventListener("click", () => {
   // Over ink or nothing, the text starts at the box; for a section, just under it, so the section stays as it is.
   const under = selSections.size > 0 && selected.size === 0;
   setSelection([]);
+  afterSelectAction();
   openTextAt(under ? { x: box.x, y: box.y + box.h + TYPE_UNDER_GAP } : { x: box.x, y: box.y });
 });
 must<HTMLButtonElement>("#select-guides").addEventListener("click", () => {
   const box = selectionBox();
   if (!box) return;
   setSelection([]);
+  // The guides are for writing inside: the pen comes back with them (unless Select stays).
+  afterSelectAction();
   void guides.openOver({ x: box.x, y: box.y }, { x: box.x + box.w, y: box.y + box.h });
 });
 must<HTMLButtonElement>("#select-agent").addEventListener("click", () => {
@@ -5967,6 +6250,7 @@ async function start(): Promise<void> {
     localSet(SETTINGS_KEY, JSON.stringify(settings));
     // The pen and all caps another device may have changed.
     writingChanged();
+    foldKeptWidth();
     pageTools = settings.chrome.mode === "standard" || pillByDefault();
     applyMode();
   }
@@ -6054,6 +6338,7 @@ agentUi = createAgentPage({
   picked: (id) => {
     if (chosenSection === id) return;
     chosenSection = id;
+    paintFrameSwitch();
     paintHandles();
     overlayDirty = true;
     redraw();

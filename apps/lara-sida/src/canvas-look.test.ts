@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { contrastRatio } from "@hylla-io/paj";
-import { CANVAS_TOKENS, canvasColours, cornerCode, INK_CHOICES, inkChoice, inkColour, WIDTH_CHOICES, widthChoice, ytaCorner } from "./canvas-look.ts";
+import { CANVAS_TOKENS, canvasColours, cornerCode, foldOldWidth, INK_CHOICES, inkChoice, inkColour, WIDTH_CHOICES, widthChoice, ytaCorner } from "./canvas-look.ts";
+import { DEFAULT_PEN, PEN_WIDTH } from "./pen-profile.ts";
 
 const strip = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, "");
 const laraCss = strip(await Bun.file(new URL("../site/lara.css", import.meta.url)).text());
@@ -75,4 +76,17 @@ test("an unsure word keeps its place in the text, and its target is at least 44 
   expect(after).toContain("width: max(100%, 44px)");
   expect(after).toContain("height: max(100%, 44px)");
   expect(ruleOf(canvasCss, "button.doubt")).toContain("position: relative");
+});
+
+test("an old kept line width is folded into the pen once, so the line keeps its thickness", () => {
+  // Bold drew the pen's 3 px at 1.8 times: the pen now is 5.4 px, and nothing multiplies it again.
+  expect(foldOldWidth("bold", DEFAULT_PEN)).toEqual({ ...DEFAULT_PEN, width: 5.4 });
+  expect(foldOldWidth("fine", DEFAULT_PEN)).toEqual({ ...DEFAULT_PEN, width: 1.8 });
+  // Within the pen's own range: a wide pen made bold stops at the widest; a thin one made fine at the thinnest.
+  expect(foldOldWidth("bold", { ...DEFAULT_PEN, width: 5 })?.width).toBe(PEN_WIDTH.max);
+  expect(foldOldWidth("fine", { ...DEFAULT_PEN, width: 1.5 })).toBeNull();
+  // Nothing to fold: none kept, Medium, or a value not known.
+  expect(foldOldWidth(null, DEFAULT_PEN)).toBeNull();
+  expect(foldOldWidth("medium", DEFAULT_PEN)).toBeNull();
+  expect(foldOldWidth("huge", DEFAULT_PEN)).toBeNull();
 });

@@ -124,8 +124,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "The Pencil writes, fingers move the page; two fingers undo, three redo; pinch to zoom, twist to turn.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "9e99c9951c1387f1877522ea8c2a4318df6550c2f988639f25c0336660b08bfb",
-    "estimateMs": 62769,
+    "hash": "d3c5b30d13086136fcdfe8ded84790064592e47b8bde75ede13bb89fffaa0a66",
+    "estimateMs": 63496,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -165,7 +165,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
       },
       {
         "title": "To draw with a finger, tap the Pen, then All pen settings",
-        "say": "To draw with a finger, tap the Pen, then All pen settings. Finger draws stays off until you turn it on."
+        "say": "To draw with a finger, tap the Pen, then All pen settings. Draw with a finger stays off until you turn it on."
       }
     ]
   },
@@ -276,8 +276,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "What you converted: open it, see your ink, move it, convert it again, copy or delete it.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "8b00e7768bbae2c319f1ed72e5eaab962e82880e1690a54a2f621640da79f1a7",
-    "estimateMs": 44425,
+    "hash": "2d3d5559d011e3e8ab033b608d363b9d9a919a9118b729d2272c38a2db1da5b9",
+    "estimateMs": 46244,
     "tryIt": {
       "href": "/",
       "label": "Open the Library"
@@ -308,8 +308,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "The bar offers Convert again, to read it another way. Duplicate makes a copy, just below it."
       },
       {
-        "title": "Delete takes the copy away, at once",
-        "say": "Delete takes the copy away, at once. Undo, on the tools, brings it back."
+        "title": "Loop the copy with Select, and Delete takes it away at once",
+        "say": "Loop the copy with Select, and Delete takes it away at once. Undo, on the tools, brings it back."
       }
     ]
   },
@@ -408,7 +408,7 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
     "summary": "Talk instead of typing: the words land in the box, names from your page spelled right.",
     "device": "ipad",
     "rebuilding": false,
-    "hash": "ee8ef3d6dfbf7df02b5ea6b684ff97082660dda4e5c53a08a6d2572b773ed964",
+    "hash": "204ca0b6b0cea2b3b5f90283312081d346ab20d5ec68658ec9e1eec56beec21c",
     "estimateMs": 47938,
     "tryIt": {
       "href": "/settings.html#speech-sect",
@@ -436,8 +436,8 @@ export const HELP_TUTORIALS: readonly HelpTutorial[] = [
         "say": "What it cost is said after, in the same line."
       },
       {
-        "title": "Dictate here, in the menu's More, puts a text box on the…",
-        "say": "Dictate here, in the menu's More, puts a text box on the page and listens. Stop it, and Save keeps the text on the page."
+        "title": "Text, on the tools, puts a text box on the page, and its…",
+        "say": "Text, on the tools, puts a text box on the page, and its mic listens. Stop it, and Save keeps the text on the page."
       },
       {
         "title": "In Settings, Speech lists each way to listen, each with its…",

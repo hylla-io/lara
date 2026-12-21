@@ -11,7 +11,7 @@
  * - turn: two fingers twist the page (and a plain two-finger pan does not), writing on the turned
  *   page is stored upright, a lasso and a section find that ink, two- and three-finger taps undo
  *   and redo, [ ] and backslash turn it by keys, Upright stands it up.
- * - guides: ≡ › Paper › Guides for a part: a box dragged out shows lines only inside it; the kind,
+ * - guides: Select, a box over nothing, Guides (the Select bar's: Paper rules the whole page): lines only inside it; the kind,
  *   the spacing and its handles (by keys too); "Keep my lines straight" lays a leaning line on its
  *   guide as one Undo step; Done leaves only the ink.
  * - caps: a section of all-caps ink in two sizes reads "Mixed Case"; shown in my hand, its small
@@ -208,6 +208,15 @@ async function onStage(args: { readonly touches: readonly Touch[]; readonly fram
 let nextId = 3000;
 const penAlong = (from: readonly [number, number], to: readonly [number, number], n = 16) => Array.from({ length: n + 1 }, (_, i) => ({ x: from[0] + ((to[0] - from[0]) * i) / n, y: from[1] + ((to[1] - from[1]) * i) / n, p: 0.3 + 0.4 * Math.sin((Math.PI * i) / n) }));
 const loopPoints = (loop: readonly (readonly [number, number])[]) => loop.flatMap((p, i) => (i === 0 ? [{ x: p[0], y: p[1], p: 0.5 }] : penAlong(loop[i - 1]!, p, 6).slice(1)));
+
+/** Guides for a part, as a person asks for them: Select, a box drawn round paper with nothing on it, then the bar's Guides. */
+async function guidesOver(page: Page, a: readonly [number, number], b: readonly [number, number]): Promise<void> {
+  await chooseTool(page, "select");
+  await page.evaluate(onStage, { touches: [{ id: nextId++, type: "pen" as const, points: loopPoints([[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]], [a[0], a[1] + 2]]) }] });
+  await page.locator("#select-bar[data-empty]").waitFor({ state: "visible" });
+  await page.click("#select-guides");
+  await page.locator(".guide-box").waitFor();
+}
 const pen = async (page: Page, from: readonly [number, number], to: readonly [number, number], frames = false) => page.evaluate(onStage, { touches: [{ id: nextId++, type: "pen" as const, points: penAlong(from, to) }], frames });
 
 /** Two fingers about a middle, `half` apart, turning from `a0` to `a1` degrees and moving by (dx, dy), in `steps` steps. */
@@ -523,21 +532,9 @@ export async function guideSteps(suite: Suite, browser: Browser, shots: string):
       const watch = watchPage(page);
       await page.goto(s.base + "/?page=guides");
       await page.locator("#ink").waitFor();
-      await openMenu(page);
-      await page.click("#paper > summary");
-      await page.click("#guides-ask");
-      await page.locator(PANEL).waitFor({ state: "hidden" });
-      await page.locator(".guides-capture").waitFor();
-      await page.locator(".guides-hint").waitFor();
-      const under = await page.evaluate(() => {
-        const m = document.querySelector("#main")!.getBoundingClientRect();
-        const e = document.elementFromPoint(m.left + 200, m.top + 260);
-        return e ? e.tagName + "." + e.className + "#" + e.id : "nothing";
-      });
-      assert(under.includes("guides-capture"), "the drag lands on " + under + ", not the layer that takes it");
-      // The box: dragged out with the pen.
-      await pen(page, [200, 260], [900, 560]);
-      await page.locator(".guide-box").waitFor();
+      // The box: drawn round with Select, then the bar's Guides; the pen is back in hand to write inside it.
+      await guidesOver(page, [200, 260], [900, 560]);
+      assert((await page.getAttribute('#toolpill [data-tool="pen"]', "aria-pressed")) === "true", "Guides did not give the pen back");
       // The guides are drawn at the next frame.
       await eventually("the guides drawn", async () => (await page.evaluate(marksIn, { x: 300, y: 300, w: 500, h: 200 })) > 500);
       const inside = await page.evaluate(marksIn, { x: 300, y: 300, w: 500, h: 200 });
@@ -604,10 +601,13 @@ export async function guideSteps(suite: Suite, browser: Browser, shots: string):
       const settings = JSON.stringify(await (await page.request.get(s.base + "/api/settings")).json());
       // (The page is named "guides"; a box would carry its pitch, its kind and its straightening.)
       assert(!/pitch|straighten|xRatio|"kind":"(lines|grid|dots)"/.test(canvas + settings), "the guides reached the Mac: " + (canvas + settings).slice(0, 400));
-      // By keyboard: the button placed with Enter puts a box at the middle of the view, the focus on its bar.
-      await openMenu(page);
-      if (!(await page.locator("#paper").evaluate((d: HTMLDetailsElement) => d.open))) await page.click("#paper > summary");
-      await page.focus("#guides-ask");
+      // By keyboard: Enter in Select puts a box at the middle of the view; its bar's Guides lays them there, the focus on
+      // the guides' bar.
+      await chooseTool(page, "select");
+      await page.focus("#ink");
+      await page.keyboard.press("Enter");
+      await page.locator("#select-guides").waitFor({ state: "visible" });
+      await page.focus("#select-guides");
       await page.keyboard.press("Enter");
       await page.locator(".guide-box").waitFor();
       assert(await page.evaluate(() => document.activeElement?.closest(".guide-bar") !== null), "the focus is not on the guides' bar");
@@ -625,16 +625,8 @@ export async function guideSteps(suite: Suite, browser: Browser, shots: string):
           const watch = watchPage(page);
           await page.goto(s.base + "/?page=guides-" + name + scheme);
           await page.locator("#ink").waitFor();
-          await openMenu(page);
-          await page.click("#paper > summary");
-          await page.click("#guides-ask");
-          await page.locator(PANEL).waitFor({ state: "hidden" });
-          await page.locator(".guides-capture").waitFor();
-      await page.locator(PANEL).waitFor({ state: "hidden" });
-      await page.locator(".guides-capture").waitFor();
           const w = viewport.width;
-          await pen(page, [30, 220], [w - 30, 460]);
-          await page.locator(".guide-box").waitFor();
+          await guidesOver(page, [name === "phone" ? 70 : 30, 220], [w - 30, 460]);
           await page.locator(".guide-bar").getByRole("button", { name: "Grid", exact: true }).click();
           await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(undefined)))));
           // The bar is on the screen whole, and clear of the ≡ button.

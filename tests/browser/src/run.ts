@@ -76,6 +76,8 @@ import { pagesSafetySteps } from "./pages-safety.ts";
 import { sectionObjectSteps } from "./section-objects.ts";
 import { textSizeSteps } from "./text-size.ts";
 import { notebookCriticSteps } from "./notebook-critic.ts";
+import { tapSteps } from "./taps.ts";
+import { everyControlSteps, HAND, LIBRARY, NOTEBOOK, SETTINGS } from "./every-control.ts";
 import { settingsLookSteps } from "./settings-look.ts";
 import { courseDesignSteps } from "./course-design.ts";
 
@@ -186,6 +188,13 @@ export const UNITS: readonly Unit[] = [
   unit("text-size", (c) => textSizeSteps(c.suite, c.browser, c.shots)),
   // The notebook as a demanding designer saw it: one switch and one primary on a card, solid sheets, no repeats, on its own server.
   unit("notebook-critic", (c) => notebookCriticSteps(c.suite, c.browser, c.shots)),
+  // Taps counted for converting, My ink, dictating and Pen and fingers; the old pen width folded once.
+  unit("taps", (c) => tapSteps(c.suite, c.browser, c.shots)),
+  // Every control pressed from a fresh state, on each surface: a control that changes nothing fails.
+  unit("every-control:notebook", (c) => everyControlSteps(c.suite, c.browser, NOTEBOOK, "notebook")),
+  unit("every-control:library", (c) => everyControlSteps(c.suite, c.browser, LIBRARY, "library")),
+  unit("every-control:settings", (c) => everyControlSteps(c.suite, c.browser, SETTINGS, "settings")),
+  unit("every-control:hand", (c) => everyControlSteps(c.suite, c.browser, HAND, "hand")),
   // Settings as a person meets it: start high, one label style, no raw ids, one primary, 44 px, contrast; Test's one line.
   unit("settings-look", (c) => settingsLookSteps(c.suite, c.browser, c.shots)),
   // The design rules measured on the course, the tutor, Explainers and Help, light and dark.

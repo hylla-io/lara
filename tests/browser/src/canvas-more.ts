@@ -136,18 +136,20 @@ export async function canvasMoreSteps(suite: Suite, page: Page, base: string, wa
   });
 
   await suite.step("canvas: a text section shows as my ink, typed or both; with no hand stored, In my hand is not offered", async () => {
-    // The card's head holds one switch: Typed, My ink, Both; In my hand joins it only once a hand is stored.
-    const head = await page.locator("#overlay .result:not([hidden]) .result-head .view-seg button").allTextContents();
-    assert(head.join("|") === "Typed|My ink|Both", "the card's head: " + head.join("|"));
+    // The section's frame holds one switch (shown with its open card): Typed, My ink, Both; In my hand joins it only once a
+    // hand is stored. The card does not say it again.
+    const head = await page.locator("#frame-switch button").allTextContents();
+    assert(head.join("|") === "Typed|My ink|Both", "the frame's switch: " + head.join("|"));
+    assert((await page.locator("#overlay .result:not([hidden]) .view-seg").count()) === 0, "the card repeats the frame's switch");
     // The choice is kept on the server for every device: its PUT lands before the page is left.
     await Promise.all([
       page.waitForResponse((res) => res.url().endsWith("/api/canvas/region") && res.request().method() === "PUT"),
-      page.click('#overlay .result:not([hidden]) [data-act="show-both"]'),
+      page.click('#frame-switch [data-act="show-both"]'),
     ]);
-    await eventually("side by side", async () => (await page.getAttribute('#overlay .result:not([hidden]) [data-act="show-both"]', "aria-pressed")) === "true");
+    await eventually("side by side", async () => (await page.getAttribute('#frame-switch [data-act="show-both"]', "aria-pressed")) === "true");
     await Promise.all([
       page.waitForResponse((res) => res.url().endsWith("/api/canvas/region") && res.request().method() === "PUT"),
-      page.click('#overlay .result:not([hidden]) [data-act="show-both"]'),
+      page.click('#frame-switch [data-act="show-both"]'),
     ]);
     await page.unroute("**/api/hand");
     noErrors(watch, "in my hand");

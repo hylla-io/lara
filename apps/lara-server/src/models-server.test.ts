@@ -66,7 +66,7 @@ describe("model choices on a running server", () => {
     const res = await put({ read: { route: "openrouter", model: "vendor/reader-2", providers: ["together", "wafer"] } });
     expect(res.status).toBe(200);
     const config = await get("/api/config");
-    expect(config.reader).toEqual({ ready: true, kind: "openrouter", model: "vendor/reader-2", providers: ["together", "wafer"] });
+    expect(config.reader).toEqual({ ready: true, kind: "openrouter", model: "vendor/reader-2", providers: ["together", "wafer"], perRead: { kind: "unknown" } });
     const path = join(dir, "models.json");
     expect((await stat(path)).mode & 0o777).toBe(0o600);
     const kept = await readFile(path, "utf8");
@@ -92,7 +92,7 @@ describe("model choices on a running server", () => {
   test("a device that keeps its own choice is answered with it; the others keep the shared one", async () => {
     const mine = { "x-lara-models": JSON.stringify({ read: { route: "claude-code", model: "haiku" }, tutor: { route: "openrouter", model: "vendor/mine", providers: ["together"] } }) };
     const own = (await (await fetch(base + "/api/config", { headers: mine })).json()) as { reader: unknown };
-    expect(own.reader).toEqual({ ready: true, kind: "claude-code", model: "haiku", providers: [] });
+    expect(own.reader).toEqual({ ready: true, kind: "claude-code", model: "haiku", providers: [], perRead: { kind: "subscription" } });
     const who = ((await (await fetch(base + "/api/tutor", { headers: mine })).json()) as { who: string }).who;
     expect(who).toBe("Mine, through OpenRouter on Together");
     expect(((await get("/api/config")).reader as { model: string }).model).toBe("vendor/reader-2");
@@ -117,7 +117,7 @@ describe("model choices on a running server", () => {
     const field = (v: unknown): string => Buffer.from(JSON.stringify(v), "utf8").toString("base64url");
     const mine = field({ read: { route: "claude-code", model: "haiku" }, tutor: { route: "openrouter", model: "vendor/mine", providers: ["together"] } });
     const own = (await (await fetch(base + "/api/config?lara-models=" + mine)).json()) as { reader: unknown };
-    expect(own.reader).toEqual({ ready: true, kind: "claude-code", model: "haiku", providers: [] });
+    expect(own.reader).toEqual({ ready: true, kind: "claude-code", model: "haiku", providers: [], perRead: { kind: "subscription" } });
     const who = ((await (await fetch(base + "/api/tutor?lara-models=" + mine)).json()) as { who: string }).who;
     expect(who).toBe("Mine, through OpenRouter on Together");
     // The header wins over the field.

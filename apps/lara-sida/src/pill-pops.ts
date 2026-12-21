@@ -26,7 +26,8 @@ export function mountPop(id: string, label: string, body: HTMLElement, pill: HTM
     if (!from) return;
     const a = host.getBoundingClientRect();
     const b = from.getBoundingClientRect();
-    const p = pill.getBoundingClientRect();
+    // Opened from the menu with the tools off the page, the panel sits by the button that opened it.
+    const p = pill.hidden || pill.getClientRects().length === 0 ? b : pill.getBoundingClientRect();
     // Beside a pill standing up, the panel is never wider than the room on that side: on a phone it narrows, never covers the pill.
     if (p.height > p.width) {
       const right = p.left + p.width / 2 < a.left + a.width / 2;
@@ -83,7 +84,7 @@ export interface PenPopDeps {
   readonly inks: readonly { readonly id: string; readonly label: string }[];
   ink(): string;
   pickInk(id: string): void;
-  /** A pen line of this many points on the glass, in CSS pixels (the menu's width counted). */
+  /** A pen line of this many points on the glass, in CSS pixels. */
   linePx(pt: number): number;
   /** What a change did, and its one offer (writing-offer.ts). */
   readonly said: HTMLElement;

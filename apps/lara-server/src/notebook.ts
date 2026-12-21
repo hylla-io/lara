@@ -12,6 +12,7 @@ import type { TextFile } from "./files.ts";
 import { isMathOp, MAX_MATH_BODY, type MathDoor } from "./math.ts";
 import { PageInputError, type PageStore } from "./pages.ts";
 import type { Reader } from "./reader.ts";
+import { perRead } from "./model-prices.ts";
 import { type CorrectionReason, parseBlocks, parseBox, parseReason, parseStrokeIds, ReadingInputError, type ReadingStore } from "./readings.ts";
 
 export const API_PAGES = "/api/pages";
@@ -124,7 +125,7 @@ export function createNotebook(deps: NotebookDeps): Notebook {
       deps.log("lara-server: the ledger could not be read");
     }
     return json(200, {
-      reader: r.ready ? { ready: true, kind: r.kind ?? "openrouter", model: r.modelName, providers: r.providers } : { ready: false, kind: r.kind ?? "openrouter", why: r.why },
+      reader: r.ready ? { ready: true, kind: r.kind ?? "openrouter", model: r.modelName, providers: r.providers, perRead: perRead(r.kind ?? "openrouter", r.modelName) } : { ready: false, kind: r.kind ?? "openrouter", why: r.why },
       math: await deps.math.status(),
       limits: { maxUsdPerDay: deps.maxUsdPerDay, spentUsdToday },
       ...(deps.embeddings !== undefined ? { embeddings: await deps.embeddings() } : {}),

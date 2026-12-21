@@ -207,12 +207,12 @@ export default tutorial({
           },
         },
         {
-          say: "Finger draws stays off until you turn it on.",
+          say: "Draw with a finger stays off until you turn it on.",
           hold: 400,
           do: async (page, kit) => {
             await page.locator("#finger-draws").evaluate((e) => e.scrollIntoView({ block: "center" }));
             await kit.see("#finger-draws");
-            kit.check((await page.getAttribute("#finger-draws", "aria-checked")) === "false", "Finger draws is on");
+            kit.check((await page.getAttribute("#finger-draws", "aria-checked")) === "false", "Draw with a finger is on");
           },
         },
       ],

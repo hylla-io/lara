@@ -171,16 +171,18 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
       await pressDot(page, dot(0));
       await page.locator(card(0)).waitFor({ state: "visible" });
       assert((await page.getAttribute(dot(0), "aria-expanded")) === "true", "the dot does not say its card is open");
-      // No closed More row listing its contents: one view switch at the head, one plain list at the foot.
+      // No closed More row listing its contents, and no view switch: that is on the section's frame, one tap from a tap on
+      // the section, and shows with the open card; one plain list at the foot.
       assert((await page.locator(card(0) + " details.more").count()) === 0, "the card still has a More row");
-      assert((await page.locator(card(0) + " .result-head .view-seg").count()) === 1, "the card has no view switch at its head");
+      assert((await page.locator(card(0) + " .view-seg").count()) === 0, "the card repeats the frame's view switch");
+      assert(await page.locator('#frame-switch[data-region="' + (await page.locator(card(0)).getAttribute("data-region")) + '"]').isVisible(), "the frame's view switch does not show with the open card");
       assert((await page.locator(card(0) + " .card-acts").count()) === 1, "the card has no plain list");
       await pressDot(page, dot(1));
       await page.locator(card(1)).waitFor({ state: "visible" });
       assert(await page.locator(card(0)).isHidden(), "the first card stayed open");
       assert((await openCards()) === 1, "more than one card is open");
       assert((await page.getAttribute(dot(0), "aria-expanded")) === "false", "the first dot still says open");
-      assert(await onTop(page, card(1) + " .result-head .view-seg"), "the card's head is hidden");
+      assert(await onTop(page, "#frame-switch"), "the frame's view switch is hidden under the card");
       const c = await boxOf(page, card(1));
       for (const s of sections) assert(!overlap(c, s), "the card covers a section's ink: " + JSON.stringify([c, s]));
       for (const i of [0, 1]) assert(!overlap(c, await boxOf(page, plateOf(i))), "the card covers result " + (i + 1));
@@ -234,15 +236,15 @@ export async function canvasCardSteps(suite: Suite, browser: Browser, base: stri
       const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       assert(over === 0, "the page scrolls sideways by " + over + " px");
       // Show my ink: the ink is back and the result leaves the paper; again, and it stands in place once more.
-      await page.click(card(0) + ' [data-act="show-ink"]');
+      await page.click('#frame-switch [data-act="show-ink"]');
       await page.locator(plateOf(0)).waitFor({ state: "detached" });
       await eventually("the ink shows again", async () => (await inkMask(page)).includes("1"));
-      await page.click(card(0) + ' [data-act="show-ink"]');
+      await page.click('#frame-switch [data-act="show-ink"]');
       await page.locator(plateOf(0) + ":not(.near)").waitFor();
       // Side by side: Both, in the same switch.
-      await page.click(card(0) + ' [data-act="show-both"]');
+      await page.click('#frame-switch [data-act="show-both"]');
       await page.locator(plateOf(0) + ".near").waitFor();
-      await page.click(card(0) + ' [data-act="show-both"]');
+      await page.click('#frame-switch [data-act="show-both"]');
       await page.locator(plateOf(0) + ":not(.near)").waitFor();
       noErrors(watch, "result in place " + name);
     });

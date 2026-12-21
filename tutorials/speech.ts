@@ -1,6 +1,6 @@
 import { tutorial } from "./format.ts";
 import { handwrittenText } from "./handwriting.ts";
-import { madePage, moreOpen, regionsOn, seedTextSection } from "./seed.ts";
+import { madePage, regionsOn, seedTextSection } from "./seed.ts";
 import { FIXED } from "./world.ts";
 
 /** The page this tutorial shows (made in setup). */
@@ -97,12 +97,13 @@ export default tutorial({
     {
       beats: [
         {
-          say: "Dictate here, in the menu's More, puts a text box on the page and listens.",
+          say: "Text, on the tools, puts a text box on the page, and its mic listens.",
           do: async (page, kit) => {
             await kit.tap('#note-tutor [data-act="close-tutor"]');
             await page.locator("#note-tutor").waitFor({ state: "hidden" });
-            await moreOpen(kit);
-            await kit.tap("#dictate-here");
+            await kit.tap("#pill-text");
+            await page.locator("#new-text").waitFor({ state: "visible" });
+            await kit.tap('.new-text [data-speech="mic"]');
             await page.locator('.new-text [data-speech="line"][data-phase="listening"]').waitFor();
             await kit.until("a second of listening", async () => ((await page.textContent(line(".new-text"))) ?? "").startsWith("Listening 0:01"));
           },

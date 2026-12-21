@@ -61,7 +61,8 @@ describe("the direct routes on a running server", () => {
   test("reading straight to Anthropic sends the picture in its shape, and the tutor straight to OpenAI is named at once", async () => {
     expect((await put({ read: { route: "anthropic", model: "claude-opus-5-5" }, tutor: { route: "openai", model: "gpt-6-luna" } })).status).toBe(200);
     const config = JSON.parse(await text("/api/config")) as { reader: unknown };
-    expect(config.reader).toEqual({ ready: true, kind: "anthropic", model: "claude-opus-5-5", providers: [] });
+    // Straight to Anthropic, one read's price is said before converting: the table's figure at a typical read's size.
+    expect(config.reader).toEqual({ ready: true, kind: "anthropic", model: "claude-opus-5-5", providers: [], perRead: { kind: "list", usd: (2000 * 4 + 400 * 20) / 1_000_000 } });
     expect((JSON.parse(await text("/api/tutor")) as { who: string }).who).toBe("GPT-6 Luna, straight to OpenAI");
     asked.length = 0;
     const read = { page: "p1", strokeIds: ["s1"], image: { mediaType: "image/png", data: "iVBORw0KGgo=" }, box: { x: 0, y: 0, w: 10, h: 10 } };

@@ -48,11 +48,13 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       for (let i = 0; i < 3; i++) await draw(page, penLine([60, 160 + i * 60], [300, 170 + i * 60]));
       await eventually("three strokes", async () => (await count(page)) === 3);
       const pillOn = await page.locator("#toolpill").isVisible();
-      const repeated = [' [data-tool="pen"]', ' [data-tool="eraser"]', ' [data-tool="select"]', ' [data-tool="section"]', " #undo", " #redo", " #pen-more"];
+      const repeated = [' [data-tool="pen"]', ' [data-tool="eraser"]', ' [data-tool="select"]', ' [data-tool="text"]', ' [data-tool="section"]', " #undo", " #redo", " #dictate-here"];
       if (pillOn) {
-        // The pill holds the Pen, the Eraser, Select, Undo and Redo; Select then Convert… marks a section: the menu repeats none.
+        // The pill holds the Pen, the Eraser, Select, Text, Undo and Redo; Select then Convert marks a section: the menu
+        // repeats none. Pen and fingers stays in More, the pill on or off.
         await openMore(page);
         for (const s of repeated) assert(!(await page.locator(PANEL + s).isVisible()), PANEL + s + " repeats the pill in the menu");
+        assert(await page.locator(PANEL + " #pen-more").isVisible(), "with the tools on the page, More hides Pen and fingers");
         await page.click("#tools-switch");
         await closeMenu(page);
       }
@@ -61,16 +63,26 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
         await chooseTool(page, t);
         assert(await pressed(page, PANEL + ' [data-tool="' + t + '"]'), t + " is not marked as the tool");
       }
-      // With the tools off the page, the colour is in More › Pen, beside the pen's whole view; no width swatches.
+      // The colour is set in one place, the Pen panel: with the tools off the page, More › Pen and fingers opens that same
+      // panel; the menu holds no swatches of its own, and no width swatches.
       await openRow(page, "pen-more");
-      await page.click(PANEL + ' #pen-more [data-ink="red"]');
-      assert((await page.locator(PANEL + " [data-width]").count()) === 0, "the menu still has width swatches");
-      assert(await pressed(page, PANEL + ' #pen-more [data-ink="red"]'), "red is not marked");
-      await closeMenu(page);
+      assert((await page.locator(PANEL + " [data-ink], " + PANEL + " [data-width]").count()) === 0, "the menu still has colour or width swatches of its own");
+      await page.click(PANEL + " #pen-panel-open");
+      await page.locator("#pen-pop").waitFor();
+      await page.locator(PANEL).waitFor({ state: "hidden" });
+      await page.click('#pen-pop [data-pop-ink="red"]');
+      assert(await pressed(page, '#pen-pop [data-pop-ink="red"]'), "red is not marked");
+      await page.keyboard.press("Escape");
+      await page.locator("#pen-pop").waitFor({ state: "hidden" });
       await draw(page, penLine([60, 420], [300, 430]));
       await eventually("a red stroke is stored", async () => (await stored(page, base, pg)).at(-1)?.color === "var(--pen-red)");
       await openRow(page, "pen-more");
-      await page.click(PANEL + ' #pen-more [data-ink="ink"]');
+      await page.click(PANEL + " #pen-panel-open");
+      await page.locator("#pen-pop").waitFor();
+      await page.click('#pen-pop [data-pop-ink="ink"]');
+      await page.keyboard.press("Escape");
+      await page.locator("#pen-pop").waitFor({ state: "hidden" });
+      await openMenu(page);
       await page.click("#undo");
       await eventually("undo", async () => (await count(page)) === 3);
       await page.click("#redo");
@@ -120,7 +132,9 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       await page.locator("#pen-pop").waitFor({ state: "hidden" });
       await closeMenu(page);
       await openMore(page);
-      assert(!(await page.locator("#pen-more").isVisible()), "with the tools on the page, More › Pen stays in the list");
+      // Pen and fingers is in More with the tools on the page too, folded again once the menu closed.
+      assert(await page.locator("#pen-more").isVisible(), "with the tools on the page, More hides Pen and fingers");
+      assert(!(await page.locator("#pen-more").evaluate((d: HTMLDetailsElement) => d.open)), "Pen and fingers stayed open after the menu closed");
       await closeMenu(page);
       await page.click('#toolpill [aria-label="Undo"]');
       await eventually("pill undo", async () => (await count(page)) === 3);
@@ -215,8 +229,17 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       await chooseTool(page, "select");
       await draw(page, [{ x: 40, y: 140, pressure: 0.4 }, { x: 330, y: 140, pressure: 0.4 }, { x: 330, y: 250, pressure: 0.4 }, { x: 40, y: 250, pressure: 0.4 }, { x: 40, y: 140, pressure: 0.4 }]);
       await page.locator("#select-bar").waitFor({ state: "visible" });
-      await page.click("#select-section");
+      // The first time ever the primary opens the sheet; once a kind was chosen (on any device: this server kept the
+      // iPad's), the primary converts straight to it and says it, and its chevron, Other kinds, opens the sheet.
+      if (await page.locator("#select-kinds").isVisible()) {
+        assert((await page.textContent("#select-section")) === "Keep as a picture", "the primary does not say the kind chosen before: " + (await page.textContent("#select-section")));
+        await page.click("#select-kinds");
+      } else {
+        assert((await page.textContent("#select-section")) === "Convert…", "the first convert does not open the sheet: " + (await page.textContent("#select-section")));
+        await page.click("#select-section");
+      }
       await page.locator("#region-menu").waitFor();
+      // The sheet starts on the kind chosen before (Picture), or LaTeX the first time.
       await page.click('#region-menu [data-want="text"]');
       assert((await page.textContent('#region-menu [data-act="convert"]')) === "Convert to text", "the button does not follow the kind");
       await page.keyboard.press("ArrowDown");
@@ -244,15 +267,18 @@ export async function notebookMenuSteps(suite: Suite, browser: Browser, base: st
       const rid = (await plate.getAttribute("data-plate")) ?? "";
       await openCard(page, rid);
       const card = page.locator("#card-" + rid);
-      // One switch: My ink brings the ink back and takes it away again; Both puts them side by side.
-      await card.locator('[data-act="show-ink"]').click();
-      await eventually("show my ink", async () => (await card.locator('[data-act="show-ink"]').getAttribute("aria-pressed")) === "true");
-      await card.locator('[data-act="show-ink"]').click();
-      await eventually("the result again", async () => (await card.locator('[data-act="show-ink"]').getAttribute("aria-pressed")) === "false");
-      await card.locator('[data-act="show-both"]').click();
-      await eventually("side by side", async () => (await card.locator('[data-act="show-both"]').getAttribute("aria-pressed")) === "true");
-      await card.locator('[data-act="show-both"]').click();
-      await eventually("in place again", async () => (await card.locator('[data-act="show-both"]').getAttribute("aria-pressed")) === "false");
+      // One switch, on the section's frame (the card does not say it again): My ink brings the ink back and takes it
+      // away again; Both puts them side by side.
+      const sw = page.locator('#frame-switch[data-region="' + rid + '"]');
+      assert((await card.locator('[data-act^="show-"]').count()) === 0, "the card repeats the frame's switch");
+      await sw.locator('[data-act="show-ink"]').click();
+      await eventually("show my ink", async () => (await sw.locator('[data-act="show-ink"]').getAttribute("aria-pressed")) === "true");
+      await sw.locator('[data-act="show-ink"]').click();
+      await eventually("the result again", async () => (await sw.locator('[data-act="show-ink"]').getAttribute("aria-pressed")) === "false");
+      await sw.locator('[data-act="show-both"]').click();
+      await eventually("side by side", async () => (await sw.locator('[data-act="show-both"]').getAttribute("aria-pressed")) === "true");
+      await sw.locator('[data-act="show-both"]').click();
+      await eventually("in place again", async () => (await sw.locator('[data-act="show-both"]').getAttribute("aria-pressed")) === "false");
       // A picture is read by no model: the card says so once.
       assert(((await card.locator(".read-by").textContent()) ?? "") === "Kept as a picture. No model read it.", "the picture's line: " + (await card.locator(".read-by").textContent()));
       await page.screenshot({ path: join(shots, name + "-notebook-picture.png") });

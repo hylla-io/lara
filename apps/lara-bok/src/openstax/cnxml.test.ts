@@ -74,3 +74,30 @@ describe("convertBook: a module the collection lists but the folder lacks", () =
     expect(b.markdown).toContain("# Chapter 1. A");
   });
 });
+
+describe("convertBook: footnotes, tables and where a group ends", () => {
+  // An invented module: an instruction, two formula exercises, one with a sentence of its own, a footnote and a table.
+  const module = `<document xmlns="http://cnx.rice.edu/cnxml"><title>Rates</title><content>
+<section class="section-exercises"><title>Exercises</title>
+<para>For the following exercises, graph each curve.</para>
+<exercise id="e1"><problem><para><m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mi>y</m:mi><m:mo>=</m:mo><m:mi>x</m:mi></m:math></para></problem></exercise>
+<exercise id="e2"><problem><para><m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mi>y</m:mi><m:mo>=</m:mo><m:mn>2</m:mn></m:math></para></problem></exercise>
+<exercise id="e3"><problem><para>[T] An invented kettle cools for ten minutes on a table.<footnote>Invented data, http://example.org/kettle</footnote> Read the rate from the table.</para>
+<table><tgroup cols="2"><thead><row><entry>Minute</entry><entry>Heat</entry></row></thead><tbody><row><entry>1</entry><entry>90</entry></row></tbody></tgroup></table></problem></exercise>
+</section></content></document>`;
+  const b = convertBook({
+    collection: '<collection><content><subcollection><title>Heat</title><content><module document="m9"/></content></subcollection></content></collection>',
+    module: (id) => (id === "m9" ? module : null), style: "calculus",
+  });
+  const byId = new Map(b.items.map((i) => [i.id, i]));
+  test("a footnote is no part of the statement", () => {
+    expect(byId.get("e3")!.statement).not.toContain("example.org");
+    expect(byId.get("e3")!.statement).toContain("on a table. Read the rate");
+  });
+  test("a table's rows follow its header and a rule row", () => {
+    expect(byId.get("e3")!.statement.split("\n").slice(-3)).toEqual(["| Minute | Heat |", "| --- | --- |", "| 1 | 90 |"]);
+  });
+  test("the group's instruction stops at the exercise that brings its own setup", () => {
+    expect(["e1", "e2", "e3"].map((id) => byId.get(id)!.instruction ?? null)).toEqual(["For the following exercises, graph each curve.", "For the following exercises, graph each curve.", null]);
+  });
+});

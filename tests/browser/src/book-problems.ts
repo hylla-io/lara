@@ -3,8 +3,12 @@
  * lists the course's problems first, the workable before those that need the book's figure, and the book's items the
  * course never listed only on request, in a closed "More from your books" group; a problem posed from its item says
  * where it is once, checks an answer against the book's, and gives the book's worked steps as hints one at a time; a
- * problem that leans on a figure the course does not hold says so once. iPad and phone, light and dark. Invented text
- * in lara-server's made-up fixture book.
+ * problem that leans on a figure the course does not hold says so once. A formula answer has its box and is checked by
+ * the math service (a small fake here, on its own loopback port, that compares the two texts as written): a wrong one is
+ * "Not yet", the book's one is "Right", e typed as Euler's number. A problem that continues the exercise before keeps
+ * that one closed above it, and the book's table is a table with headers that scrolls sideways on the phone. A row
+ * is named by its label and its own words, never by its group's instruction. iPad and phone, light and dark. Invented
+ * text in lara-server's made-up fixture book.
  */
 import type { Browser, Page } from "playwright";
 import { writeFile } from "node:fs/promises";
@@ -12,7 +16,9 @@ import { join } from "node:path";
 import { type Graph, type Problem, toJson } from "../../../packages/karta/src/index.ts";
 import { courseGraph, curriculum } from "../../../apps/lara-server/src/course-fixture.ts";
 import { assert, eventually, noErrors, type Suite, watchPage } from "./harness.ts";
-import { courseServer, fillCourse } from "./course.ts";
+import { fillCourse } from "./course.ts";
+import { freePort, launchServer, quietEnv } from "./server.ts";
+import { tempDir } from "./test-tmp.ts";
 
 const at = { source: "calc", chapter: "1 Limits", section: "1.2 Limits" };
 const steps = ["The limit of a sum is the sum of the limits, so take each part on its own.", "The limit of x is 2 and the limit of 5 is 5, so the limit is 7."];
@@ -28,10 +34,63 @@ const MORE = [12, 14, 15].map((n) => posed("p/book-more-" + n, "Exercise " + n +
   item: { ref: "m1#" + n, kind: "exercise", label: "Exercise " + n, where: "section 1.2", added: true },
 }));
 
+const GROUP = "For the following exercises, differentiate each invented function and give the result in full.";
+/** A formula answer, the exercise it continues closed above it, and the book's table in its statement. */
+const FORMULA = posed("p/book-formula", "", {
+  concepts: ["c/derivative"], span: { source: "calc", chapter: "1 Limits", section: "1.3 Derivatives" },
+  statement: [
+    { kind: "text", text: GROUP },
+    { kind: "text", text: "Exercise 21: Differentiate $f$ from the exercise before, using the values below." },
+    { kind: "table", header: ["$x$", "$f(x)$", "Slope seen near $x$", "Note on the invented curve", "Width"], rows: [["$0$", "$1$", "$1$", "flat on the left side", "wide"], ["$1$", "$e+1$", "$e+2$", "steep on the right side", "wider"]] },
+  ],
+  answer: { kind: "expr", value: "E**x + 2*x", check: { method: "symbolic-equal" } }, hints: [[{ kind: "text", text: "Differentiate each term on its own." }]], solution: [{ kind: "text", text: "$e^{x}+2x$" }],
+  item: { ref: "m1#21", kind: "exercise", label: "Exercise 21", where: "section 1.3", context: { label: "Exercise 20", text: "An invented curve is given by $f(x)=e^{x}+x^{2}$." } },
+});
+/** Two rows the group's instruction would have named alike: each is named by its own words. */
+const SIBLING = posed("p/book-sibling", "", {
+  concepts: ["c/derivative"], span: { source: "calc", chapter: "1 Limits", section: "1.3 Derivatives" },
+  statement: [{ kind: "text", text: GROUP }, { kind: "text", text: "Exercise 22: $g(x)=x^{3}$" }],
+  item: { ref: "m1#22", kind: "exercise", label: "Exercise 22", where: "section 1.3" },
+});
+
+/**
+ * A stand-in for the math service on its own loopback port: it asks the same secret, and /equal says two texts are
+ * equal when they read the same with spaces gone, ^ as ** and a number before a name multiplied ("2x" is "2*x").
+ */
+function fakeMath(secret: string): { url: string; stop(): void } {
+  const canon = (s: string): string => s.replace(/\s+/gu, "").replace(/\^/gu, "**").replace(/(\d)([A-Za-z(])/gu, "$1*$2");
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: freePort(),
+    async fetch(req) {
+      if (req.headers.get("x-fundera-secret") !== secret) return new Response("{}", { status: 401 });
+      const path = new URL(req.url).pathname;
+      if (path === "/health") return Response.json({ ok: true });
+      if (path === "/equal" && req.method === "POST") {
+        const { a, b } = (await req.json()) as { a: string; b: string };
+        return Response.json({ verdict: canon(a) === canon(b) ? "equal" : "not-equal" });
+      }
+      return new Response("{}", { status: 404 });
+    },
+  });
+  return { url: "http://127.0.0.1:" + server.port, stop: () => void server.stop(true) };
+}
+
+/** The course's lara-server with the fake math service as its math service. */
+async function serverWithMath(): Promise<{ base: string; data: string; stop(): Promise<void> }> {
+  // A secret made for this run only, never a real one.
+  const secret = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join("").padEnd(40, "x");
+  const math = fakeMath(secret);
+  const data = await tempDir("lara-course-data-");
+  const env = quietEnv(process.env);
+  for (const k of Object.keys(env)) if (k.startsWith("LARA_TUTOR")) delete env[k];
+  const server = await launchServer(freePort(), data, { ...env, FUNDERA_URL: math.url, FUNDERA_SECRET: secret });
+  return { base: server.base, data, stop: async () => (await server.stop(), math.stop()) };
+}
+
 async function fill(data: string): Promise<void> {
   await fillCourse(data);
   const g: Graph = courseGraph();
-  g.problems = [FIGURED, ...g.problems, EXAMPLE, ...MORE];
+  g.problems = [FIGURED, ...g.problems, EXAMPLE, ...MORE, FORMULA, SIBLING];
   const cur = curriculum();
   cur.tracks[0]!.units[0]!.problems = ["p/book-figure", "p/limit-1", "p/book-example"];
   await writeFile(join(data, "course", "course-graph.json"), toJson(g));
@@ -42,7 +101,7 @@ async function fill(data: string): Promise<void> {
 const group = (page: Page, label: string) => page.locator("details.more", { has: page.locator("summary", { hasText: label }) });
 
 export async function bookProblemSteps(suite: Suite, browser: Browser, shots: string): Promise<void> {
-  const server = await courseServer();
+  const server = await serverWithMath();
   const { base } = server;
   await fill(server.data);
   try {
@@ -118,6 +177,64 @@ export async function bookProblemSteps(suite: Suite, browser: Browser, shots: st
           await eventually("a right verdict", async () => (await page.locator(".verdict.ok", { hasText: "Right." }).count()) === 1);
           await shot("problem-right");
           noErrors(watch, "the book's problem");
+        });
+
+        await suite.step("book problems " + tag + ": a formula answer has its box; a wrong one is not yet, the book's one is right", async () => {
+          await page.goto(base + "/course.html#/problem/p%2Fbook-formula");
+          await page.locator(".problem-card", { hasText: "Exercise 21" }).waitFor();
+          const input = page.getByRole("textbox", { name: "Your answer" });
+          assert((await input.getAttribute("placeholder")) === "An expression", "the box is not an expression's");
+          await input.fill("x^2");
+          await page.getByRole("button", { name: "Check" }).click();
+          await eventually("a wrong verdict", async () => (await page.locator(".verdict.bad", { hasText: "Not yet." }).count()) === 1);
+          // e is Euler's number, as in the book's answer.
+          await input.fill("e^x + 2x");
+          await page.getByRole("button", { name: "Check" }).click();
+          await eventually("a right verdict", async () => (await page.locator(".verdict.ok", { hasText: "Right." }).count()) === 1);
+          noErrors(watch, "the formula answer");
+        });
+
+        await suite.step("book problems " + tag + ": the exercise it continues waits closed above it; the book's table is a table", async () => {
+          await page.goto(base + "/course.html#/problem/p%2Fbook-formula");
+          const context = page.locator(".problem-card details.context");
+          await context.waitFor();
+          assert((await context.getAttribute("open")) === null, "the exercise before is open at rest");
+          assert((await context.locator("summary").innerText()).trim() === "Continues Exercise 20", "its row says " + (await context.locator("summary").innerText()));
+          const row = await context.locator("summary").boundingBox();
+          assert(row !== null && row.height >= 44, "its row is not a 44 px target");
+          // The group's instruction is said once, above the problem's own words.
+          const said = await page.locator(".problem-card .q").innerText();
+          assert(said.split(GROUP).length === 2 && said.indexOf(GROUP) < said.indexOf("Exercise 21:"), "the group's instruction is not once, above: " + said.slice(0, 120));
+          const table = page.locator(".problem-card .table-wrap");
+          assert((await table.getAttribute("role")) === "region" && (await table.getAttribute("tabindex")) === "0", "the table's scrolling region cannot be reached");
+          assert((await table.locator("th[scope=col]").count()) === 5, "the table has no column headers");
+          assert((await table.locator("th .imath").count()) >= 2, "a header's formula is not drawn");
+          assert((await page.locator(".problem-card").innerText()).includes("|") === false, "a table is drawn as pipes");
+          if (name === "phone") {
+            const wide = await table.evaluate((t) => t.scrollWidth > t.clientWidth);
+            assert(wide, "the phone's table does not scroll in its own region");
+            assert((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0, "the page scrolls sideways");
+          }
+          await shot("formula-closed");
+          await context.locator("summary").focus();
+          await page.keyboard.press("Enter");
+          await eventually("the exercise before opens", async () => (await context.getAttribute("open")) !== null);
+          assert((await context.locator(".body").innerText()).includes("An invented curve is given by"), "the exercise before is not shown");
+          await shot("formula-open");
+          noErrors(watch, "the continued exercise");
+        });
+
+        await suite.step("book problems " + tag + ": a row is named by its label and its own words, never its group's instruction", async () => {
+          await page.goto(base + "/course.html#/concept/c%2Fderivative?view=learn");
+          const own = group(page, "Problems from your books");
+          await own.waitFor();
+          await own.locator("summary").click();
+          await eventually("the group opens", async () => (await own.getAttribute("open")) !== null);
+          const rows = (await own.locator("a.row").allInnerTexts()).map((t) => t.replace(/\s+/gu, " ").trim());
+          const book = rows.filter((t) => t.startsWith("Exercise 2"));
+          assert(book.length === 2 && book.some((t) => t.startsWith("Exercise 21: Differentiate")) && book.some((t) => t.startsWith("Exercise 22:")), "the rows are " + rows.join(" | "));
+          assert(rows.every((t) => !t.includes("For the following exercises")), "a row is named by the group's instruction: " + rows.join(" | "));
+          noErrors(watch, "the rows' names");
         });
 
         await suite.step("book problems " + tag + ": a problem that needs the book's figure says so once", async () => {

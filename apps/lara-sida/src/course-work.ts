@@ -156,6 +156,8 @@ export function drawProblem(p: ProblemBody, ctx: WorkContext): Node[] {
   const bookLine = credit !== null ? [credit] : !p.from && p.book ? [el("p", { class: "small muted problem-from", text: "From " + (place !== "" ? p.book.title + ", " + place : p.book.title) })] : [];
   const card = el("section", { class: "index problem-card plain", attrs: { "aria-labelledby": titleId } }, [
     el("div", { class: "q" }, [
+      // A problem that continues the book's item before it keeps that item at hand, closed: "Continues Exercise 462".
+      ...(p.context !== undefined ? [el("details", { class: "more context" }, [el("summary", { text: "Continues " + p.context.label }), el("div", { class: "body" }, blocksView(p.context.statement, p.book?.credit ?? null))])] : []),
       ...(p.from ? setStatement(p.statement, p.from) : blocksView(p.statement, p.book?.credit ?? null)),
       // A statement that leans on the book's figure but holds no placeholder for it says once that the figure is not here.
       ...(p.figure === true && !holdsFigure(p.statement) ? [el("p", {}, [figureNote(p.book?.credit ?? null)])] : []),

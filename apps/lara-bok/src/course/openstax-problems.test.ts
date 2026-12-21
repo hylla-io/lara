@@ -59,7 +59,47 @@ describe("lara-bok course openstax-problems", () => {
     f.writes.length = 0;
     const again = await openstaxProblemsCourse("lib", f.deps, { dryRun: false });
     expect(f.writes).toEqual([]);
-    expect(again.lines.at(-1)).toBe("Nothing to change: every problem was already posed from its item.");
+    expect(again.lines.at(-1)).toBe("Nothing to change: the problems and the units are as this pass makes them.");
+  });
+
+  test("with a curriculum: each unit lists its concepts' problems after the pass, curriculum.json kept as it was beside it", async () => {
+    const f = await folder();
+    const cur = { format: "lara-bok-curriculum", version: 1, reviews: { scheduler: "simple", daysPerUnit: 2 }, held: [], tracks: [
+      { id: "precalculus", group: "relearn", name: "Precalculus", placement: [], empty: false, units: [
+        { id: "unit/precalculus/1", title: "Slopes", concepts: ["alg/slope", "alg/vertical-line"], readings: [], problems: [], reviews: [], needsFrom: [] },
+        { id: "unit/precalculus/2", title: "Intercepts", concepts: ["alg/intercept"], readings: [], problems: [], reviews: [], needsFrom: [] },
+      ] },
+    ] };
+    const curPath = join("lib", "curriculum.json");
+    await f.store.write(curPath, JSON.stringify(cur, null, 2) + "\n");
+    await f.store.write(join("lib", "games.json"), JSON.stringify({ format: "lara-bok-games", version: 1, games: [] }) + "\n");
+    f.writes.length = 0;
+    const r = await openstaxProblemsCourse("lib", f.deps, { dryRun: false });
+    expect(r.wrote).toContain(curPath);
+    expect(await f.store.read(openstaxBackup(curPath, "2026-12-20"))).toBe(JSON.stringify(cur, null, 2) + "\n");
+    const after = JSON.parse((await f.store.read(curPath))!) as typeof cur & { tracks: { units: { problems: string[] }[] }[] };
+    expect(after.tracks[0]!.units.map((u) => u.problems.length > 0)).toEqual([true, true]);
+    expect(r.lines).toContain("Units of Precalculus: 2 of 2 list problems (before: 0), " + after.tracks[0]!.units.reduce((n, u) => n + u.problems.length, 0) + " problems listed.");
+    f.writes.length = 0;
+    await openstaxProblemsCourse("lib", f.deps, { dryRun: false });
+    expect(f.writes).toEqual([]);
+  });
+
+  test("a course an earlier pass wrote comes out as the course before it: the same graph and held list", async () => {
+    const before = await folder();
+    await openstaxProblemsCourse("lib", before.deps, { dryRun: false });
+    const passed = (await before.store.read(join("lib", "course-graph.json")))!;
+    // An earlier pass's graph: an added problem tied loosely, and one added that today's rules leave out.
+    const g = JSON.parse(passed) as Graph;
+    const added = g.problems.find((p) => p.item?.added === true)!;
+    added.concepts = ["alg/vertical-line"];
+    g.problems.push({ ...added, id: "alg/problem-loose", item: { ...added.item!, ref: "m1#it-elsewhere" } });
+    const later = await folder();
+    await later.store.write(join("lib", "course-graph.json"), toJson(g));
+    await later.store.write(join("lib", "held.json"), (await before.store.read(join("lib", "held.json")))!);
+    await openstaxProblemsCourse("lib", later.deps, { dryRun: false });
+    expect(await later.store.read(join("lib", "course-graph.json"))).toBe(passed);
+    expect(await later.store.read(join("lib", "held.json"))).toBe(await before.store.read(join("lib", "held.json")));
   });
 
   test("the command line: --dry-run, its report, and nothing sent", async () => {

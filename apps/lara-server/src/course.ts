@@ -329,9 +329,50 @@ export function progressText(p: Progress): string {
 
 // ---- Views ----
 
-/** A title of at most MAX_TITLE characters, cut at the end with an ellipsis. */
-function cutTitle(line: string): string {
-  return line.length <= MAX_TITLE ? line : line.slice(0, MAX_TITLE - 1).trimEnd() + "…";
+/** A formula that opens a title may run on to this length whole; a longer one is cut before, never inside. */
+const MAX_TITLE_FORMULA = 140;
+
+/**
+ * A title of at most MAX_TITLE characters, cut at the end with an ellipsis, never inside a formula ($…$): a formula
+ * the cut would split is left out whole, unless it opens the title's words and fits MAX_TITLE_FORMULA.
+ */
+export function cutTitle(line: string): string {
+  if (line.length <= MAX_TITLE) return line;
+  let cut = MAX_TITLE - 1;
+  for (const m of line.matchAll(/(?<!\\)\$(?:\\\$|[^$])+\$/gu)) {
+    const a = m.index;
+    const b = a + m[0].length;
+    if (a >= cut) break;
+    if (b > cut) {
+      cut = a < 24 && b <= MAX_TITLE_FORMULA ? b : a;
+      break;
+    }
+  }
+  // An odd $ left before the cut (a formula with no end) would open one: cut before it.
+  const head = line.slice(0, cut);
+  const open = [...head.matchAll(/(?<!\\)\$/gu)].length % 2 === 1 ? head.lastIndexOf("$") : -1;
+  return (open >= 0 ? head.slice(0, open) : head).trimEnd().replace(/[:,;]$/u, "") + "…";
+}
+
+/**
+ * A problem posed from its book's item is named by its label and its own words ("Exercise 7: $y=x^{2}$"), not by the
+ * group's instruction above them, which a list's rows would all repeat. null for any other problem.
+ */
+export function itemTitle(p: Pick<Problem, "item" | "statement">): string | null {
+  if (p.item === undefined) return null;
+  const own = p.statement.find((b): b is Extract<Block, { kind: "text" }> => b.kind === "text" && b.text.startsWith(p.item!.label + ":"));
+  return own === undefined ? null : cutTitle(own.text.replace(FIGURE_PLACEHOLDER, " ").replace(/\s+/g, " ").trim());
+}
+
+/** Rows of one list that would read the same are told apart by where they are ("… · section 1.2"). */
+export function tellApart<T extends { readonly id: string; readonly title: string }>(rows: readonly T[], problems: ReadonlyMap<string, Problem>): T[] {
+  const seen = new Map<string, number>();
+  for (const r of rows) seen.set(r.title, (seen.get(r.title) ?? 0) + 1);
+  return rows.map((r) => {
+    if ((seen.get(r.title) ?? 0) < 2) return r;
+    const where = problems.get(r.id)?.item?.where;
+    return where === undefined ? r : { ...r, title: r.title + " · " + where };
+  });
 }
 
 /** A statement's placeholder for a picture the course does not hold: "[image: …]", "[Figure 3: …]". */
@@ -359,7 +400,7 @@ export function problemTitle(statement: readonly Block[]): string {
   });
   // A figure the course does not hold ("[image: …]") is no part of a name.
   const line = parts.join(" ").replace(FIGURE_PLACEHOLDER, " ").replace(/\s+/g, " ").trim();
-  return line.length <= MAX_TITLE ? line : line.slice(0, MAX_TITLE - 1).trimEnd() + "…";
+  return cutTitle(line);
 }
 
 const sectionLine = (chapter: string | null | undefined, section: string | null | undefined): string | null => {
@@ -463,7 +504,7 @@ export function createCourse(deps: CourseDeps): Course {
       // A problem in its book's own words is named by its words, not by the attribution after them.
       if (x === undefined || t === null)
         return {
-          id, title: problemTitle(x === undefined ? [] : (quotedStatement(x, x.span === undefined ? undefined : sources.get(x.span.source))?.statement ?? x.statement)), done: done.has(id),
+          id, title: (x === undefined ? null : itemTitle(x)) ?? problemTitle(x === undefined ? [] : (quotedStatement(x, x.span === undefined ? undefined : sources.get(x.span.source))?.statement ?? x.statement)), done: done.has(id),
           ...(x?.item?.added === true ? { extra: true } : {}), ...(x?.item?.figure === true ? { figure: true } : {}),
         };
       const place = [x.span?.chapter, x.span?.section].filter((s): s is string => typeof s === "string" && s !== "").join(" · ");
@@ -496,7 +537,9 @@ export function createCourse(deps: CourseDeps): Course {
       const year = yearsOf(first.entry.id, b.setTexts.get(first.entry.id) ?? null).get(first.item.year);
       return year === undefined ? null : yearCopyNote(year);
     };
-    return { now, concepts, problems, sources, credits, done, named, mastery, ref, setView, bookRef, placeOf, copyNote };
+    /** A list's rows: each problem's name, those that would read the same told apart by where they are. */
+    const refs = (ids: readonly string[]): ProblemRef[] => tellApart(ids.map(ref), problems);
+    return { now, concepts, problems, sources, credits, done, named, mastery, ref, refs, setView, bookRef, placeOf, copyNote };
   };
   type Look = ReturnType<typeof lookups>;
 
@@ -506,7 +549,7 @@ export function createCourse(deps: CourseDeps): Course {
    */
   const topicViews = (t: Track, look: Look): { topics?: TopicGroupView[]; topicless?: TopiclessView } => {
     if (t.topics === undefined) return {};
-    const full = (ids: readonly string[]) => ({ count: ids.length, done: ids.filter((x) => look.done.has(x)).length, problems: ids.map(look.ref) });
+    const full = (ids: readonly string[]) => ({ count: ids.length, done: ids.filter((x) => look.done.has(x)).length, problems: look.refs(ids) });
     const topics: TopicGroupView[] = t.topics.map((g) => ({ concept: look.named(g.concept), topic: g.topic, ...full(g.problems) }));
     const topicless: TopiclessView = full(t.topicless ?? []);
     const bytes = new TextEncoder().encode(JSON.stringify({ topics, topicless })).length;
@@ -529,7 +572,7 @@ export function createCourse(deps: CourseDeps): Course {
   const unitRows = (look: Look) => (u: Track["units"][number]): { problems: ProblemRef[]; readings: BookRef[]; ties?: Named[]; copyNote?: string } => {
     const note = look.copyNote(u.problems);
     return {
-      problems: workableIds(u.problems, look.problems).map(look.ref),
+      problems: look.refs(workableIds(u.problems, look.problems)),
       readings: u.readings.map((x) => look.bookRef(x.source, x.chapter, x.section)),
       ...(u.ties !== undefined && u.ties.length > 0 ? { ties: u.ties.map(look.named) } : {}),
       ...(note !== null ? { copyNote: note } : {}),
@@ -742,7 +785,7 @@ export function createCourse(deps: CourseDeps): Course {
       const t = (r.b.tracks ?? []).find((x) => x.id === trackId);
       if (t === undefined || t.topics === undefined) return null;
       const ids = concept === null ? (t.topicless ?? []) : t.topics.find((g) => g.concept === concept)?.problems;
-      return ids === undefined ? null : { ...head(r.b), problems: ids.map(r.look.ref) };
+      return ids === undefined ? null : { ...head(r.b), problems: r.look.refs(ids) };
     },
     async concept(id) {
       const r = await ready();
@@ -759,7 +802,7 @@ export function createCourse(deps: CourseDeps): Course {
         concept: {
           id, title: c.title, kind: c.kind, gist: c.one_line, summary: c.short, deep: c.deep.map(sentBlock), books,
           needs: edges("from"), opens: edges("to"),
-          problems: workableFirst(graph.problems.filter((x) => x.concepts.includes(id))).map((x) => look.ref(x.id)),
+          problems: look.refs(workableFirst(graph.problems.filter((x) => x.concepts.includes(id))).map((x) => x.id)),
           mastery: look.mastery(id),
           track: at === null ? null : { id: at.track.id, unit: at.unit.id },
         },
@@ -796,6 +839,7 @@ export function createCourse(deps: CourseDeps): Course {
           book: x.span === undefined ? null : r.look.bookRef(x.span.source, x.span.chapter, x.span.section, set === null),
           ...(quoted !== null ? { quoted: { where: quoted.where } } : {}),
           ...(x.item?.figure === true ? { figure: true } : {}),
+          ...(x.item?.context !== undefined ? { context: { label: x.item.context.label, statement: [{ kind: "text" as const, text: x.item.context.text }] } } : {}),
           done: r.look.done.has(id),
           tries: r.p.attempts.filter((t) => t.problem === id).length,
           ...(set !== null ? { from: set.from } : {}),

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { simpleScheduler, toJson } from "karta";
+import { type Problem, simpleScheduler, toJson } from "karta";
 import { COURSE_NO_PLAN, COURSE_NOT_BUILT } from "lara-delat";
-import { API_COURSE, API_COURSE_ANSWER, API_COURSE_HINT, API_COURSE_LEAN, type Course, courseReader, createCourse, createCourseApi, problemTitle } from "./course.ts";
+import { API_COURSE, API_COURSE_ANSWER, API_COURSE_HINT, API_COURSE_LEAN, type Course, courseReader, createCourse, createCourseApi, cutTitle, itemTitle, problemTitle, tellApart } from "./course.ts";
 import { builtCourse, courseGraph, courseJson, curriculum, memoryCourseFiles } from "./course-fixture.ts";
 import { courseFiles } from "lara-bok";
 import { memoryTextFile } from "./test-fakes.ts";
@@ -363,6 +363,29 @@ describe("the real course's shape", () => {
     expect((await post(API_COURSE_ANSWER, { game: "game/match/1", answer: pairs })).body.verdict).toBe("right");
     // One name given twice is wrong, even where each statement's own name is among them.
     expect((await post(API_COURSE_ANSWER, { game: "game/match/1", answer: pairs.map(([s]: number[]) => [s, pairs[0][1]]) })).body.verdict).toBe("wrong");
+  });
+});
+
+describe("titles of a book's problems", () => {
+  const item = { ref: "m#7", kind: "exercise" as const, label: "Exercise 7", where: "section 1.2" };
+  const group = { kind: "text" as const, text: "For the following exercises, graph each invented curve and shade the region." };
+  test("a title is cut never inside a formula: a formula that opens the words runs on whole, a later one goes whole", () => {
+    // A formula past the cut that would not fit whole goes whole, and an unclosed formula never opens one.
+    expect(cutTitle("Exercise 7: " + "word ".repeat(12) + "$" + "x+".repeat(40) + "1$")).toBe("Exercise 7: " + "word ".repeat(11) + "word…");
+    const late = cutTitle("Find the slope of the invented line through the origin and the point $(" + "1,".repeat(20) + "2)$ please");
+    expect(late).toBe("Find the slope of the invented line through the origin and the point…");
+    expect((late.match(/\$/gu) ?? []).length % 2).toBe(0);
+    const opening = cutTitle("Exercise 7: $y=\\frac{" + "x".repeat(70) + "}{2}$ and some words after it");
+    expect(opening.endsWith("}{2}$…")).toBe(true);
+  });
+  test("a book item's title is its label and its own words, not the group's instruction", () => {
+    expect(itemTitle({ item, statement: [group, { kind: "text", text: "Exercise 7: $y=x^{2}$" }] })).toBe("Exercise 7: $y=x^{2}$");
+    expect(itemTitle({ statement: [group] })).toBeNull();
+  });
+  test("rows of one list that would read the same are told apart by where they are", () => {
+    const problems = new Map([["a", { item } as Problem], ["b", { item: { ...item, where: "section 1.3" } } as Problem], ["c", {} as Problem]]);
+    expect(tellApart([{ id: "a", title: "Exercise 7: $y=x$" }, { id: "b", title: "Exercise 7: $y=x$" }, { id: "c", title: "Exercise 8" }], problems).map((r) => r.title))
+      .toEqual(["Exercise 7: $y=x$ · section 1.2", "Exercise 7: $y=x$ · section 1.3", "Exercise 8"]);
   });
 });
 

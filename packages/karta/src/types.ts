@@ -156,6 +156,11 @@ export interface BookItem {
   added?: boolean;
   /** Its statement leans on a figure the course does not hold: practice picks it last. */
   figure?: boolean;
+  /**
+   * It continues the item before it ("What is the average velocity of the bullet…?" after the exercise that gives
+   * the bullet's velocity): that item's label and its words, which a page shows closed, opened on request.
+   */
+  context?: { label: string; text: string };
 }
 
 /**

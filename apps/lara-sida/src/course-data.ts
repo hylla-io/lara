@@ -361,7 +361,8 @@ export function answerInput(p: ProblemBody): "number" | "choice" | "expression" 
   const k = p.answer.kind;
   if (k === "choice" && (p.answer.options?.length ?? 0) > 0) return "choice";
   if (k === "number") return "number";
-  if (k === "expression") return "expression";
+  // karta names an expression answer "expr" (karta types.ts Answer).
+  if (k === "expr") return "expression";
   return "none";
 }
 

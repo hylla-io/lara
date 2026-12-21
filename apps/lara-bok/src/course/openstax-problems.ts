@@ -1,18 +1,24 @@
 /**
  * lara-bok course openstax-problems: the OpenStax part of a built course made workable from the
- * books' own items (openstax/book-problems.ts), in place, with no model and no call. Reads
- * course.json, the items files it points at, course-graph.json and held.json; writes the graph
- * and the held list, each after a dated copy of it as it was (the first of that day is kept), each
- * through the store (a temporary file renamed over). Run again, it finds nothing to change and
- * writes nothing. With dryRun it only reports.
+ * books' own items (openstax/book-problems.ts), in place, with no model and no call; then every
+ * teaching unit's problems made fresh from the graph as it now is (units.ts), and the games
+ * checked against it. Reads course.json, the items files it points at, course-graph.json,
+ * held.json, curriculum.json and games.json; writes those that change, each after a dated copy of
+ * it as it was (the first of that day is kept), each through the store (a temporary file renamed
+ * over). Problems an earlier run added are tied again by today's rules, so a course passed before
+ * comes out as the course before any pass would. Run again, it finds nothing to change and writes
+ * nothing. With dryRun it only reports.
  */
 import { join } from "node:path";
 import { checkGraph, parseGraph, toJson } from "karta";
 import type { StateStore } from "../state.ts";
 import { readItemsFile } from "../openstax/source-items.ts";
-import { type BookSource, bookProblems, formatBookProblems, releaseHeld } from "../openstax/book-problems.ts";
+import { type BookSource, bookProblems, bookSections, conceptSections, formatBookProblems, problemSection, releaseHeld } from "../openstax/book-problems.ts";
 import { readCourseFile } from "./course.ts";
 import type { Held } from "./pieces.ts";
+import type { Curriculum } from "./curriculum.ts";
+import type { Games } from "./games.ts";
+import { formatUnits, gamesInGraph, refreshUnits } from "./units.ts";
 
 /** The copy of a file kept before the pass first changes it on a day: "course-graph.pre-openstax-problems.2026-12-20.bak.json". */
 export const openstaxBackup = (file: string, day: string): string => file.replace(/\.json$/u, "") + ".pre-openstax-problems." + day + ".bak.json";
@@ -48,7 +54,30 @@ export async function openstaxProblemsCourse(dir: string, deps: OpenstaxProblems
   const ours = new Set(books.map((b) => b.source.id));
   lines.push("Held for a person: " + h.released.length + " of " + before.filter((x) => x.reason === "thin-statement" && x.book !== undefined && ours.has(x.book)).length
     + " thin-statement entries of these books released, their problems now posed.");
-  const faults = checkGraph(r.graph);
+  // The units list the problems of the graph as it now is; the games keep only what it still holds.
+  const curPath = join(dir, "curriculum.json");
+  const gamesPath = join(dir, "games.json");
+  const curText = await deps.store.read(curPath);
+  const gamesText = await deps.store.read(gamesPath);
+  let graph2 = r.graph;
+  let curNext: Curriculum | null = null;
+  let gamesNext: Games | null = null;
+  let dropped: string[] = [];
+  if (curText !== null) {
+    const u = refreshUnits(r.graph, JSON.parse(curText) as Curriculum, {
+      books: new Set(course.books.map((b) => b.source.id)), bookOrder: r.order, sections: { ofConcept: conceptSections(r.graph, books), ofProblem: problemSection, inChapter: bookSections(books) },
+    });
+    graph2 = u.graph;
+    curNext = u.curriculum;
+    lines.push(...formatUnits(u.report, []).slice(0, -1));
+  } else lines.push("No curriculum.json: no units to fill.");
+  if (gamesText !== null) {
+    const gm = gamesInGraph(JSON.parse(gamesText) as Games, graph2);
+    dropped = gm.dropped;
+    if (dropped.length > 0) gamesNext = gm.games;
+    lines.push(formatUnits({ tracks: [], empty: [] }, dropped).at(-1)!);
+  }
+  const faults = checkGraph(graph2);
   if (faults.length > 0) {
     lines.push("The graph would not check (" + faults.length + " faults, first: " + faults[0]!.message + "); nothing was written.");
     return { lines, wrote: [] };
@@ -65,8 +94,14 @@ export async function openstaxProblemsCourse(dir: string, deps: OpenstaxProblems
     await deps.store.write(path, next);
     wrote.push(path);
   };
-  if (r.changed) await keep(graphPath, text, toJson(r.graph));
+  const graphNext = toJson(graph2);
+  if (graphNext !== text) await keep(graphPath, text, graphNext);
+  if (curNext !== null && curText !== null) {
+    const next = JSON.stringify(curNext, null, 2) + "\n";
+    if (next !== curText) await keep(curPath, curText, next);
+  }
+  if (gamesNext !== null && gamesText !== null) await keep(gamesPath, gamesText, JSON.stringify(gamesNext, null, 2) + "\n");
   if (h.released.length > 0 && heldText !== null) await keep(heldPath, heldText, JSON.stringify({ ...heldDoc, held: h.held }, null, 2) + "\n");
-  lines.push(wrote.length === 0 ? "Nothing to change: every problem was already posed from its item." : "Wrote " + wrote.join(" and ") + "; each as it was is beside it, .pre-openstax-problems." + day + ".bak.json.");
+  lines.push(wrote.length === 0 ? "Nothing to change: the problems and the units are as this pass makes them." : "Wrote " + wrote.join(", ") + "; each as it was is beside it, .pre-openstax-problems." + day + ".bak.json.");
   return { lines, wrote };
 }

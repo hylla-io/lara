@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { simpleScheduler } from "karta";
 import { createStudy } from "./study.ts";
-import { createStudyApi } from "./study-api.ts";
+import { createStudyApi, learnerExpression } from "./study-api.ts";
 import { cyclicGraph, smallGraph } from "./study-fixture.ts";
 import { memoryTextFile } from "./test-fakes.ts";
 
@@ -114,4 +114,12 @@ test("paths that are not study paths are left to others", async () => {
   expect(await s.get("/api/pages")).toBeNull();
   expect(await s.post("/api/graph", {})).toBeNull();
   expect(await s.put("/api/mastery", {})).toBeNull();
+});
+
+test("a learner's lone e is Euler's number where the stored answer has it; a name or a number with e is left as it is", () => {
+  expect(learnerExpression("E**x + 1", "e^x + 1")).toBe("E^x + 1");
+  expect(learnerExpression("E**x", "2e^x")).toBe("2E^x");
+  expect(learnerExpression("E**x", "1e5 + exp(x) + theta*e")).toBe("1e5 + exp(x) + theta*E");
+  expect(learnerExpression("E**x", "2e-3")).toBe("2e-3");
+  expect(learnerExpression("x + 1", "e + 1")).toBe("e + 1");
 });

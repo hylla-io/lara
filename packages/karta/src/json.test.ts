@@ -42,6 +42,20 @@ describe("versioned JSON", () => {
     expect(r.ok ? [] : r.faults.map((f) => f.message)).toEqual(['lin/p1: "kind" is "project"; allowed: example, try-it, checkpoint, exercise']);
   });
 
+  test("an item's context (the item it continues) survives a round trip, and one that is not text is named", () => {
+    const g = linearAlgebra();
+    g.problems[0]!.item = { ref: "m1#ex-4", kind: "exercise", label: "Exercise 4", where: "section 1.1", context: { label: "Exercise 3", text: "An invented cart moves at $v(t)=2t$." } };
+    expect(parseGraph(toJson(g))).toEqual({ ok: true, value: g });
+    const bad = JSON.parse(toJson(g)) as { problems: { item: { context: Record<string, unknown> } }[] };
+    bad.problems[0]!.item.context.text = 3;
+    const r = parseGraph(JSON.stringify(bad));
+    expect(r.ok ? [] : r.faults.map((f) => f.message)).toEqual(['lin/p1: "text" must be a string']);
+    const worse = JSON.parse(toJson(g)) as { problems: { item: { context: unknown } }[] };
+    worse.problems[0]!.item.context = "Exercise 3";
+    const r2 = parseGraph(JSON.stringify(worse));
+    expect(r2.ok ? [] : r2.faults.map((f) => f.message)).toEqual(['lin/p1: "item.context" must be an object']);
+  });
+
   test("a source's credit survives a round trip, and a credit field that is not text is named", () => {
     const g = linearAlgebra();
     const id = g.sources[0]!.id;

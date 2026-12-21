@@ -208,9 +208,11 @@ export function blocksView(blocks: readonly CourseBlock[], book: CreditView | nu
       case "steps":
         return el("ol", { class: "blist" }, b.steps.map((t) => el("li", {}, textNodes(t))));
       case "table": {
-        const head = el("thead", {}, [el("tr", {}, b.header.map((h) => el("th", { text: h, attrs: { scope: "col" } })))]);
+        // Headers and cells hold formulas as the words do. A table wider than the page scrolls sideways in its own
+        // region, which the keyboard can reach and a screen reader names.
+        const head = b.header.length > 0 ? [el("thead", {}, [el("tr", {}, b.header.map((h) => el("th", { attrs: { scope: "col" } }, textNodes(h))))])] : [];
         const body = el("tbody", {}, b.rows.map((r) => el("tr", {}, r.map((c) => el("td", {}, textNodes(c))))));
-        return el("div", { class: "scrollx" }, [el("table", { class: "table" }, [head, body])]);
+        return el("div", { class: "scrollx table-wrap", attrs: { role: "region", "aria-label": "Table", tabindex: "0" } }, [el("table", { class: "table content-table" }, [...head, body])]);
       }
       case "math": {
         const svg = mathSvg({ latex: b.latex, em: 20 });

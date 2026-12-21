@@ -276,6 +276,11 @@ class Shape {
         this.oneOf(item, "kind", id, BOOK_ITEM_KINDS);
         this.bool(item, "added", id, true);
         this.bool(item, "figure", id, true);
+        const context = item.context;
+        if (context !== undefined) {
+          if (!isObject(context)) this.fail(id, `"item.context" must be an object`);
+          else for (const k of ["label", "text"]) this.str(context, k, id);
+        }
       }
     }
     const a = p.answer;

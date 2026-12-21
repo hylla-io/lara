@@ -119,6 +119,17 @@ function problemRoute(path: string): { id: string; action: "hint" | "check" | "r
 }
 
 /**
+ * A learner's expression as the math service should read it beside the stored answer: where the stored answer has
+ * Euler's number (E), a lone e the learner types is that number too ("e^x" is E^x); a name with e in it, and a
+ * number such as 1e5, are left as they are.
+ */
+export function learnerExpression(stored: string, typed: string): string {
+  if (!/(?<![A-Za-z0-9_])E(?![A-Za-z0-9_])/u.test(stored)) return typed;
+  // "2e" is 2 times e; "1e5" and "2e-3" are numbers.
+  return typed.replace(/(?<![A-Za-z_.])e(?![A-Za-z_])/gu, (m, at: number) => (/\d$/u.test(typed.slice(0, at)) && /^[+-]?\d/u.test(typed.slice(at + 1)) ? m : "E"));
+}
+
+/**
  * Whether a learner's answer is right. Numbers and choices are karta's to grade; an expression
  * goes to the math service's /equal. Nothing the service says beyond its verdict is passed on,
  * since its messages and counterexamples can quote the expected answer.
@@ -136,7 +147,7 @@ export async function checkAnswer(problem: Problem, response: unknown, math: Mat
   if (a.kind !== "expr") return { verdict: "cannot-check", why: "this kind of answer is checked by a person" };
   if (typeof response !== "string" || response.trim() === "") return { verdict: "wrong" };
   if (math === null) return { verdict: "cannot-check", why: "this server has no math service" };
-  const reply = await math.call({ op: "equal", body: JSON.stringify({ a: a.value, b: response }) });
+  const reply = await math.call({ op: "equal", body: JSON.stringify({ a: a.value, b: learnerExpression(a.value, response) }) });
   if (reply.kind === "no-math") return { verdict: "cannot-check", why: "the math service is not running" };
   if (reply.status === 422) return { verdict: "cannot-check", why: "the math service could not read this answer" };
   let verdict: unknown;

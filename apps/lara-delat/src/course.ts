@@ -281,6 +281,11 @@ export interface ProblemBody {
   quoted?: { where: string };
   /** It leans on a figure of the book the course does not hold: a page says so once, where the statement has no figure note of its own. */
   figure?: boolean;
+  /**
+   * It continues the book's item before it ("What is the average velocity of the bullet…?"): that item's label and
+   * words, which a page shows closed ("Continues Exercise 462"), opened on request.
+   */
+  context?: { label: string; statement: CourseBlock[] };
   done: boolean;
   tries: number;
   /** A problem set's problem: its source, and where its statement was read. */

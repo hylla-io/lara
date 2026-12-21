@@ -159,6 +159,9 @@ test("practise goes to the first problem not done; the answer kinds the page can
   expect(answerInput(p("choice", [{ id: "a", blocks: [] }]))).toBe("choice");
   expect(answerInput(p("choice", []))).toBe("none");
   expect(answerInput(p("proof"))).toBe("none");
+  // karta names an expression answer "expr": its box is the expression box.
+  expect(answerInput(p("expr"))).toBe("expression");
+  expect(answerInput(p("expression"))).toBe("none");
 });
 
 type TrackBody = NonNullable<TrackView["track"]>;

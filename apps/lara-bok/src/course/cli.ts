@@ -15,6 +15,8 @@ import { type BookProgress, courseProgress } from "./progress.ts";
 import { statementsGuess } from "./statements.ts";
 import { CREDIT_BACKUP, CREDIT_FIELDS, creditCourse } from "./credit.ts";
 import { openstaxProblemsCourse } from "./openstax-problems.ts";
+import { HOLD_ADDED, HOLD_SECTIONS } from "../openstax/book-problems.ts";
+import { UNIT_PROBLEMS } from "./units.ts";
 
 /** The most one Savant request may take: a reasoning model reading half a million tokens took over five minutes. */
 export const DEFAULT_CALL_TIMEOUT_SECONDS = 1200;
@@ -54,11 +56,17 @@ export const COURSE_USAGE = [
   "  lara-bok course openstax-problems --library <course folder> [--dry-run]",
   "      Makes the OpenStax books' problems workable from their own items files, in the built course-graph.json: each problem that only",
   "      pointed at the book (\"Exercise 9–18: …\") is found by its chapter, section, kind and number and posed in the book's words, a range",
-  "      split into one problem an exercise; the book's worked solution becomes hints one step at a time, its answer a check where it is one",
-  "      number or expression; the book's items never listed are added where a rule ties them to a concept for sure, listed only on request;",
-  "      items leaning on a figure are marked so practice picks them last. Releases the thin-statement holds of the problems now posed.",
-  "      Prints what it did by book. Keeps the graph and held.json as they were in .pre-openstax-problems.<day>.bak.json beside them.",
-  "      Run again, it changes nothing. With --dry-run it writes nothing. No model, no call; sends nothing.",
+  "      split into one problem an exercise; a group's instruction stands above the exercises it covers and ends where one brings its own",
+  "      setup; an exercise that leans on the one before carries it, closed; footnotes go and tables are tables; the book's worked solution",
+  "      becomes hints one step at a time, its answer a check where it is one number or one expression the math service reads; the book's",
+  "      items never listed are added where a sure rule ties them to a concept (its label, its group, the example before, its section's",
+  "      concepts or title), listed only on request, and items an earlier run added are tied again by these rules; a concept that would",
+  "      take more than " + HOLD_ADDED + " added problems from more than " + HOLD_SECTIONS + " sections is held back and named. Items leaning on a figure are marked so",
+  "      practice picks them last. Then every teaching unit of curriculum.json lists its concepts' problems again (workable first, in the",
+  "      book's order, at most " + UNIT_PROBLEMS + "), the graph's lessons and the placement checks with them, and games.json keeps only what the graph holds.",
+  "      Releases the thin-statement holds of the problems now posed. Prints what it did by book and by track. Keeps each file it changes",
+  "      as it was in .pre-openstax-problems.<day>.bak.json beside it. Run again, it changes nothing; run on a course an earlier pass",
+  "      wrote, it gives what it gives from the course before. With --dry-run it writes nothing. No model, no call; sends nothing.",
   "  lara-bok course plan-curriculum --library <course folder> [--sonnet-usd-in <per million> --sonnet-usd-out <per million>]",
   "      Stage D read-only, from the graph of the last run (merged.json): where each chapter's concepts go and why, each call with its tokens, the total. Sends nothing.",
 ];

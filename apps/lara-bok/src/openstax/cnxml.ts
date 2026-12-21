@@ -17,6 +17,7 @@
  */
 import { addTally, mathToLatex, newTally, type Tally } from "./mathml.ts";
 import { edgeBrackets, tidyLatex } from "./math-edges.ts";
+import { endGroups } from "./groups.ts";
 import { classes, first, isElement, kids, parseXml, textOf, type XmlElement, type XmlNode } from "./xml.ts";
 
 export const BOOK_STYLES = ["precalculus", "calculus"] as const;
@@ -329,7 +330,8 @@ class Renderer {
       case "space":
         return " ";
       case "footnote":
-        return " [footnote: " + clean(this.inline(el.children)) + "]";
+        // A footnote is a source's address or a data credit: no part of a statement, and the credit line names the book.
+        return "";
       case "link": {
         const own = clean(this.inline(el.children));
         if (own !== "") return own;
@@ -420,10 +422,15 @@ class Renderer {
       case "table": {
         const label = this.labels.byElement.get(el)?.label;
         const title = kids(el, "title")[0] ?? kids(el, "caption")[0];
+        // Rows as Markdown: the header rows, a rule row, the body. A table with no header row starts with the rule.
         const rows: string[] = [];
-        for (const tg of kids(el, "tgroup")) for (const part of elementKids(tg)) {
-          if (part.local !== "thead" && part.local !== "tbody" && part.local !== "tfoot") continue;
-          for (const row of kids(part, "row")) rows.push("| " + kids(row, "entry").map((e) => clean(this.blocks(e.children).join(" "))).join(" | ") + " |");
+        for (const tg of kids(el, "tgroup")) {
+          const line = (row: XmlElement): string => "| " + kids(row, "entry").map((e) => clean(this.blocks(e.children).join(" ")).replace(/\|/gu, "\\|")).join(" | ") + " |";
+          const parts = elementKids(tg);
+          const head = parts.filter((p) => p.local === "thead").flatMap((p) => kids(p, "row"));
+          const body = parts.filter((p) => p.local === "tbody" || p.local === "tfoot").flatMap((p) => kids(p, "row"));
+          const width = Math.max(1, ...[...head, ...body].map((r) => kids(r, "entry").length));
+          rows.push(...head.map(line), "|" + " --- |".repeat(width), ...body.map(line));
         }
         const head = (label ?? "") + (title ? (label ? ": " : "") + clean(this.inline(title.children)) : "");
         return head === "" ? rows : [head, ...rows];
@@ -599,7 +606,8 @@ export function convertBook(input: ConvertInput): ConvertedBook {
 
   const markdown = out.join("\n").replace(/\n{3,}/gu, "\n\n").trim() + "\n";
   return {
-    title: col.title, licence: col.licence, markdown, items,
+    // A group's instruction ends where an exercise brings its own setup (groups.ts): the source does not mark it.
+    title: col.title, licence: col.licence, markdown, items: endGroups(items),
     stats: { chapters: chapters.length, modules: front.length + back.length + chapters.reduce((n, c) => n + c.modules.length, 0), items: counts, maths: r.maths, tally: r.tally, unhandled: r.unhandled, missing, otherEdition: skippedOther },
   };
 }

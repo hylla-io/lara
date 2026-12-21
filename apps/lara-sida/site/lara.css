@@ -442,6 +442,15 @@ mark,.hl{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 .table th{font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);font-weight:650}
 .table td.num,.table th.num{text-align:right;padding-right:0}
 .scrollx{overflow-x:auto}
+/* A book's table in a statement or a hint: its headers as the book prints them (a formula keeps its case), each cell on one line, the whole table scrolling sideways on a narrow page. */
+.table-wrap{max-width:100%;margin:8px 0;border-radius:var(--r-s)}
+.content-table{width:auto;min-width:50%}
+.content-table th{text-transform:none;letter-spacing:0;font-size:15px;color:var(--ink);font-weight:620;white-space:nowrap}
+.content-table td{white-space:nowrap;padding-right:18px}
+/* A cell's formula is drawn whole: the table's region scrolls, never the formula in a cell. */
+.content-table .imath{overflow:visible;margin:0}
+.problem-card .context{margin-bottom:6px}
+.problem-card .context>.body{padding:4px 6px 10px;color:var(--ink-2)}
 @container app (max-width:599px){.table.stack thead{display:none}.table.stack tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}.table.stack td{display:block;border:0;padding:2px 0}.table.stack td.num{text-align:left}}
 
 /* a voice list with one player that stays at the top while you scroll */

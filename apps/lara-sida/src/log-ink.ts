@@ -42,6 +42,8 @@ export interface PageInk extends KeepingDevice {
   open(): Promise<{ visible: Stroke[]; unreadable: number }>;
   has(id: string): boolean;
   queueCanvas(call: Omit<CanvasCall, "op">): Promise<void>;
+  /** Whether what was queued under this key is where a request to the Mac will find it; false when the Mac does not answer. */
+  canvasSent(key: string): Promise<boolean>;
   keepView(view: KeptView, send?: boolean): Promise<void>;
   loadView(): Promise<KeptView | null>;
   pull(): Promise<PullResult | null>;
@@ -305,6 +307,11 @@ export class LogInk implements PageInk {
       this.#o.events?.refused?.([marked]);
     }
     this.#o.events?.change?.();
+  }
+
+  /** In the log once queueCanvas resolves; a request that needs it on the Mac syncs first (applet-api.ts syncFirst). */
+  async canvasSent(): Promise<boolean> {
+    return true;
   }
 
   /** Kept in the host's kv at once; into the log (canvas.view.set) only as the page goes away. */

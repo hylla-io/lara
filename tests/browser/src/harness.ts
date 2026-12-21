@@ -79,6 +79,8 @@ async function settleAll(step: string): Promise<void> {
  * A step needs no wait of its own for that; it still asserts what it means to.
  */
 const wrapped = new WeakMap<Page, Page["goto"]>();
+/** The pages a wrapped goto, reload or close is leaving now. */
+const leaving = new WeakSet<Page>();
 function leaveOnlyQuiet(page: Page): void {
   if (wrapped.has(page)) return;
   wrapped.set(page, page.goto.bind(page));
@@ -86,8 +88,13 @@ function leaveOnlyQuiet(page: Page): void {
   for (const name of ["goto", "reload", "close"] as const) {
     const real = p[name].bind(page);
     p[name] = async (...args: unknown[]) => {
-      if (!(await settle(page))) console.log("note: " + page.url() + " was still busy " + SETTLE_MS / 1000 + " s before its " + name);
-      return real(...args);
+      leaving.add(page);
+      try {
+        if (!(await settle(page))) console.log("note: " + page.url() + " was still busy " + SETTLE_MS / 1000 + " s before its " + name);
+        return await real(...args);
+      } finally {
+        leaving.delete(page);
+      }
     };
   }
 }
@@ -100,17 +107,40 @@ export function gotoWhileBusy(page: Page, url: string, options?: Parameters<Page
   return (wrapped.get(page) ?? page.goto.bind(page))(url, options);
 }
 
-/** Collects what went wrong on a page; take() empties it. */
+/**
+ * The notebook's preview goes with keepalive when its timer runs out (thumbs-page.ts), which may be just after settle read
+ * the page as quiet and before the next page begins. The browser delivers it all the same, and WebKit reports it
+ * "cancelled" for the page that went. No wait before leaving closes that gap: the timer is the page's own.
+ */
+export const isLastSend = (method: string, url: string): boolean => method === "PUT" && new URL(url).pathname === "/api/library/thumb";
+
+/**
+ * Collects what went wrong on a page; take() empties it. A preview begun while the page was being left is not wrong
+ * when "cancelled" (isLastSend); a step that needs it kept asks the server for it.
+ */
 export function watchPage(page: Page): { take(): string[] } {
   watched.add(page);
   leaveOnlyQuiet(page);
   page.on("close", () => watched.delete(page));
   let found: string[] = [];
+  /** A navigation is asked for and the next page has not begun. */
+  let going = false;
+  const lastSends = new WeakSet<Request>();
+  page.on("request", (r) => {
+    if (r.isNavigationRequest()) going ||= r.frame() === page.mainFrame();
+    else if ((going || leaving.has(page)) && isLastSend(r.method(), r.url())) lastSends.add(r);
+  });
+  page.on("framenavigated", (f) => {
+    if (f === page.mainFrame()) going = false;
+  });
   page.on("console", (m) => {
     if (m.type() === "error") found.push("console error: " + m.text());
   });
   page.on("pageerror", (e) => found.push("page error: " + e.message));
-  page.on("requestfailed", (r) => found.push("request failed: " + r.method() + " " + r.url() + " " + (r.failure()?.errorText ?? "")));
+  page.on("requestfailed", (r) => {
+    if (lastSends.has(r) && r.failure()?.errorText === "cancelled") return;
+    found.push("request failed: " + r.method() + " " + r.url() + " " + (r.failure()?.errorText ?? ""));
+  });
   page.on("response", (r) => {
     if (r.status() >= 400) found.push("error status: " + r.status() + " " + r.request().method() + " " + r.url());
   });

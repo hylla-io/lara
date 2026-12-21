@@ -244,6 +244,61 @@ describe("sections, text blocks, results and the view go through the outbox", ()
     expect(server.calls.map((c) => c.body)).toEqual(["10"]);
   });
 
+  test("canvasSent answers once the section's write is answered, not before: a conversion sent on it finds the section", async () => {
+    const server = new FakeServer();
+    let answer!: () => void;
+    const gate = new Promise<void>((r) => (answer = r));
+    const call = server.canvasCall.bind(server);
+    server.canvasCall = async (c) => {
+      await gate;
+      return call(c);
+    };
+    const done: string[] = [];
+    const d = device(new MemoryDeviceStore(), server, new FakeClock(), { canvasDone: () => done.push("section answered") });
+    await d.open();
+    expect(await d.canvasSent("region:r1")).toBe(true);
+    await d.queueCanvas({ method: "PUT", path: "/api/canvas/region", body: "x", key: "region:r1" });
+    void d.canvasSent("region:r1").then((sent) => done.push("sent " + sent));
+    await settle();
+    expect(done).toEqual([]);
+    answer();
+    await settle();
+    expect(done).toEqual(["section answered", "sent true"]);
+  });
+
+  test("canvasSent waits for a section held behind ink not thinned yet", async () => {
+    const server = new FakeServer();
+    const d = device(new MemoryDeviceStore(), server, new FakeClock());
+    await d.open();
+    await d.keepNow(add(stroke("ink")));
+    await d.queueCanvas({ method: "PUT", path: "/api/canvas/region", body: "x", key: "region:r1" });
+    const said: boolean[] = [];
+    void d.canvasSent("region:r1").then((sent) => said.push(sent));
+    await settle();
+    expect(said).toEqual([]);
+    await d.thinKept("default");
+    await settle();
+    expect(said).toEqual([true]);
+    expect(server.strokes.has("ink")).toBe(true);
+  });
+
+  test("canvasSent tries at once though a wait was set, and says false when the Mac does not answer; the section stays queued", async () => {
+    const server = new FakeServer();
+    const clock = new FakeClock();
+    server.down = true;
+    const d = device(new MemoryDeviceStore(), server, clock);
+    await d.open();
+    await d.queueCanvas({ method: "PUT", path: "/api/canvas/region", body: "x", key: "region:r1" });
+    await settle();
+    expect(clock.waits.length).toBe(1);
+    expect(await d.canvasSent("region:r1")).toBe(false);
+    expect(d.depth).toBe(1);
+    server.down = false;
+    expect(await d.canvasSent("region:r1")).toBe(true);
+    expect(server.calls.map((c) => c.key)).toEqual(["region:r1"]);
+    expect(d.depth).toBe(0);
+  });
+
   test("a refused canvas call is listed, not dropped, and does not stop the ink behind it", async () => {
     const store = new MemoryDeviceStore();
     const server = new FakeServer();

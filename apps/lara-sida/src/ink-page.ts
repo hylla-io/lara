@@ -2926,6 +2926,21 @@ async function convert(id: string, want: Want): Promise<void> {
   regions.set(id, { ...r, state: "converting" });
   renderOverlay();
   announce("Converting " + name + ".");
+  // The Mac converts only a section it holds, and a section just made goes through the outbox, behind the ink before it:
+  // its write is answered first (inside ro the request itself syncs first, applet-api.ts).
+  if (device !== null && !(await device.canvasSent("region:" + id))) {
+    if (regions.has(id)) regions.set(id, r);
+    renderOverlay();
+    return say(convertFailure(device.sender.failure === "full" ? 507 : null, undefined));
+  }
+  const held = regions.get(id);
+  // Removed meanwhile: nothing to convert.
+  if (held === undefined) return;
+  if (held.state !== "converting") {
+    // The write's answer says "ink" still.
+    regions.set(id, { ...held, state: "converting" });
+    renderOverlay();
+  }
   // A person who writes in all caps gets ordinary case back (handstil foldCapsFromInk, on the Mac).
   const answer = await postJson(convertPath(id), convertBody({ page, want, png: bytesToBase64(raster.png), width: raster.width, height: raster.height, allCaps: writingNow.allCaps }));
   const got = answer.status === 202 || ok(answer) ? parseRegionReply(answer.body) : undefined;

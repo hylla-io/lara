@@ -163,6 +163,8 @@ export class DeviceInk {
   readonly #writing = new Set<{ readonly entries: readonly NewEntry[]; readonly done: Promise<unknown> }>();
   /** The view kept on this device and not sent yet; it goes with the next real change, or as the page goes away. */
   #unsentView: KeptView | null = null;
+  /** Asks of canvasSent not answered yet. */
+  readonly #sentAsks = new Set<{ readonly key: string; readonly tell: (sent: boolean) => void }>();
 
   constructor(options: { readonly page: string; readonly store: DeviceStore; readonly transport: SyncTransport; readonly clock: SenderClock; readonly random: () => number; readonly events?: SenderEvents }) {
     this.page = options.page;
@@ -179,6 +181,10 @@ export class DeviceInk {
         acked: (page, ids) => {
           if (page === this.page) this.counts.acked += ids.length;
           events.acked?.(page, ids);
+        },
+        attempted: () => {
+          events.attempted?.();
+          this.#tellSent();
         },
       },
     });
@@ -330,6 +336,32 @@ export class DeviceInk {
    */
   queueCanvas(call: Omit<CanvasCall, "op">): Promise<void> {
     return this.#keepCanvas({ op: "canvas", ...call });
+  }
+
+  /**
+   * Whether the server has answered every canvas call of this key queued so far: for a request that goes past the outbox
+   * and needs them there first (converting a section just made). Tries at once; false when that try gets no answer, and
+   * the call then stays queued.
+   */
+  canvasSent(key: string): Promise<boolean> {
+    if (!this.#canvasWaits(key)) return Promise.resolve(true);
+    const sent = new Promise<boolean>((tell) => this.#sentAsks.add({ key, tell }));
+    this.sender.wake();
+    return sent;
+  }
+
+  #canvasWaits(key: string): boolean {
+    const is = (e: NewEntry): boolean => e.page === this.page && e.op.op === "canvas" && e.op.key === key;
+    return this.sender.unsent().some(is) || this.#held.some(is) || [...this.#writing].some((w) => w.entries.some(is));
+  }
+
+  #tellSent(): void {
+    for (const ask of [...this.#sentAsks]) {
+      const waits = this.#canvasWaits(ask.key);
+      if (waits && this.sender.failure === null) continue;
+      this.#sentAsks.delete(ask);
+      ask.tell(!waits);
+    }
   }
 
   /**

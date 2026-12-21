@@ -57,6 +57,8 @@ export interface SenderEvents {
   change?(): void;
   /** A canvas call the server took, with its reply's body. */
   canvasDone?(entry: OutboxEntry, body: string): void;
+  /** One send came to an end, answered or not (failure says which), after every other event it raised. */
+  attempted?(): void;
 }
 
 export const MAX_BATCH_OPS = 200;
@@ -263,6 +265,7 @@ export class OutboxSender {
         break;
     }
     this.#events.change?.();
+    this.#events.attempted?.();
     this.#pump();
   }
 
@@ -308,6 +311,7 @@ export class OutboxSender {
         break;
     }
     this.#events.change?.();
+    this.#events.attempted?.();
     this.#pump();
   }
 
